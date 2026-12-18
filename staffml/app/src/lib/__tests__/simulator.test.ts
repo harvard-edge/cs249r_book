@@ -82,3 +82,24 @@ describe("simulate: GPUs must divide into TP x PP groups (second re-audit F4)", 
     expect(r.estimateValid).toBe(false);
   });
 });
+
+describe("simulate: third re-audit N3/N4", () => {
+  test("a model that does not fit has no estimate (70B on 64 GPUs, TP 8)", () => {
+    const r = simulate(config({ model: MODEL_CONFIGS[2], numGpus: 64, tpDegree: 8, ppDegree: 1, batchSize: 1024, seqLen: 2048 }));
+    expect(r.fitsInMemory).toBe(false);
+    expect(r.estimateValid).toBe(false);
+  });
+
+  test("the page default (70B, 256 GPUs, TP 8 x PP 4, batch 128) fits and has an estimate", () => {
+    const r = simulate(config({ model: MODEL_CONFIGS[2], numGpus: 256, tpDegree: 8, ppDegree: 4, batchSize: 128, seqLen: 2048 }));
+    expect(r.fitsInMemory).toBe(true);
+    expect(r.estimateValid).toBe(true);
+  });
+
+  test("microbatch count is the per-rank sample count below PP and about PP above it", () => {
+    const small = simulate(config({ numGpus: 2048, tpDegree: 1, ppDegree: 16, batchSize: 256, seqLen: 512 }));
+    expect(small.numMicrobatches).toBe(2);
+    const large = simulate(config({ numGpus: 64, tpDegree: 1, ppDegree: 4, batchSize: 256, seqLen: 512 }));
+    expect(large.numMicrobatches).toBe(4);
+  });
+});

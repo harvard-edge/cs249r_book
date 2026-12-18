@@ -42,7 +42,8 @@ export interface SimResult {
   exposedCommMs: number; // AllReduce time not hidden behind backward compute
   batchSplitsEvenly: boolean; // every DP rank gets a whole, nonzero number of samples
   topologyValid: boolean; // numGpus is a whole multiple of TP x PP
-  estimateValid: boolean; // both hold, so the timing results describe a real schedule
+  estimateValid: boolean; // batch split, topology and memory all hold, so timing describes a real run
+  numMicrobatches: number; // microbatches per step in this model's 1F1B schedule
   // Throughput
   iterTimeMs: number;
   tokensPerSec: number;
@@ -112,10 +113,10 @@ export function simulate(config: SimConfig): SimResult {
     : 0;
 
   // Pipeline bubble — microbatches = global_batch / (DP * micro_batch_size)
-  // Approximate micro_batch_size as batch / (DP * PP) to fill pipeline. This
-  // fixes the microbatch count at about PP, so raising the global batch grows
-  // each microbatch instead of adding microbatches: the bubble depends on PP
-  // alone here, and the page advises fewer stages, not a larger batch.
+  // Approximate micro_batch_size as batch / (DP * PP) to fill pipeline. The
+  // count is then about PP once each rank holds at least PP samples, and the
+  // per-rank sample count below that (one sample per microbatch); the page
+  // reports the count and advises from it (third re-audit N4).
   const microBatchSize = Math.max(1, Math.floor(batchSize / (dpDegree * ppDegree)));
   const numMicrobatches = Math.max(1, Math.floor(batchSize / (dpDegree * microBatchSize)));
   const pipelineBubblePct = ppDegree > 1
@@ -144,7 +145,9 @@ export function simulate(config: SimConfig): SimResult {
   // dpDegree above is clamped to at least 1, so 8 GPUs at TP 8 x PP 2 would
   // otherwise model a 16-GPU schedule on 8 (2026-12-18 second re-audit F4).
   const topologyValid = numGpus % (tpDegree * ppDegree) === 0;
-  const estimateValid = batchSplitsEvenly && topologyValid;
+  // A model that does not fit has no sustained rate to report either (2026-12-18
+  // third re-audit N3: the 70B default showed 60K tok/s at 354.7 GB/GPU).
+  const estimateValid = batchSplitsEvenly && topologyValid && fitsInMemory;
 
   // Throughput
   const tokensPerSec = tokensPerIter / (iterTimeMs / 1000);
@@ -178,7 +181,7 @@ export function simulate(config: SimConfig): SimResult {
     modelMemoryGb, memoryPerGpu, usableMemoryGb, fitsInMemory, tpCrossesNodes,
     flopsPerIter, computeTimeMs,
     dpDegree, gradientSizeGb, allreduceTimeMs, commOverheadPct,
-    pipelineBubblePct, bubbleTimeMs: bubbleOverhead, exposedCommMs, batchSplitsEvenly, topologyValid, estimateValid,
+    pipelineBubblePct, bubbleTimeMs: bubbleOverhead, exposedCommMs, batchSplitsEvenly, topologyValid, estimateValid, numMicrobatches,
     iterTimeMs, tokensPerSec, mfuEffective,
     clusterMtbfHours, checkpointSizeGb, checkpointWriteGbs, checkpointIntervalMin,
     trainingTimeDays,

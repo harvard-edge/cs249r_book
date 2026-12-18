@@ -8,6 +8,11 @@ import {
 } from "@/lib/hardware";
 import { simulate, SimConfig } from "@/lib/simulator";
 
+// A segment label is drawn only when the segment is wide enough to hold it at
+// phone width; the tooltip and the line under the bar still give every value
+// (2026-12-18: "AllReduce" ran into "Bubble" at a 5% segment).
+const labelFits = (pct: number) => pct >= 18;
+
 export default function SimulatorPage() {
   const [mounted, setMounted] = useState(false);
   // The simulator models an NVLink node, so it offers only accelerators whose
@@ -16,18 +21,21 @@ export default function SimulatorPage() {
   const defaultGpu = cloudGpus.find(h => h.name.includes('H100')) || cloudGpus[0];
 
   const [config, setConfig] = useState<SimConfig>({
+    // Default: Llama-2-70B on 256 H100s at TP 8 x PP 4, which fits in memory
+    // (61.8 GB of 68.7 GB usable) and shows a pipeline bubble to reason about;
+    // the earlier 64-GPU default did not fit (third re-audit N3).
     model: MODEL_CONFIGS[2], // Llama-70B
     hardware: defaultGpu,
-    numGpus: 64,
+    numGpus: 256,
     gpusPerNode: 8,
     intraConnect: intraNodeLinkFor(defaultGpu)!,
     interConnect: INTERCONNECTS.find(i => i.name.includes('InfiniBand NDR'))!,
-    batchSize: 1024,
+    batchSize: 128,
     seqLen: 2048,
     precision: 2,
     mfu: 0.4,
     tpDegree: 8,
-    ppDegree: 1,
+    ppDegree: 4,
   });
 
   useEffect(() => { setMounted(true); }, []);
@@ -151,7 +159,9 @@ export default function SimulatorPage() {
             {/* Cluster summary */}
             <div className="p-3 rounded-lg border border-border bg-surface/50 text-[10px] font-mono text-textTertiary space-y-1">
               <div>{numNodes} nodes × {config.gpusPerNode} GPUs = {config.numGpus} total</div>
-              <div>DP={result.dpDegree} × TP={config.tpDegree} × PP={config.ppDegree} = {result.dpDegree * config.tpDegree * config.ppDegree}</div>
+              {result.topologyValid
+                ? <div>DP={result.dpDegree} × TP={config.tpDegree} × PP={config.ppDegree} = {result.dpDegree * config.tpDegree * config.ppDegree}</div>
+                : <div>DP: none (TP × PP = {config.tpDegree * config.ppDegree} does not divide {config.numGpus})</div>}
               <div>Intra: {config.intraConnect.name} | Inter: {config.interConnect.name}</div>
             </div>
           </div>
@@ -162,10 +172,10 @@ export default function SimulatorPage() {
             {result.topologyValid && !result.fitsInMemory && (
               <div className="p-3 rounded-lg border border-accentRed/30 bg-accentRed/5 flex items-center gap-2 text-sm text-accentRed">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
-                OOM: {result.memoryPerGpu.toFixed(1)} GB/GPU exceeds {result.usableMemoryGb.toFixed(1)} GB usable
+                OOM: {result.memoryPerGpu.toFixed(1)} GB/GPU exceeds {result.usableMemoryGb.toFixed(1)} GB usable, so there is no timing estimate
               </div>
             )}
-            {!result.estimateValid && (
+            {!(result.topologyValid && result.batchSplitsEvenly) && (
               <div className="p-3 rounded-lg border border-accentRed/30 bg-accentRed/5 flex items-center gap-2 text-sm text-accentRed">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 {result.topologyValid
@@ -180,28 +190,28 @@ export default function SimulatorPage() {
               <h3 className="text-xs font-mono text-textTertiary uppercase mb-4">Iteration Time Breakdown</h3>
               <div className="flex h-10 rounded-lg overflow-hidden mb-3">
                 <div
-                  className="bg-accentBlue/60 flex items-center justify-center text-[10px] font-mono text-textPrimary"
+                  className="bg-accentBlue/60 flex items-center justify-center overflow-hidden whitespace-nowrap text-[10px] font-mono text-textPrimary"
                   style={{ width: `${Math.max(5, (result.computeTimeMs / result.iterTimeMs) * 100)}%` }}
                   title={`Compute: ${result.computeTimeMs.toFixed(1)}ms`}
                 >
-                  Compute
+                  {labelFits((result.computeTimeMs / result.iterTimeMs) * 100) && 'Compute'}
                 </div>
                 {result.allreduceTimeMs > 0 && (
                   <div
-                    className="bg-accentAmber/60 flex items-center justify-center text-[10px] font-mono text-textPrimary"
+                    className="bg-accentAmber/60 flex items-center justify-center overflow-hidden whitespace-nowrap text-[10px] font-mono text-textPrimary"
                     style={{ width: `${Math.max(5, result.commOverheadPct)}%` }}
                     title={`AllReduce: ${result.allreduceTimeMs.toFixed(1)}ms`}
                   >
-                    AllReduce
+                    {labelFits(result.commOverheadPct) && 'AllReduce'}
                   </div>
                 )}
                 {result.pipelineBubblePct > 0 && (
                   <div
-                    className="bg-accentRed/40 flex items-center justify-center text-[10px] font-mono text-textPrimary"
+                    className="bg-accentRed/40 flex items-center justify-center overflow-hidden whitespace-nowrap text-[10px] font-mono text-textPrimary"
                     style={{ width: `${Math.max(5, (result.bubbleTimeMs / result.iterTimeMs) * 100)}%` }}
                     title={`Pipeline bubble: ${result.pipelineBubblePct.toFixed(1)}%`}
                   >
-                    Bubble
+                    {labelFits((result.bubbleTimeMs / result.iterTimeMs) * 100) && 'Bubble'}
                   </div>
                 )}
               </div>
@@ -317,7 +327,11 @@ export default function SimulatorPage() {
                 {result.estimateValid && result.pipelineBubblePct > 15 && (
                   <p className="flex items-start gap-2">
                     <span className="text-accentAmber font-bold shrink-0">!</span>
-                    Pipeline bubble at {result.pipelineBubblePct.toFixed(0)}%. Reduce PP stages; real schedulers also cut the bubble with more microbatches per step, which this simulator holds fixed at about PP.
+                    Pipeline bubble at {result.pipelineBubblePct.toFixed(0)}%: {result.numMicrobatches} microbatch{result.numMicrobatches === 1 ? '' : 'es'} over {config.ppDegree} stages.
+                    {result.numMicrobatches < config.ppDegree
+                      ? ` A larger global batch adds microbatches here, up to about ${config.ppDegree}; fewer stages also help.`
+                      : ` This simulator caps the count at about ${config.ppDegree}, so only fewer stages cut it here; real schedulers also add microbatches.`}
+                    {' '}Recheck the batch split and memory after any change.
                   </p>
                 )}
                 {result.topologyValid && !result.fitsInMemory && (
