@@ -76,22 +76,46 @@ def set_aside_unreadable(path: Path) -> Optional[Path]:
     path = Path(path)
     if not path.exists() or read_json(path)[1] is None:
         return None
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    # Claim the name with exclusive creation so two damage events in the same
-    # second get -2, -3, ... instead of the second copy replacing the first.
-    for n in itertools.count(1):
-        backup = path.with_name(f"{path.name}.unreadable-{stamp}" + (f"-{n}" if n > 1 else ""))
-        try:
-            open(backup, "xb").close()
-            break
-        except FileExistsError:
-            continue
+    backup = _claim_backup_name(path)
     try:
         shutil.copy2(path, backup)
     except BaseException:
         backup.unlink(missing_ok=True)  # don't leave an empty or partial "copy"
         raise
     return backup
+
+
+def keep_copy(path: Path, content: bytes) -> Path:
+    """Save ``content``, the bytes a caller just read from ``path``, as ``<name>.unreadable-<stamp>``.
+
+    For callers that have already read and judged the file: copying the bytes
+    they judged, rather than reading the file again, means a second read that
+    happens to differ can't change what is kept. Raises OSError (leaving no
+    partial copy) if the copy can't be written.
+    """
+    backup = _claim_backup_name(Path(path))
+    try:
+        backup.write_bytes(content)
+    except BaseException:
+        backup.unlink(missing_ok=True)
+        raise
+    return backup
+
+
+def _claim_backup_name(path: Path) -> Path:
+    """Create and return an empty, new ``<name>.unreadable-<stamp>[-N]`` file.
+
+    Exclusive creation, so two damage events in the same second get -2, -3,
+    ... instead of the second copy replacing the first.
+    """
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    for n in itertools.count(1):
+        backup = path.with_name(f"{path.name}.unreadable-{stamp}" + (f"-{n}" if n > 1 else ""))
+        try:
+            open(backup, "xb").close()
+            return backup
+        except FileExistsError:
+            continue
 
 
 @contextmanager

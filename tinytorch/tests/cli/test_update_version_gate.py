@@ -284,31 +284,141 @@ def test_marked_install_with_broken_student_code_still_retries(install, monkeypa
 
 
 def test_second_update_waits_and_then_finds_nothing_to_do(install, monkeypatch):
-    """Updates are serialized; the one that waited rechecks and does not reinstall."""
+    """Updates are serialized; the one that waited reads the new version and does not reinstall."""
     import threading
-    from tito.core.safe_io import locked
-    holding, finish = threading.Event(), threading.Event()
+    from .lock_probe import LockProbe, finish, run_in_thread
+    probe = LockProbe().install(monkeypatch)
+    first_inside = threading.Event()
 
     def first_update():
-        with locked(install / ".tito" / UpdateCommand.UPDATE_LOCK):
-            holding.set()
-            assert finish.wait(10)
+        with probe.locked(install / ".tito" / UpdateCommand.UPDATE_LOCK):
+            first_inside.set()
+            assert probe.waiting("second").wait(10), "the second update never tried for the lock"
             (install / "pyproject.toml").write_text(_pyproject(NEW))  # it installed NEW
 
-    first = threading.Thread(target=first_update, daemon=True)
-    first.start()
-    assert holding.wait(10)
     pip_log, result = [], {}
-    second = threading.Thread(
-        target=lambda: result.update(zip(("rc", "out"), _update(install, monkeypatch, pip_log=pip_log))),
-        daemon=True)
-    second.start()
-    second.join(0.5)
-    assert second.is_alive(), "the second update did not wait for the first"
-    finish.set()
-    first.join(10)
-    second.join(20)
-    assert not first.is_alive() and not second.is_alive()
+    first = run_in_thread("first", first_update)
+    assert first_inside.wait(10)
+    second = run_in_thread("second", lambda: result.update(
+        zip(("rc", "out"), _update(install, monkeypatch, pip_log=pip_log))))
+    finish(first, second)
+
+    assert probe.log == ["first waits", "first holds", "second waits",
+                         "first releases", "second holds", "second releases"]
     assert result["rc"] == 0
-    assert "Nothing to do" in result["out"]
-    assert pip_log == []
+    assert UP_TO_DATE in result["out"]
+    assert pip_log == [], "the second update reinstalled"
+
+
+def test_update_running_meanwhile_is_finished_not_reported_current(install, monkeypatch):
+    """Another update starts, copies the new version files, then fails at pip.
+
+    An invocation that read the marker before that update wrote it, and the
+    version after, would report "latest version" for an install that is
+    half-updated. Reading both under the update lock rules that out.
+    """
+    import threading
+    from .lock_probe import LockProbe, finish, run_in_thread
+    probe = LockProbe().install(monkeypatch)
+    second_moved = probe.waiting("second")   # set when it tries for the lock, or checks the marker
+    first_inside, first_advanced = threading.Event(), threading.Event()
+    real_unfinished = UpdateCommand._update_unfinished
+
+    def update_unfinished(self):
+        answer = real_unfinished(self)
+        second_moved.set()
+        assert first_advanced.wait(10)
+        return answer
+    monkeypatch.setattr(UpdateCommand, "_update_unfinished", update_unfinished)
+
+    def first_update():
+        with probe.locked(install / ".tito" / UpdateCommand.UPDATE_LOCK):
+            first_inside.set()
+            assert second_moved.wait(10)
+            # Mid-update: marker written, version files committed, pip then fails.
+            safe_io.atomic_write_json(_marker(install), {"target_version": NEW})
+            (install / "pyproject.toml").write_text(_pyproject(NEW))
+            first_advanced.set()
+
+    pip_log, result = [], {}
+    first = run_in_thread("first", first_update)
+    assert first_inside.wait(10)
+    second = run_in_thread("second", lambda: result.update(
+        zip(("rc", "out"), _update(install, monkeypatch, pip_log=pip_log))))
+    finish(first, second)
+
+    assert UP_TO_DATE not in result["out"], "a half-finished update was reported as current"
+    assert result["rc"] == 0 and pip_log == [{"marker_present": True}]
+    assert not _marker(install).exists()
+    assert probe.log == ["first waits", "first holds", "second waits",
+                         "first releases", "second holds", "second releases"]
+
+
+# --- update only ever modifies a TinyTorch install ---
+
+def _unrelated_project(tmp_path):
+    root = tmp_path / "other-project"
+    for d in ("src", "tests"):
+        (root / d).mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "other-app"\nversion = "1.0.0"\n')
+    (root / "src" / "app.py").write_text("print('mine')\n")
+    (root / "tests" / "test_app.py").write_text("def test_ok(): pass\n")
+    return root
+
+
+def _snapshot(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+@pytest.mark.parametrize("argv", [["update", "--yes"], ["system", "update", "--yes"]],
+                         ids=["tito update", "tito system update"])
+def test_update_from_an_unrelated_project_changes_nothing(tmp_path, monkeypatch, capsys, argv):
+    from tito.main import TinyTorchCLI
+    other = _unrelated_project(tmp_path)
+    (other / "sub").mkdir()
+    before = _snapshot(other)
+    monkeypatch.chdir(other / "sub")
+    monkeypatch.setenv("TITO_ALLOW_SYSTEM", "1")
+    monkeypatch.setattr(UpdateCommand, "_get_latest_version", lambda self: (NEW, f"tinytorch-v{NEW}"))
+    monkeypatch.setattr(UpdateCommand, "_download_latest",
+                        lambda self, temp, tag_name=None: _download_into(temp))
+    pip_calls = []
+    real_run = subprocess.run
+    monkeypatch.setattr(update_mod.subprocess, "run",
+                        lambda args, **k: pip_calls.append(args) if "pip" in args else real_run(args, **k))
+
+    rc = TinyTorchCLI().run(argv)
+    out = capsys.readouterr().out
+    assert _snapshot(other) == before, "update modified an unrelated project"
+    # (tito's first-run welcome makes an empty .tito/ wherever it runs; update must add nothing to it)
+    assert not list(other.glob(".tito/*")) and pip_calls == []
+    assert rc != 0
+    assert "This folder is not a TinyTorch install" in out
+
+
+def test_unrelated_project_with_tinytorch_shaped_folders_is_still_refused(tmp_path, monkeypatch):
+    other = _unrelated_project(tmp_path)
+    for d in ("tito", "tinytorch"):
+        (other / d).mkdir()
+    before = _snapshot(other)
+    rc, out = _update(other, monkeypatch)
+    assert _snapshot(other) == before, "update modified an unrelated project"
+    assert rc == 1 and "not a TinyTorch install" in out
+
+
+def test_interrupted_install_identified_by_its_stamp_is_finished(install, monkeypatch):
+    """A damaged pyproject.toml does not hide an install that tito stamped."""
+    safe_io.atomic_write_json(install / ".tito" / "install.json", {"version": OLD})
+    safe_io.atomic_write_json(_marker(install), {"target_version": NEW})
+    (install / "pyproject.toml").write_text("[project\nname = ")
+    rc, out = _update(install, monkeypatch)
+    assert rc == 0, out
+    assert _version_of(install) == NEW and not _marker(install).exists()
+
+
+def test_install_without_tito_folder_is_refused(install, monkeypatch):
+    shutil.rmtree(install / "tito")
+    before = _snapshot(install)
+    rc, out = _update(install, monkeypatch)
+    assert rc == 1 and "no tito/ folder" in out
+    assert _snapshot(install) == before

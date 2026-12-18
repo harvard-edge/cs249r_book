@@ -80,63 +80,69 @@ def test_two_damage_events_in_one_second_keep_both_copies(tmp_path, monkeypatch)
     assert kept == ['{"first": ', '{"second": ', '{"third": ']
 
 
-def _try_lock_in_thread(target):
-    """Start a thread that takes the lock; returns (thread, acquired_event, release_event)."""
-    acquired, release = threading.Event(), threading.Event()
-
-    def contender():
-        with safe_io.locked(target):
-            acquired.set()
-            release.wait(10)
-    t = threading.Thread(target=contender, daemon=True)
-    t.start()
-    return t, acquired, release
-
-
 def test_locked_excludes_a_second_holder_in_the_same_process(tmp_path):
+    from .lock_probe import LockProbe, finish, run_in_thread
     target = tmp_path / "state.json"
-    first, first_in, first_release = _try_lock_in_thread(target)
-    assert first_in.wait(10)
-    second, second_in, second_release = _try_lock_in_thread(target)
-    assert not second_in.wait(0.5), "two holders were inside the lock at once"
-    first_release.set()
-    assert second_in.wait(15), "the lock was never handed over"
-    second_release.set()
-    for t in (first, second):
-        t.join(10)
-        assert not t.is_alive()
+    probe = LockProbe()
+    first_inside = threading.Event()
+
+    def first():
+        with probe.locked(target):
+            first_inside.set()
+            # Hold the lock until the second thread is about to try for it.
+            assert probe.waiting("second").wait(10), "the second thread never tried for the lock"
+
+    def second():
+        with probe.locked(target):
+            pass
+
+    t1 = run_in_thread("first", first)
+    assert first_inside.wait(10)
+    t2 = run_in_thread("second", second)
+    finish(t1, t2)
+    assert probe.log == ["first waits", "first holds", "second waits",
+                         "first releases", "second holds", "second releases"]
 
 
 def test_locked_excludes_another_process(tmp_path):
     """The lock is an OS file lock, so it also holds against a separate tito process."""
+    from .lock_probe import LockProbe, finish, run_in_thread
     target = tmp_path / "state.json"
-    ready = tmp_path / "holder-ready"
+    holder_log = tmp_path / "holder-log"
     tito_root = str(Path(__file__).parent.parent.parent)
     holder = subprocess.Popen(
         [sys.executable, "-c",
          "import sys; sys.path.insert(0, sys.argv[1])\n"
          "from pathlib import Path\n"
          "from tito.core.safe_io import locked\n"
+         "log = Path(sys.argv[3])\n"
          "with locked(Path(sys.argv[2])):\n"
-         "    Path(sys.argv[3]).write_text('x')\n"
-         "    sys.stdin.readline()\n",
-         tito_root, str(target), str(ready)],
+         "    log.write_text('holds\\n')\n"
+         "    sys.stdin.readline()\n"
+         "    log.write_text('holds\\nreleases\\n')\n",
+         tito_root, str(target), str(holder_log)],
         stdin=subprocess.PIPE, text=True)
     try:
         deadline = time.monotonic() + 20
-        while not ready.exists():
+        while not holder_log.exists():
             assert holder.poll() is None, "the holder process exited early"
             assert time.monotonic() < deadline, "the holder process never took the lock"
             time.sleep(0.05)
-        contender, acquired, release = _try_lock_in_thread(target)
-        assert not acquired.wait(0.5), "took a lock another process holds"
-        holder.stdin.write("go\n")
+        probe = LockProbe()
+        seen_when_acquired = []
+
+        def contender():
+            with probe.locked(target):
+                seen_when_acquired.append(holder_log.read_text())
+
+        thread = run_in_thread("contender", contender)
+        assert probe.waiting("contender").wait(10)
+        holder.stdin.write("go\n")   # only now may the holder let go
         holder.stdin.flush()
         assert holder.wait(10) == 0
-        assert acquired.wait(15), "the lock was not released when the holder exited"
-        release.set()
-        contender.join(10)
-        assert not contender.is_alive()
+        finish(thread)
+        assert probe.log == ["contender waits", "contender holds", "contender releases"]
+        assert seen_when_acquired == ["holds\nreleases\n"], "took a lock another process held"
     finally:
         if holder.poll() is None:
             holder.kill()

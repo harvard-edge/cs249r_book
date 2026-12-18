@@ -54,31 +54,28 @@ def test_failed_backup_leaves_damaged_record_untouched(tmp_path, monkeypatch):
 def test_concurrent_exports_keep_both_records(tmp_path, monkeypatch):
     """Two exports that read the record at the same moment must not drop one."""
     import threading
+    from .lock_probe import LockProbe, finish, run_in_thread
     _notebook(tmp_path, "01_tensor")
     _notebook(tmp_path, "02_activations")
-    first_loaded, release = threading.Event(), threading.Event()
+    probe = LockProbe().install(monkeypatch)
+    first_inside = threading.Event()
     real_load = workflow.load_export_records
 
     def load(root):
         records = real_load(root)
-        if threading.current_thread().name == "first":
-            first_loaded.set()        # the first export has read the record...
-            assert release.wait(10)   # ...and holds on before writing it back
-        return records
+        if threading.current_thread().name == "first" and probe.holds():
+            first_inside.set()   # the first export has read the record under the lock...
+            assert probe.waiting("second").wait(10), "the second export never tried for the lock"
+        return records           # ...and writes it back only once the second is trying
     monkeypatch.setattr(workflow, "load_export_records", load)
 
-    first = threading.Thread(name="first", target=workflow.record_module_export,
-                             args=(tmp_path, "01_tensor"))
-    second = threading.Thread(name="second", target=workflow.record_module_export,
-                              args=(tmp_path, "02_activations"))
-    first.start()
-    assert first_loaded.wait(10)
-    second.start()
-    second.join(0.5)   # without the lock the second export finishes here and is then overwritten
-    release.set()
-    for t in (first, second):
-        t.join(10)
-        assert not t.is_alive(), "an export hung"
+    first = run_in_thread("first", workflow.record_module_export, tmp_path, "01_tensor")
+    assert first_inside.wait(10)
+    second = run_in_thread("second", workflow.record_module_export, tmp_path, "02_activations")
+    finish(first, second)
+
+    assert probe.log == ["first waits", "first holds", "second waits",
+                         "first releases", "second holds", "second releases"]
     assert set(real_load(tmp_path)) == {"01", "02"}
 
 
