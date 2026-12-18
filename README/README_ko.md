@@ -274,7 +274,7 @@ All contributions go to [Open Collective](https://opencollective.com/mlsysbook),
 ```bibtex
 @inproceedings{reddi2024mlsysbook,
   title        = {MLSysBook.AI: Principles and Practices of Machine Learning Systems Engineering},
-  author       = {Reddi, Vijay Janapa},
+  author       = {Janapa Reddi, Vijay},
   booktitle    = {2024 International Conference on Hardware/Software Codesign and System Synthesis (CODES+ ISSS)},
   pages        = {41--42},
   year         = {2024},

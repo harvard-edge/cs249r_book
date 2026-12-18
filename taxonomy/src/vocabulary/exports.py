@@ -24,6 +24,8 @@ from .schema import SCHEMA_REL_PATH
 
 NAME = "ML Systems Taxonomy"
 AUTHOR = "Vijay Janapa Reddi"
+# Surname first for BibTeX and CFF; matches the Library of Congress heading.
+AUTHOR_SORT = ("Janapa Reddi", "Vijay")
 # The taxonomy release (identifiers, labels, definitions, relationships, guides) is CC BY 4.0 so courses and
 # companies can reuse it; the book prose keeps its own license (decided 2026-10-28).
 SYMMETRIC_RELATIONS = {"alternative-to", "trades-off"}
@@ -355,7 +357,7 @@ def release_artifacts(root: Path, framework: dict, field: dict, *, portable: boo
 
     bib_status_note = "Editorial draft" if is_draft else ("Release candidate" if is_rc else "Normative release")
     bib = (f"@misc{{mlsys_taxonomy_{version.replace('.', '_').replace('-', '_')}_{digest[:12]},\n"
-           f"  author = {{{AUTHOR}}},\n  title = {{{NAME}}},\n  version = {{{version}}},\n  year = {{{YEAR}}},\n"
+           f"  author = {{{AUTHOR_SORT[0]}, {AUTHOR_SORT[1]}}},\n  title = {{{NAME}}},\n  version = {{{version}}},\n  year = {{{YEAR}}},\n"
            f"  howpublished = {{\\url{{{PAGE_URL}}}}},\n  note = {{{bib_status_note}. Licensed {LICENSE['name']}. {revision}}}\n}}\n")
 
     result = {out / "mlsys-taxonomy.json": (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode(),
@@ -367,7 +369,7 @@ def release_artifacts(root: Path, framework: dict, field: dict, *, portable: boo
     result[out / "mlsys-taxonomy-relations.ttl"] = ("\n".join(relation_ttl) + "\n").encode()
     result[out / "CITATION.cff"] = (
         "cff-version: 1.2.0\nmessage: If you use this taxonomy, please cite it using this metadata.\ntype: dataset\n"
-        f'title: "{NAME}"\nversion: "{version}"\nauthors:\n  - family-names: Reddi\n    given-names: Vijay Janapa\n'
+        f'title: "{NAME}"\nversion: "{version}"\nauthors:\n  - family-names: {AUTHOR_SORT[0]}\n    given-names: {AUTHOR_SORT[1]}\n'
         f'url: "{PAGE_URL}"\nlicense: CC-BY-4.0\n'
         f'identifiers:\n  - type: other\n    value: "{revision}"\n    description: Source YAML SHA-256\n').encode()
     formats = {"mlsys-taxonomy.ttl": "text/turtle", "mlsys-taxonomy-relations.ttl": "text/turtle",

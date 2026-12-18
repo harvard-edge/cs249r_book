@@ -599,11 +599,11 @@ If this curriculum has helped you, there are two simple ways to help it grow.
 
 If a framework, figure, or analysis from the book shaped your work, please cite it so your readers can trace it back. The record to cite is the MIT Press edition of Volume I:
 
-> Reddi, Vijay Janapa. *Introduction to Machine Learning Systems*. MIT Press, 2027. ISBN 978-0-262-05888-9. https://mlsysbook.ai/vol1/
+> Janapa Reddi, Vijay. *Introduction to Machine Learning Systems*. MIT Press, 2027. ISBN 978-0-262-05888-9. https://mlsysbook.ai/vol1/
 
 ```bibtex
 @book{reddi2027intromlsys,
-  author    = {Reddi, Vijay Janapa},
+  author    = {Janapa Reddi, Vijay},
   title     = {Introduction to Machine Learning Systems},
   publisher = {MIT Press},
   year      = {2027},
@@ -626,7 +626,7 @@ The first published description of MLSysBook, an open textbook built together wi
 
 ```bibtex
 @inproceedings{reddi2024,
-  author    = {Reddi, Vijay Janapa},
+  author    = {Janapa Reddi, Vijay},
   title     = {MLSysBook.AI: Principles and Practices of Machine Learning Systems Engineering},
   booktitle = {2024 International Conference on Hardware/Software Codesign and System Synthesis (CODES+ISSS)},
   publisher = {IEEE},
