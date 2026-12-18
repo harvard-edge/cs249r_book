@@ -55,24 +55,53 @@ export default function NapkinCalc({ defaultOpen = false }: { defaultOpen?: bool
   const hw = HARDWARE_SPECS.filter(h => h.tier === 'cloud')[hwIdx] || HARDWARE_SPECS[0];
   const cloudGpus = HARDWARE_SPECS.filter(h => h.tier === 'cloud');
 
+  const COUNT_FIELDS = ['GPUs', 'layers', 'KV heads', 'head dim', 'seq len', 'batch'];
   const compute = () => {
-    const p = parseFloat(paramsB) || 0;
-    const bpp = parseFloat(bytesPerParam) || 2;
-    const t = parseFloat(tokensT) || 1; // trillions, per the "Tokens (T)" label
-    const g = parseInt(numGpus) || 1;
-    const m = parseFloat(mfu) || 0.4;
-    const l = parseInt(layers) || KV_DEFAULT_MODEL.layers;
-    const h = parseInt(kvHeads) || KV_DEFAULT_MODEL.kv_heads;
-    const hd = parseInt(headDim) || KV_DEFAULT_MODEL.hidden_dim / KV_DEFAULT_MODEL.heads;
-    const s = parseInt(seqLen) || 2048;
-    const b = parseInt(batch) || 1;
+    // Parse each field whole: parseInt("1.5") gave 1 and `|| 1` turned 0 into
+    // 1, so invalid inputs printed numbers (2026-12-18, Codex re-audit N7).
+    // A field that is empty, nonfinite, or out of range yields null and the
+    // mode that needs it shows no estimate.
+    const num = (v: string, min = 0, max = Infinity) => {
+      const x = Number(v.trim());
+      return v.trim() !== '' && Number.isFinite(x) && x > min && x <= max ? x : null;
+    };
+    const whole = (v: string) => {
+      const x = num(v);
+      return x !== null && Number.isSafeInteger(x) ? x : null;
+    };
+    const p = num(paramsB);
+    const bpp = num(bytesPerParam);
+    const t = num(tokensT); // trillions, per the "Tokens (T)" label
+    const g = whole(numGpus);
+    const m = num(mfu, 0, 1);
+    const l = whole(layers);
+    const h = whole(kvHeads);
+    const hd = whole(headDim);
+    const s = whole(seqLen);
+    const b = whole(batch);
+    const invalid = (fields: Record<string, number | null>) => {
+      const bad = Object.entries(fields).filter(([, v]) => v === null).map(([k]) => k);
+      if (!bad.length) return null;
+      const notes = [
+        bad.some(k => COUNT_FIELDS.includes(k)) ? 'counts are whole numbers' : '',
+        bad.includes('MFU') ? 'MFU is at most 1' : '',
+      ].filter(Boolean);
+      return {
+        result: 'check inputs',
+        detail: `Enter a positive value for ${bad.join(', ')}${notes.length ? ` (${notes.join('; ')})` : ''}`,
+      };
+    };
 
     switch (mode) {
       case 'model_memory': {
+        const bad = invalid({ params: p, 'bytes/param': bpp });
+        if (bad || p === null || bpp === null) return bad!;
         const mem = FORMULAS.model_memory_gb(p, bpp);
         return { result: `${mem.toFixed(1)} GB`, detail: `${p}B params × ${bpp} bytes = ${mem.toFixed(1)} GB` };
       }
       case 'training_time': {
+        const bad = invalid({ params: p, tokens: t, GPUs: g, MFU: m });
+        if (bad || p === null || t === null || g === null || m === null) return bad!;
         // training_flops() takes tokens_b in BILLIONS; this input is trillions.
         const flops = FORMULAS.training_flops(p, t * 1000);
         const days = FORMULAS.training_time_days(flops, hw.compute_tflops, g, m);
@@ -82,6 +111,8 @@ export default function NapkinCalc({ defaultOpen = false }: { defaultOpen?: bool
         };
       }
       case 'allreduce': {
+        const bad = invalid({ params: p, 'bytes/param': bpp, GPUs: g });
+        if (bad || p === null || bpp === null || g === null) return bad!;
         const gradSize = FORMULAS.model_memory_gb(p, bpp);
         const intraLink = intraNodeLinkFor(hw);
         if (!intraLink) {
@@ -105,6 +136,8 @@ export default function NapkinCalc({ defaultOpen = false }: { defaultOpen?: bool
         };
       }
       case 'kv_cache': {
+        const bad = invalid({ layers: l, 'KV heads': h, 'head dim': hd, 'seq len': s, batch: b, 'bytes/param': bpp });
+        if (bad || l === null || h === null || hd === null || s === null || b === null || bpp === null) return bad!;
         const cache = FORMULAS.kv_cache_mb(l, h, hd, s, b, bpp);
         return {
           result: `${cache.toFixed(0)} MB`,

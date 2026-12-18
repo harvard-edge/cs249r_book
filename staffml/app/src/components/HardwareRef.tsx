@@ -44,11 +44,12 @@ export default function HardwareRef({ defaultOpen = false }: { defaultOpen?: boo
           {activeTab === 'specs' && (
             <div className="space-y-1 max-h-48 overflow-y-auto">
               {HARDWARE_SPECS.map(hw => (
-                <div key={hw.name} className="flex items-center justify-between text-[11px] font-mono py-1 border-b border-border/50 last:border-0">
-                  <span className="text-textPrimary truncate mr-2">{hw.name}</span>
-                  <div className="flex items-center gap-3 text-textSecondary shrink-0">
+                <div key={hw.name} className="flex flex-wrap items-center justify-between gap-x-2 text-[11px] font-mono py-1 border-b border-border/50 last:border-0">
+                  {/* Wrap the specs under the name on narrow panels rather than truncate the name. */}
+                  <span className="text-textPrimary whitespace-nowrap">{hw.name}</span>
+                  <div className="flex items-center gap-3 text-textSecondary shrink-0 ml-auto">
                     <span title={hw.compute_basis === 'listed' ? undefined : `MLSysIM ${hw.compute_basis}`}>
-                      {hw.compute_tflops}T {hw.compute_unit}
+                      {formatRate(hw.compute_tflops, hw.compute_unit)} {hw.compute_unit}
                       {hw.compute_basis !== 'listed' && <span className="text-textTertiary">{hw.compute_basis === 'estimate' ? ' est.' : ' assumed'}</span>}
                     </span>
                     <span>{formatBandwidth(hw.bandwidth_tbs)}</span>
@@ -97,6 +98,15 @@ export default function HardwareRef({ defaultOpen = false }: { defaultOpen?: boo
       )}
     </div>
   );
+}
+
+// Integer formats count operations (TOPS); floating-point formats count
+// FLOPs (TFLOP/s). A bare "T" named neither (2026-12-18, Codex re-audit N19).
+export function formatRate(tera: number, format: string): string {
+  const unit = /^(MX)?INT/i.test(format) ? 'OPS' : 'FLOP/s';
+  if (tera >= 1) return `${tera} T${unit}`;
+  if (tera >= 0.001) return `${+(tera * 1000).toPrecision(3)} G${unit}`;
+  return `${+(tera * 1e6).toPrecision(3)} M${unit}`;
 }
 
 function formatBandwidth(tbs: number): string {

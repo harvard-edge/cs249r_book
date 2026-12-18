@@ -39,6 +39,8 @@ export interface SimResult {
   // Pipeline
   pipelineBubblePct: number; // idle share of pipeline elapsed time
   bubbleTimeMs: number; // elapsed time the bubble adds to an iteration
+  exposedCommMs: number; // AllReduce time not hidden behind backward compute
+  batchSplitsEvenly: boolean; // every DP rank gets a whole, nonzero number of samples
   // Throughput
   iterTimeMs: number;
   tokensPerSec: number;
@@ -117,17 +119,23 @@ export function simulate(config: SimConfig): SimResult {
 
   // Total iteration time (with partial compute-comm overlap: ~30% overlap for well-optimized systems)
   const overlapFactor = 0.7; // 30% of AllReduce overlaps with backward compute
+  // Communication can hide only behind backward compute (about 2/3 of a
+  // training step's FLOPs), so the hidden share is capped by it; before the
+  // 2026-12-18 re-audit (N2) a 138 ms AllReduce "finished" in a 110 ms step.
+  const backwardShare = 2 / 3;
+  const hiddenCommMs = Math.min(allreduceTimeMs * (1 - overlapFactor), computeTimeMs * backwardShare);
+  const exposedCommMs = allreduceTimeMs - hiddenCommMs;
   // The bubble is a share b of pipeline elapsed time, so useful compute is the
   // other (1 - b): the idle time it adds is compute * b / (1 - b).
   const bubbleFraction = pipelineBubblePct / 100;
   const bubbleOverhead = computeTimeMs * bubbleFraction / (1 - bubbleFraction);
-  const overlappedCommMs = allreduceTimeMs * overlapFactor;
-  const iterTimeMs = computeTimeMs + overlappedCommMs + bubbleOverhead;
-  // Communication overhead as a fraction of iteration time. Use the NON-overlapped
-  // contribution (overlappedCommMs) that actually lands in iterTimeMs — the prior
-  // code divided the RAW allreduce time by an iterTime that only counted 70% of
-  // it, so the percentage referenced time the comm didn't fully occupy.
-  const commOverheadPct = iterTimeMs > 0 ? (overlappedCommMs / iterTimeMs) * 100 : 0;
+  const iterTimeMs = computeTimeMs + exposedCommMs + bubbleOverhead;
+  // Communication overhead as a fraction of iteration time: the exposed
+  // (non-hidden) AllReduce time that actually lands in iterTimeMs.
+  const commOverheadPct = iterTimeMs > 0 ? (exposedCommMs / iterTimeMs) * 100 : 0;
+  // A rank cannot hold a fraction of a sample; 64 sequences over DP=512 has no
+  // schedule (2026-12-18 re-audit N14), so the page withholds the estimate.
+  const batchSplitsEvenly = batchSize >= dpDegree && batchSize % dpDegree === 0;
 
   // Throughput
   const tokensPerSec = tokensPerIter / (iterTimeMs / 1000);
@@ -161,7 +169,7 @@ export function simulate(config: SimConfig): SimResult {
     modelMemoryGb, memoryPerGpu, usableMemoryGb, fitsInMemory, tpCrossesNodes,
     flopsPerIter, computeTimeMs,
     dpDegree, gradientSizeGb, allreduceTimeMs, commOverheadPct,
-    pipelineBubblePct, bubbleTimeMs: bubbleOverhead,
+    pipelineBubblePct, bubbleTimeMs: bubbleOverhead, exposedCommMs, batchSplitsEvenly,
     iterTimeMs, tokensPerSec, mfuEffective,
     clusterMtbfHours, checkpointSizeGb, checkpointWriteGbs, checkpointIntervalMin,
     trainingTimeDays,

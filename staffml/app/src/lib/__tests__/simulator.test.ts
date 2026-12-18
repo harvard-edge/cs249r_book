@@ -51,3 +51,26 @@ describe("simulate: pipeline parallelism", () => {
     expect(r.bubbleTimeMs / (r.computeTimeMs + r.bubbleTimeMs)).toBeCloseTo(1 / 3, 12);
   });
 });
+
+// Codex re-audit 2026-12-18, N2 and N14. Expected values rebuilt by hand.
+describe("simulate: communication cannot hide behind more compute than exists", () => {
+  test("256 x H100, TP 4: the iteration is never shorter than its AllReduce", () => {
+    const r = simulate(config({ model: MODEL_CONFIGS[1], numGpus: 256, tpDegree: 4, batchSize: 64, seqLen: 512 }));
+    expect(r.allreduceTimeMs).toBeGreaterThan(r.computeTimeMs); // the case Codex built
+    const hidden = Math.min(0.3 * r.allreduceTimeMs, (2 / 3) * r.computeTimeMs);
+    expect(r.exposedCommMs).toBeCloseTo(r.allreduceTimeMs - hidden, 9);
+    expect(r.iterTimeMs).toBeCloseTo(r.computeTimeMs + r.allreduceTimeMs - hidden, 9);
+    expect(r.iterTimeMs).toBeGreaterThanOrEqual(Math.max(r.computeTimeMs, r.allreduceTimeMs));
+  });
+});
+
+describe("simulate: each data-parallel rank needs whole samples", () => {
+  test("64 sequences over DP = 512 has no schedule", () => {
+    const r = simulate(config({ model: MODEL_CONFIGS[1], numGpus: 2048, tpDegree: 4, batchSize: 64, seqLen: 512 }));
+    expect(r.dpDegree).toBe(512);
+    expect(r.batchSplitsEvenly).toBe(false);
+  });
+  test("64 sequences over DP = 2 splits evenly", () => {
+    expect(simulate(config({ tpDegree: 4 })).batchSplitsEvenly).toBe(true);
+  });
+});

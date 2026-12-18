@@ -35,3 +35,19 @@ describe("NapkinCalc AllReduce uses the selected device's own link", () => {
     expect(screen.getByText("not modeled")).toBeTruthy();
   });
 });
+
+// Codex re-audit 2026-12-18, N7: invalid GPU counts used to print estimates.
+describe("NapkinCalc rejects invalid GPU counts", () => {
+  test.each(["0", "-2", "1.5", "", "abc"])("%j shows no estimate", (value) => {
+    allreduceFor("H100 SXM");
+    fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value } });
+    expect(screen.getByText("check inputs")).toBeTruthy();
+    expect(screen.queryByText(/ ms$/)).toBeNull();
+  });
+
+  test("1e2 is read as 100 GPUs, not 1", () => {
+    allreduceFor("H100 SXM");
+    fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: "1e2" } });
+    expect(screen.getByText(/across 100 GPUs/)).toBeTruthy();
+  });
+});

@@ -165,7 +165,14 @@ export default function SimulatorPage() {
                 OOM: {result.memoryPerGpu.toFixed(1)} GB/GPU exceeds {result.usableMemoryGb.toFixed(1)} GB usable
               </div>
             )}
+            {!result.batchSplitsEvenly && (
+              <div className="p-3 rounded-lg border border-accentRed/30 bg-accentRed/5 flex items-center gap-2 text-sm text-accentRed">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                No estimate: a global batch of {config.batchSize} does not split into whole samples over DP={result.dpDegree}. Raise the batch to a multiple of {result.dpDegree} or lower the DP degree.
+              </div>
+            )}
 
+            {result.batchSplitsEvenly && (<>
             {/* Time breakdown bar */}
             <div className="p-5 rounded-xl border border-border bg-surface/80">
               <h3 className="text-xs font-mono text-textTertiary uppercase mb-4">Iteration Time Breakdown</h3>
@@ -197,7 +204,7 @@ export default function SimulatorPage() {
                 )}
               </div>
               <div className="text-xs font-mono text-textTertiary">
-                Total: {result.iterTimeMs.toFixed(1)} ms/iter | Compute: {result.computeTimeMs.toFixed(1)} ms | Comm: {result.allreduceTimeMs.toFixed(1)} ms raw, {(result.commOverheadPct * result.iterTimeMs / 100).toFixed(1)} ms exposed
+                Total: {result.iterTimeMs.toFixed(1)} ms/iter | Compute: {result.computeTimeMs.toFixed(1)} ms | Comm: {result.allreduceTimeMs.toFixed(1)} ms raw, {result.exposedCommMs.toFixed(1)} ms exposed
                 {result.pipelineBubblePct > 0 && ` | Bubble: ${result.bubbleTimeMs.toFixed(1)} ms (${result.pipelineBubblePct.toFixed(1)}% of pipeline time)`}
               </div>
             </div>
@@ -277,6 +284,8 @@ export default function SimulatorPage() {
               </div>
             </div>
 
+            </>)}
+
             {/* What-if insights */}
             <div className="p-4 rounded-xl border border-border bg-surface/50">
               <h3 className="text-xs font-mono text-textTertiary uppercase mb-3">Diagnosis</h3>
@@ -296,14 +305,14 @@ export default function SimulatorPage() {
                     DP degree would be fractional.
                   </p>
                 )}
-                {result.commOverheadPct > 30 && (
+                {result.batchSplitsEvenly && result.commOverheadPct > 30 && (
                   <p className="flex items-start gap-2">
                     <span className="text-accentRed font-bold shrink-0">!</span>
                     Communication-bound: AllReduce takes {result.commOverheadPct.toFixed(0)}% of iteration time.
                     Try increasing TP degree (reduces DP degree and gradient size) or use gradient compression.
                   </p>
                 )}
-                {result.pipelineBubblePct > 15 && (
+                {result.batchSplitsEvenly && result.pipelineBubblePct > 15 && (
                   <p className="flex items-start gap-2">
                     <span className="text-accentAmber font-bold shrink-0">!</span>
                     Pipeline bubble at {result.pipelineBubblePct.toFixed(0)}%. Increase microbatch count (raise global batch) or reduce PP stages.
@@ -315,13 +324,13 @@ export default function SimulatorPage() {
                     Model does not fit. Increase TP degree, enable activation recomputation, or use ZeRO-3.
                   </p>
                 )}
-                {result.mfuEffective < 30 && result.commOverheadPct < 20 && (
+                {result.batchSplitsEvenly && result.mfuEffective < 30 && result.commOverheadPct < 20 && (
                   <p className="flex items-start gap-2">
                     <span className="text-accentAmber font-bold shrink-0">!</span>
                     Low MFU ({result.mfuEffective.toFixed(0)}%) despite low comm overhead. Check batch size, kernel efficiency, or data loading pipeline.
                   </p>
                 )}
-                {result.commOverheadPct <= 30 && result.pipelineBubblePct <= 15 && result.fitsInMemory && result.mfuEffective >= 30 && (
+                {result.batchSplitsEvenly && result.commOverheadPct <= 30 && result.pipelineBubblePct <= 15 && result.fitsInMemory && result.mfuEffective >= 30 && (
                   <p className="flex items-start gap-2">
                     <span className="text-accentGreen font-bold shrink-0">✓</span>
                     Configuration looks healthy. MFU: {result.mfuEffective.toFixed(1)}%, Comm: {result.commOverheadPct.toFixed(0)}%, Memory: {result.memoryPerGpu.toFixed(1)}/{result.usableMemoryGb.toFixed(1)} GB usable.
