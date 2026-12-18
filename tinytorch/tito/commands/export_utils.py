@@ -263,8 +263,17 @@ def convert_py_to_notebook(
         venv_jupytext = resolve_venv_tool("jupytext", venv_path)
 
         if venv_jupytext != "jupytext":
-            test_result = subprocess.run([venv_jupytext, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeouts.QUICK)
-            if test_result.returncode == 0:
+            # A venv jupytext that hangs on --version is as unusable as one that
+            # errors: fall back to the system copy in both cases, rather than
+            # letting the conversion's timeout handler below report it.
+            try:
+                probe_ok = subprocess.run(
+                    [venv_jupytext, "--version"], capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", timeout=timeouts.QUICK,
+                ).returncode == 0
+            except subprocess.TimeoutExpired:
+                probe_ok = False
+            if probe_ok:
                 jupytext_path = venv_jupytext
                 console.print(f"[dim]🔧 Using venv jupytext: {venv_jupytext}[/dim]")
             else:

@@ -52,36 +52,42 @@ class NbdevCommand(BaseCommand):
 
         elif args.build_docs:
             console.print("📚 Building documentation from notebooks...")
-            return self._run_nbdev_tool("nbdev-docs", "Docs", console)
+            return self._run_nbdev_tool("nbdev-docs", "Docs", console, "TEST")
 
         elif args.test:
             console.print("🧪 Running notebook tests...")
-            return self._run_nbdev_tool("nbdev-test", "Test", console)
+            return self._run_nbdev_tool("nbdev-test", "Test", console, "TEST")
 
         elif args.clean:
             console.print("🧹 Cleaning notebook outputs...")
-            return self._run_nbdev_tool("nbdev-clean", "Clean", console)
+            return self._run_nbdev_tool("nbdev-clean", "Clean", console, "CONVERT")
 
         else:
             console.print(Panel("[yellow]⚠️  No nbdev action specified. Use --export, --build-docs, --test, or --clean[/yellow]",
                               title="No Action", border_style="yellow"))
             return 1
 
-    def _run_nbdev_tool(self, command: str, label: str, console) -> int:
+    def _run_nbdev_tool(self, command: str, label: str, console, timeout_kind: str) -> int:
         """Run one of nbdev's own CLI tools (nbdev-docs, nbdev-test, nbdev-clean).
 
         nbdev 3.x registers these console scripts with hyphens
         (nbdev-docs, not nbdev_docs); calling the underscore form raises
         FileNotFoundError since it has never existed under that name.
+
+        ``timeout_kind`` picks the budget from tito/core/timeouts.py: nbdev-test
+        executes every notebook and nbdev-docs renders the whole site, so both
+        get the TEST budget rather than the one-module CONVERT budget.
         """
         tool_path = resolve_venv_tool(command)
+        limit = timeouts.timeout_for(timeout_kind)
         try:
             result = subprocess.run(
                 [tool_path], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=timeouts.CONVERT
+                timeout=limit
             )
         except subprocess.TimeoutExpired:
-            console.print(f"[red]❌ {label} did not finish within {timeouts.CONVERT}s and was stopped.[/red]")
+            console.print(f"[red]❌ {label} did not finish within {limit}s and was stopped.[/red]")
+            console.print(f"[dim]Try again, or raise the limit: TITO_TIMEOUT_{timeout_kind}={limit * 2}[/dim]")
             return 1
         except FileNotFoundError:
             console.print(Panel(

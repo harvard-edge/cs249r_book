@@ -1516,6 +1516,7 @@ class MilestoneCommand(BaseCommand):
         # Run the selected parts, recording each part's outcome as it finishes.
         tito_dir = _tito_dir()
         part_outcomes = []  # (part_no, name, passed)
+        unsaved = []  # (part_no, name, passed) that ran but could not be written to disk
         interrupted = False
         for idx, (part_no, (script_name, script_file, script_desc)) in enumerate(zip(selected_parts, scripts_to_run)):
             if len(scripts_to_run) > 1 or n_parts > 1:
@@ -1541,7 +1542,8 @@ class MilestoneCommand(BaseCommand):
             passed = returncode == 0
             part_outcomes.append((part_no, script_name, passed))
             if not args.skip_checks:
-                milestone_tracker.record_part_result(tito_dir, milestone_id, part_no, passed)
+                if not milestone_tracker.record_part_result(tito_dir, milestone_id, part_no, passed)["saved"]:
+                    unsaved.append((part_no, script_name, passed))
 
             if not passed:
                 console.print(f"[yellow]⚠️ Part {part_no} ({script_name}) failed (exit code {returncode})[/yellow]")
@@ -1574,6 +1576,25 @@ class MilestoneCommand(BaseCommand):
 
         if interrupted:
             return 130
+
+        if unsaved:
+            # The script's result is real, but the ledger never heard of it:
+            # say so instead of celebrating or calling the part "recorded".
+            lines = [
+                f"  Part {p}: {name}: " + ("[green]passed[/green]" if ok else "[red]failed[/red]")
+                + ", [bold red]NOT recorded[/bold red]"
+                for p, name, ok in unsaved
+            ]
+            console.print(Panel(
+                "\n".join(lines) + "\n\n"
+                "[red]tito could not save the result to .tito/milestones.json (see the message above).[/red]\n"
+                "[yellow]Your progress did not change.[/yellow]\n\n"
+                f"[dim]Check that .tito/ is writable and the disk has space, then run: "
+                f"tito milestone run {milestone_id}[/dim]",
+                title="Result Not Saved",
+                border_style="red"
+            ))
+            return 1
 
         ledger = milestone_tracker.load(tito_dir)
         missing = milestone_tracker.missing_required_parts(ledger, milestone_id)

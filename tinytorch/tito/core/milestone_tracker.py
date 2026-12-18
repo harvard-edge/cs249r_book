@@ -42,7 +42,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .safe_io import atomic_write_json, read_json, set_aside_unreadable, warn_once
+from .safe_io import atomic_write_json, locked, read_json, set_aside_unreadable, warn_once
 
 SCHEMA_VERSION = 2
 MILESTONES_FILENAME = "milestones.json"
@@ -173,10 +173,22 @@ def record_part_result(tito_dir: Path, milestone_id: str, part: int, passed: boo
                        now: Optional[str] = None) -> Dict[str, Any]:
     """Persist one part's outcome and re-evaluate completion.
 
-    Returns the updated ledger plus ``newly_completed`` (bool) so the caller
-    can decide whether to celebrate.
+    Returns the updated ledger, ``saved`` (bool: the outcome reached disk), and
+    ``newly_completed`` (bool, never True unless saved) so the caller can tell
+    "the part passed" apart from "the pass was recorded".
     """
     now = now or datetime.now().isoformat()
+    # Two `tito milestone run`s at once must not drop each other's results.
+    try:
+        with locked(Path(tito_dir) / MILESTONES_FILENAME):
+            return _record_part_result(tito_dir, milestone_id, part, passed, now)
+    except OSError as e:  # the lock itself (e.g. .tito/ not writable)
+        warn_once(f"milestones-lock:{e}", f"could not save {MILESTONES_FILENAME}: {e}")
+        return {"data": load(tito_dir), "saved": False, "newly_completed": False}
+
+
+def _record_part_result(tito_dir: Path, milestone_id: str, part: int, passed: bool,
+                        now: str) -> Dict[str, Any]:
     data = load(tito_dir)
     parts = data["part_results"].setdefault(milestone_id, {})
     record = dict(parts.get(str(part), {}))
@@ -199,5 +211,5 @@ def record_part_result(tito_dir: Path, milestone_id: str, part: int, passed: boo
             data["total_unlocked"] = len(data["unlocked_milestones"])
         newly_completed = True
 
-    save(tito_dir, data)
-    return {"data": data, "newly_completed": newly_completed}
+    saved = save(tito_dir, data)
+    return {"data": data, "saved": saved, "newly_completed": newly_completed and saved}

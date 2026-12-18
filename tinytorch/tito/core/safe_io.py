@@ -7,19 +7,21 @@ fails and the old code treated that as "no data", so the next save quietly
 erased everything the student had earned. These helpers write to a temporary
 file and rename it over the old one, so a reader sees either the whole old file
 or the whole new file, and they set an unreadable file aside before it can be
-overwritten.
+overwritten. ``locked`` serializes a read-modify-write across processes.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import shutil
 import sys
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional, Set, Tuple
+from typing import Any, Iterator, Optional, Set, Tuple
 
 _WARNED: Set[str] = set()
 
@@ -67,15 +69,57 @@ def set_aside_unreadable(path: Path) -> Optional[Path]:
     """If ``path`` exists but can't be parsed, copy it to ``<name>.unreadable-<stamp>``.
 
     Call this before overwriting a state file. Returns the copy's path, or None
-    if the file was fine, absent, or could not be copied.
+    if the file was fine or absent. Raises OSError if the copy could not be
+    made: the caller must then not overwrite ``path``, because the damaged
+    file would be the only copy of the student's record.
     """
     path = Path(path)
     if not path.exists() or read_json(path)[1] is None:
         return None
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    backup = path.with_name(f"{path.name}.unreadable-{stamp}")
+    # Claim the name with exclusive creation so two damage events in the same
+    # second get -2, -3, ... instead of the second copy replacing the first.
+    for n in itertools.count(1):
+        backup = path.with_name(f"{path.name}.unreadable-{stamp}" + (f"-{n}" if n > 1 else ""))
+        try:
+            open(backup, "xb").close()
+            break
+        except FileExistsError:
+            continue
     try:
         shutil.copy2(path, backup)
-    except OSError:
-        return None
+    except BaseException:
+        backup.unlink(missing_ok=True)  # don't leave an empty or partial "copy"
+        raise
     return backup
+
+
+@contextmanager
+def locked(path: Path) -> Iterator[None]:
+    """Hold an exclusive lock on ``<path>.lock`` for a read-modify-write of ``path``.
+
+    Atomic writes stop a reader from seeing half a file, but two tito
+    processes that both read, change, and write the same file can still lose
+    one change. Wrap the whole read-modify-write in this. The OS drops the lock
+    if the process dies, so a crash never leaves the file locked.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name(f"{path.name}.lock"), "a+b") as f:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            # LK_LOCK retries for about 10 s, then raises OSError.
+            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)

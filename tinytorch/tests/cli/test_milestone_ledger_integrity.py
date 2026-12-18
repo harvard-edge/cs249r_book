@@ -33,3 +33,26 @@ def test_milestone_save_reports_failure(tmp_path):
     assert milestone_tracker.save(blocker / "sub", {}) is False
 
 
+def test_failed_backup_leaves_damaged_ledger_untouched(tmp_path, monkeypatch):
+    """If the damaged file can't be copied aside, saving must not overwrite it."""
+    from tito.core import safe_io
+    path = tmp_path / milestone_tracker.MILESTONES_FILENAME
+    damaged = b'{"schema_version": 2, "completed_milestones": ["01", "0'
+    path.write_bytes(damaged)
+
+    def no_space(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(safe_io.shutil, "copy2", no_space)
+    assert milestone_tracker.save(tmp_path, milestone_tracker.load(tmp_path)) is False
+    assert path.read_bytes() == damaged
+
+
+def test_record_part_result_reports_unsaved_pass(tmp_path, monkeypatch):
+    """A pass that never reached disk must not be reported as a new completion."""
+    def no_space(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(milestone_tracker, "atomic_write_json", no_space)
+    result = milestone_tracker.record_part_result(tmp_path, "01", 1, True)
+    assert result["saved"] is False
+    assert result["newly_completed"] is False
+    assert not (tmp_path / milestone_tracker.MILESTONES_FILENAME).exists()

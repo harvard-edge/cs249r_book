@@ -48,9 +48,8 @@ class UpdateCommand(BaseCommand):
         "datasets",      # Sample datasets
         "bin",           # Entry point scripts
     ]
-    # Files that say which version is installed. They are copied last, and only
-    # if every other step worked (see _commit_version), so a failed update can
-    # never leave the install claiming to be the new version.
+    # Files that say which version is installed. They must be in the download
+    # (checked before anything changes) and are copied after every other file.
     VERSION_FILES = [
         "pyproject.toml",
         "tinytorch/__init__.py",
@@ -74,6 +73,13 @@ class UpdateCommand(BaseCommand):
 
     # Special handling for tinytorch/ package
     # We update __init__.py but preserve core/*.py (student implementations)
+
+    # Written to .tito/ before the first file of the install changes, and
+    # removed only after every step, pip included, has succeeded. While it
+    # exists the install counts as not up to date whatever its version files
+    # say, so a failed or interrupted update is finished by running
+    # `tito system update` again.
+    IN_PROGRESS_MARKER = "update-in-progress.json"
 
     @property
     def name(self) -> str:
@@ -410,7 +416,7 @@ class UpdateCommand(BaseCommand):
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=120
+                timeout=timeouts.INSTALL
             )
             if result.returncode == 0:
                 self.console.print("[dim]  ✓ Reinstalled TinyTorch package[/dim]")
@@ -420,6 +426,11 @@ class UpdateCommand(BaseCommand):
                     f"[yellow]  ⚠ Warning: Package reinstall returned code {result.returncode}: {result.stderr.strip()}[/yellow]"
                 )
                 return False
+        except subprocess.TimeoutExpired:
+            self.console.print(
+                f"[yellow]  ⚠ pip did not finish within {timeouts.INSTALL}s and was stopped "
+                "(raise the limit with TITO_TIMEOUT_INSTALL)[/yellow]")
+            return False
         except Exception as e:
             self.console.print(f"[yellow]  ⚠ Warning: Could not reinstall package: {e}[/yellow]")
             return False
@@ -449,17 +460,27 @@ class UpdateCommand(BaseCommand):
         except Exception:
             pass
 
+    def _marker_path(self) -> Path:
+        return self.config.project_root / ".tito" / self.IN_PROGRESS_MARKER
+
+    def _update_unfinished(self) -> bool:
+        """True if an earlier update started changing files and never finished."""
+        return self._marker_path().exists()
+
+    def _missing_from_download(self, src_root: Path) -> List[str]:
+        """Version files the download lacks. Checked before anything is changed."""
+        return [rel for rel in self.VERSION_FILES if not (src_root / rel).is_file()]
+
     def _commit_version(self, src_root: Path, project_root: Path, version: Optional[str]) -> bool:
         """Copy the version-bearing files and stamp .tito/install.json.
 
-        Run last and only after every other update step succeeded.
+        Run after every other file step succeeded. A failure part-way leaves
+        the in-progress marker in place, so the next update redoes all of it.
         """
         from ...core.safe_io import atomic_write_json
         try:
             for rel in self.VERSION_FILES:
-                src_file = src_root / rel
-                if src_file.exists():
-                    shutil.copy2(src_file, project_root / rel)
+                shutil.copy2(src_root / rel, project_root / rel)
             atomic_write_json(project_root / ".tito" / "install.json", {
                 "version": version,
                 "updated_at": datetime.now().isoformat(),
@@ -470,30 +491,37 @@ class UpdateCommand(BaseCommand):
             self.console.print(f"[yellow]  ⚠ Could not record the new version: {e}[/yellow]")
             return False
 
+    def _say_unfinished(self) -> None:
+        self.console.print()
+        self.console.print(
+            "[yellow]The update did not finish. Your modules/, tinytorch/core/ and progress "
+            "were not touched (a backup is in .tito/backups/). Fix the problem above and run "
+            "`tito system update` again: it will finish the update.[/yellow]")
+
     def _run_update(self, tag_name: Optional[str] = None, latest_version: Optional[str] = None) -> bool:
         """
         Perform in-place update while preserving student work.
 
-        1. Create backup snapshot
-        2. Download latest to temp directory
-        3. Copy updateable directories/files
-        4. Special handling for tinytorch/ package
-        5. Reinstall pip package
-        6. Verify completed modules
+        1. Download the new version to a temp directory and check it is complete
+        2. Create a backup snapshot (no backup, no update)
+        3. Write the in-progress marker
+        4. Copy updateable directories/files and the tinytorch/ package files
+        5. Copy the version files and stamp install.json
+        6. Reinstall the pip package
+        7. Remove the marker, then verify completed modules
+
+        Steps 1-3 change nothing in the install, so a failure there needs no
+        repair. From step 4 on, any failure stops the update with the marker
+        left in place, and the next `tito system update` runs it again.
         """
+        from ...core.safe_io import atomic_write_json
         project_root = self.config.project_root
-        success = True
 
         # Create temp directory for download
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)
 
-            # Step 1: Create backup snapshot
-            self.console.print()
-            self.console.print("[bold]Creating backup snapshot...[/bold]")
-            self._create_backup()
-
-            # Step 2: Download latest
+            # Step 1: Download latest and check it before touching anything
             self.console.print()
             self.console.print("[bold]Downloading latest version...[/bold]")
             if not self._download_latest(temp_path, tag_name=tag_name):
@@ -503,12 +531,36 @@ class UpdateCommand(BaseCommand):
             src_root = temp_path / "repo" / self.SPARSE_PATH
 
             if not src_root.exists():
-                self.console.print("[red]Error: Downloaded files not found[/red]")
+                self.console.print("[red]Error: Downloaded files not found. Nothing was changed.[/red]")
+                return False
+            missing = self._missing_from_download(src_root)
+            if missing:
+                self.console.print(
+                    f"[red]Error: the download is incomplete (missing {', '.join(missing)}). "
+                    "Nothing was changed.[/red]")
                 return False
 
-            # Step 3: Update directories
+            # Step 2: Create backup snapshot. Without one, the update does not start.
+            self.console.print()
+            self.console.print("[bold]Creating backup snapshot...[/bold]")
+            if self._create_backup() is None:
+                self.console.print("[red]Without a backup the update did not start. Nothing was changed.[/red]")
+                return False
+
+            # Step 3: From here on the install changes; mark it in progress first.
+            try:
+                atomic_write_json(self._marker_path(), {
+                    "target_version": latest_version,
+                    "started_at": datetime.now().isoformat(),
+                })
+            except OSError as e:
+                self.console.print(f"[red]Could not write to .tito/ ({e}). Nothing was changed.[/red]")
+                return False
+
+            # Step 4: Update directories, individual files, and the tinytorch/ package
             self.console.print()
             self.console.print("[bold]Updating files...[/bold]")
+            success = True
 
             for dir_name in self.UPDATE_DIRS:
                 src_dir = src_root / dir_name
@@ -516,41 +568,41 @@ class UpdateCommand(BaseCommand):
                 if not self._update_directory(src_dir, dst_dir, dir_name):
                     success = False
 
-            # Step 4: Update individual files
             for file_name in self.UPDATE_FILES:
                 src_file = src_root / file_name
                 dst_file = project_root / file_name
                 if not self._update_file(src_file, dst_file, file_name):
                     success = False
 
-            # Step 5: Special handling for tinytorch/ package
             src_pkg = src_root / "tinytorch"
             dst_pkg = project_root / "tinytorch"
             if not self._update_tinytorch_package(src_pkg, dst_pkg):
                 success = False
 
-            # Step 6: Commit the new version, but only if every step above worked.
-            # Otherwise the old version stays, and the next `tito system update`
-            # sees it is still behind and tries again.
-            if success:
-                if not self._commit_version(src_root, project_root, latest_version):
-                    success = False
-            else:
-                self.console.print()
-                self.console.print(
-                    "[yellow]Some files could not be updated, so the version number was left "
-                    "unchanged. Fix the problem above and run `tito system update` again.[/yellow]")
+            # Steps 5-6: version files, then pip. Each runs only if everything
+            # before it worked; any failure leaves the marker for the retry.
+            if not success or not self._commit_version(src_root, project_root, latest_version):
+                self._say_unfinished()
+                return False
 
-            # Step 6b: Reinstall package in development mode
             self.console.print()
             self.console.print("[bold]Reinstalling dependencies...[/bold]")
             if not self._reinstall_package():
-                success = False
+                self._say_unfinished()
+                return False
 
-            # Step 7: Verify completed modules
+            # Step 7: Every step worked; only now is the update finished.
+            try:
+                self._marker_path().unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                # Harmless: the next update would just run again.
+                self.console.print(f"[dim]  Could not remove {self.IN_PROGRESS_MARKER}: {e}[/dim]")
+
             self._verify_completed_modules()
 
-        return success
+        return True
 
     def run(self, args: Namespace) -> int:
         """Execute update command."""
@@ -574,10 +626,12 @@ class UpdateCommand(BaseCommand):
             self.console.print("[dim]Check your internet connection and try again.[/dim]")
             return 1
 
-        # Compare versions
+        # Compare versions. An unfinished earlier update means the version files
+        # cannot be trusted, so it always counts as "update available".
         comparison = self._compare_versions(current_version, latest_version)
+        unfinished = self._update_unfinished()
 
-        if comparison >= 0:
+        if comparison >= 0 and not unfinished:
             # Up to date or ahead
             self.console.print()
             self.console.print(Panel(
@@ -587,10 +641,12 @@ class UpdateCommand(BaseCommand):
             ))
             return 0
 
-        # Update available
+        # Update available (or an earlier one to finish)
+        headline = ("[yellow]⚠️  A previous update did not finish[/yellow]" if unfinished
+                    else "[yellow]⬆️  Update available[/yellow]")
         self.console.print()
         self.console.print(Panel(
-            f"[yellow]⬆️  Update available[/yellow]\n\n"
+            f"{headline}\n\n"
             f"Current: [dim]v{current_version}[/dim]\n"
             f"Latest:  [green]v{latest_version}[/green]",
             border_style="yellow"
@@ -637,8 +693,8 @@ class UpdateCommand(BaseCommand):
         else:
             self.console.print()
             self.console.print(Panel(
-                "[yellow]⚠️  Update completed with some warnings[/yellow]\n\n"
-                "[dim]Check the messages above for details.[/dim]",
+                "[yellow]⚠️  Update did not finish[/yellow]\n\n"
+                "[dim]Check the messages above, then run `tito system update` again.[/dim]",
                 border_style="yellow"
             ))
             return 1

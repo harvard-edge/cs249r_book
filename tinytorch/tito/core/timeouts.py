@@ -3,9 +3,10 @@ One place that decides how long tito waits for an outside program.
 
 A subprocess with no timeout can hang forever on a dead network connection, a
 credential prompt, or a stuck tool, and the student sees a frozen terminal.
-Every non-interactive ``subprocess.run`` in tito passes one of these values.
-Programs the student is meant to watch or interact with (milestone scripts,
-Jupyter in the foreground) deliberately have no limit and do not use this file.
+Non-interactive subprocess calls in the student-facing commands use these
+values; tests/cli/test_subprocess_timeouts.py lists the files it checks and
+fails on any untimed call in them. Programs the student is meant to watch or
+interact with (milestone scripts, Jupyter) deliberately have no limit.
 
 Each value can be overridden with an environment variable, in seconds, for
 slow machines or networks: ``TITO_TIMEOUT_NETWORK=600``.
@@ -25,7 +26,7 @@ _DEFAULTS = {
 
 
 def timeout_for(kind: str) -> int:
-    """Seconds to wait for a ``kind`` of subprocess, honouring TITO_TIMEOUT_<KIND>."""
+    """Seconds to wait for a ``kind`` of subprocess, honoring TITO_TIMEOUT_<KIND>."""
     default = _DEFAULTS[kind]
     raw = os.environ.get(f"TITO_TIMEOUT_{kind}")
     if raw:

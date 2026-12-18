@@ -35,6 +35,7 @@ from rich.console import Console, Group
 from rich.rule import Rule
 
 from ..base import BaseCommand
+from ...core import timeouts
 from ...core.modules import get_module_mapping, normalize_module_number
 
 
@@ -166,7 +167,7 @@ class ModuleTestCommand(BaseCommand):
                 errors="replace",
                 cwd=self.config.project_root,
                 env=self._scoped_test_env(module_number),
-                timeout=300,
+                timeout=timeouts.TEST,
             )
 
             # Always show pytest output for educational value
@@ -181,7 +182,8 @@ class ModuleTestCommand(BaseCommand):
                 return False, result.stderr or result.stdout
 
         except subprocess.TimeoutExpired:
-            return False, "Pytest timeout (>5 minutes)"
+            return False, (f"Tests did not finish within {timeouts.TEST}s and were stopped. "
+                           "Check your code for an infinite loop, or raise the limit with TITO_TIMEOUT_TEST.")
         except Exception as e:
             return False, f"Pytest execution failed: {str(e)}"
 
@@ -271,7 +273,7 @@ class ModuleTestCommand(BaseCommand):
                 errors="replace",
                 cwd=self.config.project_root,
                 env=self._scoped_test_env(module_number),
-                timeout=600,  # 10 minute timeout for integration tests
+                timeout=timeouts.TEST,
             )
 
             if result.stdout:
@@ -285,7 +287,8 @@ class ModuleTestCommand(BaseCommand):
                 return False, result.stderr or result.stdout
 
         except subprocess.TimeoutExpired:
-            return False, "Integration tests timeout (>10 minutes)"
+            return False, (f"Integration tests did not finish within {timeouts.TEST}s and were stopped. "
+                           "Check your code for an infinite loop, or raise the limit with TITO_TIMEOUT_TEST.")
         except Exception as e:
             return False, f"Integration tests failed: {str(e)}"
 

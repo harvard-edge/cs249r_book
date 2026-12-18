@@ -114,39 +114,32 @@ def load_export_records(project_root: Path) -> dict:
     return modules if isinstance(modules, dict) else {}
 
 
-def _installed_version() -> Optional[str]:
-    try:
-        from tinytorch import __version__
-        return __version__
-    except Exception:
-        return None
-
-
 def record_module_export(project_root: Path, module_name: str) -> None:
     """Remember the fingerprint of the notebook that was just exported."""
     import json
     from datetime import datetime
+    from ...core.safe_io import atomic_write_json, locked, set_aside_unreadable
     number = module_name.split("_", 1)[0]
     notebook = student_notebook_path(project_root, module_name)
     fingerprint = notebook_export_fingerprint(notebook)
     if fingerprint is None:
         return
-    records = load_export_records(project_root)
-    records[number] = {
-        "module": module_name,
-        # POSIX form, so the record reads the same on every OS (Windows CI
-        # caught backslashes, 2026-09-30).
-        "notebook": notebook.relative_to(project_root).as_posix(),
-        "sha256": fingerprint,
-        "exported_at": datetime.now().isoformat(),
-        # Which tinytorch built this export, so a later update can tell old exports from new.
-        "tinytorch_version": _installed_version(),
-    }
-    from ...core.safe_io import atomic_write_json, set_aside_unreadable
     path = _export_record_path(project_root)
     try:
-        set_aside_unreadable(path)  # keep a damaged record instead of erasing it
-        atomic_write_json(path, {"modules": records})
+        # Lock the read-modify-write so two tito processes exporting at once
+        # cannot each write back a record that lacks the other's module.
+        with locked(path):
+            records = load_export_records(project_root)
+            records[number] = {
+                "module": module_name,
+                # POSIX form, so the record reads the same on every OS (Windows CI
+                # caught backslashes, 2026-09-30).
+                "notebook": notebook.relative_to(project_root).as_posix(),
+                "sha256": fingerprint,
+                "exported_at": datetime.now().isoformat(),
+            }
+            set_aside_unreadable(path)  # keep a damaged record; raises if it can't
+            atomic_write_json(path, {"modules": records})
     except OSError as e:
         print(f"tito: could not save the export record: {e}", file=sys.stderr)
 
@@ -1318,7 +1311,8 @@ class ModuleWorkflowCommand(BaseCommand):
             verdict_file = Path(verdict_dir) / "verdict.json"
             cmd = [sys.executable, notebook_runner.__file__,
                    str(notebook_path.absolute()), json.dumps(contract["tests"]), str(verdict_file)]
-            # Bound notebook execution just as the standalone module-test command did.
+            # Student code can loop forever, so this is bounded by the same
+            # configurable TEST budget as the integration tests below.
             try:
                 result = subprocess.run(
                     cmd,
@@ -1329,10 +1323,11 @@ class ModuleWorkflowCommand(BaseCommand):
                     errors="replace",
                     cwd=project_root,
                     env=env,
-                    timeout=300,
+                    timeout=timeouts.TEST,
                 )
             except subprocess.TimeoutExpired:
-                error = "Notebook tests timed out after 300 seconds; check for a nonterminating loop or unexpectedly large workload."
+                error = (f"Notebook tests did not finish within {timeouts.TEST}s and were stopped. "
+                         "Check your code for an infinite loop, or raise the limit with TITO_TIMEOUT_TEST.")
                 if verbose:
                     self.console.print(f"[red]❌ {error}[/red]")
                 return {'passed': 0, 'failed': 1,

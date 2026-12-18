@@ -249,3 +249,19 @@ def test_milestone_test_exits_nonzero_when_requirements_missing(project):
     (project / ".tito" / "progress.json").write_text(json.dumps({"completed_modules": []}))
     cmd, _ = _cmd(project)
     assert cmd._handle_test_command(Namespace(milestone_id="01")) != 0
+
+
+def test_pass_that_cannot_be_saved_is_reported_as_not_recorded(project, monkeypatch):
+    """The script passed but milestones.json could not be written: no celebration,
+    no "(recorded)", and a non-zero exit so the student knows progress did not move."""
+    from tito.core import milestone_tracker
+
+    def no_space(*a, **k):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(milestone_tracker, "atomic_write_json", no_space)
+    rc, out = run(project, "01")
+    assert rc == 1
+    assert "NOT recorded" in out
+    assert "MILESTONE ACHIEVED" not in out
+    assert "(recorded)" not in out
+    assert completed(project) == []
