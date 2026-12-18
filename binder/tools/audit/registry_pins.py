@@ -125,10 +125,34 @@ def _displayed(value) -> tuple[float, float]:
 # Codex re-audit N4: "Two GPUs" with value 999 used to pass).
 # "twice", "triples", and "fourfold" added 2026-12-18 (final S3 triage: the book
 # writes guarded ratios as words, and "fourfold" has no word boundary after "four").
+# Extended 2026-12-18 (final whole-book re-sweep: 169 correct numbers written as
+# words could not be pinned): every cardinal to ninety-nine, "-fold" multiples,
+# and the fractions the book writes ("half", "a third", "two thirds", "a quarter").
+# A fraction is compared at the pin value's displayed precision ("0.33" names "a third").
+_UNITS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+          "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+          "eighteen", "nineteen"]
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70,
+         "eighty": 80, "ninety": 90}
+
+
+def _cardinal_words() -> dict[str, float]:
+    words: dict[str, float] = {w: float(i) for i, w in enumerate(_UNITS)}
+    for t, tv in _TENS.items():
+        words[t] = float(tv)
+        for i in range(1, 10):
+            words[f"{t}-{_UNITS[i]}"] = float(tv + i)
+    return words
+
+
+_CARDINALS = _cardinal_words()
 _NUMBER_WORDS = {
-    "two and a half": 2.5, "a thousand": 1000, "one": 1, "two": 2, "three": 3, "four": 4,
-    "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-    "twice": 2, "triples": 3, "fourfold": 4,
+    **_CARDINALS,
+    **{f"{w}fold": v for w, v in _CARDINALS.items() if v >= 2 and "-" not in w},
+    "hundredfold": 100, "a hundred": 100, "one hundred": 100, "a thousand": 1000,
+    "two and a half": 2.5, "twice": 2, "doubles": 2, "triples": 3, "quadruples": 4,
+    "half": 0.5, "one half": 0.5, "a third": 1 / 3, "one third": 1 / 3, "two thirds": 2 / 3,
+    "a quarter": 0.25, "one quarter": 0.25, "three quarters": 0.75,
 }
 
 
@@ -307,8 +331,9 @@ def _value_in_quote(pin: dict) -> bool:
     """True when the quote shows the pin's value as a whole number, or its spelled-out words."""
     if pin.get("spelled"):
         named = _spelled_number(pin["spelled"])
+        shown, half_unit = _displayed(pin["value"])
         return (pin["spelled"] in pin["quote"] and named is not None
-                and math.isclose(named, _displayed(pin["value"])[0]))
+                and (math.isclose(named, shown) or abs(named - shown) <= half_unit))
     text = pin["quote"].replace("{,}", ",").replace("\\,", ",")
     return re.search(rf"(?<![\d.]){re.escape(str(pin['value']))}(?![\d]|\.\d)", text) is not None
 

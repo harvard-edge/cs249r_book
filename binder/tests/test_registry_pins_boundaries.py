@@ -70,6 +70,10 @@ def test_json_escape_decodes_like_the_literal_character():
 @pytest.mark.parametrize("words, value", [
     ("twice the TF32 peak", 2), ("Each fourfold increase", 4), ("at five workers", 5),
     ("by seven workers", 7), ("three Linux boards", 3), ("triples review spend", 3),
+    # 2026-12-18 final re-sweep: cardinals to 99, -fold, and fractions.
+    ("twenty-three people", 23), ("sixteen FP32 values", 16), ("fifteen nodes", 15),
+    ("the roughly ninefold gap", 9), ("falls threefold", 3), ("half the power draw", 0.5),
+    ("nearly a third of", 1 / 3), ("one quarter as much", 0.25), ("two thirds of", 2 / 3),
 ])
 def test_spelled_words_name_their_value(words, value):
     assert rp._spelled_number(words) == value
@@ -77,6 +81,16 @@ def test_spelled_words_name_their_value(words, value):
 
 def test_fourfold_is_not_read_as_unrelated_text():
     assert rp._spelled_number("a foursome") is None
+
+
+def test_ordinal_third_is_not_a_fraction():
+    assert rp._spelled_number("the third layer") is None
+
+
+def test_fraction_matches_at_displayed_precision_only():
+    pin = {"quote": "nearly a third of runs", "spelled": "a third", "value": "0.33"}
+    assert rp._value_in_quote(pin)
+    assert not rp._value_in_quote({**pin, "value": "0.35"})
 
 
 # 2026-12-18 (Codex gate 14): swapping a track record's napkin math and common
