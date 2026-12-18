@@ -191,3 +191,21 @@ def test_module_test_command_uses_the_test_budget(tmp_path, monkeypatch):
     assert ok is False
     assert seen == [1234]
     assert "TITO_TIMEOUT_TEST" in message
+
+
+def test_module_test_run_prints_the_timeout_diagnostic(tmp_path, monkeypatch):
+    """Through `tito module test 01`: a timed-out phase says why and how to raise the limit."""
+    from tito.commands.module import test as module_test
+    (tmp_path / "tests" / "01_tensor").mkdir(parents=True)
+
+    def run(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+    monkeypatch.setattr(module_test.subprocess, "run", run)
+    cmd = _quiet(module_test.ModuleTestCommand(CLIConfig.from_project_root(tmp_path)))
+    args = Namespace(module_number="01", all=False, verbose=False, unit_only=False,
+                     no_integration=True, stop_on_fail=False)
+    assert cmd.run(args) == 1
+    out = cmd.console.file.getvalue()
+    assert f"Module tests did not finish within {timeouts.TEST}s" in out
+    assert "TITO_TIMEOUT_TEST" in out
+    assert "Phase 2 FAILED" in out

@@ -54,7 +54,9 @@ def test_commit_version_stamps_install(tmp_path):
 
 # --- a failed update is finished by running `tito system update` again ---
 
-OLD, NEW = "0.1.0", "0.2.0"
+# Far from the repo's own version, so a version read from anywhere but the
+# install under test cannot pass for it.
+OLD, NEW = "98.0.0", "99.0.0"
 UP_TO_DATE = "You're on the latest version"
 
 
@@ -63,7 +65,7 @@ def _pyproject(version):
 
 
 def _version_of(root):
-    """What `tinytorch.__version__` reports for this install: pyproject.toml's [project].version."""
+    """The test's own reading of the install's version (for assertions only)."""
     return re.search(r'version = "([^"]+)"', (root / "pyproject.toml").read_text()).group(1)
 
 
@@ -93,17 +95,27 @@ def _download_into(temp_dir, drop=()):
     return True
 
 
-def _update(root, monkeypatch, pip_rc=0, drop=()):
-    """Run `tito system update --yes` against ``root`` with the network and pip faked."""
+def _marker(root):
+    return root / ".tito" / UpdateCommand.IN_PROGRESS_MARKER
+
+
+def _update(root, monkeypatch, pip_rc=0, drop=(), pip_log=None):
+    """Run `tito system update --yes` against ``root``.
+
+    Only the network (tag lookup, download) and pip are faked; the installed
+    version is discovered for real. Each pip call appends to ``pip_log``
+    whether the in-progress marker existed at that moment.
+    """
     cmd = UpdateCommand(CLIConfig.from_project_root(root))
     cmd.console = Console(file=io.StringIO(), force_terminal=False, color_system=None, width=200)
-    monkeypatch.setattr(cmd, "_get_current_version", lambda: _version_of(root))
     monkeypatch.setattr(cmd, "_get_latest_version", lambda: (NEW, f"tinytorch-v{NEW}"))
     monkeypatch.setattr(cmd, "_download_latest", lambda temp, tag_name=None: _download_into(temp, drop))
     real_run = subprocess.run
 
     def run(args, **kwargs):
         if "pip" in args:
+            if pip_log is not None:
+                pip_log.append({"marker_present": _marker(root).exists()})
             return subprocess.CompletedProcess(args, pip_rc, "", "" if pip_rc == 0 else "pip: no network")
         return real_run(args, **kwargs)
     monkeypatch.setattr(update_mod.subprocess, "run", run)
@@ -156,10 +168,13 @@ def test_failed_update_is_retried_not_reported_up_to_date(install, monkeypatch, 
     assert (install / "modules" / "work.ipynb").read_text() == "student notebook\n"
 
     # The fault is gone. Running the update again must finish it, whatever the
-    # version files say after the failed attempt.
-    rc, out = _update(install, monkeypatch)
+    # version files say after the failed attempt, reinstalling before it
+    # declares the update finished.
+    pip_log = []
+    rc, out = _update(install, monkeypatch, pip_log=pip_log)
     assert UP_TO_DATE not in out, f"after a failed {step}, the retry was refused:\n{out}"
     assert rc == 0, out
+    assert pip_log == [{"marker_present": True}], "the retry must reinstall before clearing the marker"
     assert _version_of(install) == NEW
     assert (install / "src" / "a.py").read_text() == "new\n"
     assert json.loads((install / ".tito" / "install.json").read_text())["version"] == NEW
@@ -170,7 +185,7 @@ def test_failed_update_is_retried_not_reported_up_to_date(install, monkeypatch, 
 
     # The failed run told the student how to recover, and nothing is left pending.
     assert "run `tito system update` again" in failed_out
-    assert not (install / ".tito" / UpdateCommand.IN_PROGRESS_MARKER).exists()
+    assert not _marker(install).exists()
 
 
 @pytest.mark.parametrize("missing", ["pyproject.toml", "tinytorch/__init__.py"])
@@ -180,7 +195,7 @@ def test_incomplete_download_changes_nothing(install, monkeypatch, missing):
     assert "Nothing was changed" in out
     assert _version_of(install) == OLD
     assert (install / "src" / "a.py").read_text() == "old\n"
-    assert not (install / ".tito" / UpdateCommand.IN_PROGRESS_MARKER).exists()
+    assert not _marker(install).exists()
 
 
 def test_failed_backup_stops_the_update(install, monkeypatch):
@@ -195,3 +210,105 @@ def test_failed_backup_stops_the_update(install, monkeypatch):
     assert "Nothing was changed" in out
     assert _version_of(install) == OLD
     assert (install / "src" / "a.py").read_text() == "old\n"
+
+
+def test_failed_marker_creation_changes_nothing(install, monkeypatch):
+    from tito.core import safe_io
+    real = safe_io.atomic_write_json
+    def write(path, data):
+        if Path(path).name == UpdateCommand.IN_PROGRESS_MARKER:
+            raise OSError("read-only file system")
+        return real(path, data)
+    monkeypatch.setattr(safe_io, "atomic_write_json", write)
+    pip_log = []
+    rc, out = _update(install, monkeypatch, pip_log=pip_log)
+    assert rc == 1
+    assert "Nothing was changed" in out
+    assert _version_of(install) == OLD
+    assert (install / "src" / "a.py").read_text() == "old\n"
+    assert pip_log == []
+
+
+def test_failed_marker_removal_says_installed_but_cleanup_failed(install, monkeypatch):
+    real_unlink = Path.unlink
+    def unlink(self, *a, **k):
+        if self.name == UpdateCommand.IN_PROGRESS_MARKER:
+            raise PermissionError("access denied")
+        return real_unlink(self, *a, **k)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    rc, out = _update(install, monkeypatch)
+    assert rc == 1
+    assert _version_of(install) == NEW
+    assert "The new version is installed" in out
+    assert "Delete this file yourself" in out and str(_marker(install)) in out
+    assert "Update did not finish" not in out
+    assert _marker(install).exists()
+
+
+@pytest.fixture
+def student_package_on_path(install, monkeypatch):
+    """Make `import tinytorch` resolve to the install's own package, as it does for a student."""
+    def ours(name):
+        return name == "tinytorch" or name.startswith("tinytorch.")
+    for name in [n for n in sys.modules if ours(n)]:
+        monkeypatch.delitem(sys.modules, name)   # restored when monkeypatch undoes
+    monkeypatch.syspath_prepend(str(install))
+    yield
+    for name in [n for n in sys.modules if ours(n)]:
+        del sys.modules[name]                    # drop the broken install's modules
+
+
+def test_marked_install_with_broken_student_code_still_retries(install, monkeypatch, student_package_on_path):
+    """A SyntaxError in the student's exported code must not block the repair.
+
+    The failed update got as far as the version files (so they say NEW) and
+    left its marker. The version is discovered for real, not mocked.
+    """
+    import importlib
+    (install / "pyproject.toml").write_text(_pyproject(NEW))
+    (install / "tinytorch" / "__init__.py").write_text("from .core.tensor import Tensor\n")
+    (install / "tinytorch" / "core" / "tensor.py").write_text("def Tensor(:\n")  # a student's typo
+    _marker(install).write_text("{}")
+    with pytest.raises(SyntaxError):
+        importlib.import_module("tinytorch")   # the setup really is broken on import
+    for name in [n for n in sys.modules if n == "tinytorch" or n.startswith("tinytorch.")]:
+        del sys.modules[name]
+
+    pip_log = []
+    rc, out = _update(install, monkeypatch, pip_log=pip_log)
+    assert UP_TO_DATE not in out
+    assert rc == 0, out
+    assert pip_log == [{"marker_present": True}]
+    assert not _marker(install).exists()
+    assert (install / "tinytorch" / "core" / "tensor.py").read_text() == "def Tensor(:\n"
+
+
+def test_second_update_waits_and_then_finds_nothing_to_do(install, monkeypatch):
+    """Updates are serialized; the one that waited rechecks and does not reinstall."""
+    import threading
+    from tito.core.safe_io import locked
+    holding, finish = threading.Event(), threading.Event()
+
+    def first_update():
+        with locked(install / ".tito" / UpdateCommand.UPDATE_LOCK):
+            holding.set()
+            assert finish.wait(10)
+            (install / "pyproject.toml").write_text(_pyproject(NEW))  # it installed NEW
+
+    first = threading.Thread(target=first_update, daemon=True)
+    first.start()
+    assert holding.wait(10)
+    pip_log, result = [], {}
+    second = threading.Thread(
+        target=lambda: result.update(zip(("rc", "out"), _update(install, monkeypatch, pip_log=pip_log))),
+        daemon=True)
+    second.start()
+    second.join(0.5)
+    assert second.is_alive(), "the second update did not wait for the first"
+    finish.set()
+    first.join(10)
+    second.join(20)
+    assert not first.is_alive() and not second.is_alive()
+    assert result["rc"] == 0
+    assert "Nothing to do" in result["out"]
+    assert pip_log == []

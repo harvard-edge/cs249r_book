@@ -2171,51 +2171,27 @@ class ModuleWorkflowCommand(BaseCommand):
     def _check_milestone_unlocks(self, module_name: str) -> None:
         """Show newly runnable milestones after completing a module."""
         try:
-            import json
-            from datetime import datetime
             from rich import box
+            from ...core import milestone_tracker
             from ..milestone import MILESTONE_SCRIPTS, _required_modules_for
 
             completed = {int(mid) for mid in self.get_progress_data()["completed_modules"]}
-
-            milestones_file = self.config.project_root / ".tito" / "milestones.json"
-            milestones_file.parent.mkdir(parents=True, exist_ok=True)
-            if milestones_file.exists():
-                try:
-                    with open(milestones_file, 'r', encoding='utf-8') as f:
-                        milestone_progress = json.load(f)
-                except Exception:
-                    milestone_progress = {}
-            else:
-                milestone_progress = {}
-
-            unlocked = set(milestone_progress.get("unlocked_milestones", []))
-            completed_milestones = set(milestone_progress.get("completed_milestones", []))
-            newly_unlocked = []
-
-            for milestone_id, milestone in sorted(MILESTONE_SCRIPTS.items()):
-                if milestone_id in unlocked or milestone_id in completed_milestones:
-                    continue
-                required = set(_required_modules_for(milestone))
-                if required.issubset(completed):
-                    unlocked.add(milestone_id)
-                    newly_unlocked.append((milestone_id, milestone))
-
-            if not newly_unlocked:
+            runnable = [
+                milestone_id for milestone_id, milestone in sorted(MILESTONE_SCRIPTS.items())
+                if set(_required_modules_for(milestone)).issubset(completed)
+            ]
+            # Locked, atomic, and keeps a damaged ledger aside (milestone_tracker).
+            result = milestone_tracker.record_unlocks(self.config.project_root / ".tito", runnable)
+            if not result["saved"]:
+                self.console.print()
+                self.console.print(
+                    "[yellow]Note: tito could not update .tito/milestones.json (see the message "
+                    "above), so newly unlocked milestones were not recorded. Your module "
+                    "completion is saved.[/yellow]")
                 return
 
-            milestone_progress["unlocked_milestones"] = sorted(unlocked)
-            milestone_progress["completed_milestones"] = sorted(completed_milestones)
-            milestone_progress.setdefault("unlock_dates", {})
-            for milestone_id, _ in newly_unlocked:
-                milestone_progress["unlock_dates"][milestone_id] = datetime.now().isoformat()
-            milestone_progress["total_unlocked"] = len(unlocked)
-            milestone_progress.setdefault("achievements", [])
-
-            with open(milestones_file, 'w', encoding='utf-8') as f:
-                json.dump(milestone_progress, f, indent=2)
-
-            for milestone_id, milestone in newly_unlocked:
+            for milestone_id in result["newly_unlocked"]:
+                milestone = MILESTONE_SCRIPTS[milestone_id]
                 self.console.print()
                 self.console.print(Panel.fit(
                     f"[bold green]Milestone ready to run[/bold green]\n\n"

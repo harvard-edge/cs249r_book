@@ -4,7 +4,10 @@ Tests for the crash-safe write helpers in tito.core.safe_io.
 
 import json
 import os
+import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -77,23 +80,63 @@ def test_two_damage_events_in_one_second_keep_both_copies(tmp_path, monkeypatch)
     assert kept == ['{"first": ', '{"second": ', '{"third": ']
 
 
-def test_locked_serializes_a_read_modify_write(tmp_path):
-    """While one holder has the lock, another waits instead of interleaving."""
-    import threading
-    import time
-    target = tmp_path / "state.json"
-    events = []
+def _try_lock_in_thread(target):
+    """Start a thread that takes the lock; returns (thread, acquired_event, release_event)."""
+    acquired, release = threading.Event(), threading.Event()
 
-    def holder(name, hold):
+    def contender():
         with safe_io.locked(target):
-            events.append(f"{name} in")
-            time.sleep(hold)
-            events.append(f"{name} out")
+            acquired.set()
+            release.wait(10)
+    t = threading.Thread(target=contender, daemon=True)
+    t.start()
+    return t, acquired, release
 
-    a = threading.Thread(target=holder, args=("a", 0.3))
-    a.start()
-    time.sleep(0.05)  # let a take the lock first
-    b = threading.Thread(target=holder, args=("b", 0))
-    b.start()
-    a.join(); b.join()
-    assert events == ["a in", "a out", "b in", "b out"]
+
+def test_locked_excludes_a_second_holder_in_the_same_process(tmp_path):
+    target = tmp_path / "state.json"
+    first, first_in, first_release = _try_lock_in_thread(target)
+    assert first_in.wait(10)
+    second, second_in, second_release = _try_lock_in_thread(target)
+    assert not second_in.wait(0.5), "two holders were inside the lock at once"
+    first_release.set()
+    assert second_in.wait(15), "the lock was never handed over"
+    second_release.set()
+    for t in (first, second):
+        t.join(10)
+        assert not t.is_alive()
+
+
+def test_locked_excludes_another_process(tmp_path):
+    """The lock is an OS file lock, so it also holds against a separate tito process."""
+    target = tmp_path / "state.json"
+    ready = tmp_path / "holder-ready"
+    tito_root = str(Path(__file__).parent.parent.parent)
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "import sys; sys.path.insert(0, sys.argv[1])\n"
+         "from pathlib import Path\n"
+         "from tito.core.safe_io import locked\n"
+         "with locked(Path(sys.argv[2])):\n"
+         "    Path(sys.argv[3]).write_text('x')\n"
+         "    sys.stdin.readline()\n",
+         tito_root, str(target), str(ready)],
+        stdin=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 20
+        while not ready.exists():
+            assert holder.poll() is None, "the holder process exited early"
+            assert time.monotonic() < deadline, "the holder process never took the lock"
+            time.sleep(0.05)
+        contender, acquired, release = _try_lock_in_thread(target)
+        assert not acquired.wait(0.5), "took a lock another process holds"
+        holder.stdin.write("go\n")
+        holder.stdin.flush()
+        assert holder.wait(10) == 0
+        assert acquired.wait(15), "the lock was not released when the holder exited"
+        release.set()
+        contender.join(10)
+        assert not contender.is_alive()
+    finally:
+        if holder.poll() is None:
+            holder.kill()

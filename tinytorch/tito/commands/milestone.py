@@ -551,43 +551,6 @@ class MilestoneSystem:
 
         return status
 
-    def check_milestone_unlock(self, completed_module: str) -> dict:
-        """Check if completing a module unlocks a milestone."""
-        result = {
-            "milestone_unlocked": False,
-            "milestone_id": None,
-            "milestone_data": None,
-            "celebration_needed": False
-        }
-
-        completed_num = _module_progress_to_int(completed_module)
-
-        # Find milestones made runnable by this completed module.
-        for milestone_id, milestone in self.MILESTONES.items():
-            trigger_module = milestone.get("trigger_module")
-            if trigger_module:
-                should_check = trigger_module == completed_module
-            else:
-                required_modules = _required_modules_for(milestone)
-                should_check = bool(required_modules) and completed_num == max(required_modules)
-
-            if should_check:
-                status = self.get_milestone_status()
-                milestone_status = status["milestones"][milestone_id]
-
-                if milestone_status["can_unlock"]:
-                    # Unlock the milestone!
-                    self._unlock_milestone(milestone_id)
-                    result.update({
-                        "milestone_unlocked": True,
-                        "milestone_id": milestone_id,
-                        "milestone_data": milestone,
-                        "celebration_needed": True
-                    })
-                break
-
-        return result
-
     def run_milestone_test(self, milestone_id: str) -> dict:
         """Run tests to validate milestone achievement."""
         if milestone_id not in self.MILESTONES:
@@ -629,17 +592,6 @@ class MilestoneSystem:
             "victory_condition": milestone.get("victory_condition", "")
         }
 
-    def _unlock_milestone(self, milestone_id: str) -> None:
-        """Record milestone unlock in progress tracking."""
-        milestone_data = self._get_milestone_progress_data()
-
-        if milestone_id not in milestone_data["unlocked_milestones"]:
-            milestone_data["unlocked_milestones"].append(milestone_id)
-            milestone_data["unlock_dates"][milestone_id] = datetime.now().isoformat()
-            milestone_data["total_unlocked"] = len(milestone_data["unlocked_milestones"])
-
-        self._save_milestone_progress_data(milestone_data)
-
     def _is_module_completed(self, module_name: str) -> bool:
         """Check if a module ("01", 1 or "01_tensor") has been completed."""
         from ..core.progress import module_id, read_progress
@@ -649,9 +601,6 @@ class MilestoneSystem:
     def _get_milestone_progress_data(self) -> dict:
         """Read the milestone ledger (normalized; see tito/core/milestone_tracker.py)."""
         return milestone_tracker.load(_tito_dir())
-
-    def _save_milestone_progress_data(self, milestone_data: dict) -> None:
-        milestone_tracker.save(_tito_dir(), milestone_data)
 
 
 class MilestoneCommand(BaseCommand):
@@ -1585,11 +1534,15 @@ class MilestoneCommand(BaseCommand):
                 + ", [bold red]NOT recorded[/bold red]"
                 for p, name, ok in unsaved
             ]
+            # In a multi-part run some parts may have saved; only say nothing
+            # changed when none did.
+            effect = ("Your progress did not change." if len(unsaved) == len(part_outcomes)
+                      else "The parts listed above were not recorded.")
             console.print(Panel(
                 "\n".join(lines) + "\n\n"
                 "[red]tito could not save the result to .tito/milestones.json (see the message above).[/red]\n"
-                "[yellow]Your progress did not change.[/yellow]\n\n"
-                f"[dim]Check that .tito/ is writable and the disk has space, then run: "
+                f"[yellow]{effect}[/yellow]\n\n"
+                "[dim]Check that .tito/ is writable and the disk has space, then run: "
                 f"tito milestone run {milestone_id}[/dim]",
                 title="Result Not Saved",
                 border_style="red"

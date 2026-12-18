@@ -54,23 +54,31 @@ def test_failed_backup_leaves_damaged_record_untouched(tmp_path, monkeypatch):
 def test_concurrent_exports_keep_both_records(tmp_path, monkeypatch):
     """Two exports that read the record at the same moment must not drop one."""
     import threading
-    import time
     _notebook(tmp_path, "01_tensor")
     _notebook(tmp_path, "02_activations")
+    first_loaded, release = threading.Event(), threading.Event()
     real_load = workflow.load_export_records
 
-    def slow_load(root):
+    def load(root):
         records = real_load(root)
-        time.sleep(0.3)  # widen the read-modify-write window
+        if threading.current_thread().name == "first":
+            first_loaded.set()        # the first export has read the record...
+            assert release.wait(10)   # ...and holds on before writing it back
         return records
-    monkeypatch.setattr(workflow, "load_export_records", slow_load)
+    monkeypatch.setattr(workflow, "load_export_records", load)
 
-    threads = [threading.Thread(target=workflow.record_module_export, args=(tmp_path, m))
-               for m in ("01_tensor", "02_activations")]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    first = threading.Thread(name="first", target=workflow.record_module_export,
+                             args=(tmp_path, "01_tensor"))
+    second = threading.Thread(name="second", target=workflow.record_module_export,
+                              args=(tmp_path, "02_activations"))
+    first.start()
+    assert first_loaded.wait(10)
+    second.start()
+    second.join(0.5)   # without the lock the second export finishes here and is then overwritten
+    release.set()
+    for t in (first, second):
+        t.join(10)
+        assert not t.is_alive(), "an export hung"
     assert set(real_load(tmp_path)) == {"01", "02"}
 
 

@@ -265,3 +265,25 @@ def test_pass_that_cannot_be_saved_is_reported_as_not_recorded(project, monkeypa
     assert "MILESTONE ACHIEVED" not in out
     assert "(recorded)" not in out
     assert completed(project) == []
+
+
+def test_mixed_saves_name_only_the_unrecorded_parts(project, monkeypatch):
+    """Part 1 saves, Part 2 does not: don't claim progress is unchanged."""
+    from tito.core import milestone_tracker
+    real_write = milestone_tracker.atomic_write_json
+    writes = []
+
+    def second_write_fails(path, data):
+        writes.append(path)
+        if len(writes) == 2:
+            raise OSError("No space left on device")
+        return real_write(path, data)
+    monkeypatch.setattr(milestone_tracker, "atomic_write_json", second_write_fails)
+    rc, out = run(project, "03")
+    assert rc == 1
+    assert "The parts listed above were not recorded." in out
+    assert "Your progress did not change" not in out
+    assert "Part 2" in out and "NOT recorded" in out
+    assert ledger(project)["part_results"]["03"]["1"]["status"] == "passed"
+    assert "2" not in ledger(project)["part_results"]["03"]
+    assert "03" not in completed(project)

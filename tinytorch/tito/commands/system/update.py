@@ -80,6 +80,12 @@ class UpdateCommand(BaseCommand):
     # say, so a failed or interrupted update is finished by running
     # `tito system update` again.
     IN_PROGRESS_MARKER = "update-in-progress.json"
+    # Held (via safe_io.locked) for a whole update, so two updates never
+    # interleave or clear each other's marker. Never the marker itself.
+    UPDATE_LOCK = "system-update"
+
+    # _run_update outcomes
+    UPDATED, FAILED, CLEANUP_FAILED = "updated", "failed", "cleanup-failed"
 
     @property
     def name(self) -> str:
@@ -109,12 +115,10 @@ class UpdateCommand(BaseCommand):
         return tuple(int(n) for n in nums) if nums else (0,)
 
     def _get_current_version(self) -> str:
-        """Get current version from tinytorch package."""
-        try:
-            from tinytorch import __version__
-            return __version__
-        except ImportError:
-            return "unknown"
+        """The installed version, read from text: importing tinytorch would run the
+        student's code, and a bug there must not stop the update that repairs it."""
+        from ...core.version import tinytorch_version
+        return tinytorch_version(self.config.project_root) or "unknown"
 
     def _extract_best_tag(self, tags: List[Dict[str, Any]]) -> Tuple[Optional[str], Optional[str]]:
         """Find the semver-highest tinytorch-v* tag from a tag list."""
@@ -498,7 +502,7 @@ class UpdateCommand(BaseCommand):
             "were not touched (a backup is in .tito/backups/). Fix the problem above and run "
             "`tito system update` again: it will finish the update.[/yellow]")
 
-    def _run_update(self, tag_name: Optional[str] = None, latest_version: Optional[str] = None) -> bool:
+    def _run_update(self, tag_name: Optional[str] = None, latest_version: Optional[str] = None) -> str:
         """
         Perform in-place update while preserving student work.
 
@@ -513,6 +517,9 @@ class UpdateCommand(BaseCommand):
         Steps 1-3 change nothing in the install, so a failure there needs no
         repair. From step 4 on, any failure stops the update with the marker
         left in place, and the next `tito system update` runs it again.
+
+        Returns UPDATED, FAILED, or CLEANUP_FAILED (everything installed, but
+        the marker could not be removed).
         """
         from ...core.safe_io import atomic_write_json
         project_root = self.config.project_root
@@ -525,27 +532,27 @@ class UpdateCommand(BaseCommand):
             self.console.print()
             self.console.print("[bold]Downloading latest version...[/bold]")
             if not self._download_latest(temp_path, tag_name=tag_name):
-                return False
+                return self.FAILED
 
             # Source is the downloaded tinytorch/ subdirectory
             src_root = temp_path / "repo" / self.SPARSE_PATH
 
             if not src_root.exists():
                 self.console.print("[red]Error: Downloaded files not found. Nothing was changed.[/red]")
-                return False
+                return self.FAILED
             missing = self._missing_from_download(src_root)
             if missing:
                 self.console.print(
                     f"[red]Error: the download is incomplete (missing {', '.join(missing)}). "
                     "Nothing was changed.[/red]")
-                return False
+                return self.FAILED
 
             # Step 2: Create backup snapshot. Without one, the update does not start.
             self.console.print()
             self.console.print("[bold]Creating backup snapshot...[/bold]")
             if self._create_backup() is None:
                 self.console.print("[red]Without a backup the update did not start. Nothing was changed.[/red]")
-                return False
+                return self.FAILED
 
             # Step 3: From here on the install changes; mark it in progress first.
             try:
@@ -555,7 +562,7 @@ class UpdateCommand(BaseCommand):
                 })
             except OSError as e:
                 self.console.print(f"[red]Could not write to .tito/ ({e}). Nothing was changed.[/red]")
-                return False
+                return self.FAILED
 
             # Step 4: Update directories, individual files, and the tinytorch/ package
             self.console.print()
@@ -583,26 +590,32 @@ class UpdateCommand(BaseCommand):
             # before it worked; any failure leaves the marker for the retry.
             if not success or not self._commit_version(src_root, project_root, latest_version):
                 self._say_unfinished()
-                return False
+                return self.FAILED
 
             self.console.print()
             self.console.print("[bold]Reinstalling dependencies...[/bold]")
             if not self._reinstall_package():
                 self._say_unfinished()
-                return False
+                return self.FAILED
 
             # Step 7: Every step worked; only now is the update finished.
+            marker = self._marker_path()
             try:
-                self._marker_path().unlink()
-            except FileNotFoundError:
-                pass
+                marker.unlink(missing_ok=True)
             except OSError as e:
-                # Harmless: the next update would just run again.
-                self.console.print(f"[dim]  Could not remove {self.IN_PROGRESS_MARKER}: {e}[/dim]")
+                # The install is complete, but while the marker exists every
+                # later check reports an unfinished update. Say exactly that.
+                self.console.print()
+                self.console.print(
+                    f"[yellow]The new version is installed, but tito could not remove its "
+                    f"update-in-progress marker ({e}).[/yellow]\n"
+                    f"[yellow]Delete this file yourself: {marker}[/yellow]\n"
+                    "[dim]Until it is gone, `tito system update` will keep reinstalling.[/dim]")
+                return self.CLEANUP_FAILED
 
             self._verify_completed_modules()
 
-        return True
+        return self.UPDATED
 
     def run(self, args: Namespace) -> int:
         """Execute update command."""
@@ -611,6 +624,10 @@ class UpdateCommand(BaseCommand):
         self.console.print()
         self.console.print("[bold]🔄 Tiny🔥Torch Update[/bold]")
         self.console.print()
+
+        # An unfinished earlier update means the version files cannot be
+        # trusted, so check for it first; it always counts as "update available".
+        unfinished = self._update_unfinished()
 
         # Get current version
         current_version = self._get_current_version()
@@ -626,10 +643,7 @@ class UpdateCommand(BaseCommand):
             self.console.print("[dim]Check your internet connection and try again.[/dim]")
             return 1
 
-        # Compare versions. An unfinished earlier update means the version files
-        # cannot be trusted, so it always counts as "update available".
         comparison = self._compare_versions(current_version, latest_version)
-        unfinished = self._update_unfinished()
 
         if comparison >= 0 and not unfinished:
             # Up to date or ahead
@@ -680,8 +694,29 @@ class UpdateCommand(BaseCommand):
                 self.console.print("[dim]Update cancelled.[/dim]")
                 return 0
 
-        # Run update
-        if self._run_update(tag_name=tag_name, latest_version=latest_version):
+        # Run update, one at a time per install. Another update may have run
+        # while we checked or asked, so look again once we hold the lock.
+        from contextlib import ExitStack
+        from ...core.safe_io import locked
+        with ExitStack() as hold:
+            try:
+                hold.enter_context(locked(self.config.project_root / ".tito" / self.UPDATE_LOCK))
+            except OSError as e:
+                self.console.print()
+                self.console.print(f"[red]Could not start the update: another update may be running ({e}).[/red]")
+                self.console.print("[dim]Wait for it to finish, then run `tito system update` again.[/dim]")
+                return 1
+            if (not self._update_unfinished()
+                    and self._compare_versions(self._get_current_version(), latest_version) >= 0):
+                self.console.print()
+                self.console.print("[green]Another `tito system update` already installed "
+                                   f"v{latest_version}. Nothing to do.[/green]")
+                return 0
+            outcome = self._run_update(tag_name=tag_name, latest_version=latest_version)
+
+        if outcome == self.CLEANUP_FAILED:
+            return 1
+        if outcome == self.UPDATED:
             self.console.print()
             self.console.print(Panel(
                 f"[green]✅ TinyTorch updated successfully[/green]\n\n"

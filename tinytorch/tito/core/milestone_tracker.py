@@ -25,7 +25,8 @@ File format (schema 2) adds two keys to the historical layout::
 ``status``/``timestamp`` describe the latest run of that part; ``passed_at``
 is present only once the part has passed at least once. ``completed_milestones``
 and ``completion_dates`` keep their old meaning, but are written only by
-:func:`record_part_result` when the completion rule is satisfied.
+:func:`record_part_result` when the completion rule is satisfied. Every write
+goes through :func:`_update_ledger` (lock, load, change, save).
 
 Legacy files (no ``schema_version``) are read without crashing and without
 inventing part passes. A legacy completion is kept only for a milestone that
@@ -40,7 +41,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .safe_io import atomic_write_json, locked, read_json, set_aside_unreadable, warn_once
 
@@ -169,6 +170,28 @@ def completed_ids(data: Dict[str, Any]) -> List[str]:
     return list(data.get("completed_milestones", []))
 
 
+def _update_ledger(tito_dir: Path, change) -> Tuple[Dict[str, Any], bool, Dict[str, Any]]:
+    """Apply ``change`` to the ledger and save it, all under the ledger lock.
+
+    Every writer of milestones.json goes through here, so two tito processes
+    (a `milestone run` and a `module complete`, say) never drop each other's
+    update, and a damaged ledger is always set aside before it is replaced.
+    ``change(data)`` edits ``data`` in place and returns a dict of results for
+    the caller, or None if it changed nothing (then nothing is written).
+    Returns ``(data, saved, results)``.
+    """
+    try:
+        with locked(Path(tito_dir) / MILESTONES_FILENAME):
+            data = load(tito_dir)
+            results = change(data)
+            if results is None:
+                return data, True, {}
+            return data, save(tito_dir, data), results
+    except OSError as e:  # the lock itself (e.g. .tito/ not writable)
+        warn_once(f"milestones-lock:{e}", f"could not save {MILESTONES_FILENAME}: {e}")
+        return load(tito_dir), False, {}
+
+
 def record_part_result(tito_dir: Path, milestone_id: str, part: int, passed: bool,
                        now: Optional[str] = None) -> Dict[str, Any]:
     """Persist one part's outcome and re-evaluate completion.
@@ -178,38 +201,56 @@ def record_part_result(tito_dir: Path, milestone_id: str, part: int, passed: boo
     "the part passed" apart from "the pass was recorded".
     """
     now = now or datetime.now().isoformat()
-    # Two `tito milestone run`s at once must not drop each other's results.
-    try:
-        with locked(Path(tito_dir) / MILESTONES_FILENAME):
-            return _record_part_result(tito_dir, milestone_id, part, passed, now)
-    except OSError as e:  # the lock itself (e.g. .tito/ not writable)
-        warn_once(f"milestones-lock:{e}", f"could not save {MILESTONES_FILENAME}: {e}")
-        return {"data": load(tito_dir), "saved": False, "newly_completed": False}
+
+    def change(data: Dict[str, Any]) -> Dict[str, Any]:
+        parts = data["part_results"].setdefault(milestone_id, {})
+        record = dict(parts.get(str(part), {}))
+        record["status"] = "passed" if passed else "failed"
+        record["timestamp"] = now
+        if passed:
+            record["passed_at"] = now
+        parts[str(part)] = record
+
+        newly_completed = False
+        if not is_complete(data, milestone_id) and not missing_required_parts(data, milestone_id):
+            data["completed_milestones"].append(milestone_id)
+            data["completion_dates"][milestone_id] = now
+            legacy = data.get("unverified_legacy_completions")
+            if legacy and milestone_id in legacy:
+                legacy.remove(milestone_id)
+            _mark_unlocked(data, milestone_id, now)
+            newly_completed = True
+        return {"newly_completed": newly_completed}
+
+    data, saved, results = _update_ledger(tito_dir, change)
+    return {"data": data, "saved": saved,
+            "newly_completed": saved and results.get("newly_completed", False)}
 
 
-def _record_part_result(tito_dir: Path, milestone_id: str, part: int, passed: bool,
-                        now: str) -> Dict[str, Any]:
-    data = load(tito_dir)
-    parts = data["part_results"].setdefault(milestone_id, {})
-    record = dict(parts.get(str(part), {}))
-    record["status"] = "passed" if passed else "failed"
-    record["timestamp"] = now
-    if passed:
-        record["passed_at"] = now
-    parts[str(part)] = record
+def record_unlocks(tito_dir: Path, milestone_ids: List[str],
+                   now: Optional[str] = None) -> Dict[str, Any]:
+    """Mark milestones as unlocked (runnable) unless already unlocked or complete.
 
-    newly_completed = False
-    if not is_complete(data, milestone_id) and not missing_required_parts(data, milestone_id):
-        data["completed_milestones"].append(milestone_id)
-        data["completion_dates"][milestone_id] = now
-        legacy = data.get("unverified_legacy_completions")
-        if legacy and milestone_id in legacy:
-            legacy.remove(milestone_id)
-        if milestone_id not in data["unlocked_milestones"]:
-            data["unlocked_milestones"].append(milestone_id)
-            data["unlock_dates"][milestone_id] = now
-            data["total_unlocked"] = len(data["unlocked_milestones"])
-        newly_completed = True
+    Returns the ledger, ``saved``, and ``newly_unlocked`` (the ids this call
+    added). Nothing is written when there is nothing new.
+    """
+    now = now or datetime.now().isoformat()
 
-    saved = save(tito_dir, data)
-    return {"data": data, "saved": saved, "newly_completed": newly_completed and saved}
+    def change(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        new = [m for m in milestone_ids
+               if m not in data["unlocked_milestones"] and m not in data["completed_milestones"]]
+        if not new:
+            return None
+        for milestone_id in new:
+            _mark_unlocked(data, milestone_id, now)
+        return {"newly_unlocked": new}
+
+    data, saved, results = _update_ledger(tito_dir, change)
+    return {"data": data, "saved": saved, "newly_unlocked": results.get("newly_unlocked", [])}
+
+
+def _mark_unlocked(data: Dict[str, Any], milestone_id: str, now: str) -> None:
+    if milestone_id not in data["unlocked_milestones"]:
+        data["unlocked_milestones"].append(milestone_id)
+        data["unlock_dates"][milestone_id] = now
+        data["total_unlocked"] = len(data["unlocked_milestones"])

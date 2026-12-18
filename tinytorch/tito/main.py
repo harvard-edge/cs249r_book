@@ -44,6 +44,7 @@ from .core.virtual_env_manager import get_venv_bin_dir, get_venv_path
 from .core.console import get_console, print_banner, print_error, print_ascii_logo
 from .core.exceptions import TinyTorchCLIError
 from .core.theme import Theme
+from .core.version import tinytorch_version
 from rich.markup import escape
 from rich.panel import Panel
 from .commands.base import BaseCommand
@@ -59,52 +60,10 @@ from .commands.dev import DevCommand
 from .commands.olympics import OlympicsCommand
 from .commands.system.update import UpdateCommand
 
-def _version_from_pyproject(pyproject_path: Path):
-    """Return [project].version if this pyproject belongs to tinytorch, else None."""
-    try:
-        content = pyproject_path.read_text(encoding='utf-8')
-    except (OSError, UnicodeDecodeError):
-        return None
-    section, name, version = None, None, None
-    for raw in content.splitlines():
-        line = raw.strip()
-        if line.startswith("["):
-            section = line.strip("[]").strip()
-            continue
-        if section != "project" or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        key, value = key.strip(), value.strip().strip('"').strip("'")
-        if key == "name":
-            name = value
-        elif key == "version":
-            version = value
-    return version if name == "tinytorch" and version else None
-
-
 # Same resolution as tinytorch.__version__ so `tito --version` and the package agree.
 def _get_version() -> str:
-    """Return the TinyTorch version for `tito --version`.
-
-    Order of precedence:
-      1. ``pyproject.toml`` next to the package, when it belongs to the
-         ``tinytorch`` project (a repo checkout / editable install -- the file
-         is the source of truth and may be ahead of stale install metadata).
-      2. ``importlib.metadata.version("tinytorch")`` (an installed wheel, which
-         ships no pyproject.toml).
-    """
-    version = _version_from_pyproject(Path(__file__).parent.parent / "pyproject.toml")
-    if version:
-        return version
-    try:
-        from importlib.metadata import version as _dist_version, PackageNotFoundError
-        try:
-            return _dist_version("tinytorch")
-        except PackageNotFoundError:
-            pass
-    except ImportError:
-        pass
-    return "unknown"
+    """Return the TinyTorch version for `tito --version` (see tito/core/version.py)."""
+    return tinytorch_version(Path(__file__).parent.parent) or "unknown"
 
 __version__ = _get_version()
 
