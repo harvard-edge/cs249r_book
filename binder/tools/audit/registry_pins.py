@@ -740,8 +740,9 @@ _SIGN_WORD = re.compile(r"(?<![A-Za-z])(?:minus|negative)[\s\u00a0\u2010-\u2015-
 def _entity_char(ref: str) -> str | None:
     """The character an HTML entity names, for the spaces and minus signs the
     checker reads through ("&nbsp;", "&#x2009;", "&ThinSpace;", "&minus;")."""
-    # Every HTML5 name is resolved, so "&NonBreakingSpace;" and "&ensp;" read
-    # as spaces like "&nbsp;" (Codex gate 28 checker S2-3).
+    # Every HTML5 name is resolved, so "&NonBreakingSpace;", "&emsp13;" and the
+    # two-character "&ThickSpace;" read as spaces like "&nbsp;" (Codex gate 28
+    # checker S2-3, gate 29 S2-1).
     if ref.startswith("#"):
         try:
             ch = chr(int(ref[2:], 16) if ref[1:2] in "xX" else int(ref[1:]))
@@ -749,11 +750,11 @@ def _entity_char(ref: str) -> str | None:
             return None
     else:
         ch = html.entities.html5.get(ref + ";")
-        if ch is None or len(ch) != 1:
+        if not ch:
             return None
-    if ch in "-\u2212":
+    if ch in ("-", "\u2212"):
         return "\u2212"
-    return " " if unicodedata.category(ch) == "Zs" else None
+    return " " if all(unicodedata.category(c) == "Zs" for c in ch) else None
 
 
 def _decode_spacing(text: str) -> str:
@@ -762,19 +763,31 @@ def _decode_spacing(text: str) -> str:
     def one(m):
         ch = _entity_char(m.group(1))
         return m.group(0) if ch is None else " " * (len(m.group(0)) - 1) + ch
-    return re.sub(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z]+);", one, text)
+    return re.sub(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);", one, text)
 
 
-_OPERATOR_WORDS = {"times", "by", "over", "to", "and", "or", "than", "of", "at", "is", "in", "per", "from", "with"}
+# Units a number can carry before a subtracting minus: an SI symbol with an
+# optional prefix (micro as U+00B5 or Greek U+03BC), compounds such as "GB/s",
+# and the unit words prose spells out. Any other word after a number ("p99
+# was", "Stage 2 reports") is not a unit, so a minus after it signs the next
+# number (Codex gate 29 S2-2).
+_UNIT_SYMBOL = (r"(?:[pnu\u00b5\u03bcmckMGTPE]?(?:s|m|g|W|Wh|J|Hz|B|b|bit|V|A|N|Pa|K|L|FLOPs?|ops?|"
+                r"OPS|FLOPS|IOPS|bps|Bps)|min|h|hr|°C|°F|%|x|×|dB|ppm|rpm|kph|mph|USD|\$)")
+_UNIT_WORDS = ("percent|percentage points?|points?|seconds?|minutes?|hours?|days?|weeks?|months?|years?|"
+               "milliseconds?|microseconds?|nanoseconds?|bytes?|bits?|tokens?|watts?|kilowatts?|megawatts?|"
+               "joules?|meters?|millimeters?|kilometers?|centimeters?|grams?|kilograms?|degrees?|volts?|"
+               "amps?|newtons?|steps?|samples?|requests?|calls?|GPUs?|nodes?|dollars?|cents?|tasks?")
+_UNIT_AFTER_NUMBER = re.compile(r"\d[\d,.]*\s*(?:" + _UNIT_SYMBOL + r"(?:/" + _UNIT_SYMBOL + r")*|(?:"
+                                + _UNIT_WORDS + r"))$", re.I)
 
 
 def _number_unit_before(prefix: str) -> bool:
-    """Whether ``prefix`` ends in a number and its unit, so a minus sign or the
-    word "minus" after it subtracts: "124 ms − 62", "124 ms minus 62" (Codex
-    gate 27 S2-3, gate 28 checker S2-3). Operator words after a number do not
-    count as units: "2 times − 3" keeps the sign."""
-    unit = re.search(r"\d[\d,.]*\s*([A-Za-z\u00b5%][\w/%\u00b5]*)$", prefix)
-    return bool(unit and unit.group(1).lower() not in _OPERATOR_WORDS)
+    """Whether ``prefix`` ends in a number and a recognized unit, so a minus
+    sign or the word "minus" after it subtracts: "124 ms − 62", "124 µs minus
+    62", "124 μs minus 62" (Codex gate 27 S2-3, gate 28 checker S2-3, gate 29
+    S2-2). Operator words ("2 times − 3") and other words ("p99 was minus
+    62") are not units, so the sign stays."""
+    return bool(_UNIT_AFTER_NUMBER.search(prefix))
 
 
 def _sign_start(head: str) -> int | None:

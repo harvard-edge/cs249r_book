@@ -629,6 +629,20 @@ def test_sign_grammar_unicode_spaces_and_word_minus(quote, value, counted):
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 29 S2-1/S2-2: entity names with digits or several characters, and
+# only a recognized unit (not "was" or "reports") makes a following minus subtract.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("The change at p99 was minus 62 ms", "62", False), ("The change at p99 was minus 62 ms", "-62", True),
+    ("Stage 2 reports negative 62 ms", "62", False), ("Stage 2 reports negative 62 ms", "-62", True),
+    ("124 \u03bcs minus 62 \u03bcs", "62", True), ("124 \u00b5s minus 62 \u00b5s", "62", True),
+    ("8 GB/s \u2212 2 GB/s", "2", True), ("40 percent minus 5 percent", "5", True),
+    ("of \u2212&emsp13;70 ms", "70", False), ("of \u2212&emsp14;70 ms", "-70", True),
+    ("of \u2212&ThickSpace;70 ms", "70", False), ("of \u2212&ThickSpace;70 ms", "-70", True),
+])
+def test_sign_grammar_recognized_units_and_entity_names(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
 @pytest.mark.parametrize("before", ["Those same 2&#x2009;", "Those same 2&ThinSpace;", "two times a "])
 def test_more_entity_and_word_multipliers_continue(before):
     assert rp._extends_a_number("million contact", before, " events")
