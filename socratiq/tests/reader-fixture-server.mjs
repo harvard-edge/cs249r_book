@@ -6,7 +6,7 @@ const bundle = new URL('../../books/shared/assets/scripts/socratiq/reader.js', i
 // Source modules that specs import directly (context.js imports macros.js and volume.mjs).
 const scripts = new Map([
   ['/reader.js', bundle],
-  ...['auto-backup.js', 'enamel.js', 'catalog.mjs', 'motifs1.js', 'motifs2.js', 'motifs3.js', 'motifs4.js']
+  ...['storage-keys.mjs', 'auto-backup.js', 'enamel.js', 'catalog.mjs', 'motifs1.js', 'motifs2.js', 'motifs3.js', 'motifs4.js']
     .map(file => ['/' + file, new URL('../src_reader/progress/' + file, import.meta.url)]),
   ['/badge.js', new URL('../src_reader/progress/badge.js', import.meta.url)],
   ['/ledger.mjs', new URL('../src_reader/progress/ledger.mjs', import.meta.url)],
@@ -14,6 +14,8 @@ const scripts = new Map([
   ['/backup.js', new URL('../src_reader/progress/backup.js', import.meta.url)],
   ['/checkpoints.js', new URL('../src_reader/progress/checkpoints.js', import.meta.url)],
   ['/study.js', new URL('../../books/shared/assets/scripts/socratiq/study.js', import.meta.url)],
+  ['/src_shared/calendar.mjs', new URL('../src_shared/calendar.mjs', import.meta.url)],
+  ['/src_shared/figure-parameters.mjs', new URL('../src_shared/figure-parameters.mjs', import.meta.url)],
   ['/src_shared/volume.mjs', new URL('../src_shared/volume.mjs', import.meta.url)],
   ['/context.js', new URL('../src_reader/context.js', import.meta.url)],
   ['/macros.js', new URL('../src_reader/macros.js', import.meta.url)],

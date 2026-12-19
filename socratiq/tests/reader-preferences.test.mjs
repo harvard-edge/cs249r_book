@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-const source = await readFile(new URL('../src_reader/preferences.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../src_shared/preferences.js', import.meta.url), 'utf8');
 const moduleForTest = () => import(`data:text/javascript;base64,${Buffer.from(source + `\n// ${Math.random()}`).toString('base64')}`);
 const storage = initial => {
   const values = new Map(Object.entries(initial || {}));

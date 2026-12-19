@@ -1,12 +1,13 @@
+import {DAY_MS as DAY, isCalendarDate, localMidnightUTC} from '../../src_shared/calendar.mjs';
+import {ledgerKey, awardsKey, completionsKey} from './storage-keys.mjs';
 import {achievements} from './achievements.mjs';
 
 // Personal, volume-local activity. Save section titles, dates and outcomes, never the
 // passage or the learner's answer. XP is a participation signal, not a grade.
 // In a merge, a reminder wins over a self-assessment. Only ungraded
 // prompts can be deferred, so a graded result always takes precedence.
-const outcomes = ['reviewed', 'practice', 'deferred', 'correct', 'missed'];
+export const outcomes = Object.freeze(['reviewed', 'practice', 'deferred', 'correct', 'missed']);
 export const needsReview = result => result === 'missed' || result === 'deferred';
-const DAY = 86400000;
 
 // Older tabs reject unfamiliar outcomes and stop saving the entire volume.
 // Let them see the underlying activity. If they rewrite the record they may
@@ -36,7 +37,7 @@ export function parseLedger(raw) {
 
 // Assign consecutive integers to local calendar dates regardless of DST.
 function localDay(date) {
-  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY;
+  return localMidnightUTC(date) / DAY;
 }
 
 function validDay(day) {
@@ -135,9 +136,6 @@ function chapterProgress(entries, sections) {
 // An older open tab rewrites v1 rows without the optional milestone fields.
 // Mirror only those fields, never answers or text. Canonical paths let the
 // same record survive both preview and published deployments.
-export const awardsKey = volume => 'socratiq_awards_v1:' + volume;
-export const completionsKey = volume => 'socratiq_completions_v1:' + volume;
-
 function canonical(key, volume) {
   const i = key.indexOf('/' + volume + '/');
   return i < 0 ? key : key.slice(i);
@@ -147,11 +145,9 @@ function canonical(key, volume) {
 // additional property inside the stamp, but can ignore a sibling date.
 export function validCompletion(row, lastDay = Math.floor(Date.now() / DAY) + 1) {
   const value = row.completedOn;
-  if (!validChapter(row.chapter) || !validDay(row.firstRead) ||
-      typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const time = Date.parse(value + 'T00:00:00Z');
-  return time / DAY >= row.firstRead && time / DAY <= lastDay &&
-    new Date(time).toISOString().slice(0, 10) === value;
+  if (!validChapter(row.chapter) || !validDay(row.firstRead) || !isCalendarDate(value)) return false;
+  const day = Date.parse(value + 'T00:00:00Z') / DAY;
+  return day >= row.firstRead && day <= lastDay;
 }
 
 function chapterReads(rows, volume) {
@@ -420,7 +416,7 @@ function summarize(sections, today) {
 // Reload changed data before each operation so an idle tab does not overwrite
 // another tab's progress. Keep working in memory if the browser blocks writes.
 export function createLedger(volume, {storage = browserStorage(), now = () => new Date()} = {}) {
-  const key = 'socratiq_ledger_v1:' + volume;
+  const key = ledgerKey(volume);
   // Cross-volume summaries read other volumes while on the active book's page.
   const pathname = globalThis.location?.pathname ?? '';
   const start = pathname.indexOf('/' + volume + '/');

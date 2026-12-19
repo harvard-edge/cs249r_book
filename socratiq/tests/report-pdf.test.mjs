@@ -4,7 +4,7 @@ import {inflateSync} from 'node:zlib';
 import {catalog} from '../src_reader/progress/catalog.mjs';
 import {createLedger} from '../src_reader/progress/ledger.mjs';
 import {buildReport} from '../src_reader/progress/reports/model.mjs';
-import {reportPDF} from '../src_reader/progress/reports/pdf.js';
+import {reportPDF} from '../src_shadow/js/reports/reading-pdf.js';
 
 function fixture(scope, rows) {
   const color = '#1F407A';

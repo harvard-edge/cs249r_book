@@ -1,3 +1,4 @@
+import {isCalendarDate} from '../../../src_shared/calendar.mjs';
 import {catalog, volumes} from '../catalog.mjs';
 
 const format = 'socratiq-reading-plan';
@@ -11,14 +12,6 @@ function check(ok) {
 function fields(value, allowed) {
   check(value && typeof value === 'object' && !Array.isArray(value));
   check(Object.keys(value).every(key => allowed.includes(key)));
-}
-
-// Due dates are calendar days in the syllabus. Never shift them by the
-// reader's time zone or silently roll an impossible date into another month.
-function validDate(value) {
-  if (typeof value !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const day = new Date(value + 'T00:00:00Z');
-  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value;
 }
 
 // The exchange format contains only the course title and its assignments.
@@ -40,7 +33,7 @@ export function parseCourse(raw, volume, allowEmpty = false) {
     check(!selected.has(path) && book.some(item => item.path === path));
     selected.add(path);
     if ('due' in chapter) {
-      check(validDate(chapter.due));
+      check(isCalendarDate(chapter.due));
       due[path] = chapter.due;
     }
   }

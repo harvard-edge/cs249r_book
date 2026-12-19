@@ -1,3 +1,4 @@
+import {isLedgerKey} from './storage-keys.mjs';
 // Keep permission scoped to this document. A save picker can truncate an
 // existing file before returning it. Use a new name in a chosen folder and
 // keep only the handle to that file once the first snapshot starts.
@@ -80,7 +81,7 @@ export function automaticBackup(snapshot, report) {
     const session = active = {controller, signal, previous: new Blob(), busy: true};
     window.addEventListener('pagehide', () => stop(), {signal});
     window.addEventListener('storage', event => {
-      if (!event.key || event.key.startsWith('socratiq_ledger_v1:')) {
+      if (!event.key || isLedgerKey(event.key)) {
         stop('Automatic backup stopped because progress changed in another tab.');
       }
     }, {signal});

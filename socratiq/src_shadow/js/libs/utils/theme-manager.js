@@ -4,6 +4,11 @@ import {themeVolume} from '../../../../src_shared/volume.mjs';
  * Provides dynamic theme detection and utilities for theme-aware styling
  */
 
+const legacyPanels = [
+    'text-selection-menu', 'text-selection-menu-highlight', 'popover-container',
+    'modal1', 'modal_feedback', 'cardReviewModal',
+];
+
 class ThemeManager {
     constructor(shadowRoot) {
         this.shadowRoot = shadowRoot;
@@ -12,6 +17,16 @@ class ThemeManager {
         this.themeChangeCallbacks = new Set();
         this.initializeTheme();
         this.setupThemeObserver();
+        // Embedding pages can finish applying their foreground after startup.
+        // Preserve the delayed fallback without overriding an explicit theme.
+        setTimeout(() => {
+            if (this.isDark() || window.SocratiqWidgetTheme?.toString().trim().toLowerCase() === 'light') return;
+            const color = window.getComputedStyle(document.body).getPropertyValue('color');
+            if (color.includes('rgb(230, 237, 243)') || color.includes('#e6edf3')) {
+                this.currentTheme = 'dark';
+                this.applyTheme();
+            }
+        }, 100);
     }
 
     /**
@@ -119,6 +134,11 @@ class ThemeManager {
                 mainContainer.setAttribute("data-socratiq-theme", this.currentTheme);
                 mainContainer.setAttribute("data-socratiq-volume", currentVolume);
             }
+        }
+
+        // Older panels still consume a class instead of the widget attributes.
+        for (const id of legacyPanels) {
+            this.shadowRoot.getElementById(id)?.classList.toggle('dark-mode', this.isDark());
         }
 
         // Notify all callbacks
@@ -287,14 +307,8 @@ class ThemeManager {
             kbd.className = `px-2 py-1 text-xs transition-colors duration-150 ${themeClasses.kbdBg} ${themeClasses.kbdBorder} ${themeClasses.kbdText} border`;
         });
 
-        // Update all buttons with hardcoded classes
-        this.shadowRoot.querySelectorAll('button').forEach(button => {
+        this.shadowRoot.querySelectorAll('button, [data-chapter]').forEach(button => {
             this.updateButtonTheme(button);
-        });
-
-        // Update all dynamically created deck buttons
-        this.shadowRoot.querySelectorAll('[data-chapter]').forEach(button => {
-            this.updateDeckButtonTheme(button);
         });
     }
 
@@ -302,28 +316,6 @@ class ThemeManager {
      * Update button theme classes
      */
     updateButtonTheme(button) {
-        const themeClasses = this.getThemeClasses();
-        const isActive = button.classList.contains('bg-blue-50') || button.classList.contains('dark:bg-blue-900/30');
-        
-        // Remove old theme classes
-        button.classList.remove(
-            'bg-gray-100', 'dark:bg-zinc-700',
-            'bg-blue-50', 'dark:bg-blue-900/30',
-            'hover:bg-gray-100', 'dark:hover:bg-zinc-700'
-        );
-        
-        // Add appropriate theme classes
-        if (isActive) {
-            button.classList.add(...themeClasses.buttonActive.split(/\s+/));
-        } else {
-            button.classList.add(...themeClasses.buttonHover.split(/\s+/));
-        }
-    }
-
-    /**
-     * Update deck button theme classes
-     */
-    updateDeckButtonTheme(button) {
         const themeClasses = this.getThemeClasses();
         const isActive = button.classList.contains('bg-blue-50') || button.classList.contains('dark:bg-blue-900/30');
         
@@ -407,18 +399,12 @@ class ThemeManager {
     }
 }
 
-// Export singleton instance
-let themeManagerInstance = null;
+// Each widget needs its own theme state, shared by all of its components.
+const managers = new WeakMap();
 
 export function getThemeManager(shadowRoot) {
-    if (!themeManagerInstance) {
-        themeManagerInstance = new ThemeManager(shadowRoot);
-    }
-    return themeManagerInstance;
-}
-
-export function createThemeManager(shadowRoot) {
-    return new ThemeManager(shadowRoot);
+    if (!managers.has(shadowRoot)) managers.set(shadowRoot, new ThemeManager(shadowRoot));
+    return managers.get(shadowRoot);
 }
 
 export { ThemeManager };

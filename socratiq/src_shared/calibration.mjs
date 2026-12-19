@@ -1,5 +1,5 @@
 import { normalizeLearnerPreferences } from './preferences.js';
-import { levelCalibration } from '../src_shared/tutor-policy.mjs';
+import { levelCalibration } from './tutor-policy.mjs';
 
 // Only application-owned sentences enter the system policy. Free text is
 // bounded by the shared adapter and stays quoted in a user data message.

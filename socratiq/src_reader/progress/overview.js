@@ -1,3 +1,4 @@
+import {resumeKey} from './storage-keys.mjs';
 import {catalog, volumes} from './catalog.mjs';
 import {chapterAt} from './collection.mjs';
 import {savedCourse} from './reports/plan-store.mjs';
@@ -44,7 +45,7 @@ export function localPath(volume, path) {
 
 function bookmark(volume, ledger) {
   try {
-    const {path, id} = JSON.parse(localStorage.getItem('socratiq_resume_v1:' + volume));
+    const {path, id} = JSON.parse(localStorage.getItem(resumeKey(volume)));
     if (typeof path !== 'string' || !/^\/(?:[\w.-]+\/)+[\w.-]+$/.test(path) ||
         /\/\.{1,2}\//.test(path) || typeof id !== 'string' || (id && !/^sec-[\w.-]{1,256}$/.test(id))) return;
     const chapter = chapterAt(volume, path);

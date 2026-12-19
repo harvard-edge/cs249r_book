@@ -1,3 +1,4 @@
+import {isCalendarDate} from '../../../src_shared/calendar.mjs';
 import {catalog, volumes} from '../catalog.mjs';
 import {chapterAt} from '../collection.mjs';
 import {needsReview} from '../ledger.mjs';
@@ -16,15 +17,9 @@ function heading(title, fallback) {
 }
 
 // Preserve the recorded calendar date across time zones. Older awards have no date.
-function date(value) {
-  if (typeof value !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return;
-  const parsed = new Date(value + 'T00:00:00Z');
-  if (Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === value) return value;
-}
-
 function dates(stamp, deadline) {
-  const completedOn = date(stamp?.completedOn), due = date(deadline);
-  return {...(completedOn && {completedOn}), ...(due && {due})};
+  const completedOn = stamp?.completedOn, due = deadline;
+  return {...(isCalendarDate(completedOn) && {completedOn}), ...(isCalendarDate(due) && {due})};
 }
 
 function courseLabel(course) {

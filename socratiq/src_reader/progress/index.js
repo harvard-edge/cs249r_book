@@ -1,3 +1,4 @@
+import {resumeKey, isResumeKey, activityChanged, otherActivityChanged} from './storage-keys.mjs';
 import {createLedger, needsReview, withProgressLock} from './ledger.mjs';
 import {progressChanged} from './backup.js';
 import {mountSidebar} from './sidebar.js';
@@ -59,7 +60,7 @@ function isChapter(volume, path) {
 }
 
 function bookmark(volume, chapters) {
-  const key = 'socratiq_resume_v1:' + volume;
+  const key = resumeKey(volume);
   return {
     save(entry, nextChapter) {
       try {
@@ -131,7 +132,7 @@ export function mountProgress(volume, reportPDF) {
     refreshSidebar();
     window.addEventListener('pageshow', refreshSidebar);
     window.addEventListener('storage', ({key}) => {
-      if (key === null || key === 'socratiq_ledger_v1:' + volume || key === 'socratiq_awards_v1:' + volume) refreshSidebar();
+      if (activityChanged(key, volume)) refreshSidebar();
     });
     return;
   }
@@ -436,16 +437,14 @@ export function mountProgress(volume, reportPDF) {
   }
   window.addEventListener('pageshow', reconcile);
   window.addEventListener('storage', event => {
-    if (event.key?.startsWith('socratiq_resume_v1:')) {
-      const local = event.key === 'socratiq_resume_v1:' + volume;
+    if (isResumeKey(event.key)) {
+      const local = event.key === resumeKey(volume);
       if (local) updateResume();
       if (panel.open) dashboard.updateBookmark(local);
       return;
     }
-    if (event.key === null) return reconcile();
-    const changed = /^socratiq_(?:ledger|awards)_v1:(vol\d+)$/.exec(event.key);
-    if (changed?.[1] === volume) reconcile();
-    else if (changed) refreshProgress(); // Shared milestones can change in another volume.
+    if (activityChanged(event.key, volume)) reconcile();
+    else if (otherActivityChanged(event.key)) refreshProgress(); // Shared milestones can change in another volume.
   });
   function launch(event) {
     dashboard = showDashboard({panel, entries, reportPDF, awards, open: event.currentTarget, volume, home, chapters, ledger, resume, refresh, reviewLink, ui});

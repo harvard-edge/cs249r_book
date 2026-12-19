@@ -1,3 +1,4 @@
+import {figureParameter} from '../../../src_shared/figure-parameters.mjs';
 // textExtractor.js
 import { TEXT_EXTRACTION_CONFIG } from '../../configs/client.config.js';
 
@@ -192,12 +193,8 @@ export function extractReadableBookText(rootElement = typeof document !== 'undef
         if (!label && ctrl.previousElementSibling && /^(LABEL|SPAN)$/i.test(ctrl.previousElementSibling.tagName)) {
           label = ctrl.previousElementSibling.textContent.trim();
         }
-        label = label.replace(/[:\s]+$/, '').replace(/\s+/g, ' ').trim();
-        const rawValue = ctrl.tagName === 'SELECT'
-          ? (ctrl.selectedOptions?.[0]?.textContent || ctrl.value || '')
-          : (ctrl.value || '');
-        const value = String(rawValue).replace(/\s+/g, ' ').trim();
-        if (label && value) pairs.push(`${label} = ${value}`);
+        const pair = figureParameter(label, ctrl);
+        if (pair) pairs.push(pair);
       }
     }
     if (pairs.length) {

@@ -201,3 +201,41 @@ test('completed flashcards collect all split JSON tokens before returning cards'
   assert.equal(request.model, 'openai/gpt-oss-20b');
   assert.equal(request.max_tokens, 2048);
 });
+
+test('fenced and plain quizzes preserve references and apply identical page metadata', async () => {
+  settings({});
+  const context = {title:'Chapter', url:'https://constructed.invalid/chapter', position:{scrollY:42}};
+  const questions = [
+    {sourceReference:'Original reference', answers:[{correct:true, explanation:'Original explanation'}]},
+    {sourceReference:'not provided by AI', answers:[{correct:false}]},
+  ];
+  for (const content of [JSON.stringify(questions), '```json\n' + JSON.stringify({questions}) + '\n```']) {
+    globalThis.fetch = async () => Response.json({choices:[{message:{content}}]});
+    const result = await callCloudflareWithLegacyFormat({prompt:'Quiz', quote:'Passage', context}, 'groq');
+    assert.equal(result[0].sourceReference, 'Original reference');
+    assert.equal(result[0].answers[0].explanation, 'Original explanation');
+    assert.equal(result[1].sourceReference, 'Based on content from "Chapter" (Question 2)');
+    assert.equal(result[1].answers[0].explanation, 'This is not the correct answer.');
+    for (const question of result) {
+      assert.equal(question.sourceLabel, context.title);
+      assert.equal(question.sourceUrl, context.url);
+      assert.equal(question.sourcePosition, 42);
+    }
+  }
+});
+
+test('custom Gemini uses mode-specific endpoints with consistent rate limit handling', async () => {
+  const config = {provider:'google-gemini', endpoint:'https://constructed.invalid', model:'example'};
+  const calls = [];
+  globalThis.fetch = async url => {
+    calls.push(url);
+    return new Response('Constructed limit', {status:429});
+  };
+  for (const method of ['_callCustomAPIStreaming', '_callCustomAPINonStreaming']) {
+    await assert.rejects(collect(CustomAPIAdapter[method]('Quiz', config)), /Rate limit exceeded for google-gemini/);
+  }
+  assert.deepEqual(calls, [
+    'https://constructed.invalid/models/example:streamGenerateContent?alt=sse',
+    'https://constructed.invalid/models/example:generateContent',
+  ]);
+});

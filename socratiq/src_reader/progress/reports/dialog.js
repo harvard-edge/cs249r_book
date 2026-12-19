@@ -1,3 +1,4 @@
+import {activityChanged} from '../storage-keys.mjs';
 import {chapterAt} from '../collection.mjs';
 import {buildReport} from './model.mjs';
 import {mountProfile} from './profile.js';
@@ -173,8 +174,7 @@ function mountReport({volume, ledger, entries, reportPDF, ui, dialog, signal}) {
     }
   };
   window.addEventListener('storage', ({key}) => {
-    if (planChanged(key, volume) || key === 'socratiq_ledger_v1:' + volume ||
-        key === 'socratiq_awards_v1:' + volume) refresh();
+    if (planChanged(key, volume) || activityChanged(key, volume)) refresh();
   }, {signal});
   refresh();
 }

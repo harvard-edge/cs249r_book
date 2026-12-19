@@ -1,4 +1,6 @@
+import {generateStableId} from '../../utils/paragraph-id.mjs';
 import {readableParagraphText} from '../../utils/textExtractor.js';
+export {generateStableId};
 
 // Improved function to compute a fast and accurate n-gram fingerprint for text
 function computeTextFingerprint(text, n = 3) {
@@ -28,51 +30,6 @@ window.textMap = {
     initialized: false
 };
 
-// Generate stable ID for paragraphs based on content hash - OPTIMIZED FOR SPEED
-export function generateStableId(textContent, existingIds = new Set()) {
-    // Fast hash using only first 100 chars + length + last 50 chars for speed
-    const text = textContent.trim();
-    const len = text.length;
-    
-    // For very short text, use the whole thing
-    if (len <= 20) {
-        const hash = simpleHash(text.toLowerCase());
-        return `p-${Math.abs(hash).toString(36)}`;
-    }
-    
-    // For longer text, use strategic sampling for speed
-    const start = text.substring(0, Math.min(50, len)).toLowerCase();
-    const end = text.substring(Math.max(0, len - 30)).toLowerCase();
-    const middle = len > 100 ? text.substring(Math.floor(len/2), Math.floor(len/2) + 20).toLowerCase() : '';
-    
-    // Combine key parts with length for uniqueness
-    const combined = `${start}${middle}${end}${len}`;
-    const hash = simpleHash(combined);
-    
-    let baseId = `p-${Math.abs(hash).toString(36)}`;
-    
-    // Handle potential conflicts by adding a suffix
-    let finalId = baseId;
-    let counter = 1;
-    while (existingIds.has(finalId)) {
-        finalId = `${baseId}-${counter}`;
-        counter++;
-    }
-    
-    return finalId;
-}
-
-// Ultra-fast hash function - optimized for speed
-function simpleHash(str) {
-    let hash = 0;
-    // Process every 2nd character for even more speed on long strings
-    for (let i = 0; i < str.length; i += 2) {
-        hash = ((hash << 5) - hash + str.charCodeAt(i)) & 0xffffffff;
-    }
-    return hash;
-}
-
-// Modified precompute function - OPTIMIZED FOR SPEED
 export function precomputeParagraphFingerprints() {
     const book = document.querySelector('main#quarto-document-content, main, article, [role="main"]') || document.body;
     const newEntries = [];

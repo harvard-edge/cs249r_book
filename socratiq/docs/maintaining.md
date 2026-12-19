@@ -13,6 +13,7 @@ socratiq/
 │   └── progress/
 │       ├── index.js            Section discovery and reading controls
 │       ├── catalog.mjs         Volume and chapter identities
+│       ├── storage-keys.mjs    Browser keys and cross-tab event routing
 │       ├── ledger.mjs          Reading marks, practice and completion history
 │       ├── dashboard.js        My progress dialog
 │       ├── overview.js         Checklist, assignment order and resume links
@@ -25,10 +26,10 @@ socratiq/
 │           ├── profile.js      Optional report identity
 │           ├── dialog.js       Report scope and export checks
 │           ├── model.mjs       Chapter and volume summaries
-│           ├── preview.js      Screen and print views
-│           └── pdf.js          Downloadable document
+│           └── preview.js      Screen and print views
 ├── src_shared/                 Volume detection, providers and tutor policy
 ├── src_shadow/js/              On-demand Study workspace
+│   └── reports/reading-pdf.js  Downloadable reading document
 ├── cloudflare/                 Tutor gateway and gateway tests
 ├── scripts/                    Component packaging, deployment and preservation
 ├── tests/                      Unit tests, reader journeys and deployment checks
@@ -39,6 +40,28 @@ Edit the source here, then run `npm run build:component` and `npm run verify:com
 The [build guide](../README.md#build-and-test) lists the generated book and Binder copies.
 The repository's `.github/workflows/socratiq-*.yml` files control CI and deployment.
 Chapter edits alone run the small catalog check to catch changes to titles and section anchors.
+
+## Where to put shared code
+
+- Keep functions used by both bundles in `src_shared/`. For example, `calendar.mjs`
+  represents the learner’s local day in milliseconds. The reader divides by
+  `DAY_MS` for its stored day numbers. Study keeps milliseconds. Neither store
+  should reinterpret historical dates when the learner travels.
+- Keep progress storage names and event routing in `progress/storage-keys.mjs`.
+  The ledger owns outcome precedence. Backup validation uses those outcomes but
+  applies stricter date and field checks to imported records.
+- Keep Study helpers under `src_shadow/js/`. Quiz links and fuzzy matching share
+  `utils/paragraph-id.mjs`. Preserve the IDs because saved references depend on them.
+  Changing themes should reuse the manager for the same shadow root.
+- Share pure operations before sharing UI. Reader and Study each filter the DOM
+  before extracting figure parameters. Preserve each surface’s privacy exclusions.
+  Check both bundles after moving imports. Keep optional model libraries out of
+  the reader and avoid starting Study on module import.
+
+Reader and Study import shared preferences and calibration from `src_shared/`.
+They do not import one another. The reader requests a PDF through the Study loader
+only on explicit export. Run `node --test tests/module-boundaries.test.mjs` to
+check the import directions.
 
 ## Walk through an assignment
 
@@ -126,6 +149,6 @@ The report boundary lives under `src_reader/progress/reports/`. Keep learner dec
 - `plan-store.mjs` and `profile.js` store explicit saves in `socratiq_reading_plan_v2:<volume>` and `socratiq_report_profile_v2:<volume>`. Both stay outside activity backups. The old shared plan is projected onto the current volume until the first save, including an explicit clear. A shared profile is loaded only by request. Keep conflict checks inside the progress lock.
 - `ledger.mjs` records the device-local first completion day on a deliberate final mark. Opening a chapter, restoring marks or upgrading practice must never invent a date. The optional completion mirror only recovers a matching reading history. Test old tabs, resets, alias collisions, quota failures and time-zone changes.
 - `dialog.js` owns the dashboard entry, dialog lifecycle and download. Keep the dialog outside the manuscript and excluded from tutor context. Discard stale asynchronous downloads when fields or progress change. `preview.js` supplies the visible checklist and the isolated print view.
-- `pdf.js` ships through the existing Study bundle so the lightweight reader stays independent of jsPDF. The version-checked loader must leave chat and its databases uninitialized. WinAnsi lines stay selectable. Other scripts use browser-shaped image lines. Use Print for a system-font alternative. Test long names, non-Latin text, page breaks, absence of hidden URLs or answer metadata, and loading Study after exporting.
+- `src_shadow/js/reports/reading-pdf.js` ships through the existing Study bundle so the lightweight reader stays independent of jsPDF. The version-checked loader must leave chat and its databases uninitialized. WinAnsi lines stay selectable. Other scripts use browser-shaped image lines. Use Print for a system-font alternative. Test long names, non-Latin text, page breaks, absence of hidden URLs or answer metadata, and loading Study after exporting.
 
 Run the report unit tests with `node --test tests/course.test.mjs tests/report*.test.mjs`. After building the component, exercise `reader-overview`, `reader-completion`, `reader-report` and `reader-plan` through the progress browser suite. Inspect actual PDF pages with a PDF renderer before release.

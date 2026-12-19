@@ -1,5 +1,7 @@
+import {DAY_MS} from '../../src_shared/calendar.mjs';
+import {ledgerKey, resumeKey, awardsKey, completionsKey, backupVolume} from './storage-keys.mjs';
 import {automaticBackup} from './auto-backup.js';
-import {parseLedger, serializeLedger, awardMirror, awardsKey, recoverAwards, completionsKey, completionMirror,
+import {parseLedger, serializeLedger, awardMirror, outcomes, recoverAwards, completionMirror,
   recoverCompletions, rebaseSections, unsupportedUpgrades, validChapter, validCompletion, validCorrection, withProgressLock} from './ledger.mjs';
 
 // The file represents activity, never computed XP or badge claims. Replaying
@@ -10,8 +12,7 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const volumeID = /^vol[1-9]\d{0,2}$/;
 const sectionID = /^sec-[\w.-]{1,256}$/;
 const itemID = /^(recall|q-[a-z0-9]{1,16})$/;
-const outcomes = ['reviewed', 'correct', 'missed', 'practice', 'deferred'];
-const keys = volume => ['socratiq_ledger_v1:' + volume, 'socratiq_resume_v1:' + volume, awardsKey(volume), completionsKey(volume)];
+const keys = volume => [ledgerKey(volume), resumeKey(volume), awardsKey(volume), completionsKey(volume)];
 const snapshot = volume => keys(volume).map(key => localStorage.getItem(key));
 
 function requireValid(ok) {
@@ -25,7 +26,7 @@ function fields(record, allowed) {
   requireValid(Object.keys(record).every(key => allowed.includes(key)));
 }
 function day(value) {
-  return Number.isInteger(value) && value >= 0 && value <= Math.floor(Date.now() / 86400000) + 1;
+  return Number.isInteger(value) && value >= 0 && value <= Math.floor(Date.now() / DAY_MS) + 1;
 }
 function title(text) {
   requireValid(typeof text === 'string' && text.length <= 1024);
@@ -100,7 +101,7 @@ function validate(data, prefix) {
   requireValid(data.format === FORMAT && data.version === VERSION &&
     typeof data.savedAt === 'string' && new Date(data.savedAt).toISOString() === data.savedAt);
   // A local calendar day can be ahead of the UTC date of the download.
-  const lastDay = Math.floor(Math.min(Date.now(), Date.parse(data.savedAt)) / 86400000) + 1;
+  const lastDay = Math.floor(Math.min(Date.now(), Date.parse(data.savedAt)) / DAY_MS) + 1;
   eachUnique(data.volumes, 100, book => validateVolume(book, prefix, lastDay));
   requireValid(data.volumes.length);
   return data;
@@ -111,8 +112,8 @@ function collect(prefix) {
   const skipped = [];
   const names = new Set();
   for (let i = 0; i < localStorage.length; i++) {
-    const match = /^socratiq_(?:ledger|resume)_v1:(vol[1-9]\d{0,2})$/.exec(localStorage.key(i));
-    if (match) names.add(match[1]);
+    const volume = backupVolume(localStorage.key(i));
+    if (volume && volumeID.test(volume)) names.add(volume);
   }
   for (const key of [...names].sort()) {
     const [ledger, resume, mirror, dates] = snapshot(key);
