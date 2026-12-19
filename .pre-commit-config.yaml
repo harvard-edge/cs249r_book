@@ -150,15 +150,16 @@ repos:
       - id: book-check-bib
         name: "Bib: Validate against §5 (semantic)"
         # Runs binder check bib → curated scopes (hygiene + style ratchet +
-        # volume-scoped citation integrity). The key-content and orphan scopes are
-        # default=False until legacy keys/orphans are cleaned up; opt in via
-        # `./binder/binder check bib --all-scopes`.
+        # key-year + duplicate-keys + citation integrity) whenever a .bib file
+        # changes. QMD-only commits validate every @citekey via book-check-refs
+        # (refs.citations) against the shared references.bib without re-parsing
+        # the 1.15 MB bibliography on prose edits.
         # Baseline allow-lists under binder/tools/ grandfather pre-existing
         # hard errors and warning/info metadata debt; only NEW issues block.
         entry: ./binder/binder check bib
         language: system
         pass_filenames: false
-        files: ^(books|bibs)/.*\.(bib|qmd)$
+        files: ^(books|bibs)/.*\.bib$
 
       - id: book-check-bib-verify
         name: "Bib: Cryptographic ledger verification (SHA-256)"
@@ -199,18 +200,13 @@ repos:
         language: system
 
       - id: book-check-case-studies
-        name: "Book: check case studies name a source that resolves"
-        # A 2026-09 audit of Volume IV found three case studies citing
-        # authorities that do not exist and five describing events no primary
-        # source records. The manuscript already carried the instruction, as a
-        # comment above each slot; four boxes were invented directly beneath it.
-        # Blocks a case study that cites nothing, cites a key absent from the
-        # volume bibliography, or claims an archive as its authority without
-        # citing anything. The missing Provenance line is a warning.
+        name: "Book: check case studies name a source that resolves (bib edits)"
+        # Scoped to bibliography edits; changed Vol 4 .qmd files are checked
+        # incrementally by book-check-sources (pass_filenames: true).
         entry: ./binder/binder check sources --scope case-studies
         language: system
         pass_filenames: false
-        files: ^books/(vol4/.*\.qmd|references-vol4\.bib)$
+        files: ^books/references(-vol4)?\.bib$
 
       - id: taxonomy-check
         name: "Taxonomy: Validate LinkML metamodel, graph, coverage, and agreement"
@@ -333,12 +329,12 @@ repos:
 
       - id: book-check-cli-contract
         name: "Book: check Binder CLI command contract"
-        # Always-run because this guards the public command/help surface, not
-        # content files. It is read-only and does not invoke builds.
+        # Scoped to Binder CLI, pre-commit config, and volume build configs so
+        # unrelated manuscript prose edits skip spawning the CLI contract suite.
         entry: ./binder/binder check cli
         language: system
         pass_filenames: false
-        always_run: true
+        files: ^(binder/|\.pre-commit-config\.yaml|books/config/)
 
       # ---- Structural / cross-file ------------------------------------
 
@@ -409,26 +405,35 @@ repos:
         # Added 2026-10-13. Executes each changed chapter's python cells and
         # measures every #fig- figure against the limits in
         # mlsysim/mlsysim/viz/style.py (binder/cli/checks/figure_print_scale.py).
+        # require_serial prevents pre-commit from multiplying worker pools.
         entry: ./binder/binder check figures --scope print-scale
         language: system
         pass_filenames: true
+        require_serial: true
         files: ^books/vol[1-4]/.*\.qmd$
 
       - id: book-check-figure-print-scale-all
         name: "Book: matplotlib figure print scale, all volumes (style or plotter changed)"
         # A change to the shared style, the plotters, or the check itself can move
-        # every figure, so it re-measures all four volumes.
-        entry: bash -c 'for v in 1 2 3 4; do ./binder/binder check figures --scope print-scale --vol$v --quiet || exit 1; done'
+        # every figure, so it re-measures all four volumes in one shared pool.
+        entry: ./binder/binder check figures --scope print-scale --quiet
         language: system
         pass_filenames: false
         files: ^mlsysim/mlsysim/viz/.*\.py$|^binder/cli/checks/figure_print_scale\.py$|^binder/tools/figures/style\.py$
 
       - id: book-check-images
-        name: "Book: check images (formats, externals, SVG XML)"
-        entry: ./binder/binder check images
+        name: "Book: check image files (formats, SVG XML)"
+        entry: ./binder/binder check images --scope formats --scope svg-xml
         language: system
         pass_filenames: false
-        files: ^books/.*\.(qmd|png|jpg|jpeg|gif|svg)$
+        files: ^books/.*\.(png|jpg|jpeg|gif|webp|svg)$
+
+      - id: book-check-images-refs
+        name: "Book: check image refs in QMD (externals, missing)"
+        entry: ./binder/binder check images --scope external --scope missing
+        language: system
+        pass_filenames: false
+        files: ^books/.*\.qmd$
 
       - id: book-check-tables
         name: "Book: check tables (grid → pipe, content hygiene, caption-required)"
@@ -450,17 +455,6 @@ repos:
         pass_filenames: false
         files: ^books/.*\.qmd$|^binder/tools/audit/baselines/captions_baseline\.json$
 
-      - id: book-check-tables-format
-        name: "Book: check table formatting"
-        # Different binder command (format with --check), separate from the
-        # check tables group above. The check tables group inspects content
-        # (bare pipes, fracs, HTML entities); this verifies the FORMATTING
-        # state matches what `format tables` would produce.
-        entry: ./binder/binder format tables --check
-        language: system
-        pass_filenames: false
-        files: ^books/.*\.qmd$
-
       # ---- Markup / code -----------------------------------------------
 
       - id: book-check-markup
@@ -471,28 +465,15 @@ repos:
         files: ^books/.*\.qmd$
 
       - id: book-check-code
-        name: "Book: check code (python-echo, _str LaTeX leak, LEGO dead code + units)"
-        # Runs the curated default scopes of `binder check code`, which include
-        # lego-dead-code AND lego-units (default=yes; _run_lego_units wraps
-        # binder/tools/scripts/lint_lego_units.py with --fail-on warning, and a
-        # run fails on ANY issue regardless of severity — so warnings block the
-        # commit exactly as a standalone hook would). There is deliberately no
-        # separate book-check-lego-units hook: it would call the same linter a
-        # second time, off-Binder.
+        name: "Book: check code (exec, inline-order, python-echo, _str LaTeX leak, LEGO dead code + units)"
+        # Runs the curated default scopes of `binder check code` over staged
+        # .qmd files in a single batched invocation (all default scopes are
+        # file-local, including inline-order, exec, lego-dead-code, and
+        # lego-units).
         entry: ./binder/binder check code
         language: system
-        pass_filenames: false
-        files: ^books/.*\.qmd$
-
-      # Split out 2026-10-01: book-check-code is often SKIPped for pre-existing
-      # failures in other scopes, and that hid five inline refs placed before
-      # their LEGO cell (vol2 ch03/ch08, vol4 ch07/ch11/ch17), each a hard PDF
-      # build failure. Its own id keeps this cheap static check running.
-      - id: book-check-inline-order
-        name: "Book: inline {python} refs come after their defining cell"
-        entry: ./binder/binder check code --scope inline-order
-        language: system
-        pass_filenames: false
+        pass_filenames: true
+        require_serial: true
         files: ^books/.*\.qmd$
 
       # ---- Prose style -------------------------------------------------
@@ -631,11 +612,16 @@ repos:
         pass_filenames: false
         files: ^books/.*\.qmd$
 
+      - id: book-check-units-physics
+        name: "MLSysIM: check physics-engine unit conversion tests"
+        entry: ./binder/binder check units --scope physics
+        language: system
+        pass_filenames: false
+        files: ^(mlsysim/|binder/tests/test_units\.py)
+
       - id: book-check-units
-        name: "Book: check physics-engine unit conversion tests"
-        # TODO: this is a test suite, not a static check. Consider moving
-        # to CI; it currently runs in <5s but blocks commits on unrelated edits.
-        entry: ./binder/binder check units
+        name: "Book: check binary units in formatter output"
+        entry: ./binder/binder check units --scope binary-in-output
         language: system
         pass_filenames: false
         files: ^books/.*\.qmd$

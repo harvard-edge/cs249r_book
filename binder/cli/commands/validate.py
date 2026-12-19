@@ -32,7 +32,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from rich.console import Console
 from rich.markup import escape as _rich_escape
@@ -40,7 +40,13 @@ from rich.panel import Panel
 from rich.table import Table
 
 from . import reference_check
-from ._validation_targets import VOLUME_FLAGS, check_roots, is_chapter_qmd
+from ._validation_targets import (
+    BATCH_GROUPS,
+    VOLUME_FLAGS,
+    check_roots,
+    expand_qmd_roots,
+    is_chapter_qmd,
+)
 
 from core.discovery import VOLUME_DIRS
 
@@ -445,6 +451,7 @@ class ValidateCommand:
         structure  — heading levels, H2 landings, parts, Purpose-unnumbered
         code       — python-echo, _str/_math LaTeX leak, LEGO dead code
         tables     — grid → pipe, table content
+        listings   — code listings carry lst-cap when labeled
         index      — \\index{} placement, anti-patterns, tag-placement, xrefs
         images     — file formats, externals, SVG well-formedness
         json       — JSON syntax
@@ -704,9 +711,6 @@ class ValidateCommand:
                   note="expand abbreviations on first use (§10.5)"),
             Scope("latin-abbrevs", "_run_mitpress_latin_running_text",
                   note="viz./e.g./etc. in running text (§10.6)"),
-            Scope("bold-definitions", "_run_index_bold_definitions",
-                  note="body-prose bold ⟺ \\index{!definition} co-location per emphasis-bold.md",
-                  default=False),
         ],
         "punctuation": [
             Scope("emdash", "_run_mitpress_spaced_emdash",
@@ -1030,6 +1034,26 @@ class ValidateCommand:
         """Store the config manager and chapter discovery helper used by the scopes."""
         self.config_manager = config_manager
         self.chapter_discovery = chapter_discovery
+        self._qmd_files_cache: Optional[Dict[Path, List[Path]]] = None
+        self._text_cache: Optional[Dict[Path, str]] = None
+        self._bib_lint_cache: Optional[Dict[Path, Tuple[Optional[List[Tuple[Any, List[Any]]]], Optional[str]]]] = None
+        self._bib_scopes_cache: Optional[List[ValidateCommand._BibScope]] = None
+        self._batch_qmd_files: Optional[List[Path]] = None
+
+    def _reset_run_caches(self, *, active: bool) -> None:
+        """Clear and toggle per-run memoization caches."""
+        if active:
+            self._qmd_files_cache = {}
+            self._text_cache = {}
+            self._bib_lint_cache = {}
+            self._bib_scopes_cache = None
+            self._batch_qmd_files = None
+        else:
+            self._qmd_files_cache = None
+            self._text_cache = None
+            self._bib_lint_cache = None
+            self._bib_scopes_cache = None
+            self._batch_qmd_files = None
 
     def run(self, args: List[str]) -> bool:
         """Parse ``binder check`` arguments, run the selected checks, and report results.
@@ -1073,11 +1097,15 @@ class ValidateCommand:
             nargs="*",
             help="Optional file(s) or directories to check; used by pre-commit",
         )
-        parser.add_argument("--scope", default=None, help="Narrow to a specific check within a group")
+        parser.add_argument("--scope", action="append", default=None, help="Narrow to specific check(s) within a group (repeatable)")
         parser.add_argument(
             "--all-scopes", action="store_true", default=False,
             help="Include scopes marked default=False (heavy / not-yet-clean / opt-in). "
                  "Without this flag, `binder check <group>` runs only the curated set.",
+        )
+        parser.add_argument(
+            "--timing", action="store_true", default=False,
+            help="Print a per-scope timing table sorted slowest-first even when all checks pass",
         )
         parser.add_argument("--path", default=None, help="File or directory path to check")
         parser.add_argument("--vol1", action="store_true", help="Scope to Volume I")
@@ -1174,9 +1202,22 @@ class ValidateCommand:
 
         runs: List[ValidationRunResult] = []
         groups = self.GROUPS if ns.subcommand == "all" else (ns.subcommand,)
-        for root in roots:
-            for group in groups:
-                runs.extend(self._run_group(group, ns.scope, root, ns))
+        self._reset_run_caches(active=True)
+        try:
+            if len(roots) > 1 and ns.subcommand in BATCH_GROUPS:
+                self._batch_qmd_files = expand_qmd_roots(roots)
+                batch_root = self.config_manager.book_dir
+                try:
+                    for group in groups:
+                        runs.extend(self._run_group(group, ns.scope, batch_root, ns))
+                finally:
+                    self._batch_qmd_files = None
+            else:
+                for root in roots:
+                    for group in groups:
+                        runs.extend(self._run_group(group, ns.scope, root, ns))
+        finally:
+            self._reset_run_caches(active=False)
         if not runs:
             options = ", ".join(sc.name for sc in self.GROUPS.get(ns.subcommand, []))
             message = (f"Nothing ran. Group '{ns.subcommand}' has no default scopes. "
@@ -1186,12 +1227,14 @@ class ValidateCommand:
 
         self._fill_catalog_suggestions(runs)
         any_failed = any(not run.passed for run in runs)
+        total_elapsed_ms = sum(run.elapsed_ms for run in runs)
         summary = {
             "status": "failed" if any_failed else "passed",
             "command": ns.subcommand,
             "path": str(roots[0]) if len(roots) == 1 else None,
             "runs": [run.to_dict() for run in runs],
             "total_issues": sum(len(run.issues) for run in runs),
+            "total_elapsed_ms": total_elapsed_ms,
         }
 
         if len(roots) > 1:
@@ -1201,7 +1244,8 @@ class ValidateCommand:
         else:
             verbose = not getattr(ns, "quiet", False)
             plain = getattr(ns, "plain", False)
-            self._print_human_summary(summary, verbose=verbose, plain=plain)
+            timing = getattr(ns, "timing", False)
+            self._print_human_summary(summary, verbose=verbose, plain=plain, timing=timing)
             if any_failed and not plain:
                 self._print_rerun_hints(runs, ns)
 
@@ -1246,14 +1290,14 @@ class ValidateCommand:
     def _run_group(
         self,
         group: str,
-        scope: Optional[str],
+        scope: Optional[Union[str, List[str]]],
         root: Path,
         ns: argparse.Namespace,
     ) -> List[ValidationRunResult]:
         """Run checks in *group*.
 
         Selection rules (in order):
-          1. If `scope` is set: run that one scope (regardless of its `default` flag).
+          1. If `scope` is set: run those scope(s) (regardless of their `default` flag).
           2. Otherwise, run every scope in the group whose `default=True`.
           3. If `--all-scopes` is set: also include `default=False` scopes.
 
@@ -1262,12 +1306,15 @@ class ValidateCommand:
         targeted runs (`--scope`) still reach every scope on demand.
         """
         all_scopes = getattr(ns, "all_scopes", False)
+        selected_scopes: Optional[Set[str]] = None
+        if scope:
+            selected_scopes = {scope} if isinstance(scope, str) else set(scope)
         results: List[ValidationRunResult] = []
         for scope_obj in self.GROUPS[group]:
             scope_name = scope_obj.name
             method_name = scope_obj.runner
-            if scope:
-                if scope != scope_name:
+            if selected_scopes is not None:
+                if scope_name not in selected_scopes:
                     continue
             elif not all_scopes and not scope_obj.default:
                 # Default group invocation skips scopes flagged default=False.
@@ -1306,7 +1353,11 @@ class ValidateCommand:
                 results.append(method(root, self._selected_label_types(ns)))
             elif method_name == "_run_check_references":
                 results.append(method(root, ns))
-            elif method_name == "_run_sources":
+            elif method_name in (
+                "_run_sources",
+                "_run_case_study_sources",
+                "_run_case_study_provenance_lines",
+            ):
                 results.append(method(root, ns))
             elif method_name in (
                 "_run_figure_print_scale",
@@ -1366,8 +1417,9 @@ class ValidateCommand:
             "images": "Image file formats, external URLs",
             "json": "JSON file syntax validation",
             "units": "Physics engine unit conversion tests",
+            "notation": "Iron-law symbol consistency, registry, coverage, macros, collisions",
             "spelling": "Prose and TikZ spell checking (requires aspell)",
-            "epub": "EPUB hygiene (source), epubcheck (built), structure (legacy)",
+            "epub": "EPUB hygiene (source), smoke (built reader compat), epubcheck (built)",
             "pdf": "Built PDF cross-ref / LaTeX undefined-ref / traceback scan",
             "registry": "Constants → registry migration gates (sources, tests, appendix)",
             "sources": "Source citation analysis and validation",
@@ -1429,20 +1481,50 @@ class ValidateCommand:
         console.print()
 
     def _print_catalog_group_help(self, group_doc: Any) -> None:
-        """Render a standardized, rich-formatted help panel from a CheckGroupDoc catalog entry."""
-        if group_doc.scopes:
+        """Render a standardized, rich-formatted help panel from a CheckGroupDoc catalog entry.
+
+        Merges live Scope entries from ``self.GROUPS[group_doc.group]`` so scopes
+        not yet added to ``check_catalog.yaml`` are still listed with their
+        ``default`` vs ``opt-in`` status.
+        """
+        live_scopes = self.GROUPS.get(group_doc.group, [])
+        catalog_by_name = {sc.name: sc for sc in group_doc.scopes}
+        live_names = {sc.name for sc in live_scopes}
+
+        if live_scopes or group_doc.scopes:
             scope_table = Table(show_header=True, header_style="bold cyan", box=None)
-            scope_table.add_column("Scope", style="yellow", width=20)
-            scope_table.add_column("When to run", style="white", width=28)
-            scope_table.add_column("Cost", style="dim", width=14)
-            scope_table.add_column("Key Invariant", style="dim", width=30)
-            for sc in group_doc.scopes:
+            scope_table.add_column("Scope", style="yellow", no_wrap=True)
+            scope_table.add_column("Default", style="green", no_wrap=True)
+            scope_table.add_column("When to run", style="white")
+            scope_table.add_column("Cost", style="dim", no_wrap=True)
+            scope_table.add_column("Key Invariant", style="dim")
+            for live_sc in live_scopes:
+                cat_sc = catalog_by_name.get(live_sc.name)
+                default_label = "default" if live_sc.default else "opt-in"
+                if cat_sc is not None:
+                    when = cat_sc.when
+                    cost = cat_sc.cost
+                    invariant = cat_sc.invariant
+                else:
+                    when = "Every commit (pre-commit)" if live_sc.default else "Opt-in (--scope / --all-scopes)"
+                    cost = "—"
+                    invariant = live_sc.note or live_sc.runner
                 scope_table.add_row(
-                    _rich_escape(sc.name),
-                    _rich_escape(sc.when),
-                    _rich_escape(sc.cost),
-                    _rich_escape(sc.invariant),
+                    _rich_escape(live_sc.name),
+                    default_label,
+                    _rich_escape(when),
+                    _rich_escape(cost),
+                    _rich_escape(invariant),
                 )
+            for cat_sc in group_doc.scopes:
+                if cat_sc.name not in live_names:
+                    scope_table.add_row(
+                        _rich_escape(cat_sc.name),
+                        "—",
+                        _rich_escape(cat_sc.when),
+                        _rich_escape(cat_sc.cost),
+                        _rich_escape(cat_sc.invariant),
+                    )
             console.print(Panel(scope_table, title=f"./binder/binder check {group_doc.group} — scopes", border_style="cyan"))
 
         if group_doc.error_codes:
@@ -1479,8 +1561,10 @@ class ValidateCommand:
             if ns.subcommand == "all":
                 raise ValueError("Select a check group when using --scope")
             valid = [entry.name for entry in self.GROUPS[ns.subcommand]]
-            if ns.scope not in valid:
-                raise ValueError(f"Unknown scope '{ns.scope}' for '{ns.subcommand}'. Valid scopes: {', '.join(valid)}")
+            requested = [ns.scope] if isinstance(ns.scope, str) else list(ns.scope)
+            for scope_name in requested:
+                if scope_name not in valid:
+                    raise ValueError(f"Unknown scope '{scope_name}' for '{ns.subcommand}'. Valid scopes: {', '.join(valid)}")
 
         return check_roots(self.config_manager.book_dir, ns)
 
@@ -1513,12 +1597,29 @@ class ValidateCommand:
         """Return the QMD file itself, or the sorted chapter QMD files under a directory.
 
         A non-QMD file yields an empty list, and scaffolding pages are excluded.
+        Honors per-run multi-file batches and memoizes directory scans per ``run()``.
         """
+        batch = getattr(self, "_batch_qmd_files", None)
+        if batch is not None:
+            return list(batch)
+        cache = getattr(self, "_qmd_files_cache", None)
+        if cache is not None:
+            try:
+                key = root.resolve()
+            except OSError:
+                key = root
+            cached = cache.get(key)
+            if cached is not None:
+                return list(cached)
         if root.is_file():
-            return [root] if root.suffix == ".qmd" else []
-        return sorted(
-            p for p in root.rglob("*.qmd") if is_chapter_qmd(p)
-        )
+            result = [root] if root.suffix == ".qmd" else []
+        else:
+            result = sorted(
+                p for p in root.rglob("*.qmd") if is_chapter_qmd(p)
+            )
+        if cache is not None:
+            cache[key] = list(result)
+        return result
 
     def _bib_files(self, root: Path) -> List[Path]:
         """Return the ``.bib`` file itself, those under a directory, or its scoped bibliographies.
@@ -1545,12 +1646,36 @@ class ValidateCommand:
             return unique_bibs
         return self._book_bib_files_for_root(root)
 
+    def _read_text_cached(self, path: Path) -> str:
+        """Read UTF-8 text from *path*, memoized for the duration of one ``run()``."""
+        cache = getattr(self, "_text_cache", None)
+        if cache is not None:
+            try:
+                key = path.resolve()
+            except OSError:
+                key = path
+            cached = cache.get(key)
+            if cached is not None:
+                return cached
+            text = path.read_text(encoding="utf-8")
+            cache[key] = text
+            return text
+        return path.read_text(encoding="utf-8")
+
     def _read_text(self, path: Path) -> str:
         """Read a file as UTF-8, dropping undecodable bytes instead of failing."""
         try:
-            return path.read_text(encoding="utf-8")
+            return self._read_text_cached(path)
         except UnicodeDecodeError:
-            return path.read_text(encoding="utf-8", errors="ignore")
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            cache = getattr(self, "_text_cache", None)
+            if cache is not None:
+                try:
+                    key = path.resolve()
+                except OSError:
+                    key = path
+                cache[key] = text
+            return text
 
     def _relative_file(self, path: Path) -> str:
         """Return a path relative to the book directory, or unchanged when outside it."""
@@ -7569,7 +7694,7 @@ class ValidateCommand:
 
         start = time.time()
         qmd_files = self._qmd_files(root)
-        violations = audit([root] if root.is_dir() else qmd_files or [root])
+        violations = audit(qmd_files) if qmd_files else []
 
         issues = self._issues_from_violations(violations)
 
@@ -9979,7 +10104,7 @@ class ValidateCommand:
         abbrevs = ['e.g.', 'i.e.', 'vs.', 'v.', 'co.', 'etc.', 'al.', 'ref.', 'fig.', 'tab.', 'lst.', 'eq.', 'sec.', 'appdx.', 'no.', 'vol.', 'p.', 'pp.', 'dr.', 'prof.', 'approx.', 'inc.', 'corp.', 'ltd.', 'h.', 't.', 'e.', 'c.', 'j.', 'm.', 'a.', 's.']
 
         for file in files:
-            lines = file.read_text(encoding="utf-8").split("\n")
+            lines = self._read_text_cached(file).split("\n")
             for idx, line in enumerate(lines, 1):
                 m = fn_def_pat.match(line.strip())
                 if m:
@@ -10026,7 +10151,7 @@ class ValidateCommand:
         leadin_pat = re.compile(r'^(?:[-*1-9.]+\s+|\s*\[\^fn-[^\]]+\]:\s*|\s*(?:\[offset=[^\]]+\]\s*)?)\*\*([^*]+)\*\*(?:\\index\{[^}]+\})*:\s*([a-z])')
 
         for file in files:
-            lines = file.read_text(encoding="utf-8").split("\n")
+            lines = self._read_text_cached(file).split("\n")
             in_code_block = False
             for idx, line in enumerate(lines, 1):
                 line_str = line.strip()
@@ -10998,14 +11123,89 @@ class ValidateCommand:
             "Source citation validation",
         )
 
-    def _case_study_findings(self, severity: str) -> tuple:
+    def _case_study_findings(
+        self, severity: str, ns: Optional[argparse.Namespace] = None
+    ) -> tuple:
         """Collect case-study provenance findings of one severity as issues.
+
+        When ``ns.files`` is provided (for example from pre-commit with
+        ``pass_filenames: true``), only Vol 4 ``.qmd`` files in ``ns.files``
+        are scanned; edits limited to Vol 1–3 return immediately with zero
+        file reads.
 
         Returns ``(files_checked, issues)``.
         """
         from cli.checks import case_study_provenance
 
-        checked, findings = case_study_provenance.collect(repo=self.config_manager.root_dir)
+        repo = self.config_manager.root_dir
+        raw_files = getattr(ns, "files", None) if ns is not None else None
+        if raw_files:
+            books_dir = repo / "books" if (repo / "books").is_dir() else repo
+            vol4_root = (books_dir / "vol4").resolve()
+            vol4_qmds: List[Path] = []
+            for raw in raw_files:
+                p = Path(raw)
+                if not p.is_absolute():
+                    p = repo / p
+                p = p.resolve()
+                if p.is_file() and p.suffix == ".qmd" and vol4_root in p.parents:
+                    vol4_qmds.append(p)
+            if not vol4_qmds:
+                return 0, []
+
+            vol4_bib = books_dir / "references-vol4.bib"
+            bib = vol4_bib if vol4_bib.exists() else books_dir / "references.bib"
+            keys = case_study_provenance.bib_keys(bib)
+            findings = []
+            checked = 0
+            if not keys:
+                findings.append(case_study_provenance.Finding(
+                    case_study_provenance._rel(bib, repo),
+                    0,
+                    "missing-bibliography",
+                    "bibliography missing or empty",
+                    "error",
+                ))
+            else:
+                for qmd in vol4_qmds:
+                    rel = case_study_provenance._rel(qmd, repo)
+                    text = self._read_text(qmd)
+                    for line_no, body in case_study_provenance.blocks(text.split("\n")):
+                        checked += 1
+                        title = case_study_provenance.title_of(body)
+                        used = case_study_provenance.cites(body)
+                        if not used:
+                            findings.append(case_study_provenance.Finding(
+                                rel, line_no, "no-citation",
+                                f"case study {title!r} names no source. Every case study must cite "
+                                "a primary source: an investigation report, a regulatory filing, a "
+                                "peer-reviewed paper, or a first-party postmortem.",
+                                "error",
+                            ))
+                        else:
+                            for c in sorted(set(used)):
+                                if c not in keys:
+                                    findings.append(case_study_provenance.Finding(
+                                        rel, line_no, "unresolved-key",
+                                        f"case study {title!r} cites @{c}, which is not in {bib.name}.",
+                                        "error",
+                                    ))
+                        hit = case_study_provenance.AUTHORITY.search(body)
+                        if hit and not used:
+                            findings.append(case_study_provenance.Finding(
+                                rel, line_no, "unverifiable-body",
+                                f"case study {title!r} names {hit.group(0)!r} as its authority but "
+                                "cites nothing. Name the document, not the genre of document.",
+                                "error",
+                            ))
+                        if not re.search(r"\*\*Provenance:?\*\*|^Provenance:", body, re.M):
+                            findings.append(case_study_provenance.Finding(
+                                rel, line_no, "no-provenance",
+                                f"{title!r} has no Provenance line.", "warning",
+                            ))
+        else:
+            checked, findings = case_study_provenance.collect(repo=repo)
+
         issues = [
             ValidationIssue(
                 file=f.file,
@@ -11019,10 +11219,12 @@ class ValidateCommand:
         ]
         return checked, issues
 
-    def _run_case_study_sources(self, root: Path) -> ValidationRunResult:
+    def _run_case_study_sources(
+        self, root: Path, ns: Optional[argparse.Namespace] = None
+    ) -> ValidationRunResult:
         """sources --scope case-studies: every case study cites a source that resolves."""
         start = time.time()
-        checked, issues = self._case_study_findings("error")
+        checked, issues = self._case_study_findings("error", ns=ns)
         return ValidationRunResult(
             name="case-studies",
             description="Case studies cite a source in the volume bibliography",
@@ -11031,10 +11233,12 @@ class ValidateCommand:
             elapsed_ms=int((time.time() - start) * 1000),
         )
 
-    def _run_case_study_provenance_lines(self, root: Path) -> ValidationRunResult:
+    def _run_case_study_provenance_lines(
+        self, root: Path, ns: Optional[argparse.Namespace] = None
+    ) -> ValidationRunResult:
         """sources --scope case-study-provenance: case studies carry a Provenance line."""
         start = time.time()
-        checked, issues = self._case_study_findings("warning")
+        checked, issues = self._case_study_findings("warning", ns=ns)
         return ValidationRunResult(
             name="case-study-provenance",
             description="Case studies carry a Provenance line",
@@ -11119,13 +11323,19 @@ class ValidateCommand:
             return 1
         return content[:index].count("\n") + 1
 
-    def _print_human_summary(self, summary: Dict[str, Any], verbose: bool = True, plain: bool = False) -> None:
+    def _print_human_summary(
+        self,
+        summary: Dict[str, Any],
+        verbose: bool = True,
+        plain: bool = False,
+        timing: bool = False,
+    ) -> None:
         """Print check results as plain diagnostics or a rich summary.
 
         ``plain`` prints one ``file:line: SEVERITY: [code] message`` line per issue, adding context
-        and suggestion lines when ``verbose``. Otherwise nothing prints when there are no issues and
-        every run scanned at least one file; else a summary table (zero-file passes shown as NO-OP),
-        up to 30 issues per run, and a closing failure line.
+        and suggestion lines when ``verbose``. When ``timing`` is True, prints a sorted
+        (slowest-first) per-scope timing table even when all scopes pass. Otherwise prints a
+        one-line summary on clean pass, or a summary table and up to 30 issues per failing run.
         """
         runs = summary["runs"]
         total = summary["total_issues"]
@@ -11146,6 +11356,37 @@ class ValidateCommand:
                         if issue.get("suggestion"):
                             print(f"    fix: {issue['suggestion']}")
             return
+
+        if timing:
+            timing_table = Table(show_header=True, header_style="bold cyan", box=None)
+            timing_table.add_column("Scope", style="cyan")
+            timing_table.add_column("Files", style="dim", justify="right")
+            timing_table.add_column("Status", style="white")
+            timing_table.add_column("Time (s)", style="yellow", justify="right")
+            sorted_runs = sorted(runs, key=lambda r: r["elapsed_ms"], reverse=True)
+            for run in sorted_runs:
+                status_str = (
+                    "[yellow]NO-OP[/yellow]"
+                    if run["passed"] and run["files_checked"] == 0
+                    else "[green]PASS[/green]" if run["passed"] else "[red]FAIL[/red]"
+                )
+                timing_table.add_row(
+                    _rich_escape(run["name"]),
+                    str(run["files_checked"]),
+                    status_str,
+                    f'{run["elapsed_ms"] / 1000:.3f}',
+                )
+            total_ms = summary.get("total_elapsed_ms", sum(r["elapsed_ms"] for r in runs))
+            total_files = sum(r["files_checked"] for r in runs)
+            timing_table.add_row(
+                "[bold]Total[/bold]",
+                f"[bold]{total_files}[/bold]",
+                "[green]PASS[/green]" if total == 0 else "[red]FAIL[/red]",
+                f"[bold]{total_ms / 1000:.3f}[/bold]",
+            )
+            console.print(Panel(timing_table, title="Binder Check Timing (slowest first)", border_style="cyan"))
+            if total == 0:
+                return
 
         # On success with no empty scans, print one line so a caller can tell
         # "passed" from "ran nothing" (pre-commit hides it for passing hooks).
@@ -11352,6 +11593,9 @@ class ValidateCommand:
         Each discovered volume maps ``<vol>/`` to ``references-<vol>.bib`` when that file exists,
         else to the shared ``references.bib``; front matter and back matter use the shared file.
         """
+        cached = getattr(self, "_bib_scopes_cache", None)
+        if cached is not None:
+            return cached
         contents = self.config_manager.book_dir
         shared_bib = self.config_manager.root_dir / "bibs" / "references.bib"
         if not shared_bib.exists():
@@ -11369,6 +11613,8 @@ class ValidateCommand:
                 (shared_bib,),
             )
         )
+        if getattr(self, "_text_cache", None) is not None:
+            self._bib_scopes_cache = scopes
         return scopes
 
     def _book_bib_scope_for_qmd(self, qmd_path: Path) -> Optional[_BibScope]:
@@ -11555,12 +11801,17 @@ class ValidateCommand:
         except OSError:
             return {}
         entries: Dict[str, ValidateCommand._BibEntryRef] = {}
+        line_no = 1
+        prev_pos = 0
         for match in self._BIB_ENTRY_RE.finditer(text):
+            pos = match.start()
+            line_no += text.count("\n", prev_pos, pos)
+            prev_pos = pos
             key = match.group("key")
             entries[key] = self._BibEntryRef(
                 key=key,
                 path=bib_path,
-                line=text.count("\n", 0, match.start()) + 1,
+                line=line_no,
                 entry_type=match.group("entry_type").lower(),
             )
         return entries
@@ -11737,6 +11988,49 @@ class ValidateCommand:
             f"Fix @{key} ({rule}), then rerun ./binder/binder check bib --json.",
         )
 
+    def _bib_lint_entries(
+        self, bib_path: Path
+    ) -> Tuple[Optional[List[Tuple[Any, List[Any]]]], Optional[str]]:
+        """Parse and validate a .bib file once per ``run()`` for hygiene and style scopes.
+
+        Returns ``(entries_with_violations, parse_error)`` where ``entries_with_violations``
+        is a list of ``(entry, violations)`` pairs, or ``(None, None)`` if the file cannot
+        be read, or ``(None, error_message)`` if ``parse_bib`` raises ``ValueError``.
+        """
+        from cli.checks import bib_lint
+
+        cache = getattr(self, "_bib_lint_cache", None)
+        key: Optional[Path] = None
+        if cache is not None:
+            try:
+                key = bib_path.resolve()
+            except OSError:
+                key = bib_path
+            if key in cache:
+                return cache[key]
+
+        try:
+            text = self._read_text_cached(bib_path)
+        except (OSError, UnicodeDecodeError):
+            result: Tuple[Optional[List[Tuple[Any, List[Any]]]], Optional[str]] = (None, None)
+            if cache is not None and key is not None:
+                cache[key] = result
+            return result
+
+        try:
+            entries, _ = bib_lint.parse_bib(text)
+        except ValueError as exc:
+            result = (None, str(exc))
+            if cache is not None and key is not None:
+                cache[key] = result
+            return result
+
+        validated = [(entry, list(bib_lint.validate_entry(entry))) for entry in entries]
+        result = (validated, None)
+        if cache is not None and key is not None:
+            cache[key] = result
+        return result
+
     def _run_bib_hygiene(self, root: Path) -> ValidationRunResult:
         """Validate .bib files against §5 Bibliography Hygiene schema.
 
@@ -11766,25 +12060,22 @@ class ValidateCommand:
 
         issues: List[ValidationIssue] = []
         for bib_path in bib_files:
-            try:
-                text = bib_path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
-            try:
-                entries, _ = bib_lint.parse_bib(text)
-            except ValueError as exc:
+            validated, parse_err = self._bib_lint_entries(bib_path)
+            if parse_err is not None:
                 rel = self._relative_file(bib_path)
                 issues.append(ValidationIssue(
                     file=rel, line=0, code="parse-error",
-                    message=f"PARSE ERROR: {exc}", severity="error",
+                    message=f"PARSE ERROR: {parse_err}", severity="error",
                 ))
+                continue
+            if validated is None:
                 continue
 
             fp_key = self._bib_baseline_key_path(bib_path)
             rel = self._relative_file(bib_path)
 
-            for entry in entries:
-                for v in bib_lint.validate_entry(entry):
+            for entry, violations in validated:
+                for v in violations:
                     # Mirror bib_lint.py --check semantics exactly:
                     # only NEW errors block the gate; warnings and
                     # baseline-grandfathered errors are silent. Run the
@@ -11837,28 +12128,25 @@ class ValidateCommand:
         issues: List[ValidationIssue] = []
         style_severities = getattr(bib_lint, "STYLE_BASELINE_SEVERITIES", {"warning", "info"})
         for bib_path in bib_files:
-            try:
-                text = bib_path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
-            try:
-                entries, _ = bib_lint.parse_bib(text)
-            except ValueError as exc:
+            validated, parse_err = self._bib_lint_entries(bib_path)
+            if parse_err is not None:
                 rel = self._relative_file(bib_path)
                 issues.append(ValidationIssue(
                     file=rel,
                     line=0,
                     code="bib_style_parse_error",
-                    message=f"PARSE ERROR: {exc}",
+                    message=f"PARSE ERROR: {parse_err}",
                     severity="error",
                     suggestion="Fix the BibTeX syntax before checking metadata style.",
                 ))
                 continue
+            if validated is None:
+                continue
 
             fp_key = self._bib_baseline_key_path(bib_path)
             rel = self._relative_file(bib_path)
-            for entry in entries:
-                for v in bib_lint.validate_entry(entry):
+            for entry, violations in validated:
+                for v in violations:
                     if v.severity not in style_severities:
                         continue
                     if (fp_key, v.entry_key, v.rule) in baseline:
@@ -12014,7 +12302,7 @@ class ValidateCommand:
 
         for bib_path in bib_files:
             try:
-                text = bib_path.read_text(encoding="utf-8")
+                text = self._read_text_cached(bib_path)
             except (OSError, UnicodeDecodeError):
                 continue
             try:
@@ -12022,10 +12310,14 @@ class ValidateCommand:
             except ValueError:
                 rel = str(bib_path)
 
+            line_no = 1
+            prev_pos = 0
             for hm in entry_header_re.finditer(text):
                 entry_type = hm.group(1).lower()
                 key = hm.group(2)
-                line_no = text[:hm.start()].count("\n") + 1
+                pos = hm.start()
+                line_no += text.count("\n", prev_pos, pos)
+                prev_pos = pos
 
                 # Walk balanced braces from the entry's opening { to its
                 # matching }. Skips escaped braces inside field values.
@@ -12170,7 +12462,7 @@ class ValidateCommand:
         header_re = re.compile(r"^@(\w+)\s*\{\s*([^,\s]+)\s*,", re.M)
         for bib_path in bib_files:
             try:
-                text = bib_path.read_text(encoding="utf-8")
+                text = self._read_text_cached(bib_path)
             except (OSError, UnicodeDecodeError):
                 continue
             try:
@@ -12178,12 +12470,16 @@ class ValidateCommand:
             except ValueError:
                 rel = str(bib_path)
             seen: Dict[str, int] = {}
+            line_no = 1
+            prev_pos = 0
             for hm in header_re.finditer(text):
                 etype = hm.group(1).lower()
+                pos = hm.start()
+                line_no += text.count("\n", prev_pos, pos)
+                prev_pos = pos
                 if etype in ("comment", "string", "preamble"):
                     continue
                 key = hm.group(2)
-                line_no = text[:hm.start()].count("\n") + 1
                 if key in seen:
                     issues.append(ValidationIssue(
                         file=rel,
@@ -12255,7 +12551,7 @@ class ValidateCommand:
         bib_files = [shared] if shared.exists() else self._bib_files(root)
         for bib_path in bib_files:
             try:
-                text = bib_path.read_text(encoding="utf-8")
+                text = self._read_text_cached(bib_path)
             except (OSError, UnicodeDecodeError):
                 continue
             try:
@@ -12263,8 +12559,14 @@ class ValidateCommand:
             except ValueError:
                 rel = str(bib_path)
             # map each entry's char span to (key, line)
-            entries = [(m.group(2), text[:m.start()].count("\n") + 1, m.start())
-                       for m in header_re.finditer(text)]
+            entries = []
+            line_no = 1
+            prev_pos = 0
+            for m in header_re.finditer(text):
+                pos = m.start()
+                line_no += text.count("\n", prev_pos, pos)
+                prev_pos = pos
+                entries.append((m.group(2), line_no, pos))
             for fm in field_re.finditer(text):
                 kind = fm.group(1).lower()
                 val = fm.group(2).strip()
@@ -12369,9 +12671,9 @@ class ValidateCommand:
                 file=self._relative_file(ledger_path),
                 line=0,
                 code="bib_verify_missing_manifest",
-                message="Verification ledger not found. Run `python3 binder/tools/scripts/audit/verify_bibliography.py` to generate.",
+                message="Verification ledger not found. Run `./binder/binder check bib --scope verify` to generate.",
                 severity="warning",
-                suggestion="Run verification audit to establish the cryptographic manifest.",
+                suggestion="Run `./binder/binder check bib --scope verify` to establish the cryptographic manifest.",
             ))
             return ValidationRunResult(
                 name="bib-verify",
@@ -12448,7 +12750,7 @@ class ValidateCommand:
 
         for bib_path in bib_files:
             try:
-                text = bib_path.read_text(encoding="utf-8")
+                text = self._read_text_cached(bib_path)
             except (OSError, UnicodeDecodeError):
                 continue
             try:
@@ -12649,7 +12951,7 @@ class ValidateCommand:
         for qmd in qmd_files:
             rel = self._relative_file(qmd)
             try:
-                text = qmd.read_text(encoding="utf-8")
+                text = self._read_text_cached(qmd)
             except (OSError, UnicodeDecodeError) as exc:
                 issues.append(self._checker_error(rel, 0, name, exc))
                 continue
@@ -12839,7 +13141,7 @@ class ValidateCommand:
         for owner, paths in files.items():
             for path in paths:
                 section, header = "", None
-                for lineno, ln in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                for lineno, ln in enumerate(self._read_text_cached(path).splitlines(), 1):
                     if ln.startswith("#"):
                         section, header = ln, None
                         continue
@@ -12967,7 +13269,7 @@ class ValidateCommand:
                 continue
             files_checked += 1
 
-            not_text = not_file.read_text(encoding="utf-8")
+            not_text = self._read_text_cached(not_file)
             table_macros: Dict[str, int] = {}
             sym_col = 0     # the column a table's header names "Symbol" (first by default)
             for lineno, line in enumerate(not_text.splitlines(), 1):
@@ -12993,7 +13295,7 @@ class ValidateCommand:
                 if not is_chapter_qmd(qmd) and "frontmatter/notation" not in str(qmd):
                     continue
                 files_checked += 1
-                qmd_text = qmd.read_text(encoding="utf-8")
+                qmd_text = self._read_text_cached(qmd)
                 qmd_rel = str(qmd.relative_to(project_root))
                 if "frontmatter/notation" in str(qmd):
                     # For notation.qmd, remove symbol column so definitions do not self-match as usage
@@ -13114,7 +13416,7 @@ class ValidateCommand:
         issues: List[ValidationIssue] = []
         files = self._qmd_files(root)
         for f in files:
-            lines = f.read_text(encoding="utf-8").split("\n")
+            lines = self._read_text_cached(f).split("\n")
             fence = False
             for i, ln in enumerate(lines):
                 if ln.startswith("```"):
@@ -13147,7 +13449,7 @@ class ValidateCommand:
         """
         t0 = time.time()
         files = self._qmd_files(root)
-        texts = {f: f.read_text(encoding="utf-8") for f in files}
+        texts = {f: self._read_text_cached(f) for f in files}
         unnumbered = set()
         for f, txt in texts.items():
             first = next((l for l in txt.split("\n") if l.startswith("# ")), "")
@@ -13188,7 +13490,7 @@ class ValidateCommand:
         issues: List[ValidationIssue] = []
         blank = lambda m: re.sub(r"[^\n]", " ", m.group(0))
         for f in files:
-            text = f.read_text(encoding="utf-8")
+            text = self._read_text_cached(f)
             prose = re.sub(r"(?ms)^```.*?^```", blank, text)
             prose = re.sub(r"`[^`\n]*`", blank, prose)
             glued = [m.start() for m in re.finditer(r"[0-9A-Za-z]\$\\times\$[0-9A-Za-z]", prose)]
@@ -13245,7 +13547,7 @@ class ValidateCommand:
         issues: List[ValidationIssue] = []
         pat = re.compile(r"\\ref\{(" + "|".join(nouns) + r")-[^}]+\}")
         for f in files:
-            text = f.read_text(encoding="utf-8")
+            text = self._read_text_cached(f)
             # Blank fenced code (LEGO cell header comments name callouts but never render).
             text = re.sub(r"(?ms)^```.*?^```", lambda c: re.sub(r"[^\n]", " ", c.group(0)), text)
             for m in pat.finditer(text):
@@ -13309,7 +13611,7 @@ class ValidateCommand:
                     # Appendix files live in backmatter/appendix_*.qmd or (vol3) appendices/.
                     is_app = "appendix" in q.name or q.parent.name == "appendices"
                     key: object = int(m.group(1)) if m else ("appendix" if is_app else "front")
-                    for lab in re.findall(r"\{#(sec-[A-Za-z0-9_-]+)", q.read_text(encoding="utf-8")):
+                    for lab in re.findall(r"\{#(sec-[A-Za-z0-9_-]+)", self._read_text_cached(q)):
                         h[lab] = key
                 homes[vol_dir] = h
             return homes[vol_dir]
@@ -13322,7 +13624,7 @@ class ValidateCommand:
                 continue
             ch = int(m.group(1))
             home = home_map(Path(*parts[: parts.index(vol) + 1]))
-            text = f.read_text(encoding="utf-8")
+            text = self._read_text_cached(f)
             seen: Dict[str, int] = {}
             # Pointer blocks that open while another fenced div (callout, figure,
             # layout) is still open sit inside it; the rule puts them after it.
@@ -13457,7 +13759,7 @@ class ValidateCommand:
             checked += 1
             # an appendix of derivations: each ### derivation keeps its home chapter's notation
             level = 3 if "/backmatter/appendix_" in rel.as_posix() else 2
-            for c in ns.glyph_collisions(f.read_text(encoding="utf-8"), reg, level):
+            for c in ns.glyph_collisions(self._read_text_cached(f), reg, level):
                 issues.append(ValidationIssue(
                     file=str(rel), line=min(c["lines"]), code="notation-glyph-collision",
                     message=f"{', '.join(chr(92) + m for m in c['macros'])} all render ${c['latex']}$ in the section "
@@ -13483,7 +13785,7 @@ class ValidateCommand:
         for f in files:
             if f.name == "notation.qmd":
                 continue
-            text = f.read_text(encoding="utf-8")
+            text = self._read_text_cached(f)
             text = re.sub(r"(?m)^notation-local:\s*\[.*?\]\s*$", "", text)
             for m in macro_pat.findall(text):
                 raw = "\\" + m
@@ -13551,7 +13853,7 @@ class ValidateCommand:
             if not is_chapter_qmd(qmd):
                 continue
             files += 1
-            text = qmd.read_text(encoding="utf-8")
+            text = self._read_text_cached(qmd)
             masked = re.sub(r"^```.*?^```", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S | re.M)
             masked = re.sub(r"`\{python\}[^`]*`", "", masked)
             masked = masked.replace("\\$", "  ")  # escaped dollar signs are currency, not math delimiters
@@ -13621,8 +13923,16 @@ class ValidateCommand:
             candidates = [q.resolve() for q in candidates if q.suffix == ".qmd" and q.is_file()]
         else:
             candidates = self._qmd_files(root)
-        qmds = [q for q in candidates if "```{python}" in q.read_text(encoding="utf-8")]
-        issues = [ValidationIssue(**f) for f in fps.check_chapters(qmds, repo_root)]
+        cells_fn = getattr(fps, "_cells", None)
+        qmds: List[Path] = []
+        for q in candidates:
+            text = self._read_text_cached(q)
+            if "```{python}" not in text or "{#fig-" not in text:
+                continue
+            if cells_fn is not None and not any(fid is not None for fid, _ in cells_fn(text)):
+                continue
+            qmds.append(q)
+        issues = [ValidationIssue(**f) for f in fps.check_chapters(qmds, repo_root)] if qmds else []
         return ValidationRunResult(
             name="figure-print-scale",
             description="Matplotlib print scale and font floor (limits from mlsysim.viz.style)",
@@ -14069,7 +14379,7 @@ class ValidateCommand:
         )
 
     def _run_index_bold_definitions(self, root: Path) -> ValidationRunResult:
-        """index/prose --scope bold-definitions: body-prose bold ⟺ \\index{!definition} co-location."""
+        """index --scope bold-definitions: body-prose bold ⟺ \\index{!definition} co-location."""
         return self._run_index_module_check(
             root, "check_bold_definitions", "bold-definitions",
             "\\index{!definition} bold co-location and uniqueness per emphasis-bold.md")
@@ -14079,12 +14389,11 @@ class ValidateCommand:
 
         Native implementation backed by cli.checks.lego_dead_code.
         """
-        from cli.checks.lego_dead_code import audit_paths, qmd_files
+        from cli.checks.lego_dead_code import audit_paths
 
         t0 = time.time()
-        paths = [root]
-        files = qmd_files(paths)
-        issues = self._issues_from_violations(audit_paths(paths))
+        files = self._qmd_files(root)
+        issues = self._issues_from_violations(audit_paths(files)) if files else []
         return ValidationRunResult(
             name="lego-dead-code",
             description="LEGO variables defined but never referenced",

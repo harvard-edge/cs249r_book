@@ -75,6 +75,8 @@ groups:
       message_template: Required OPF manifest item property missing
     common_invocations:
     - - ./binder/binder check epub
+      - '# hygiene only (default pre-commit scope)'
+    - - ./binder/binder check epub --all-scopes
       - '# hygiene + smoke + epubcheck'
     - - ./binder/binder check epub --scope hygiene
       - '# source-only, fast'
@@ -103,6 +105,14 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: Orientation prose under H2 before H3
+    - name: number-offset
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Chapter number-offset matches its NN_ folder
+    - name: pdf-entry-numbering
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Volume PDF entry files must not turn number-sections off book-wide
     - name: parts
       when: Every commit (pre-commit)
       cost: <1s
@@ -560,10 +570,22 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: No repeated consecutive words
+    - name: coined-nouns
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Avoid coined nouns like 'ledger'; name the record plainly
+    - name: unblended-prose
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Space required after period in prose
     - name: above-below
       when: Every commit (pre-commit)
       cost: <1s
       invariant: No spatial above/below references
+    - name: self-referential-xref
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No self-referential @sec- cross-references within their own section
     - name: acknowledgements
       when: Every commit (pre-commit)
       cost: <1s
@@ -576,6 +598,10 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: Lowercase concept terms (§10.3)
+    - name: abbreviation-first-use
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Expand abbreviations on first use (§10.5)
     - name: latin-abbrevs
       when: Every commit (pre-commit)
       cost: <1s
@@ -617,15 +643,15 @@ groups:
       trigger: '''Acknowledgements'' with extra ''e'''
       fix: Use American spelling `Acknowledgments`
       message_template: British spelling 'Acknowledgements'; use American 'Acknowledgments'
-    - code: mitpress_compound_prefix
+    - code: compound-prefix-closeup
       trigger: Hyphenated pre-/non- prefix
       fix: 'Close up: `pretraining`, `nonzero` (§10.8)'
       message_template: Hyphenated compound prefix; close up per §10.8
-    - code: mitpress_concept_term_capitalization
+    - code: concept-term-capitalization
       trigger: Capitalized concept term
       fix: 'Lowercase: `memory wall`, `iron law` (§10.3)'
       message_template: Capitalized concept term in prose; use lowercase per §10.3
-    - code: mitpress_latin_running_text
+    - code: latin-running-text
       trigger: e.g./i.e./etc. in running text
       fix: Use 'for example', 'that is' (§10.6)
       message_template: Latin abbreviation in running text; use English equivalent per §10.6
@@ -645,10 +671,14 @@ groups:
     title: Cross-References, Citations & Link Integrity
     description: Chapter, figure, equation cross-references, bibliography keys, callout links
     scopes:
+    - name: python-syntax
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Valid Python syntax in executable {python} cells
     - name: cross-refs
       when: Every commit (pre-commit)
       cost: <1s
-      invariant: Resolve @sec-, @fig-, @tbl-, @eq-, @lst-
+      invariant: No unprocessed citations in .tikz/.latex/.tex or raw blocks
     - name: citations
       when: Every commit (pre-commit)
       cost: <1s
@@ -669,6 +699,14 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: No manual attribution near [@k]
+    - name: principles
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Principles use #pri-* IDs and Principle \ref{pri-*}
+    - name: inline
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Inline {python} references match defined cell variables
     - name: capitalized
       when: Every commit (pre-commit)
       cost: <1s
@@ -681,6 +719,10 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: \ref{} needs preceding noun
+    - name: margin-pointers
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Pointer direction arrows & targets
     - name: callout-ref-form
       when: Every commit (pre-commit)
       cost: <1s
@@ -689,32 +731,48 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: No 'section @sec-X' or 'figure @fig-Y'
-    - name: margin-pointers
+    - name: unlinked-prose-refs
       when: Every commit (pre-commit)
       cost: <1s
-      invariant: Pointer direction arrows & targets
+      invariant: Hardcoded Chapter/Section/Appendix refs in prose use @sec- cross-references
+    - name: cross-volume-epub-refs
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Cross-volume targets resolve cleanly for EPUB builds
     error_codes:
-    - code: broken_reference
-      trigger: Cross-reference target not found
-      fix: Verify target label exists in volume
-      message_template: Unresolved cross-reference '{label}'
-    - code: broken_citation
+    - code: citation_in_code
+      trigger: Bracket citation inside .tikz/.latex/.tex fenced block
+      fix: Move citation out of the code block into surrounding prose or caption
+      message_template: Citation in code block will not be processed by Pandoc
+    - code: citation_in_raw
+      trigger: Bracket citation inside raw HTML/LaTeX/TeX block
+      fix: Move citation into Markdown prose so citeproc resolves it
+      message_template: Citation in raw block will not be processed by Pandoc
+    - code: missing_citation
       trigger: Citekey [@key] not in volume .bib
       fix: Add entry to volume .bib or fix citekey
       message_template: Citation key '{key}' not found in volume bibliography
-    - code: scaffold_citation
-      trigger: Citation in Purpose or takeaways
+    - code: bibliography_missing
+      trigger: Volume bibliography file is missing or broken symlink
+      fix: Restore books/references.bib -> ../bibs/references.bib
+      message_template: Bibliography file does not exist or symlink is broken
+    - code: citation_in_scaffold
+      trigger: Citation in Purpose, learning objectives, or takeaways
       fix: Move citation to narrative section
       message_template: Bibliography citations are not permitted in Purpose or Takeaways sections
     - code: duplicate_citation_year
       trigger: 'Redundant year: `[@k] (2024)`'
       fix: Remove redundant `(2024)` or use `@k`
       message_template: Redundant year following citation '[@{key}] ({year})'
-    - code: duplicate_citation_key
-      trigger: 'Repeated citekey: `[@k; @k]`'
+    - code: duplicate_citation_key_in_bracket
+      trigger: 'Repeated citekey in one bracket: `[@k; @k]`'
       fix: Remove duplicate citekey from bracket
       message_template: Duplicate citation key '{key}' in single citation block
-    - code: capitalized_ref
+    - code: duplicate_citation_key_stacked
+      trigger: 'Repeated citekey in adjacent brackets: `[@k] [@k]`'
+      fix: Drop redundant bracket or separate distinct claims with prose
+      message_template: Duplicate citation key '{key}' in adjacent citation brackets
+    - code: mitpress_capitalized_refs
       trigger: Capitalized 'Chapter X' in prose
       fix: 'Lowercase: `chapter X`, `section Y` (§10.3.2)'
       message_template: Noun preceding cross-reference number must be lowercase in running text
@@ -722,22 +780,30 @@ groups:
       trigger: Mismatched @fig- / @Fig- casing
       fix: Use `@Fig-` at start, `@fig-` mid-sentence
       message_template: Cross-reference prefix case must match sentence position
-    - code: callout_ref_missing_noun
+    - code: callout-ref-noun
       trigger: Bare \ref{nbk-...} without noun
       fix: 'Prepend noun: `Notebook \ref{nbk-...}`'
       message_template: Bare \ref{} to custom callout must be preceded by an identifying noun
-    - code: callout_ref_form
+    - code: callout_at_ref
       trigger: '@dfn- or @nbk- used as crossref'
       fix: Use `\ref{dfn-...}` for custom callouts
       message_template: Custom numbered callouts must be referenced with \ref{}, not @id
+    - code: duplicate_callout_noun
+      trigger: 'Duplicate callout noun: `principle (principle \ref{pri-...})`'
+      fix: Remove repeated noun inside parentheses (`principle (\ref{pri-...})`)
+      message_template: Duplicate callout noun before \ref{} reference
+    - code: callout_prefixes_unreadable
+      trigger: custom-numbered-blocks.yml could not be parsed for callout prefixes
+      fix: Verify books/config/shared/base/custom-numbered-blocks.yml is readable
+      message_template: Could not read callout prefixes from custom-numbered-blocks.yml
     - code: redundant_xref_prefix
       trigger: '''section @sec-X'' or ''figure @fig-Y'''
       fix: Use `@sec-X` or `@fig-Y` alone
       message_template: Redundant noun preceding @-reference; cross-reference resolves noun automatically
-    - code: margin_pointer_direction
-      trigger: Arrow does not match target position
-      fix: Use `↩` for earlier, `↪` for later chapters
-      message_template: Margin pointer arrow direction does not match chapter target position
+    - code: margin-pointer
+      trigger: Malformed margin pointer, wrong direction arrow, or invalid target
+      fix: Use `↩` for earlier, `↪` for later chapters/appendices, `⇄ **Contrast:**` for contrast
+      message_template: Margin pointer violates house form or direction rules
     common_invocations:
     - - ./binder/binder check refs
       - '# all curated refs scopes'

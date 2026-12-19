@@ -32,6 +32,7 @@ import os
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
@@ -77,6 +78,18 @@ CASES: tuple[ContractCase, ...] = (
             "reset <fmt|all>",
             "[--vol1|--vol2]",
         ),
+    ),
+    ContractCase(
+        name="top-level --help prints Binder help banner",
+        argv=("--help",),
+        expected_exit=0,
+        must_include=("MLSysBook CLI", "binder"),
+    ),
+    ContractCase(
+        name="top-level -h prints Binder help banner",
+        argv=("-h",),
+        expected_exit=0,
+        must_include=("MLSysBook CLI", "binder"),
     ),
     ContractCase(
         name="build help does not advertise reset",
@@ -271,12 +284,99 @@ def _command_label(argv: Iterable[str]) -> str:
     return "./binder/binder " + " ".join(argv)
 
 
+def _run_case(
+    binder: Path,
+    root: Path,
+    env: dict[str, str],
+    case: ContractCase,
+) -> list[Violation]:
+    """Execute one contract case and return its violations."""
+    violations: list[Violation] = []
+    command = [str(binder), *case.argv]
+    label = _command_label(case.argv)
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=root,
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=case.timeout_seconds,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        output = _clean_output((exc.stdout or "") + (exc.stderr or ""))
+        return [
+            Violation(
+                file="binder",
+                line=0,
+                code="cli_contract_timeout",
+                message=f"{label} timed out after {case.timeout_seconds}s.",
+                context=_excerpt(output),
+                suggestion=(
+                    "CLI contract commands must be fast and read-only. "
+                    "Keep build/render work out of help and migration paths."
+                ),
+            )
+        ]
+
+    output = _clean_output(completed.stdout + completed.stderr)
+    if completed.returncode != case.expected_exit:
+        violations.append(
+            Violation(
+                file="binder/cli/main.py",
+                line=0,
+                code="cli_contract_exit",
+                message=(
+                    f"{label} returned {completed.returncode}; "
+                    f"expected {case.expected_exit} ({case.name})."
+                ),
+                context=_excerpt(output),
+                suggestion=(
+                    "Preserve documented command exit codes. Help commands "
+                    "return 0; removed commands and parse errors return 1."
+                ),
+            )
+        )
+
+    missing = [needle for needle in case.must_include if needle not in output]
+    if missing:
+        violations.append(
+            Violation(
+                file="binder/cli/main.py",
+                line=0,
+                code="cli_contract_missing_output",
+                message=f"{label} is missing expected output for: {', '.join(missing)}.",
+                context=_excerpt(output),
+                suggestion=(
+                    "Update the command help/migration text or adjust this "
+                    "contract if the public CLI shape intentionally changed."
+                ),
+            )
+        )
+
+    unexpected = [needle for needle in case.must_not_include if needle in output]
+    if unexpected:
+        violations.append(
+            Violation(
+                file="binder/cli/main.py",
+                line=0,
+                code="cli_contract_unexpected_output",
+                message=f"{label} still prints retired text: {', '.join(unexpected)}.",
+                context=_excerpt(output),
+                suggestion="Remove stale help text so users follow the canonical command tree.",
+            )
+        )
+
+    return violations
+
+
 def run_contract(repo_root: Path | None = None) -> list[Violation]:
     """Run every contract case as a subprocess and return the violations.
 
     Each case invokes ``binder/binder`` from the repository root with color
-    disabled and its own timeout. A case can produce a timeout violation, or
-    any of an exit-code, missing-output, or retired-output violation.
+    disabled and its own timeout. Cases run concurrently via a bounded thread
+    pool while preserving deterministic ``CASES`` output ordering.
     If the entry point is missing, a single violation is returned and no
     commands run.
     """
@@ -303,85 +403,13 @@ def run_contract(repo_root: Path | None = None) -> list[Violation]:
         }
     )
 
+    max_workers = max(1, min(len(CASES), 8))
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        per_case = list(pool.map(lambda c: _run_case(binder, root, env, c), CASES))
+
     violations: list[Violation] = []
-    for case in CASES:
-        command = [str(binder), *case.argv]
-        label = _command_label(case.argv)
-        try:
-            completed = subprocess.run(
-                command,
-                cwd=root,
-                env=env,
-                text=True,
-                capture_output=True,
-                timeout=case.timeout_seconds,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            output = _clean_output((exc.stdout or "") + (exc.stderr or ""))
-            violations.append(
-                Violation(
-                    file="binder",
-                    line=0,
-                    code="cli_contract_timeout",
-                    message=f"{label} timed out after {case.timeout_seconds}s.",
-                    context=_excerpt(output),
-                    suggestion=(
-                        "CLI contract commands must be fast and read-only. "
-                        "Keep build/render work out of help and migration paths."
-                    ),
-                )
-            )
-            continue
-
-        output = _clean_output(completed.stdout + completed.stderr)
-        if completed.returncode != case.expected_exit:
-            violations.append(
-                Violation(
-                    file="binder/cli/main.py",
-                    line=0,
-                    code="cli_contract_exit",
-                    message=(
-                        f"{label} returned {completed.returncode}; "
-                        f"expected {case.expected_exit} ({case.name})."
-                    ),
-                    context=_excerpt(output),
-                    suggestion=(
-                        "Preserve documented command exit codes. Help commands "
-                        "return 0; removed commands and parse errors return 1."
-                    ),
-                )
-            )
-
-        missing = [needle for needle in case.must_include if needle not in output]
-        if missing:
-            violations.append(
-                Violation(
-                    file="binder/cli/main.py",
-                    line=0,
-                    code="cli_contract_missing_output",
-                    message=f"{label} is missing expected output for: {', '.join(missing)}.",
-                    context=_excerpt(output),
-                    suggestion=(
-                        "Update the command help/migration text or adjust this "
-                        "contract if the public CLI shape intentionally changed."
-                    ),
-                )
-            )
-
-        unexpected = [needle for needle in case.must_not_include if needle in output]
-        if unexpected:
-            violations.append(
-                Violation(
-                    file="binder/cli/main.py",
-                    line=0,
-                    code="cli_contract_unexpected_output",
-                    message=f"{label} still prints retired text: {', '.join(unexpected)}.",
-                    context=_excerpt(output),
-                    suggestion="Remove stale help text so users follow the canonical command tree.",
-                )
-            )
-
+    for case_violations in per_case:
+        violations.extend(case_violations)
     return violations
 
 

@@ -14,6 +14,19 @@ from core.discovery import VOLUME_DIRS
 
 VOLUME_FLAGS = ("vol1", "vol2", "vol3", "vol4", "tinytorch")
 DIRECT_SUFFIXES = {"code": ".qmd", "json": ".json"}
+BATCH_GROUPS = frozenset({"code"})
+
+
+def expand_qmd_roots(roots: list[Path]) -> list[Path]:
+    """Expand validated .qmd files and directories into deduplicated target files."""
+    files: list[Path] = []
+    for root in roots:
+        if root.is_file():
+            if root.suffix == ".qmd":
+                files.append(root)
+        elif root.is_dir():
+            files.extend(sorted(p for p in root.rglob("*.qmd") if is_chapter_qmd(p)))
+    return list(dict.fromkeys(files))
 
 
 def is_chapter_qmd(path: Path) -> bool:

@@ -36,7 +36,6 @@ from cli.commands.info import InfoCommand
 from cli.commands.concepts import run as run_concepts
 from cli.commands.bib import BibCommand
 from cli.commands.render import RenderCommand
-from cli.commands.newsletter import NewsletterCommand
 from cli.commands.headings import HeadingsCommand
 from cli.commands.layout import LayoutCommand
 from cli.commands.audit import AuditCommand
@@ -81,7 +80,6 @@ class MLSysBookCLI:
         self.info_command = InfoCommand(self.config_manager, self.chapter_discovery)
         self.bib_command = BibCommand(self.config_manager, self.chapter_discovery)
         self.render_command = RenderCommand(self.config_manager, self.chapter_discovery)
-        self.newsletter_command = NewsletterCommand(self.config_manager, verbose=verbose)
         self.headings_command = HeadingsCommand(self.config_manager, self.chapter_discovery)
         self.layout_command = LayoutCommand(self.config_manager, self.chapter_discovery)
         self.audit_command = AuditCommand(self.config_manager, self.chapter_discovery)
@@ -166,6 +164,8 @@ class MLSysBookCLI:
         quality_table.add_row(_cmd("info figures [--format csv]"), "Extract figure list", _cmd("./binder/binder info figures --vol1"))
         quality_table.add_row(_cmd("info concepts|headers|acronyms"), "Extract concepts, headers, acronyms", _cmd("./binder/binder info concepts --vol1"))
         quality_table.add_row(_cmd("bib mechanical|normalize|sync"), "Bibliography management", _cmd("./binder/binder bib sync --vol1"))
+        quality_table.add_row(_cmd("headings check|dry-run|apply"), "Audit/fix heading capitalization", _cmd("./binder/binder headings check --vol1"))
+        quality_table.add_row(_cmd("notation report|find|verify"), "Notation registry & concordance tools", _cmd('./binder/binder notation find "bandwidth"'))
         quality_table.add_row(_cmd("render plots [--vol1|chapter]"), "Render matplotlib plots to PNG gallery", _cmd("./binder/binder render plots --vol1"))
         quality_table.add_row(_cmd("render figures --vol1|--vol2"), "Render figure PDF & contact sheets", _cmd("./binder/binder render figures --vol2"))
         quality_table.add_row(_cmd("build figures --vol1|--vol2"), "Alias for render figures", _cmd("./binder/binder build figures --vol2"))
@@ -174,19 +174,6 @@ class MLSysBookCLI:
         quality_table.add_row(_cmd("layout check <pdf> [--threshold]"), "Flag PDF pages with excessive bottom whitespace", _cmd("./binder/binder layout check book.pdf"))
         quality_table.add_row(_cmd("layout tables --vol1|--vol2"), "Render table-only PDF audit/contact sheets", _cmd("./binder/binder layout tables --vol2"))
         quality_table.add_row(_cmd("layout figures --vol1|--vol2"), "Render figure-only PDF audit/contact sheets", _cmd("./binder/binder layout figures --vol2"))
-
-        # Newsletter Commands
-        nl_table = Table(show_header=True, header_style="bold magenta", box=None)
-        nl_table.add_column("Command", style="magenta", width=38)
-        nl_table.add_column("Description", style="white", width=30)
-        nl_table.add_column("Example", style="dim", width=28)
-
-        nl_table.add_row(_cmd("newsletter new <title>"), "Create a new draft", _cmd('./binder/binder newsletter new "Vol2 Update"'))
-        nl_table.add_row(_cmd("newsletter list"), "List drafts and sent", _cmd("./binder/binder newsletter list"))
-        nl_table.add_row(_cmd("newsletter preview <slug>"), "Preview a draft", _cmd("./binder/binder newsletter preview vol2"))
-        nl_table.add_row(_cmd("newsletter publish <slug>"), "Push draft to Buttondown", _cmd("./binder/binder newsletter publish vol2"))
-        nl_table.add_row(_cmd("newsletter fetch"), "Pull sent emails for website", _cmd("./binder/binder newsletter fetch"))
-        nl_table.add_row(_cmd("newsletter status"), "Subscriber count & recent", _cmd("./binder/binder newsletter status"))
 
         # Management Commands
         mgmt_table = Table(show_header=True, header_style="bold blue", box=None)
@@ -209,7 +196,6 @@ class MLSysBookCLI:
         console.print(Panel(vol_table, title="📖 Volume Commands", border_style="magenta"))
         console.print(Panel(full_table, title="📚 Full Book Commands", border_style="blue"))
         console.print(Panel(quality_table, title="✅ Quality & Formatting", border_style="yellow"))
-        console.print(Panel(nl_table, title="📬 Newsletter", border_style="magenta"))
         console.print(Panel(mgmt_table, title="🔧 Management", border_style="cyan"))
 
         # Pro Tips
@@ -1035,17 +1021,6 @@ class MLSysBookCLI:
         """
         return self.render_command.run(args)
 
-    def handle_newsletter_command(self, args):
-        """Handle newsletter command group (creation, preview, publication).
-
-        Args:
-            args: CLI arguments passed to NewsletterCommand.
-
-        Returns:
-            True on success, False on error.
-        """
-        return self.newsletter_command.run(args)
-
     def handle_headings_command(self, args):
         """Handle headings command group for header formatting and capitalization.
 
@@ -1227,9 +1202,9 @@ class MLSysBookCLI:
 
         rich_help_commands = {
             "audit", "bib", "clean", "fix", "format", "headings", "info",
-            "maintain", "newsletter", "render", "reset",
+            "maintain", "render", "reset", "validate",
         }
-        if command != "check" and command not in rich_help_commands and command_args == ["help"]:
+        if command not in ("check", "validate") and command not in rich_help_commands and command_args == ["help"]:
             command_args = ["--help"]
 
         # Command mapping
@@ -1255,7 +1230,6 @@ class MLSysBookCLI:
             "render": self.handle_render_command,
             "reset": self.handle_reset_command,
             "release": self.handle_release_command,
-            "newsletter": self.handle_newsletter_command,
             "setup": self.handle_setup_command,
             "hello": self.handle_hello_command,
             "about": self.handle_about_command,
@@ -1264,6 +1238,8 @@ class MLSysBookCLI:
             "maintain": self.handle_fix_command,
 
             "help": lambda args: self.show_help() or True,
+            "--help": lambda args: self.show_help() or True,
+            "-h": lambda args: self.show_help() or True,
         }
 
         # Deprecated short aliases (hard-cut cleanup).
@@ -1308,26 +1284,47 @@ class MLSysBookCLI:
             return False
 
 
-def main():
-    """Main CLI entry point: parses global verbose and open flags and invokes MLSysBookCLI."""
-    # Check for global flags
-    args = sys.argv[1:]
+GLOBAL_FLAG_COMMANDS = frozenset({"build", "preview", "debug", "render"})
+
+
+def _extract_global_flags(raw_args):
+    """Extract global -v/--verbose and -o/--open flags without stealing subcommand options.
+
+    Leading flags before the command name are always parsed as global flags.
+    Trailing/intermixed -v/--verbose/-o/--open flags are extracted only for
+    commands that consume them (build, preview, debug, render), so subcommands
+    such as ``check references -o report.md`` preserve their own flags.
+    """
     verbose = False
     open_after = False
+    args = list(raw_args)
 
-    if "-v" in args:
-        verbose = True
-        args.remove("-v")
-    elif "--verbose" in args:
-        verbose = True
-        args.remove("--verbose")
+    idx = 0
+    while idx < len(args) and args[idx] in ("-v", "--verbose", "-o", "--open"):
+        if args[idx] in ("-v", "--verbose"):
+            verbose = True
+        else:
+            open_after = True
+        idx += 1
+    args = args[idx:]
 
-    if "-o" in args:
-        open_after = True
-        args.remove("-o")
-    elif "--open" in args:
-        open_after = True
-        args.remove("--open")
+    if args and args[0].lower() in GLOBAL_FLAG_COMMANDS:
+        filtered = []
+        for token in args:
+            if token in ("-v", "--verbose"):
+                verbose = True
+            elif token in ("-o", "--open"):
+                open_after = True
+            else:
+                filtered.append(token)
+        args = filtered
+
+    return verbose, open_after, args
+
+
+def main():
+    """Main CLI entry point: parses global verbose and open flags and invokes MLSysBookCLI."""
+    verbose, open_after, args = _extract_global_flags(sys.argv[1:])
 
     cli = MLSysBookCLI(verbose=verbose, open_after=open_after)
     success = cli.run(args)
