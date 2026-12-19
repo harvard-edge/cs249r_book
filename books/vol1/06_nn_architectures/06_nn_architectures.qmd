@@ -106,6 +106,9 @@ class InductiveBiasLocalityCalc:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(spatial_locality_reduction > 5_000, f"Expected ImageNet locality reduction above 5,000x, got {spatial_locality_reduction:.1f}x.")
+    check((layer.height, layer.width, layer.in_channels) == (224, 224, 3), "Prose: 224 square RGB input")
+    check(layer.kernel == 3, "Prose: 3 by 3 filter")
+    check(layer.out_channels == 1, "Prose: one detector")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     spatial_locality_reduction_mult_str = fmt_multiple(round(spatial_locality_reduction), precision=0, commas=True)
@@ -225,6 +228,10 @@ class LighthouseSpecs:
     check(abs(resnet_flops - 8.2) <= 0.1, f"ResNet FLOPs {resnet_flops} != 8.2")
     check(abs(gpt2_params - 1.5) <= 0.1, f"GPT-2 Params {gpt2_params} != 1.5 billion")
     check(abs(mobilenet_params - 3.5) <= 0.1, f"MobileNet Params {mobilenet_params} != 3.5M")
+    check(kws_mem.to("KB").magnitude > 500, "Prose: FP32 exceeds even 500 KB")
+    check(kws_mem.to("KB").magnitude / 4 <= 500, "Prose: 8-bit weights fit within a few hundred KB")
+    check(dlrm_mem > a100_mem, "Prose: DLRM exceeds the A100")
+    check(dlrm_mem <= Hardware.Cloud.H200.memory.capacity, "Prose: DLRM fits in H200 memory")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_params_m_str = fmt_params(m_resnet.parameters, scale="M", precision=1, commas=False)
@@ -459,6 +466,7 @@ class MLPDefinitionCosts:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(dense_params == 1_048_576, f"1024x1024 dense layer should have 1,048,576 weights, got {dense_params}.")
+    check(layer.bytes_per_weight.to("byte").magnitude == 2, "Prose: FP16 weights")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     layer_width_str = fmt(layer_width, precision=0, commas=True)
@@ -592,6 +600,12 @@ class MLPvsCNN:
     check(ratio >= 10, f"Dense first layer ({dense_first_w}) is not significantly larger than conv ({conv_first_w}). Ratio: {ratio:.1f}x")
     check(mlp_p < cnn_p, f"Expected the 784-128-64-10 MLP ({mlp_p}) to have fewer weights than the CNN ({cnn_p}).")
     check(cnn_head_share > 0.9, f"Expected the CNN's dense head to hold >90% of its weights, got {cnn_head_share:.2f}.")
+    check(first.kernel == 3, "Prose: 3 by 3 filter")
+    check(first.in_channels == 1, "Prose: one input channel")
+    check(c1_out == 32, "Prose: 32 filters")
+    check(conv_positions == 28**2, "Prose: padding preserves the MNIST grid")
+    check([(d.in_features, d.out_features) for d in mlp.dense_layers] == [(784, 128), (128, 64), (64, 10)], "Prose: 784-128-64-10 stack")
+    check(len(cnn.conv_layers) == 2, "Prose: two convolutions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Count and multiplier formatters own compact suffixes and glyphs.
@@ -906,6 +920,8 @@ class MacEnergyFootnote:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(e_dram_word > 100 * e_mac, "A DRAM word should cost over 100x one FP32 MAC.")
+    check(round(e_dram_word.to(pJ).magnitude) == 640, "Prose: 640 pJ per DRAM word")
+    check(round((e_mul * flop).to(pJ).magnitude, 1) == 3.7, "Prose: 3.7 pJ multiply")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     e_mac_pj_str = fmt_magnitude(e_mac, unit=pJ, precision=1, commas=False)
@@ -980,6 +996,8 @@ class LargeMLP:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(params >= MILLION, f"{width}x{width} layer should be large (>1M params).")
+    check(layer.out_features == width, "Prose: same input and output width")
+    check(layer.bytes_per_weight.to("byte").magnitude == 4, "Prose: FP32 weight storage")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dim_str = fmt(width, precision=0, commas=False)
@@ -1573,6 +1591,9 @@ class CNNSharing:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(reduction) == 5575, f"Parameter reduction mismatch: {reduction}")
     check(reduction > 5000, f"Narrative claim: ~5000x parameter reduction, got {reduction:.1f}")
+    check(layer.in_channels == 3, "Prose: RGB input")
+    check(layer.out_channels == 1, "Prose: one filter per count")
+    check(layer.positions == 224**2, "Prose: all 224 square positions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mlp_input_pixels_str = fmt_count(mlp_img_params, label="input channel value")
@@ -1819,6 +1840,9 @@ class CNNSysImpl:
     check(spatial_positions == 50_176, f"Expected 50,176 spatial positions, got {spatial_positions}")
     check(activations == 3_211_264, f"Expected 3,211,264 activations, got {activations}")
     check(layer_macs == spatial_positions * weights_single_ch * c_in, "Layer MACs must equal positions x per-channel weights x input channels.")
+    check(c_in == 64, "Prose: 64 input channels")
+    check(weights_full_memory.to("byte").magnitude == 4 * weights_full, "Prose: FP32 weight bytes")
+    check(activation_memory.to("byte").magnitude == 4 * activations, "Prose: FP32 activations per sample")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weights_single_ch_str = fmt(weights_single_ch, precision=0, commas=True)
@@ -1920,6 +1944,7 @@ class CNNLighthouseProfile:
         abs(2 * resnet_macs["total"] * flop - resnet_gflops) < 0.05 * GFLOPs, "Kernel counts must reproduce the displayed FLOPs at two FLOPs per MAC."
     )
     check(resnet_1x1_share > 0.5 > resnet_3x3_share, "The 1x1 convolutions should account for most of the MACs.")
+    check(5 <= mobilenet_size_ratio <= 20, "Prose: parameter ratio within a factor of two of ten")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_params_m_str = fmt_params(resnet.parameters, scale="M", precision=1, commas=False)
@@ -2200,6 +2225,8 @@ class ResidualAddIntensity:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(intensity < 0.1 * flop / byte, "An unfused residual add should sit far below 1 FLOP/byte.")
+    check(add.operands_moved == 3, "Prose: three transfers per add")
+    check(add.bytes_per_value.to("byte").magnitude == 4, "Prose: FP32 operands")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     intensity_str = fmt_arithmetic_intensity(intensity, unit=flop / byte, precision=2, commas=False)
@@ -2503,6 +2530,9 @@ class RNNCompute:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(macs_recurrent > macs_input, f"Recurrent cost ({macs_recurrent}) should dominate Input cost ({macs_input}) for large hidden states.")
+    check(input_dim == 100, "Prose: 100 inputs")
+    check(hidden_dim == 128, "Prose: 128 hidden units")
+    check(step.gates == 1, "Prose: one input and one recurrent map")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     recurrent_str = fmt(macs_recurrent, precision=0, commas=True)
@@ -2593,6 +2623,7 @@ class RecurrentStateSize:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(state_memory < 1 * MiB, "A single recurrent state should be kilobytes.")
+    check(state.bytes_per_value.to("byte").magnitude == 4, "Prose: FP32 state")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     hidden_dim_str = fmt_int(hidden_dim)
@@ -3117,6 +3148,8 @@ class AttentionComputeCosts:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(score_macs > MILLION, "Attention MACs should exceed 1M for seq_len=512.")
+    check(seq_len == 512, "Prose: 512 tokens")
+    check(head_dim == 64, "Prose: 64 per head")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     attn_score_macs_m_str = fmt_count(score_macs, scale="M", precision=1, commas=False, label="MAC")  # e.g. "16.8M MACs"
@@ -3220,6 +3253,8 @@ class AttentionMemory:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_memory >= 100 * GB, f"Materialized score memory ({total_memory.to(GB).magnitude:.1f} GB) is too small for a 'bottleneck'.")
+    check(bytes_per_element == 2, "Prose: FP16 score storage")
+    check(total_memory.to("GiB").magnitude > 2 * 288, "Prose: more than twice the B300 single-device capacity (288 GiB)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     seq_len_str = fmt(seq_len, precision=0)
@@ -3590,6 +3625,8 @@ class TokenVocabularyCost:
     check(small.vocab_size == vocab, "Prose says both models share one vocabulary.")
     check(xl_share < 0.1, "Prose says the vocabulary is a small share of GPT-2 XL.")
     check(0.25 < small_share < 0.35, "Prose says nearly a third of GPT-2 Small.")
+    check(abs(small_share - 1 / 3) <= 0.04, "Prose: about one third within four percentage points")
+    check(abs(xl_share - 1 / 20) <= 0.01, "Prose: about one twentieth within one percentage point")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     vocab_str = fmt(vocab, precision=0, commas=True)
@@ -3746,6 +3783,7 @@ class DecodeWeightStream:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(weight_bytes > 100 * GB, "A 70B model in FP16 should stream over 100 GB per token.")
+    check(weight_bytes.to("byte").magnitude == 2 * model.parameters.to("param").magnitude, "Prose: one FP16 read per parameter")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(model.parameters, scale="B", precision=0, commas=False)
@@ -3795,6 +3833,7 @@ class KVCacheSizing:
         abs(per_request_memory.to(GB).magnitude - 1.07) < 0.01,
         f"Per-request KV cache should be about 1.07 GB, got {per_request_memory.to(GB).magnitude:.2f}.",
     )
+    check(round(request.workload.parameters.to("param").magnitude / 1e9) == 7, "Prose: 7B parameters")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     layers_str = fmt(layers, precision=0, commas=False)
@@ -3845,6 +3884,13 @@ class ContextMemoryCrossings:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(5_000 < kv_crossing < 20_000, f"KV cache should pass the weights near ten thousand tokens, got {kv_crossing:.0f}")
     check(score_crossing > 2 * kv_crossing, "Score memory should fill the device well after the KV crossing.")
+    check(memories.workload.layers == 48, "Prose: 48 layers")
+    check(memories.workload.hidden_dim == 1600, "Prose: width 1600")
+    check(memories.workload.heads == 25, "Prose: 25 heads")
+    check(memories.bytes_per_value.to("byte").magnitude == 2, "Prose: FP16 memory curves")
+    check(round(memories.weights.to("GB").magnitude) == 3, "Prose: 3 GB weights")
+    check(round(kv_crossing, -3) == 10000, "Prose: 10K cache crossing")
+    check(round(score_crossing, -3) == 41000, "Prose: 41K score crossing")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kv_crossing_tokens_str = fmt_count(round(kv_crossing, -3), precision=0, commas=True, label="token")
@@ -4022,6 +4068,7 @@ class GPT2ModernContext:
     check(0.5 * millisecond < weight_read < 2 * millisecond, f"Expected about a millisecond per weight read, got {weight_read}")
     check(gqa.kv_heads < gqa.heads and gpt2.kv_heads is None, "GPT-2 is full multi-head; Llama 3 8B shares key-value heads")
     check(kv_per_param_ratio > 10, f"Prose says GPT-2 keeps an order of magnitude more cache per parameter, got {kv_per_param_ratio:.1f}")
+    check(cache.bytes_per_value.to("byte").magnitude == 2, "Prose: FP16 KV cache")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kv_kb_per_token_str = fmt_memory(kv_per_token, unit=KB, precision=1, commas=False)
@@ -4145,6 +4192,7 @@ class MoeTotalVsActive:
     check(total_bytes > h100_mem, "Prose says the BF16 weights exceed one H100's memory.")
     check(3 < traffic_ratio < 4, "Prose says the streamed traffic is that of a model about 3.6x smaller.")
     check(0.85 < touched < 0.95, "Prose says about 90 percent of experts are touched at batch 8.")
+    check(bytes_per_param == 2, "Prose: BF16 bytes per parameter")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     experts_str = fmt(m.experts, precision=0, commas=False)
@@ -4234,6 +4282,7 @@ class DLRMEmbedding:
         f"DLRM table ({table_memory.to(GB).magnitude:.1f} GB) fits on an A100. It must be larger to illustrate the capacity wall.",
     )
     check(num_users == 10**users_exponent == 10**9, f"Prose says one billion users; got {num_users}.")
+    check(bytes_value_int == 4, "Prose: FP32 row elements")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     embed_table_gb_str = fmt_memory(table_memory, unit=GB, precision=0, commas=False)
@@ -4365,6 +4414,7 @@ class DLRMLighthouseProfile:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(dlrm_model_size > resnet_fp32, "DLRM profile should be larger than ResNet-50 weight memory.")
     check(gpt3_fp16 > 100 * GB, f"Expected GPT-3 FP16 weights to be larger than 100 GB, got {gpt3_fp16.to(GB).magnitude:.0f}.")
+    check(dlrm.embedding_entries.to("count").magnitude * BYTES_FP32 == dlrm_model_size, "Prose: FP32 entry count gives displayed storage")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bytes_fp32_value_str = fmt(bytes_fp32, precision=0, commas=False)
@@ -4448,6 +4498,9 @@ class CapacityWall:
         table.tables == 1 and table_memory <= a100_capacity < 2 * table_memory, "One embedding table must fit while two exceed the device capacity."
     )
     check(0.59 < capacity_share < 0.60, f"Expected the item table to occupy just under 60% of modeled capacity, got {capacity_share:.1%}.")
+    check(round(a100_capacity.to("GB").magnitude, 1) == 85.9, "Prose: 85.9 GB modeled A100 capacity")
+    check(round(table_memory.to("GB").magnitude, 1) == 51.2, "Prose: 51.2 GB item table")
+    check(round((2 * table_memory).to("GB").magnitude, 1) == 102.4, "Prose: 102.4 GB for two tables")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cw_num_items_str = fmt_count(num_items, scale="M", commas=False)
@@ -4586,6 +4639,9 @@ class WorkloadSignatures:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(resnet_i > gpt2_i * 50, f"ResNet intensity ({resnet_i:.1f}) should be >> GPT-2 ({gpt2_i:.1f}).")
     check(150 <= resnet_to_gpt2_ratio <= 170, f"Expected roughly 160x ResNet/GPT-2 intensity gap, got {resnet_to_gpt2_ratio:.1f}x.")
+    check(round(resnet_i) == 80, "Prose: ResNet 80 FLOP per byte")
+    check(resnet_i > max(mobilenet_i, kws_i, gpt2_i), "Prose: ResNet uniquely highest defined intensity")
+    check(gpt2_i < min(mobilenet_i, kws_i, resnet_i), "Prose: GPT-2 uniquely lowest defined intensity")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_intensity_str = fmt_arithmetic_intensity(resnet_i * flop / byte, unit=flop / byte, commas=False)
@@ -4694,6 +4750,8 @@ class LighthouseMemory:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gpt2_train <= device and dlrm_train > device, "GPT-2 XL training state should fit one accelerator; DLRM's should not.")
     check(resnet_train < 1 * GB, "ResNet-50 training state should be under a gigabyte.")
+    check(training_copies == 4, "Prose: four training copies")
+    check(round(device.to("GiB").magnitude) == 80, "Prose: 80 GB device label")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_fp32_str = fmt_memory(resnet_fp32, commas=False)
@@ -4953,6 +5011,8 @@ class ThroughputCeilingCalc:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(headroom > 1, "ResNet-50 at 30 FPS must leave compute headroom on a mid-range GPU.")
+    check(objdet_headroom > 1, "Prose: positive detection headroom")
+    check(objdet_headroom < headroom, "Prose: less headroom than ResNet")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tc_fps_str = fmt_fps(fps)
@@ -5067,6 +5127,16 @@ class WildlifeModelSizing:
     check(resnet_latency > target_latency, "ResNet-50 should miss the latency target on this SoC.")
     check(mnv2_int8 < model_budget, "MobileNetV2 INT8 weights must fit the weight budget.")
     check(memory_screen_subtotal < edge_ram, "Single-tensor memory screen must fit in RAM.")
+    check(target_latency.to("ms").magnitude == 500, "Prose: 500 ms deadline")
+    check(edge_ram.to("MB").magnitude == 512, "Prose: 512 MB RAM")
+    check(round(100 * accuracy_target) == 90, "Prose: 90 percent target")
+    check(species_count == 50, "Prose: 50 species")
+    check(model_budget < edge_ram, "Prose: RAM remains after reserving the model allocation")
+    check(resnet_int8 <= model_budget, "Prose: quantized ResNet fits")
+    check(mnv1_latency < resnet_latency, "Prose: V1 requires less arithmetic at equal throughput")
+    check(width_mult == mnv2.width_multiplier, "Prose: width matches the selected model")
+    check(act_dim == 112, "Prose: 112 square map")
+    check(activation_channels == 72, "Prose: 72 channels")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_params_str = fmt_params(resnet.parameters, scale="M", precision=1, commas=False)
@@ -5340,6 +5410,7 @@ class KVCacheServingPitfall:
         abs(per_request_memory.to(GB).magnitude - 1.07) < 0.01,
         f"Expected per-request KV cache to be about 1.07 GB, got {per_request_memory.to(GB).magnitude:.2f}.",
     )
+    check(concurrent_4_memory + request.weights < device_memory, "Prose: upper concurrency leaves room after weights")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     layers_str = fmt(layers, precision=0, commas=False)

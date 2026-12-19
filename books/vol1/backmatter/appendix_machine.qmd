@@ -117,6 +117,18 @@ class NumbersToKnow:
     check(round(training_state_footprint.to(GB).magnitude) == 128, f"Expected 128 GB training state footprint, got {training_state_footprint}")
     check(round(inference_fp16_footprint.to(GB).magnitude) == 16, f"Expected 16 GB FP16 weights, got {inference_fp16_footprint}")
     check(40 < gpu_bw_vs_pcie < 60, f"Expected HBM/PCIe bandwidth ratio near 50x, got {gpu_bw_vs_pcie}")
+    check(horowitz_node_nm == 45, "Prose: 45 nm reference")
+    check(training_state_footprint > h_h100.memory.capacity, "Prose: training state exceeds H100 memory")
+    check(round(speed_of_light.to(km / ms).magnitude) == 200, "Prose: fiber speed rounds to 200 km/ms")
+    check(fp32_vs_int8 > 1, "Prose: FP32 costs more than INT8")
+    check(fp32_vs_fp16 > 1, "Prose: FP16 costs less than FP32")
+    check(l1_vs_reg > 1, "Prose: L1 costs more than a register")
+    check(inference_flops_per_token == 2 * flop / param * sizing_model_params, "Prose: two FLOPs per parameter per token")
+    check(
+        training_flops == 6 * sizing_model_params.to(param).magnitude * sizing_training_tokens * flop,
+        "Prose: six FLOPs per parameter per training token",
+    )
+    check(sizing_training_tokens == round(sizing_training_tokens / TRILLION) * TRILLION, "Prose: whole-trillion token label matches the FLOP budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     speed_of_light_km_per_ms_str = fmt_qty(speed_of_light, unit=km / ms, precision=0, commas=False)
@@ -284,6 +296,18 @@ class LatencyHierarchy:
     )
     check(hbm_ratio == 900, f"Expected HBM ~900x a register access, got {hbm_ratio}")
     check(ssd_ratio == 300000, f"Expected SSD ~300,000x a register access, got {ssd_ratio}")
+    check(analogy_register_seconds == 10, "Prose: ten-second register analogy (also 318 and 329)")
+    check(
+        max(
+            LATENCY_HBM3 / LATENCY_L2,
+            LATENCY_NVLINK / LATENCY_HBM3,
+            LATENCY_PCIE_GEN5 / LATENCY_NVLINK,
+            LATENCY_INFINIBAND / LATENCY_PCIE_GEN5,
+            LATENCY_NVME_SSD / LATENCY_INFINIBAND,
+        )
+        > max(LATENCY_L1 / LATENCY_REGISTER_REF, LATENCY_L2 / LATENCY_L1),
+        "Prose: largest multiplicative jump crosses a physical boundary",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     register_decade_str = fmt_time_range(register_lo, register_hi, unit=_decade_unit(register_lo), commas=True)
@@ -487,6 +511,7 @@ class H100RooflineExample:
     check(abs(relu_intensity.magnitude - 0.25) < 1e-9, f"Prose says ReLU intensity is 1/4 OP/byte, got {relu_intensity}")
     check(0.0005 < relu_peak_ratio < 0.001, f"Unexpected ReLU bandwidth ceiling relative to FP16 peak: {relu_peak_ratio:.5f}")
     check(1.9 < (int8_ridge / ridge_point).to("").magnitude < 2.1, "INT8 should double the H100 ridge point")
+    check(h100_fp16 == h100.compute.precision_flops["fp16_dense"], "Prose: generic peak equals dense FP16")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h100_fp16, unit=TFLOPs / second, precision=0)
@@ -572,6 +597,8 @@ class AmdahlSetup:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(serial_pct + parallel_pct == 100, "Serial and parallel percentages must sum to 100")
     check(round(serial_fraction + parallel_fraction, 6) == 1.0, "Fractions must sum to 1.0")
+    check(serial_fraction == 0.05, "Prose: same five percent serial fraction as the capped and weak-scaling examples")
+    check(processor_count == 8, "Prose: eight processors in the paired speedup calculation")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     s_pct_str = fmt_percent(serial_pct / 100, precision=0, commas=False, style='prose')
@@ -615,6 +642,7 @@ class AmdahlExample:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(amdahl_inf == 20.0, f"Narrative Violation: 5% serial fraction cap should be exactly 20x, got {amdahl_inf}x")
+    check(processor_count == 8, "Prose: same eight processors as the displayed denominator")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     amdahl_8_speedup_mult_str = fmt_multiple(amdahl_8, precision=1, commas=False)
@@ -700,6 +728,7 @@ class GustafsonExample:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gustafson_8 > 1, "8-way Gustafson speedup should exceed serial speedup.")
     check(gustafson_1000 > gustafson_8, "Larger n should increase scaled speedup.")
+    check(serial_fraction == 0.05, "Prose: same five percent overhead as the displayed substitutions at 715–716")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gustafson_8_speedup_mult_str = fmt_multiple(gustafson_8, precision=2, commas=False)
@@ -773,6 +802,9 @@ class TrainingTimeRef:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3 < t_days_value < 4, f"Expected a 3-4 day single-H100 run, got {t_days_value:.2f} days")
+    check(total_flops == 6 * p_params * d_tokens * flop, "Prose: six FLOPs per parameter per token")
+    check(float(f"{p_params:.0e}") == p_params, "Prose: printed parameter factor equals the model size")
+    check(float(f"{d_tokens:.0e}") == d_tokens, "Prose: printed token factor equals the token budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     T_days_str = fmt_time(t_seconds, "day", precision=1, commas=False, style="word")
@@ -989,6 +1021,7 @@ class HierarchyEnergy:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ENERGY_DRAM_ACCESS_PJ > ENERGY_SRAM_L2_PJ > ENERGY_SRAM_L1_PJ > ENERGY_REG_PJ, "Energy hierarchy violation")
+    check(dram_vs_reg >= 2000, "Prose: DRAM costs thousands of times the register energy")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     reg_pj_str = fmt_energy(ENERGY_REG_PJ, unit=pJ, precision=1, commas=False)
@@ -1051,6 +1084,7 @@ class BandwidthLatencySetup:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(crossover_data.to(MB).magnitude, 1) == 12.5, f"Expected 12.5 MB crossover data, got {crossover_data}")
+    check(data == 1 * KB, "Prose: packet size matches the one KB used for transmission time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bw_gbit_per_s_str = fmt_bandwidth(link_bandwidth, unit=Gbps, precision=0, commas=False)
@@ -1224,6 +1258,17 @@ class AcceleratorClasses:
     check(peak_span_orders >= 6, f"Expected at least six orders of magnitude in peak rate, got {peak_span_orders}")
     check(mobile_power_lo == mobile_power_hi, "Mobile power is a single class value; the table shows one number")
     check(power_span_orders >= 5, f"Expected at least five orders of magnitude in power, got {power_span_orders}")
+    check(700 * watt in dc_power, "Prose: representative data center accelerator at 700 W")
+    check(max(dc_ridge) < 1000 * flop / byte, "Prose: all data center ridges stay below 1000 FLOP/byte")
+    check(
+        all(h.compute.peak_precision in ("fp16", "bf16") for h in datacenter), "Prose: datacenter rates use FP16 or BF16 for data center accelerators"
+    )
+    check(
+        all("int8" in h.compute.precision_flops or h.compute.peak_precision == "int8" for h in edge),
+        "Prose: edge rates use INT8 for edge modules and mobile SoCs",
+    )
+    check(all(h.compute.peak_precision == "int8" for h in mobile), "Prose: mobile rates use INT8 for edge modules and mobile SoCs")
+    check(all(h.compute.peak_precision == "fp32" for h in mcu), "Prose: mcu rates use FP32 for microcontrollers")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dc_peak_str = fmt_qty_range(dc_peak_lo, dc_peak_hi, unit=TFLOPs / second, commas=True)

@@ -205,6 +205,13 @@ class AcceleratorMatrix:
     check(in_band >= 12, f"Most ridge points should fall between 100 and 600 FLOP/byte; got {in_band} of {len(ridges)}")
     check(C.TPUv1.ridge_point("int8").to(flop / byte).magnitude > 2000, "TPU v1's INT8 ridge sits far above the band (DDR3)")
     check(C.Cerebras_CS3.ridge_point().to(flop / byte).magnitude < 10, "Wafer-scale SRAM sits far below the band")
+    check(C.V100.release_year == 2017, "Prose: V100 in 2017")
+    check(C.A100.release_year == 2020, "Prose: A100 in 2020")
+    check(C.H100.release_year == 2022, "Prose: H100 in 2022")
+    check(C.B200.release_year == 2024, "Prose: B200 in 2024")
+    check(round(C.V100.compute.peak_flops.to(TFLOPs / second).magnitude) == 125, "Prose: V100 at 125 TFLOP/s")
+    check(10 <= min(ridges) <= max(ridges) <= 2000, "Prose: only TPU v1 and WSE-3 reach the extreme ridge ranges")
+    check(C.T4.tdp <= 75 * watt, "Prose: T4 fits PCIe slot power")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v100_year_str, v100_fp16_str, v100_low_str, v100_cap_str, v100_bw_str, v100_tdp_str, v100_ridge_str = _row(C.V100, None)
@@ -315,6 +322,9 @@ class H100Reference:
     check(1.9 < ridge_shift < 2.1, f"FP8/INT8 should double the FP16 ridge point; got {ridge_shift:.2f}x")
     check(abs((int8 / fp8).to("").magnitude - 1) < 0.01, "H100 INT8 and FP8 dense peaks should match")
     check(250 < ridge_fp16.magnitude < 350, f"FP16 ridge should be roughly 300 FLOP/byte; got {ridge_fp16}")
+    check(h.memory.capacity.to(byte).magnitude == 80 * 2**30, "Prose: 80 GB modeled as binary capacity")
+    check(h.nvlink.direction == 'bidirectional_total', "Prose: NVLink 4.0 bandwidth (bidirectional total)")
+    check(h.interconnect.direction == 'per_direction', "Prose: PCIe Gen5 x16 host link (per direction)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     year_str = fmt_int(h.release_year, commas=False)
@@ -397,6 +407,13 @@ class AcceleratorConstants:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: registry fields are displayed without arithmetic.
+    check(Hardware.Cloud.A100.memory.capacity == Hardware.Cloud.H100.memory.capacity, "Prose: A100 and H100 share capacity")
+    check(Hardware.Cloud.B200.memory.capacity > Hardware.Cloud.H100.memory.capacity, "Prose: B200 exceeds H100 in memory.capacity")
+    check(Hardware.Cloud.B200.memory.bandwidth > Hardware.Cloud.H100.memory.bandwidth, "Prose: B200 exceeds H100 in memory.bandwidth")
+    check(Hardware.Cloud.B200.tdp > Hardware.Cloud.H100.tdp, "Prose: B200 exceeds H100 in tdp")
+    check(Hardware.Cloud.MI300X.memory.capacity > Hardware.Cloud.H100.memory.capacity, "Prose: MI300X exceeds H100 in memory.capacity")
+    check(Hardware.Cloud.MI300X.memory.bandwidth > Hardware.Cloud.H100.memory.bandwidth, "Prose: MI300X exceeds H100 in memory.bandwidth")
+    check(Hardware.Tiny.ESP32_S3.memory.sram_capacity.to(units.byte).magnitude == 512 * 2**10, "Prose: 512 KB SRAM modeled as binary capacity")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v100_peak_fp16_val_str = fmt_val(Hardware.Cloud.V100.compute.peak_flops)
@@ -954,6 +971,11 @@ class LighthouseRegimes:
     check(1.0 < llama_kv.to(GB).magnitude < 1.1, f"Llama 3 8B KV at 8K context should be about 1.07 GB; got {llama_kv.to(GB)}")
     check(dlrm_bytes > h100.memory.capacity, "DLRM tables must exceed one H100's memory")
     check(kws_int8 < mcu.memory.sram_capacity, "KWS INT8 model must fit the microcontroller's SRAM")
+    check(resnet_batch == 256, "Prose: 256-image ResNet-50 step")
+    check(round(dlrm_bytes.to(GB).magnitude) == 100, "Prose: 100 GB recommendation table")
+    check(mobilenet.size_in_bytes(BYTES_INT8) / phone.memory.bandwidth > mobilenet_t, "Prose: streaming INT8 weights takes longer than arithmetic")
+    check(2.5 <= train_flop_factor < 3.5, "Prose: about three forward passes")
+    check(decode_flops_per_param == 2 * flop / param, "Prose: two FLOPs per parameter per token")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_batch_str = fmt_int(resnet_batch, commas=False)
@@ -980,7 +1002,7 @@ class LighthouseRegimes:
     mcu_pmax_str = fmt_power(mcu.tdp_max, unit=watt, precision=1)
 ```
 
-Five lighthouse workloads recur through the book, each introduced in the regime it typifies (@sec-introduction-lighthouse-models-9b1c; @sec-ml-systems-workload-archetypes-fd10). A regime belongs to a workload on a machine rather than to a model name. Each row of @tbl-appdx-assumptions-lighthouses is therefore keyed by model, phase, and batch, with the second GPT-2 XL row recording a crossing out of the model's home regime. Across those rows, four regimes appear. Compute-bound and bandwidth-bound workloads are separated by the roofline's ridge point, whereas capacity-bound and power-bound workloads are constrained before either time term applies, because the working set must fit in memory and the energy budget must cover the run. For the compute- and bandwidth-bound rows, the last column compares the time a step spends on arithmetic at peak FP16 throughput with the time it spends reading the weights once and, for Llama 3 8B, the KV cache at peak HBM bandwidth on one H100, and whichever time is larger names the regime. The MobileNetV2 row is the exception, judged against the phone's power envelope, and its compute-bound label holds only while the INT8 weights stay resident on chip across frames, because streaming them from the phone's DRAM at the bandwidth in @tbl-assumptions-cpu-mobile would take longer than the arithmetic. A fifth regime, overhead-bound, arises when the iron law's fixed latency term dominates, and it belongs to a deployment choice such as batch-one serving rather than to a lighthouse (@sec-appdx-dam-taxonomy-case-2-latency-cliff-algorithm-8ee2).
+Five lighthouse workloads recur through the book, each introduced in the regime it typifies (@sec-introduction-lighthouse-models-9b1c; @sec-ml-systems-workload-archetypes-fd10). GPT-2 XL and Llama 3 8B together form the language-model lighthouse, so the table gives each its own rows. A regime belongs to a workload on a machine rather than to a model name. Each row of @tbl-appdx-assumptions-lighthouses is therefore keyed by model, phase, and batch, with the second GPT-2 XL row recording a crossing out of the model's home regime. Across those rows, four regimes appear. Compute-bound and bandwidth-bound workloads are separated by the roofline's ridge point, whereas capacity-bound and power-bound workloads are constrained before either time term applies, because the working set must fit in memory and the energy budget must cover the run. For the compute- and bandwidth-bound rows, the last column compares the time a step spends on arithmetic at peak FP16 throughput with the time it spends reading the weights once and, for Llama 3 8B, the KV cache at peak HBM bandwidth on one H100, and whichever time is larger names the regime. The MobileNetV2 row is the exception, judged against the phone's power envelope, and its compute-bound label holds only while the INT8 weights stay resident on chip across frames, because streaming them from the phone's DRAM at the bandwidth in @tbl-assumptions-cpu-mobile would take longer than the arithmetic. A fifth regime, overhead-bound, arises when the iron law's fixed latency term dominates, and it belongs to a deployment choice such as batch-one serving rather than to a lighthouse (@sec-appdx-dam-taxonomy-case-2-latency-cliff-algorithm-8ee2).
 
 | **Lighthouse**   | **Phase**                                                            | **Batch**                                                                                                             | **Machine** | **Regime**                       | **Limiting Resource**                      | **What Sets the Regime**                                                                                                                                                                                                                                |
 |:-----------------|:---------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------|:------------|:---------------------------------|:-------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -1025,6 +1047,10 @@ class ModelConstants:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: registry fields are displayed without arithmetic.
+    check(
+        Models.Recommendation.DLRM.embedding_entries.magnitude * units.BYTES_FP32 == Models.Recommendation.DLRM.model_size,
+        "Prose: FP32 entries account for the DLRM table size",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bert_base_params_val_str = fmt_count(Models.Language.BERT_Base.parameters.to(units.param).magnitude, scale="M", precision=0, commas=False)
@@ -1202,6 +1228,10 @@ class EnergyConstants:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(min(mul_add_ratios) > 2, f"Multiply should cost several times an add at every precision; got {mul_add_ratios}")
     check(ENERGY_OP_INT8_PJ < ENERGY_FLOP_FP16_PJ < ENERGY_FLOP_FP32_PJ, "Multiply energy should fall with bit width")
+    check(ENERGY_REG_PJ < ENERGY_SRAM_L1_PJ < ENERGY_SRAM_L2_PJ < ENERGY_DRAM_ACCESS_PJ, "Prose: access energy rises from registers through DRAM")
+    check(ENERGY_ADD_FP16_PJ < ENERGY_ADD_FP32_PJ, "Prose: FP16 add costs less than FP32")
+    check(ENERGY_ADD_INT8_PJ < ENERGY_ADD_INT32_PJ, "Prose: INT8 add costs less than INT32")
+    check((ENERGY_DRAM_ACCESS_PJ / ENERGY_DRAM_PJ_PER_BYTE).to("bit").magnitude == 32, "Prose: per-byte DRAM energy comes from a 32-bit access")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ENERGY_DRAM_ACCESS_PJ_val_str = fmt_val(ENERGY_DRAM_ACCESS_PJ)
@@ -1305,6 +1335,8 @@ class TierLatency:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(lat_reg < lat_l1 < lat_l2 < lat_hbm < lat_nvlink < lat_pcie < lat_ib < lat_ssd, "Latency must rise with each tier")
     check(span_decades == 5, f"Register-to-NVMe latency should span five orders of magnitude; got {span_decades}")
+    check(h100.memory.bandwidth >= 1 * (TB / second), "Prose: HBM reaches TB/s")
+    check(1 <= round(T.Storage.NvmeGen4.bandwidth.to(GB / second).magnitude) < 10, "Prose: single-digit local GB/s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     lat_reg_str = fmt_time(lat_reg, unit=nanosecond, precision=1)
@@ -1378,6 +1410,13 @@ class InterconnectConstants:
     check(6.5 < nvlink_over_pcie < 7.5, f"Prose says NVLink carries about seven times PCIe per direction, got {nvlink_over_pcie:.2f}.")
     check(F.InfiniBand_NDR.bandwidth > F.InfiniBand_HDR.bandwidth > F.InfiniBand_EDR.bandwidth, "InfiniBand generations must rise")
     check(C.H100.interconnect.bandwidth > F.InfiniBand_NDR.bandwidth, "PCIe Gen5 x16 should exceed one InfiniBand NDR port")
+    check(C.B200.interconnect.bandwidth_per_direction == C.H100.interconnect.bandwidth_per_direction, "Prose: shared H100 and B200 host rate")
+    check(F.RoCE_100G.bandwidth.to("gigabit / second").magnitude == 100, "Prose: RoCE 100 GbE line rate")
+    check(F.RoCE_400G.bandwidth.to("gigabit / second").magnitude == 400, "Prose: RoCE 400 GbE line rate")
+    check(F.Ethernet_10G.bandwidth.to("gigabit / second").magnitude == 10, "Prose: Ethernet 10 GbE line rate")
+    check(F.Ethernet_100G.bandwidth.to("gigabit / second").magnitude == 100, "Prose: Ethernet 100 GbE line rate")
+    check(F.Ethernet_400G.bandwidth.to("gigabit / second").magnitude == 400, "Prose: Ethernet 400 GbE line rate")
+    check(F.Ethernet_800G.bandwidth.to("gigabit / second").magnitude == 800, "Prose: Ethernet 800 GbE line rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_over_pcie_mult_str = fmt_multiple(round(nvlink_over_pcie), precision=0, commas=False)
@@ -1529,6 +1568,8 @@ class ScaleConstants:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: registry fields are displayed without arithmetic.
+    check(1e9 <= ReferenceStats.Workloads.GoogleSearchesPerDay < 1e12, "Prose: billions of queries per day")
+    check((units.VIDEO_4K_WIDTH, units.VIDEO_4K_HEIGHT) == (3840, 2160), "Prose: UHD 4K frame dimensions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     GOOGLE_SEARCHES_PER_DAY_val_str = fmt_count(ReferenceStats.Workloads.GoogleSearchesPerDay, scale="B", precision=1, commas=False)
@@ -1599,6 +1640,7 @@ class RooflineEstimate:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gemm_intensity > ridge, "The large GEMM must sit above the ridge")
     check(abs(decode_intensity.magnitude - 1) < 1e-9, f"FP16 decode intensity should be 1 FLOP/byte; got {decode_intensity}")
+    check(ridge > 10 * decode_intensity, "Prose: decode sits over a decade below the ridge")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h100.compute.peak_flops, unit=TFLOPs / second, precision=0, commas=False)
@@ -1728,6 +1770,8 @@ class ElectricityEstimate:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.7 < tdp_share < 0.9, f"TDP-only energy should be most, not all, of the reported GPT-3 energy; got {tdp_share}")
+    check(Models.Language.GPT3.training_hardware_label == 'V100', "Prose: GPT-3 reconstruction uses V100s")
+    check(gpt3_days >= 14, "Prose: multi-week cluster run")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v100_tdp_w_str = fmt_power(v100_tdp_q, unit=watt, precision=0, commas=False)

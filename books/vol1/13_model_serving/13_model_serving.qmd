@@ -1320,6 +1320,7 @@ class LatencyTableCalc:
     check(8 < l_total_value.to(ms).magnitude < 9, f"Expected about 8.6 ms total latency, got {l_total_value}")
     check(p_inf_value < 50, f"The forward stage must take less than half of the request, got {p_inf_value:.1f}%")
     check(p_jpeg_value + p_resize_value + p_norm_value > p_inf_value, "Preprocessing must exceed the forward pass.")
+    check(set(_path.stages) == {"JPEG decode", "resize", "normalize", "copy to GPU", "forward pass", "top-5"}, "Prose: listed phases cover 100%")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     l_jpeg_ms_str = fmt_time(l_jpeg_value, 'millisecond', precision=0, commas=False)
@@ -1562,6 +1563,7 @@ class DlrmLatencyCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(dlrm_total_ms_value == 9.0 * ms, f"Expected 9.0 ms total DLRM latency, got {dlrm_total_ms_value}")
     check(round(dlrm_mlp_pct_value) == 17, f"Expected ~17% MLP share, got {dlrm_mlp_pct_value:.1f}%")
+    check(2 * dlrm_embed_ms_value > dlrm_total_ms_value, "Prose: embedding lookups take a majority")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dlrm_input_ms_str = fmt_time(dlrm_input_ms_value, 'millisecond', precision=1, commas=False)
@@ -1642,6 +1644,7 @@ class AmdahlServingCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1.5 < amdahl_speedup_value < 1.7, f"Expected ~1.6x Amdahl speedup, got {amdahl_speedup_value:.2f}")
     check(amdahl_speedup_value < model_speedup / 5, "A 10x faster model must buy far less than 10x end to end.")
+    check(model_speedup == 10, "Prose: tenfold model speedup")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     non_model_pct_str = fmt_percent(round(non_model_pct_value) / 100, precision=0, commas=False, style='prose')
@@ -1879,6 +1882,7 @@ class DutyCycleCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(cpu_stage > gpu_stage, "Prose says the host stage is the slower one.")
     check(serial_duty < pipelined_duty < 1.0, "Pipelining must raise duty cycle but stay capped below 100%.")
+    check(cpu_stage <= 2 * gpu_stage, "Prose: two host workers can feed the GPU")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cpu_stage_ms_str = fmt_time(cpu_stage, "millisecond", precision=1, commas=False)
@@ -2344,6 +2348,9 @@ class CapacityPlanningCalc:
     check(0.6 < cp_rho_safe_value < 0.75, f"Safe utilization should be about two-thirds, got {cp_rho_safe_value:.3f}")
     check(25 <= cp_gpus_ceil_value <= 30, f"Expected about 27 GPUs before headroom, got {cp_gpus_ceil_value}")
     check(cp_util_after_fail_value / 100 < cp_rho_safe_value, "N+1 claim: after one failure utilization must stay below the safe threshold.")
+    check(
+        cp_util_after_fail_value / 100 <= 0.9 * cp_rho_safe_value, "Prose: well below safe utilization after failure (at least 10% relative margin)"
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cp_mu_required_req_per_s_str = fmt_rate(cp_mu_required_value, 'req/s', precision=1, commas=True)
@@ -2703,6 +2710,14 @@ class BatchThroughputCalc:
     check(batch8_headroom_ms_value > 0.4 * slo_ms_value, "Prose: the batch-8 budget leaves about half the SLO as headroom.")
     check(batch8_window_rate.magnitude < throughput_value[2], "One batch per window must leave the worker idle between batches.")
     check(knee_batch_value > batch_sizes[-1], "Prose: the sweep stays below the knee.")
+    check(batch_window_ms_value / 2 > inference_ms_value[2], "Prose: mean formation wait dominates batch eight")
+    check(batch_sizes[2] == 8, "Prose: third row is batch eight")
+    check(
+        round(batch_window_ms_value.to(ms).magnitude / 2) * 2 == round(batch_window_ms_value.to(ms).magnitude),
+        "Prose: printed mean is half the printed window",
+    )
+    check(batch_sizes[0] == 1, "Prose: sweep starts at one")
+    check(batch_sizes[4:] == [32], "Prose: fifth and final row is batch 32")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     batch_size_str = [fmt(b, precision=0, commas=False) for b in batch_sizes]
@@ -2895,6 +2910,9 @@ class ResnetBatchBytes:
     check(intensity[0] < intensity[1] < intensity[2], "Intensity must rise with batch size.")
     check(total_energy[2] < total_energy[0], "Batching must lower energy per image.")
     check(move_share[0] > 0.5 > move_share[2], f"Movement should dominate at batch 1 and not at batch 32, got {move_share}.")
+    check(round(act_per_image.to(MB).magnitude, 1) == 12.5, "Prose: activation footprint rounds to 12.5 MB")
+    check(act_rw_factor == 2, "Prose: one activation write and one read")
+    check(batch_sizes == [1, 8, 32], "Prose: energy rows match the three printed batch labels")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weights_mb_str = fmt_memory(weights, unit=MB, precision=1, commas=False)
@@ -2963,6 +2981,7 @@ class BatchingTax:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(lat_b32 > lat_b1 * 5, f"Batch-32 penalty ({lat_b32:.1f} ms) should be significant.")
     check(b1_rate < lambda_qps, "Prose: batch-one service cannot sustain the arrival rate.")
+    check(batch_size == 32, "Prose: count trigger compares batch 32")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     wait_time_b1_ms_str = fmt_time(round(w_form_b1), 'millisecond', precision=0, commas=False)
@@ -3111,6 +3130,8 @@ class BatchVariability:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(mean_value == sorted(mean_value), "Mean batch must grow with arrival rate.")
     check(abs(mean_value[0] - 0.5) < 1e-9, "50 QPS x 10 ms must give a mean of 0.5.")
+    check(all(round(2 * m) >= 2 * m for m in (mean_value[0], mean_value[3])), "Prose: rounded tail thresholds must reach twice the mean")
+    check(qps[3] > max(qps[:3] + qps[4:]), "Prose: fourth rate is the unique highest")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     qps_str = [fmt(q, precision=0, commas=False) for q in qps]
@@ -3389,6 +3410,9 @@ class ParetoBatching:
     check(p99_ms == sorted(p99_ms), "Formation-plus-service envelope must rise across the frontier.")
     check(len(set(throughput_value)) == len(throughput_value), "Every configuration must be nondominated.")
     check(marginal_slopes == sorted(marginal_slopes, reverse=True), "Marginal throughput per ms of envelope must diminish past the knee.")
+    check(len(window_ms) == 5, "Prose: five frontier configurations")
+    check(window_ms[4] == 2 * window_ms[2], "Prose: last window doubles the middle one")
+    check(throughput_value[2] - throughput_value[0] > late_gain_value, "Prose: majority of total gain by the middle window")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     window_ms_str = [fmt_time(w * ms, 'millisecond', precision=0, commas=False) for w in window_ms]
@@ -3465,6 +3489,11 @@ class PracticalConfigCalc:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(pc_tail_envelope_ms_value < pc_slo_ms_value, "Conservative tail envelope should stay within the serving SLO.")
+    check(pc_budget_pct_value == 0.3, "Prose: reserve 30 percent for waiting")
+    check(pc_expected_batch_value <= pc_config_batch_count_value, "Prose: mean request-seen batch cannot exceed the cap")
+    check(pc_config_batch_count_value <= pc_mem_limit_batch_count_value, "Prose: selected batch fits memory cap")
+    check(0 < pc_throughput_efficiency_factor_value < 1, "Prose: efficiency derates ideal capacity")
+    check(pc_config_window_ms_value < pc_max_window_ms_value, "Prose: selected window below allocation")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pc_slo_ms_str = fmt_time(pc_slo_ms_value, 'millisecond', precision=0, commas=False)
@@ -3557,6 +3586,12 @@ class BatchDispatchCalc:
     )
     check(5 * ms < backlog_wait < 7 * ms, f"Prose says about 6 ms of resource-queue wait, got {backlog_wait}.")
     check(slack > 15 * ms, f"The four-request batch must meet the deadline with room to spare, got {slack}.")
+    check(len(arrivals) == 4, "Prose: trace has four requests")
+    check(
+        service == PracticalConfigCalc.pc_base_service_ms_value + len(arrivals) * PracticalConfigCalc.pc_per_image_ms_value,
+        "Prose: dispatch uses window analysis service model",
+    )
+    check(arrivals[0] < min(arrivals[1:]), "Prose: other requests arrive strictly later and have more slack")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     formation_ms_str = fmt_time(window, 'millisecond', precision=0, commas=False)
@@ -3932,6 +3967,7 @@ class PrecisionTradeoffCalc:
     check(pt_int8_b1_speedup_value < 1.5, "Prose: at batch one INT8 barely beats FP32.")
     check(pt_int8_tput_gain_value > 4, "Prose: at large batch INT8 sustains several times FP32's throughput.")
     check(round(pt_int8_acc_loss_value, 2) == 0.33, f"Expected 0.33pp accuracy loss, got {pt_int8_acc_loss_value}")
+    check(pt_int8_qat_acc_pct_value - pt_int8_ptq_acc_pct_value > pt_int8_acc_loss_value / 2, "Prose: QAT recovers most of PTQ loss")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pt_fp32_ms_str = fmt_time(pt_fp32_ms_value, 'millisecond', precision=2, commas=False)
@@ -4179,6 +4215,12 @@ class ColdStartCalc:
     check(cs_local_total_value == 1.5 * second, f"Expected 1.5s local cold start, got {cs_local_total_value}")
     check(cs_cloud_total_value == 35.0 * second, f"Expected 35.0s cloud cold start, got {cs_cloud_total_value}")
     check(cs_compile_value == 30 * second, f"Prose cites a 30 s compilation phase, got {cs_compile_value}")
+    check([round(t.to(second).magnitude, 1) for t in _s.ranges["CUDA context"]] == [0.3, 0.5], "Prose: CUDA context range is 0.3–0.5 s")
+    check(
+        min(cs_ssd_value, cs_s3_value)
+        > max(t for name, t in _s.phases.items() if name not in ("weights from local SSD", "weights from object storage", "TensorRT engine build")),
+        "Prose: loading uniquely leads after compilation on either path",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cs_local_s_str = fmt_time(cs_local_total_value, 'second', precision=1, commas=False, approx=True)
@@ -4378,6 +4420,7 @@ class ModelSwapCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(model_swap.to(ms).magnitude, 1) == 312.5, f"Expected 312.5 ms model swap time, got {model_swap}")
     check(6 < swap_to_slo_ratio < 7, f"Prose says more than 6x the deadline, got {swap_to_slo_ratio:.2f}")
+    check(round(slo_deadline.to(ms).magnitude) == 50, "Prose: figure marks a 50 ms deadline")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_size_gb_str = fmt_memory(model_size, unit=GB, precision=0, commas=False)
@@ -4565,6 +4608,8 @@ class Gpt2DecodeFloor:
     check(abs(kv_per_token.to(KB).magnitude - 307.2) < 0.1, f"GPT-2 XL KV should be 307.2 KB per token, got {kv_per_token}.")
     check(kv_share_bn > 0.5, f"At batch 32 with full context, caches should exceed half the step's bytes, got {kv_share_bn:.2f}.")
     check(rate_bn > 5 * rate_b1, "Batching must raise aggregate token throughput several-fold.")
+    check(host_time > floor_b1, "Prose: eager submission exceeds the weight read and motivates capture")
+    check(context_tokens == chat.workload.context_length, "Prose: decode uses full model context")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weights_gb_str = fmt_memory(weights, unit=GB, precision=0, commas=False)
@@ -4823,6 +4868,7 @@ Even after PagedAttention eliminates fragmentation waste, thirty-two long-contex
 # │      (registry layer, KV-head, and hidden dimensions; registry H100 capacity).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, GB, GiB, KB, byte
+from mlsysim.core.units import BYTES_FP16, BYTES_INT8
 from mlsysim.fmt import check, fmt_memory, fmt_memory_capacity, fmt_count, fmt_math, fmt_multiple
 
 class KvBudget:
@@ -4848,6 +4894,8 @@ class KvBudget:
     weights70 = budget70.result.weights
     free70 = budget70.result.kv_budget
     crossing70 = budget70.context_fit()
+    weights70_fp16 = budget70.variant(weight_bytes_per_param=BYTES_FP16).result.weights
+    crossing70_int8 = budget70.variant(weight_bytes_per_param=BYTES_INT8).context_fit()
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(kv_per_token.magnitude == 131072, f"Llama 3 8B KV should be 131,072 B per token, got {kv_per_token}.")
@@ -4855,7 +4903,10 @@ class KvBudget:
     check(50 < n_seq < 80, f"Resident 8K conversations should be in the 60s, got {n_seq}.")
     check(4000 < crossing70 < 5500, f"Batch-32 70B crossing should be near 4.8K tokens, got {crossing70:.0f}.")
     check(round(crossing70 / 1000, 1) == 4.8, f"@fig-kv-cache-growth caption and alt text say roughly 4.8k tokens, got {crossing70:.0f}.")
+    check(weights70_fp16 > budget70.hbm_per_accelerator, "Prose: 16-bit 70B weights alone exceed one H100")
+    check(crossing70_int8 < crossing70 / 2, "Prose: the 4-bit cut, not INT8, leaves cache for the batch at roughly 4,800 tokens")
     check(kv_value_bytes == 2, f"Prose stores 16-bit K and V (2 bytes per value), got {kv_value_bytes}.")
+    check(capacity == 80 * GiB, "Prose: 80 binary GB for the 8B budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     heads_str = fmt_count(llama8.heads, commas=False)
@@ -4987,7 +5038,7 @@ plt.close()
 
 :::
 
-The 70-billion-parameter-class model fits one H100 only because its weights were cut to 4 bits. A model whose weights and cache do not fit one accelerator, even at reduced precision, can still be served from one machine by splitting it across the node's accelerators with the model parallelism of @sec-model-training-model-parallelism-c97e. Serving usually favors tensor parallelism\index{Tensor parallelism!serving}, because every accelerator then works on every token at once, reading only its slice of the weights and of the KV cache, so the node's combined memory bandwidth serves each token. A pipeline split also fits the model, but a token still passes through its stages in turn, so the step is no shorter.
+The 70-billion-parameter-class model fits one H100 only because its weights were cut below 16 bits, and the cut to 4 bits is what leaves cache for `{python} KvBudget.batch_large_str` conversations up to roughly `{python} KvBudget.crossing70_str` tokens of context. A model whose weights and cache do not fit one accelerator, even at reduced precision, can still be served from one machine by splitting it across the node's accelerators with the model parallelism of @sec-model-training-model-parallelism-c97e. Serving usually favors tensor parallelism\index{Tensor parallelism!serving}, because every accelerator then works on every token at once, reading only its slice of the weights and of the KV cache, so the node's combined memory bandwidth serves each token. A pipeline split also fits the model, but a token still passes through its stages in turn, so the step is no shorter.
 
 Tensor parallelism pays for its split with a collective operation after each layer's matrix multiplications. On NVLink that exchange is small next to the layer's compute; over PCIe or a network it would dominate each decode step. A serving engine therefore keeps one model's tensor-parallel group inside a single node and meets higher volume by replicating whole groups across machines rather than stretching one group across them.
 
@@ -5099,6 +5150,10 @@ class CarbonCostCalc:
         cc_total_tokens_sec.to(count / second).magnitude == 912,
         f"114 concurrent requests × 8 tokens/s should be 912 tokens/s, got {cc_total_tokens_sec.to(count / second).magnitude:.0f}",
     )
+    check(cc_busy_gpu < Scenarios.Gpt2XlChatDecodeBatchesH100.hardware.tdp, "Prose: busy decode draws less than reference H100 TDP")
+    check(cc_low_use_gpu < cc_busy_gpu, "Prose: one request draws less than sixteen")
+    check(cc_low_use_gpu > cc_busy_gpu * energy.low_use_fraction, "Prose: GPU power retains more than the token-rate fraction")
+    check(cc_low_util_ratio > 1, "Prose: low-use joules per token rise")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cc_concurrent_str = fmt(cc_concurrent_requests_value, precision=0, commas=False)
@@ -5441,6 +5496,9 @@ class CostAnalysisCalc:
         ca_t4_capacity == ca_t4_instances * ca_t4_throughput_value < ca_h100_throughput_value,
         "The H100 must serve more images per second than the lower-cost T4 instances together.",
     )
+    check(ca_h100_price_increase_value >= 3, "Prose: H100 costs several T4 hourly rates")
+    check(min(ca_h100_cost_value, ca_t4_cost_value) >= 3 * ca_cpu_cost_value, "Prose: each GPU hourly rate is several times the CPU rate")
+    check(ca_h100_throughput_value == Scenarios.ResNet50EagerFp16BatchingH100.throughput(32), "Prose: H100 row matches batch 32")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ca_cpu_cost_usd_str = fmt_usd(ca_cpu_cost_value * hour, precision=2, commas=False)
@@ -5522,6 +5580,7 @@ class CapacityPlanningRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(cp_batched_final_ceil_value < cp_final_ceil_value, "batched plan must need fewer GPUs than batch-1 plan")
+    check(_plan.batched_rate == cp_batched_rate_value, "Prose: fleet uses the cost table rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cp_rho_safe_pct_str = C.cp_rho_safe_pct_str
@@ -5573,6 +5632,9 @@ class LlmCaseStudyHwSpecs:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(case_study_ttft.to(ms).magnitude, 1) == 41.3, f"Expected 41.3 ms TTFT, got {case_study_ttft}")
+    check(service.ttft_target == 200 * ms, "Prose: TTFT budget is 200 ms")
+    check(service.tpot_target == 20 * ms, "Prose: TPOT budget is 20 ms")
+    check(h_h100.memory.capacity == 80 * GiB, "Prose: H100 capacity is 80 binary GB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_mem_gb_str = fmt_memory_capacity(h_h100.memory.capacity, unit=GiB, commas=False)
@@ -5714,6 +5776,7 @@ class LlmServingCalc:
         "Token throughput counts prompt and output tokens for each completed request.",
     )
     check(service.residency_request_rate > 10 * request_rate_value, "Prose: KV-residency turnover is much higher than the prefill bound.")
+    check(prefill_tokens_per_s_value < prompt_tokens_value / service.ttft, "Prose: isolated prefill below TTFT-implied rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_weight_gb_str = fmt_memory(model_weight, unit=GB, commas=False)
@@ -5814,6 +5877,7 @@ class FallacyLatencyCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(fl_queuing_improvement_value > fl_model_speedup_value, "Prose: the queuing improvement must exceed the model speedup.")
     check(fl_wait_slow_ms_value - fl_wait_fast_ms_value > fl_inference_gain_ms_value, "Prose: the wait saved dwarfs the inference time saved.")
+    check(fl_system_speedup_value >= 2 * fl_model_speedup_value, "Prose: system speedup far exceeds model speedup (at least double)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fl_utilization_high_pct_str = fmt_percent(fl_utilization_high_value, precision=0, commas=False, style='prose')

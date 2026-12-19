@@ -196,6 +196,10 @@ class StepToRunScale:
     check(1.0e7 < flop_ratio < 2.0e7, f"Prose says the GPT-2 XL step is about 15 million times the MLP step, got {flop_ratio:.2e}.")
     check(1.0e4 < state_ratio < 2.0e4, f"Prose says roughly ten thousand times the training state, got {state_ratio:.0f}.")
     check(abs(gpt2_state.to(GB).magnitude - 24) < 0.5, f"GPT-2 XL static state should be about 24 GB, got {gpt2_state.to(GB)}.")
+    check(flops_per_param_example == 6, "Prose: Six FLOPs per parameter per example")
+    check(gpt2_tokens == gpt2_batch * gpt2_seq_len, "Prose: Run tokens match the printed batch and context")
+    check(gpt2_batch == 32, "Prose: Summary batch of 32")
+    check(gpt2_seq_len == 1024, "Prose: Summary context of 1,024 tokens")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mlp_params_str = fmt_count(mlp_params.to(param).magnitude, commas=True)
@@ -259,6 +263,7 @@ class TrainingMemoryPressure:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant to guard: the prose quotes these registry-derived sizes without a bound.
+    check(gpt2_adam == 2 * gpt2_params_fp32, "Prose: Two FP32 Adam moments per weight")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt2_params_b_str = fmt_params(gpt2_params)
@@ -317,6 +322,9 @@ class GPT2LighthouseSpecs:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant to guard: the table lists registry values and their byte sizes.
+    check(round(gpt2_params.to("Bparam").magnitude, 1) == 1.5, "Prose: GPT-2 XL has 1.5 billion parameters")
+    check(gpt2_model.hidden_dim == 1600, "Prose: Lighthouse width is 1600")
+    check(dlrm_params_min < dlrm_params_max, "Prose: DLRM parameter range increases")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt2_params_b_str = fmt_params(gpt2_params)
@@ -534,6 +542,7 @@ class GPT2RunTimeEnergy:
     check(34 < run_time.to(day).magnitude < 36, f"Prose says about 35 days on one H100, got {run_time.to(day):.1f}.")
     check(0.55 < step_time.to(second).magnitude < 0.65, f"Prose says about 0.6 s per step, got {step_time:.3f}.")
     check(550 < run_energy.to(kWh).magnitude < 620, f"Prose says about 590 kWh, got {run_energy:.0f}.")
+    check(eta == Literature.Training.MfuHigh, "Prose: GPT-2 uses the high MFU assumed for Llama")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     eta_pct_str = fmt_percent(eta, precision=0, commas=False, style="prose")
@@ -768,6 +777,12 @@ class GPT2Compute:
         "The per-layer breakdown must sum to the scenario's layer FLOPs.",
     )
     check(1 < ideal_accels < 2, f"Prose says ideal arithmetic needs about two accelerators, got {ideal_accels:.2f}.")
+    check(n_projections == 3, "Prose: Three QKV projections")
+    check(flops_step_total > six_pd_step, "Prose: Layer tally exceeds six-P estimate")
+    check(flops_step_total - six_pd_step < attn_step, "Prose: Net gap smaller than attention products")
+    check(practical_lo > math.ceil(ideal_accels), "Prose: Utilization raises the minimum accelerator count")
+    check(practical_lo <= practical_hi, "Prose: Practical accelerator range is ascending")
+    check(head_dim * Models.Language.GPT2_Small.heads == Models.Language.GPT2_Small.hidden_dim, "Prose: Equal head width for XL and Small")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     qkv_billion_str = fmt_int(flops_qkv / BILLION, commas=False)
@@ -1154,6 +1169,8 @@ class GPT2Optimizer:
     check(round(total_static_fp32.to(GB).magnitude) == 24, f"Total static FP32 memory mismatch: {total_static_fp32}")
     check(round(total_static_amp.to(GB).magnitude) == 24, f"Total static AMP memory mismatch: {total_static_amp}")
     check(round(param_fp32.to(GB).magnitude) == 6, f"FP32 param memory mismatch: {param_fp32}")
+    check(fp32.update_bytes_per_parameter.to(byte).magnitude == (4 + 3) * bytes_fp32, "Prose: Four reads and three writes per FP32 update")
+    check(h100_share < 0.5, "Prose: More than half of HBM remains")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_params_b_str = fmt_params(model_params)
@@ -1370,6 +1387,14 @@ class GPT2ActivationMemory:
     # Multiple of the physical capacity in decimal GB, the unit of the footprints (310.9 GB / 85.9 GB).
     over_ratio = (peak / h100_mem).to("").magnitude
     check(3.4 < over_ratio < 3.8, f"Prose says the peak is about 3.6x the H100's decimal capacity, got {over_ratio:.2f}.")
+    check(batch_size == 32, "Prose: Activation notebook uses batch 32")
+    check(round(attn_act.to("byte").magnitude) == 4 * 2 * batch_size * seq_len * hidden_dim, "Prose: Four FP16 projections")
+    check(ffn_dim == 4 * hidden_dim, "Prose: Fourfold FFN expansion")
+    check(attn_scores > max(attn_act, ffn_act, layernorm), "Prose: Scores dominate all layer line items")
+    check(total_act - ckpt_act == layers * attn_scores, "Prose: Only the score term is discarded")
+    check(attn_scores.to("byte").magnitude == 5 * heads * seq_len**2 * batch_size, "Prose: Five saved bytes per score")
+    check(layernorm < 0.01 * per_layer, "Prose: Minimal normalization state below one percent")
+    check(seq_len == 1024, "Prose: Activation notebook uses 1,024 tokens")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     batch_size_str = fmt(batch_size, precision=0, commas=False)
@@ -1596,6 +1621,8 @@ class LlamaFinetuneMemory:
         adapter_count == model.layers * lora_rank * (3 * model.hidden_dim + model.kv_heads * (model.hidden_dim // model.heads)),
         "The scenario's adapters should be rank 16 on every query and value projection.",
     )
+    check(batch == 4, "Prose: Llama batch of four")
+    check(seq == 2048, "Prose: Llama context of 2,048 tokens")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_count(model.parameters.to(param).magnitude, scale="B", precision=1, commas=False)
@@ -2398,6 +2425,9 @@ class GPT2DataPipeline:
         abs(read_time.to(millisecond).magnitude - 0.19) < 0.01,
         f"Expected ~0.19 ms storage read time for ~131 KB raw text at 0.70 GB/s, got {read_time}",
     )
+    check(tokens_per_batch == batch_size * seq_len, "Prose: Tokenizer count matches batch times context")
+    check(batch_bytes.to("byte").magnitude == 8 * batch_size * seq_len, "Prose: Eight bytes per int64 ID")
+    check(transfer_time < 0.01 * effective_step_time, "Prose: Negligible PCIe transfer below one percent of service time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tokens_per_batch_str = fmt_count(tokens_per_batch, scale="K", precision=1, commas=False, label="token")
@@ -2538,6 +2568,9 @@ class ResNetFeedH100:
     check(workers_needed > cores_per_accel, "The H100's demand must exceed what its share of host cores can decode.")
     check(a100_workers_needed <= cores_per_accel, "The same host must have fed an A100 with cores to spare.")
     check(0.5 < busy_fraction < 0.6, f"Prose says the accelerator is busy a little over half the time, got {busy_fraction:.2f}.")
+    check(node.accelerators_per_node == 8, "Prose: Eight accelerators per server")
+    check(cores_per_accel * node.accelerators_per_node == node.host_cpu_cores, "Prose: Per-accelerator shares account for all host cores")
+    check(a100_workers_needed < cores_per_accel, "Prose: A100 leaves spare cores")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_ceiling_str = fmt_rate(round(h100_ceiling, -2), "images/s", precision=0, commas=True)
@@ -2560,7 +2593,7 @@ The same host fed an A100 with `{python} ResNetFeedH100.a100_workers_str` worker
 
 #### Data flows {#sec-model-training-data-flows-0b2e}
 
-Training data traverses three memory tiers\index{Memory hierarchy!ML training tiers} on its way from disk to accelerator, and the bandwidth gap between these tiers, spanning roughly two orders of magnitude, is the central challenge of data pipeline design. For equal byte volumes at each tier, the effective transfer rate is bounded by $\min(\StorageBandwidth, \SystemMemoryBandwidth, \AcceleratorMemoryBandwidth)$, the same minimum as @eq-training-bottleneck applied to bandwidth tiers. When decoding, tokenization, or reuse changes the bytes handled per batch, each bandwidth must first be divided by its own per-batch byte volume so that the rates are comparable.
+Training data traverses three memory tiers\index{Memory hierarchy!ML training tiers} on its way from disk to accelerator, and the bandwidth gap between these tiers, spanning nearly three orders of magnitude, is the central challenge of data pipeline design. For equal byte volumes at each tier, the effective transfer rate is bounded by $\min(\StorageBandwidth, \SystemMemoryBandwidth, \AcceleratorMemoryBandwidth)$, the same minimum as @eq-training-bottleneck applied to bandwidth tiers. When decoding, tokenization, or reuse changes the bytes handled per batch, each bandwidth must first be divided by its own per-batch byte volume so that the rates are comparable.
 
 ::: {.column-margin}
 ![](images/svg/vol1_training_margin_002.svg){width="100%" fig-alt="Three-rung bandwidth ladder for the training data path on a log scale: NVMe storage around 7 GB/s, system DRAM around 50 GB/s, and H100 HBM around 3,350 GB/s."}
@@ -2602,6 +2635,9 @@ class MemoryHierarchyBandwidth:
         nvme_bw.to(GB / second).magnitude < system_memory_bw.to(GB / second).magnitude < h100_bw.to(GB / second).magnitude,
         "Bandwidth must increase from storage to system memory to accelerator HBM",
     )
+    check(round(nvme_bw.to(GB / second).magnitude) == 7, "Prose: NVMe rounds to 7 GB/s")
+    check(10**2.5 < (h100_bw / nvme_bw).to("").magnitude < 1000, "Prose: the NVMe-to-HBM gap spans nearly three orders of magnitude")
+    check(round(system_memory_bw.to(GB / second).magnitude) == 50, "Prose: DRAM rounds to 50 GB/s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_bw_gb_per_s_str = fmt_bandwidth(h100_bw, unit=GB / second, precision=0, commas=False)
@@ -2642,6 +2678,7 @@ class StorageBandwidthPractical:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant to guard: the prose quotes the registry value and its stated half.
+    check(0.45 <= (nvme_bw_sustained / nvme_bw).to('').magnitude <= 0.55, "Prose: Sustained NVMe is about half of peak")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvme_bw_gb_per_s_str = fmt_bandwidth(nvme_bw, unit=GB / second, precision=0, commas=False)
@@ -2802,6 +2839,11 @@ class ResNetMemoryScaling:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     param_value = param_mem.to(GB).magnitude
     check(0.10 <= param_value <= 0.11, f"ResNet-50 FP32 parameters should be about 0.10 GB, got {param_value:.3f}")
+    check(resnet_batch_64 == 2 * resnet_batch_32, "Prose: Second batch doubles the first")
+    check(act_b32 > max(grad_b32, param_mem), "Prose: Forward activations are the largest item")
+    check(gpt3_fp16 > h100_capacity, "Prose: Even FP16 GPT-3 weights exceed capacity")
+    check(mid_layer_filters > bwd_filters, "Prose: More filters than at the input")
+    check(bwd_filters == first_conv_c, "Prose: Initial filter count agrees with first convolution")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
 
@@ -3093,6 +3135,7 @@ class BillionParamTrainingMemory:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(20 < beyond_weights.to(GB).magnitude < 25, f"Prose says about 23 GB beyond the weights, got {beyond_weights.to(GB):.1f}.")
     check(persistent_mult == 8, "Mixed-precision Adam state should be 8x FP16 weights")
+    check(params_count == BILLION * param, "Prose: One billion parameters")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weights_gb_str = fmt_memory(round((weights).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
@@ -3201,6 +3244,7 @@ class SlowestStageBound:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(step_time == load_time, "Prose says the faster kernel saves nothing: the loader still sets the step.")
+    check(step_time == max(load_time, compute_time), "Prose: Kernel reduction saves no step time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     load_time_ms_str = fmt_time(load_time, millisecond, precision=0, commas=False)
@@ -3388,6 +3432,7 @@ class UtilizationGap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant to guard: the range follows directly from the cited MFU bounds.
+    check(gpu_real_flops_min < gpu_real_flops_max, "Prose: Useful throughput range increases")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mfu_low_pct_str = fmt_percent(Literature.Training.MfuLow, precision=0, commas=False, style='prose')
@@ -3867,6 +3912,7 @@ class PreprocessingScenarios:
     check(prefetch_buffer_batches == 8, f"Expected 8 in-flight batches, got {prefetch_buffer_batches}")
     buffer_total_value = buffer_total_mem.to(GB).magnitude
     check(buffer_total_value > 20, f"Total prefetch memory ({buffer_total_value:.1f} GB) unexpectedly low.")
+    check(num_workers == 4, "Prose: Listing uses four workers")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     num_workers_str = MarkdownStr("num_workers = 4")
@@ -4001,10 +4047,25 @@ class PrecisionLadder:
     fp16_growth = rates["B200"]["fp16_dense"] / rates["V100"]["fp16_dense"]
     lowest_growth = rates["B200"]["fp4"] / rates["V100"]["fp16_dense"]
     b200_fp16_over_fp32 = rates["B200"]["fp16_dense"] / rates["B200"]["fp32"]
+    tensor_series = [[v for key, v in row.items() if key != "fp32" and v is not None] for row in rates.values()]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(fp32_growth < fp16_growth < lowest_growth, "Growth must rise as precision falls.")
     check(20 <= b200_fp16_over_fp32 <= 40, f"Expected B200 FP16 ~30x its FP32, got {b200_fp16_over_fp32:.0f}.")
+    check(chips == ["V100", "A100", "H100", "B200"], "Prose: Four generations in release order")
+    check(round(rates["V100"]["fp32"], 1) == 15.7, "Prose: V100 FP32 starts at 15.7")
+    check(round(rates["B200"]["fp32"]) == 75, "Prose: B200 FP32 reaches 75")
+    check(rates["V100"]["fp32"] < rates["A100"]["fp32"] < rates["H100"]["fp32"] < rates["B200"]["fp32"], "Prose: FP32 bars rise in release order")
+    check([round(row["tf32"]) for row in rates.values() if row["tf32"] is not None] == [156, 494, 1125], "Prose: TF32 bars run 156, 494, and 1,125")
+    check(
+        [round(row["fp16_dense"]) for row in rates.values() if row["fp16_dense"] is not None] == [125, 312, 989, 2250],
+        "Prose: FP16/BF16 tensor bars run 125, 312, 989, and 2,250",
+    )
+    check(
+        [round(row["fp8"]) for row in rates.values() if row["fp8"] is not None] == [1979, 4500], "Prose: FP8 bars are 1,979 on H100 and 4,500 on B200"
+    )
+    check([round(row["fp4"]) for row in rates.values() if row["fp4"] is not None] == [9000], "Prose: an FP4 bar on B200 reaches 9,000")
+    check(all(1.8 <= b / a <= 2.2 for series in tensor_series for a, b in zip(series, series[1:])), "Prose: Adjacent tensor rates roughly double")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp32_growth_mult_str = fmt_multiple(round(fp32_growth, 1), precision=1)
@@ -4277,6 +4338,8 @@ class MixedPrecisionMemory:
     check(
         3.4 < mp_over_capacity < 3.8, f"Prose says the mixed-precision total is about 3.6x the H100's decimal capacity, got {mp_over_capacity:.2f}."
     )
+    check(act_fp32 == 2 * act_fp16, "Prose: FP16 halves activation storage")
+    check(batch_size == 32, "Prose: Mixed precision example uses batch 32")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt2_b_str = fmt_params(gpt2.parameters)
@@ -4798,6 +4861,9 @@ class FlashAttentionTotal:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ratio > 10, f"Standard attention should store an order of magnitude more per head, got {ratio:.1f}x")
+    check(n_quadratic == 2, "Prose: Two square intermediates")
+    check(n_row_stats == 2, "Prose: Two saved statistics per row")
+    check(n_io_tensors == 4, "Prose: Three inputs and one output")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     standard_total_mb_str = fmt_memory(standard_total, unit=MB, precision=1, commas=False)
@@ -5210,6 +5276,7 @@ class GPT2SegmentCheckpoint:
     check(gpt2.layers % checkpoint_segments == 0, "Checkpoint segments must cover equal numbers of layers.")
     check(total_ckpt < capacity, "The segment schedule must fit the batch-32 step on one H100.")
     check(7 < checkpoint_factor < 8, f"Prose says about a sevenfold activation reduction, got {checkpoint_factor:.2f}.")
+    check(batch_size == 32, "Prose: Checkpointed batch is 32")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     checkpoint_segments_str = fmt(checkpoint_segments, precision=0, commas=False)
@@ -5524,6 +5591,12 @@ class GPT2WalkthroughCalc:
     check(0.4 < busy_before < 0.55, f"Prose says the serial pipeline keeps the device busy about half the time, got {busy_before:.2f}.")
     check(batch_size == 2 * micro_batch, f"Prose says two micro-batches make up the batch, got {batch_size} / {micro_batch}.")
     check(GPT2DataPipeline.workers == 8, f"Prose says eight worker processes, got {GPT2DataPipeline.workers}.")
+    check(static_fp32 == static_amp, "Prose: Equal FP32 and AMP static footprints")
+    check(fp32_step.activations == 2 * act_none, "Prose: Mixed precision halves activation storage")
+    check(round(total_accum.to(GB).magnitude, 1) == 66.8, "Prose: Two micro-batches need 66.8 GB")
+    check(round(capacity.to(GB).magnitude, 1) == 85.9, "Prose: Capacity rounds to 85.9 GB")
+    check(round(total_flash.to(GB).magnitude, 1) == 109.6, "Prose: Flash batch needs 109.6 GB")
+    check(0.30 <= recompute_overhead <= 0.37, "Prose: Checkpointing adds about one-third")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     capacity_gb_str = fmt_memory(capacity, unit=GB, precision=1, commas=False)
@@ -5664,6 +5737,7 @@ class GPT2SummaryScalingRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(4 < node_days.magnitude < 5, f"Prose says about four and a half days on eight accelerators, got {node_days:.1f}.")
     check(large_fp16 > capacity, "The 70B model's FP16 weights must exceed one H100.")
+    check(round(large_fp16.to(GB).magnitude) == 140, "Prose: FP16 weights round to 140 GB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     one_days_str = fmt_time(round((one_days).to(day).magnitude), "day", precision=0, commas=False, style="word")
@@ -6668,6 +6742,13 @@ class FallaciesPitfallsSetup:
     check(fp_model_20b_total > fp_model_20b_fp16, "Total memory must exceed weights alone")
     check(fp_actual_speedup_max < fp_gpu_count, "Actual speedup must be less than GPU count (Amdahl)")
     check(47 <= fp_prefetch_reduction <= 48, f"Prefetch reduction should be ~47.6% (105→55 min), got {fp_prefetch_reduction:.1f}%")
+    check(fp_actual_speedup_min <= fp_actual_speedup_max, "Prose: Speedup range is ascending")
+    check(fp_sync_overhead_min <= fp_sync_overhead_max, "Prose: Synchronization range is ascending")
+    check(fp_batch_ratio == 8, "Prose: Eightfold batch change")
+    check(fp_util_batch_16_min <= fp_util_batch_16_max < fp_util_batch_256, "Prose: Entire batch-16 range below batch 256")
+    check(fp_util_grad_accum < fp_util_native, "Prose: Accumulation utilization below native")
+    check(fp_physical_batch < fp_effective_batch, "Prose: Physical batch reduces activation storage")
+    check(fp_memory_reduction * fp_physical_batch == fp_effective_batch, "Prose: Whole physical batches give the displayed reduction")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp_model_20b_params_str = fmt_params(fp_model_20b_params, precision=0)
@@ -6839,6 +6920,8 @@ class TrainingMemoryCompute:
     check(resnet_static.to(GB).magnitude < 1, "ResNet-50 static state should be well under 1 GB.")
     check(resnet_batch == 32, "The ResNet-50 row compares compute and memory at a batch of 32 images.")
     check(llama_step > gpt2_step, "The Llama 3 8B fine-tuning step should cost more than the GPT-2 XL step.")
+    check(resnet_static + resnet_act + resnet_workspace < ResNetMemoryScaling.h100_capacity, "Prose: ResNet total fits one H100")
+    check(state_bytes.to("byte").magnitude == 16, "Prose: Training table assumes 16 bytes per parameter")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt2_step_str = fmt_flops(round(gpt2_step.to(TFLOPs).magnitude) * TFLOPs, unit=TFLOPs, precision=0, commas=False)

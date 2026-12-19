@@ -242,6 +242,7 @@ class LighthouseFootprints:
     check((resnet_fp32 / resnet_int8).to("").magnitude == 4, "INT8 weights must be a quarter of FP32.")
     check(resnet.inference_flops > 10 * mobilenet.inference_flops, "ResNet-50 should cost over 10x MobileNetV2 per image.")
     check(kws_int8.to(KB).magnitude < 300, "The INT8 keyword spotter should fit in a few hundred kilobytes.")
+    check(mobilenet_int8.to(MB).magnitude < 10, "Prose: MobileNetV2 INT8 fits in a few MB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_params_str = fmt_params(resnet.parameters, scale="M", precision=1, commas=False)
@@ -640,6 +641,7 @@ class H100TdpClaim:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the values are an illustrative vendor claim.
+    check(vendor_claim_ips == 10_000, "Prose: Up to 10,000 images/sec")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     vendor_claim_ips_str = fmt_count(vendor_claim_ips, commas=True, label="inference")
@@ -986,6 +988,10 @@ class AnomalySpecs:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the outputs restate registry constants.
+    check(round(_anomaly_params.to("param").magnitude / 1000) == 270, "Prose: 270K params")
+    check(round(_anomaly_latency.to(ms).magnitude, 1) == 10.4, "Prose: 10.4 ms/inf.")
+    check(round(_anomaly_auc, 2) == 0.86, "Prose: 0.86 AUC")
+    check(round(_anomaly_energy.to(uJ).magnitude) == 516, "Prose: 516 $\\mu$J/inf.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     anomaly_params_k_str = fmt_params(_anomaly_params, scale='K', precision=0, commas=False)
@@ -1049,6 +1055,9 @@ class ComponentLatencyExample:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(e2e_speedup < component_speedup, "End-to-end speedup must be bounded by non-model work.")
     check(round(e2e_speedup, 1) == 1.2, f"Expected about 1.2x end-to-end speedup, got {e2e_speedup:.1f}x")
+    check(component_speedup == 3, "Prose: 3 times model-stage speedup")
+    check(round(e2e_latency_ms) == 50, "Prose: 50 milliseconds")
+    check(round(optimized_e2e_ms) == 43, "Prose: about 43 milliseconds")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_latency_ms_str = fmt_time(model_latency_ms, 'millisecond', precision=0, commas=False)
@@ -1215,6 +1224,8 @@ class H100SolCheck:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the outputs restate registry and scenario values.
+    check(sol_example_tflops < min(_h100_fp16, _h100_fp8) / 2, "Prose: Low utilization at either precision")
+    check(_h100_dram_bw < cache_bw_low_tbs < cache_bw_high_tbs, "Prose: Cache range above DRAM peak")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(_h100_fp16, unit=TFLOP / second, precision=0, commas=False)
@@ -1620,6 +1631,8 @@ class GoodhartBLEUCalc:
     check(latency_slowdown == 4.0, f"Expected 4x latency slowdown, got {latency_slowdown:.1f}x")
     check(candidate_ratio == 10.0, f"Expected 10x candidate expansion, got {candidate_ratio:.1f}x")
     check(optimized_latency_ms > latency_budget_ms, "Optimized model should violate the latency budget.")
+    check(0 < bleu_gain < 1, "Prose: marginal BLEU gain")
+    check(original_latency_ms < latency_budget_ms, "Prose: breaking the hardware latency deadline")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bleu_gain_str = fmt(bleu_gain, precision=1, commas=False)
@@ -1695,11 +1708,21 @@ class ImagenetGpuTrend:
     err_2014 = float(_by_year[2014]["winning_top5_error_pct"])
     gpu_2010 = int(_by_year[2010]["gpu_entries"])
     gpu_2014 = int(_by_year[2014]["gpu_entries"])
+    _errors = {int(r["year"]): float(r["winning_top5_error_pct"]) for r in _rows}
+    _drops = {}
+    for _y in sorted(_errors)[1:]:
+        _drops[_y] = _errors[_y - 1] - _errors[_y]
+    _gpu = [int(r["gpu_entries"]) for r in sorted(_rows, key=lambda r: r["year"])]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(err_2010 - 28.2) < 1e-9, f"Expected 2010 ILSVRC error 28.2, got {err_2010}")
     check(abs(err_2014 - 6.7) < 1e-9, f"Expected 2014 GoogLeNet error 6.7, got {err_2014}")
     check(gpu_2010 == 0 and gpu_2014 == 110, f"Expected GPU entries 0 -> 110, got {gpu_2010} -> {gpu_2014}")
+    check(_drops[2012] > max(d for y, d in _drops.items() if y != 2012), "Prose: the steepest single drop at AlexNet's arrival in 2012")
+    check("AlexNet" in _by_year[2012]["winning_entry"], "Prose: AlexNet's arrival in 2012")
+    check(sorted(int(r["year"]) for r in _rows) == list(range(2010, 2015)), "Prose: from 2010 to 2014")
+    check(min(_drops.values()) > 0, "Prose: error declining")
+    check(_gpu == sorted(_gpu), "Prose: entries using GPUs rising")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     err_2010_pct_str = fmt_percent(err_2010 / 100, precision=1, commas=False, style="prose")
@@ -1914,6 +1937,16 @@ class MlperfTrainingProgress:
     gpt3_anchor = float(_by_workload["GPT-3"][0]["debut_anchor"])
     gpt3_end = float(_by_workload["GPT-3"][-1]["relative_perf"])
     gpt3_speedup = gpt3_end / gpt3_anchor
+    _ref = {r["version"]: r["relative_perf"] for r in _by_workload["Moore's Law Cumulative"]}
+    _curves = {k: sorted(rs, key=lambda r: r["date"]) for k, rs in _by_workload.items() if k != "Moore's Law Cumulative"}
+    _debuts = {k: rs[0]["version"] for k, rs in _curves.items()}
+    _starts, _finishes = [], []
+    for _rs in _curves.values():
+        _starts.append((_rs[0], _ref.get(_rs[0]["version"])))
+    for _rs in _curves.values():
+        _finishes.extend(zip([r["relative_perf"] for r in _rs[1:]], map(_ref.get, [r["version"] for r in _rs[1:]])))
+    _dates = sorted(r["date"] for rs in _by_workload.values() for r in rs)
+    _locator = viz.load_series("vol1/12_benchmarking/data/mlperf_training_relative_speedup.csv").provenance["locator"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(moore_end - 6.6) < 1e-9, f"Expected Moore's Law 6.6, got {moore_end}")
@@ -1922,6 +1955,36 @@ class MlperfTrainingProgress:
     check(all(a <= b for a, b in zip(unet_vals, unet_vals[1:])), f"3D-U-Net must be monotonic: {unet_vals}")
     check(abs(unet_vals[-1] - 9.45) < 1e-9, f"Expected 3D-U-Net endpoint 9.45, got {unet_vals[-1]}")
     check(abs(round(gpt3_speedup, 2) - 3.21) < 1e-9, f"Expected GPT-3 debut speedup 3.21x, got {gpt3_speedup:.2f}")
+    check(len(_curves) == 9, "Prose: nine model workloads")
+    check(all(v > ref for v, ref in _finishes), "Prose: Every workload curve outpaces cumulative transistor scaling")
+    check(
+        mask_rcnn_end > max(rs[-1]["relative_perf"] for k, rs in _curves.items() if rs[0]["version"] == "v0.5" and k != "Mask R-CNN"),
+        "Prose: led among the inaugural v0.5 benchmarks by Mask R-CNN",
+    )
+    check(
+        all(r["relative_perf"] == r["debut_anchor"] == ref for r, ref in _starts),
+        "Prose: start on the cumulative Moore's Law curve at their debut round",
+    )
+    check(
+        _debuts
+        == {
+            "ResNet": "v0.5",
+            "Mask R-CNN": "v0.5",
+            "BERT-Large": "v0.7",
+            "DLRM": "v0.7",
+            "3D-U-Net": "v1.0",
+            "RetinaNet": "v2.0",
+            "GPT-3": "v3.0",
+            "DLRM-DCNv2": "v3.0",
+            "Stable Diffusion v2": "v3.1",
+        },
+        "Prose: BERT-Large and DLRM in v0.7, 3D-U-Net in v1.0, RetinaNet in v2.0, GPT-3 and DLRM-DCNv2 in v3.0, and Stable Diffusion v2 in v3.1",
+    )
+    check(_dates[0].startswith("2018-12") and _dates[-1].startswith("2024-06"), "Prose: from December 2018 to June 2024")
+    check("v0.5-v4.0" in _locator, "Prose: v0.5 (December 2018) through v4.0 (June 2024)")
+    check(_ref["v0.5"] == 1, "Prose: start at 1 in December 2018")
+    check((min(_ref), max(_ref)) == ("v0.5", "v4.0"), "Prose: v0.5 (December 2018) through v4.0 (June 2024)")
+    check(all(len(rs) > 1 for rs in _curves.values()), "Prose: Each workload has a post-debut observation")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     moore_end_mult_str = fmt_multiple(moore_end, precision=1, commas=False)
@@ -2665,6 +2728,8 @@ class MobileNpuScenario:
     check(44 <= peak.to(TOPS).magnitude <= 46, "Illustrative peak should be ~45 TOPS.")
     check(sustained < peak, "Sustained throughput should be below advertised peak.")
     check(idle_power < effective_power < active_power, "Duty-cycle power should sit between idle and active power.")
+    check(tdp_low == 3 * watt, "Prose: 3 W to 5 W thermal envelope")
+    check(tdp_high == 5 * watt, "Prose: 3 W to 5 W thermal envelope")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mobile_peak_tops_str = fmt_ops_rate(peak, unit=TOPS, precision=0, commas=False)
@@ -2735,6 +2800,7 @@ class MobileNetTradeoffCalc:
     check(size_reduction == 4.0, f"Expected 4x size reduction, got {size_reduction:.1f}x")
     check(latency_speedup > 3, f"Expected >3x latency speedup, got {latency_speedup:.1f}x")
     check(acc_drop < 1.0, f"Accuracy drop should stay below 1 point, got {acc_drop:.1f}")
+    check(acc_int8 < acc_fp32, "Prose: at a cost of Top-1 accuracy")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     latency_fp32_ms_str = fmt_time(latency_fp32, unit="millisecond", precision=0, commas=False)
@@ -2795,6 +2861,10 @@ class EdgeAccelSpeedupCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(e2e_speedup < inference_speedup, "Preprocessing overhead should narrow the end-to-end speedup.")
     check(energy_ratio > 1, "The accelerator should use less active inference energy despite higher power.")
+    check(accel_e2e < cpu_e2e, "Prose: Accelerator is faster end to end")
+    check(accel_power > cpu_power, "Prose: Accelerator active power is higher")
+    check(min(cpu_e2e - cpu_latency, accel_e2e - accel_latency) > 0 * ms, "Prose: a hatched segment for preprocessing and transfer")
+    check(max(cpu_e2e, accel_e2e) <= _board.frame_budget, "Prose: Both paths clear the frame deadline")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     accel_latency_ms_str = fmt_time(accel_latency, ms, precision=0, commas=False)
     cpu_latency_ms_str = fmt_time(cpu_latency, ms, precision=0, commas=False)
@@ -3088,6 +3158,10 @@ class PowerClaimGapCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(efficiency_gap, 1) == 13.3, f"Expected 13.3x efficiency gap, got {efficiency_gap:.1f}x")
     check(sustained_tops_per_w < datasheet_tops_per_w, "Sustained efficiency should trail the datasheet claim.")
+    check(round(datasheet_tops) == 10, "Prose: 10 TOPS at 0.5 W")
+    check(round(datasheet_w, 1) == 0.5, "Prose: 10 TOPS at 0.5 W")
+    check(round(sustained_tops) == 3, "Prose: 3 TOPS at 2 W")
+    check(round(sustained_w) == 2, "Prose: 3 TOPS at 2 W")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     datasheet_tops_str = fmt_ops_rate(datasheet_tops * TOPS, unit=TOPS, precision=0, commas=False)
@@ -3406,6 +3480,7 @@ class ServingEnergyBoundary:
     check(abs(_full - 0.24) < 1e-9 and abs(_narrow - 0.10) < 1e-9, "Table 1 totals are 0.24 and 0.10 Wh.")
     check(_narrow < _fleet_accel < _full, "The fleet accelerator figure must lie between the two reported totals.")
     check(accel_share > host_share > idle_overhead_share, "Prose lists the shares from largest to smallest.")
+    check(abs(accel_share + host_share + idle_overhead_share - 1) < 1e-9, "Prose: The remaining share completes the fleet total")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     full_wh_str = fmt_energy(full, unit=Wh, precision=2, commas=False)
@@ -3513,6 +3588,7 @@ class KwsDutyCycle:
     check(duty < 0.02, f"Keyword spotting should be active under 2 percent of the time, got {duty:.3f}.")
     check(idle_share > 0.9, f"Prose says idle power dominates the average, got {idle_share:.2f}.")
     check(crossover_duty > 5 * duty, "The crossover duty cycle must sit well above the operating duty cycle.")
+    check(_scenario.period == second * 1, "Prose: one inference per one-second audio window")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kws_mflop_str = fmt_flops(kws.inference_flops, unit=MFLOPs, precision=0, commas=False)
@@ -3599,11 +3675,37 @@ class MlperfPowerTrends:
     dlrm_end = float(_by_bench["DLRM-v2-99.0"][-1]["normalized_efficiency"])
     llama_end = float(_by_bench["Llama2-70b-99.9"][-1]["normalized_efficiency"])
     rnnt_end = float(_by_bench["RNN-T"][-1]["normalized_efficiency"])
+    _series = {k: sorted(rs, key=lambda r: r["version"]) for k, rs in _by_bench.items()}
+    _ends = {k: rs[-1]["normalized_efficiency"] for k, rs in _series.items()}
+    _span = {k: (rs[0]["version"], rs[-1]["version"]) for k, rs in _series.items()}
+    _labels = {(r["version"], r["date_label"]) for rs in _series.values() for r in rs}
+    _locator = viz.load_series("vol1/12_benchmarking/data/mlperf_power_datacenter.csv").provenance["locator"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3.0 <= resnet_end <= 3.1 and abs(retinanet_end - 3.0) < 0.05, "Vision workloads reach ~3.0x by v4.1.")
     check(resnet_end > bert_end > dlrm_end > llama_end > rnnt_end, "Endpoint ordering must match plotted curves.")
     check(1.6 <= gptj_end <= 1.75 and 1.25 <= llama_end <= 1.35, f"LLM endpoints drifted: GPT-J={gptj_end}, Llama2={llama_end}")
+    check(len({v for v, d in _labels}) == 8, "Prose: eight submission cycles")
+    check(all(rs[0]["normalized_efficiency"] == 1 for rs in _series.values()), "Prose: Each series is indexed")
+    check(
+        min(_ends["RetinaNet"], _ends["ResNet"]) > max(v for k, v in _ends.items() if k not in ("ResNet", "RetinaNet")),
+        "Prose: Both vision multiples exceed every other endpoint",
+    )
+    check({p for p in _labels if p[0] in ("v1.0", "v4.1")} == {("v1.0", "04/21"), ("v4.1", "08/24")}, "Prose: April 2021 to August 2024")
+    check("v1.0-v4.1" in _locator, "Prose: MLPerf Inference v1.0 to v4.1")
+    check(round(_ends["ResNet"], 2) == 3.02, "Prose: about 3.02")
+    check(round(_ends["BERT-99.0"], 1) == 1.7, "Prose: BERT-99.0 and GPTJ-99.0 reach about 1.7")
+    check(round(_ends["GPTJ-99.0"], 1) == 1.7, "Prose: BERT-99.0 and GPTJ-99.0 reach about 1.7")
+    check(round(_ends["DLRM-v2-99.0"], 1) == 1.5, "Prose: DLRM-v2-99.0 reaches about 1.5")
+    check(round(_ends["Llama2-70b-99.9"], 1) == 1.3, "Prose: Llama2-70b-99.9 reaches about 1.3")
+    check(round(_ends["RNN-T"], 1) == 1.2, "Prose: RNN-T reaches about 1.2")
+    check(_span["RNN-T"] == ("v1.0", "v4.0"), "Prose: through v4.0")
+    check(all(1 <= r["normalized_efficiency"] <= 5 for r in _rows), "Prose: from 1x to 5x")
+    check(resnet_end > resnet_v40, "Prose: ResNet rises from v4.0 to v4.1")
+    check(_span["ResNet"] == _span["BERT-99.0"] == ("v1.0", "v4.1"), "Prose: from v1.0 to v4.1")
+    check(_span["RetinaNet"] == ("v2.1", "v4.1"), "Prose: from v2.1 to v4.1")
+    check(_span["GPTJ-99.0"] == _span["DLRM-v2-99.0"] == ("v3.1", "v4.1"), "Prose: from v3.1 to v4.1")
+    check([r["version"] for r in _series["Llama2-70b-99.9"]] == ["v4.0", "v4.1"], "Prose: initial two rounds from v4.0 to v4.1")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_v40_mult_str = fmt_multiple(resnet_v40, precision=1, commas=False)
@@ -3865,6 +3967,13 @@ class HwLotterySummary:
     ][0]
     _mmax_tpu = [r for r in _rows if r["target"] == "Pixel 4 EdgeTPU" and r["model_family"] == "Multi-MAX" and int(r["point_idx"]) == 2][0]
     _mmax_dsp = [r for r in _rows if r["target"] == "Pixel 4 DSP Snapdragon 855" and r["model_family"] == "Multi-MAX" and int(r["point_idx"]) == 2][0]
+    _families = {}
+    for _r in _rows:
+        _families.setdefault(_r["target"], set()).add(_r["model_family"])
+    _mm = [r for r in _rows if r["model_family"] == "Multi-MAX"]
+    _pairs = []
+    for _a in _mm:
+        _pairs.extend(zip([_a] * len(_mm), _mm))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(len(_edgetpu_mnv3) == 0, "MobileNet V3 Large is unsupported on EdgeTPU and must be omitted.")
@@ -3872,6 +3981,18 @@ class HwLotterySummary:
         abs(float(_mnv3_cpu["latency_ms"]) - 20.3) < 1e-6 and abs(float(_mnv3_dsp["latency_ms"]) - 4.5) < 1e-6, "MobileNet V3 Large latency drifted."
     )
     check(abs(float(_mmax_tpu["latency_ms"]) - 2.21) < 1e-6 and abs(float(_mmax_dsp["latency_ms"]) - 3.377) < 1e-6, "Multi-MAX latency drifted.")
+    check(all(round(100 * r["top1_accuracy"]) == 75 for r in (_mnv3_cpu, _mnv3_dsp)), "Prose: roughly 75 percent top-1 accuracy")
+    check(all(round(100 * r["top1_accuracy"]) == 75 for r in (_mmax_tpu, _mmax_dsp)), "Prose: roughly 75 percent accuracy")
+    check(
+        all(a["latency_ms"] < b["latency_ms"] for a, b in _pairs if a["target"] == b["target"] and a["top1_accuracy"] < b["top1_accuracy"]),
+        "Prose: its points at higher accuracy carry higher latency",
+    )
+    check(
+        set(_families) == {"Pixel 4 CPU float", "Pixel 4 CPU uint8", "Pixel 4 GPU Adreno 640", "Pixel 4 EdgeTPU", "Pixel 4 DSP Snapdragon 855"},
+        "Prose: five Google Pixel 4 execution targets",
+    )
+    check(len(set.union(*_families.values())) == 8, "Prose: eight mobile model families")
+    check(len(_families["Pixel 4 EdgeTPU"]) == 7, "Prose: seven families plotted on EdgeTPU")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mnv3_cpu_ms_str = fmt_time(round(float(_mnv3_cpu["latency_ms"])) * ms, ms, precision=0, commas=False)
@@ -4386,6 +4507,9 @@ class MobileNetINT8Calc:
     check(acc_drop < 1.0, f"Expected <1 point top-1 drop, got {acc_drop:.1f}")
     check(acc_drop < acc_loss_limit == 1.0, f"Top-1 drop must clear the 1-point gate, got {acc_drop:.1f}")
     check(edge_drop > acc_drop, "Edge-case drop should exceed aggregate top-1 drop.")
+    check(ece_int8 > ece_fp32, "Prose: ECE rises")
+    check(acc_int8 < acc_fp32, "Prose: Top-1 accuracy drops")
+    check(top5_fp32 - top5_int8 < acc_loss_limit, "Prose: Top-5 loss below threshold")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mv2_acc_fp32_pct_str = fmt_percent(acc_fp32 / 100, precision=1, commas=False, style='symbol')
     mv2_acc_fp32_prose_pct_str = fmt_percent(acc_fp32 / 100, precision=1, commas=False, style='prose')
@@ -4722,6 +4846,7 @@ class VerificationGapCalc:
     check(362000 < log10_cardinality < 363000, f"Unexpected cardinality exponent: {log10_cardinality}")
     check(lower_small < gate_accuracy, "n=1,000 lower bound should fall below the 95% release gate")
     check(lower_large > gate_accuracy, "n=2,500 lower bound should clear the 95% release gate")
+    check(round(100 * math.erf(z_95 / math.sqrt(2))) == 95, "Prose: 95 percent binomial confidence interval")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     input_bytes_str = fmt(input_bytes, precision=0, commas=True)
@@ -4903,6 +5028,18 @@ class FallaciesPitfallsSetup:
     check(round(power_ratio, 1) == 2.3, f"Power ratio should be ~2.3, got {power_ratio:.2f}")
     check(throughput_loss_pct == 17, f"Throughput loss should be 17%, got {throughput_loss_pct}")
     check(throughput_degradation_pct == 38, f"Throughput degradation should be 38%, got {throughput_degradation_pct}")
+    check(round(imagenet_error_2010_pct, 1) == 28.2, "Prose: 28.2 percent")
+    check(round(camelyon17_id_pct, 1) == 93.2, "Prose: 93.2 percent in-distribution average accuracy")
+    check(round(camelyon17_ood_pct, 1) == 70.3, "Prose: 70.3 percent out-of-distribution average accuracy")
+    check(model_inference_high_ms < e2e_latency_low_ms, "Prose: expand the total response time")
+    check(round(production_p99_high_ms) == 200, "Prose: 150 to 200 ms range")
+    check(round(production_p99_high_ms / benchmark_latency_mean_ms, 1) == 13.3, "Prose: 10–13.3×")
+    check(round(benchmark_latency_mean_ms) == 15, "Prose: 15 ms benchmark mean")
+    check(round(production_p99_low_ms) == 150, "Prose: 150 to 200 ms range")
+    check(post_quant_latency_ms < pre_quant_latency_ms, "Prose: reduces inference latency")
+    check(rec_p99_latency_ms >= slo_p99_requirement_ms, "Prose: fails service-level objectives requiring p99")
+    check(imagenet_error_2015_pct < imagenet_error_2010_pct, "Prose: ImageNet top-5 classification error decreased")
+    check(28 <= service_window.to(day).magnitude <= 31, "Prose: month, a time-based availability target")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     benchmark_accuracy_pct_str = fmt_percent(round(benchmark_accuracy_pct) / 100, precision=0, commas=False, style='prose')

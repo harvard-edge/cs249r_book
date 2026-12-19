@@ -646,6 +646,7 @@ class CpuMlInefficiency:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(cpu_delivered_flops.to(GFLOP / second).magnitude) == 100, f"Delivered CPU GFLOP/s mismatch: {cpu_delivered_flops}")
     check(round(v100_over_p100_fp16) == 6, f"Footnote calls the P100-to-V100 FP16 step roughly 6x, got {v100_over_p100_fp16:.2f}x")
+    check(cpu_utilization_min_value < cpu_utilization_max_value, "Prose: higher CPU fraction")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cpu_utilization_min_pct_str = fmt_percent(round(cpu_utilization_min_value / 100, 2), precision=0, commas=False, style='prose')
@@ -752,6 +753,9 @@ class EnergyGapAnchor:
         abs(dram_byte.to(pJ / byte).magnitude * 4 - dram_access.to(pJ).magnitude) < 1e-6, "Prose calls one DRAM byte a quarter of the 32-bit access."
     )
     check(round(dram_byte_vs_fp16) == 145, f"Iron-law byte-vs-FP16 gap should be 145-fold, got {dram_byte_vs_fp16:.1f}")
+    check(round(fp32_mul.to(pJ / flop).magnitude, 1) == 3.7, "Prose: 3.7 pJ multiply")
+    check(round(dram_vs_fp32) == 173, "Prose: 173x DRAM versus FP32")
+    check(round(dram_access.to(pJ).magnitude) == 640, "Prose: 640 pJ read")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dram_pj_str = fmt_energy(dram_access, unit=pJ, precision=0, commas=False)
@@ -1343,6 +1347,7 @@ class AttentionHeadTensorCoreCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(macs == 268_435_456, f"Unexpected attention MAC count: {macs}")
     check(500 < tensor_speedup < 600, f"Unexpected tensor-core speedup: {tensor_speedup:.0f}x")
+    check(scalar_clock_hz == 2e9, "Prose: 2 GHz scalar clock")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     seq_len_str = fmt(seq_len, precision=0, commas=True)
@@ -1446,6 +1451,8 @@ class SystolicEnergy:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(efficiency_ratio >= 100, f"Unexpected ratio for the stated DRAM-streaming scenario: {efficiency_ratio:.1f}×")
+    check(vector_dram_accesses == 3 + 1, "Prose: 3 loads and 1 write")
+    check(systolic_dram_per_op * array_dim == 2, "Prose: two edge loads per array width")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dram_access_pj_str = fmt_energy(ENERGY_DRAM_ACCESS_PJ, unit=pJ, precision=0, commas=False)
@@ -1644,6 +1651,7 @@ class SystolicOpsCalc:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(systolic_ops_value == 16384, f"Systolic ops mismatch: {systolic_ops_value}")
+    check(tpu_v4_cores_per_chip == 2, "Prose: TPU v4 cores per chip")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     systolic_dim_str = fmt(systolic_dim_value, precision=0, commas=False)
@@ -1715,6 +1723,7 @@ class B200FP4Specs:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the outputs restate registry peaks; the sparse
     # value is the documented 2x structured-sparsity rate.
+    check(h100_fp16 < h100_fp8 < dense_flops, "Prose: rising dense FP16, FP8 and FP4 ceilings")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h100_fp16, unit=TFLOP / second, precision=0, commas=False)
@@ -2311,12 +2320,24 @@ class MemoryWallTrend:
     moe_index = growth.sparse_index
     bandwidth_growth = growth.bandwidth_growth
     model_growth = growth.parameter_growth
+    palm = dense_names.index('PaLM')
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(baseline_chip.release_year == 2014 and baseline_model.release_year == 2014, "Both growth indices are relative to 2014.")
     check(len(chips) == len(growth.accelerators) and len(dense_models) == len(growth.dense_models), "One label per series entry.")
     check(25 <= bandwidth_growth <= 40, f"Expected ~33x per-device bandwidth growth, got {bandwidth_growth:.1f}.")
     check(3000 <= model_growth <= 4500, f"Expected ~3,900x dense-parameter growth, got {model_growth:.0f}.")
+    check(baseline_model.name == 'VGG-16', "Prose: VGG-16 baseline")
+    check('K80' in baseline_chip.name and 'one' in baseline_chip.name, "Prose: single K80 GPU baseline")
+    check(dense_index[palm] == model_growth == max(dense_index) and dense_index.count(model_growth) == 1, "Prose: PaLM uniquely leads dense models")
+    check(dense_years[palm] == 2022, "Prose: PaLM year")
+    check(max(chip_index) > 30, "Prose: bandwidth past 30x")
+    check([m.name for m in growth.sparse_models] == ['DeepSeek-V3'], "Prose: one DeepSeek-V3 point")
+    check(moe_index[0] < 10 ** np.polyval(np.polyfit(dense_years, np.log10(dense_index), 1), moe_years[0]), "Prose: DeepSeek-V3 below dense fit")
+    check(
+        (min(dense_years + chip_years + moe_years), max(dense_years + chip_years + moe_years)) == (2012, 2025), "Prose: 2012 to 2025 plotted window"
+    )
+    check(dense_models[palm][1].name.split()[0] == 'PaLM', "Prose: PaLM label matches registry model")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bandwidth_growth_mult_str = fmt_multiple(round(bandwidth_growth), precision=0)
@@ -2584,6 +2605,10 @@ class TensorLifecycleCalc:
         stream_time < Hardware.Tech.Memory.HopperGlobalMemory.latency,
         "Streaming one map at full bandwidth must take less than one HBM access latency.",
     )
+    check(reg_energy_per_access.to('pJ').magnitude < 1, "Prose: sub-picojoule register")
+    check(batch_map_int8 == batch * map_int8, "Prose: same INT8 map batch")
+    check(map_read.tensor_bytes * map_read.trips == map_int8, "Prose: one INT8 map read")
+    check(Hardware.Tech.Memory.DRAM.energy_per_access > 1000 * reg_energy_per_access, "Prose: register versus DRAM over 1000x")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     map_dims_math = fmt_math(rf"{map_h}{{\times}}{map_h}")
@@ -2967,6 +2992,10 @@ class InterconnectHierarchy:
         and abs((2 * nvlink_h100_per_dir / nvlink_h100).to("").magnitude - 1) < 1e-6,
         "NVLink footnote: per-direction bandwidth is half the bidirectional aggregate",
     )
+    check(nvlink_a100 < nvlink_h100, "Prose: ascending aggregate NVLink range")
+    check(round(pcie_gen4.to('GB/s').magnitude) == 32, "Prose: Gen4 32 GB/s")
+    check(round(taper_pcie.to('GB/s').magnitude) == 64, "Prose: Gen5 64 GB/s")
+    check(min(nvlink_a100_per_dir, nvlink_h100_per_dir) >= 3 * max(pcie_gen4, taper_pcie), "Prose: at least three PCIe links per direction")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_a100_gb_per_s_str = fmt_bandwidth(nvlink_a100, unit=GB / second, precision=0, commas=False)
@@ -3091,6 +3120,8 @@ class AmdahlH100:
     check(speedup_gpt2_bw < speedup_gpt2, "A smaller path gain must lower the bound.")
     check(abs(bw_gain - 16.75) < 0.1, f"H100 HBM vs. host-DRAM bandwidth ratio drifted: {bw_gain:.2f}x")
     check(abs(speedup_gpt2_bw - 4.04) < 0.05, f"Bandwidth-bound GPT-2 Amdahl speedup drifted: {speedup_gpt2_bw:.2f}x")
+    check(gpt2.gain == hw_speedup_factor, "Prose: same path gain in GPT-2 equation")
+    check(gpt2_bw.fraction == p_gpt2, "Prose: unchanged serial fraction")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Hardware context
@@ -3253,6 +3284,12 @@ class RooflineGap:
     check(a100_ridge < legacy_ai < h100_ridge, "Prose says the legacy kernel sits above the A100 ridge and below the H100 ridge.")
     check(bw_growth < legacy_gain < flops_growth, f"Prose says the legacy gain lies between the bandwidth and compute ratios, got {legacy_gain:.2f}.")
     check(dense_matmul_ai > h100_ridge, f"Large matmul should clear the H100 ridge, got AI={dense_matmul_ai:.0f}.")
+    check(legacy_h100.point_intensity == legacy_a100.point_intensity, "Prose: same migrated kernel intensity")
+    check(1.9 < (h_h100.compute.precision_flops['int8'] / h100_fp16_flops).to('').magnitude < 2.1, "Prose: INT8 doubles the ridge")
+    check(round(v100_ridge) == 139, "Prose: V100 139")
+    check(round(a100_ridge) == 153, "Prose: A100 153")
+    check(round(h100_ridge) == 295, "Prose: H100 295")
+    check(round(b200_ridge) == 281, "Prose: B200 281")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v100_tflop_per_s_str = fmt_flop_rate(v100_flops, unit=TFLOP / second, precision=0, commas=False)
@@ -3330,6 +3367,7 @@ class ComputeBandwidthDivergence:
     check(compute_growth > bandwidth_growth, "Compute must outgrow bandwidth for the divergence to exist.")
     check(compute[3] == compute[2], "H200 should match H100 peak compute; the narrowing lesson depends on it.")
     check(bandwidth[3] > bandwidth[2], "H200 should exceed H100 bandwidth; the narrowing lesson depends on it.")
+    check((generations[0].name, generations[-1].name) == ('NVIDIA V100', 'NVIDIA B200'), "Prose: V100 to B200 endpoints")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     span_str = MarkdownStr(f"{years[0]}--{years[-1]}")
@@ -3540,11 +3578,21 @@ class BandwidthEnvelope:
     best_bandwidth_tbs = bw_env[-1][1] / 1e12
     bandwidth_plateau_since = (lambda env=bw_env: next(d for d, v in env if v == env[-1][1]))()
     device_count = len(rows)
+    tpu_rows = [r for r in rows if r['device'] == 'Google TPU v2']
+    baseline = next(r for r in rows if r['device'] == 'Google TPU v2')
+    compute_plateau_since = (lambda env: next(d for d, v in env if v == env[-1][1]))(fl_env)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(baseline["device"].startswith("Google TPU v2"), "Baseline is TPU v2, the earliest device with an FP16 tensor rate.")
     check(compute_growth > 3 * bandwidth_growth, "Compute must outgrow bandwidth by a wide margin.")
     check(bandwidth_plateau_since[:4] == "2025", "Prose says best bandwidth has held since early 2025.")
+    check('2025-01' <= bandwidth_plateau_since[:7] <= '2025-04', "Prose: early 2025 bandwidth plateau")
+    check(tpu_rows == [baseline] and rows[0] == baseline, "Prose: unique TPU v2 normalization row")
+    check(min(r['memory_bytes'] for r in rows) >= 16e9, "Prose: 16 GB inclusion floor")
+    check((min(r['date'] for r in rows)[:4], max(r['date'] for r in rows)[:4]) == ('2017', '2026'), "Prose: 2017 to 2026 observation window")
+    check(round(compute_growth) == 55, "Prose: 55x compute")
+    check(round(bandwidth_growth) == 11, "Prose: 11x bandwidth")
+    check(compute_plateau_since[:4] == '2025', "Prose: compute plateau begins in 2025")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     device_count_str = fmt_int(device_count)
@@ -3803,6 +3851,7 @@ class TransformerLayerCalc:
     check(round(qkv_ai_value, 1) == 1046.7, f"QKV intensity mismatch: {qkv_ai_value}")
     check(round(softmax_ai_value, 2) == 0.75, f"Softmax intensity mismatch: {softmax_ai_value}")
     check(qkv_ai_value > h100_ridge_value > softmax_ai_value, "QKV must be compute-bound and softmax memory-bound")
+    check(softmax.elements == batch_size * num_heads * seq_len**2, "Prose: one softmax score per batch, head and position pair")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_hidden_str = fmt(hidden_dim, precision=0, commas=False)
@@ -3903,6 +3952,7 @@ class Conv2dAnalysisCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(conv_ai, 1) == 563.1, f"Conv2D arithmetic intensity mismatch: {conv_ai}")
     check(conv_ai > h100_ridge_value, f"Expected Conv2D intensity {conv_ai} to exceed H100 ridge {h100_ridge_value}")
+    check((conv_h, conv_w) == (28, 28), "Prose: 28 by 28 spatial shape")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     conv_out_m_str = fmt_count(conv_out_elements, scale="M", precision=1, commas=False)
@@ -4006,6 +4056,17 @@ class ResNet50Int8Crossing:
 
     r16 = ridge_fp16.magnitude
     r8 = ridge_int8.magnitude
+    s2 = Scenarios.ResNet50Stage2ConvBatch32
+    p2 = Scenarios.ResNet50Stage2ExpansionBatch32
+    layers = (
+        stage3,
+        Scenarios.ResNet50Stage3ConvBatch32Int8,
+        Scenarios.ResNet50Stage3ConvBatch32Int8Weights,
+        s2,
+        Scenarios.ResNet50Stage2ConvBatch32Int8,
+        p2,
+        Scenarios.ResNet50Stage2ExpansionBatch32Int8,
+    )
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1.9 < ridge_ratio < 2.1, f"INT8 ridge should be about twice the FP16 ridge, got {ridge_ratio:.2f}x")
@@ -4021,6 +4082,12 @@ class ResNet50Int8Crossing:
     check(
         abs(s3_weight_bytes.to(MB).magnitude - 0.3) < 0.05, f"Stage-3 FP16 weights should be about 0.3 MB, got {s3_weight_bytes.to(MB).magnitude:.2f}"
     )
+    check({x.batch_size for x in layers} == {batch}, "Prose: shared layer batch")
+    check(0.9 * r8 < s3_mixed < r8, "Prose: mixed within 10 percent below INT8 ridge")
+    check(s3_mixed > s3_fp16, "Prose: weight compression raises intensity")
+    check((s2.height, s2.width, s2.in_channels, s2.out_channels, s2.kernel) == (56, 56, 64, 64, 3), "Prose: stage-2 3x3 geometry")
+    check((p2.height, p2.width, p2.in_channels, p2.out_channels, p2.kernel) == (56, 56, 64, 256, 1), "Prose: stage-2 expansion geometry")
+    check(p2_fp16 < 0.25 * r16, "Prose: expansion far below FP16 ridge")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ridge_fp16_str = fmt_arithmetic_intensity(ridge_fp16, unit=flop / byte, commas=False)
@@ -4211,6 +4278,9 @@ class LayernormAnalysisCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1.5 < ln_ai < 2.5, f"LayerNorm AI should be around 2 FLOP/byte, got {ln_ai:.2f}")
     check(ln_ridge_gap > 50, f"LayerNorm should sit far below the H100 ridge, got {ln_ridge_gap:.1f}x")
+    check((ln_batch, ln_seq, ln_hidden) == (8, 1024, 1600), "Prose: LayerNorm input shape")
+    check(ln_flops_per == 1 + 2 + 1 + 2 + 2, "Prose: listed LayerNorm FLOPs per element")
+    check(ln.parameter_values == 2 * ln_hidden, "Prose: scale and bias per feature")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ln_elements_m_str = fmt_count(ln_elements, scale="M", precision=1, commas=False)
@@ -4926,6 +4996,7 @@ class TilingPrinciple:
     check(array_dim == 128, f"Fringe-penalty math assumes a 128-wide tile. Got {array_dim}")
     check(round(fringe_util_1d * 100) == 50, f"One-axis fringe utilization should be about 50 percent, got {fringe_util_1d:.3f}")
     check(round(fringe_util_2d * 100) == 25, f"Two-axis fringe utilization should be about 25 percent, got {fringe_util_2d:.3f}")
+    check(tiling.m == tiling.n == tiling.k, "Prose: same square layer dimensions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     layer_dim_str = fmt(layer_dim, precision=0)
@@ -5344,6 +5415,10 @@ class CompilerSpeedupCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(compiler_speedup > 5, "compiling the batch-one graph should remove most of its fixed cost")
     check(profile.fused_kernels < profile.eager_kernels, "fusion must reduce the kernel count")
+    check(
+        2 * profile.eager_kernels * (profile.python_dispatch + profile.kernel_launch) > naive_inference, "Prose: eager dispatch and launch dominate"
+    )
+    check(2 * (profile.kernel_launch + profile.fused_kernels * profile.kernel_floor) > optimized_inference, "Prose: majority compiled fixed cost")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     naive_inference_ms_str = fmt_time(naive_inference, 'millisecond', precision=3, commas=False)
@@ -5490,6 +5565,7 @@ class RuntimeProductionTdp:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # The prose contrasts this SXM TDP with the 300 W A100 PCIe envelope.
     check(Hardware.Cloud.A100.tdp.to(watt).magnitude > 300, "A100 SXM TDP should exceed the 300 W PCIe envelope")
+    check(a100_pcie_80gb_tdp_w == 300, "Prose: PCIe 300 W")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_tdp_w_str = fmt_power(Hardware.Cloud.A100.tdp, unit=watt, precision=0, commas=False)
@@ -5758,6 +5834,8 @@ class CarbonRoiCalc:
     check(abs(cpu_energy_request.to(joule).magnitude - 1.25) < 1e-9, "CPU joules/request should equal 1.25 J.")
     check(abs(npu_energy_request.to(joule).magnitude - 0.25) < 1e-9, "NPU joules/request should equal 0.25 J.")
     check(abs(energy_reduction - 5.0) < 1e-9, f"Expected 5x energy reduction, got {energy_reduction}")
+    check(npu_power == 2 * cpu_power, "Prose: the NPU server draws 2x the CPU server's wall power")
+    check(npu_served_rate == 10 * cpu_served_rate, "Prose: tenfold useful throughput")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cpu_power_w_str = fmt_power(cpu_power, unit=watt, precision=0)
@@ -5846,6 +5924,7 @@ class FpWorkloadFitRecap:
         0.01 < softmax_util_low < softmax_util_high < 0.04,
         f"Unexpected softmax utilization range: {softmax_util_low:.3f}--{softmax_util_high:.3f}",
     )
+    check(softmax_ai_high < cpu_ridge_low, "Prose: softmax below CPU ridge")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_ridge_str = fmt_arithmetic_intensity(a100_ridge, unit=flop / byte, commas=False)
@@ -5914,6 +5993,7 @@ class FpMemoryEnergyCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(fp_ridge_example) == 150, f"Ridge point mismatch: {fp_ridge_example}")
     check(round(layernorm_util, 1) == 1.0, f"LayerNorm utilization mismatch: {layernorm_util}")
+    check(round(sram_pj, 1) == 0.5, "Prose: 0.5 pJ L1 access")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp_ridge_example_str = fmt(fp_ridge_example, precision=0, commas=False)
@@ -6068,6 +6148,8 @@ class FpSmallBatchCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(roof_ratio_b1 - (a100_bw / t4_bw).to_base_units().magnitude) < 1e-9, "B=1 roof ratio must equal bandwidth ratio")
     check(0.8 < roof_ratio_b1 / cost_ratio < 1.25, "prose claims batch-1 throughput per dollar is roughly equal")
+    check(M == N == 2048, "Prose: both projection widths 2048")
+    check(B == 256, "Prose: batch 256")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp_ai_b1_flops_per_byte_str = fmt_arithmetic_intensity(ai_b1 * flop / byte, unit=flop / byte, commas=False)
@@ -6155,6 +6237,7 @@ class FeasibilityAssessment:
     check(headroom >= 2 * GB, f"Expected >= 2 GB VRAM headroom, got {headroom}")
     check(abs(token_latency.to(millisecond).magnitude - 140.0) < 1.0, f"Expected ~140 ms token latency, got {token_latency}")
     check(abs(roofline_ridge.to(flop / byte).magnitude - 10) < 1e-9, "Roofline checkpoint should put a 10 FLOP/byte kernel at the ridge point.")
+    check(fps_target == 30, "Prose: 30 FPS frame budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_7b_gb_str = fmt_memory(model_7b_memory, unit=GB, precision=0, commas=False)

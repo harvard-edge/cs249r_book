@@ -113,6 +113,11 @@ class GPT2DecodeDispatch:
     check(n_kernels == 576, f"Expected 576 kernels per decoding step, got {n_kernels}.")
     check(2.5 < launch_ratio < 3.5, f"Prose says launching alone takes about 3x the weight read, got {launch_ratio:.2f}x.")
     check(9 < host_ratio < 11, f"Prose says host time is about 10x the weight read, got {host_ratio:.2f}x.")
+    check(round(kernel_launch.to(microsecond).magnitude) == 5, "Prose: Each kernel launch costs about 5")
+    check(round(python_dispatch.to(microsecond).magnitude) == 10, "Prose: Python dispatch adds about 10")
+    check(decode.batch_size == 1, "Prose: batch-one decoding")
+    check(n_kernels == kernels_per_block * gpt2.layers, "Prose: launches across all transformer blocks")
+    check(decode.precision == "fp16", "Prose: FP16 weights")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weights_gb_str = fmt_memory(weights, unit=GB, precision=0, commas=False)
@@ -890,6 +895,10 @@ class DispatchOverhead:
     # The margin SVG (frameworks_dispatch_tax_divergence.svg) and its fig-alt hard-code 94/13 percent.
     check(round(small_share * 100) == 94, f"Margin SVG says 94 percent, got {small_share:.3f}.")
     check(round(large_share * 100) == 13, f"Margin SVG says 13 percent, got {large_share:.3f}.")
+    check(
+        per_op_overhead == large.per_op_cost == Scenarios.Gpt2XlEagerDecodeDispatch.per_op_cost,
+        "Prose: same per-operation cost across sizes and decoding",
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     per_op_overhead_us_str = fmt_time(per_op_overhead, microsecond, precision=0, commas=False)
     small_kernel_us_str = fmt_time(small_kernel, microsecond, precision=0, commas=False)
@@ -1321,6 +1330,10 @@ class OperatorSurface:
     jax_latest = jax[-1]["primitives"]
     pt_ratio = pt_latest["aten_schemas"] / core_latest
     tf_ratio = tf_latest["ops"] / xla_latest
+    core = [r for r in pytorch if r["core_aten"]]
+    histories = (pytorch, tensorflow, xla, onnx, jax)
+    years = [r["date"][:4] for series in histories for r in series]
+    counts = [r[key] for series, key in ((core, "core_aten"), (xla, "opcodes"), (onnx, "operators"), (jax, "primitives")) for r in series]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
@@ -1328,6 +1341,28 @@ class OperatorSurface:
     )
     check(max(core_latest, xla_latest, onnx_latest, jax_latest) < 250, "Every compiler-facing set stays near 100-200 operators.")
     check(10 <= min(pt_ratio, tf_ratio) and max(pt_ratio, tf_ratio) <= 20, f"Expected ~13-14x gaps, got {tf_ratio:.1f} and {pt_ratio:.1f}.")
+    check(pytorch[0]["aten_schemas"] == 1064, "Prose: aten_schemas starts at 1064")
+    check(pytorch[-1]["aten_schemas"] == 2658, "Prose: aten_schemas ends at 2658")
+    check(tensorflow[0]["ops"] == 594, "Prose: ops starts at 594")
+    check(tensorflow[-1]["ops"] == 1563, "Prose: ops ends at 1563")
+    check(xla[0]["opcodes"] == 84, "Prose: opcodes starts at 84")
+    check(xla[-1]["opcodes"] == 123, "Prose: opcodes ends at 123")
+    check(onnx[0]["operators"] == 95, "Prose: operators starts at 95")
+    check(onnx[-1]["operators"] == 203, "Prose: operators ends at 203")
+    check(core[0]["core_aten"] == 129, "Prose: core_aten starts at 129")
+    check(core[-1]["core_aten"] == 192, "Prose: core_aten ends at 192")
+    check(jax[0]["primitives"] == 157, "Prose: primitives starts at 157")
+    check(jax[-1]["primitives"] == 180, "Prose: primitives ends at 180")
+    check("2018-09" <= pt_first["date"][:7] <= "2018-12", "Prose: pt_first late 2018")
+    check("2017-01" <= tf_first["date"][:7] <= "2017-04", "Prose: tf_first early 2017")
+    check(pt_latest["date"][:4] == "2025", "Prose: pt_latest 2,658 in 2025")
+    check(tf_latest["date"][:4] == "2025", "Prose: tf_latest 1,563 in 2025")
+    check((min(years), max(years)) == ("2017", "2026"), "Prose: release window 2017–2026")
+    check(
+        all([r["date"] for r in series] == sorted(r["date"] for r in series) for series in histories),
+        "Prose: release order for first and latest counts",
+    )
+    check(75 <= min(counts) <= max(counts) <= 203, "Prose: all compiler counts between about 80 and 203")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pt_first_str = fmt_int(pt_first["aten_schemas"])
@@ -1452,6 +1487,10 @@ class FusionSpeedup:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup >= 1.5, f"Fusion speedup ({speedup:.1f}x) is too small to justify compilation complexity.")
+    check(round(kernel_launch.to(microsecond).magnitude) == 5, "Prose: Each kernel launch costs about 5")
+    check(round(python_dispatch.to(microsecond).magnitude) == 10, "Prose: Python dispatch adds about 10")
+    check(fusion.unfused_launches == 2 * fusion.fused_launches, "Prose: half the launches")
+    check(bw_efficiency == 2, "Prose: half the idealized traffic")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     python_dispatch_us_str = fmt_time(python_dispatch, microsecond, precision=0, commas=False)
@@ -1531,6 +1570,8 @@ class PythonTaxTimeline:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(eager_idle_share > 0.90, f"Prose says idle over 90 percent, got {eager_idle_share:.3f}.")
     check(abs(fused_compute.to(microsecond).magnitude - 4) < 1e-9, "Prose says 4 us fused vs 5 us unfused.")
+    check(round(kernel_launch.to(microsecond).magnitude) == 5, "Prose: Each kernel launch costs about 5")
+    check(round(python_dispatch.to(microsecond).magnitude) == 10, "Prose: Python dispatch adds about 10")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ops_str = fmt_count(n_ops, precision=0, commas=False)  # 5
     kernel_us_str = fmt_time(kernel_time, microsecond, precision=0, commas=False)  # 1 μs
@@ -1753,6 +1794,9 @@ class CompilationBenchmark:
     check(130_000 <= resnet_breakeven_images <= 140_000, f"ResNet-50 breakeven drifted to {resnet_breakeven_images:,.0f} images.")
     check(45 <= resnet_compile_speedup_pct <= 50, f"ResNet-50 compile speedup drifted to {resnet_compile_speedup_pct:.1f}%.")
     check(min(torch_compile_speedups) > 1.3, "torch.compile examples should all improve over eager mode.")
+    check(min(tensorrt_speedups) > 1, "Prose: TensorRT improves every row")
+    check(set(throughput) == {"ResNet-50", "BERT-Base", "ViT-B/16", "GPT-2 (124M)"}, "Prose: speedup ranges cover only the displayed models")
+    check(all(row["compile_min_s"] <= row["compile_max_s"] for row in throughput.values()), "Prose: setup windows run from lower to upper")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_eager_img_per_s_str = fmt_rate(resnet["eager"], 'img/s', precision=0, commas=True)
@@ -2026,6 +2070,12 @@ class DispatchOverheadScales:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(small_overhead_ratio >= 1.0, f"Small model ratio ({small_overhead_ratio:.1f}) implies it is NOT overhead bound.")
     check(large_overhead_ratio <= 0.01, f"Large model overhead ({large_overhead_ratio:.4f}) is too high.")
+    check(small_overhead_ratio > 1, "Prose: overhead dominates rather than ties")
+    check(small_sw_total == small_ops_count * small_dispatch, "Prose: small operation count times per-op cost")
+    check(large_hw >= 2000 * small_dispatch, "Prose: thousands of kernels to break even")
+    check(round(large_hw.to("millisecond").magnitude) * 1000 == round(large_hw.to(microsecond).magnitude), "Prose: printed ms and μs agree")
+    check(large.operations == large.launches == Scenarios.Gpt2XlEagerDecodeDispatch.ops_per_block, "Prose: one GPT-2 block of eager kernels")
+    check(large.per_op_cost == small_dispatch, "Prose: same cost per eager kernel")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dispatch_n_ops_str = fmt_count(small_ops_count, precision=0, commas=False, label="op")
@@ -2106,6 +2156,7 @@ class KwsTinyTarget:
     check(
         mcu.memory.sram_capacity.to(KiB).magnitude == 256 and mcu.memory.flash_capacity.to(MiB).magnitude == 1, "Callout says 256 KB RAM, 1 MB flash."
     )
+    check(mcu.memory.sram_capacity < Hardware.Tiny.ESP32_S3.memory.sram_capacity, "Prose: smaller SRAM than ESP32-S3")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mcu_name_str = MarkdownStr(mcu.name)  # registry name: "Nordic nRF52840 (Cortex-M4F)"
@@ -2652,6 +2703,10 @@ class ResNetMemory:
     # vol1_frameworks_margin_001.svg and its fig-alt hard-code these values.
     check(8.3 < training_min.to(GB).magnitude < 8.5 and 12.3 < training_max.to(GB).magnitude < 12.5, "Margin SVG says 8.4-12.4 GB.")
     check(82.2 < training_ratio_min < 82.4 and 121.3 < training_ratio_max < 121.5, "Margin SVG says 82.3-121.4x.")
+    check(low.batch_size == high.batch_size == 64, "Prose: batch 64 at both endpoints")
+    check(round(fp32.to(MB).magnitude, 1) == 102.2, "Prose: 102.2 MB of FP32 weights")
+    check(round(training_ratio_min, 1) == 82.3, "Prose: training ratio min 82.3")
+    check(round(training_ratio_max, 1) == 121.4, "Prose: training ratio max 121.4")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_params_m_str = fmt_count(params_m * MILLION, scale='M', precision=1, commas=False)
@@ -2893,6 +2948,7 @@ class TensorFootprint:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(4.1 < footprint.to(MB).magnitude < 4.2, f"Expected about 4.2 MB, got {footprint.to(MB).magnitude}.")
+    check((rows, cols) == (1024, 1024), "Prose: 1024 by 1024 tensor")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tensor_1024_fp32_bytes_str = fmt_count(footprint.to(byte).magnitude, precision=0, commas=True)
@@ -3130,6 +3186,13 @@ class DeviceBandwidthHierarchy:
     check(6.5 <= nvlink_to_pcie_bidir <= 7.5, f"Footnote says ~7x NVLink over PCIe, got {nvlink_to_pcie_bidir:.1f}x.")
     check(abs(tensor_bytes.to(MB).magnitude - 4.0) < 1e-9, "Prose says a 1000x1000 FP32 tensor is 4 MB.")
     check(pcie_tensor > nvlink_tensor > hbm_tensor, "Table must order PCIe > NVLink > HBM transfer time.")
+    check(round(hbm_bw.to(TB / second).magnitude, 2) == 3.35, "Prose: 3.35 TB/s")
+    check(round(pcie.to(GB / second).magnitude) == 64, "Prose: 64 GB/s")
+    check(round(pcie_to_hbm_gap, 1) == 52.3, "Prose: 52.3 times")
+    check(pcie_tensor > 10 * hbm_tensor, "Prose: host transfer over ten times HBM")
+    check(tensor.links["PCIe"] == pcie, "Prose: PCIe transfer uses table rate")
+    check(tensor.links["NVLink"] == nvlink_per_direction, "Prose: NVLink transfer uses directional rate")
+    check(tensor.links["HBM"] == hbm_bw, "Prose: HBM transfer uses table rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pcie_name_str = MarkdownStr(h100.interconnect.name)  # "PCIe Gen5 x16"
@@ -3295,6 +3358,10 @@ class DataloaderThroughput:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(150 < dataloader.to(MB / second).magnitude < 151, f"Prose says ~150.5 MB/s, got {dataloader}.")
     check(0.55 < batch_transfer.to(millisecond).magnitude < 0.65, f"Prose says ~0.6 ms per batch, got {batch_transfer}.")
+    check(feed.raw_sample.to("byte").magnitude == img_res**2 * 3, "Prose: raw uint8 RGB at printed resolution")
+    check(feed.model_sample.to("byte").magnitude == 224 * 224 * 3 * 4, "Prose: 224 by 224 RGB FP32 image")
+    check(feed.host_link == host_link.bandwidth, "Prose: copy uses H100 host peak")
+    check(batch_size == 64, "Prose: listing batch 64")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     img_per_sec_str = fmt_count(img_per_sec.to(1 / second).magnitude, precision=0, commas=True)
@@ -3596,6 +3663,7 @@ class ResNetModuleParams:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(25 <= resnet_params_m <= 26, "ResNet-50 parameter count should be about 25.6M.")
+    check(resnet50.layers == 50, "Prose: fifty-layer ResNet-50")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_params_m_str = fmt_params(resnet50.parameters, scale="M", precision=1, commas=False)
@@ -4027,6 +4095,8 @@ class TrainingStepCalc:
     check(dw1_flops == mm1_flops and dw2_flops == dh_flops == mm2_flops, "Backward GEMMs must match the requested weight and hidden gradients.")
     check(dense_training_flops == 3 * dense_forward_flops - mm1_flops, "Omit the first input-gradient GEMM from the three-product rule.")
     check(2.012 < dense_training_ratio < 2.013, f"Expected about 2.013x dense work, got {dense_training_ratio}.")
+    check(TrainingStepDims.step.bytes_per_value == 4 * byte, "Prose: FP32 traffic width")
+    check(max(relu_flops / relu_mem, ce_flops / ce_mem) < 1 * flop / byte, "Prose: ReLU and loss below one FLOP per byte")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     train_mm1_dims_math = fmt_math(f"2 \\times {_batch} \\times {_input} \\times {_hidden}")
@@ -4134,6 +4204,10 @@ class MnistTrainingStepCalc:
     check(n_params == 101_770, f"784-128-10 MLP should have 101,770 parameters, got {n_params}.")
     check(adam_bytes_per_param == 28, f"Prose says 28 bytes per parameter (7 values x 4 bytes), got {adam_bytes_per_param}.")
     check(adam_step_bytes > mem_traffic, "The prose says the Adam step moves more bytes than the modeled step.")
+    check(round(driver_launch.to(microsecond).magnitude) == 5, "Prose: Each kernel launch costs about 5")
+    check(round(python_dispatch.to(microsecond).magnitude) == 10, "Prose: Python dispatch adds about 10")
+    check(max(t_compute, t_memory) < 0.5 * microsecond, "Prose: well under a microsecond (half as margin)")
+    check(step.precision == "fp32", "Prose: FP32 ridge")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mnist_t_compute_us_str = fmt_time(t_compute, microsecond, precision=1, commas=False)
