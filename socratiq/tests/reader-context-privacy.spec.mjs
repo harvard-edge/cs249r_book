@@ -123,3 +123,21 @@ test('hidden text does not displace a deep selection from bounded context', asyn
   expect(source.context).not.toContain('PRIVATE_');
   expect(source.context.length).toBeLessThanOrEqual(12000);
 });
+
+test('interactive summaries include only visible, eligible figure controls', async ({page}) => {
+  const source = await page.evaluate(async () => {
+    document.querySelector('#bandwidth').insertAdjacentHTML('beforeend', `
+      <figure data-mlsys-explore>
+        <div class="mlsys-explore-panel">
+          <label>Batch size <span hidden>PRIVATE_LABEL</span><input type="range" value="32"></label>
+          <input type="range" aria-label="PRIVATE_CONTROL" style="visibility:hidden">
+          <div style="display:none"><input type="range" aria-label="PRIVATE_HIDDEN"></div>
+          <div data-socratiq-ignore><input type="range" aria-label="PRIVATE_IGNORED"></div>
+        </div>
+        <div class="mlsys-explore-panel" aria-hidden="true"><input type="range" aria-label="PRIVATE_PANEL"></div>
+      </figure>`);
+    return (await import('/context.js')).captureParagraph(document.querySelector('#passage'));
+  });
+  expect(source.context).toContain('Batch size = 32');
+  expect(source.context).not.toContain('PRIVATE_');
+});

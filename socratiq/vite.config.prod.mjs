@@ -1,12 +1,17 @@
 // vite.config.prod.mjs - Production configuration with all build optimizations
 import { defineConfig } from 'vite';
-import { resolve } from 'path';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import tailwindcss from 'tailwindcss';
+import {componentVersion, version} from './vite.version.mjs';
 import {woff2MathFonts} from './vite.fonts.mjs';
-import { copyFileSync, mkdirSync, existsSync, readdirSync, statSync } from 'fs';
+import { copyFileSync, mkdirSync } from 'fs';
+
+const root = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
+  define: {'import.meta.env.SOCRATIQ_STUDY_VERSION': JSON.stringify(version)},
   root: 'src_shadow',
   
   // Production build configuration
@@ -19,11 +24,9 @@ export default defineConfig({
     cssCodeSplit: false,
     rollupOptions: {
       input: {
-        main: resolve(__dirname, 'src_shadow/js/index.js'),
+        main: resolve(root, 'src_shadow/js/index.js'),
       },
       output: {
-        manualChunks: undefined,
-        inlineDynamicImports: true,
         entryFileNames: 'bundle.js',
         assetFileNames: 'assets/[name][extname]',
         minify: {
@@ -44,7 +47,6 @@ export default defineConfig({
       plugins: [],
       rollupOptions: {
         output: {
-          inlineDynamicImports: true,
           format: 'iife'
         },
       },
@@ -59,7 +61,7 @@ export default defineConfig({
   // Resolve aliases
   resolve: {
     alias: {
-      '@': resolve(__dirname, './src_shadow'),
+      '@': resolve(root, './src_shadow'),
     },
   },
   
@@ -69,7 +71,7 @@ export default defineConfig({
       generateScopedName: '[name]__[local]___[hash:base64:5]',
     },
     postcss: {
-      plugins: [tailwindcss(resolve(__dirname, 'tailwind.config.cjs'))],
+      plugins: [tailwindcss(resolve(root, 'tailwind.config.cjs'))],
     },
   },
   
@@ -81,70 +83,19 @@ export default defineConfig({
   
   // Production plugins
   plugins: [
-    woff2MathFonts(),
+    componentVersion(), woff2MathFonts(),
     {
-      name: 'multi-dist-copy-and-cleanup',
+      name: 'copy-study-bundles',
       writeBundle() {
-        const mainDistPath = resolve(__dirname, 'dist_vite');
-        
-        // --- Destinations ---
-        const destinations = [
-          // 2026-09-14: was ../books/tools/scripts/socratiQ, a path the toolchain
-          // left on 2026-09-10. The bundle was never regenerated in place, so the
-          // CI drift guard compared a file this build no longer wrote.
-          {
-            path: resolve(__dirname, '../binder/tools/scripts/socratiQ'),
-            name: "Quarto Source"
-          },
-          { 
-            path: resolve(__dirname, '../books/_build/html-vol1/tools/scripts/socratiQ'), 
-            name: "Quarto Build Vol1" 
-          },
-          { 
-            path: resolve(__dirname, '../books/_build/html-vol2/tools/scripts/socratiQ'), 
-            name: "Quarto Build Vol2" 
-          }
-        ];
-
-        const copyRecursive = (src, dest) => {
-          if (!existsSync(src)) return;
-          const items = readdirSync(src);
-          items.forEach(item => {
-            const srcPath = resolve(src, item);
-            const destPath = resolve(dest, item);
-            if (statSync(srcPath).isDirectory()) {
-              if (!existsSync(destPath)) {
-                mkdirSync(destPath, { recursive: true });
-              }
-              copyRecursive(srcPath, destPath);
-            } else {
-              copyFileSync(srcPath, destPath);
-            }
-          });
-        };
-
-        // --- Copy to all destinations ---
-        try {
-          destinations.forEach(destInfo => {
-            // For build directories, only copy if they already exist (to avoid cluttering if not built)
-            if (destInfo.name.includes("Build") && !existsSync(resolve(destInfo.path, '../../../../'))) {
-               // If the _build directory doesn't even exist, skip
-               return;
-            }
-            
-            if (!existsSync(destInfo.path)) {
-              mkdirSync(destInfo.path, { recursive: true });
-            }
-            copyRecursive(mainDistPath, destInfo.path);
-            console.log(`✅ Build output copied to ${destInfo.name}: ${destInfo.path}`);
-          });
-          // The focused reader opens the same existing workspace on demand.
-          const studyPath = resolve(__dirname, '../books/shared/assets/scripts/socratiq');
-          mkdirSync(studyPath, { recursive: true });
-          copyFileSync(resolve(mainDistPath, 'bundle.js'), resolve(studyPath, 'study.js'));
-          console.log('✨ All copy operations completed successfully.');
-        } catch (error) {
-          console.error('❌ Error during file copy operations:', error);
+        // Both consumers must receive the same build. A failed copy fails the release.
+        const source = resolve(root, 'dist_vite/bundle.js');
+        for (const [folder, filename] of [
+          ['../binder/tools/scripts/socratiQ', 'bundle.js'],
+          ['../books/shared/assets/scripts/socratiq', 'study.js'],
+        ]) {
+          const destination = resolve(root, folder);
+          mkdirSync(destination, {recursive: true});
+          copyFileSync(source, resolve(destination, filename));
         }
       },
     },

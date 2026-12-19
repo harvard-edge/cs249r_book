@@ -1,3 +1,4 @@
+import { validQuiz, sourceForQuote } from './validation.js';
 import {createButtonGroup} from './create_quiz_button_grp'
 import { enhanceQuizSubmit } from './quiz-storage.js';
 import { initializePersistentTooltips } from '../tooltip/persistentTooltip.js';
@@ -45,7 +46,14 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
     const quizForm = shadowRoot.querySelector('#quiz-form');
     const submitButton = shadowRoot.querySelector('#submit-quiz-btn');
 
-    // Add unique class if it's a final review quiz
+    if (!validQuiz(quizData)) {
+        shadowRoot.querySelector('#progress')?.remove();
+        submitButton.remove();
+        quizForm.setAttribute('role', 'status');
+        quizForm.textContent = 'No usable quiz was generated. Try another passage or generate a new quiz.';
+        return;
+    }
+
     if (attributes && attributes['final-review']) {
         quizForm.classList.add('final-review-quiz');
     }
@@ -112,45 +120,7 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
             quizForm.setAttribute('data-context-timestamp', context.timestamp);
         }
 
-        // Note: Tooltip initialization moved to after reference numbers are created
-
-
-        // Check if quizData is valid
-        if (!quizData || !Array.isArray(quizData)) {
-            console.error('❌ Invalid quiz data received:', quizData);
-            console.error('❌ Quiz data type:', typeof quizData);
-            console.error('❌ Quiz data value:', quizData);
-            
-            let errorMessage = 'Error: Invalid quiz data received';
-            if (quizData === null || quizData === undefined) {
-                errorMessage = 'Error: No quiz data received from AI';
-            } else if (typeof quizData === 'string') {
-                errorMessage = `Error: AI returned text instead of quiz data: "${quizData.substring(0, 100)}..."`;
-            } else if (typeof quizData === 'object' && !Array.isArray(quizData)) {
-                errorMessage = `Error: AI returned object instead of quiz array: ${JSON.stringify(quizData).substring(0, 100)}...`;
-            }
-            
-            const errorDiv = document.createElement('div');
-            errorDiv.className = 'error';
-            errorDiv.textContent = errorMessage;
-            quizForm.innerHTML = '';
-            quizForm.appendChild(errorDiv);
-            return;
-        }
-
         quizData.forEach((q, qi) => {
-            // Validate question object
-            if (!q || typeof q !== 'object') {
-                console.error('Invalid question object:', q);
-                return;
-            }
-
-            if (!q.question) {
-                console.error('Question missing text:', q);
-                return;
-            }
-            
-
             const questionDiv = document.createElement('div');
             questionDiv.classList.add('mb-8');
 
@@ -163,33 +133,18 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
             questionTitle.textContent = q.question;
 
             // Create reference number if sourceReference exists
-            if (q.sourceReference) {
+            if (typeof q.sourceReference === 'string' && q.sourceReference.trim()) {
                 const referenceSpan = document.createElement('span');
                 referenceSpan.classList.add('reference-number');
                 referenceSpan.textContent = `${qi + 1}`;
                 
-                // Create source data for tooltip
-                const sourceUrl = contentWithSources && contentWithSources[qi] ? contentWithSources[qi].pageUrl : '';
-                const sourceLabel = contentWithSources && contentWithSources[qi] ? contentWithSources[qi].label : 
-                    (sourceUrl ? new URL(sourceUrl).origin : window.location.origin);
-                
-                const sourceData = {
-                    sourceReference: q.sourceReference,
-                    sourceLabel: sourceLabel,
-                    sourceUrl: sourceUrl,
-                    sourcePosition: contentWithSources && contentWithSources[qi] ? contentWithSources[qi].position : 0
-                };
-                
-                // Store all tooltip data as DOM attributes for persistence
-                referenceSpan.setAttribute('data-source-reference', sourceData.sourceReference);
-                referenceSpan.setAttribute('data-source-label', sourceData.sourceLabel);
-                referenceSpan.setAttribute('data-source-url', sourceData.sourceUrl);
-                referenceSpan.setAttribute('data-source-position', sourceData.sourcePosition.toString());
-                referenceSpan.setAttribute('data-tooltip-enabled', 'true');
-                
-                
+                const source = sourceForQuote(contentWithSources, q.sourceReference);
+                referenceSpan.dataset.sourceReference = q.sourceReference;
+                referenceSpan.dataset.sourceLabel = source?.label || 'Source not identified';
+                referenceSpan.dataset.sourceUrl = source?.pageUrl || '';
+                referenceSpan.dataset.sourcePosition = source?.position ?? 0;
+                referenceSpan.dataset.tooltipEnabled = 'true';
                 questionTitle.appendChild(referenceSpan);
-            } else {
             }
 
             questionContainer.appendChild(questionTitle);
@@ -228,7 +183,7 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
                     explains_wrapper.appendChild(explains_label);
                 }
                 const explain = document.createElement('p');
-                explain.textContent = a.explanation;
+                explain.textContent = a.explanation ?? '';
                 explain.classList.add('explanation', 'text-sm');
                 explains_wrapper.appendChild(explain);
                 answerDiv.appendChild(input);
@@ -247,7 +202,7 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
    
     }
 
-    function handleQuizSubmit(event) {
+    function handleQuizSubmit(event, attempt) {
         event.preventDefault();
 
         const existingButtonGroup = quizForm.querySelector('.quiz-btn-group');
@@ -256,28 +211,7 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
         }
     
 
-        const selectedAnswers = quizForm.querySelectorAll('input[type="radio"]:checked');
-        const explains = quizForm.querySelectorAll('.explains_wrapper');
-
-        let correctCount = 0;
-
-        selectedAnswers.forEach((answer) => {
-            const correct = answer.dataset.correct === 'true';
-            const parentLi = answer.closest('li');
-
-            if (correct) {
-                correctCount++;
-                parentLi.classList.add('correct-answer');
-            } else {
-                parentLi.classList.add('wrong-answer');
-            }
-        });
-
-        explains.forEach((explain) => {
-            explain.classList.remove('hidden');
-        });
-
-        const resultText = `You got ${correctCount} out of ${quizData.length} questions correct.`;
+        const resultText = renderResult(quizForm, attempt);
         shadowRoot.querySelector('#result').textContent = resultText;
 
         // Store results in the button for reinitialization
@@ -285,7 +219,6 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
         
         // Update button state
         submitButton.textContent = "Explain in more detail";
-        submitButton.removeEventListener('click', handleQuizSubmit);
         submitButton.addEventListener('click', handleExplanationRequest);
 
         const buttonGroup = createButtonGroup(shadowRoot);
@@ -296,23 +229,12 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
     }
 
     function handleExplanationRequest() {
-
-
-        // function ai_query(text_combo, type_of_custom_event, type_of_action) {
-            const event = new CustomEvent("aiActionCompleted", {
-              detail: {
-                text: submitButton.dataset.quizResults, // the original query object used for the request
-                type: "query", // the type of AI action
-              },
-            });
-            window.dispatchEvent(event);
-        //   }
+        window.dispatchEvent(new CustomEvent('aiActionCompleted', {
+            detail: {text: submitButton.dataset.quizResults, type: 'query'}
+        }));
     }
 
-    // submitButton.addEventListener('click', handleQuizSubmit);
-    const enhancedHandler = enhanceQuizSubmit(handleQuizSubmit.bind(null), quizForm, title);
-    attachQuizSubmitListener(submitButton, enhancedHandler);
-
+    attachQuizSubmitListener(submitButton, enhanceQuizSubmit(handleQuizSubmit, quizForm, title));
 
     // Complete the loading layout before making the quiz interactive. Leaving
     // progress removal on its delayed timer shifts native controls during clicks.
@@ -324,41 +246,29 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
     await saveIndexChatHistory();
 }
 
+// Show precisely the selection captured before the IndexedDB transaction.
+// Both freshly generated and restored conversations use this path.
+function renderResult(form, {answers, score}) {
+    form.querySelectorAll('div.mb-8').forEach((row, i) => {
+        const choice = answers[i];
+        const radio = row.querySelectorAll('input[type="radio"]')[choice.selectedAnswerIndex];
+        radio.checked = true;
+        radio.defaultChecked = true;
+        radio.closest('li').classList.add(choice.wasCorrect ? 'correct-answer' : 'wrong-answer');
+    });
+    form.querySelectorAll('.explains_wrapper').forEach(el => el.classList.remove('hidden'));
+    return `You got ${score.correct} out of ${score.total} questions correct.`;
+}
+
 async function handleReinitializedQuizSubmit(event, form, quizTitle) {
     
     event.preventDefault();
     event.stopPropagation();
     
     try {
-        const quizData = JSON.parse(form.getAttribute('data-quiz'));
-        
-        // Create enhanced submit handler with stored quiz data
         const enhancedHandler = enhanceQuizSubmit(
-            async (event) => {
-                
-                const selectedAnswers = form.querySelectorAll('input[type="radio"]:checked');
-                const explains = form.querySelectorAll('.explains_wrapper');
-                
-                
-                let correctCount = 0;
-                selectedAnswers.forEach((answer, index) => {
-                    const correct = answer.dataset.correct === 'true';
-                    const parentLi = answer.closest('li');
-
-                    if (correct) {
-                        correctCount++;
-                        parentLi.classList.add('correct-answer');
-                    } else {
-                        parentLi.classList.add('wrong-answer');
-                    }
-                });
-
-                explains.forEach((explain) => {
-                    explain.classList.remove('hidden');
-                });
-
-                // Update result text
-                const resultText = `You got ${correctCount} out of ${quizData.length} questions correct.`;
+            (event, attempt) => {
+                const resultText = renderResult(form, attempt);
                 const quizContainer = form.closest('#quiz');
                 const resultDiv = quizContainer.querySelector('#result');
                 resultDiv.textContent = resultText;

@@ -1,0 +1,128 @@
+name: SocratiQ browser publish (live)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type PUBLISH for production, or ROLLBACK with an archived version
+        required: true
+        type: string
+      rollback:
+        description: Previously published version to restore (leave empty for a new release)
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  confirm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require main and explicit confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          ROLLBACK: ${{ inputs.rollback }}
+        run: |
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]
+          if [[ -n "$ROLLBACK" ]]; then
+            [[ "$CONFIRM" == ROLLBACK && "$ROLLBACK" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          else
+            [[ "$CONFIRM" == PUBLISH ]]
+          fi
+
+      - name: Require protected deployment approval before scheduling the live job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/socratiq-browser-production" |
+            jq -e 'any(.protection_rules[]?;
+              .type == "required_reviewers" and .prevent_self_review == true and (.reviewers | length) > 0)
+              and .deployment_branch_policy != null' >/dev/null || {
+              echo "::error::Configure the production environment, independent reviewers and branch rules per socratiq/docs/releases.md."
+              exit 1
+            }
+
+  guard:
+    needs: confirm
+    if: inputs.rollback == ''
+    uses: ./.github/workflows/infra-publish-guard.yml
+    with:
+      validate_workflow: socratiq-validate.yml
+
+  build:
+    needs: guard
+    if: needs.guard.outputs.gate_status == 'ok' && inputs.rollback == ''
+    uses: ./.github/workflows/socratiq-component-build.yml
+
+  deploy:
+    # An archived rollback has no dependency on the current JavaScript build.
+    # Override GitHub's implicit skip only for this explicitly confirmed case.
+    needs: [confirm, guard, build]
+    if: >-
+      !cancelled() &&
+      needs.confirm.result == 'success' &&
+      ((inputs.rollback == '' && needs.guard.result == 'success' &&
+        needs.guard.outputs.gate_status == 'ok' && needs.build.result == 'success') ||
+       (inputs.rollback != '' && needs.guard.result == 'skipped' &&
+        needs.build.result == 'skipped'))
+    environment: socratiq-browser-production
+    permissions:
+      actions: read
+      contents: write
+      pages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: gh-pages-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Refuse a superseded source revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "::error::main advanced during validation or approval. Dispatch again from the current revision."
+            exit 1
+          fi
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            socratiq/scripts
+            socratiq/tests
+      - name: Verify deployment logic without rebuilding the browser
+        if: inputs.rollback != ''
+        run: python3 -m unittest discover -s socratiq/tests -p 'test_deploy*.py'
+      - uses: actions/download-artifact@v8
+        if: inputs.rollback == ''
+        with:
+          name: socratiq-browser-${{ github.sha }}
+          path: component
+      - name: Require the exact reviewed preview in every volume
+        if: inputs.rollback == ''
+        run: python3 socratiq/scripts/deploy_component.py verify-preview main
+      - uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: destination
+      - name: Verify and stage only component destinations
+        id: stage
+        env:
+          ROLLBACK: ${{ inputs.rollback }}
+        run: python3 socratiq/scripts/deploy_component.py stage gh-pages --rollback "$ROLLBACK"
+      - name: Update Pages without force pushing
+        env:
+          VERSION: ${{ steps.stage.outputs.version }}
+        run: bash socratiq/scripts/deploy_push.sh gh-pages
+      - name: Verify Pages revision URLs before the cache purge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 socratiq/scripts/deploy_component.py verify gh-pages
+          echo "Stable URLs require the subsequent Cloudflare purge workflow's SocratiQ verification job." >> "$GITHUB_STEP_SUMMARY"

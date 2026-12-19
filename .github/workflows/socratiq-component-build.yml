@@ -1,0 +1,44 @@
+name: SocratiQ browser component build
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    uses: ./.github/workflows/socratiq-validate.yml
+
+  package:
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: socratiq
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: socratiq/package-lock.json
+      - run: npm ci
+      - run: npm run build:reader && npm run build:vite
+      - run: npm run package:component
+      - name: Require the checked, committed browser bundles
+        run: |
+          git diff --exit-code -- ../books/shared/assets/scripts/socratiq
+          for file in reader.js study.js; do
+            cmp "dist/component/$file" "../books/shared/assets/scripts/socratiq/$file"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: socratiq-browser-${{ github.sha }}
+          path: socratiq/dist/component/
+          if-no-files-found: error
+          retention-days: 30

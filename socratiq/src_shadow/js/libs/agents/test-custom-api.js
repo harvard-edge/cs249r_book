@@ -7,6 +7,18 @@ import { CustomAPIAdapter } from './custom-api-adapter.js';
 
 export class CustomAPITester {
   
+  static async tryPrompt(settings) {
+    try {
+      const chunks = CustomAPIAdapter.callCustomAPI('What is the capital of France?', settings, true);
+      if (!chunks) return {success: false, error: 'No result returned'};
+      let response = '';
+      for await (const chunk of chunks) response += chunk;
+      return {success: true, response};
+    } catch (error) {
+      return {success: false, error: error.message};
+    }
+  }
+
   /**
    * Test Gemini integration
    */
@@ -23,28 +35,7 @@ export class CustomAPITester {
       }
     };
     
-    const testPrompt = "What is the capital of France?";
-    
-    try {
-      console.log('[TEST] Making test call to Gemini...');
-      const result = CustomAPIAdapter.callCustomAPI(testPrompt, testSettings, true);
-      
-      if (result) {
-        let response = '';
-        for await (const chunk of result) {
-          response += chunk;
-          console.log('[TEST] Received chunk:', chunk);
-        }
-        console.log('[TEST] Full response:', response);
-        return { success: true, response };
-      } else {
-        console.log('[TEST] No result returned from custom API');
-        return { success: false, error: 'No result returned' };
-      }
-    } catch (error) {
-      console.error('[TEST] Gemini test failed:', error);
-      return { success: false, error: error.message };
-    }
+    return this.tryPrompt(testSettings);
   }
 
   /**
@@ -63,28 +54,7 @@ export class CustomAPITester {
       }
     };
     
-    const testPrompt = "What is the capital of France?";
-    
-    try {
-      console.log('[TEST] Making test call to Ollama...');
-      const result = CustomAPIAdapter.callCustomAPI(testPrompt, testSettings, true);
-      
-      if (result) {
-        let response = '';
-        for await (const chunk of result) {
-          response += chunk;
-          console.log('[TEST] Received chunk:', chunk);
-        }
-        console.log('[TEST] Full response:', response);
-        return { success: true, response };
-      } else {
-        console.log('[TEST] No result returned from custom API');
-        return { success: false, error: 'No result returned' };
-      }
-    } catch (error) {
-      console.error('[TEST] Ollama test failed:', error);
-      return { success: false, error: error.message };
-    }
+    return this.tryPrompt(testSettings);
   }
   
   /**

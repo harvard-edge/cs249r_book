@@ -1,3 +1,4 @@
+import {tourOptions} from './tour-options.js';
 import { Boarding } from "boarding.js";
 import {ensureBoardingStyles} from '../../libs/utils/boarding-styles.js';
 
@@ -68,94 +69,9 @@ function startOnboarding(shadowRoot) {
     // Set the flag immediately to prevent future shows
     localStorage.setItem(ONBOARDING_KEY, 'true');
     isOnboardingActive = true;
-    
-
-    // Add viewport adjustment helper
-    const adjustViewport = (element) => {
-        if (!element) return;
-        const rect = element.getBoundingClientRect();
-        const isInViewport = (
-            rect.top >= 0 &&
-            rect.left >= 0 &&
-            rect.bottom <= window.innerHeight &&
-            rect.right <= window.innerWidth
-        );
-
-        if (!isInViewport) {
-            element.scrollIntoView({
-                behavior: 'smooth',
-                block: 'center'
-            });
-        }
-    };
 
     const boarding = new Boarding({
-        animate: true,
-        opacity: 0.8,
-        padding: 10,
-        allowClose: true,
-        keyboardControl: true,
-        showButtons: true,
-        className: 'socratiq-onboarding',
-        container: shadowRoot,
-        root: shadowRoot,
-        // Reduce animation duration to minimize flickering
-        animationDuration: 400,
-        // Add scroll handling
-        scrollIntoViewOptions: {
-            behavior: 'smooth',
-            block: 'center'
-        },
-        styles: {
-            popover: {
-                'z-index': '99999',
-                'position': 'fixed',
-                'max-width': '300px',
-                'transform-origin': 'center center',
-                'max-height': '80vh',
-                'overflow-y': 'auto'
-            }
-        },
-        onPopoverRender: (popover) => {
-            // Remove existing popovers
-            const existingPopovers = shadowRoot.querySelectorAll('.socratiq-onboarding');
-            existingPopovers.forEach(p => {
-                if (p !== popover.popoverWrapper) {
-                    p.remove();
-                }
-            });
-
-            const popoverElement = popover.popoverWrapper;
-            if (popoverElement) {
-                popoverElement.style.zIndex = '99999';
-                popoverElement.style.position = 'fixed';
-                popoverElement.style.backgroundColor = 'var(--socratiq-bg, #ffffff)';
-                popoverElement.style.color = 'var(--socratiq-text, #1f2328)';
-                popoverElement.style.padding = '1rem';
-                popoverElement.style.borderRadius = '0.5rem';
-                popoverElement.style.boxShadow = '0 0 10px rgba(0,0,0,0.2)';
-                popoverElement.style.transition = 'opacity 0.3s ease-in-out';
-                popoverElement.style.transformOrigin = 'center center';
-                
-                // Add viewport boundary check
-                const rect = popoverElement.getBoundingClientRect();
-                const viewportWidth = window.innerWidth;
-                const viewportHeight = window.innerHeight;
-                
-                // Adjust position if outside viewport
-                if (rect.right > viewportWidth) {
-                    popoverElement.style.left = `${viewportWidth - rect.width - 20}px`;
-                }
-                if (rect.bottom > viewportHeight) {
-                    popoverElement.style.top = `${viewportHeight - rect.height - 20}px`;
-                }
-            }
-        },
-        onBeforeHighlighted: (element) => {
-            // Ensure element is in viewport before highlighting
-            adjustViewport(element.node);
-            return new Promise(resolve => setTimeout(resolve, 100));
-        },
+        ...tourOptions(shadowRoot, 'socratiq-onboarding', () => { isOnboardingActive = false; }),
         onHighlighted: (element) => {
             // Show new popover smoothly
             if (element.popover && element.popover.popoverWrapper) {
@@ -167,25 +83,9 @@ function startOnboarding(shadowRoot) {
         onStart: () => {
             localStorage.setItem(ONBOARDING_KEY, 'true');
         },
-        onComplete: () => {
-            isOnboardingActive = false;
-        },
-        onClose: () => {
-            isOnboardingActive = false;
-        },
-        onReset: () => {
-            isOnboardingActive = false;
-        }
     });
 
-    // Helper function to get elements within shadow DOM
-    const getElement = (selector) => {
-        const element = shadowRoot.querySelector(selector);
-        if (element) {
-        }
-        return element;
-    };
-
+    const getElement = selector => shadowRoot.querySelector(selector);
     const elements = {
         menu: getElement('#text-selection-menu'),
         newChatBtn: getElement('#new-chat-btn'),

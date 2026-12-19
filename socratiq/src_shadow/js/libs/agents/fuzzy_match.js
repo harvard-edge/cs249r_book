@@ -1,12 +1,6 @@
-import { extractTOCAsync, extractTOCWithDebug } from "../utils/tocExtractor.js";
-
-// Add this helper function to generate valid selectors
-// function generateValidSelector(element) {
-//     // Generate a unique data attribute for the element
-//     const uniqueId = `fuzzy-match-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-//     element.setAttribute('data-fuzzy-id', uniqueId);
-//     return `[data-fuzzy-id="${uniqueId}"]`;
-// }
+import {generateStableId} from '../../utils/paragraph-id.mjs';
+import {readableParagraphText} from '../../utils/textExtractor.js';
+export {generateStableId};
 
 // Improved function to compute a fast and accurate n-gram fingerprint for text
 function computeTextFingerprint(text, n = 3) {
@@ -36,79 +30,29 @@ window.textMap = {
     initialized: false
 };
 
-// Generate stable ID for paragraphs based on content hash - OPTIMIZED FOR SPEED
-export function generateStableId(textContent, existingIds = new Set()) {
-    // Fast hash using only first 100 chars + length + last 50 chars for speed
-    const text = textContent.trim();
-    const len = text.length;
-    
-    // For very short text, use the whole thing
-    if (len <= 20) {
-        const hash = simpleHash(text.toLowerCase());
-        return `p-${Math.abs(hash).toString(36)}`;
-    }
-    
-    // For longer text, use strategic sampling for speed
-    const start = text.substring(0, Math.min(50, len)).toLowerCase();
-    const end = text.substring(Math.max(0, len - 30)).toLowerCase();
-    const middle = len > 100 ? text.substring(Math.floor(len/2), Math.floor(len/2) + 20).toLowerCase() : '';
-    
-    // Combine key parts with length for uniqueness
-    const combined = `${start}${middle}${end}${len}`;
-    const hash = simpleHash(combined);
-    
-    let baseId = `p-${Math.abs(hash).toString(36)}`;
-    
-    // Handle potential conflicts by adding a suffix
-    let finalId = baseId;
-    let counter = 1;
-    while (existingIds.has(finalId)) {
-        finalId = `${baseId}-${counter}`;
-        counter++;
-    }
-    
-    return finalId;
-}
-
-// Ultra-fast hash function - optimized for speed
-function simpleHash(str) {
-    let hash = 0;
-    // Process every 2nd character for even more speed on long strings
-    for (let i = 0; i < str.length; i += 2) {
-        hash = ((hash << 5) - hash + str.charCodeAt(i)) & 0xffffffff;
-    }
-    return hash;
-}
-
-// Modified precompute function - OPTIMIZED FOR SPEED
 export function precomputeParagraphFingerprints() {
-    const paragraphs = document.querySelectorAll('p');
+    const book = document.querySelector('main#quarto-document-content, main, article, [role="main"]') || document.body;
     const newEntries = [];
     const existingIds = new Set();
-    
-    // Performance optimization: limit processing on very large pages
-    const maxParagraphs = 1000;
-    const paragraphsToProcess = paragraphs.length > maxParagraphs ? 
-        Array.from(paragraphs).slice(0, maxParagraphs) : paragraphs;
+    const paragraphsToProcess = [];
+    for (const paragraph of book.querySelectorAll('p')) {
+        const text = readableParagraphText(paragraph);
+        if (text.length < 10) continue;
+        paragraphsToProcess.push({paragraph, text});
+        if (paragraphsToProcess.length >= 1000) break;
+    }
 
     // First pass: collect existing IDs to avoid conflicts (fast)
-    paragraphsToProcess.forEach(p => {
+    paragraphsToProcess.forEach(({paragraph: p}) => {
         if (p.hasAttribute('data-fuzzy-id')) {
             existingIds.add(p.getAttribute('data-fuzzy-id'));
         }
     });
 
     // Second pass: only process paragraphs without IDs (much faster)
-    paragraphsToProcess.forEach(p => {
+    paragraphsToProcess.forEach(({paragraph: p, text: textContent}) => {
         // Skip if already processed - this is the key optimization
         if (!p.hasAttribute('data-fuzzy-id')) {
-            const textContent = p.textContent;
-            
-            // Skip empty or very short paragraphs to avoid noise
-            if (textContent.trim().length < 10) {
-                return;
-            }
-            
             const stableId = generateStableId(textContent, existingIds);
             const fingerprint = computeTextFingerprint(textContent);
             
@@ -232,15 +176,16 @@ export async function findSimilarParagraphsNonBlocking(aiResponse, numMatches = 
     for (const match of roughMatches) {
         // Find element by ID when needed
         const element = document.querySelector(`[data-fuzzy-id="${match.id}"]`);
-        if (!element) continue;
+        const text = readableParagraphText(element);
+        if (!text) continue;
 
         // Use fast n-gram similarity instead of expensive Levenshtein distance
-        const similarity = computeNgramSimilarity(aiResponse, match.text);
+        const similarity = computeNgramSimilarity(aiResponse, text);
         
         similarities.push({
             selector: `[data-fuzzy-id="${match.id}"]`,
             element,
-            text: match.text,
+            text,
             similarity
         });
     }

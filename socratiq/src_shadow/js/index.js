@@ -1,3 +1,4 @@
+import { getCurrentPageUrl } from './utils/textExtractor.js';
 // index.js
 import { DEFAULT_PROVIDER } from "../configs/env_configs.js";
 import { htmlContent } from "../indexHtml.js";
@@ -87,6 +88,7 @@ import {
   toggleProgress,
 } from "./components/progress/progress.js";
 // import { check_menu_open } from "./libs/utils/check_menu_open.js";
+import { validQuiz } from "./components/quiz/validation.js";
 import { createQuiz } from "./components/quiz/backupQuiz.js";
 // import { collapsible_buttons } from "./components/collapsible_buttons/collapsable_buttons.js";
 import {
@@ -100,8 +102,7 @@ import { showHelpModal } from "./components/help_modal/showHelpModal.js";
 // } from "./libs/memory/initiate_mem.js";
 // import { searchChatHistoryVector } from "./libs/memory/initiate_mem.js";
 import { replaceElementsWithErrorNotice } from "./libs/utils/cleanup.js";
-import { trackColorScheme } from "./libs/utils/trackColorScheme.js";
-import { createThemeManager } from "./libs/utils/theme-manager.js";
+import { getThemeManager } from "./libs/utils/theme-manager.js";
 // import {makeGenerativeAIPage} from './components/generative_page/genAI/initiateGenerativeAIPage.js'
 // import {comingSoon, comingSoon2} from './components/generative_page/genAI/comingSoon/comingSoon.js'
 // import {makeGenerativeAIPagev2} from './components/genAI_v2/initiate.js'
@@ -148,6 +149,8 @@ import { enableTooltip } from "./components/tooltip/tooltip.js";
 import { initializePersistentTooltips } from "./components/tooltip/persistentTooltip.js";
 import { reinitializeButtonListeners } from './components/quiz/create_quiz_button_grp.js';
 import { extractTOCAsync, extractTOCWithDebug, saveTOCToChapterMap, getTOCFromChapterMap, getAllChapterMapEntries, shouldExtractTOC } from "./libs/utils/tocExtractor.js";
+
+import {reportPDF} from './reports/reading-pdf.js';
 
 const loaderMarkdown = `::: loader
 :::
@@ -197,7 +200,11 @@ let listenersInitialized = false;
 
 // Reader-owned activation never changes the legacy opt-in cookie.
 const studyAPI = {
-  ready: null,
+  reportPDF,
+  version: import.meta.env.SOCRATIQ_STUDY_VERSION,
+  // PDF exports reuse this bundle without starting chat or opening its stores.
+  // Explicit embed consumers can still await ready before calling open().
+  get ready() { return main().then(() => studyAPI); },
   async open() {
     await main();
     const host = document.getElementById("widget-chat-container");
@@ -306,7 +313,7 @@ async function initializeApplication(isReEntry) {
   try {
     if (isReEntry) showSocratiqLoader();
     await initializeDatabase();
-    currentUrl = window.location.href;
+    currentUrl = getCurrentPageUrl();
     
     // Extract TOC from the page asynchronously (non-blocking)
     // Use smart extraction that checks if TOC is needed
@@ -324,7 +331,7 @@ async function initializeApplication(isReEntry) {
         }
         
         
-        const currentUrl = window.location.href;
+        const currentUrl = getCurrentPageUrl();
         const shouldExtract = await shouldExtractTOC(currentUrl);
         
         if (shouldExtract) {
@@ -370,11 +377,7 @@ async function initializeApplication(isReEntry) {
   }
 }
 
-const initialReady = main();
-if (embeddedMode) studyAPI.ready = initialReady.then(() => studyAPI);
-// Consumers can still await ready and observe failure; this handler prevents an
-// unhandled rejection if a page loads the script without immediately awaiting it.
-(embeddedMode ? studyAPI.ready : initialReady).catch(() => {});
+if (!embeddedMode) main().catch(() => {});
 
 function initializeSocratiqToggle() {
   if (toggleInitialized) return;
@@ -524,7 +527,8 @@ async function inject() {
       document.addEventListener(
         "keydown",
         (e) => {
-          if (e.key !== "Escape" || !embeddedMode || hostElement.hidden) return;
+          if (e.key !== "Escape" || !embeddedMode || hostElement.hidden ||
+              document.querySelector("dialog[data-sq-ui][open]")) return;
           const overlaySelectors = [
             "#cardReviewModal",
             "#deckCreationModal",
@@ -533,7 +537,7 @@ async function inject() {
             ".format-dialog-overlay",
             "#modal1",
             "#helpModalContainer",
-            "#helpModal",
+            "#helpModalOverlay",
             "#myModal",
             "#quizModal",
             "#conversationHistoryModal",
@@ -619,37 +623,8 @@ async function inject() {
     SYSTEM_PROMPT = settingsManager.generateSystemPrompt();
     chatId = await loadContentAndRetrieveDetails(shadowRoot); // storeName='tinyMLDB_chats', elementId='message-container')
     showHelpModal(shadowRoot);
-    trackColorScheme(shadowRoot);
-    
-    // Initialize theme manager for dynamic theme handling
-    const themeManager = createThemeManager(shadowRoot);
-    
-    // Store theme manager on shadowRoot for easy access
-    shadowRoot.themeManager = themeManager;
-    
-    // Fallback: If theme detection failed, force dark theme for dark backgrounds
-    setTimeout(() => {
-        const currentTheme = hostElement.getAttribute('data-socratiq-theme');
-        
-        if (currentTheme === 'light') {
-            // Check if we're on a dark background by analyzing the parent page
-            const bodyStyle = window.getComputedStyle(document.body);
-            const bgColor = bodyStyle.getPropertyValue('background-color');
-            const textColor = bodyStyle.getPropertyValue('color');
-            
-            // If text is light colored, assume dark background and switch to dark theme
-            if (textColor.includes('rgb(230, 237, 243)') || textColor.includes('#e6edf3')) {
-                hostElement.setAttribute("data-socratiq-theme", "dark");
-                const widgetRoot = shadowRoot.querySelector('.socratiq-widget-root');
-                if (widgetRoot) {
-                    widgetRoot.setAttribute("data-socratiq-theme", "dark");
-                }
-                // Update theme manager
-                themeManager.currentTheme = 'dark';
-                themeManager.applyTheme();
-            }
-        }
-    }, 100);
+    // Study and the spaced-repetition modal share one observer per widget.
+    shadowRoot.themeManager = getThemeManager(shadowRoot);
 
     if (embeddedMode) indexPageSections();
     else injectSvgButtons(shadowRoot);
@@ -1085,7 +1060,7 @@ async function handleResearchAction(
   power_up = 3,
   getNew = false
 ) {
-  const newUrl = window.location.href;
+  const newUrl = getCurrentPageUrl();
   if (currentUrl !== newUrl) {
     currentUrl = newUrl;
     getNew = true;
@@ -1321,7 +1296,7 @@ async function handleQueryActionStream(
       const refId = `ref-${index + 1}`;
       // Extract the actual paragraph ID from the selector
       const paragraphId = match.selector.match(/data-fuzzy-id="([^"]+)"/)?.[1] || 'unknown-id';
-      return `[${refId}] (id=${paragraphId}:url=${currentUrl}) ${match.text}`;
+      return `[${refId}] (id=${paragraphId}:url=${getCurrentPageUrl()}) ${match.text}`;
     }).join('\n\n');
   } else {
     backgroundContext = "No relevant content found on current page.";
@@ -1598,174 +1573,6 @@ async function handleProgressReport(text, xyChart, quadrantChart, ele = "") {
   }
 }
 
-async function handleSummativeAction(
-  text,
-  title,
-  ele = "",
-  tempDifficultyLevel = "",
-  contentWithSources = null,
-  retryCount = 0
-) {
-  const maxRetries = 2;
-  
-  // Get the current prompt
-  getConfig_summative.reset_fields();
-  const currentPrompt = getConfig_summative.get_field("prompt");
-
-  if (tempDifficultyLevel) {
-    getConfig_summative.set_field(
-      "prompt",
-      `${tempDifficultyLevel}\n\n${currentPrompt}`
-    );
-  } else {
-    getConfig_summative.set_field(
-      "prompt",
-      `${SYSTEM_PROMPT}\n\n${currentPrompt}`
-    );
-  }
-
-  getConfig_summative.set_field("quote", text);
-  const params = getConfig_summative.return_all_fields();
-  // Model will be set by the Cloudflare agent (openai/gpt-oss-120b)
-  let clone = get_message_element(shadowRoot, "ai", ele);
-
-  updateCloneAttributes(clone, text, "quiz", title);
-
-  let quizRespnse = "";
-  let apiUsed = "";
-
-  const progress = injectProgress(clone);
-  addProgress(QUIZAGENTPROCESS, progress);
-  let progressCount = 0;
-  showProgressItem(progress, progressCount);
-
-  // toggleMarkdownActivate();
-  const tempAcummulatedMarkdown = loaderMarkdown;
-  updateMarkdownPreview(tempAcummulatedMarkdown, clone);
-
-  progressCount += 1;
-  showProgressItem(progress, progressCount);
-  let isOffline = false;
-  
-  try {
-    quizRespnse = await query_agent_groq_serverless(params);
-    apiUsed = DEFAULT_PROVIDER.toLowerCase();
-
-    // Validate the response before proceeding
-    
-    if (!quizRespnse || (!Array.isArray(quizRespnse) && typeof quizRespnse !== 'object')) {
-      throw new Error('Invalid response format from AI');
-    }
-    
-    // If it's an object but not an array, check if it has questions
-    if (typeof quizRespnse === 'object' && !Array.isArray(quizRespnse)) {
-      const keys = Object.keys(quizRespnse);
-      if (keys.length === 0 || !quizRespnse[keys[0]] || !Array.isArray(quizRespnse[keys[0]])) {
-        throw new Error('Invalid quiz data structure from AI');
-      }
-    }
-
-    const _ = showQuiz(clone);
-
-    progressCount += 1;
-    showProgressItem(progress, progressCount);
-
-    if (Array.isArray(quizRespnse)) {
-  
-      await ini_quiz(clone, quizRespnse, title, '', '', contentWithSources);
-    } else if (quizRespnse !== null && typeof quizRespnse === "object") {
-    
-      
-      const keys = Object.keys(quizRespnse);
-      if (keys.length > 0 && quizRespnse[keys[0]].length > 0) {
-        const firstKey = keys[0];
-        const firstKeyValue = quizRespnse[firstKey];
-        await ini_quiz(clone, firstKeyValue, title, '', '', contentWithSources);
-      } else {
-     
-        isOffline = true;
-        quizRespnse = "0";
-        await ini_quiz(clone, quizRespnse, title, '', '', contentWithSources);
-        if (isOffline) {
-          injectOfflineWarning(clone);
-        }
-        alert(
-          shadowRoot,
-          "AI returned an unexpected response. Building quiz locally.",
-          "Error"
-        );
-      }
-    } else {
- 
-      isOffline = true;
-      quizRespnse = createQuiz(text);
-      await ini_quiz(clone, quizRespnse, title, '', '', contentWithSources);
-      if (isOffline) {
-        injectOfflineWarning(clone);
-      }
-      alert(
-        clone,
-        "AI returned an unexpected response. Building quiz locally.",
-        "Error"
-      );
-    }
-  } catch (error) {
-    console.error("Error processing quiz response:", {
-      error: error.message,
-      stack: error.stack,
-      response: quizRespnse,
-      retryCount: retryCount
-    });
-    
-    // Check if we should retry
-    if (retryCount < maxRetries) {
-      
-      // Update progress to show retry
-      showProgressItem(progress, progressCount);
-      
-      // Wait a bit before retry
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      
-      // Retry the function
-      return await handleSummativeAction(
-        text, 
-        title, 
-        ele, 
-        tempDifficultyLevel, 
-        contentWithSources, 
-        retryCount + 1
-      );
-    }
-    
-    // If all retries failed, fall back to offline quiz
-    let isOffline = true;
-    const fallbackQuizRespnse = createQuiz(text);
-    const _ = showQuiz(clone);
-    await ini_quiz(clone, fallbackQuizRespnse, title, '', '', contentWithSources);
-    if (isOffline) {
-      injectOfflineWarning(clone);
-    }
-    alert(
-      clone,
-      "AI returned an unexpected response after multiple retries. Building quiz locally.",
-      "Error"
-    );
-  }
-
-  progressCount += 1;
-  showProgressItem(progress, progressCount);
-
-  progressCount += 1;
-  showProgressItem(progress, progressCount);
-
-  removeElementById(clone, "progress");
-  // ini_quiz owns the completed question anchor.
-
-  replaceElementsWithErrorNotice("skeleton-loader", shadowRoot);
-  await removeElementById(clone, "progress");
-  await saveChatHistory();
-}
-
 async function createXYChart(data) {
   try {
     const result = await renderMermaidDiagram(data);
@@ -1983,181 +1790,78 @@ export function clearMermaidCache() {
   mermaidCache.clear();
 }
 
-async function handleQuizAction(
-  text,
-  title,
-  ele = "",
-  tempDifficultyLevel = "",
-  context = null
-) {
-  // Each request starts with the base instructions, rather than accumulating
-  // earlier difficulty and system prompts across quiz generations.
-  getConfig_quiz.reset_fields();
-  const currentPrompt = getConfig_quiz.get_field("prompt");
+// A viewport summary is a model prompt. It includes labels, instructions and
+// scroll metadata which must never become local fill-in-the-blank questions.
+function quizPassage(text, sources) {
+  if (!sources) return text;
+  return sources
+    .filter(source => !/^h[1-6]$/i.test(source.elementTag))
+    .map(source => source.content?.trim())
+    .filter(content => content && !content.endsWith('Content: Please visit this section to generate content.'))
+    .join('\n\n');
+}
 
-  if (tempDifficultyLevel) {
-    getConfig_quiz.set_field(
-      "prompt",
-      `${tempDifficultyLevel}\n\n${currentPrompt}`
-    );
-  } else {
-    getConfig_quiz.set_field("prompt", `${SYSTEM_PROMPT}\n\n${currentPrompt}`);
+async function generateQuiz(params, passage) {
+  // Retry only generation. Re-rendering a failed submission or retrying an
+  // entire chat action could duplicate a quiz or leave stale loading cards.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 1000));
+    try {
+      const response = await query_agent_groq_serverless(params, token);
+      const questions = Array.isArray(response) ? response : Object.values(response ?? {})[0];
+      if (validQuiz(questions)) return {questions, offline: false};
+    } catch {
+      // An unavailable provider leaves the captured passage usable offline.
+    }
   }
+  const questions = passage ? createQuiz(passage) : [];
+  return {questions, offline: true};
+}
 
-  // Get chapter info from window global
+// Difficulty changes reuse the captured sources without persisting the full
+// viewport metadata in chat history. The saved prompt is passage text only.
+const quizCaptures = new WeakMap();
+
+async function handleQuizAction({text, title, ele, tempDifficultyLevel, type, context, contentWithSources}) {
+  const summative = type === 'summative';
+  const capture = quizCaptures.get(ele) ?? {context, sources: contentWithSources ?? context?.content?.sources};
+  const passage = quizPassage(text, capture.sources);
+  const config = summative ? getConfig_summative : getConfig_quiz;
+  config.reset_fields();
+  config.set_field('prompt', (tempDifficultyLevel || SYSTEM_PROMPT) + '\n\n' + config.get_field('prompt'));
+  config.set_field('quote', text);
+  const params = config.return_all_fields();
   const chapterInfo = window.currentChapterInfo || {};
-  
-  getConfig_quiz.set_field("quote", text);
-  const params = getConfig_quiz.return_all_fields();
-  
-  // Add context to params if available
-  if (context) {
-    params.context = context;
+  const chapterTitle = summative ? '' : 'Chapter ' + (chapterInfo.chapter || '1') + ': ' + (chapterInfo.title || 'UNKNOWN');
+  if (!summative) {
+    if (capture.context) params.context = capture.context;
+    params.chapterId = chapterTitle;
+    params.sectionId = title || chapterInfo.title || 'UNKNOWN';
   }
-  // Model will be set by the Cloudflare agent (openai/gpt-oss-120b)
-  const chapterTitle = `Chapter ${chapterInfo.chapter || '1'}: ${chapterInfo.title || 'UNKNOWN'}`;
-  params.chapterId = chapterTitle;
-  params.sectionId = title || chapterInfo.title || 'UNKNOWN';  // Use provided title or fall back to chapter title
 
-  let clone = get_message_element(shadowRoot, "ai", ele);
-  updateCloneAttributes(clone, text, "quiz", title);
-
-  let quizRespnse = "";
-  let isOffline = false;
-  let apiUsed = "";
-
+  const clone = get_message_element(shadowRoot, 'ai', ele);
+  quizCaptures.set(clone, capture);
+  updateCloneAttributes(clone, passage, type, title);
+  clone.querySelector('.offline-warning')?.remove();
   const progress = injectProgress(clone);
   addProgress(QUIZAGENTPROCESS, progress);
-  let progressCount = 0;
-  showProgressItem(progress, progressCount);
+  showProgressItem(progress, 0);
+  await updateMarkdownPreview(loaderMarkdown, clone);
+  showProgressItem(progress, 1);
+  showProgressItem(progress, 2);
 
-  // toggleMarkdownActivate();
-  const tempAcummulatedMarkdown = loaderMarkdown;
-  updateMarkdownPreview(tempAcummulatedMarkdown, clone);
-
-  progressCount += 1;
-  showProgressItem(progress, progressCount);
-
-  try {
-    // Try GROQ (Llama) first with retry logic
-    let retryCount = 0;
-    const maxRetries = 2;
-    
-    while (retryCount <= maxRetries) {
-      try {
-        quizRespnse = await query_agent_groq_serverless(params, token);
-        apiUsed = "groq";
-        
-        // Validate the response
-        if (Array.isArray(quizRespnse) && quizRespnse.length > 0) {
-          break; // Success, exit retry loop
-        } else if (typeof quizRespnse === 'string' && quizRespnse.includes('chatcmpl-')) {
-          console.warn(`⚠️ GROQ returned raw response instead of parsed data, retrying... (attempt ${retryCount + 1})`);
-          retryCount++;
-          if (retryCount <= maxRetries) {
-            await new Promise(resolve => setTimeout(resolve, 1000)); // Wait 1 second before retry
-            continue;
-          }
-        } else {
-          console.warn(`⚠️ GROQ returned unexpected response type: ${typeof quizRespnse}`, quizRespnse);
-          retryCount++;
-          if (retryCount <= maxRetries) {
-            await new Promise(resolve => setTimeout(resolve, 1000));
-            continue;
-          }
-        }
-      } catch (groqError) {
-        console.warn(`GROQ attempt ${retryCount + 1} failed:`, groqError);
-        retryCount++;
-        if (retryCount <= maxRetries) {
-          await new Promise(resolve => setTimeout(resolve, 1000));
-          continue;
-        }
-      }
-      
-      break; // Exit retry loop
-    }
-    
-    // Final validation
-    if (!Array.isArray(quizRespnse) || quizRespnse.length === 0) {
-      throw new Error(`All providers failed to return valid quiz data. Last response type: ${typeof quizRespnse}`);
-    }
-  
-
-    const _ = showQuiz(clone);
-
-    progressCount += 1;
-    showProgressItem(progress, progressCount);
-
-    progressCount += 1;
-    showProgressItem(progress, progressCount);
-
-    progressCount += 1;
-    showProgressItem(progress, progressCount);
-
-    removeElementById(clone, "progress");
+  const {questions, offline} = await generateQuiz(params, passage);
+  showProgressItem(progress, 3);
+  if (validQuiz(questions)) {
+    showQuiz(clone);
     if (!ele) scrollToTopSmooth(shadowRoot);
-
-    if (Array.isArray(quizRespnse)) {
-  
-      await ini_quiz(clone, quizRespnse, title, chapterTitle, '', context);
-    } else if (quizRespnse !== null && typeof quizRespnse === "object") {
-      const keys = Object.keys(quizRespnse);
-      if (keys.length > 0 && quizRespnse[keys[0]].length > 0) {
-        const firstKey = keys[0];
-        const firstKeyValue = quizRespnse[firstKey];
-        await ini_quiz(clone, firstKeyValue, title, chapterTitle, '', context);
-      } else {
-  
-        isOffline = true;
-        quizRespnse = "0";
-        await ini_quiz(clone, quizRespnse, title, chapterTitle, '', context);
-        if (isOffline) {
-          injectOfflineWarning(clone);
-        }
-        alert(
-          shadowRoot,
-          "AI returned an unexpected response. Building quiz locally.",
-          "Error"
-        );
-      }
-    } else {
-  
-      isOffline = true;
-      quizRespnse = createQuiz(text);
-      await ini_quiz(clone, quizRespnse, title, chapterTitle, '', null, context);
-      if (isOffline) {
-        injectOfflineWarning(clone);
-      }
-      alert(
-        clone,
-        "AI returned an unexpected response. Building quiz locally.",
-        "Error"
-      );
-    }
-  } catch (error) {
-    console.error("Error processing quiz response:", {
-      error: error.message,
-      stack: error.stack,
-    });
-    isOffline = true;
-    const quizRespnse = createQuiz(text);
-    const _ = showQuiz(clone);
-    await ini_quiz(clone, quizRespnse, title, chapterTitle, '', null, context);
-    if (isOffline) {
-      injectOfflineWarning(clone);
-    }
-    alert(
-      clone,
-      "AI returned an unexpected response. Building quiz locally.",
-      "Error"
-    );
+    await ini_quiz(clone, questions, title, chapterTitle, '', capture.sources, capture.context);
+    if (offline) injectOfflineWarning(clone);
+  } else {
+    // Do not render a submit button or record an empty quiz as an attempt.
+    await updateMarkdownPreview('Could not build a quiz from this passage. Try a longer paragraph or reconnect and try again.', clone);
   }
-
-
-
-  replaceElementsWithErrorNotice("skeleton-loader", shadowRoot);
-  await removeElementById(clone, "progress");
+  await removeElementById(clone, 'progress');
   await saveChatHistory();
 }
 
@@ -2195,7 +1899,7 @@ export function setListeners() {
     }
 
     // Store quiz title in temp variable if present, otherwise use the stored temp title
-    const quizTitle = e.detail.title || tempQuizTitle;
+    const quizTitle = e.detail.title || e.detail.quizTitle || tempQuizTitle;
     if (e.detail.title) {
       tempQuizTitle = e.detail.title; // Update temp storage only when new title is provided
     }
@@ -2227,15 +1931,9 @@ export function setListeners() {
 
         break;
       case "quiz":
-        await handleQuizAction(text, quizTitle, ele, tempDifficultyLevel, e.detail.context);
-        chatCount += 1;
-
-        break;
-
       case "summative":
-        await handleSummativeAction(text, quizTitle, ele, tempDifficultyLevel, e.detail.contentWithSources);
+        await handleQuizAction({...e.detail, title: quizTitle});
         chatCount += 1;
-
         break;
 
       case "progress_report":
@@ -2408,36 +2106,8 @@ export function setListeners() {
       quizModal.style.display = 'flex';
     });
   } else if (quizButton) {
-    // No modal in template - fire quiz directly from page content
-    quizButton.addEventListener('click', async () => {
-      try {
-        const { ViewportContextCapture } = await import('./utils/viewportContextCapture.js');
-        const context = ViewportContextCapture.captureCurrentContext();
-        const validation = ViewportContextCapture.validateContext(context);
-        const contextSummary = validation.isValid
-          ? ViewportContextCapture.createContextSummary(context)
-          : document.body.innerText.slice(0, 3000);
-        window.dispatchEvent(new CustomEvent('aiActionCompleted', {
-          detail: {
-            type: 'quiz',
-            text: `Generate a quiz based on the following page content:\n\n${contextSummary}`,
-            title: document.title || 'Page Quiz',
-            sectionId: 'current-section',
-            context: validation.isValid ? context : null,
-          }
-        }));
-      } catch (error) {
-        console.error('Quiz button error:', error);
-        window.dispatchEvent(new CustomEvent('aiActionCompleted', {
-          detail: {
-            type: 'quiz',
-            text: document.body.innerText.slice(0, 3000),
-            title: document.title || 'Page Quiz',
-            sectionId: 'current-section',
-          }
-        }));
-      }
-    });
+    // Templates without a picker use the same filtered capture and checks.
+    quizButton.addEventListener('click', startSectionQuiz);
   }
 
   if (closeQuizModal && quizModal) {
@@ -2456,80 +2126,42 @@ export function setListeners() {
   }
 
   // Quiz option button handlers
-  if (sectionQuizBtn) {
-    sectionQuizBtn.addEventListener('click', async () => {
-      if (quizModal) quizModal.style.display = 'none';
-      
-      try {
-        // Import the context capture utility
-        const { ViewportContextCapture } = await import('./utils/viewportContextCapture.js');
-        
-        // Capture current viewport context
-        const context = ViewportContextCapture.captureCurrentContext();
-        
-        // Validate context
-        const validation = ViewportContextCapture.validateContext(context);
-        
-        if (!validation.isValid) {
-          // Show error message if context is insufficient
-          const errorEvent = new CustomEvent('aiActionCompleted', {
-            detail: {
-              type: 'error',
-              text: `Cannot generate quiz: ${validation.message}`,
-              title: 'Section Quiz Error',
-              sectionId: 'current-section'
-            }
-          });
-          window.dispatchEvent(errorEvent);
-          return;
+  async function startSectionQuiz() {
+    if (quizModal) quizModal.style.display = 'none';
+    const reportError = text => alert(shadowRoot, text, "error");
+    try {
+      const { ViewportContextCapture } = await import('./utils/viewportContextCapture.js');
+      const context = ViewportContextCapture.captureCurrentContext();
+      const validation = ViewportContextCapture.validateContext(context);
+      if (!validation.isValid) return reportError(validation.message);
+
+      const summary = ViewportContextCapture.createContextSummary(context);
+      window.dispatchEvent(new CustomEvent('aiActionCompleted', {
+        detail: {
+          type: 'quiz',
+          text: `Generate a section quiz based on the current page content. Here's the context:\n\n${summary}`,
+          title: 'Section Quiz',
+          sectionId: 'current-section',
+          context,
+          metadata: {
+            url: context.url, title: context.title, contentLength: context.content.totalLength,
+            sourceCount: context.content.sourceCount, scrollPosition: context.position.scrollPercentage.y
+          }
         }
-        
-        // Create context summary for the AI
-        const contextSummary = ViewportContextCapture.createContextSummary(context);
-        
-        // Trigger section quiz functionality with captured context
-        const aiActionEvent = new CustomEvent('aiActionCompleted', {
-          detail: {
-            type: 'quiz',
-            text: `Generate a section quiz based on the current page content. Here's the context:\n\n${contextSummary}`,
-            title: 'Section Quiz',
-            sectionId: 'current-section',
-            context: context,
-            metadata: {
-              url: context.url,
-              title: context.title,
-              contentLength: context.content.totalLength,
-              sourceCount: context.content.sourceCount,
-              scrollPosition: context.position.scrollPercentage.y
-            }
-          }
-        });
-        window.dispatchEvent(aiActionEvent);
-        
-      } catch (error) {
-        console.error('Error capturing viewport context:', error);
-        
-        // Fallback to basic quiz generation
-        const aiActionEvent = new CustomEvent('aiActionCompleted', {
-          detail: {
-            type: 'quiz',
-            text: 'Generate a section quiz based on the current page content',
-            title: 'Section Quiz',
-            sectionId: 'current-section'
-          }
-        });
-        window.dispatchEvent(aiActionEvent);
-      }
-    });
+      }));
+    } catch {
+      reportError('Could not read this section. Scroll to a paragraph and try Section Quiz again.');
+    }
   }
 
+  sectionQuizBtn?.addEventListener('click', startSectionQuiz);
 
   if (cumulativeQuizBtn) {
     cumulativeQuizBtn.addEventListener('click', async () => {
       if (quizModal) quizModal.style.display = 'none';
       
       // Import text extraction functionality
-      const { extractPageTextWithSourcesForQuiz, logTextExtraction, getCurrentPageUrl, getCurrentPageTitle } = await import('./utils/textExtractor.js');
+      const { extractPageTextWithSourcesForQuiz, logTextExtraction, getCurrentPageTitle } = await import('./utils/textExtractor.js');
       
       // Extract and log page text content with source mapping
       console.log('🎯 Cumulative Quiz clicked - extracting page content with source mapping...');

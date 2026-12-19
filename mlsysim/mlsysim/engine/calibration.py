@@ -10,9 +10,13 @@ from ..core import provenance_catalog as pc
 from ..physics.memory import optimizer_state_bytes
 
 # Engine: software stack latency (CUDA programming guide order of magnitude).
-# Per-layer host dispatch is zero by default because CUDA Graphs, XLA, and
-# TorchInductor launch compiled step graphs rather than dispatching per layer;
-# callers modeling eager Python execution pass layer_overhead_ms explicitly.
+# The per-layer tax is zero by default, which gives a lower bound. CUDA Graphs,
+# XLA, and TorchInductor remove most per-layer host dispatch, but measured vLLM
+# decode with compiled graphs still spends about 50 to 60 microseconds of GPU
+# time per layer at batch 1, beyond what the compute and memory terms cover.
+# This was fitted on 2 to 8 GPUs and includes the AllReduces
+# (paper/data/gpu-tp-decode). Callers modeling eager Python execution, or
+# calibrating to a measured engine, pass layer_overhead_ms explicitly.
 KERNEL_LAUNCH_LATENCY_US = 15.0
 FRAMEWORK_LAYER_TAX_MS = 0.0
 

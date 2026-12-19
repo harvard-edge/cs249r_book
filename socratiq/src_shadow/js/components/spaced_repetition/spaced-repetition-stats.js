@@ -13,6 +13,24 @@ import {
 
 Chart.register(LineController, BarController, CategoryScale, LinearScale, PointElement, LineElement, BarElement, Legend, Tooltip);
 
+// Chart.js mutates its options. Give each chart its own scales and plugins.
+function chartOptions(isDark, duration) {
+    const color = isDark ? '#9ca3af' : '#6b7280';
+    const gridColor = isDark ? '#30363d' : '#e5e7eb';
+    return {
+        responsive: true,
+        plugins: {
+            legend: {position: 'top', labels: {color: isDark ? '#e6edf3' : '#1f2328'}}
+        },
+        scales: {
+            x: {ticks: {color}, grid: {color: gridColor}},
+            y: {beginAtZero: true, ticks: {stepSize: 1, color}, grid: {color: gridColor}}
+        },
+        animation: {duration, easing: 'easeInOutQuart'}
+    };
+}
+
+
 export class FlashcardStats {
     constructor(shadowRoot) {
         this.shadowRoot = shadowRoot;
@@ -115,41 +133,7 @@ export class FlashcardStats {
                     }
                 }]
             },
-            options: {
-                responsive: true,
-                plugins: {
-                    legend: {
-                        position: 'top',
-                        labels: {
-                            color: isDark ? '#e6edf3' : '#1f2328'
-                        }
-                    }
-                },
-                scales: {
-                    x: {
-                        ticks: {
-                            color: isDark ? '#9ca3af' : '#6b7280'
-                        },
-                        grid: {
-                            color: isDark ? '#30363d' : '#e5e7eb'
-                        }
-                    },
-                    y: {
-                        beginAtZero: true,
-                        ticks: {
-                            stepSize: 1,
-                            color: isDark ? '#9ca3af' : '#6b7280'
-                        },
-                        grid: {
-                            color: isDark ? '#30363d' : '#e5e7eb'
-                        }
-                    }
-                },
-                animation: {
-                    duration: 2000,
-                    easing: 'easeInOutQuart'
-                }
-            }
+            options: chartOptions(isDark, 2000)
         });
 
         // Quality distribution chart
@@ -174,41 +158,7 @@ export class FlashcardStats {
                     }
                 }]
             },
-            options: {
-                responsive: true,
-                plugins: {
-                    legend: {
-                        position: 'top',
-                        labels: {
-                            color: isDark ? '#e6edf3' : '#1f2328'
-                        }
-                    }
-                },
-                scales: {
-                    x: {
-                        ticks: {
-                            color: isDark ? '#9ca3af' : '#6b7280'
-                        },
-                        grid: {
-                            color: isDark ? '#30363d' : '#e5e7eb'
-                        }
-                    },
-                    y: {
-                        beginAtZero: true,
-                        ticks: {
-                            stepSize: 1,
-                            color: isDark ? '#9ca3af' : '#6b7280'
-                        },
-                        grid: {
-                            color: isDark ? '#30363d' : '#e5e7eb'
-                        }
-                    }
-                },
-                animation: {
-                    duration: 1500,
-                    easing: 'easeInOutQuart'
-                }
-            }
+            options: chartOptions(isDark, 1500)
         });
     }
 
