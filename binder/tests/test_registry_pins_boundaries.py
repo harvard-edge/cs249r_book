@@ -661,13 +661,39 @@ def test_sign_grammar_unary_negative_labels_and_more_units(quote, value, counted
 # phrase ("100 ms request target"), and a variable or acronym ("PUE", "t")
 # before "minus" is the left operand.
 @pytest.mark.parametrize("quote,value,counted", [
-    ("the 100 ms request target minus 70 ms of model execution", "70", True),
+    ("the 100 ms request target minus 70 ms of model execution", "70", False),
     ("the 100 ms request target minus 70 ms of model execution", "-70", False),
-    ("a 50 ms budget minus 20 ms", "20", True), ("PUE minus 1", "1", True), ("PUE minus 1", "-1", False),
+    ("a 50 ms budget minus 20 ms", "20", False), ("PUE minus 1", "1", True), ("PUE minus 1", "-1", False),
     ("t minus 2", "2", True), ("a minus 3 shift", "-3", True), ("124 ms was minus 62 ms", "-62", True),
 ])
 def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, counted):
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
+# Codex gate 39 / D100: after a quantity and words, the word "minus" or a minus
+# spaced on both sides could be a sign or a subtraction ("designers of the 100
+# ms service budget minus 70 ms"), so the number counts as neither and the pin
+# fails loudly. Bare subtraction and an attached sign after words still read.
+@pytest.mark.parametrize("quote", [
+    "the team working under a 100 ms deadline budgets minus 70 ms of model execution",
+    "the scheduler for the 100 ms service budgets minus 70 ms of model execution",
+    "designers of the 100 ms service budget minus 70 ms of model execution",
+    "designers of the 100 ms service target \u2212 70 ms of model execution",
+    "the 100 ms service budget minus 70 ms of model execution",
+])
+def test_sign_grammar_minus_after_quantity_words_is_ambiguous(quote):
+    assert not rp._value_spans({"quote": quote, "value": "70"})
+    assert not rp._value_spans({"quote": quote, "value": "-70"})
+
+
+@pytest.mark.parametrize("quote,value", [
+    ("the 124 ms minus 62 ms gap", "62"), ("124 ms \u2212 62 ms", "62"),
+    ("a delay of 112 ms represents \u221230 ms of onset margin", "-30"),
+    ("a delay of 112 ms leaves minus 30 ms of onset margin", "-30"),
+    ("5 runs (net ROI minus 9.1%) and", "-9.1"), ("the non-IT term (PUE minus 1) scales", "1"),
+])
+def test_sign_grammar_unambiguous_readings_still_match(quote, value):
+    assert rp._value_spans({"quote": quote, "value": value})
 
 
 # Codex gate 38: the quantity phrase must end in a head noun, so a listed noun
@@ -676,15 +702,15 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     ("under a 100 ms deadline reserved minus 70 ms of model execution", "70", False),
     ("the 100 ms service targets minus 70 ms of model execution", "70", False),
     ("the 100 ms service targets \u2212 70 ms of model execution", "70", False),
-    ("the 100 ms service targets minus 70 ms of model execution", "-70", True),
+    ("the 100 ms service targets minus 70 ms of model execution", "-70", False),  # D100: ambiguous
     ("a 100 ms request totals minus 70 ms of model execution", "70", False),
     ("with a 100 ms deadline average minus 70 ms of model execution", "70", False),
     ("the designers of the 100 ms service allotted minus 70 ms", "70", False),
-    ("the 100 ms request target minus 70 ms of model execution", "70", True),
-    ("the 100 ms average latency minus 70 ms of model execution", "70", True),
-    ("the 100 ms set aside per request minus 70 ms of model execution", "70", True),
-    ("100 ms of total latency minus 70 ms of model execution", "70", True),
-    ("a budget of 100 ms end-to-end minus 70 ms of model execution", "70", True),
+    ("the 100 ms request target minus 70 ms of model execution", "70", False),
+    ("the 100 ms average latency minus 70 ms of model execution", "70", False),
+    ("the 100 ms set aside per request minus 70 ms of model execution", "70", False),
+    ("100 ms of total latency minus 70 ms of model execution", "70", False),
+    ("a budget of 100 ms end-to-end minus 70 ms of model execution", "70", False),
 ])
 def test_sign_grammar_phrase_must_end_in_a_head(quote, value, counted):
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
@@ -697,8 +723,8 @@ def test_sign_grammar_phrase_must_end_in_a_head(quote, value, counted):
     ("the 100 ms budget allows minus 70 ms of model execution", "70", False),
     ("the 100 ms budget allows \u2212 70 ms of model execution", "70", False),
     ("the 100 ms budget permits minus 70 ms of model execution", "70", False),
-    ("the 100 ms budget minus 70 ms of model execution", "70", True),
-    ("the 100 ms end-to-end latency budget minus 70 ms", "70", True),
+    ("the 100 ms budget minus 70 ms of model execution", "70", False),
+    ("the 100 ms end-to-end latency budget minus 70 ms", "70", False),
     ("the 100 ms reserved for inference minus 70 ms", "70", False),  # D97: fail-safe, unlisted participle
 ])
 def test_sign_grammar_unlisted_words_keep_the_sign(quote, value, counted):
@@ -718,10 +744,10 @@ def test_sign_grammar_unlisted_words_keep_the_sign(quote, value, counted):
     ("a delay of 112 ms would imply minus 30 ms of onset margin", "-30", True),
     ("a delay of 112 ms would mean minus 30 ms of onset margin", "-30", True),
     ("a delay of 112 ms would produce minus 30 ms of onset margin", "-30", True),
-    ("the 100 ms set aside per request minus 70 ms of model execution", "70", True),
+    ("the 100 ms set aside per request minus 70 ms of model execution", "70", False),
     ("the 100 ms set aside per request minus 70 ms of model execution", "-70", False),
     ("the 124 ms deadline sets minus 62 ms", "-62", True),
-    ("124 ms \u2212 62 ms", "62", True), ("the 100 ms service budget \u2212 70 ms", "70", True),
+    ("124 ms \u2212 62 ms", "62", True), ("the 100 ms service budget \u2212 70 ms", "70", False),
 ])
 def test_sign_grammar_attached_signs_after_quantity_words(quote, value, counted):
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
@@ -734,10 +760,10 @@ def test_sign_grammar_attached_signs_after_quantity_words(quote, value, counted)
     ("a delay of 112 ms leaves minus 30 ms of onset margin", "30", False),
     ("a delay of 112 ms leaves \u2212 30 ms of onset margin", "-30", True),
     ("a delay of 112 ms leaves \u221230 ms of onset margin", "-30", True),
-    ("100 ms of total latency minus 70 ms of model execution", "70", True),
+    ("100 ms of total latency minus 70 ms of model execution", "70", False),
     ("100 ms of total latency minus 70 ms of model execution", "-70", False),
-    ("the 100 ms budget for inference minus 70 ms of model execution", "70", True),
-    ("the 100 ms budget for inference \u2212 70 ms of model execution", "70", True),
+    ("the 100 ms budget for inference minus 70 ms of model execution", "70", False),
+    ("the 100 ms budget for inference \u2212 70 ms of model execution", "70", False),
     ("a 40 ms margin of minus 30 ms", "-30", True), ("a 40 ms margin of minus 30 ms", "30", False),
     ("124 ms was minus 62 ms", "-62", True), ("the 124 ms minus 62 ms gap", "62", True),
 ])
@@ -748,12 +774,12 @@ def test_sign_grammar_verbs_and_inner_prepositions(quote, value, counted):
 # Codex gate 34: a quantity phrase may run up to four plain words after the unit,
 # and "net ROI" is a metric label.
 @pytest.mark.parametrize("quote,value,counted", [
-    ("a budget of 100 ms end-to-end minus 70 ms of model execution", "70", True),
+    ("a budget of 100 ms end-to-end minus 70 ms of model execution", "70", False),
     ("a budget of 100 ms end-to-end minus 70 ms of model execution", "-70", False),
-    ("the 100 ms latency objective minus 70 ms of model execution", "70", True),
+    ("the 100 ms latency objective minus 70 ms of model execution", "70", False),
     ("the 100 ms latency objective minus 70 ms of model execution", "-70", False),
-    ("the 100 ms end-to-end tail target minus 70 ms of model execution", "70", True),
-    ("the 100 ms end-to-end tail target \u2212 70 ms of model execution", "70", True),
+    ("the 100 ms end-to-end tail target minus 70 ms of model execution", "70", False),
+    ("the 100 ms end-to-end tail target \u2212 70 ms of model execution", "70", False),
     ("124 ms was minus 62 ms", "-62", True), ("124 ms is \u2212 62 ms", "-62", True),
     ("the 124 ms delay fell to minus 62 ms", "-62", True),
     ("5 runs (net ROI minus 9.1%) and", "-9.1", True), ("5 runs (net ROI minus 9.1%) and", "9.1", False),
@@ -774,7 +800,7 @@ def test_sign_grammar_quantity_phrases_and_net_roi(quote, value, counted):
     ("5 runs (ROI \u2212&NonBreakingSpace;9.1%) and", "-9.1", True),
     ("5 runs (ROI \u2212\u20099.1%) and", "-9.1", True),
     ("5 runs (ROI minus 9.1%) and", "-9.1", True),
-    ("the 100 ms service budget minus 70 ms of model execution", "70", True),
+    ("the 100 ms service budget minus 70 ms of model execution", "70", False),
     ("the 100 ms service budget minus 70 ms of model execution", "-70", False),
     ("124 ms was minus 62 ms", "-62", True), ("124 ms was minus 62 ms", "62", False),
     ("the 124 ms minus 62 ms gap", "62", True),
@@ -787,7 +813,7 @@ def test_sign_grammar_metric_labels_and_plain_modifiers(quote, value, counted):
 # hyphenated modifier may sit inside a quantity phrase.
 @pytest.mark.parametrize("quote,value,counted", [
     ("5 runs save \\$50,000 (ROI minus 9.1%) and", "-9.1", True), ("5 runs save \\$50,000 (ROI minus 9.1%) and", "9.1", False),
-    ("the 100 ms end-to-end latency budget minus 70 ms of model execution", "70", True),
+    ("the 100 ms end-to-end latency budget minus 70 ms of model execution", "70", False),
     ("the 100 ms end-to-end latency budget minus 70 ms of model execution", "-70", False),
     ("PUE minus 1", "1", True),
 ])

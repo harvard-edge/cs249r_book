@@ -781,40 +781,27 @@ _UNIT_WORDS = (r"(?:percent|percentage points?|points?|seconds?|minutes?|hours?|
 _UNIT = r"(?:" + _UNIT_SYMBOL + r"|" + _UNIT_WORDS + r")"
 # A number that names a table, step or stage is a label, not a quantity: in
 # "Table 2 calls minus 62 ms an outlier" the minus signs 62 (Codex gate 30 S2-1).
-# Words that may stand between a number-and-unit quantity and a following minus
-# while the minus still subtracts: what the quantity is ("100 ms service budget
-# minus", "100 ms latency objective minus", "100 ms end-to-end tail target
-# minus", "100 ms of total latency minus", "the 100 ms budget for inference
-# minus", "the 100 ms set aside per request minus"). This is an allow-list on
-# purpose (Codex gate 37 S2-2, D97): an unlisted word ("allows", "leaves",
-# "was", "represents", "reserved") keeps the sign, so an unforeseen phrasing
-# fails loudly against a positive pin instead of passing a wrong sign.
-_QUANTITY_PHRASE_WORDS = frozenset("""
-    budget budgets target deadline deadlines limit cap ceiling ceilings floor allowance
-    window windows envelope envelopes total objective objectives tail
-    latency latencies delay delays interval intervals period periods lease leases timeout timeouts
-    request response responses step round rounds batch batches run job jobs payload payloads capacity
-    footprint draw load bill cost price margin margins gap gaps span spans baseline baselines
-    time duration durations overhead stage stages pass passes hop hops path paths loop loops cycle cycles
-    end-to-end worst-case best-case round-trip nominal typical average median mean p50 p90 p95 p99 p999
-    service model inference execution compute network serving decode prefill queue queueing
-    training iteration iterations communication memory storage power energy thermal
-    set aside per of for in on
-    """.split())
-# The phrase must also end in a head that names a quantity, so a listed noun
-# used as a finite verb or a modifier cannot end it: "the 100 ms service
-# targets minus 70 ms", "a 100 ms request totals minus 70 ms", "requests with a
-# 100 ms deadline average minus 70 ms" keep their signs (Codex gate 38 S2).
-# Nouns that are also verbs appear here only in the singular.
-_QUANTITY_PHRASE_HEADS = frozenset("""
-    budget budgets target deadline deadlines limit cap ceiling ceilings floor allowance
-    window windows envelope envelopes total objective objectives tail
-    latency latencies delay delays interval intervals period periods lease leases timeout timeouts
-    request response responses step round rounds batch batches run job jobs payload payloads capacity
-    footprint draw load bill cost price margin margins gap gaps span spans baseline baselines
-    time duration durations overhead stage stages pass passes hop hops path paths loop loops cycle cycles
-    end-to-end round-trip inference execution compute serving decode prefill training iteration
-    iterations communication aside
+# Words that, standing last between a quantity and a minus, introduce the value
+# after them, so the minus is its sign: "124 ms was minus 62 ms", "a delay of
+# 112 ms leaves minus 30 ms", "a margin of minus 30 ms". Any other last word
+# leaves the minus ambiguous (see _sign_ambiguous): no word list can tell a
+# noun from a verb ("designers of the 100 ms service budget minus 70 ms"),
+# which gates 31 to 39 showed one phrasing at a time. A word missing here only
+# makes a correct signed edit fail loudly (D97).
+_SIGN_INTRODUCERS = frozenset("""
+    was is are were be been being am becomes became become reads read equals equal equaled
+    gives give gave yields yield returns shows show reaches reach reached hits
+    falls fell drops dropped rises rose changes shifts shifted moves moved sets stays stayed
+    remains remained goes went sits sat lands landed comes came
+    leaves leave left costs saves saved adds added takes took taken needs needed requires required
+    buys bought loses lost gains gained nets netted means meant implies implied makes made
+    produces produced produce brings brought cuts raises raised lowers lowered grows grew shrinks shrank
+    represents represent represented imply mean constitutes constitute amounts signed
+    allows allow allowed permits permit permitted
+    and or but nor so yet while whereas versus vs then
+    approximately roughly nearly almost only just about around
+    of at to by from as for into onto than with without via per near in on
+    the a an this that these those its their it which who whose where when
     """.split())
 # A parenthesized metric label reports the signed value that follows it: "(ROI
 # minus 9.1%)", "(ROI − 9.1%)". Other acronyms in parentheses are operands:
@@ -825,33 +812,54 @@ _NUMBERED_LABEL = re.compile(r"(?:table|figure|fig\.?|section|stage|step|equatio
 
 
 def _quantity_words(prefix: str) -> list[str] | None:
-    """The plain words between a trailing number-and-unit quantity and the end
-    of ``prefix``, or None when ``prefix`` does not end in a quantity phrase."""
+    """The plain words (at most four) between a trailing number-and-unit quantity
+    and the end of ``prefix``, or None when ``prefix`` does not end that way or
+    the number labels a table, step or stage ("Table 2 calls")."""
     m = re.search(r"(\S+)?\s*\d[\d,.]*\s*" + _UNIT + r"(?:/" + _UNIT + r")*((?:\s+[A-Za-z]+(?:-[A-Za-z]+)*){0,4})$",
                   prefix, re.I)
     if not m or (m.group(1) and _NUMBERED_LABEL.search(m.group(1))):
         return None
-    words = [w.lower() for w in m.group(2).split()]
-    if any(w not in _QUANTITY_PHRASE_WORDS for w in words) or (words and words[-1] not in _QUANTITY_PHRASE_HEADS):
-        return None
-    return words
+    return [w.lower() for w in m.group(2).split()]
 
 
 def _number_unit_before(prefix: str) -> bool:
-    """Whether ``prefix`` ends in a quantity, a number and a recognized unit, so
-    a minus sign or the word "minus" after it subtracts: "124 ms − 62", "124 µs
-    minus 62", "124 GiB minus 62", "124 tokens/s minus 62" (Codex gate 27 S2-3,
-    gate 28 checker S2-3, gate 29 S2-2, gate 30 S2-2). Operator words ("2 times
-    − 3"), other words ("p99 was minus 62") and numbered labels ("Table 2 calls
-    minus 62") are not quantities, so the sign stays."""
-    # Up to four plain words may name what the quantity is ("100 ms end-to-end
-    # minus", "100 ms service budget minus", "100 ms latency objective minus",
-    # "100 ms end-to-end tail target minus"), unless one of them is a verb,
-    # adverb or conjunction that introduces a new value, or the last is a
-    # preposition or determiner: "124 ms was minus 62 ms" and "a margin of
-    # minus 30 ms" keep their signs. A closed list of those words replaced the
-    # open list of nouns that gates 31 to 34 each had to extend.
-    return _quantity_words(prefix) is not None
+    """Whether ``prefix`` ends in a bare quantity, a number and a recognized unit,
+    so a minus sign or the word "minus" right after it subtracts: "124 ms −
+    62", "124 µs minus 62", "124 GiB minus 62", "124 tokens/s minus 62" (Codex
+    gate 27 S2-3, gate 28 checker S2-3, gate 29 S2-2, gate 30 S2-2). Words
+    between the quantity and the minus make it a sign or ambiguous instead (see
+    _sign_ambiguous); numbered labels ("Table 2 calls minus 62") are not
+    quantities, so the sign stays."""
+    return _quantity_words(prefix) == []
+
+
+def _words_leave_sign_ambiguous(prefix: str) -> bool:
+    words = _quantity_words(prefix)
+    return bool(words) and words[-1] not in _SIGN_INTRODUCERS
+
+
+def _sign_ambiguous(head: str) -> bool:
+    """Whether a minus before the number after ``head`` could be either sign or
+    subtraction: the word "minus", or a minus spaced on both sides, after a
+    number, a unit and one or more words. "Designers of the 100 ms service
+    budget minus 70 ms" may subtract or may give the designers a signed
+    allocation, and any noun turns into a verb with a plural subject, so no
+    word list can settle it (Codex gates 31 to 39). The checker then counts
+    the number as neither sign, and the pin fails loudly (D97). Bare "124 ms
+    minus 62 ms" subtracts; an attached "−62" after the words is the sign."""
+    head = _decode_spacing(head)
+    head = re.sub(r"\$\s*[-\u2212]\s*\$", lambda m: " " * (len(m.group(0)) - 1) + "\u2212", head)
+    m = _SIGN_WORD.search(head)
+    if m:
+        if m.group(0).lower().startswith("negative"):
+            return False
+        prefix = head[:m.start()].rstrip()
+        return not _METRIC_LABEL.search(prefix) and _words_leave_sign_ambiguous(prefix)
+    m = _SIGN_SYMBOL.search(head)
+    if m and m.end() - m.start() > 1:
+        prefix = re.sub(r"[^\S\n]+$", "", head[:m.start()])
+        return m.start() > len(prefix) and not _METRIC_LABEL.search(prefix) and _words_leave_sign_ambiguous(prefix)
+    return False
 
 
 def _sign_start(head: str) -> int | None:
@@ -919,7 +927,12 @@ def _sign_start_plain(head: str) -> int | None:
         # gate 36 S2-1/S2-2). The books hold no attached sign after such words.
         q_words = _quantity_words(prefix)
         if q_words is not None:
-            if q_words and m.start() > len(prefix) and m.end() - m.start() == 1:
+            # Right after the unit the minus subtracts ("124 ms − 62"). After
+            # words, an attached glyph is the sign, and so is a spaced one after
+            # a word that introduces the value ("124 ms is − 62 ms"); any other
+            # spaced minus is ambiguous and _value_spans counts it as neither.
+            if q_words and ((m.start() > len(prefix) and m.end() - m.start() == 1)
+                            or q_words[-1] in _SIGN_INTRODUCERS):
                 return m.start()
             return None
         word = bool(last and re.fullmatch(r"[a-z]{2,}|a|[A-Z][a-z]+", last.group(0)))  # "of", "Wait"; not x, T, TB/s
@@ -986,6 +999,8 @@ def _value_spans(pin: dict) -> list[tuple[int, int]]:
         # The sign belongs to the number, for both polarities and with the
         # file text before the quote in view (2026-12-18, Codex gates 24 S2-4
         # and 25 S2-3): see _sign_start.
+        if _sign_ambiguous(context + head):
+            continue
         sign = _sign_start(context + head)
         if negative != (sign is not None):
             continue
@@ -1171,7 +1186,12 @@ def check(pins: list[dict]) -> list[str]:
         ctx = dict(pin, _before=before[-40:])
         if not _value_in_quote(ctx):
             shown_as = pin.get("spelled") or pin["value"]
-            failures.append(f"{rel}: [{pid}] quote does not contain {shown_as!r}; the pin no longer guards its text")
+            hint = ""
+            if re.search(r"\d[\d,.]*\s*\S+(?:\s+[A-Za-z-]+)+\s+(?:minus|[-\u2212])\s", ctx["_before"] + pin["quote"], re.I):
+                hint = ("; a minus after a quantity and words can be a sign or a subtraction, so it counts as neither:"
+                        " write the subtraction with no words between (\"124 ms minus 62 ms\") or state the signed"
+                        " result after a verb (\"leaves \u221262 ms\")")
+            failures.append(f"{rel}: [{pid}] quote does not contain {shown_as!r}; the pin no longer guards its text{hint}")
             continue
         # A count does not say where the value stands: with "{\\times}224$ |"
         # refreshed to "{\\times}112$ (224 pixels wide) |" the quote still
