@@ -670,6 +670,27 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 46: spaced doubled signs, a closed emphasis pair before a space,
+# invisible joiners and braced TeX minus signs.
+@pytest.mark.parametrize("quote,before,extends", [
+    ("-128 to 127", "| INT8 | \u2212 ", True), ("-128 to 127", "| INT8 | \u2212\u2009", True),
+    ("\u22125</tspan>", '<tspan dy="-5">&#8722; ', True), ("-5 dB", "the 10 dB \u2212 ", False),
+    ("-5 dB", "gain (10) \u2212 ", False), ("-128 to 127", "| INT8 | **\u2212** ", True),
+    ("-128 to 127", "| INT8 | -\\,", True), ("-128 to 127", "| INT8 | \u2212&NoBreak;", True),
+])
+def test_spaced_second_sign_before_a_signed_quote(quote, before, extends):
+    assert rp._extends_a_number(quote, before, " x") == extends
+
+
+@pytest.mark.parametrize("head,signed", [
+    ("-5ef3, **\u2212** ", True), ("-5ef3, *\u2212* ", True), ("| **\u2212**\u2009**", True),
+    ("-5ef3, \u2212&NoBreak;", True), ("-5ef3, \u2212\u2060", True), ("-5ef3, \u2212\u200b", True),
+    ("stage-3 ${-}", True), ("stage-3 $-{}", True), ("$5{-}", False), ('.to("Hz**-', True),
+])
+def test_sign_grammar_joiners_braces_and_spaced_emphasis(head, signed):
+    assert (rp._sign_start(head) is not None) == signed
+
+
 # Codex gate 45: a second sign before a quote that opens with its own sign, a
 # sign in its own emphasis pair beside an emphasized value, and escaped
 # spacing between a sign and its digits.

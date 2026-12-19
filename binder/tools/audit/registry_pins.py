@@ -429,8 +429,13 @@ def _extends_a_number(quote: str, before: str, after: str) -> bool:
     # "−−5" or "−-128", so the shown number is no longer the pinned one (Codex
     # gate 45 S2-1). A spaced binary minus before a negative operand stays.
     if re.match(r"[-\u2212\u2011]\d", quote):
-        signs = re.sub(r"\$\s*[-\u2212]\s*\$$", "\u2212", _decode_spacing(before))
+        signs = _sign_context(before)
         if re.search(r"[-\u2212\u2011]$", signs):
+            return True
+        # Spaced too ("− -128", "−\u2009−5"), unless an operand stands before
+        # the first sign, which makes it subtraction: "10 − −5" (Codex gate 46 S2-1).
+        m = re.search(r"[-\u2212\u2011][^\S\n]+$", signs)
+        if m and not re.search(r"[\w)\]}%]$", signs[:m.start()].rstrip()):
             return True
     if quote[-1].isdigit():
         if re.match(r"(\d|[.,]\d|\{,\}\d|\\,\d|\s?(?:[%\u2030]|\\%|percent\b))", after):
@@ -767,7 +772,14 @@ def _entity_char(ref: str) -> str | None:
             return None
     if ch in ("-", "\u2212"):
         return "\u2212"
-    return " " if all(unicodedata.category(c) == "Zs" for c in ch) else None
+    # Invisible joiners and break controls ("&NoBreak;", "&ZeroWidthSpace;")
+    # keep nothing apart either (Codex gate 46 S2-3).
+    return " " if all(unicodedata.category(c) in ("Zs", "Cf") for c in ch) else None
+
+
+# Literal invisible format characters: word joiner, zero-width space and joiners,
+# byte-order mark, soft hyphen (Codex gate 46 S2-3).
+_INVISIBLE = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u00ad]")
 
 
 def _decode_spacing(text: str) -> str:
@@ -776,7 +788,8 @@ def _decode_spacing(text: str) -> str:
     def one(m):
         ch = _entity_char(m.group(1))
         return m.group(0) if ch is None else " " * (len(m.group(0)) - 1) + ch
-    return re.sub(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);", one, text)
+    text = re.sub(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);", one, text)
+    return _INVISIBLE.sub(" ", text)
 
 
 # Units a number can carry before a subtracting minus: an SI symbol with a
@@ -908,19 +921,27 @@ def _recipient_aside_ambiguous(prefix: str) -> bool:
 _ESCAPED_SPACE = re.compile(r"\\[ ,:;!>]|\\(?:q?quad|thinspace|enspace|negthinspace|medspace|thickspace)(?![A-Za-z])")
 
 
-def _strip_emphasis(head: str) -> str:
-    # Emphasis right before the number ("minus **70 ms**") does not separate it
-    # from its sign (Codex gate 40 S2-2), nor does a sign in its own emphasis
-    # pair next to an emphasized value: "**−****8 kHz**" prints "−8 kHz"
-    # (Codex gate 45 S2-2). Escaped spaces become spaces of equal length;
-    # trailing emphasis is removed, so earlier offsets are kept.
-    head = _ESCAPED_SPACE.sub(lambda m: " " * len(m.group(0)), head)
-    # A sign in a closed pair of its own ("**−**"), then emphasis up to the
-    # number; "Hz**-0.5" is a Python exponent, not emphasis.
-    m = re.search(r"(?<![\w*])(\*{1,3}|_{1,2})([-\u2212\u2011])\1(?:\*{1,3}|_{1,2})*$", head)
+def _sign_context(head: str) -> str:
+    """The text before a number, normalized for reading its sign. Offsets before
+    the sign are kept; only trailing characters are removed.
+
+    Entities, invisible joiners and Markdown or TeX escaped spaces read as the
+    characters or spaces they print; a minus in its own math span ("$-$") is the
+    sign. A sign in a closed emphasis pair of its own, then optional space and
+    value prefixes, is the sign: "**−****8 kHz**" and "**−** \\$100" print
+    "−8 kHz" and "− $100" (Codex gates 45 S2-2, 46 S2-2). Otherwise currency,
+    math openers, emphasis and "~" before the number are removed (gates 40, 43),
+    and a braced TeX minus or a minus before an empty group is the sign:
+    "${-}3{\\times}3$", "$-{}3$" (gate 46 S2-4); "$5{-}3$" still subtracts.
+    "Hz**-0.5" is a Python exponent, not emphasis."""
+    head = _ESCAPED_SPACE.sub(lambda m: " " * len(m.group(0)), _decode_spacing(head))
+    head = re.sub(r"\$\s*[-\u2212]\s*\$", lambda m: " " * (len(m.group(0)) - 1) + "\u2212", head)
+    m = re.search(r"(?<![\w*])(\*{1,3}|_{1,2})([-\u2212\u2011])\1([^\S\n]*)" + _VALUE_PREFIX.pattern[:-2] + "*$", head)
     if m:
-        return head[:m.start()] + " " * (m.start(2) - m.start()) + m.group(2)
-    return re.sub(r"(?:\*{1,3}|_{1,2})+$", "", head)
+        return head[:m.start()] + " " * (m.start(2) - m.start()) + m.group(2) + m.group(3)
+    head = _strip_value_prefix(head)
+    head = re.sub(r"\{([-\u2212])\}$", lambda m: "  " + m.group(1), head)
+    return re.sub(r"([-\u2212])\{\}$", lambda m: m.group(1), head)
 
 
 # A currency prefix, an opening math delimiter, emphasis or the approximation
@@ -944,9 +965,7 @@ def _sign_ambiguous(head: str, after: str = "") -> bool:
     word list can settle it (Codex gates 31 to 39). The checker then counts
     the number as neither sign, and the pin fails loudly (D97). Bare "124 ms
     minus 62 ms" subtracts; an attached "−62" after the words is the sign."""
-    head = _strip_emphasis(_decode_spacing(head))
-    head = re.sub(r"\$\s*[-\u2212]\s*\$", lambda m: " " * (len(m.group(0)) - 1) + "\u2212", head)
-    head = _strip_value_prefix(head)
+    head = _sign_context(head)
     m = _SIGN_WORD.search(head)
     if m:
         if m.group(0).lower().startswith("negative"):
@@ -973,9 +992,7 @@ def _sign_ambiguous(head: str, after: str = "") -> bool:
 def _sign_start(head: str) -> int | None:
     # A minus in its own math span ("$-$ 62 ms") is the same sign; space and
     # minus entities read as their characters (Codex gate 27 S2-3).
-    head = _strip_emphasis(_decode_spacing(head))
-    head = re.sub(r"\$\s*[-\u2212]\s*\$", lambda m: " " * (len(m.group(0)) - 1) + "\u2212", head)
-    return _sign_start_plain(_strip_value_prefix(head))
+    return _sign_start_plain(_sign_context(head))
 
 
 def _sign_start_plain(head: str) -> int | None:
