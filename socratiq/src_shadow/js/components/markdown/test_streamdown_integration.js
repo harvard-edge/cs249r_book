@@ -316,6 +316,3 @@ export async function testStreamdownFeatures() {
   
   console.log('🎉 All STREAMDOWN features tested!');
 }
-
-// Export test functions
-export { testStreamdownIntegration, testStreamingRenderer, testStreamdownFeatures };

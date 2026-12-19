@@ -4,7 +4,6 @@ import { validateFlashcardImport } from '../utils/import-validation.js';
 
 import { SpacedRepetitionStorageHandler } from "./storage-handler";
 import { jsonrepair } from "jsonrepair";
-// import { DuckAI } from "../../../../libs/agents/duck-ai.js";
 import { DuckAI } from "../../../libs/agents/duck-ai-cloudflare.js";
 import { getDBInstance } from "../../../libs/utils/indexDb.js";
 // import { DB_CONFIGS } from "../../../configs/db_configs_one.js";
@@ -418,7 +417,7 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
               // Update in-memory data
               this.inMemoryData.currentChapter = {
                 chapter: chapterNum,
-                title: this.getChapterTitle(chapterNum),
+                title: chaptersRequest.result.find(deck => deck.chapter === chapterNum)?.title || this.getChapterTitle(chapterNum),
               };
               this.inMemoryData.currentDeck = cards;
 
@@ -787,9 +786,19 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
               const tagStore = tx.objectStore("card_tags");
 
               chapterSet.cards.forEach((card) => {
-                cardStore.put(card);
-
-                replaceCardTags(tagStore, card.id, card.tags);
+                // IDs are global to the card store. A merge may update cards
+                // in their own deck, but must never move another deck's card.
+                const lookup = cardStore.get(card.id);
+                lookup.onsuccess = () => {
+                  if (lookup.result && lookup.result.chapter !== chapterSet.chapter) {
+                    reject(new Error("An imported card ID belongs to another deck"));
+                    return;
+                  }
+                  try {
+                    cardStore.put(card);
+                    replaceCardTags(tagStore, card.id, card.tags);
+                  } catch (error) { reject(error); }
+                };
               });
             });
 
@@ -1140,77 +1149,35 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
   // ───────────── EXPORT TO JSON ─────────────
 
   async exportToJSON() {
-    // if (this.useFallback) {
-    //   return super.exportToJSON();
-    // }
-
-    try {
-      const cards = await new Promise((resolve, reject) => {
-        const tx = this.dbManager.db.transaction("cards", "readonly");
-
-        const req = tx.objectStore("cards").getAll();
-
-        req.onsuccess = (e) => resolve(e.target.result);
-
-        req.onerror = (e) => reject(e.target.error);
-      });
-
-      for (let card of cards) {
-        card.tags = await new Promise((resolve, reject) => {
-          const tx = this.dbManager.db.transaction("card_tags", "readonly");
-
-          const index = tx.objectStore("card_tags").index("card_id");
-
-          const req = index.getAll(IDBKeyRange.only(card.id));
-
-          req.onsuccess = (e) => resolve(e.target.result.map((r) => r.tag));
-
-          req.onerror = (e) => reject(e.target.error);
-        });
-      }
-
-      const currentChapter = await new Promise((resolve, reject) => {
-        const tx = this.dbManager.db.transaction("current_chapter", "readonly");
-
-        const req = tx.objectStore("current_chapter").getAll();
-
-        req.onsuccess = (e) => resolve(e.target.result[0]);
-
-        req.onerror = (e) => reject(e.target.error);
-      });
-
-      // Organize cards by chapter.
-
-      const chapterCardSets = [];
-
-      const cardsByChapter = new Map();
-
-      cards.forEach((card) => {
-        if (!cardsByChapter.has(card.chapter)) {
-          cardsByChapter.set(card.chapter, []);
-        }
-
-        cardsByChapter.get(card.chapter).push(card);
-      });
-
-      for (const [chapter, cards] of cardsByChapter) {
-        chapterCardSets.push({ chapter: parseInt(chapter), cards });
-      }
-
-      const exportData = {
-        chapter_card_sets: chapterCardSets,
-
-        current_chapter: currentChapter || null,
-
-        exported_at: new Date().toISOString(),
-      };
-
-      return exportData;
-    } catch (error) {
-      console.error("Failed to export data to JSON:", error);
-
-      throw error;
+    await this.ensureInitialized();
+    // One read snapshot preserves deck names (including empty decks), card
+    // membership and tag associations even while another tab is editing.
+    const stores = ["chapters", "cards", "card_tags", "current_chapter"];
+    const tx = this.dbManager.db.transaction(stores, "readonly");
+    const [chapters, cards, tags, selected] = await Promise.all(stores.map(name =>
+      new Promise((resolve, reject) => {
+        const request = tx.objectStore(name).getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      })
+    ));
+    const decks = new Map(chapters.map(({chapter, title}) => [chapter, {chapter, title, cards: []}]));
+    const tagsById = new Map();
+    for (const {card_id, tag} of tags) {
+      if (!tagsById.has(card_id)) tagsById.set(card_id, new Set());
+      tagsById.get(card_id).add(tag);
     }
+    for (const card of cards) {
+      if (!decks.has(card.chapter)) decks.set(card.chapter, {chapter: card.chapter, cards: []});
+      const values = tagsById.get(card.id);
+      decks.get(card.chapter).cards.push({...card, tags: values ? [...values] : card.tags || []});
+    }
+    const active = chapters.find(deck => deck.is_current === 1);
+    return {
+      chapter_card_sets: Array.from(decks.values()),
+      current_chapter: active || selected.find(deck => decks.has(deck.chapter)) || null,
+      exported_at: new Date().toISOString(),
+    };
   }
 
   // ───────────── EXEC (Stub – not applicable in IndexedDB) ─────────────
@@ -2121,47 +2088,18 @@ This app helps you learn material by creating flashcards and tracking your progr
         throw chapterError;
       }
 
-      // KAI NEEDS TO FIX THIS HOW DOES SQLITE GET CURRENT CHAPTER?
-      // If no chapters exist, create initial deck or use localStorage chapter
-      if (currentChapter.length === 0) {
-        // if (localStorageChapter) {
-        //     console.log("📦 IDB Using chapter from localStorage:", localStorageChapter);
-        //     currentChapter = [localStorageChapter];
-        // } else {
-        // PHASE 1: Disabled automatic initial deck creation
-        // const initialData = await this.createInitialDeck();
-        // if (initialData) {
-        //   console.trace(
-        //     "🎉 IDB Initial deck created successfully",
-        //     initialData
-        //   );
-        //   return initialData;
-        // }
-        // }
-      }
-      // PHASE 1: Removed line that was overriding database chapters with localStorage chapter
-      // currentChapter = [localStorageChapter];
+      // A saved deck selection takes priority over legacy page metadata.
+      // Never infer the identity of a user deck from a textbook chapter number.
+      const selected = currentChapter.find(c => c.is_current === 1)
+        || currentChapter.find(c => c.chapter === localStorageChapter?.chapter)
+        || currentChapter[0];
+      const emptyLibrary = !currentChapter.length;
+      currentChapter = selected ? {chapter: selected.chapter, title: selected.title}
+        : {chapter: 0, title: "Introduction"};
 
-      let current = currentChapter.find((c) => c.is_current === 1);
-
-      // If no current chapter found, use localStorage or default to Introduction
-      if (!current && localStorageChapter) {
-        current = localStorageChapter;
-        console.log("📦 IDB Using localStorage chapter as current:", current);
-      }
-
-      !current &&
-        console.warn(
-          "🚨 IDB No current chapter found, defaulting to Introduction..."
-        );
-
-      console.log("🔄 IDB Current chapter:", currentChapter, current);
-      currentChapter = {
-        chapter: current?.chapter || 0,
-        title: current?.title || "Introduction",
-      };
-
-      this.inMemoryData.currentChapter = currentChapter || null;
+      this.inMemoryData.currentChapter = currentChapter;
+      this.inMemoryData.currentDeck = [];
+      this.inMemoryData.allTags = new Set();
 
       // Load all cards
       let cards;
@@ -2238,7 +2176,8 @@ This app helps you learn material by creating flashcards and tracking your progr
       console.log("🔄 IDB Returning data to modal:", this.inMemoryData);
       const returnData = {
         currentChapter: currentChapter,
-        chapterSets: chapterMap, // We'll populate this
+        chapterSets: chapterMap,
+        emptyLibrary: emptyLibrary && cards.length === 0,
         flashcards: cards || [],
         allTags: Array.from(this.inMemoryData.allTags),
         reviewHistory: this.inMemoryData.reviewHistory,

@@ -94,6 +94,14 @@ function create(options) {
   });
 }
 
+function readBucket(hashIndexStore, hash) {
+  return new Promise((resolve, reject) => {
+    const request = hashIndexStore.get(hash);
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () => reject(request.error);
+  });
+}
+
 class VectorDB {
   #objectStore;
   #vectorPath;
@@ -119,16 +127,23 @@ class VectorDB {
   }
 
 
+  // Keep both stores in one active transaction without an extra async turn.
+  #stores(db, mode) {
+    const index = `${this.#objectStore}_hashIndex`;
+    const transaction = db.transaction([this.#objectStore, index], mode);
+    return {
+      store: transaction.objectStore(this.#objectStore),
+      hashIndexStore: transaction.objectStore(index),
+    };
+  }
+
 async insert(object) {
   const vector = object[this.#vectorPath];
   if (!Array.isArray(vector) && !(vector instanceof Int8Array)) {
       throw new Error(`${this.#vectorPath} on 'object' is expected to be an Array or Int8Array`);
   }
 
-  const db = await this.#db;
-  const transaction = db.transaction([this.#objectStore, `${this.#objectStore}_hashIndex`], "readwrite");
-  const store = transaction.objectStore(this.#objectStore);
-  const hashIndexStore = transaction.objectStore(`${this.#objectStore}_hashIndex`);
+  const {store, hashIndexStore} = this.#stores(await this.#db, "readwrite");
 
   try {
       const request = store.add(object);
@@ -140,11 +155,7 @@ async insert(object) {
       // Compute hashes for all tables
       const hashes = this.#lsh.hashVector(vector);
       for (let hash of hashes) {
-          const bucket = await new Promise((resolve, reject) => {
-              const indexRequest = hashIndexStore.get(hash);
-              indexRequest.onsuccess = () => resolve(indexRequest.result || []);
-              indexRequest.onerror = () => reject(indexRequest.error);
-          });
+          const bucket = await readBucket(hashIndexStore, hash);
 
           // Add the new vector key to the bucket
           bucket.push(result);
@@ -169,10 +180,7 @@ async delete(key) {
       throw new Error("Unable to delete object without a key");
   }
 
-  const db = await this.#db;
-  const transaction = db.transaction([this.#objectStore, `${this.#objectStore}_hashIndex`], "readwrite");
-  const store = transaction.objectStore(this.#objectStore);
-  const hashIndexStore = transaction.objectStore(`${this.#objectStore}_hashIndex`);
+  const {store, hashIndexStore} = this.#stores(await this.#db, "readwrite");
 
   const object = await new Promise((resolve, reject) => {
       const request = store.get(key);
@@ -199,11 +207,7 @@ async delete(key) {
 }
 
 async removeFromBucket(hashIndexStore, key, hashKey) {
-  const bucket = await new Promise((resolve, reject) => {
-      const request = hashIndexStore.get(hashKey);
-      request.onsuccess = () => resolve(request.result || []);
-      request.onerror = () => reject(request.error);
-  });
+  const bucket = await readBucket(hashIndexStore, hashKey);
 
   const index = bucket.indexOf(key);
   if (index !== -1) {
@@ -231,10 +235,7 @@ async update(key, object) {
       throw new Error(`${this.#vectorPath} on 'object' is expected to be an Array or Int8Array`);
   }
 
-  const db = await this.#db;
-  const transaction = db.transaction([this.#objectStore, `${this.#objectStore}_hashIndex`], "readwrite");
-  const store = transaction.objectStore(this.#objectStore);
-  const hashIndexStore = transaction.objectStore(`${this.#objectStore}_hashIndex`);
+  const {store, hashIndexStore} = this.#stores(await this.#db, "readwrite");
 
   const currentObjectRequest = store.get(key);
 
@@ -299,19 +300,12 @@ async query(queryVector, options = { limit: 10 }) {
   let resultObjects = [];
 
   try {
-      const db = await this.#db;
-      const transaction = db.transaction([this.#objectStore, `${this.#objectStore}_hashIndex`], "readonly");
-      const store = transaction.objectStore(this.#objectStore);
-      const hashIndexStore = transaction.objectStore(`${this.#objectStore}_hashIndex`);
+      const {store, hashIndexStore} = this.#stores(await this.#db, "readonly");
 
       // Compute hashes for all tables
       const hashes = this.#lsh.hashVector(queryVector);
       for (let hash of hashes) {
-          const bucket = await new Promise((resolve, reject) => {
-              const indexRequest = hashIndexStore.get(hash);
-              indexRequest.onsuccess = () => resolve(indexRequest.result || []);
-              indexRequest.onerror = () => reject(indexRequest.error);
-          });
+          const bucket = await readBucket(hashIndexStore, hash);
 
           // Process each key in the bucket if not already processed
           for (let key of bucket) {

@@ -1,5 +1,5 @@
 // chapterMapService.js - Book-agnostic chapter system using chapterMap data
-import { getAllChapterMapEntries } from '../../libs/utils/tocExtractor.js';
+import { getAllChapterMapEntries, normalizeUrl } from '../../libs/utils/tocExtractor.js';
 import { getDBInstance } from '../../libs/utils/indexDb.js';
 import { formatChapterTaxonomyPrompt, resolveChapterTaxonomy } from '../../../../src_shared/taxonomy-map.js';
 
@@ -143,33 +143,19 @@ export async function getChaptersFromChapterMap() {
             return [];
         }
 
-        // Filter out non-content pages (like index pages, etc.)
-        const contentPages = chapterMapEntries.filter(page => {
-            // Skip pages that are likely not content chapters
-            const skipPatterns = [
-                /index\.html?$/i,
-                /table.of.contents/i,
-                /toc/i,
-                /preface/i,
-                /introduction/i
-            ];
-            
-            return !skipPatterns.some(pattern => 
-                pattern.test(page.url) || pattern.test(page.title)
-            );
-        });
-
-        // Sort pages by title (assuming they contain numbers)
-        const sortedPages = contentPages.sort((a, b) => {
-            const aNumbers = a.title.match(/\d+/g);
-            const bNumbers = b.title.match(/\d+/g);
-            
-            if (aNumbers && bNumbers) {
-                return parseInt(aNumbers[0]) - parseInt(bNumbers[0]);
-            }
-            
-            return a.title.localeCompare(b.title);
-        });
+        // Published HTML can use the book title on every chapter. Filter
+        // structural paths only, so an Introduction chapter remains eligible.
+        const sortedPages = chapterMapEntries.flatMap(page => {
+            if (!page.url) return [];
+            const path = new URL(page.url).pathname;
+            if (/\/(frontmatter|backmatter|parts)(?:\/|$)/i.test(path) ||
+                /\/(?:vol\d+|index\.html?|(?:toc|table-of-contents|preface)(?:\.html?)?)\/?$/i.test(path) || path === '/') return [];
+            const volume = path.match(/\/vol([1-9]\d{0,2})(?:\/|$)/i)?.[1];
+            const heading = page.tocData?.find(item => item.level === 1)?.text?.trim();
+            const slug = path.split('/').filter(Boolean).pop()?.replace(/\.html?$/i, '').replace(/[_-]+/g, ' ');
+            const name = heading || (/^\d+ /.test(slug) ? slug : page.title) || slug || 'Untitled';
+            return [{...page, title: volume ? 'Vol. ' + volume + ' · ' + name : name}];
+        }).sort((a, b) => a.title.localeCompare(b.title, 'en', {numeric: true}));
 
         // Transform to dashboard format
         const chapters = sortedPages.map((page, index) => {
@@ -197,6 +183,22 @@ export async function getChaptersFromChapterMap() {
     }
 }
 
+// Legacy quizzes may identify a section only by title. Match those titles
+// locally even while old excerpts are quarantined from the knowledge graph.
+// Only the aggregate score leaves this module, never the matching headings.
+async function pagesForScoring(db) {
+    const pages = await db.getAll('chapterMap');
+    return pages.map(({url, title, lastUpdated, tocData, toc}) => {
+        const headings = tocData ?? toc;
+        return {
+            url: normalizeUrl(url), title, lastUpdated,
+            tocData: Array.isArray(headings)
+                ? headings.map(heading => ({text: heading?.text || heading?.title}))
+                : [],
+        };
+    });
+}
+
 /**
  * Get chapter progress data using chapterMap instead of hardcoded chapters
  * @returns {Promise<Map>} - Map of chapter progress data
@@ -211,7 +213,7 @@ export async function getChapterProgressFromChapterMap() {
         // Get quiz scores, chapterMap data, page completions, and cumulative quiz scores
         const [quizScores, chapterMapEntries, pageCompletions, cumulativeQuizScores] = await Promise.all([
             dbManager.getAll('quizHighScores'),
-            getAllChapterMapEntries(),
+            pagesForScoring(dbManager),
             dbManager.getAll('pageCompletions').catch(() => []), // Handle case where store doesn't exist yet
             dbManager.getAll('cumulativeQuizScores').catch(() => []) // Handle case where store doesn't exist yet
         ]);

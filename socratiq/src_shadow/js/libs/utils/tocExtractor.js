@@ -1,21 +1,18 @@
-/**
- * TOC (Table of Contents) Extractor Utility
- * 
- * This utility extracts the table of contents from the current page using native DOM methods
- * and logs it to the console. It's designed to run fast without blocking app load.
- * 
- * The extracted TOC will be used later to build a knowledge graph.
- * 
- * Features:
- * - No external dependencies
- * - Works without requiring heading IDs
- * - Efficient native DOM traversal
- * - Handles dynamic content loading
- * - Backward compatible API
- */
-
+// The graph can reuse these snippets in a later AI quiz. Treat the cache
+// as a collection of public book excerpts, never as a snapshot of the UI.
+import { getCurrentPageUrl, readableParagraphText, extractReadableBookText } from "../../utils/textExtractor.js";
 import { getDBInstance } from "./indexDb.js";
 import { resolveChapterTaxonomy } from "../../../../src_shared/taxonomy-map.js";
+
+// Older extractions included learner controls, hidden answers and URL
+// parameters. Keep page identity for quiz progress, but do not expose stale
+// headings or snippets to the graph. Revisiting rebuilds the cached record.
+const excerptVersion = 2;
+function safeChapter(entry) {
+  const url = normalizeUrl(entry.url);
+  const fresh = entry.excerptVersion === excerptVersion && Array.isArray(entry.tocData);
+  return {...entry, url, originalUrl: url, content: '', tocData: fresh ? entry.tocData : []};
+}
 
 // Guard to prevent duplicate TOC extractions
 let tocExtractionInProgress = false;
@@ -40,13 +37,11 @@ export async function extractPageTOC(options = {}) {
     // Default configuration
     const defaultOptions = {
       // Where to grab the headings to build the table of contents
-      contentSelector: 'body',
+      contentSelector: document.querySelector('main#quarto-document-content') ? 'main#quarto-document-content' : 'body',
       // Which headings to grab inside of the contentSelector element
       headingSelector: 'h1, h2, h3, h4, h5, h6',
       // For headings inside relative or absolute positioned containers within content
       hasInnerContainers: true,
-      // Include HTML in the extracted data
-      includeHtml: false,
       // Wait time for dynamic content to load
       waitTime: 100,
       // Maximum retries for finding headings
@@ -78,7 +73,15 @@ export async function extractPageTOC(options = {}) {
               nextElement.tagName === 'SECTION' ||
               nextElement.tagName === 'ARTICLE') {
             
-            const elementText = nextElement.textContent.trim();
+            // Quarto commonly follows a chapter title with slide links and
+            // a margin illustration before the introductory section. Prefer
+            // its paragraphs to navigation labels and interactive controls.
+            const paragraphs = nextElement.querySelectorAll(':scope > p');
+            const elementText = nextElement.matches('.chapter-slides, .column-margin, [data-mlsys-explore]')
+              ? ''
+              : nextElement.tagName === 'SECTION' && paragraphs.length
+                ? Array.from(paragraphs).slice(0, 4).map(readableParagraphText).join(' ')
+                : readableParagraphText(nextElement);
             if (elementText) {
               // Split into sentences (rough approximation)
               const sentences = elementText.split(/[.!?]+/).filter(s => s.trim().length > 0);
@@ -146,8 +149,10 @@ export async function extractPageTOC(options = {}) {
         if (heading.offsetParent === null) return;
         if (heading.id === 'toc-title' || heading.closest('nav#TOC, #TOC, #quarto-margin-sidebar, .sidebar, #socratiq-reader, #widget-chat-container')) return;
         
-        // Get heading text (strip HTML if includeHtml is false)
-        const text = config.includeHtml ? heading.innerHTML : heading.textContent.trim();
+        // Quarto puts the chapter title inside a header (normally chrome).
+        // Keep that title but never serialize raw markup or link attributes.
+        const text = heading.matches('#title-block-header > h1')
+          ? extractReadableBookText(heading) : readableParagraphText(heading);
         
         // Skip empty headings
         if (!text) return;
@@ -287,56 +292,11 @@ export async function extractTOCWithDebug(options = {}) {
     maxRetries: 5, // More retries for dynamic content
   };
   
-  const callId = Math.random().toString(36).substr(2, 9);
-  
   const result = await extractPageTOC(debugOptions);
-  
-      // Save TOC data to chapterMap table
-    if (result.length > 0) {
-      const currentUrl = window.location.href;
-      const currentTitle = document.title;
-      
-      console.log(`🔄 [${callId}] About to save TOC data to chapterMap...`);
-      console.log(`📊 [${callId}] TOC data:`, {
-        url: currentUrl,
-        title: currentTitle,
-        headingCount: result.length,
-        firstHeading: result[0] ? result[0].text : 'N/A'
-      });
-      
-      // Test database connection before attempting to save
-      console.log(`🔍 [${callId}] Testing database connection for TOC operations...`);
-      const dbTestResult = await testTOCDatabaseConnection();
-      if (!dbTestResult) {
-        console.error(`❌ [${callId}] Database test failed, skipping TOC save`);
-        return result;
-      }
-      
-      // Check if we should extract TOC for this URL first
-      const shouldExtract = await shouldExtractTOC(currentUrl);
-      console.log(`🔍 [${callId}] Should extract TOC:`, shouldExtract);
-      
-      if (shouldExtract) {
-        try {
-          const saveResult = await saveTOCToChapterMap(result, currentUrl, currentTitle);
-          if (saveResult) {
-            console.log(`💾 [${callId}] TOC data saved to chapterMap successfully`);
-            console.log(`🔗 [${callId}] Normalized URL: ${normalizeUrl(currentUrl)}`);
-          } else {
-            console.error(`❌ [${callId}] TOC data save returned false`);
-          }
-        } catch (error) {
-          console.error(`❌ [${callId}] Failed to save TOC to chapterMap:`, error);
-          console.error(`❌ [${callId}] Error stack:`, error.stack);
-        }
-      } else {
-        console.log(`⏭️ [${callId}] TOC extraction skipped - data is fresh`);
-        console.log(`🔗 [${callId}] Normalized URL: ${normalizeUrl(currentUrl)}`);
-      }
-    } else {
-      console.log(`📝 [${callId}] No TOC data to save (result.length = ${result.length})`);
-    }
-  
+  const url = getCurrentPageUrl();
+  if (result.length && await shouldExtractTOC(url)) {
+    await saveTOCToChapterMap(result, url, document.title);
+  }
   return result;
 }
 
@@ -421,7 +381,7 @@ export function normalizeUrl(url) {
     return `${urlObj.protocol}//${urlObj.host}${urlObj.pathname}`;
   } catch (error) {
     console.warn('Error normalizing URL:', error);
-    return url; // Return original URL if parsing fails
+    return '';
   }
 }
 
@@ -433,81 +393,28 @@ export function normalizeUrl(url) {
  * @returns {Promise<boolean>} Success status
  */
 export async function saveTOCToChapterMap(tocData, url, title) {
-  let db = null;
-  
   try {
-    if (!tocData || tocData.length === 0) {
-      console.log('📝 No TOC data to save');
-      return false;
-    }
-
-    db = await getDBInstance();
-    if (!db) {
-      console.error('❌ Database not available for saving TOC');
-      console.error('❌ Database instance:', db);
-      return false;
-    }
-
-    // Verify the chapterMap store exists
-    if (!db.db.objectStoreNames.contains('chapterMap')) {
-      console.error('❌ chapterMap store does not exist in database');
-      console.error('❌ Available stores:', Array.from(db.db.objectStoreNames));
-      return false;
-    }
-
-    // Normalize the URL to prevent duplicates from query parameters
     const normalizedUrl = normalizeUrl(url);
-    const tax = resolveChapterTaxonomy(url);
-    
-    const chapterMapEntry = {
-      url: normalizedUrl, // Use normalized URL as the key
-      originalUrl: url, // Keep original URL for reference
+    if (!normalizedUrl || !tocData?.length) return false;
+    const db = await getDBInstance();
+    if (!db?.db?.objectStoreNames.contains('chapterMap')) return false;
+    const tax = resolveChapterTaxonomy(normalizedUrl);
+    await db.put('chapterMap', {
+      url: normalizedUrl,
+      originalUrl: normalizedUrl,
+      excerptVersion,
       title: title || document.title || 'Untitled',
-      tocData: tocData,
+      tocData,
       lastUpdated: new Date().toISOString(),
       headingCount: tocData.length,
-      // Add some metadata
-      pageType: url.includes('socratiq.html') ? 'socratiq' : 'external',
-      domain: tax ? `${tax.primaryGroup} · ${tax.subjects.slice(0, 3).join(', ')}` : new URL(url).hostname,
+      pageType: normalizedUrl.includes('socratiq.html') ? 'socratiq' : 'external',
+      domain: tax ? `${tax.primaryGroup} · ${tax.subjects.slice(0, 3).join(', ')}` : new URL(normalizedUrl).hostname,
       taxonomyGroup: tax ? tax.primaryGroup : null,
       taxonomySubjects: tax ? tax.subjects : []
-    };
-
-    console.log(`🔄 Attempting to save TOC to chapterMap:`, {
-      originalUrl: url,
-      normalizedUrl: normalizedUrl,
-      title: title,
-      headingCount: tocData.length,
-      storeExists: db.db.objectStoreNames.contains('chapterMap'),
-      entryData: chapterMapEntry
     });
-
-    // Save to chapterMap table (will replace if normalized URL exists)
-    const saveResult = await db.put('chapterMap', chapterMapEntry);
-    console.log(`🔄 Save operation result:`, saveResult);
-    
-    // Verify the save by immediately reading it back using normalized URL
-    const verifyResult = await db.get('chapterMap', normalizedUrl);
-    console.log(`🔍 Verification read result:`, verifyResult);
-    
-    if (verifyResult) {
-      console.log(`💾 TOC saved to chapterMap for normalized URL: ${normalizedUrl}`);
-      console.log(`📊 Saved ${tocData.length} headings for "${title}"`);
-      console.log(`🔗 Original URL: ${url}`);
-      return true;
-    } else {
-      console.error(`❌ TOC save verification failed - data not found after save`);
-      return false;
-    }
-    
+    return true;
   } catch (error) {
-    console.error('❌ Error saving TOC to chapterMap:', error);
-    console.error('❌ Error details:', error.message, error.stack);
-    console.error('❌ Database state:', {
-      hasDB: !!db,
-      hasDBInstance: !!db?.db,
-      storeNames: db?.db ? Array.from(db.db.objectStoreNames) : 'N/A'
-    });
+    console.error('Error saving chapter headings:', error);
     return false;
   }
 }
@@ -532,8 +439,8 @@ export async function getTOCFromChapterMap(url) {
       return null;
     }
 
-    const entry = await db.get('chapterMap', url);
-    return entry || null;
+    const entry = await db.get('chapterMap', normalizeUrl(url));
+    return entry ? safeChapter(entry) : null;
   } catch (error) {
     console.error('❌ Error retrieving TOC from chapterMap:', error);
     console.error('❌ Error details:', error.message, error.stack);
@@ -561,7 +468,7 @@ export async function getAllChapterMapEntries() {
     }
 
     const entries = await db.getAll('chapterMap');
-    return entries || [];
+    return (entries || []).map(safeChapter);
   } catch (error) {
     console.error('❌ Error retrieving all chapter map entries:', error);
     console.error('❌ Error details:', error.message, error.stack);
@@ -581,7 +488,7 @@ export async function shouldExtractTOC(url, maxAgeHours = 24) {
     const normalizedUrl = normalizeUrl(url);
     const existingEntry = await getTOCFromChapterMap(normalizedUrl);
     
-    if (!existingEntry) {
+    if (!existingEntry?.tocData.length) {
       console.log(`🆕 No existing TOC found for normalized URL: ${normalizedUrl}`);
       return true;
     }
@@ -590,7 +497,7 @@ export async function shouldExtractTOC(url, maxAgeHours = 24) {
     const now = new Date();
     const ageHours = (now - lastUpdated) / (1000 * 60 * 60);
     
-    if (ageHours > maxAgeHours) {
+    if (!Number.isFinite(ageHours) || ageHours < 0 || ageHours > maxAgeHours) {
       console.log(`⏰ TOC is ${ageHours.toFixed(1)} hours old, re-extracting for normalized URL: ${normalizedUrl}`);
       return true;
     }
@@ -692,7 +599,7 @@ export async function cleanupDuplicateChapterMapEntries() {
     }
 
     // Get all entries
-    const allEntries = await getAllChapterMapEntries();
+    const allEntries = await db.getAll('chapterMap');
     console.log(`📊 Found ${allEntries.length} total entries to analyze`);
 
     // Group entries by normalized URL
@@ -745,7 +652,7 @@ export async function cleanupDuplicateChapterMapEntries() {
         const updatedEntry = {
           ...keepEntry,
           url: normalizedUrl,
-          originalUrl: keepEntry.url
+          originalUrl: normalizedUrl
         };
         await db.put('chapterMap', updatedEntry);
         console.log(`🔄 Updated entry to use normalized URL: ${normalizedUrl}`);
@@ -781,7 +688,7 @@ export async function forceTOCExtractionAndSave() {
   console.log('🔄 Manually triggering TOC extraction and save...');
   
   try {
-    const currentUrl = window.location.href;
+    const currentUrl = getCurrentPageUrl();
     const currentTitle = document.title;
     
     console.log('📊 Current page info:', {

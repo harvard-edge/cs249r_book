@@ -2,19 +2,28 @@
 // Local source fixture; no provider calls or shared bundle build.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {spawn,execFileSync} from 'node:child_process';
+import {createServer} from 'vite';
+import {fileURLToPath} from 'node:url';
+import {execFileSync} from 'node:child_process';
 import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {testBrowser} from './legacy-test-browser.mjs';
 const output=resolve(process.env.SOCRATIQ_TEST_RECEIPT_DIR||'/tmp/socratiq-sidebar-redteam');
 test('imported title question and tag stay literal and inert in both production sidebar renderers',{timeout:90000},async()=>{
- await mkdir(output,{recursive:true});const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','--config','vite.config.dev.mjs','--host','127.0.0.1','--port','4201','--strictPort'],{cwd:new URL('..',import.meta.url),stdio:'ignore'});let browser;
+ await mkdir(output,{recursive:true});
+ // A local preview may already own a fixed port. Always test our Vite instance.
+ const server = await createServer({
+   configFile: fileURLToPath(new URL('../vite.config.dev.mjs', import.meta.url)),
+   server: {port: 0, open: false},
+ });
+ let browser;
  try{
-  for(let attempt=0;attempt<100;attempt++){try{if((await fetch('http://127.0.0.1:4201')).ok)break;}catch{}await new Promise(resolve=>setTimeout(resolve,100));}
+  await server.listen();
+  const origin = new URL(server.resolvedUrls.local[0]).origin;
   browser=await testBrowser.launch({headless:true});const page=await browser.newPage();const blocked=[];
-  await page.route('**/*',route=>{const url=new URL(route.request().url());if(url.href==='http://127.0.0.1:4201/sidebar-audit')return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><title>Constructed sidebar import fixture</title></head><body><h1>Constructed sidebar import fixture</h1><div id="host"></div></body></html>'});if(url.hostname==='127.0.0.1')return route.continue();blocked.push(url.origin);return route.abort();});
-  await page.goto('http://127.0.0.1:4201/sidebar-audit');
+  await page.route('**/*',route=>{const url=new URL(route.request().url());if(url.href===origin + '/sidebar-audit')return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><title>Constructed sidebar import fixture</title></head><body><h1>Constructed sidebar import fixture</h1><div id="host"></div></body></html>'});if(url.origin===origin)return route.continue();blocked.push(url.origin);return route.abort();});
+  await page.goto(origin + '/sidebar-audit');
   const result=await page.evaluate(async()=>{
    const {SpacedRepetitionIndexDBHandler}=await import('/js/components/spaced_repetition/handlers/spaced-repetition-indexdb.js');
    const {SpacedRepetitionModal}=await import('/js/components/spaced_repetition/spaced-repetition-modal-handler.js');
@@ -47,5 +56,5 @@ test('imported title question and tag stay literal and inert in both production 
   assert.equal(result.storedChapters.find(chapter=>chapter.chapter===876).title,result.input.chapter_card_sets[0].title);
   for(const name of ['modal','ui']){const raw=result[name];assert.equal(raw.active,0,`${name} creates active imported HTML`);assert.deepEqual(raw.executed,{title:false,question:false,tag:false});assert(raw.chapterText.includes(result.input.chapter_card_sets[0].title));assert(raw.tagText.includes(result.input.chapter_card_sets[0].cards[0].tags[0]));assert(raw.tags.includes(result.input.chapter_card_sets[0].cards[0].tags[0]));}
   assert(result.modal.chapterText.includes(result.input.chapter_card_sets[0].cards[0].question));
- }finally{await browser?.close();server.kill();}
+ }finally{await browser?.close();await server.close();}
 });

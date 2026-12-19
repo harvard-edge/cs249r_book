@@ -1448,7 +1448,7 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
 /* Existing Chart.js labels use a dark ink color; keep their drawing surface light. */
 :host([data-socratiq-theme="dark"]) .stats-body canvas { background-color: white; }
 /* These sibling overlays must cover the workspace's z-9999 wrapper. */
-.stats-modal, .verification-modal, #socratiq-knowledge-graph-modal, #helpModal {
+.stats-modal, .verification-modal, #socratiq-knowledge-graph-modal, #helpModalOverlay, #myModal {
   z-index: 100001 !important;
 }
 #chapterList button[data-chapter] { gap: 8px; }

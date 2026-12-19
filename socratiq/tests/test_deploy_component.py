@@ -1,0 +1,258 @@
+"""Exercise production scripts against isolated local Git and HTTP fixtures."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import deploy_component as deploy  # noqa: E402
+
+
+class DeploymentTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.root = self.base / "destination"
+        self.source = self.base / "component"
+        self.source.mkdir()
+        self.package("1.2.3")
+        self.root.mkdir()
+        self.git("init", "-q", "-b", "gh-pages")
+        self.git("config", "user.email", "fixture@example.org")
+        self.git("config", "user.name", "Fixture")
+        for folder in deploy.EMBEDS:
+            path = self.root / folder
+            path.mkdir(parents=True)
+            volume = folder.parts[0]
+            (self.root / volume / "index.html").write_text(
+                f'<script src="./shared/assets/scripts/socratiq/reader.js" data-volume="{volume}" defer></script>'
+            )
+            for name in (*deploy.BUNDLES, "unrelated.txt"):
+                (path / name).write_text("before")
+        (self.root / "CNAME").write_text("example.org")
+        self.git("add", ".")
+        self.git("commit", "-qm", "fixture")
+
+    def test_preview_requires_identical_bundles_and_manifest_in_each_volume(self):
+        files = {deploy.SITES["main"] + (folder / name).as_posix(): (self.source / name).read_bytes()
+                 for folder in deploy.EMBEDS for name in deploy.FILES}
+        with patch.object(deploy, "urlopen", side_effect=lambda req, timeout: BytesIO(files[req.full_url])):
+            deploy.verify_preview(self.source)
+            for path, data in files.items():
+                files[path] = data + b"drift"
+                with self.assertRaisesRegex(ValueError, "Preview mismatch"):
+                    deploy.verify_preview(self.source)
+                files[path] = data
+
+    def git(self, *args):
+        return deploy.git(self.root, *args)
+
+    def package(self, version, content="fixture"):
+        manifest = {"component": "socratiq", "version": version, "schemaVersion": 1, "files": {}}
+        for name in deploy.BUNDLES:
+            data = f"/*! SocratiQ {version} */\n// {name} {content}".encode()
+            (self.source / name).write_bytes(data)
+            manifest["files"][name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+        (self.source / "release.json").write_text(json.dumps(manifest))
+
+    def test_live_scope_noop_immutable_archive_and_rollback(self):
+        self.assertEqual(deploy.stage(self.root, "gh-pages", self.source), "1.2.3")
+        paths = self.git("diff", "--cached", "--name-only").splitlines()
+        self.assertEqual(set(paths), {
+            str(folder / name)
+            for folder in (*deploy.EMBEDS, deploy.archive("1.2.3"), deploy.archive(deploy.BOOTSTRAP))
+            for name in deploy.FILES
+        })
+        with self.assertRaisesRegex(ValueError, "contents"):
+            deploy.read_release(self.root / deploy.EMBEDS[0])
+        for folder in deploy.EMBEDS:
+            self.assertEqual(deploy.read_release(self.root / folder, allow_extra=True),
+                             deploy.read_release(self.source))
+        self.git("commit", "-qm", "first")
+        deploy.stage(self.root, "gh-pages", self.source)
+        self.assertFalse(self.git("status", "--porcelain"))
+        self.package("1.2.3", "different")
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.package("1.2.4")
+        deploy.stage(self.root, "gh-pages", self.source)
+        self.git("commit", "-qm", "second")
+        deploy.stage(self.root, "gh-pages", self.source, "1.2.3")
+        self.assertFalse(self.git("diff", "HEAD^", "--", "vol1", "vol2", "vol3", "vol4"))
+        self.assertFalse(self.git("diff", "--cached", "--", "socratiq"))
+
+    def test_new_promotion_stops_on_damaged_pin_but_recovery_still_works(self):
+        deploy.stage(self.root, "gh-pages", self.source)
+        self.git("commit", "-qm", "first")
+        path = self.root / deploy.EMBEDS[-1] / "study.js"
+        path.write_bytes(path.read_bytes() + b"drift")
+        self.git("commit", "-qam", "drift")
+        self.package("1.2.4")
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.assertFalse(self.git("status", "--porcelain"))
+        deploy.stage(self.root, "gh-pages", self.source, "1.2.3")
+        self.assertFalse(self.git("diff", "HEAD^", "--", "vol4"))
+
+    def test_bootstrap_recovers_the_exact_original_pair(self):
+        self.package(deploy.BOOTSTRAP)
+        with self.assertRaisesRegex(ValueError, "Reserved"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.package("1.2.3")
+        deploy.stage(self.root, "gh-pages", self.source)
+        self.git("commit", "-qm", "bootstrap")
+        deploy.stage(self.root, "gh-pages", self.source, deploy.BOOTSTRAP)
+        self.assertFalse(self.git("diff", "--cached", "--", "socratiq"))
+        for folder in deploy.EMBEDS:
+            version, bundle = deploy.read_release(self.root / folder, allow_extra=True)
+            self.assertEqual(version, deploy.BOOTSTRAP)
+            for name in deploy.BUNDLES:
+                self.assertEqual(bundle[name], b"before")
+
+    def test_mismatched_unversioned_bundles_block_first_release(self):
+        (self.root / deploy.EMBEDS[-1] / "reader.js").write_text("different")
+        self.git("commit", "-qam", "drift")
+        with self.assertRaisesRegex(ValueError, "Unpinned bundles differ"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.assertFalse(self.git("status", "--porcelain"))
+
+    def test_push_script_local_mirror_and_public_byte_checks(self):
+        self.git("branch", "-m", "main")
+        remote = self.base / "mirror.git"
+        self.git("init", "--bare", "-q", str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        deploy.stage(self.root, "main", self.source)
+        self.assertFalse((self.root / "socratiq").exists())
+        env = dict(os.environ, GITHUB_SHA="fixture", VERSION="1.2.3",
+                   GITHUB_STEP_SUMMARY=str(self.base / "summary"))
+        subprocess.run(["bash", SCRIPTS / "deploy_push.sh", "main"], cwd=self.base, env=env, check=True)
+        revision = self.git("rev-parse", "HEAD")
+        self.assertEqual(deploy.git(remote, "rev-parse", "main"), revision)
+
+        def serve(request, timeout):
+            relative = request.full_url.removeprefix(deploy.SITES["main"]).split("?")[0]
+            return BytesIO((self.root / relative).read_bytes())
+
+        with patch.object(deploy, "urlopen", side_effect=serve):
+            self.assertTrue(deploy.matches_public(self.root, "main", revision))
+        with patch.object(deploy, "urlopen", return_value=BytesIO(b"old")):
+            self.assertFalse(deploy.matches_public(self.root, "main", revision))
+
+    def test_pages_build_requested_for_old_revision_and_verified_after_completion(self):
+        revision = self.git("rev-parse", "HEAD")
+        latest = {"commit": revision, "status": "built"}
+        with patch.object(deploy, "pages_api", side_effect=[
+            {"commit": "previous", "status": "built"}, {}, latest
+        ]) as api, patch.object(deploy, "matches_public", return_value=True) as public:
+            deploy.verify(self.root, "gh-pages")
+            api.assert_any_call("builds", "POST")
+            public.assert_called_once_with(self.root, "gh-pages", revision)
+
+        with patch.object(deploy, "pages_api", return_value=latest) as api, \
+                patch.object(deploy, "matches_public", return_value=True):
+            deploy.verify(self.root, "gh-pages")
+            self.assertTrue(all(args.args == ("builds/latest",) for args in api.call_args_list))
+
+    def test_reject_invalid_inputs_before_writing(self):
+        for version in ("../bad", "v1.2.3", "9.0.0"):
+            with self.assertRaises(ValueError):
+                deploy.stage(self.root, "gh-pages", self.source, version)
+        with self.assertRaises(ValueError):
+            deploy.stage(self.root, "main", self.source)
+        (self.source / "reader.js").write_text("/*! SocratiQ 1.2.3 */\n// modified")
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.package("1.2.3")
+        (self.source / "extra").touch()
+        with self.assertRaisesRegex(ValueError, "contents"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.assertFalse(self.git("status", "--porcelain"))
+
+    def test_reject_missing_and_miswired_last_volume_before_writes(self):
+        last = deploy.EMBEDS[-1]
+        home = self.root / last.parts[0] / "index.html"
+        embed = home.read_text()
+        for html in ("<!--" + embed + "-->", embed + embed, embed.replace("vol4", "vol3"),
+                     embed.replace("./shared", "/vol1/shared")):
+            with self.subTest(html=html):
+                home.write_text(html)
+                self.git("add", str(home))
+                self.git("commit", "-qm", "miswired volume")
+                with self.assertRaisesRegex(ValueError, "Unexpected reader include"):
+                    deploy.stage(self.root, "gh-pages", self.source)
+                self.assertFalse(self.git("status", "--porcelain"))
+        home.write_text(embed)
+        (self.root / last / "study.js").unlink()
+        self.git("commit", "-qam", "missing study")
+        with self.assertRaisesRegex(ValueError, "Invalid destination"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.assertFalse(self.git("status", "--porcelain"))
+
+    def test_post_purge_checks_only_stable_urls_and_immutable_archive(self):
+        deploy.stage(self.root, "gh-pages", self.source)
+        self.git("commit", "-qm", "live")
+        urls = []
+
+        def serve(request, timeout):
+            relative = request.full_url.removeprefix(deploy.SITES["gh-pages"])
+            urls.append(relative)
+            if len(urls) == 1:
+                return BytesIO(b"stale")
+            return BytesIO((self.root / relative).read_bytes())
+
+        with patch.object(deploy, "urlopen", side_effect=serve), patch.object(deploy.time, "sleep") as sleep:
+            deploy.verify_stable(self.root)
+            sleep.assert_called_once()
+        expected = {str(folder / name) for folder in (*deploy.EMBEDS, deploy.archive("1.2.3"))
+                    for name in deploy.FILES}
+        self.assertEqual(set(urls), expected)
+        self.package("1.2.3", "replaced archive")
+        for name in deploy.FILES:
+            (self.root / deploy.archive("1.2.3") / name).write_bytes((self.source / name).read_bytes())
+        with patch.object(deploy, "urlopen") as fetch:
+            with self.assertRaisesRegex(ValueError, "differs from its archive"):
+                deploy.verify_stable(self.root)
+            fetch.assert_not_called()
+
+    def test_dev_waits_for_stable_urls_after_query_succeeds(self):
+        self.git("branch", "-m", "main")
+        deploy.stage(self.root, "main", self.source)
+        self.git("commit", "-qm", "preview")
+        first_stale = True
+        urls = []
+
+        def serve(request, timeout):
+            nonlocal first_stale
+            relative = request.full_url.removeprefix(deploy.SITES["main"])
+            urls.append(relative)
+            if "?" not in relative and first_stale:
+                first_stale = False
+                return BytesIO(b"stale edge response")
+            return BytesIO((self.root / relative.split("?")[0]).read_bytes())
+
+        with patch.object(deploy, "urlopen", side_effect=serve), patch.object(deploy.time, "sleep") as sleep:
+            deploy.verify(self.root, "main")
+            sleep.assert_called_once()
+        for folder in deploy.EMBEDS:
+            for name in deploy.FILES:
+                self.assertIn(str(folder / name), urls)
+                self.assertIn(str(folder / name) + "?revision=" + self.git("rev-parse", "HEAD"), urls)
+
+    def test_reject_link_in_last_volume_without_partial_writes(self):
+        file = self.root / deploy.EMBEDS[-1] / "study.js"
+        file.unlink()
+        file.symlink_to(self.root / "CNAME")
+        self.git("add", str(file))
+        self.git("commit", "-qm", "link")
+        with self.assertRaisesRegex(ValueError, "link"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.assertFalse(self.git("status", "--porcelain"))
