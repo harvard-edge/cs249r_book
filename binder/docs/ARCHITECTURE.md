@@ -13,15 +13,13 @@ binder/
 ├── requirements.txt            # mybinder.org (repo2docker) Python dependencies for TinyTorch
 ├── cli/
 │   ├── main.py                 # Top-level CLI router, help tables (--help/-h/help), Rich UI
-│   ├── core/                   # Shared primitives (config, discovery, parallel worktrees, process,
-│   │                           # workspace, catalog, bib gateway/mechanical, volume_index, taxonomy)
+│   ├── core/                   # Shared primitives (config, project_config, discovery, parallel worktrees,
+│   │                           # process, workspace, catalog, bib gateway/mechanical, volume_index, taxonomy)
 │   ├── commands/               # Subcommand handlers (build, preview, validate, formatting,
 │   │                           # maintenance, bib, layout, render, audit, info, headings, release,
 │   │                           # reset, clean, debug, doctor, concepts, reference_check)
 │   ├── checks/                 # Standalone check modules (38 modules; canonical home for new checks)
-│   └── data/                   # Declarative rule/catalog data (check_catalog.yaml, abbreviations.yaml,
-│                               # concept_terms.yaml, heading_rules.yaml, allowlists)
-├── config/                     # Linting configuration (e.g., .lycheeignore)
+│   └── data/                   # Compiler check catalog (check_catalog.yaml)
 ├── docker/                     # Linux (Ubuntu 24.04) and Windows Server 2022 build containers
 ├── docs/                       # Maintainer and author documentation
 ├── tests/                      # Pytest suite covering CLI contracts, checks, and build mechanics
@@ -35,10 +33,10 @@ binder/
 |-------|----------|----------------|
 | Launcher | `binder/binder` | Prepends `books/assets/tikz` to `TEXINPUTS` so TeX resolves shared figure assets, adds `binder/cli` to `sys.path`, and calls `binder/cli/main.py`. |
 | Router | `binder/cli/main.py` | Parses command dispatch (`--help`, `-h`, `help`, and subcommands), delegates to command classes, and manages exit codes. |
-| Core primitives | `binder/cli/core/` | Stateless and stateful build helpers: Quarto config activation (`config.py`), volume/chapter resolution (`discovery.py`), subprocess groups (`process.py`), disposable git worktrees (`workspace.py`, `parallel.py`), catalog loading (`catalog.py`), and bibliography helpers (`bib_gateway.py`, `bib_mechanical.py`). |
+| Core primitives | `binder/cli/core/` | Stateless and stateful build helpers: Quarto config activation (`config.py`), book config/baseline path resolution (`project_config.py`), volume/chapter resolution (`discovery.py`), subprocess groups (`process.py`), disposable git worktrees (`workspace.py`, `parallel.py`), catalog loading (`catalog.py`), and bibliography helpers (`bib_gateway.py`, `bib_mechanical.py`). |
 | Command handlers | `binder/cli/commands/` | Subcommand workflows: rendering (`build.py`, `preview.py`, `debug.py`), check routing (`validate.py` plus `_epub_checks.py`, `_index_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, `_validation_targets.py`), auto-formatting (`formatting.py`), repairs (`maintenance.py`), PDF layout (`layout.py`, `layout_chapter.py`), and release/info utilities. |
 | Check implementations | `binder/cli/checks/` | Pure-Python check modules returning structured violations, imported by `validate.py`. Examples: `cli_contract.py`, `binder_canonical.py`, `math_canonical.py`, `math_multiplier_style.py`, `bib_lint.py`, `figure_data_provenance.py`, `notation_strict.py`. |
-| Declarative data | `binder/cli/data/` | YAML/text catalogs consumed by checks and help views, notably `check_catalog.yaml`, `abbreviations.yaml`, `heading_rules.yaml`, and `concept_terms.yaml`. |
+| Compiler check catalog | `binder/cli/data/` | Binder's own check and error-code catalog (`check_catalog.yaml`). Book-owned editorial rules (`abbreviations.yaml`, `heading_rules.yaml`, `concept_terms.yaml`, allowlists) and ratchet baselines live under `books/config/binder/`. |
 | Supporting tools | `binder/tools/` | Production dependency manifests (`binder/tools/dependencies/`), figure style re-export (`binder/tools/figures/style.py`), audit ledgers/scripts (`binder/tools/audit/`), and generation/release helpers (`binder/tools/scripts/`). |
 
 ### Command Dispatch Surface
@@ -48,7 +46,7 @@ binder/
 | Verb(s) | Implementation Home | Role |
 |---------|---------------------|------|
 | `build`, `preview`, `debug` | `binder/cli/commands/build.py`, `preview.py`, `debug.py` | Render HTML/PDF/EPUB across `vol1`–`vol4`, live-reload chapters, and bisect build failures. |
-| `check` *(alias: `validate`)* | `binder/cli/commands/validate.py` + `binder/cli/checks/` | Read-only validation across 28 groups and 194 scopes; pre-commit and CI gate surface. |
+| `check` *(alias: `validate`)* | `binder/cli/commands/validate.py` + `binder/cli/checks/` | Read-only validation across 28 groups and 192 scopes; pre-commit and CI gate surface. |
 | `format` | `binder/cli/commands/formatting.py` | Deterministic source formatters (`blanks`, `python`, `lists`, `divs`, `tables`, `prettify`, `percent-tables`, `mitpress-terms`, `all`) with `--check` dry-run mode. |
 | `fix` *(alias: `maintain`)* | `binder/cli/commands/maintenance.py` | Targeted maintenance and repairs (`glossary`, `images`, `repo-health`, `headers`, `footnotes`, `bib`). |
 | `bib` | `binder/cli/commands/bib.py`, `binder/cli/core/bib_gateway.py`, `binder/cli/core/bib_mechanical.py` | Bibliography mechanical fixes, normalization, sync, cleanup, and metadata updates. |
@@ -58,12 +56,12 @@ binder/
 | `info`, `release` | `binder/cli/commands/info.py`, `binder/cli/commands/release.py` | Read-only book inventories and release readiness verification. |
 | `clean`, `reset`, `switch`, `setup`, `doctor`, `list`, `status` | `binder/cli/commands/clean.py`, `reset.py`, `doctor.py`, `maintenance.py`, `binder/cli/main.py` | Workspace hygiene, generated YAML recovery, environment setup, and chapter discovery. |
 
-## Check Architecture: 28 Groups and 194 Scopes
+## Check Architecture: 28 Groups and 192 Scopes
 
 All read-only validation runs through `./binder/binder check <group>` (`binder/cli/commands/validate.py`). Checks are organized as a two-level registry in `ValidateCommand.GROUPS`:
 
 - **28 groups** (`cli`, `refs`, `labels`, `headers`, `bib`, `footnotes`, `figures`, `markup`, `prose`, `punctuation`, `numbers`, `math`, `structure`, `code`, `tables`, `listings`, `index`, `images`, `json`, `units`, `notation`, `spelling`, `epub`, `pdf`, `registry`, `sources`, `references`, `content`).
-- **194 scopes** total: **150 `default=True`** curated gates (run by `./binder/binder check <group>` and pre-commit hooks) and **44 `default=False`** opt-in or heavy scopes (run via `--scope <name>` or `--all-scopes`).
+- **192 scopes** total: **149 `default=True`** curated gates (run by `./binder/binder check <group>` and pre-commit hooks) and **43 `default=False`** opt-in or heavy scopes (run via `--scope <name>` or `--all-scopes`).
 
 Run `./binder/binder check` with no arguments for the live group/scope inventory, or `./binder/binder check <group> help` for one group's scopes and documented error codes.
 
@@ -174,10 +172,7 @@ Several paths inside `binder/` are directly referenced outside the CLI (by GitHu
 | `binder/tools/figures/style.py` | Imported directly by chapter `.qmd` cells (`from binder.tools.figures import style`) and container preflight |
 | `binder/tools/dependencies/requirements.txt`, `binder/tools/dependencies/requirements.lock.txt` | Root `requirements.txt`, CI dependency lock/validate workflows, Dockerfiles |
 | `binder/docker/linux/Dockerfile`, `binder/docker/windows/Dockerfile` | Container build and weekly rebuild workflows |
-| `binder/config/linting/.lycheeignore` | Book and repo-wide link-check workflows |
-| `binder/tools/audit/epubcheck-baseline.json` | CI EPUB regression ratchet in `.github/workflows/book-validate-dev.yml` |
 | `binder/docs/CONTRIBUTING.md` | Linked from root `README.md`, `CONTRIBUTING.md`, and translated READMEs |
-| `binder/README.md` (`ALL-CONTRIBUTORS-LIST` block) | Contributor sync automation (`update-contributors.yml` via `projects.json`) |
 
 ## Related Documentation
 

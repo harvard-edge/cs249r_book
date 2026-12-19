@@ -21,7 +21,6 @@ Individual tools:
 |--------|---------|
 | `book_check_registry_sources.py` | Ban legacy flat constants / alias paths in QMD LEGO cells |
 | `generate_appendix_constants.py --verify` | Execute appendix assumption-table cells against live registries |
-| `refresh_mlsysim_constants_yamls.py --finalize` | Mark audit YAML inventory `should_change: false` |
 | `audit_mlsysim_drift.py` | Detect hand-coded canonical constant drift |
 
 ---
@@ -36,7 +35,6 @@ binder/tools/audit/
 ├── ledger.py                      — Issue + Ledger JSON model
 ├── scan.py                        — scanner CLI
 ├── accept_list.py                 — persistent false-positive accept-list
-├── accepted_fps.json              — accepted false positives
 ├── verify.py                      — structural verification checks
 ├── math_render/                   — rendered HTML/PDF math-leak audits (see math_render/README.md)
 └── checks/
@@ -55,7 +53,7 @@ context.
 
 ### Persistent accept-list
 
-`accept_list.py` + `accepted_fps.json` together record editorial verdicts on
+`accept_list.py` + `books/config/binder/baselines/accepted_fps.json` together record editorial verdicts on
 scanner false positives (proper-noun-heavy headings, named principles,
 legislation, after-colon CMS 8.158 caps, D·A·M/C³ taxonomy axes). After every
 scan, matching issues are flipped from `open` to `accepted` and tagged with the

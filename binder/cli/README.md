@@ -2,7 +2,7 @@
 
 The `./binder/binder` CLI is the **single source of truth** for building, checking, fixing, and formatting MLSysBook across all four volumes (`books/vol1`–`books/vol4`). Every `book-check-*` pre-commit hook dispatches through `./binder/binder check <group>` (enforced by `binder/cli/checks/binder_canonical.py`); CI invokes the same commands.
 
-- **Architecture & module layout:** [`binder/docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) — directory tree, 28 groups / 194 scopes, `--timing` profiling, content-addressed check caching (`BINDER_NO_CACHE=1`), and `repo2docker` constraints.
+- **Architecture & module layout:** [`binder/docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) — directory tree, 28 groups / 192 scopes, `--timing` profiling, content-addressed check caching (`BINDER_NO_CACHE=1`), and `repo2docker` constraints.
 - **User-facing command reference:** [`binder/docs/BINDER.md`](../docs/BINDER.md) — command taxonomy, check/fix tables, pre-commit mapping, and examples.
 
 This file covers check implementation conventions, script ownership rules, pre-commit integration, and the three-layer EPUB defense.
@@ -13,9 +13,9 @@ This file covers check implementation conventions, script ownership rules, pre-c
 
 | Layer | Location | Status |
 |-------|----------|--------|
-| **Router + inline checks** | `binder/cli/commands/validate.py` | Registers **194 scopes across 28 groups** (`150` `default=True`, `44` `default=False`) |
+| **Router + inline checks** | `binder/cli/commands/validate.py` | Registers **192 scopes across 28 groups** (`149` `default=True`, `43` `default=False`) |
 | **Extracted check modules** | `binder/cli/checks/*.py` | 38 standalone modules; preferred home for new checks and migrations |
-| **Declarative data & catalog** | `binder/cli/data/` | `check_catalog.yaml`, `abbreviations.yaml`, `heading_rules.yaml`, `concept_terms.yaml`, allowlists |
+| **Compiler check catalog** | `binder/cli/data/` | `check_catalog.yaml` (Binder check/error-code catalog; book-owned editorial rules and baselines live in `books/config/binder/`) |
 | **Shared primitives** | `binder/cli/commands/_epub_checks.py`, `_index_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, `reference_check.py`, `binder/cli/core/*.py` | Native CLI modules |
 | **Fix / maintenance** | `binder/cli/commands/maintenance.py` | Self-contained (`glossary`, `images`, `repo-health`, `headers`, `footnotes`, `bib`) |
 
@@ -55,7 +55,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 
 ## Validation Registry & Scope Rules
 
-All validation dispatches through `ValidateCommand.GROUPS` in `binder/cli/commands/validate.py` (**28 groups, 194 scopes**: 150 `default=True`, 44 `default=False`).
+All validation dispatches through `ValidateCommand.GROUPS` in `binder/cli/commands/validate.py` (**28 groups, 192 scopes**: 149 `default=True`, 43 `default=False`).
 
 ```bash
 ./binder/binder check <group>                  # default=True scopes only
@@ -77,7 +77,7 @@ Bibliography publication gates live under `./binder/binder check bib`:
 - `integrity`: every book citation resolves in the bibliography used for that volume; cross-volume leaks fail even if the key exists elsewhere.
 - Opt-in cleanup scopes: `orphans` (unused entries), `key-content` (citekey author/year drift), `links`, and `verify`.
 
-`hygiene` and `style` use reviewed baselines (`binder/tools/bib_lint_baseline.json` and `binder/tools/bib_lint_style_baseline.json`) so documented legacy debt does not block commits while new regressions fail.
+`hygiene` and `style` use reviewed baselines (`books/config/binder/baselines/bib_lint_baseline.json` and `books/config/binder/baselines/bib_lint_style_baseline.json`) so documented legacy debt does not block commits while new regressions fail.
 
 ### Default vs. Opt-In Scopes
 
@@ -91,22 +91,29 @@ Flipping `default=False` → `default=True` in `binder/cli/commands/validate.py`
 
 ## Pre-Commit Integration
 
-All 43 book hooks in `.pre-commit-config.yaml` route through `./binder/binder`. Most check groups map one-to-one (`book-check-<group>` → `./binder/binder check <group>`), running every `default=True` scope in that group:
+All book hooks in `.pre-commit-config.yaml` route through `./binder/binder`. Chapter formatters and validators run batched inside one Python process each so commits stay fast, while individual groups remain callable via `./binder/binder check <group>` or `./binder/binder check pre-commit --group <group> <files...>`:
 
 ```yaml
-- id: book-check-<group>
-  entry: ./binder/binder check <group>
+- id: book-format-all
+  entry: ./binder/binder format pre-commit
   language: system
-  pass_filenames: false
+  pass_filenames: true
+  require_serial: true
   files: ^books/.*\.qmd$
+
+- id: book-check-all
+  entry: ./binder/binder check pre-commit
+  language: system
+  pass_filenames: true
+  require_serial: true
 ```
 
-Notable structural hooks documented inline in `.pre-commit-config.yaml`:
+Notable hooks documented inline in `.pre-commit-config.yaml`:
 
+- **Consolidated QMD formatter (`book-format-all`)** — runs `./binder/binder format pre-commit` on staged `.qmd` files in deterministic order (`python`, `blanks`, `lists`, `percent-tables`, `mitpress-terms`, `prettify`).
+- **Consolidated chapter validator (`book-check-all`)** — runs `./binder/binder check pre-commit` with a shared `CorpusCache` and per-scope locality tiers (`FILE_LOCAL`, `VOLUME_LOCAL`, `CORPUS_GLOBAL`), covering all default QMD, concept-map, figure-explore, and data-provenance checks in one process.
 - **CLI contract hook (`book-check-cli-contract`)** — runs `./binder/binder check cli` (`contract`, `volume-entrypoints`, `binder-canonical`) to guard help text, removed aliases, and the front-door rule.
-- **Per-scope split for `labels`** — `book-check-labels-orphans` (`./binder/binder check labels --scope orphans`) and `book-check-labels-duplicates` (`./binder/binder check labels --scope duplicates`) both cover all volumes (`books/vol1`–`books/vol4`) as separate hooks so orphan findings and duplicate-label findings report independently.
-- **Format-vs-content split** — `book-check-tables` runs `./binder/binder check tables` for content hygiene, while `book-check-tables-format` runs `./binder/binder format tables --check` for whitespace formatting.
-- **Targeted opt-in gates** — hooks such as `book-check-figure-print-scale`, `book-check-explore-bindings`, and `book-check-bib-verify` pin a specific `--scope` where pre-commit timing or triggers differ from the parent group.
+- **Specialized non-QMD and cross-package hooks** — `book-check-images` (raster/SVG asset checks), `book-check-figure-print-scale-all` (matplotlib style/plotter changes), `book-check-bib` and `book-check-bib-verify` (`.bib` semantics and SHA-256 ledger), `book-check-case-studies` (`.bib` edits), `book-check-units-physics` (`mlsysim` physics tests), `book-check-epub` (SVG/BibTeX EPUB hygiene), `taxonomy-check` (`concepts check --files`), and `mlsysim-check-registry-gates` (`check registry --scope tests`).
 
 See the complete pre-commit mapping in [`binder/docs/BINDER.md`](../docs/BINDER.md#pre-commit--binder-mapping).
 
@@ -170,7 +177,7 @@ Runs W3C `epubcheck` against built EPUBs under `books/_build/epub-vol*/`. Emits 
 Two threshold modes:
 
 - **Flat thresholds:** `--max-fatal N` (default `0`) and `--max-errors N` (default unlimited).
-- **Baseline ratchet (CI default):** `--baseline binder/tools/audit/epubcheck-baseline.json` fails only when per-volume counts increase past the baseline. Update after intentional cleanup with `--update-baseline` and commit the updated JSON in the same PR.
+- **Baseline ratchet (CI default):** `--baseline books/config/binder/baselines/epubcheck-baseline.json` fails only when per-volume counts increase past the baseline. Update after intentional cleanup with `--update-baseline` and commit the updated JSON in the same PR.
 
 ### Defense in Depth & Workflow Integration
 
@@ -178,6 +185,6 @@ Rendered EPUBs also run through Quarto's post-render sanitizer (`books/shared/sc
 
 1. **Commit:** `book-check-epub` runs `./binder/binder check epub` (`hygiene` only) on SVG/BibTeX changes.
 2. **Local build:** `./binder/binder build epub --vol1` (through `--vol4`) runs hygiene preflight, Quarto render, `books/shared/scripts/epub_postprocess.py`, and smoke + epubcheck post-flight.
-3. **CI:** `.github/workflows/book-validate-dev.yml` runs `./binder/binder check epub --scope epubcheck --baseline binder/tools/audit/epubcheck-baseline.json`.
+3. **CI:** `.github/workflows/book-validate-dev.yml` runs `./binder/binder check epub --scope epubcheck --baseline books/config/binder/baselines/epubcheck-baseline.json`.
 4. **Escape hatches (loud warnings printed):** `--skip-hygiene` bypasses pre-render hygiene; `--skip-validate` bypasses post-render smoke/epubcheck.
 5. **Onboarding:** `./binder/binder doctor` reports Java, `epubcheck`, built EPUBs, and source hygiene in one diagnostic view.

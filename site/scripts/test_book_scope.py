@@ -38,8 +38,10 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/book-validat
     (".github/workflows/staffml-validate-dev.yml", False),
     ("README.md", False),
     ("binder/README.md", False),        # the contributors bot edits these in
-    ("mlsysim/README.md", False),       # [skip ci] commits; see NON_BOOK_NAMES
-    ("binder/.all-contributorsrc", False),
+    ("books/README.md", False),         # [skip ci] commits; see NON_BOOK_NAMES
+    ("mlsysim/README.md", False),
+    ("books/.all-contributorsrc", False),
+    ("books/config/binder/rules/abbreviations.yaml", True),
     ("README/README_ja.md", True),
 ])
 def test_book_inputs(path, book):
@@ -85,7 +87,7 @@ def test_the_workflow_asks_book_scope_for_its_target():
 
 @pytest.mark.parametrize("tip,diff,current", [
     ("a" * 40, None, True),
-    ("c" * 40, ["README.md", ".all-contributorsrc", "binder/README.md", "slides/README.md"], True),
+    ("c" * 40, ["README.md", ".all-contributorsrc", "books/README.md", "books/.all-contributorsrc", "binder/README.md", "slides/README.md"], True),
     ("c" * 40, ["books/vol3/x.qmd"], False),
     ("c" * 40, None, None),
     ("", None, None),

@@ -9,7 +9,7 @@ Both historical scaling figures in Section 15.1 derive deterministically from th
 ```bash
 python3 binder/tools/scripts/extract_epoch_sustainability_data.py \
   --download --write-compute-csv \
-  --manifest binder/tools/audits/epoch_sustainability_manifest.json
+  --manifest books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json
 ```
 
 | Dataset | Consuming LEGO / Figure | Epistemic Status | Selection & Computation Recipe |

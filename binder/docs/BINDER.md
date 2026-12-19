@@ -300,44 +300,22 @@ Exit codes: `0` = passed, `1` = failures or command error.
 
 ### Pre-commit ↔ binder mapping
 
-All **43 Binder hooks** in `.pre-commit-config.yaml` dispatch through `./binder/binder` (enforced by `./binder/binder check cli --scope binder-canonical`). The main check, format, bibliography, and taxonomy hooks map as follows:
+All Binder hooks in `.pre-commit-config.yaml` dispatch through `./binder/binder` (enforced by `./binder/binder check cli --scope binder-canonical`). Chapter formatters and validators are consolidated into two batched single-process hooks (`book-format-all` and `book-check-all`), paired with specialized hooks for non-QMD triggers, bibliography, taxonomy, and manual-stage audits:
 
 | Pre-commit hook | Binder command |
 |-----------------|----------------|
+| `book-format-all` | `format pre-commit` (6-stage QMD pipeline: `python`, `blanks`, `lists`, `percent-tables`, `mitpress-terms`, `prettify`) |
+| `book-check-all` | `check pre-commit` (consolidated runner across `headers`, `structure`, `labels`, `refs`, `footnotes`, `figures`, `images` refs, `tables`, `listings`, `markup`, `code`, `prose`, `punctuation`, `numbers`, `math`, `notation`, `index`, `sources`, `units`, and `registry` sources) |
 | `book-check-cli-contract` | `check cli` |
-| `book-check-headers` | `check headers` |
-| `book-check-structure` | `check structure` |
-| `book-check-labels-orphans` | `check labels --scope orphans` |
-| `book-check-labels-duplicates` | `check labels --scope duplicates` |
-| `book-check-refs` | `check refs` |
-| `book-check-footnotes` | `check footnotes` |
-| `book-check-figures` | `check figures` |
-| `book-check-figure-print-scale` | `check figures --scope print-scale` |
-| `book-check-figure-print-scale-all` | `check figures --scope print-scale --vol{1..4}` |
-| `book-check-explore-bindings` | `check figures --scope explore-bindings` |
-| `book-check-images` | `check images` |
-| `book-check-tables` | `check tables` |
-| `book-check-listings` | `check listings` |
-| `book-check-tables-format` | `format tables --check` |
-| `book-format-{python,blanks,lists,percent-tables,mitpress-terms,tables-prettify}` | `format <target>` |
-| `book-check-markup` | `check markup` |
-| `book-check-code` | `check code` |
-| `book-check-inline-order` | `check code --scope inline-order` |
-| `book-check-prose` | `check prose` |
-| `book-check-punctuation` | `check punctuation` |
-| `book-check-numbers` | `check numbers` |
-| `book-check-math` | `check math` (includes `canonical` scope for LEGO fmt discipline) |
-| `book-check-notation` | `check notation` |
-| `book-check-index` | `check index` |
-| `book-check-sources` | `check sources` |
-| `book-check-case-studies` | `check sources --scope case-studies` |
-| `book-check-units` | `check units` |
+| `book-check-images` | `check images` (specialized hook for raster and SVG image files) |
+| `book-check-figure-print-scale-all` | `check figures --scope print-scale --quiet` (style or plotter changed) |
+| `book-check-case-studies` | `check sources --scope case-studies` (bib edits) |
+| `book-check-units-physics` | `check units --scope physics` |
 | `book-check-epub` | `check epub` (scope `hygiene`) |
 | `bib-apply-mechanical` | `bib mechanical --pre-commit` |
 | `book-check-bib` | `check bib` |
 | `book-check-bib-verify` | `check bib --scope verify --offline` |
-| `taxonomy-check` | `concepts check` |
-| `book-check-registry-sources` | `check registry --scope sources` |
+| `taxonomy-check` | `concepts check --files` |
 | `mlsysim-check-registry-gates` | `check registry --scope tests` |
 | `book-check-math-render-audit` | `check math --scope render-audit` (manual stage) |
 | `book-check-rendered-currency` | `check numbers --scope rendered-currency` (manual stage) |
@@ -346,8 +324,10 @@ All **43 Binder hooks** in `.pre-commit-config.yaml` dispatch through `./binder/
 To reproduce a hook locally:
 
 ```bash
-pre-commit run book-check-refs --files books/vol1/01_introduction/01_introduction.qmd
-# equivalent:
+pre-commit run book-check-all --files books/vol1/01_introduction/01_introduction.qmd
+# run one check group through the same pre-commit runner:
+./binder/binder check pre-commit --group refs books/vol1/01_introduction/01_introduction.qmd
+# or invoke the group CLI directly:
 ./binder/binder check refs --path books/vol1/01_introduction/01_introduction.qmd
 ```
 
@@ -360,8 +340,8 @@ Committed `.bib` files go through pre-commit in this order:
 3. **`./binder/binder check bib`** — curated bibliography gate:
    `hygiene` for new hard BibTeX errors, `style` for new warning/info
    metadata debt, and `integrity` for volume-scoped citation resolution.
-   Baselines: `binder/tools/bib_lint_baseline.json` and
-   `binder/tools/bib_lint_style_baseline.json`.
+   Baselines: `books/config/binder/baselines/bib_lint_baseline.json` and
+   `books/config/binder/baselines/bib_lint_style_baseline.json`.
 
 Normalize the whole tree by hand:
 
