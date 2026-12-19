@@ -1,3 +1,4 @@
+import { getCurrentPageUrl } from './utils/textExtractor.js';
 // index.js
 import { DEFAULT_PROVIDER } from "../configs/env_configs.js";
 import { htmlContent } from "../indexHtml.js";
@@ -306,7 +307,7 @@ async function initializeApplication(isReEntry) {
   try {
     if (isReEntry) showSocratiqLoader();
     await initializeDatabase();
-    currentUrl = window.location.href;
+    currentUrl = getCurrentPageUrl();
     
     // Extract TOC from the page asynchronously (non-blocking)
     // Use smart extraction that checks if TOC is needed
@@ -324,7 +325,7 @@ async function initializeApplication(isReEntry) {
         }
         
         
-        const currentUrl = window.location.href;
+        const currentUrl = getCurrentPageUrl();
         const shouldExtract = await shouldExtractTOC(currentUrl);
         
         if (shouldExtract) {
@@ -524,7 +525,8 @@ async function inject() {
       document.addEventListener(
         "keydown",
         (e) => {
-          if (e.key !== "Escape" || !embeddedMode || hostElement.hidden) return;
+          if (e.key !== "Escape" || !embeddedMode || hostElement.hidden ||
+              document.querySelector("dialog[data-sq-ui][open]")) return;
           const overlaySelectors = [
             "#cardReviewModal",
             "#deckCreationModal",
@@ -533,7 +535,7 @@ async function inject() {
             ".format-dialog-overlay",
             "#modal1",
             "#helpModalContainer",
-            "#helpModal",
+            "#helpModalOverlay",
             "#myModal",
             "#quizModal",
             "#conversationHistoryModal",
@@ -1085,7 +1087,7 @@ async function handleResearchAction(
   power_up = 3,
   getNew = false
 ) {
-  const newUrl = window.location.href;
+  const newUrl = getCurrentPageUrl();
   if (currentUrl !== newUrl) {
     currentUrl = newUrl;
     getNew = true;
@@ -1321,7 +1323,7 @@ async function handleQueryActionStream(
       const refId = `ref-${index + 1}`;
       // Extract the actual paragraph ID from the selector
       const paragraphId = match.selector.match(/data-fuzzy-id="([^"]+)"/)?.[1] || 'unknown-id';
-      return `[${refId}] (id=${paragraphId}:url=${currentUrl}) ${match.text}`;
+      return `[${refId}] (id=${paragraphId}:url=${getCurrentPageUrl()}) ${match.text}`;
     }).join('\n\n');
   } else {
     backgroundContext = "No relevant content found on current page.";
@@ -2408,36 +2410,8 @@ export function setListeners() {
       quizModal.style.display = 'flex';
     });
   } else if (quizButton) {
-    // No modal in template - fire quiz directly from page content
-    quizButton.addEventListener('click', async () => {
-      try {
-        const { ViewportContextCapture } = await import('./utils/viewportContextCapture.js');
-        const context = ViewportContextCapture.captureCurrentContext();
-        const validation = ViewportContextCapture.validateContext(context);
-        const contextSummary = validation.isValid
-          ? ViewportContextCapture.createContextSummary(context)
-          : document.body.innerText.slice(0, 3000);
-        window.dispatchEvent(new CustomEvent('aiActionCompleted', {
-          detail: {
-            type: 'quiz',
-            text: `Generate a quiz based on the following page content:\n\n${contextSummary}`,
-            title: document.title || 'Page Quiz',
-            sectionId: 'current-section',
-            context: validation.isValid ? context : null,
-          }
-        }));
-      } catch (error) {
-        console.error('Quiz button error:', error);
-        window.dispatchEvent(new CustomEvent('aiActionCompleted', {
-          detail: {
-            type: 'quiz',
-            text: document.body.innerText.slice(0, 3000),
-            title: document.title || 'Page Quiz',
-            sectionId: 'current-section',
-          }
-        }));
-      }
-    });
+    // Templates without a picker use the same filtered capture and checks.
+    quizButton.addEventListener('click', startSectionQuiz);
   }
 
   if (closeQuizModal && quizModal) {
@@ -2456,80 +2430,42 @@ export function setListeners() {
   }
 
   // Quiz option button handlers
-  if (sectionQuizBtn) {
-    sectionQuizBtn.addEventListener('click', async () => {
-      if (quizModal) quizModal.style.display = 'none';
-      
-      try {
-        // Import the context capture utility
-        const { ViewportContextCapture } = await import('./utils/viewportContextCapture.js');
-        
-        // Capture current viewport context
-        const context = ViewportContextCapture.captureCurrentContext();
-        
-        // Validate context
-        const validation = ViewportContextCapture.validateContext(context);
-        
-        if (!validation.isValid) {
-          // Show error message if context is insufficient
-          const errorEvent = new CustomEvent('aiActionCompleted', {
-            detail: {
-              type: 'error',
-              text: `Cannot generate quiz: ${validation.message}`,
-              title: 'Section Quiz Error',
-              sectionId: 'current-section'
-            }
-          });
-          window.dispatchEvent(errorEvent);
-          return;
+  async function startSectionQuiz() {
+    if (quizModal) quizModal.style.display = 'none';
+    const reportError = text => alert(shadowRoot, text, "error");
+    try {
+      const { ViewportContextCapture } = await import('./utils/viewportContextCapture.js');
+      const context = ViewportContextCapture.captureCurrentContext();
+      const validation = ViewportContextCapture.validateContext(context);
+      if (!validation.isValid) return reportError(validation.message);
+
+      const summary = ViewportContextCapture.createContextSummary(context);
+      window.dispatchEvent(new CustomEvent('aiActionCompleted', {
+        detail: {
+          type: 'quiz',
+          text: `Generate a section quiz based on the current page content. Here's the context:\n\n${summary}`,
+          title: 'Section Quiz',
+          sectionId: 'current-section',
+          context,
+          metadata: {
+            url: context.url, title: context.title, contentLength: context.content.totalLength,
+            sourceCount: context.content.sourceCount, scrollPosition: context.position.scrollPercentage.y
+          }
         }
-        
-        // Create context summary for the AI
-        const contextSummary = ViewportContextCapture.createContextSummary(context);
-        
-        // Trigger section quiz functionality with captured context
-        const aiActionEvent = new CustomEvent('aiActionCompleted', {
-          detail: {
-            type: 'quiz',
-            text: `Generate a section quiz based on the current page content. Here's the context:\n\n${contextSummary}`,
-            title: 'Section Quiz',
-            sectionId: 'current-section',
-            context: context,
-            metadata: {
-              url: context.url,
-              title: context.title,
-              contentLength: context.content.totalLength,
-              sourceCount: context.content.sourceCount,
-              scrollPosition: context.position.scrollPercentage.y
-            }
-          }
-        });
-        window.dispatchEvent(aiActionEvent);
-        
-      } catch (error) {
-        console.error('Error capturing viewport context:', error);
-        
-        // Fallback to basic quiz generation
-        const aiActionEvent = new CustomEvent('aiActionCompleted', {
-          detail: {
-            type: 'quiz',
-            text: 'Generate a section quiz based on the current page content',
-            title: 'Section Quiz',
-            sectionId: 'current-section'
-          }
-        });
-        window.dispatchEvent(aiActionEvent);
-      }
-    });
+      }));
+    } catch {
+      reportError('Could not read this section. Scroll to a paragraph and try Section Quiz again.');
+    }
   }
 
+  sectionQuizBtn?.addEventListener('click', startSectionQuiz);
 
   if (cumulativeQuizBtn) {
     cumulativeQuizBtn.addEventListener('click', async () => {
       if (quizModal) quizModal.style.display = 'none';
       
       // Import text extraction functionality
-      const { extractPageTextWithSourcesForQuiz, logTextExtraction, getCurrentPageUrl, getCurrentPageTitle } = await import('./utils/textExtractor.js');
+      const { extractPageTextWithSourcesForQuiz, logTextExtraction, getCurrentPageTitle } = await import('./utils/textExtractor.js');
       
       // Extract and log page text content with source mapping
       console.log('🎯 Cumulative Quiz clicked - extracting page content with source mapping...');

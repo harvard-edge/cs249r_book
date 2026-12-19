@@ -63,3 +63,23 @@ test('an oversized paragraph stays unsent and offers recovery', async ({page}) =
   await page.getByRole('button', {name: 'Cancel picking', exact: true}).tap();
   await expect(page.getByRole('region', {name: 'SocratiQ focused reader'})).toBeVisible();
 });
+
+test('keyboard picking skips progress controls and announces only visible paragraph text', async ({page}) => {
+  await page.goto('/vol1/chapter/');
+  await page.locator('#passage').evaluate(node => {
+    node.insertAdjacentHTML('beforebegin', `
+      <ul data-sq-ui><li>Checklist item</li></ul>
+      <p data-socratiq-ignore>Reader help</p>
+      <p><button>Action</button></p>`);
+    node.insertAdjacentHTML('afterbegin', '<span hidden>PRIVATE_NOTE</span>');
+  });
+  await page.getByRole('button', {name: 'Ask SocratiQ', exact: true}).click();
+  await page.getByRole('button', {name: 'Choose a paragraph', exact: true}).click();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#passage')).toBeFocused();
+  const picker = page.getByRole('region', {name: 'Choose a book paragraph'});
+  await expect(picker).toContainText('Memory bandwidth');
+  await expect(picker).not.toContainText('PRIVATE_NOTE');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.reader-quote')).toContainText('Memory bandwidth');
+});

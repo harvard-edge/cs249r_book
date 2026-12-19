@@ -1,0 +1,240 @@
+import {mountBackup} from './backup.js';
+import {medalIcon} from './medals.js';
+import {showGuide} from '../guides.js';
+import {version} from '../version.js';
+import {showBadge} from './badge.js';
+import {mountLeague, clearLeague} from './league.js';
+
+const styles = `
+dialog.sq-panel {
+  --ink:#19283f;--muted:#526074;--line:#dfe5ed;--accent:var(--sq-accent,#8e1537);
+  color-scheme:light;color:var(--ink);background:white;font:normal 15px/1.45 system-ui,sans-serif;
+  overflow-wrap:anywhere;box-sizing:border-box;width:min(540px,95vw);padding:0 clamp(14px,4vw,24px) 20px;
+  max-height:92dvh;overflow:auto;overscroll-behavior:contain;scroll-padding-block:84px 18px;
+  margin:auto;border:0;border-radius:18px;box-shadow:0 20px 90px #07162d55;
+}
+.sq-panel::backdrop {background:#0e192e85}
+.sq-panel :focus-visible {outline:2px solid currentColor;outline-offset:2px}
+.sq-panel .sq-dash-more>p {font:inherit;margin:0;color:inherit}
+.sq-panel .sq-dash-row {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sq-panel .sq-dash-head {position:sticky;top:0;background:white;z-index:2;padding:16px 0}
+.sq-panel .sq-dash-head strong {display:block;font-size:22px;line-height:1.2;letter-spacing:-.5px}
+.sq-panel .sq-kicker {color:var(--accent);font-size:11px;font-weight:750;letter-spacing:1.4px;text-transform:uppercase}
+.sq-panel .sq-dash-btn {color:var(--accent);background:white;font:600 14px system-ui;border-radius:9px;border:1px solid #b5bfcb;padding:8px 12px;min-height:40px;cursor:pointer}
+.sq-panel .sq-dash-btn:enabled:hover {background:#f4f6fa}
+.sq-panel .sq-dash-btn:disabled {background:#eef1f5;color:#526074;border-color:#d5dce4;cursor:not-allowed}
+.sq-panel .sq-hero {color:white;padding:16px 18px;border-radius:12px;
+  background:repeating-radial-gradient(circle at 110% -10%,transparent 0 11px,#ffffff0d 11px 12px),linear-gradient(105deg,#14243b 18%,var(--accent))}
+.sq-panel .sq-hero strong {display:block;font-size:clamp(19px,5vw,25px);line-height:1.3;letter-spacing:-.5px}
+.sq-panel .sq-hero small {display:block;font-size:13px;margin-top:5px}
+.sq-panel .sq-hero .sq-personal {display:block;font-size:13px;color:#ffe8ab;font-weight:600}
+.sq-panel .sq-dash-more {font-size:14px;margin-top:10px}
+.sq-panel .sq-dash-more>summary {cursor:pointer;color:var(--ink)!important;font-weight:650;padding:8px 0}
+.sq-panel .sq-dash-more>p {color:var(--muted);margin-bottom:12px}
+.sq-panel .sq-dash-board {border:1px solid var(--line);border-radius:12px;padding:0 14px;margin:12px 0 10px}
+.sq-panel .sq-dash-board>summary {padding:12px 0;font-size:15px}
+.sq-panel .sq-dash-board>summary span {float:right;color:var(--accent);font-size:13px;line-height:22px}
+.sq-panel .sq-dash-next {padding:12px 0 0;font-size:14px;color:var(--muted)}
+.sq-panel .sq-dash-next a {display:block;font-size:15px;line-height:1.4;margin:4px 0 0;text-decoration:underline;text-underline-offset:3px;color:var(--accent)!important;font-weight:650}
+.sq-panel .sq-award {display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.sq-panel .sq-award small,.sq-panel .sq-dash-note {display:block;font-size:13px;color:var(--muted)}
+.sq-panel .sq-medal {display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:#f0f3f7;color:#616d80;border:1px solid #d5dce4;box-sizing:border-box}
+.sq-panel .sq-medal[data-earned] {background:#fff2cd;color:#844615;border:1px solid #c38b35;box-shadow:inset 0 0 0 3px #fff9ea,inset 0 0 0 4px #efca7d}
+.sq-panel .sq-dash-note {margin:16px 0 8px}
+.sq-panel .sq-dash-note.sq-dash-row {display:flex;flex-wrap:wrap;gap:4px 12px;margin:10px 0 0}
+.sq-panel .sq-dash-note>span {flex:1 1 220px}
+.sq-panel .sq-reset {border:0;padding:6px 0;color:var(--muted);text-decoration:underline;font-size:13px}
+.sq-panel .sq-dash-tools {display:flex;gap:6px;flex-wrap:wrap}
+.sq-panel .sq-dash-tools button:first-child {border-color:transparent}
+.sq-panel .sq-backup-host {margin:0 0 18px}
+.sq-panel .sq-award-count {white-space:nowrap;font-variant-numeric:tabular-nums}
+.sq-panel .sq-award progress {display:block;width:100%;height:7px;accent-color:var(--accent);margin-top:6px}
+.sq-panel .sq-badge-more {margin:2px 0 0}
+.sq-panel .sq-badge-more>summary {color:var(--accent)!important;min-height:36px}
+.sq-panel .sq-dash-version {color:var(--muted);font-size:12px;margin-top:6px}
+@media (max-width:400px) {
+  .sq-panel .sq-dash-board>summary span {float:none;display:block;padding-left:16px}
+  .sq-panel .sq-award {gap:8px}
+  .sq-panel .sq-dash-head {gap:4px}
+  .sq-panel .sq-dash-head strong {font-size:18px}
+  .sq-panel .sq-dash-head .sq-kicker {letter-spacing:.5px;font-size:10px}
+  .sq-panel .sq-dash-tools {gap:2px;flex-wrap:nowrap}
+  .sq-panel .sq-dash-btn {padding-inline:8px}
+  .sq-panel .sq-hero {padding:14px}
+}
+`;
+
+function count(n, noun) {
+  return n + ' ' + noun + (n === 1 ? '' : 's');
+}
+
+// Foreground tabs roll over at local midnight, including on DST changes.
+// Suspended tabs may miss that timer, so also reconcile when they return.
+const updateDashboard = new WeakMap();
+
+export function watchCalendar(panel, refresh) {
+  let day = new Date().toDateString();
+  let timer;
+  function check() {
+    clearTimeout(timer);
+    const now = new Date();
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    timer = setTimeout(check, midnight - now);
+    if (day === now.toDateString()) return;
+    day = now.toDateString();
+    const {stats} = refresh();
+    if (panel.open) updateDashboard.get(panel)?.(stats);
+  }
+  window.addEventListener('focus', check);
+  window.addEventListener('pageshow', check);
+  document.addEventListener('visibilitychange', check);
+  check();
+}
+
+function streakLabel(stats) {
+  return stats.xp + ' XP · ' + (stats.streak ? stats.streak + '-day streak' : 'Start a streak');
+}
+
+export function showDashboard({panel, open, volume, home, ledger, resume, refresh, reviewLink, ui}) {
+  const {stats, label, attempted, total, reviews, otherReviews, continuation} = refresh();
+  const close = ui('button', 'sq-dash-btn', 'Close');
+  close.onclick = () => panel.close();
+  const head = ui('div', 'sq-dash-head sq-dash-row');
+  const title = ui('div', '');
+  title.append(ui('div', 'sq-kicker', 'SocratiQ · Volume ' + volume.slice(3)), ui('strong', '', 'My progress'));
+  const help = ui('button', 'sq-dash-btn', 'Guides');
+  help.setAttribute('aria-haspopup', 'dialog');
+  help.onclick = event => {
+    event.currentTarget.focus({preventScroll: true});
+    showGuide('progress', event.currentTarget);
+  };
+  const tools = ui('div', 'sq-dash-tools');
+  tools.append(help, close);
+  head.append(title, tools);
+  panel.replaceChildren(ui('style', '', styles), head);
+
+  const hero = ui('div', 'sq-hero');
+  const streak = ui('strong', '', streakLabel(stats));
+  hero.append(streak,
+    ui('small', '', count(stats.read, 'section') + ' read · ' + count(stats.attempted, 'question') + ' practiced'));
+  if (stats.best) hero.append(ui('span', 'sq-personal', 'Personal best · ' + count(stats.best, 'day')));
+  panel.append(hero);
+
+  const next = ui('div', 'sq-dash-next');
+  if (!home) next.append(ui('div', '', label + (total ? ' · ' + attempted + ' of ' + total + ' questions practiced' : '')));
+  const saved = resume.load();
+  const links = [...reviews.map(entry => reviewLink(entry)), ...otherReviews];
+  if (continuation) {
+    continuation.addEventListener('click', () => panel.close());
+    next.append(continuation);
+  } else if (saved && !links.length) links.push(saved);
+  if (links.length) {
+    const more = ui('details', 'sq-dash-more');
+    more.append(ui('summary', '', 'More to review (' + (links.length - 1) + ')'));
+    for (const [i, link] of links.entries()) {
+      link.addEventListener('click', () => panel.close());
+      (i ? more : next).append(link);
+    }
+    if (links.length > 1) next.append(more);
+  } else if (!continuation) {
+    const back = ui('button', 'sq-dash-btn', home ? 'Choose a chapter' : 'Return to chapter');
+    back.onclick = () => panel.close();
+    back.style.marginTop = '6px';
+    next.append(back);
+  }
+  panel.append(next);
+
+  const league = ui('details', 'sq-dash-more sq-dash-board');
+  const host = ui('div', '');
+  const heading = ui('summary', '');
+  const weekly = ui('span', '', stats.weeklyXP + ' XP this week');
+  heading.append(ui('strong', '', 'Weekly leaderboard'), weekly);
+  league.append(heading, host);
+  let updateLeague;
+  league.ontoggle = () => {
+    if (league.open && !updateLeague) updateLeague = mountLeague(host, volume, ledger.stats());
+  };
+  // Leave open guides, backups and other controls undisturbed.
+  updateDashboard.set(panel, current => {
+    streak.textContent = streakLabel(current);
+    weekly.textContent = current.weeklyXP + ' XP this week';
+    updateLeague?.(current);
+  });
+  panel.append(league);
+
+  const backup = ui('div', 'sq-backup-host');
+  panel.append(backup);
+  mountBackup(backup, volume, ledger.persistent);
+  appendBadges(panel, stats.badges, volume, ui);
+
+  const rules = ui('details', 'sq-dash-more');
+  rules.append(ui('summary', '', 'How XP and streaks work'), ui('p', '',
+    'Earn 10 XP for each new section marked read and 5 XP for each first attempt, including self-assessments. Earn 5 more once per question by resolving a mistake on a later day. Earn XP each day to keep your streak going.'));
+  const clear = ui('button', 'sq-dash-btn sq-reset', 'Reset volume progress');
+  clear.onclick = () => {
+    if (!confirm('Erase reading progress, bookmarks, badges, streak and friends board for this volume in this browser? Study tools history will stay.')) return;
+    const cleared = ledger.reset();
+    const bookmarkCleared = resume.save(null);
+    const leagueCleared = clearLeague(volume);
+    if (!cleared || !leagueCleared || !bookmarkCleared) alert('Browser storage unavailable. Some saved progress may remain.');
+    location.reload();
+  };
+  const note = ledger.persistent ? 'Saved in this browser.' : 'Storage unavailable. Progress lasts only on this page.';
+  const footer = ui('div', 'sq-dash-note sq-dash-row');
+  footer.append(ui('span', '', note + ' Study quizzes have a separate history.'), clear);
+  panel.append(rules, footer, ui('div', 'sq-dash-version', 'SocratiQ ' + version));
+  // Give WebKit a focus target for keyboard users returning from the dialog.
+  open.focus({preventScroll: true});
+  panel.showModal();
+  panel.scrollTop = 0;
+}
+
+// Earned cards stay directly shareable. Surface a few reachable goals before
+// the rest so a growing catalog never hides the controls behind a long list.
+function appendBadges(panel, badges, volume, ui) {
+  const earned = badges.filter(badge => badge.earned);
+  const pending = badges.filter(badge => !badge.earned);
+  pending.sort((a, b) => b.current / b.target - a.current / a.target);
+  const heading = ui('div', 'sq-dash-row');
+  heading.append(ui('strong', '', 'Badges'), ui('span', 'sq-kicker', earned.length + ' of ' + badges.length + ' earned'));
+  panel.append(heading);
+  for (const badge of earned) panel.append(awardRow(badge, volume, ui));
+  const featured = earned.length ? 2 : 3;
+  for (const badge of pending.slice(0, featured)) panel.append(awardRow(badge, volume, ui));
+  if (pending.length > featured) {
+    const more = ui('details', 'sq-dash-more sq-badge-more');
+    more.append(ui('summary', '', 'More badges to earn (' + (pending.length - featured) + ')'));
+    for (const badge of pending.slice(featured)) more.append(awardRow(badge, volume, ui));
+    panel.append(more);
+  }
+}
+
+function awardRow(badge, volume, ui) {
+  const row = ui('div', 'sq-award');
+  const medal = ui('span', 'sq-medal');
+  medal.setAttribute('aria-hidden', 'true');
+  medal.append(medalIcon(badge.name));
+  const text = ui('div', '');
+  text.append(ui('strong', '', badge.name), ui('small', '', badge.description));
+  row.append(medal, text);
+  if (badge.earned) {
+    medal.dataset.earned = '';
+    const share = ui('button', 'sq-dash-btn', 'Share');
+    share.setAttribute('aria-label', 'Share ' + badge.name);
+    share.onclick = () => {
+      share.focus({preventScroll: true});
+      showBadge(badge, volume);
+    };
+    row.append(share);
+  } else if (badge.current > 0 && badge.target > 1) {
+    const meter = ui('progress', '');
+    meter.max = badge.target;
+    meter.value = badge.current;
+    meter.setAttribute('aria-label', badge.name);
+    text.append(meter);
+    const counter = ui('small', 'sq-award-count', badge.current + ' / ' + badge.target);
+    counter.setAttribute('aria-hidden', 'true');
+    row.append(counter);
+  } else row.append(ui('small', '', 'Locked'));
+  return row;
+}

@@ -57,3 +57,16 @@ test('the study chat has no WCAG A/AA violations', async ({page}) => {
   await expect(study.getByRole('button', {name: 'Close study tools', exact: true})).toBeVisible({timeout: 60_000});
   expect(await violations(page, '#widget-chat-container')).toEqual([]);
 });
+
+test('reading progress, leaderboard and social badge preview support accessible controls', async ({page}) => {
+  await page.goto('/vol1/progress/');
+  await page.getByRole('button', {name:'Mark as read'}).first().click();
+  expect(await violations(page, '.sq-track')).toEqual([]);
+  await page.getByRole('button', {name:'My progress'}).click();
+  await page.getByText('Weekly leaderboard', {exact:true}).click();
+  await page.getByLabel('Choose an alias').fill('Ada');
+  await page.getByRole('button', {name:'Start leaderboard'}).click();
+  expect(await violations(page, '.sq-panel')).toEqual([]);
+  await page.getByRole('button', {name:'Share First page'}).click();
+  expect(await violations(page, '.sq-badge')).toEqual([]);
+});

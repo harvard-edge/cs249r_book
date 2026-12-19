@@ -4,6 +4,15 @@ SocratiQ is the book's in-page tutor and study workspace. The shared reader is
 included in the HTML configuration for all four volumes. The larger study bundle
 loads only when a reader opens **Study tools**.
 
+| Start here | What you’ll find |
+| --- | --- |
+| [Learner guide](../books/shared/frontmatter/socratiq/socratiq.qmd) | Reading, practice, rewards, privacy and recovery |
+| [Learning design](docs/learning-design.md) | Research, tradeoffs and a proposed evaluation |
+| [Maintenance guide](docs/maintaining.md) | Data boundaries, adding features, guides and badges |
+| [Embedding](docs/embedding.md) | A working static chapter and the HTML contract |
+| [Release guide](docs/releases.md) | Preview, independent deployment and rollback |
+| [Change log](CHANGELOG.md) | Changes by browser version |
+
 ## Reading and studying
 
 The reader supports selected text → **Explain this**, follow-up questions,
@@ -198,6 +207,83 @@ supported. Check-understanding feedback is not a graded assessment or evidence
 of mastery. The graph's extracted relationships are not authored prerequisite
 relationships.
 
+## Reading progress and weekly challenges
+
+The shared reader adds **My progress** on the volume landing page and on
+Quarto chapters with anchored level-two sections. It uses the script's
+`data-volume` for the storage namespace and the chapter path and section
+anchor for reading marks. Scrolling saves a section bookmark. Only **Mark
+as read** changes reading completion. **Mark as unread** makes a section
+unfinished again without awarding another first-read bonus.
+
+Each segment in the chapter bar represents one section in reading order.
+Open **Section checklist** to jump to a section and see reading, practice
+and review status together. After marking a section, **Continue** links
+to the next unread section and **View progress** opens the dashboard in
+place. The dashboard displays the weekly standings only when requested.
+Use **Share badge** to preview an award before sharing it.
+
+The book's HTML filter supplies `.quiz-item` elements. Multiple-choice
+checks use the published `data-key`. For open questions the reader compares
+their reasoning with the answer and chooses **I recalled it** or **Review
+later**. Where there is no quiz callout, **Practice recall** offers an
+ungraded prompt. The volume home page links back to pending reviews.
+Study tools retains its own quiz history and flashcard scheduling.
+
+| Activity in one volume | XP |
+| --- | ---: |
+| First reading mark for a section | 10 |
+| First attempt on a question, including a self-assessment | 5 |
+| First recovery on a later local day after a miss | 5 |
+| Viewing an answer, scrolling or repeating a completed action | 0 |
+
+XP records participation. It cannot establish mastery or identity. Earning
+XP on consecutive local calendar days extends the streak. The current
+streak remains available through the day after the last activity. The
+personal best and earned badges survive a gap.
+
+The optional **Weekly leaderboard** compares self-reported snapshots.
+Choose an alias and exchange codes with friends in the same volume.
+Copy the code or use the device share sheet if available.
+Each code contains the volume, local Monday date, alias and weekly XP.
+New codes update scores manually. No account or ranking service is involved.
+Scores can be edited by the sender, so avoid using them for credit or prizes.
+**Leave leaderboard** removes the alias and scores without erasing progress.
+
+Earned badges open a local preview. The learner may download the PNG, copy
+the caption or invoke native file sharing where supported. The card contains
+the achievement and public volume URL. No name, answers or browsing parameters
+are included. Nothing is posted automatically.
+
+Choose **Guides** in the reader or dashboard to search by task. **Show me**
+focuses an available control without activating it. A new topic gets a label
+inside Guides. Readers can clear the labels without repeating onboarding.
+
+Reading marks, section titles, outcomes, activity dates, bookmarks and
+leaderboard snapshots use browser local storage. They do not sync between
+devices or appear in Study tools exports. Clearing site data erases them.
+Clearing only cached web files normally leaves local storage intact. Before
+switching browsers or clearing site data, open **My progress → Back up or
+restore progress** and download a private JSON file. Preview it in the new
+browser, select volumes and confirm replacement. Each selected volume is
+replaced in full. The file excludes friends, model settings and Study tools.
+Export flashcards separately. Without an earlier copy, erased progress
+cannot be recovered.
+
+**Reset volume progress** erases these records for the current volume only.
+If storage is unavailable, the current page can still show progress.
+Changing chapter paths, anchors or question wording can start new records.
+Simultaneous writes to the same volume can overwrite one another.
+
+### Verifying the learner flows
+
+Run `npm run build:reader`, then `npm run test:reader:browser` and
+`node --test tests/ledger.test.mjs tests/league.test.mjs`. The browser
+fixtures simulate learners, local calendar dates and native sharing.
+They exercise navigation, review, cross-tab updates, reset, volume
+isolation, accessible controls and sharing without posting externally.
+They cannot establish whether students will return or learn more.
+
 ## Data and service boundaries
 
 - Reader discussions live in page memory and disappear on reload or navigation.
@@ -246,9 +332,11 @@ book script or build.
 cd socratiq
 npm ci
 npx playwright install chromium webkit firefox
-npm run build:reader
-npm run build:vite
+npm run build:component
+npm run verify:component
 npm run test:local
+python3 -m unittest discover -s tests -p 'test_deploy*.py'
+SOCRATIQ_READER_BROWSER=webkit npm run test:progress
 npm run test:gateway
 npm run test:reader:browser
 cd ..
@@ -295,6 +383,8 @@ node tests/reader-mode-eval.mjs /tmp/socratiq-mode-eval-UNIQUE-RUN
 | Location | Responsibility |
 | --- | --- |
 | `src_reader/index.js` | Book entry point and configuration |
+| `src_reader/progress/` | Reading marks, checks, rewards, backups and dashboard |
+| `src_reader/guides.js`, `onboarding.js` | Feature help and the first-use tour |
 | `src_reader/context.js` | Visible passage capture, math source, bounded context, source return |
 | `src_reader/picker.js` | Explicit paragraph picking, by pointer or keyboard |
 | `src_reader/macros.js` | Book notation macros for capture and rendering |
@@ -316,8 +406,9 @@ embedded bridge and keeps the reader as its single entry point.
 
 ## Release and rollback
 
-Publish through the existing book release process after review. Neither a local
-merge nor a successful build updates the public website. Confirm live inference
-and operational ownership before describing a release as restored. Removing the
-reader script includes from `books/config/_quarto-html-vol{1,2,3,4}.yml` disables
-the companion without changing book content or deleting stored study records.
+[Release the browser component](docs/releases.md) as a versioned pair of
+scripts. Preview it on the dev mirror first. Book HTML changes and
+[AI gateway updates](cloudflare/README.md) have separate release paths.
+Local builds never publish. Removing the reader script includes from
+the Quarto HTML configurations disables the companion without deleting
+stored records.

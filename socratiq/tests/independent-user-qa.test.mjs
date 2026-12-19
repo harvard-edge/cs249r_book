@@ -214,8 +214,9 @@ test('independent production-bundle browser and viewport matrix', {timeout: 2400
                 await graph.locator(':scope > div > button').click();
                 await study.locator('#help-btn').click();
                 await expect(study.locator('#helpModalContainer')).toBeVisible();
-                await expect(study.locator('#youtubeVideo')).toHaveAttribute('src', 'https://www.youtube.com/embed/mIT9nIsxCe0?enablejsapi=1');
-                receipt.helpMedia = 'Embed URL and controls tested; external YouTube media blocked by fixture, playback untested';
+                await expect(study.locator('#youtubeVideo')).toHaveAttribute('href', 'https://www.youtube.com/watch?v=mIT9nIsxCe0');
+                await expect(study.locator('#helpModal iframe')).toHaveCount(0);
+                receipt.helpMedia = 'Help links to YouTube only on request. No embedded player.';
                 await screenshot(page, directory, 'help', receipt);
                 await study.locator('#closeButtonHelpModal').click();
                 await study.locator('#more-options-button').click();

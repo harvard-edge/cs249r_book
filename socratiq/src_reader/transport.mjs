@@ -370,6 +370,10 @@ export function createExplanationRequest({
           return await Promise.race([
             fetchImpl(usingByok ? byokReq.url : requestUrl, {
               method: 'POST',
+              // The page URL may contain private parameters. Even same-origin
+              // gateways need neither a Referer nor browser session cookies.
+              referrerPolicy: 'no-referrer',
+              credentials: 'omit',
               headers: usingByok
                 ? byokReq.headers
                 : { 'Content-Type': 'application/json', Accept: 'text/event-stream' },

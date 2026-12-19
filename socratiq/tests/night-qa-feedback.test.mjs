@@ -24,8 +24,8 @@ test('feedback assigns the existing form URL on open without submitting', async 
       return route.fulfill({contentType: 'text/html', body: '<title>Constructed blocked external form</title>'});
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
-    await page.locator('#feedback-iframe').waitFor({state: 'attached'});
-    assert.equal(await page.locator('#feedback-iframe').getAttribute('src'), '');
+    await page.locator('#feedback-form').waitFor({state: 'attached'});
+    assert.equal(await page.locator('#feedback-iframe').count(), 0);
     assert.deepEqual(requests, []);
     const expected = 'https://docs.google.com/forms/d/e/1FAIpQLSeK8RXgc6kbT1IbWVLjyUhwowp3x1ySbAjUQQqztdDs5ccmmQ/viewform?embedded=true';
     const requested = page.waitForRequest(request => request.url() === expected);
@@ -35,6 +35,10 @@ test('feedback assigns the existing form URL on open without submitting', async 
     assert.deepEqual(requests, [{url: expected, method: 'GET'}]);
     await page.getByRole('button', {name: 'Close', exact: true}).click();
     assert.equal(await page.locator('#myModal').isVisible(), false);
+    assert.equal(await page.locator('#feedback-iframe').count(), 0);
+    await page.getByRole('button', {name: 'Feedback', exact: true}).click();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#feedback-iframe').count(), 0);
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));

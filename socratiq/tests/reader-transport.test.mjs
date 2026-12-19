@@ -88,6 +88,8 @@ test('sends a fixed Groq target and returns accumulated SSE text', async () => {
     'It maps new inputs to outputs. ',
     'It maps new inputs to outputs. λ is the symbol used here. ',
   ]);
+  assert.equal(requestOptions.referrerPolicy, 'no-referrer');
+  assert.equal(requestOptions.credentials, 'omit');
   assert.equal(requestUrl.pathname, '/ai/stream');
   assert.equal(requestUrl.searchParams.get('provider'), 'groq');
   assert.equal(requestUrl.searchParams.get('url'), 'https://api.groq.com/openai/v1/chat/completions');
@@ -421,7 +423,7 @@ test('BYOK security controls: allowlist validation, secret redaction, session-on
 
   let redirectedTo = '';
   const mockLocation = {
-    href: 'https://mlsysbook.ai/vol1/01_introduction/?chapter=1#sec1',
+    href: 'https://PRIVATE_USER:PRIVATE_PASSWORD@mlsysbook.ai/vol1/01_introduction/?chapter=1#PRIVATE_SECTION',
     search: '',
     assign(url) { redirectedTo = url; },
   };
@@ -432,6 +434,7 @@ test('BYOK security controls: allowlist validation, secret redaction, session-on
   await startOpenRouterPKCE({ model: 'anthropic/claude-sonnet-4', sessionStore, locationObj: mockLocation });
   assert.match(redirectedTo, /^https:\/\/openrouter\.ai\/auth\?/);
   assert.match(redirectedTo, /code_challenge_method=S256/);
+  assert.equal(new URL(redirectedTo).searchParams.get('callback_url'), 'https://mlsysbook.ai/vol1/01_introduction/');
 
   mockLocation.href = 'https://mlsysbook.ai/vol1/01_introduction/?chapter=1&code=pkce_auth_code_123#sec1';
   mockLocation.search = '?chapter=1&code=pkce_auth_code_123';

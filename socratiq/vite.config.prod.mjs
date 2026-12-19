@@ -3,8 +3,9 @@ import { defineConfig } from 'vite';
 import { resolve } from 'path';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import tailwindcss from 'tailwindcss';
+import {componentVersion} from './vite.version.mjs';
 import {woff2MathFonts} from './vite.fonts.mjs';
-import { copyFileSync, mkdirSync, existsSync, readdirSync, statSync } from 'fs';
+import { copyFileSync, mkdirSync } from 'fs';
 
 export default defineConfig({
   root: 'src_shadow',
@@ -22,7 +23,6 @@ export default defineConfig({
         main: resolve(__dirname, 'src_shadow/js/index.js'),
       },
       output: {
-        manualChunks: undefined,
         inlineDynamicImports: true,
         entryFileNames: 'bundle.js',
         assetFileNames: 'assets/[name][extname]',
@@ -81,70 +81,19 @@ export default defineConfig({
   
   // Production plugins
   plugins: [
-    woff2MathFonts(),
+    componentVersion(), woff2MathFonts(),
     {
-      name: 'multi-dist-copy-and-cleanup',
+      name: 'copy-study-bundles',
       writeBundle() {
-        const mainDistPath = resolve(__dirname, 'dist_vite');
-        
-        // --- Destinations ---
-        const destinations = [
-          // 2026-09-14: was ../books/tools/scripts/socratiQ, a path the toolchain
-          // left on 2026-09-10. The bundle was never regenerated in place, so the
-          // CI drift guard compared a file this build no longer wrote.
-          {
-            path: resolve(__dirname, '../binder/tools/scripts/socratiQ'),
-            name: "Quarto Source"
-          },
-          { 
-            path: resolve(__dirname, '../books/_build/html-vol1/tools/scripts/socratiQ'), 
-            name: "Quarto Build Vol1" 
-          },
-          { 
-            path: resolve(__dirname, '../books/_build/html-vol2/tools/scripts/socratiQ'), 
-            name: "Quarto Build Vol2" 
-          }
-        ];
-
-        const copyRecursive = (src, dest) => {
-          if (!existsSync(src)) return;
-          const items = readdirSync(src);
-          items.forEach(item => {
-            const srcPath = resolve(src, item);
-            const destPath = resolve(dest, item);
-            if (statSync(srcPath).isDirectory()) {
-              if (!existsSync(destPath)) {
-                mkdirSync(destPath, { recursive: true });
-              }
-              copyRecursive(srcPath, destPath);
-            } else {
-              copyFileSync(srcPath, destPath);
-            }
-          });
-        };
-
-        // --- Copy to all destinations ---
-        try {
-          destinations.forEach(destInfo => {
-            // For build directories, only copy if they already exist (to avoid cluttering if not built)
-            if (destInfo.name.includes("Build") && !existsSync(resolve(destInfo.path, '../../../../'))) {
-               // If the _build directory doesn't even exist, skip
-               return;
-            }
-            
-            if (!existsSync(destInfo.path)) {
-              mkdirSync(destInfo.path, { recursive: true });
-            }
-            copyRecursive(mainDistPath, destInfo.path);
-            console.log(`✅ Build output copied to ${destInfo.name}: ${destInfo.path}`);
-          });
-          // The focused reader opens the same existing workspace on demand.
-          const studyPath = resolve(__dirname, '../books/shared/assets/scripts/socratiq');
-          mkdirSync(studyPath, { recursive: true });
-          copyFileSync(resolve(mainDistPath, 'bundle.js'), resolve(studyPath, 'study.js'));
-          console.log('✨ All copy operations completed successfully.');
-        } catch (error) {
-          console.error('❌ Error during file copy operations:', error);
+        // Both consumers must receive the same build. A failed copy fails the release.
+        const source = resolve(__dirname, 'dist_vite/bundle.js');
+        for (const [folder, filename] of [
+          ['../binder/tools/scripts/socratiQ', 'bundle.js'],
+          ['../books/shared/assets/scripts/socratiq', 'study.js'],
+        ]) {
+          const destination = resolve(__dirname, folder);
+          mkdirSync(destination, {recursive: true});
+          copyFileSync(source, resolve(destination, filename));
         }
       },
     },

@@ -56,6 +56,7 @@ async function saveReportHistory(report) {
         const dbManager = await initDB();
         await dbManager.add('reportHistory', {
             date: new Date().toISOString(),
+            schemaVersion: 2,
             report: report
         });
     } catch (error) {
@@ -129,62 +130,17 @@ async function getLastReport() {
     }
 }
 
-function formatProgressSummary(chapterData, allQuizHistory) {
-    let summary = '\n## Progress Summary\n\n';
-    
-    // Sort chapters numerically
-    const chapters = chapterData.sort((a, b) => 
-        parseInt(a.chapter) - parseInt(b.chapter)
-    );
-    
-    // Get all quiz titles from history
-    const completedSections = new Set(Object.keys(allQuizHistory));
-    
-    summary += '### Completed Chapters/Sections:\n';
-    let hasCompletedSections = false;
-    
-    chapters.forEach(chapter => {
-        const chapterSections = [];
-        
-        // Check for completed sections in this chapter
-        completedSections.forEach(quizTitle => {
-            if (quizTitle.startsWith(`${chapter.chapter}.`)) {
-                const sectionMatch = quizTitle.match(/^\d+\.(\d+)/);
-                if (sectionMatch) {
-                    const sectionNum = sectionMatch[1];
-                    const sectionTitle = quizTitle.split(' ').slice(1).join(' ');
-                    chapterSections.push(`  - Section ${sectionNum}: ${sectionTitle}`);
-                }
-            }
-        });
-        
-        // Only show chapters that have completed sections
-        if (chapterSections.length > 0) {
-            hasCompletedSections = true;
-            summary += `\nChapter ${chapter.chapter}: ${chapter.title}\n`;
-            chapterSections.sort().forEach(section => {
-                summary += `${section}\n`;
-            });
-        }
-    });
-    
-    if (!hasCompletedSections) {
-        summary += '\nNo sections completed yet.\n';
+// Chapter numbers repeat across volumes. Quiz attempts only establish practice
+// on their recorded pages and cannot establish a chapter completion count.
+export function formatProgressSummary(allQuizHistory) {
+    let summary = '## Study quiz history\n\n';
+    for (const [label, attempts] of Object.entries(allQuizHistory)) {
+        summary += `- ${label} — ${attempts.length} ${attempts.length === 1 ? 'attempt' : 'attempts'}\n`;
     }
-
-    summary += '\n### Remaining Chapters:\n';
-    chapters.forEach(chapter => {
-        if (!completedSections.has(`${chapter.chapter}.1`)) {
-            summary += `○ Chapter ${chapter.chapter}: ${chapter.title}\n`;
-        }
-    });
-
-    return summary;
+    return summary + '\nReading progress is tracked separately.\n';
 }
 
-// Add new function to process quiz data for charts
 async function processQuizDataForCharts(allQuizHistory) {
-    console.log("Starting processQuizDataForCharts with:", allQuizHistory);
     
     // Process dates and scores
     const dateAttempts = new Map();
@@ -303,26 +259,13 @@ export async function generateProgressReport() {
         const lastReportDate = await getLastReportDate();
         const allQuizHistory = await getAllQuizHistory();
 
-        console.log('Starting generateProgressReport with quiz history:', allQuizHistory);
 
         let report = '# Learning Progress Report\n';
         report += `Generated on: ${new Date().toLocaleString()}\n\n`;
 
         // Check if there's no quiz history
         if (!allQuizHistory || Object.keys(allQuizHistory).length === 0) {
-            report += `## Getting Started with Quizzes\n\n`;
-            report += `It looks like you haven't taken any quizzes yet! Here's how to get started:\n\n`;
-            report += `1. **Find Section Quizzes**: At the end of each section in every chapter, you'll find interactive quizzes.\n\n`;
-            report += `2. **Test Your Knowledge**: Take these quizzes to reinforce your learning and identify areas that need more attention.\n\n`;
-            report += `3. **Track Your Progress**: Each quiz attempt is recorded, allowing you to:\n`;
-            report += `   - See your improvement over time\n`;
-            report += `   - Review questions you found challenging\n`;
-            report += `   - Build confidence in your understanding\n\n`;
-            report += `4. **Learning Strategy**: Consider taking quizzes:\n`;
-            report += `   - Right after studying a section while it's fresh in your mind\n`;
-            report += `   - Again after a few days to test your retention\n`;
-            report += `   - Before moving on to new chapters\n\n`;
-            report += `Ready to start? Head to any chapter section and look for the quiz button at the bottom!\n`;
+            report += 'No Study quiz attempts saved yet. Try a quiz after reading a section, then revisit it in a few days. Reading progress is tracked separately.\n';
 
             return {
                 success: true,
@@ -335,12 +278,10 @@ export async function generateProgressReport() {
         }
 
         const newAttempts = await getNewQuizAttempts(lastReportDate);
-        const chapterData = JSON.parse(localStorage.getItem('chapter_progress_data')) || [];
         const lastReport = await getLastReport();
 
         // If no new attempts and we have a last report, return it
-        if (Object.keys(newAttempts).length === 0 && lastReport) {
-            console.log('No new attempts, using cached report');
+        if (Object.keys(newAttempts).length === 0 && lastReport?.schemaVersion === 2) {
             return {
                 success: true,
                 report: lastReport.report,
@@ -352,7 +293,7 @@ export async function generateProgressReport() {
         }
 
         // Add complete progress summary using all quiz history
-        report += formatProgressSummary(chapterData, allQuizHistory);
+        report += formatProgressSummary(allQuizHistory);
 
         // Add only new quiz results if there are any
         if (Object.keys(newAttempts).length > 0) {
@@ -364,9 +305,7 @@ export async function generateProgressReport() {
         }
 
         // Process charts with proper wrapping and captions
-        console.log('Processing charts with quiz history:', allQuizHistory);
         const charts = await processQuizDataForCharts(allQuizHistory);
-        console.log('Generated charts:', charts);
 
         // Add chart descriptions to the report text
         // report += '\n## Performance Analysis\n\n';
@@ -385,7 +324,6 @@ export async function generateProgressReport() {
             isFromCache: false
         };
 
-        console.log('Final report result:', result);
         return result;
 
     } catch (error) {
