@@ -670,6 +670,28 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 45: a second sign before a quote that opens with its own sign, a
+# sign in its own emphasis pair beside an emphasized value, and escaped
+# spacing between a sign and its digits.
+@pytest.mark.parametrize("quote,before,extends", [
+    ("\u22125</tspan></text>", '<tspan dy="-5">', False), ("\u22125</tspan></text>", '<tspan dy="-5">\u2212', True),
+    ("\u22125</tspan></text>", '<tspan dy="-5">&#8722;', True), ("-128 to 127", "INT8 covers ", False),
+    ("-128 to 127", "INT8 covers \u2212", True), ("-128 to 127", "INT8 covers -", True),
+    ("-128 to 127", "INT8 covers $-$", True), ("-5 dB", "the 10 dB \u2212 ", False),
+])
+def test_second_sign_before_a_signed_quote(quote, before, extends):
+    assert rp._extends_a_number(quote, before, " x") == extends
+
+
+@pytest.mark.parametrize("head,signed", [
+    ("| **\u2212****", True), ("| **-****", True), ("| _\u2212___", True), ("the \u2212\\ ", True),
+    ("stage-3 $-\\,", True), ("stage-3 $-\\!", True), ("stage-3 $\u2212\\quad ", True),
+    ('.to("Hz**-', True), ("| **", False), ("the 124 ms \u2212\\ ", False),
+])
+def test_sign_grammar_emphasized_signs_and_escaped_spacing(head, signed):
+    assert (rp._sign_start(head) is not None) == signed
+
+
 # Codex gate 44: a labeled number ("stage-3", "Table 2") is never a left
 # operand, so a minus after it signs the next number; identifiers are not labels.
 @pytest.mark.parametrize("head,signed", [

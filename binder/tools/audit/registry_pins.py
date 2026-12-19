@@ -425,6 +425,13 @@ def _extends_a_number(quote: str, before: str, after: str) -> bool:
             return True
         if re.match(r"\d{3}(?!\d)", quote) and re.search(rf"(?<![\w.])\d{{1,3}}{_GROUP_SEP}$", before):
             return True
+    # A second sign directly before a quote that opens with its own sign makes
+    # "−−5" or "−-128", so the shown number is no longer the pinned one (Codex
+    # gate 45 S2-1). A spaced binary minus before a negative operand stays.
+    if re.match(r"[-\u2212\u2011]\d", quote):
+        signs = re.sub(r"\$\s*[-\u2212]\s*\$$", "\u2212", _decode_spacing(before))
+        if re.search(r"[-\u2212\u2011]$", signs):
+            return True
     if quote[-1].isdigit():
         if re.match(r"(\d|[.,]\d|\{,\}\d|\\,\d|\s?(?:[%\u2030]|\\%|percent\b))", after):
             return True
@@ -895,10 +902,25 @@ def _recipient_aside_ambiguous(prefix: str) -> bool:
     return bool(_ALLOCATION_VERBS.search(clause))
 
 
+# Escaped spacing typesets as space, so it separates nothing a plain space
+# would not: Markdown "\\ " and TeX "\\,", "\\:", "\\;", "\\!", "\\>",
+# "\\quad" (Codex gate 45 S2-3: "−\\ 70 ms", "$-\\,3{\\times}3$").
+_ESCAPED_SPACE = re.compile(r"\\[ ,:;!>]|\\(?:q?quad|thinspace|enspace|negthinspace|medspace|thickspace)(?![A-Za-z])")
+
+
 def _strip_emphasis(head: str) -> str:
-    # Emphasis opening right before the number ("minus **70 ms**") does not
-    # separate it from its sign (Codex gate 40 S2-2); offsets are kept.
-    return re.sub(r"(?:\*{1,2}|_{1,2})$", lambda m: " " * len(m.group(0)), head)
+    # Emphasis right before the number ("minus **70 ms**") does not separate it
+    # from its sign (Codex gate 40 S2-2), nor does a sign in its own emphasis
+    # pair next to an emphasized value: "**−****8 kHz**" prints "−8 kHz"
+    # (Codex gate 45 S2-2). Escaped spaces become spaces of equal length;
+    # trailing emphasis is removed, so earlier offsets are kept.
+    head = _ESCAPED_SPACE.sub(lambda m: " " * len(m.group(0)), head)
+    # A sign in a closed pair of its own ("**−**"), then emphasis up to the
+    # number; "Hz**-0.5" is a Python exponent, not emphasis.
+    m = re.search(r"(?<![\w*])(\*{1,3}|_{1,2})([-\u2212\u2011])\1(?:\*{1,3}|_{1,2})*$", head)
+    if m:
+        return head[:m.start()] + " " * (m.start(2) - m.start()) + m.group(2)
+    return re.sub(r"(?:\*{1,3}|_{1,2})+$", "", head)
 
 
 # A currency prefix, an opening math delimiter, emphasis or the approximation
