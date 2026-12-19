@@ -13,7 +13,12 @@ async function select(page,id='passage') {
 }
 async function open(page) {
   await page.route('https://mlsysbook.ai/api/socratiq/ai/stream**', route => route.fulfill({contentType:'text/event-stream',body:sse(answer)}));
-  await page.goto('/vol1/chapter/'); await select(page);
+  await page.goto('/vol1/chapter/');
+  // Verify the host itself fits before measuring the reader. Linux fallback
+  // fonts can make the chapter heading wider than a narrow phone.
+  await page.evaluate(() => document.fonts.ready);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize().width + 1);
+  await select(page);
   await page.getByRole('button',{name:'Explain this',exact:true}).tap();
   await expect(page.getByText('Explanation ready.',{exact:true})).toBeVisible();
   await expect(page.getByRole('textbox',{name:'Ask a follow-up question'})).not.toBeFocused();

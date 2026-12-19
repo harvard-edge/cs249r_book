@@ -26,6 +26,22 @@ function link(label, href) {
   return a;
 }
 
+// A save can finish between Tab and Enter. Keep the focused link attached
+// while its action is still available, even when adjacent actions change.
+function renderLinks(host, ...children) {
+  const active = document.activeElement;
+  if (active?.parentElement === host && active.matches('a')) {
+    const index = children.findIndex(child => child.href === active.href && child.textContent === active.textContent);
+    if (index !== -1) {
+      for (const node of [...host.childNodes]) if (node !== active) node.remove();
+      active.before(...children.slice(0, index));
+      active.after(...children.slice(index + 1));
+      return;
+    }
+  }
+  host.replaceChildren(...children);
+}
+
 // Bookmarks contain only the local chapter path and section anchor, never query parameters.
 function sectionURL(volume, path, id) {
   if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') ||
@@ -287,7 +303,6 @@ export function mountProgress(volume, reportPDF) {
     const hint = !home && !stats.xp ? 'Choose “Mark as read” at the end of a section. ' : '';
     note.textContent = ledger.persistent ? hint + 'Saved in this browser' : 'Storage unavailable. Progress lasts only on this page.';
     note.classList.toggle('sq-warning', !ledger.persistent);
-    jumps.replaceChildren();
     updateResume();
     const otherReviews = [];
     for (const pending of ledger.pending()) {
@@ -314,19 +329,18 @@ export function mountProgress(volume, reportPDF) {
       recheck ??= link('Practice again · ' + title, url.href);
     }
     const practice = reviews.length || otherReviews.length ? null : recheck || firstPractice;
-    if (continuation) jumps.append(continuation.cloneNode(true));
-    if (practice) jumps.append(practice.cloneNode(true));
-    if (reviews.length) jumps.append(reviewLink(reviews[0]));
-    else if (otherReviews.length) jumps.append(otherReviews[0].cloneNode(true));
+    const review = reviews.length ? reviewLink(reviews[0]) : otherReviews[0];
+    const actions = [jumps.querySelector('[data-resume]'), continuation, practice, review];
+    renderLinks(jumps, ...actions.filter(Boolean).map(action => action.cloneNode(true)));
     for (const [i, entry] of entries.entries()) {
-      entry.next.replaceChildren();
-      if (entry.read) {
-        const next = entries.slice(i + 1).find(e => !e.read) || entries.find(e => !e.read);
-        if (next) entry.next.append(link('Continue → ' + next.title, '#' + next.section.id));
-        else if (i === entries.length - 1 || entry === lastMarked) {
-          entry.next.append('Reading complete');
-          if (continuation) entry.next.append(' ', continuation.cloneNode(true));
-        }
+      const next = entry.read && (entries.slice(i + 1).find(e => !e.read) || entries.find(e => !e.read));
+      if (next) {
+        renderLinks(entry.next, link('Continue → ' + next.title, '#' + next.section.id));
+      } else if (entry.read && (i === entries.length - 1 || entry === lastMarked)) {
+        const links = continuation ? [' ', continuation.cloneNode(true)] : [];
+        renderLinks(entry.next, 'Reading complete', ...links);
+      } else {
+        entry.next.replaceChildren();
       }
     }
     return {stats, label, attempted, total, recalls, recalled, reviews, otherReviews, continuation, practice};

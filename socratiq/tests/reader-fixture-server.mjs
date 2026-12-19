@@ -88,7 +88,7 @@ $$</div>
   const volume = pathname.split('/')[1];
   response.setHeader('Content-Type', 'text/html');
   response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reader test chapter</title>
-  <style>body{font:18px/1.7 Georgia,serif;color:#252525;background:#fff;margin:0}main{max-width:720px;margin:64px auto;padding:24px}nav{padding:12px;background:#eee}h1{line-height:1.2}p{margin:24px 0} @media(prefers-color-scheme:dark){body{color:#eee;background:#1b1b1b}nav{background:#333}}</style>
+  <style>body{font:18px/1.7 Georgia,serif;color:#252525;background:#fff;margin:0}main{max-width:720px;margin:64px auto;padding:24px}nav{padding:12px;background:#eee}h1{font-size:min(2em,10vw);line-height:1.2;overflow-wrap:anywhere}p{margin:24px 0} @media(prefers-color-scheme:dark){body{color:#eee;background:#1b1b1b}nav{background:#333}}</style>
   <script src="/reader.js" data-volume="${volume}" defer></script></head><body><nav>Navigation must not be sent to the model. <a href="#bandwidth">Section link</a></nav>
   <div id="quarto-content"><main id="quarto-document-content"><h1>Understanding memory bandwidth</h1><section id="bandwidth"><h2>Bandwidth and latency</h2>
   <p id="passage">Memory bandwidth measures how much data can move per unit time. Latency measures how long an individual request takes.</p>

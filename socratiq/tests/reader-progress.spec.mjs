@@ -221,6 +221,12 @@ test('finishing out of order offers the next chapter at the point of completion'
   const selector = {name: 'Continue → Next chapter'};
   await expect(page.locator('#sec-inversion').getByRole('link', selector)).toBeVisible();
   await expect(page.locator('.sq-overview').getByRole('link', selector)).toBeVisible();
+  for (const container of ['#sec-inversion', '.sq-overview']) {
+    const next = page.locator(container).getByRole('link', selector);
+    await next.focus();
+    await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+    await expect(next).toBeFocused();
+  }
   await page.getByRole('button', {name:'My progress'}).click();
   await expect(page.getByRole('dialog').getByRole('link', selector)).toHaveAttribute('href', /vol1\/next\/$/);
   await page.keyboard.press('Escape');
@@ -384,4 +390,22 @@ test('a first-try success earns the same optional return as an immediate correct
   const card = page.getByRole('dialog', {name: 'Share badge'});
   await expect(card.locator('canvas')).toHaveAttribute('aria-label', /Practiced again on a later day/);
   await expect(card.getByLabel('Caption')).toHaveValue(/Second look/);
+});
+
+test('a queued quiz save keeps the focused Continue link usable', async ({page}) => {
+  await page.goto(chapter);
+  await read(page).click();
+  const next = page.getByRole('link', {name:/Continue .*Queuing Theory/});
+  await expect(next).toBeVisible();
+  await page.locator('details.callout-quiz-question > summary').click();
+  await page.getByRole('radio', {name:'Headroom'}).check();
+  // Move focus in the same turn, before the asynchronous ledger write finishes.
+  await next.evaluate(link => {
+    document.querySelector('.sq-check button[data-primary]').click();
+    link.focus();
+  });
+  await expect(page.locator('.sq-check[data-result="correct"]').first()).toBeVisible();
+  await expect(next).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#sec-queuing > h2')).toBeFocused();
 });
