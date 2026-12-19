@@ -670,6 +670,34 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 40: a bare quantity before a minus is a left operand only when the
+# units match and no allocation verb earlier in the clause makes it a recipient;
+# emphasis before the number does not hide its sign.
+@pytest.mark.parametrize("quote", [
+    "the scheduler gives each of the 32 requests minus 70 ms of model execution",
+    "the scheduler gives each of the 32 requests \u2212 70 ms of model execution",
+    "the scheduler gives each request due in 100 ms minus 70 ms of model execution",
+    "the scheduler gives each request due in 100 ms \u2212 70 ms of model execution",
+])
+def test_sign_grammar_recipient_quantities_are_ambiguous(quote):
+    assert not rp._value_spans({"quote": quote, "value": "70"})
+    assert not rp._value_spans({"quote": quote, "value": "-70"})
+
+
+@pytest.mark.parametrize("quote,value,counted", [
+    ("the 100 ms budget allows minus **70 ms of model execution** and", "70", False),
+    ("the 100 ms budget allows \u2212 **70 ms of model execution** and", "70", False),
+    ("the 100 ms budget allows **minus 70 ms of model execution** and", "70", False),
+    ("the 100 ms budget allows minus **70 ms of model execution** and", "-70", True),
+    ("the 124 ms minus 62 ms gap", "62", True), ("124 ms minus 62", "62", True),
+    ("124 ms minus **62 ms**", "62", True),
+    ("Table 2 calls minus 62 ms an outlier", "-62", True),
+    ("the 30 ms deadline minus 12 ms of queueing", "12", False),
+])
+def test_sign_grammar_units_clauses_and_emphasis(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
 # Codex gate 39 / D100: after a quantity and words, the word "minus" or a minus
 # spaced on both sides could be a sign or a subtraction ("designers of the 100
 # ms service budget minus 70 ms"), so the number counts as neither and the pin

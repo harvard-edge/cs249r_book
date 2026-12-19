@@ -838,7 +838,46 @@ def _words_leave_sign_ambiguous(prefix: str) -> bool:
     return bool(words) and words[-1] not in _SIGN_INTRODUCERS
 
 
-def _sign_ambiguous(head: str) -> bool:
+# Verbs that hand an amount to a recipient. When one stands earlier in the same
+# clause, a quantity just before a minus may name the recipient instead of a
+# left operand: "the scheduler gives each request due in 100 ms minus 70 ms"
+# (Codex gate 40 S2-1).
+_ALLOCATION_VERBS = re.compile(
+    r"\b(?:gives?|gave|given|allows?|allowed|grants?|granted|assigns?|assigned|allots?|allotted|allocates?|allocated|"
+    r"budgets?|budgeted|reserves?|reserved|offers?|offered|hands?|handed|awards?|awarded|leaves?|left|provides?|"
+    r"provided|credits?|credited|charges?|charged|debits?|debited)\b", re.I)
+
+
+def _unit_key(unit: str) -> str:
+    unit = unit.lower()
+    return unit[:-1] if len(unit) > 2 and unit.endswith("s") else unit
+
+
+def _bare_quantity_ambiguous(prefix: str, after: str) -> bool:
+    """A minus right after a bare quantity subtracts only when nothing marks the
+    quantity as a recipient: the unit after the minus, when there is one, must
+    match the unit before it ("124 ms minus 62 ms", not "32 requests minus 70
+    ms"), and no allocation verb may stand earlier in the clause. A numbered
+    label ("Table 2 calls minus 62 ms") is not a quantity."""
+    if _quantity_words(prefix) != []:
+        return False
+    m = re.search(r"\d[\d,.]*\s*(" + _UNIT + r"(?:/" + _UNIT + r")*)$", prefix, re.I)
+    if not m:
+        return False
+    nxt = re.match(r"[\d,.]*\s*(" + _UNIT + r"(?:/" + _UNIT + r")*)(?![A-Za-z])", after, re.I)
+    if nxt and _unit_key(nxt.group(1)) != _unit_key(m.group(1)):
+        return True
+    clause = re.split(r"[.;:!?\n]\s", prefix[:m.start()])[-1]
+    return bool(_ALLOCATION_VERBS.search(clause))
+
+
+def _strip_emphasis(head: str) -> str:
+    # Emphasis opening right before the number ("minus **70 ms**") does not
+    # separate it from its sign (Codex gate 40 S2-2); offsets are kept.
+    return re.sub(r"(?:\*{1,2}|_{1,2})$", lambda m: " " * len(m.group(0)), head)
+
+
+def _sign_ambiguous(head: str, after: str = "") -> bool:
     """Whether a minus before the number after ``head`` could be either sign or
     subtraction: the word "minus", or a minus spaced on both sides, after a
     number, a unit and one or more words. "Designers of the 100 ms service
@@ -847,25 +886,29 @@ def _sign_ambiguous(head: str) -> bool:
     word list can settle it (Codex gates 31 to 39). The checker then counts
     the number as neither sign, and the pin fails loudly (D97). Bare "124 ms
     minus 62 ms" subtracts; an attached "−62" after the words is the sign."""
-    head = _decode_spacing(head)
+    head = _strip_emphasis(_decode_spacing(head))
     head = re.sub(r"\$\s*[-\u2212]\s*\$", lambda m: " " * (len(m.group(0)) - 1) + "\u2212", head)
     m = _SIGN_WORD.search(head)
     if m:
         if m.group(0).lower().startswith("negative"):
             return False
         prefix = head[:m.start()].rstrip()
-        return not _METRIC_LABEL.search(prefix) and _words_leave_sign_ambiguous(prefix)
+        if _METRIC_LABEL.search(prefix):
+            return False
+        return _words_leave_sign_ambiguous(prefix) or _bare_quantity_ambiguous(prefix, after)
     m = _SIGN_SYMBOL.search(head)
     if m and m.end() - m.start() > 1:
         prefix = re.sub(r"[^\S\n]+$", "", head[:m.start()])
-        return m.start() > len(prefix) and not _METRIC_LABEL.search(prefix) and _words_leave_sign_ambiguous(prefix)
+        if m.start() <= len(prefix) or _METRIC_LABEL.search(prefix):
+            return False
+        return _words_leave_sign_ambiguous(prefix) or _bare_quantity_ambiguous(prefix, after)
     return False
 
 
 def _sign_start(head: str) -> int | None:
     # A minus in its own math span ("$-$ 62 ms") is the same sign; space and
     # minus entities read as their characters (Codex gate 27 S2-3).
-    head = _decode_spacing(head)
+    head = _strip_emphasis(_decode_spacing(head))
     head = re.sub(r"\$\s*[-\u2212]\s*\$", lambda m: " " * (len(m.group(0)) - 1) + "\u2212", head)
     return _sign_start_plain(head)
 
@@ -999,7 +1042,7 @@ def _value_spans(pin: dict) -> list[tuple[int, int]]:
         # The sign belongs to the number, for both polarities and with the
         # file text before the quote in view (2026-12-18, Codex gates 24 S2-4
         # and 25 S2-3): see _sign_start.
-        if _sign_ambiguous(context + head):
+        if _sign_ambiguous(context + head, text[m.end():m.end() + 40]):
             continue
         sign = _sign_start(context + head)
         if negative != (sign is not None):
