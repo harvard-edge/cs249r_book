@@ -781,6 +781,11 @@ _UNIT_WORDS = (r"(?:percent|percentage points?|points?|seconds?|minutes?|hours?|
 _UNIT = r"(?:" + _UNIT_SYMBOL + r"|" + _UNIT_WORDS + r")"
 # A number that names a table, step or stage is a label, not a quantity: in
 # "Table 2 calls minus 62 ms an outlier" the minus signs 62 (Codex gate 30 S2-1).
+# Nouns that name what a quantity is ("the 100 ms request target minus 70 ms",
+# "a 50 ms budget minus"): up to two may follow the unit (Codex gate 31 S2-3).
+_QUANTITY_NOUNS = (r"(?:budget|target|deadline|limit|cap|ceiling|floor|allowance|window|envelope|total|"
+                   r"latency|delay|interval|period|lease|timeout|request|response|step|round|batch|run|job|"
+                   r"payload|capacity|footprint|draw|load|bill|cost|price|margin|gap|span|baseline)s?")
 _NUMBERED_LABEL = re.compile(r"(?:table|figure|fig\.?|section|stage|step|equation|eq\.?|chapter|part|phase|"
                              r"level|case|example|exercise|row|column|tier|class|version|item|rank|gpu|node)$", re.I)
 
@@ -792,7 +797,8 @@ def _number_unit_before(prefix: str) -> bool:
     gate 28 checker S2-3, gate 29 S2-2, gate 30 S2-2). Operator words ("2 times
     − 3"), other words ("p99 was minus 62") and numbered labels ("Table 2 calls
     minus 62") are not quantities, so the sign stays."""
-    m = re.search(r"(\S+)?\s*\d[\d,.]*\s*" + _UNIT + r"(?:/" + _UNIT + r")*$", prefix, re.I)
+    m = re.search(r"(\S+)?\s*\d[\d,.]*\s*" + _UNIT + r"(?:/" + _UNIT + r")*(?:[\s-]+" + _QUANTITY_NOUNS
+                  + r"){0,2}$", prefix, re.I)
     if not m:
         return False
     return not (m.group(1) and _NUMBERED_LABEL.search(m.group(1)))
@@ -826,6 +832,11 @@ def _sign_start_plain(head: str) -> int | None:
         prefix = head[:m.start()].rstrip()
         if (re.search(r"[\d)\]}]$", prefix) or re.search(r"plus[\s-]+or$", prefix, re.I)
                 or _number_unit_before(prefix)):
+            return None
+        # A variable or an acronym before the word is the left operand: "PUE
+        # minus 1", "t minus 2" (Codex gate 31, book text at vol2 15:1532 and
+        # vol3 12:860). The articles "a", "A" and the pronoun "I" are not.
+        if re.search(r"(?<![\w.])(?:[A-Z]{2,6}|[b-zB-HJ-Z])$", prefix):
             return None
         return m.start()
     m = _SIGN_SYMBOL.search(head)

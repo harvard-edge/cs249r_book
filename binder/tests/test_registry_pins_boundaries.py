@@ -657,6 +657,19 @@ def test_sign_grammar_unary_negative_labels_and_more_units(quote, value, counted
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 31 S2-3 and its book probes: a quantity may carry a short noun
+# phrase ("100 ms request target"), and a variable or acronym ("PUE", "t")
+# before "minus" is the left operand.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("the 100 ms request target minus 70 ms of model execution", "70", True),
+    ("the 100 ms request target minus 70 ms of model execution", "-70", False),
+    ("a 50 ms budget minus 20 ms", "20", True), ("PUE minus 1", "1", True), ("PUE minus 1", "-1", False),
+    ("t minus 2", "2", True), ("a minus 3 shift", "-3", True), ("124 ms was minus 62 ms", "-62", True),
+])
+def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
 @pytest.mark.parametrize("before", ["Those same 2&#x2009;", "Those same 2&ThinSpace;", "two times a "])
 def test_more_entity_and_word_multipliers_continue(before):
     assert rp._extends_a_number("million contact", before, " events")
