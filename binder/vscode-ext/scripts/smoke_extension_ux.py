@@ -138,11 +138,14 @@ def first_vol1_chapter(repo_root: Path) -> str:
     return matches[0] if matches else "introduction"
 
 
-def precommit_hook_ids(constants_file: Path) -> list[str]:
-    """Return the sorted unique hook ids named in ``pre-commit run <id> --all-files`` strings in ``constants_file``."""
+def precommit_hook_ids(constants_file: Path) -> list[tuple[str | None, str]]:
+    """Return sorted unique ``(stage, hook_id)`` tuples parsed from ``pre-commit run ...`` strings."""
     text = constants_file.read_text(encoding="utf-8")
-    ids = set(re.findall(r"pre-commit run ([a-zA-Z0-9_-]+)\s+--all-files", text))
-    return sorted(ids)
+    matches = re.findall(
+        r"pre-commit run (?:--hook-stage (\S+)\s+)?([a-zA-Z0-9_-]+)\s+--all-files",
+        text,
+    )
+    return sorted({(stage or None, hook_id) for stage, hook_id in matches}, key=lambda item: (item[1], item[0] or ""))
 
 
 def build_cases(repo_root: Path) -> list[Case]:
@@ -150,18 +153,20 @@ def build_cases(repo_root: Path) -> list[Case]:
 
     Covers a fixed list of binder CLI commands run against the first Vol. I
     chapter and a sample chapter QMD, plus one ``pre-commit run`` case per
-    hook id read from ``book/vscode-ext/src/constants.ts`` under
+    hook id read from ``binder/vscode-ext/src/constants.ts`` under
     ``repo_root``.
     """
     chapter = first_vol1_chapter(repo_root)
-    sample_file = "books/vol1/introduction/introduction.qmd"
-    constants_file = repo_root / "book/vscode-ext/src/constants.ts"
-    hook_ids = precommit_hook_ids(constants_file)
+    sample_file = "books/vol1/01_introduction/01_introduction.qmd"
+    constants_file = repo_root / "binder/vscode-ext/src/constants.ts"
+    hook_entries = precommit_hook_ids(constants_file)
 
     cases: list[Case] = [
         Case("binder help", "./binder/binder help", 30),
         Case("binder list vol1", "./binder/binder list --vol1", 60),
         Case("binder list vol2", "./binder/binder list --vol2", 60),
+        Case("binder list vol3", "./binder/binder list --vol3", 60),
+        Case("binder list vol4", "./binder/binder list --vol4", 60),
         Case("binder status", "./binder/binder status", 30),
         Case("binder doctor", "./binder/binder doctor", 120, allow_nonzero_exit=True),
         Case("binder clean", "./binder/binder clean", 60),
@@ -189,11 +194,12 @@ def build_cases(repo_root: Path) -> list[Case]:
         Case("extract figures help", "python3 binder/tools/scripts/publish/extract_figures.py --help", 30),
     ]
 
-    for hook_id in hook_ids:
+    for stage, hook_id in hook_entries:
+        stage_flag = f"--hook-stage {shlex.quote(stage)} " if stage else ""
         cases.append(
             Case(
                 f"pre-commit hook exists: {hook_id}",
-                f"pre-commit run {hook_id} --files {shlex.quote(sample_file)}",
+                f"pre-commit run {stage_flag}{hook_id} --files {shlex.quote(sample_file)}",
                 120,
                 allow_nonzero_exit=True,
             )
@@ -203,7 +209,7 @@ def build_cases(repo_root: Path) -> list[Case]:
 
 
 def main() -> int:
-    """Run every case, print the summary, and write ``book/vscode-ext/.smoke-extension-ux.json``; return 1 if any case failed."""
+    """Run every case, print the summary, and write ``binder/vscode-ext/.smoke-extension-ux.json``; return 1 if any case failed."""
     script_path = Path(__file__).resolve()
     repo_root = script_path.parents[3]
     cases = build_cases(repo_root)
@@ -223,7 +229,7 @@ def main() -> int:
                 for line in r.output_tail.splitlines():
                     print(f"    {line}")
 
-    report_path = repo_root / "book/vscode-ext/.smoke-extension-ux.json"
+    report_path = repo_root / "binder/vscode-ext/.smoke-extension-ux.json"
     report = {
         "generated_at_epoch_s": time.time(),
         "total": len(results),

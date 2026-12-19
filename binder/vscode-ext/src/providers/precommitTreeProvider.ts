@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 import { PRECOMMIT_CHECK_HOOKS, PRECOMMIT_FIXER_HOOKS, CHECK_ACTIONS } from '../constants';
 import { ActionTreeItem } from '../models/treeItems';
+import { loadPrecommitConfig } from '../utils/precommitConfig';
+import { getRepoRoot } from '../utils/workspace';
 import { HealthManager } from '../validation/healthManager';
 import type { PrecommitStatusManager, HookStatus } from '../validation/precommitStatusManager';
 
@@ -185,12 +187,21 @@ export class PrecommitTreeProvider implements vscode.TreeDataProvider<TreeNode> 
       runAllStatus,
     );
 
-    const checkItems = PRECOMMIT_CHECK_HOOKS.map(h => {
+    const repoRoot = getRepoRoot();
+    const dynamicConfig = repoRoot ? loadPrecommitConfig(repoRoot) : null;
+    const checkHooks = dynamicConfig && dynamicConfig.checkHooks.length > 0
+      ? dynamicConfig.checkHooks
+      : PRECOMMIT_CHECK_HOOKS;
+    const fixerHooks = dynamicConfig && dynamicConfig.fixerHooks.length > 0
+      ? dynamicConfig.fixerHooks
+      : PRECOMMIT_FIXER_HOOKS;
+
+    const checkItems = checkHooks.map(h => {
       const status = this._precommitStatusManager?.getHookStatus(h.id) ?? 'pending';
       return new PrecommitActionItem(h.label, 'mlsysbook.precommitRunHook', [h.command], status);
     });
 
-    const fixerItems = PRECOMMIT_FIXER_HOOKS.map(h => {
+    const fixerItems = fixerHooks.map(h => {
       const status = this._precommitStatusManager?.getHookStatus(h.id) ?? 'pending';
       return new PrecommitActionItem(h.label, 'mlsysbook.precommitRunHook', [h.command], status);
     });
@@ -201,10 +212,13 @@ export class PrecommitTreeProvider implements vscode.TreeDataProvider<TreeNode> 
       [],
       'wand'
     );
+    const currentFileFormatHookId =
+      dynamicConfig?.qmdFileFixers.find(f => f.hookId.startsWith('book-format-'))?.hookId
+      ?? 'book-format-all';
     const currentFileTableFixer = new ActionTreeItem(
-      'Prettify Pipe Tables (Current File)',
+      'Format QMD & Pipe Tables (Current File)',
       'mlsysbook.precommitRunHookCurrentFile',
-      ['book-prettify-pipe-tables', 'Current-file fixer: Prettify Pipe Tables'],
+      [currentFileFormatHookId, 'Current-file fixer: Format QMD & Pipe Tables'],
       'table',
     );
 
