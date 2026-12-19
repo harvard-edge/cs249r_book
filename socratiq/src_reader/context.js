@@ -1,3 +1,4 @@
+import {figureParameter} from '../src_shared/figure-parameters.mjs';
 import {bookVolume, normalizeVolume} from '../src_shared/volume.mjs';
 import {expandMacros, pageMacros} from './macros.js';
 // Capture only the reader's selection and its local section, never navigation or forms.
@@ -102,12 +103,8 @@ function extractExploreSummary(rootElement) {
       if (!label && ctrl.previousElementSibling?.matches('label, span')) {
         label = labelText(ctrl.previousElementSibling);
       }
-      label = label.replace(/[:\s]+$/, '').replace(/\s+/g, ' ').trim();
-      const rawValue = ctrl.tagName === 'SELECT'
-        ? (ctrl.selectedOptions?.[0]?.textContent || ctrl.value || '')
-        : (ctrl.value || '');
-      const value = String(rawValue).replace(/\s+/g, ' ').trim();
-      if (label && value) pairs.push(`${label} = ${value}`);
+      const pair = figureParameter(label, ctrl);
+      if (pair) pairs.push(pair);
     }
   }
   return pairs.length ? `[Interactive figure parameters: ${pairs.join(', ')}]` : '';

@@ -6,13 +6,16 @@ const bundle = new URL('../../books/shared/assets/scripts/socratiq/reader.js', i
 // Source modules that specs import directly (context.js imports macros.js and volume.mjs).
 const scripts = new Map([
   ['/reader.js', bundle],
-  ['/medals.js', new URL('../src_reader/progress/medals.js', import.meta.url)],
+  ...['storage-keys.mjs', 'auto-backup.js', 'enamel.js', 'catalog.mjs', 'motifs1.js', 'motifs2.js', 'motifs3.js', 'motifs4.js']
+    .map(file => ['/' + file, new URL('../src_reader/progress/' + file, import.meta.url)]),
   ['/badge.js', new URL('../src_reader/progress/badge.js', import.meta.url)],
   ['/ledger.mjs', new URL('../src_reader/progress/ledger.mjs', import.meta.url)],
   ['/achievements.mjs', new URL('../src_reader/progress/achievements.mjs', import.meta.url)],
   ['/backup.js', new URL('../src_reader/progress/backup.js', import.meta.url)],
   ['/checkpoints.js', new URL('../src_reader/progress/checkpoints.js', import.meta.url)],
   ['/study.js', new URL('../../books/shared/assets/scripts/socratiq/study.js', import.meta.url)],
+  ['/src_shared/calendar.mjs', new URL('../src_shared/calendar.mjs', import.meta.url)],
+  ['/src_shared/figure-parameters.mjs', new URL('../src_shared/figure-parameters.mjs', import.meta.url)],
   ['/src_shared/volume.mjs', new URL('../src_shared/volume.mjs', import.meta.url)],
   ['/context.js', new URL('../src_reader/context.js', import.meta.url)],
   ['/macros.js', new URL('../src_reader/macros.js', import.meta.url)],
@@ -24,9 +27,11 @@ createServer(async (request, response) => {
     catch { response.writeHead(404); response.end('Build the reader first.'); }
     return;
   }
-  if (/^\/vol[1-4]\/(progress\/)?$/.test(pathname)) {
+  const awardChapter = ['/vol1/13_model_serving/13_model_serving.html',
+    '/vol2/05_collective_communication/05_collective_communication.html'].includes(pathname);
+  if (awardChapter || /^\/vol[1-4]\/(progress\/)?$/.test(pathname)) {
     const volume = pathname.split('/')[1];
-    const chapter = pathname.endsWith('/progress/');
+    const chapter = awardChapter || pathname.endsWith('/progress/');
     // Mirrors the HTML produced by inject_quizzes.lua and the Quarto callout filter.
     response.setHeader('Content-Type', 'text/html');
     response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8">

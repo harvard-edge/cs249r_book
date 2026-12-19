@@ -1,11 +1,14 @@
 // vite.config.prod.mjs - Production configuration with all build optimizations
 import { defineConfig } from 'vite';
-import { resolve } from 'path';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import tailwindcss from 'tailwindcss';
 import {componentVersion, version} from './vite.version.mjs';
 import {woff2MathFonts} from './vite.fonts.mjs';
 import { copyFileSync, mkdirSync } from 'fs';
+
+const root = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
   define: {'import.meta.env.SOCRATIQ_STUDY_VERSION': JSON.stringify(version)},
@@ -21,10 +24,9 @@ export default defineConfig({
     cssCodeSplit: false,
     rollupOptions: {
       input: {
-        main: resolve(__dirname, 'src_shadow/js/index.js'),
+        main: resolve(root, 'src_shadow/js/index.js'),
       },
       output: {
-        inlineDynamicImports: true,
         entryFileNames: 'bundle.js',
         assetFileNames: 'assets/[name][extname]',
         minify: {
@@ -45,7 +47,6 @@ export default defineConfig({
       plugins: [],
       rollupOptions: {
         output: {
-          inlineDynamicImports: true,
           format: 'iife'
         },
       },
@@ -60,7 +61,7 @@ export default defineConfig({
   // Resolve aliases
   resolve: {
     alias: {
-      '@': resolve(__dirname, './src_shadow'),
+      '@': resolve(root, './src_shadow'),
     },
   },
   
@@ -70,7 +71,7 @@ export default defineConfig({
       generateScopedName: '[name]__[local]___[hash:base64:5]',
     },
     postcss: {
-      plugins: [tailwindcss(resolve(__dirname, 'tailwind.config.cjs'))],
+      plugins: [tailwindcss(resolve(root, 'tailwind.config.cjs'))],
     },
   },
   
@@ -87,12 +88,12 @@ export default defineConfig({
       name: 'copy-study-bundles',
       writeBundle() {
         // Both consumers must receive the same build. A failed copy fails the release.
-        const source = resolve(__dirname, 'dist_vite/bundle.js');
+        const source = resolve(root, 'dist_vite/bundle.js');
         for (const [folder, filename] of [
           ['../binder/tools/scripts/socratiQ', 'bundle.js'],
           ['../books/shared/assets/scripts/socratiq', 'study.js'],
         ]) {
-          const destination = resolve(__dirname, folder);
+          const destination = resolve(root, folder);
           mkdirSync(destination, {recursive: true});
           copyFileSync(source, resolve(destination, filename));
         }

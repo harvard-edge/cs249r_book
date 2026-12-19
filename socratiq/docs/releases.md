@@ -38,6 +38,15 @@ From `socratiq/`, use Node 22 and the committed lockfile. Choose a stable
 compatible features, and major for incompatible embed or storage changes.
 Plan a backward-compatible data migration before releasing any storage change.
 A JavaScript rollback cannot undo modifications to browser storage.
+Before testing an upgrade or rollback, download progress from the current
+reader and close older book tabs. Older versions can discard award fields
+when saving and may reject newer backups. The current reader can open
+earlier progress files. A 1.4 reader can skip a volume containing a 1.5
+completion date when it exports a backup. Use the 1.5 reader for exports
+before rolling back. Keep course plans separately and avoid saving details
+on a shared device. Reopen each completed chapter once to credit marks
+that predate chapter badges. The compatibility copy is best effort when
+storage is full and cannot reconstruct missing historical corrections.
 
 ```sh
 npm ci
@@ -46,6 +55,8 @@ npm run build:component
 npm run verify:component
 npx playwright install chromium webkit firefox
 npm run test:reader:browser
+SOCRATIQ_READER_BROWSER=webkit npm run test:progress
+SOCRATIQ_READER_BROWSER=firefox npm run test:progress
 npm run test:local
 npm run test:gateway
 python3 -m unittest discover -s tests -p 'test_deploy*.py'

@@ -16,7 +16,7 @@ let bookVersion = '';
 function start() {
   if (document.getElementById('socratiq-reader')) return;
   // Optional enhancements must never interrupt the tutor or static book.
-  try { mountProgress(volume); }
+  try { mountProgress(volume, study.reportPDF); }
   catch (error) { console.warn('Reading progress unavailable', error); }
   mountReader({
     captureSelection: () => captureSelection({volume, version: bookVersion}),

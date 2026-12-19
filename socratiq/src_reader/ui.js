@@ -11,7 +11,7 @@ import {
   DEFAULT_CLIP_ACTIONS,
   readClipActions,
   saveClipActions,
-} from './preferences.js';
+} from '../src_shared/preferences.js';
 import {showGuide} from './guides.js';
 import {createReaderTour} from './onboarding.js';
 import {

@@ -15,6 +15,8 @@ test('feature guides are opt-in, searchable and replayable without restarting on
   await panel.getByLabel('Search guides').fill('backup');
   await panel.getByText('Back up and restore progress').click();
   await expect(panel.getByText(/Without a backup/)).toBeVisible();
+  await panel.getByText('Save progress to a private folder').click();
+  await expect(panel.getByText(/Reloading, leaving the page/)).toBeVisible();
   await panel.getByRole('button',{name:'Mark all seen'}).click();
   await page.keyboard.press('Escape');
   await expect(opener(page)).toBeFocused();
@@ -55,4 +57,15 @@ test('switching provider clears the draft key and consent before connecting', as
   await page.locator('.reader-byok-provider').selectOption('anthropic');
   await expect(draft).toHaveValue('');
   await expect(remember).not.toBeChecked();
+});
+
+test('the opt-in chapter guide highlights the shelf without expanding it', async ({page}) => {
+  await page.goto('/vol1/13_model_serving/13_model_serving.html');
+  await page.getByRole('button', {name: 'My progress'}).click();
+  await opener(page).click();
+  const topic = guide(page).locator('details').filter({hasText: 'Collect chapter badges'});
+  await topic.locator('summary').click();
+  await topic.getByRole('button', {name: 'Show me'}).click();
+  await expect(page.locator('.sq-chapters > summary')).toBeFocused();
+  await expect(page.locator('.sq-chapters')).not.toHaveAttribute('open', '');
 });

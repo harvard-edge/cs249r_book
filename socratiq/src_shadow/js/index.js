@@ -102,8 +102,7 @@ import { showHelpModal } from "./components/help_modal/showHelpModal.js";
 // } from "./libs/memory/initiate_mem.js";
 // import { searchChatHistoryVector } from "./libs/memory/initiate_mem.js";
 import { replaceElementsWithErrorNotice } from "./libs/utils/cleanup.js";
-import { trackColorScheme } from "./libs/utils/trackColorScheme.js";
-import { createThemeManager } from "./libs/utils/theme-manager.js";
+import { getThemeManager } from "./libs/utils/theme-manager.js";
 // import {makeGenerativeAIPage} from './components/generative_page/genAI/initiateGenerativeAIPage.js'
 // import {comingSoon, comingSoon2} from './components/generative_page/genAI/comingSoon/comingSoon.js'
 // import {makeGenerativeAIPagev2} from './components/genAI_v2/initiate.js'
@@ -150,6 +149,8 @@ import { enableTooltip } from "./components/tooltip/tooltip.js";
 import { initializePersistentTooltips } from "./components/tooltip/persistentTooltip.js";
 import { reinitializeButtonListeners } from './components/quiz/create_quiz_button_grp.js';
 import { extractTOCAsync, extractTOCWithDebug, saveTOCToChapterMap, getTOCFromChapterMap, getAllChapterMapEntries, shouldExtractTOC } from "./libs/utils/tocExtractor.js";
+
+import {reportPDF} from './reports/reading-pdf.js';
 
 const loaderMarkdown = `::: loader
 :::
@@ -199,8 +200,11 @@ let listenersInitialized = false;
 
 // Reader-owned activation never changes the legacy opt-in cookie.
 const studyAPI = {
+  reportPDF,
   version: import.meta.env.SOCRATIQ_STUDY_VERSION,
-  ready: null,
+  // PDF exports reuse this bundle without starting chat or opening its stores.
+  // Explicit embed consumers can still await ready before calling open().
+  get ready() { return main().then(() => studyAPI); },
   async open() {
     await main();
     const host = document.getElementById("widget-chat-container");
@@ -373,11 +377,7 @@ async function initializeApplication(isReEntry) {
   }
 }
 
-const initialReady = main();
-if (embeddedMode) studyAPI.ready = initialReady.then(() => studyAPI);
-// Consumers can still await ready and observe failure; this handler prevents an
-// unhandled rejection if a page loads the script without immediately awaiting it.
-(embeddedMode ? studyAPI.ready : initialReady).catch(() => {});
+if (!embeddedMode) main().catch(() => {});
 
 function initializeSocratiqToggle() {
   if (toggleInitialized) return;
@@ -623,37 +623,8 @@ async function inject() {
     SYSTEM_PROMPT = settingsManager.generateSystemPrompt();
     chatId = await loadContentAndRetrieveDetails(shadowRoot); // storeName='tinyMLDB_chats', elementId='message-container')
     showHelpModal(shadowRoot);
-    trackColorScheme(shadowRoot);
-    
-    // Initialize theme manager for dynamic theme handling
-    const themeManager = createThemeManager(shadowRoot);
-    
-    // Store theme manager on shadowRoot for easy access
-    shadowRoot.themeManager = themeManager;
-    
-    // Fallback: If theme detection failed, force dark theme for dark backgrounds
-    setTimeout(() => {
-        const currentTheme = hostElement.getAttribute('data-socratiq-theme');
-        
-        if (currentTheme === 'light') {
-            // Check if we're on a dark background by analyzing the parent page
-            const bodyStyle = window.getComputedStyle(document.body);
-            const bgColor = bodyStyle.getPropertyValue('background-color');
-            const textColor = bodyStyle.getPropertyValue('color');
-            
-            // If text is light colored, assume dark background and switch to dark theme
-            if (textColor.includes('rgb(230, 237, 243)') || textColor.includes('#e6edf3')) {
-                hostElement.setAttribute("data-socratiq-theme", "dark");
-                const widgetRoot = shadowRoot.querySelector('.socratiq-widget-root');
-                if (widgetRoot) {
-                    widgetRoot.setAttribute("data-socratiq-theme", "dark");
-                }
-                // Update theme manager
-                themeManager.currentTheme = 'dark';
-                themeManager.applyTheme();
-            }
-        }
-    }, 100);
+    // Study and the spaced-repetition modal share one observer per widget.
+    shadowRoot.themeManager = getThemeManager(shadowRoot);
 
     if (embeddedMode) indexPageSections();
     else injectSvgButtons(shadowRoot);

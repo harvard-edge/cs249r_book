@@ -104,6 +104,8 @@ test('interrupted restore rolls back prior writes, stale preview refuses to over
   await page.evaluate(() => {
     localStorage.removeItem('socratiq_resume_v1:vol1');
     localStorage.removeItem('socratiq_ledger_v1:vol1');
+    // A stale companion is removed first, then restored if the next write fails.
+    localStorage.setItem('socratiq_awards_v1:vol1', '[]');
     const set = Storage.prototype.setItem;
     let writes = 0;
     Storage.prototype.setItem = function(key, value) {
@@ -118,7 +120,13 @@ test('interrupted restore rolls back prior writes, stale preview refuses to over
   const result = page.locator('.sq-backup [role=status]');
   await expect(result).toContainText('No progress was replaced');
   expect(await snapshot(page)).toEqual(before);
-  await page.evaluate(() => localStorage.setItem('socratiq_ledger_v1:vol1', '[]'));
+  await page.evaluate(() => localStorage.removeItem('socratiq_awards_v1:vol1'));
+  await restore(page).click();
+  await expect(result).toContainText('Progress changed');
+  await page.evaluate(() => {
+    localStorage.setItem('socratiq_awards_v1:vol1', '[]');
+    localStorage.setItem('socratiq_ledger_v1:vol1', '[]');
+  });
   await restore(page).click();
   await expect(result).toContainText('Progress changed');
   expect((await snapshot(page))['socratiq_ledger_v1:vol1']).toEqual('[]');
@@ -260,4 +268,69 @@ test('a root and its legacy mirror share section credit and export one recoverab
   }]);
   await choose(page, data);
   await expect(restore(page)).toBeVisible();
+});
+
+test('chapter milestones and later corrections survive a cross-volume backup while malformed stamps fail', async ({page}) => {
+  await page.goto('/vol2/progress/');
+  const path = '/vol1/13_model_serving/13_model_serving.html';
+  await page.evaluate(async path => {
+    const {createLedger} = await import('/ledger.mjs');
+    let date = new Date();
+    date.setDate(date.getDate() - 8);
+    const ledger = createLedger('vol1', {now: () => date});
+    const key = path + '#sec-start';
+    await ledger.mark(key, true);
+    const other = path + '#sec-other';
+    await ledger.mark(other, true);
+    await ledger.answer(other, 'q-a', 'missed');
+    date = new Date();
+    await ledger.answer(other, 'q-a', 'correct');
+    await ledger.recordChapter([{key, items: []}, {key: other, items: ['q-a']}]);
+    // Losing a later attempt and retiring the question preserve historical credit.
+    await ledger.answer(other, 'q-a', 'missed');
+    await ledger.reconcileQuestions(other, ['q-new']);
+    // An older tab rewrites the ledger without the new optional fields.
+    const rows = JSON.parse(localStorage.getItem('socratiq_ledger_v1:vol1'));
+    delete rows[0].chapter;
+    delete rows[1].items[0].corrected;
+    localStorage.setItem('socratiq_ledger_v1:vol1', JSON.stringify(rows));
+  }, path);
+  await openBackup(page);
+  const data = await save(page);
+  const [entry, evidence] = data.volumes.find(v => v.key === 'vol1').sections;
+  const item = evidence.items[0];
+  expect(entry.chapter).toEqual({practiced: true, revisited: true});
+  expect(item).toMatchObject({corrected: true, result: 'missed', inactive: true});
+  await page.evaluate(() => {
+    localStorage.removeItem('socratiq_ledger_v1:vol1');
+    localStorage.removeItem('socratiq_awards_v1:vol1');
+  });
+  for (const malformed of [
+    {chapter: {...entry.chapter, extra: 'private'}},
+    {chapter: {...entry.chapter, practiced: 1}},
+    {items: [{...item, corrected: 'yes'}]},
+    {items: [{...item, recovery: null}]},
+    {items: [{...item, result: 'practice', lastMiss: null}]},
+    {items: []},
+    {items: [{...item, recovery: null, corrected: undefined}]},
+    {key: '/vol1/other.html#sec-other'},
+  ]) {
+    const invalid = structuredClone(data);
+    Object.assign(invalid.volumes.find(v => v.key === 'vol1').sections[malformed.chapter ? 0 : 1], malformed);
+    await choose(page, invalid);
+    await expect(page.locator('.sq-backup [role=status]')).toContainText('Cannot read');
+    await expect(restore(page)).toHaveCount(0);
+    expect((await snapshot(page))['socratiq_ledger_v1:vol1']).toBeUndefined();
+  }
+  await choose(page, data);
+  page.once('dialog', d => d.accept());
+  await Promise.all([page.waitForEvent('load'), restore(page).click()]);
+  expect((await snapshot(page))['socratiq_awards_v1:vol1']).toBeTruthy();
+  const result = await page.evaluate(async () => {
+    const {createLedger} = await import('/ledger.mjs');
+    const ledger = createLedger('vol1');
+    return {badges: ledger.chapterAwards(), habits: ledger.habits()};
+  });
+  expect(result).toEqual({badges: [{path, practiced: true, revisited: true}],
+    habits: {welcome: true, debugged: true}});
 });

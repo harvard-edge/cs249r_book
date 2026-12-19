@@ -229,91 +229,37 @@ export function scrollToTopSmooth(shadowRoot) {
   }
 }
 
-export function cloneElementById(
-  shadowEle,
-  originalElementId,
-  newId = "",
-  targetContainerId = ""
-) {
-
-  const originalElement = shadowEle.querySelector(`#${originalElementId}`);
-  if (!originalElement) {
+function cloneInto(shadowEle, originalElementId, newId, targetContainerId, beforeScrollTarget) {
+  const source = shadowEle.querySelector(`#${originalElementId}`);
+  if (!source) {
     console.error("Element with ID " + originalElementId + " not found.");
     return null;
   }
 
-  // Clone the original element
-  const clone = originalElement.cloneNode(true);
+  const clone = source.cloneNode(true);
+  if (newId !== "") clone.id = newId;
+  else clone.removeAttribute("id");
 
-  // Assign a new ID to the clone if provided
-  if (newId !== "") {
-    clone.id = newId;
-  } else {
-    clone.removeAttribute("id"); // Remove ID attribute if no new ID provided
-  }
-
-  // If a target container ID is provided, append the clone to this container
   if (targetContainerId !== "") {
-    const targetContainer = shadowEle.querySelector(`#${targetContainerId}`);
-
-    if (targetContainer) {
-      if (targetContainerId === "message-container") {
-        const scrollTarget = shadowEle.querySelector("#scroll-target");
-
-        // Insert the new message just before the scroll-target
-        targetContainer.insertBefore(clone, scrollTarget);
-      } else {
-        // if (targetContainer) {
-        targetContainer.appendChild(clone);
-      }
+    const target = shadowEle.querySelector(`#${targetContainerId}`);
+    if (!target) {
+      console.error("Target container with ID " + targetContainerId + " not found.");
+    } else if (beforeScrollTarget && targetContainerId === "message-container") {
+      target.insertBefore(clone, shadowEle.querySelector("#scroll-target"));
     } else {
-      console.error(
-        "Target container with ID " + targetContainerId + " not found."
-      );
+      target.appendChild(clone);
     }
   }
-
-  // Return the cloned element
   return clone;
 }
 
-export function cloneElementById_OLD_DELETE(
-  shadowEle,
-  originalElementId,
-  newId = "",
-  targetContainerId = ""
-) {
-  // Assuming shadowEle is a shadow root or document
-  const originalElement = shadowEle.querySelector(`#${originalElementId}`);
-  if (!originalElement) {
-    console.error("Element with ID " + originalElementId + " not found.");
-    return null;
-  }
+export function cloneElementById(shadowEle, originalElementId, newId = "", targetContainerId = "") {
+  return cloneInto(shadowEle, originalElementId, newId, targetContainerId, true);
+}
 
-  // Clone the original element
-  const clone = originalElement.cloneNode(true);
-
-  // Assign a new ID to the clone if provided
-  if (newId !== "") {
-    clone.id = newId;
-  } else {
-    clone.removeAttribute("id"); // Remove ID attribute if no new ID provided
-  }
-
-  // If a target container ID is provided, append the clone to this container
-  if (targetContainerId !== "") {
-    const targetContainer = shadowEle.querySelector(`#${targetContainerId}`);
-    if (targetContainer) {
-      targetContainer.appendChild(clone);
-    } else {
-      console.error(
-        "Target container with ID " + targetContainerId + " not found."
-      );
-    }
-  }
-
-  // Return the cloned element
-  return clone;
+// Legacy callers always append, including inside the message container.
+export function cloneElementById_OLD_DELETE(shadowEle, originalElementId, newId = "", targetContainerId = "") {
+  return cloneInto(shadowEle, originalElementId, newId, targetContainerId, false);
 }
 
 export function generateHighPrecisionUniqueId() {

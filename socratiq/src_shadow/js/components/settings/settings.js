@@ -1,12 +1,13 @@
 import {bookVolume} from '../../../../src_shared/volume.mjs';
-import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../src_reader/preferences.js';
+import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../src_shared/preferences.js';
 import { formatChapterTaxonomyPrompt } from '../../../../src_shared/taxonomy-map.js';
 import { BYOK_PROVIDERS, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, completeOpenRouterPKCE, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
 import {  showPopover } from "../../libs/utils/utils";
-import { DIFFICULTY_LEVELS } from "../../../configs/client.config.js";
 import { DropdownHandler } from './dropdown-handler.js';
 import { enableTooltip } from '../tooltip/tooltip.js';
 
+
+const difficultyLevels = ['🚲 Beginner', '🚗 Intermediate', '🚁 Advanced', '🛸 Bloom\'s Taxonomy'];
 
 export class SettingsManager {
   constructor(shadowEle, isNoSlider=false) {
@@ -199,13 +200,15 @@ export class SettingsManager {
     }
 
     // Update all difficulty dropdowns
-    const difficultyLevels = ['🚲 Beginner', '🚗 Intermediate', '🚁 Advanced', '🛸 Bloom\'s Taxonomy'];
     const currentLevelElements = this.allShadow.querySelectorAll('.current-difficulty-level');
     currentLevelElements.forEach(element => {
       element.textContent = difficultyLevels[value];
     });
 
-    // Update the visual highlighting (existing code)
+    this.highlightDifficulty();
+  }
+
+  highlightDifficulty() {
     const difficultyLevelElements = this.shadowEle.querySelectorAll('.difficulty-level');
     difficultyLevelElements.forEach((level, index) => {
       if (index === this.settings.sliderValue) {
@@ -248,14 +251,7 @@ export class SettingsManager {
 
     const understanding = understandingLevels[this.settings.sliderValue] || "unknown level";
     
-    const difficultyLevels = this.shadowEle.querySelectorAll('.difficulty-level');
-    difficultyLevels.forEach((level, index) => {
-      if (index === this.settings.sliderValue) {
-        level.classList.add('bg-blue-50', 'dark:bg-zinc-700', 'p-2', 'rounded');
-      } else {
-        level.classList.remove('bg-blue-50', 'dark:bg-zinc-700');
-      }
-    });
+    this.highlightDifficulty();
 
     const showAnswers = this.settings.checkboxes["show-answers"];
     const useBlooms = this.settings.checkboxes["Apply-blooms-taxonomy"];
@@ -371,14 +367,7 @@ export class SettingsManager {
       // Remove the dispatch from here since updateSlider will handle it
       
       // Update the visual highlighting for initial load
-      const difficultyLevels = this.shadowEle.querySelectorAll('.difficulty-level');
-      difficultyLevels.forEach((level, index) => {
-        if (index === this.settings.sliderValue) {
-          level.classList.add('bg-blue-50', 'dark:bg-zinc-700', 'p-2', 'rounded');
-        } else {
-          level.classList.remove('bg-blue-50', 'dark:bg-zinc-700');
-        }
-      });
+      this.highlightDifficulty();
     }
   }
 
@@ -393,7 +382,6 @@ export class SettingsManager {
       if (!dropdown.dataset.initialized) {
         // Set initial difficulty level
         const currentLevel = dropdown.querySelector('.current-difficulty-level');
-        const difficultyLevels = ['🚲 Beginner', '🚗 Intermediate', '🚁 Advanced', '🛸 Bloom\'s Taxonomy'];
         if (currentLevel) {
           // Remove emoji for display
           currentLevel.textContent = difficultyLevels[this.settings.sliderValue].slice(2).trim();
@@ -426,7 +414,6 @@ export class SettingsManager {
     // enableTooltip(dropdown, "Select a difficulty level to redo the AI response", this.allShadow);
 
     const currentLevel = dropdown.querySelector('.current-difficulty-level');
-    const difficultyLevels = ['🚲 Beginner', '🚗 Intermediate', '🚁 Advanced', '🛸 Bloom\'s Taxonomy'];
     
     // Only set initial text if not in noSlider mode
     if (currentLevel && !isRedo && !this.isNoSlider) {

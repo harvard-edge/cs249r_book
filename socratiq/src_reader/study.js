@@ -56,14 +56,18 @@ export function createStudyTools({scriptUrl, document: doc = document, window: w
     }
   }
 
+  // Share the version-checked lazy bundle. PDF generation needs its library
+  // but must not open the chat, initialize a workspace or request AI help.
+  async function api() {
+    if (!win.SocratiqStudy) {
+      loading ??= load().finally(() => { loading = null; });
+      await loading;
+    }
+    return matchingStudy(win.SocratiqStudy);
+  }
+
   return {
-    async open() {
-      if (!win.SocratiqStudy) {
-        loading ??= load().finally(() => { loading = null; });
-        await loading;
-      }
-      // Check both freshly loaded modules and any API already on the page.
-      await matchingStudy(win.SocratiqStudy).open();
-    },
+    async open() { await (await api()).open(); },
+    async reportPDF(report, profile) { return (await api()).reportPDF(report, profile); },
   };
 }

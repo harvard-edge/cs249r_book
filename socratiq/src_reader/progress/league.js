@@ -168,7 +168,9 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
     return input;
   }
 
+  let refreshScores;
   function render() {
+    refreshScores = null;
     panel.replaceChildren();
     if (!board) {
       panel.innerHTML = `<div class="sq-league-intro">
@@ -195,17 +197,6 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
     caption.textContent = 'Volume ' + volume.slice(3) + ' · Week of ' + new Intl.DateTimeFormat('en-US',
       {month:'short', day:'numeric', year:'numeric', timeZone:'UTC'}).format(new Date(week + 'T00:00:00Z'));
     const body = panel.querySelector('tbody');
-    const me = {alias: board.alias, xp: weeklyXP};
-    const rows = [me, ...board.friends].sort((a,b) => b.xp - a.xp || a.alias.localeCompare(b.alias));
-    let rank;
-    rows.forEach((entry, index) => {
-      if (!index || entry.xp !== rows[index - 1].xp) rank = index + 1;
-      const row = body.insertRow();
-      if (entry === me) row.className = 'sq-me';
-      row.insertCell().textContent = rank;
-      row.insertCell().textContent = entry.alias + (entry === me ? ' (you)' : '');
-      row.insertCell().textContent = entry.xp;
-    });
     const code = field('Your weekly code', 'Copy code', 128, async input => {
       try {
         await navigator.clipboard.writeText(input.value);
@@ -217,8 +208,23 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
       }
     }, true);
     code.readOnly = true;
-    code.value = ['SQ1', volume, week, board.alias, weeklyXP].join('/');
-    const snapshot = code.value;
+    // Other tabs can change XP mid-entry. Only the ranking and code change.
+    refreshScores = () => {
+      code.value = ['SQ1', volume, week, board.alias, weeklyXP].join('/');
+      body.replaceChildren();
+      const me = {alias: board.alias, xp: weeklyXP};
+      const rows = [me, ...board.friends].sort((a,b) => b.xp - a.xp || a.alias.localeCompare(b.alias));
+      let rank;
+      rows.forEach((entry, index) => {
+        if (!index || entry.xp !== rows[index - 1].xp) rank = index + 1;
+        const row = body.insertRow();
+        if (entry === me) row.className = 'sq-me';
+        row.insertCell().textContent = rank;
+        row.insertCell().textContent = entry.alias + (entry === me ? ' (you)' : '');
+        row.insertCell().textContent = entry.xp;
+      });
+    };
+    refreshScores();
     if (typeof navigator.share === 'function') {
       const share = document.createElement('button');
       share.type = 'button';
@@ -227,7 +233,7 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
         if (share.disabled || refreshBoard()) return;
         share.disabled = true;
         try {
-          await navigator.share({text: snapshot});
+          await navigator.share({text: code.value});
         } catch (error) {
           if (error?.name !== 'AbortError') tell('Sharing unavailable. Use Copy code instead.');
         } finally { share.disabled = false; }
@@ -288,10 +294,11 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
     week = current.week;
     weeklyXP = current.weeklyXP;
     if (!board) return; // Keep any draft alias.
-    if (newWeek) board = {alias: board.alias, week, friends: []};
+    if (!newWeek) return refreshScores();
+    board = {alias: board.alias, week, friends: []};
     const focused = panel.contains(document.activeElement);
     const friend = render();
     if (focused) friend.focus({preventScroll: true});
-    if (newWeek) tell('A new week has started. Exchange fresh codes with friends.');
+    tell('A new week has started. Exchange fresh codes with friends.');
   };
 }

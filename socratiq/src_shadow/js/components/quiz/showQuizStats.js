@@ -1,3 +1,4 @@
+import {DAY_MS, localMidnightUTC} from '../../../../src_shared/calendar.mjs'
 // src_shadow\js\components\quiz\showQuizStats.js
 import {STORAGE_KEY_CHAPTERS} from '../../../configs/env_configs.js'
 import {getChapterProgress} from './quiz-storage.js'
@@ -549,19 +550,13 @@ function createStatsModal(shadowRoot) {
     return modal;
 }
 
-// Use the local calendar date, with UTC arithmetic so DST does not
-// lengthen or shorten a study day. Older records only have a date label.
-function localDay(date) {
-    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
 export function processStatsData(stats, now = new Date()) {
-    const day = 86400000;
-    const today = localDay(now);
+    const day = DAY_MS;
+    const today = localMidnightUTC(now);
     const activity = new Map();
     for (const stat of stats.allStats) {
         const timestamp = new Date(stat.timestamp || stat.score?.timestamp || NaN);
-        const date = Number.isFinite(timestamp.getTime()) ? localDay(timestamp) : Date.parse(stat.date);
+        const date = Number.isFinite(timestamp.getTime()) ? localMidnightUTC(timestamp) : Date.parse(stat.date);
         if (!Number.isFinite(date) || date > today) continue;
         const record = activity.get(date) || {count: 0, rateSum: 0};
         record.count++;

@@ -1,5 +1,36 @@
 # SocratiQ browser changes
 
+## 1.5.0 — release candidate
+
+- Track one volume at a time. See a chapter checklist, first recorded completion dates, practice counts and the next assignment.
+- Save one reading plan and profile per volume. Download a plan to share with students, preview it before saving and add optional due dates.
+- Report a chapter or the current volume. Filter the volume to assigned chapters without exporting unrelated work. Earlier badges remain earned and old dates stay unknown.
+- Keep previous shared plan selections available in the matching book. Load an older shared profile only by explicit choice.
+- Resolve an import preview before saving or downloading a plan. If a report changes before export, review the updated preview before trying again.
+- Treat malformed legacy plans as unavailable so an assigned report cannot silently include the whole volume.
+
+## 1.4.0 — release candidate
+
+- Download a self-reported reading PDF for the current chapter, a volume, all books or a selected reading plan. Preview the checklist and print it without sending a submission.
+- Enter optional report details for one export or save a profile in this browser. Clear the profile independently of reading history.
+- Select assigned chapters across books, save a plan locally and track earned badges in My progress. Existing marks and awards remain intact.
+- Load the matching PDF library on demand. PDF export leaves the Study workspace closed.
+
+## 1.3.0 — release candidate
+
+- Open a draft on X or LinkedIn from a badge preview. The learner chooses whether to attach the PNG and publish.
+- Resume work across volumes from My progress. See chapter activity in the book sidebar and follow locked badges to a useful next step.
+- Keep the dashboard, drafts and guides open when another tab changes progress. Check for newer records before restoring a backup.
+- Use Review later to save an ungraded reminder without earning XP, practice credit or a streak. Existing attempts remain credited because earlier records did not distinguish deferrals from misses.
+- Download a backup directly, see the last request and restore on a new browser. Supported browsers can save updates to a private folder while the current page stays open. New guides explain these choices.
+
+## 1.2.0 — release candidate
+
+- Collect an illustrated badge for each completed chapter. Add a check for practice and a star for a successful later visit. Read a part, volume or the full series to collect its shield.
+- Celebrate returning after a break, correcting a missed question on a later day and practicing across volumes. Combine simultaneous awards into a single announcement.
+- Include chapter milestones in local progress backups. Reopen previously completed chapters to credit them. Earlier backups remain readable.
+- Share an illustrated card with a public link to the relevant chapter, part, volume or series. The new chapter guide appears in Guides without restarting the tour.
+
 ## 1.1.2 — release candidate
 
 - Lead shared badges with the learning activity and book title. Keep each link on the public volume because readers can earn a badge across chapters and share it later.
