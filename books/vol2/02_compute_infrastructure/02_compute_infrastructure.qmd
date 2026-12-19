@@ -7394,8 +7394,6 @@ The A100's `{python} A100UniformFleetRecap.mem_bw_tb_per_s_str` and the H100's `
 
 ## Summary {#sec-compute-summary}
 
-Training our `{python} InfraSetup.frontier_params_b_str`-parameter model exposes a constraint cascade: accelerator capacity and throughput shape the node, node power shapes rack cooling, rack density shapes pod layout, and pod topology and reliability determine how much useful work the fleet sustains. At the device level, the generality tax (principle \ref{pri-generality-tax}) explains the trade between flexibility and workload-specific efficiency. A GPU delivers 10--100$\times$ the matrix throughput of a CPU on suitable workloads, but that specialization pays only when the workload and software stack can use the dedicated arithmetic over the deployment's lifetime. The roofline in @sec-compute-roofline identifies the binding compute or memory ceiling, while the bandwidth hierarchy in @sec-compute-bandwidth-hierarchy guides where communicating work belongs. Together, these models connect software choices to the physical limits of the fleet.
-
 ```{python}
 #| echo: false
 #| label: summary-scale-scenario
@@ -7405,7 +7403,7 @@ Training our `{python} InfraSetup.frontier_params_b_str`-parameter model exposes
 # │ Context: @sec-compute-summary
 # │
 # │ Goal: Provide aggregate hardware and model stats for the summary.
-# │ Show: ~175B parameters; ~1,979 TFLOP/s; ~3.35 TB/s; ~33.5 kW rack.
+# │ Show: ~175B parameters; ~3.35 TB/s; per-token weight-read floor; fleet MTBF.
 # │ How: pulling constants from mlsysim.core.units.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -7418,19 +7416,15 @@ class SummaryScaleScenario:
     params = Models.Language.GPT3.parameters
     flops = Hardware.Cloud.H100.compute.precision_flops["fp8"]
     bw = Hardware.Cloud.H100.memory.bandwidth
-    tdp = Hardware.Cloud.H100.tdp
-    rack = Systems.Racks.DGX_H100_4Node
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     params_b = params.to(param).magnitude / BILLION
-    rack_power = rack.total_power
     weights_fp16 = Models.Language.GPT3.size_in_bytes(BYTES_FP16)
     token_floor = (weights_fp16 / bw).to(millisecond)
     fleet_mtbf = calc_mtbf_cluster(Systems.Reliability.Gpu.mttf_hours, Systems.Clusters.Training_10K.total_accelerators)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(params_b == 175, "GPT-3 params should be 175B")
-    check(33 <= rack_power.to(kW).magnitude <= 34, "Rack power should match the detailed rack-power table")
     check(token_floor > 100 * millisecond, "Summary claims a latency floor of over 100 ms per token")
     check(abs(fleet_mtbf.to(hour).magnitude - 5) < 0.01, "Takeaway says a failure about every five hours")
     check(TrainingStateReconcile.persistent_state > 2 * TB, "Summary requires more than two TB of training state")
@@ -7442,11 +7436,8 @@ class SummaryScaleScenario:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp8_tflop_per_s_str = fmt_flop_rate(flops, unit=TFLOP / second, precision=0, commas=True)
     h100_bw_tb_per_s_str = fmt_bandwidth(bw, unit=TB / second, precision=2, commas=False)
-    h100_tdp_w_str = fmt_power(tdp, unit=watt, precision=0, commas=False)
-    rack_power_kw_str = fmt_power(rack_power, unit=kilowatt, precision=1, commas=False)
     token_flops_b_str = fmt(Models.Language.GPT3.inference_flops.to(flop).magnitude / 1e9, precision=0, commas=False)
     weights_fp16_gb_str = fmt_memory(weights_fp16, unit=GB, precision=0, commas=False)
-    rack_gpus_str = fmt(rack.accelerator_count, precision=0, commas=False)
     gpu_mtbf_hours_str = fmt_time(Systems.Reliability.Gpu.mttf_hours, 'hour', precision=0, commas=True, style='word')
     fleet_gpus_str = fmt(Systems.Clusters.Training_10K.total_accelerators, precision=0, commas=True)
     nvlink_ib_gap_mult_str = fmt_multiple(
@@ -7456,9 +7447,9 @@ class SummaryScaleScenario:
     )
 ```
 
-Our `{python} InfraSetup.frontier_params_b_str`-parameter model connects the decisions at each level. Its low-batch decode estimate requires about `{python} SummaryScaleScenario.token_flops_b_str` billion floating-point operations per token, but moving the `{python} SummaryScaleScenario.weights_fp16_gb_str` FP16 weight payload through one hypothetical `{python} SummaryScaleScenario.h100_bw_tb_per_s_str` HBM path takes over 100 ms. A feasible partition changes that path budget as well as solving capacity. At the node level, training state exceeds 2 TB, requiring partitioning across nodes or reductions in resident state. At the rack level, `{python} SummaryScaleScenario.rack_gpus_str` accelerators at `{python} SummaryScaleScenario.h100_tdp_w_str` each, plus modeled host, switch, network, conversion, and allocated cooling overhead, require `{python} SummaryScaleScenario.rack_power_kw_str` of qualified power and cooling capacity. The reference cluster coordinates `{python} InfraSetup.ref_gpus_str` GPUs, while the worked pod scenario uses eight times that number. Communication, failure recovery, and sustained utilization determine how much of the purchased capacity becomes completed work. The model's size exposes these interactions, but the same accounting applies whenever a workload crosses physical resource boundaries.
+Public algorithms do not make machine learning at scale equally accessible, because a model that outgrows one machine is bounded by physical capacity that an organization must build and sustain. Training our `{python} InfraSetup.frontier_params_b_str`-parameter model exposes a constraint cascade in which accelerator capacity and throughput shape the node, node power shapes rack cooling, rack density shapes pod layout, and pod topology and reliability determine how much useful work the fleet sustains. Participation at scale therefore depends on turning purchased hardware into sustained, usable capacity; multiplying single-machine performance by the device count cannot predict that capacity.
 
-The method transfers beyond this model. At each level, an engineer identifies the binding constraint, quantifies its effect, and propagates the consequence upward. A faster accelerator is counterproductive if cooling cannot remove its heat; a denser rack is futile if the grid cannot supply it; and a wider network is wasteful if the workload cannot use its bandwidth. Infrastructure engineering is thus a quantitative discipline for tracing chip-level choices into rack power, facility cooling, network topology, reliability, and ownership cost.
+At the device level, the generality tax (principle \ref{pri-generality-tax}) explains the trade between flexibility and workload-specific efficiency. A GPU delivers 10--100$\times$ the matrix throughput of a CPU on suitable workloads, but that specialization pays only when the workload and software stack can use the dedicated arithmetic over the deployment's lifetime. Even then, arithmetic is often not the resource that binds. The running model's low-batch decode estimate requires about `{python} SummaryScaleScenario.token_flops_b_str` billion floating-point operations per token, but moving the `{python} SummaryScaleScenario.weights_fp16_gb_str` FP16 weight payload through one hypothetical `{python} SummaryScaleScenario.h100_bw_tb_per_s_str` HBM path takes over 100 ms. Splitting the weights across accelerators reduces the bytes each HBM path must deliver, but introduces communication between devices. The method transfers beyond this model. At each level, an engineer identifies the binding constraint, quantifies its effect, and propagates the consequence upward.
 
 ::: {.callout-takeaways title="The data center is the computer"}
 
@@ -7472,7 +7463,7 @@ The method transfers beyond this model. At each level, an engineer identifies th
 
 :::
 
-Applied through C³, choosing liquid cooling for a dense accelerator rack changes more than heat removal. It raises the compute a rack can hold, which concentrates communication onto fewer top-of-rack links and adds coordination work for power capping, failure isolation, and maintenance. In the Fleet Law's accounting, the hardware in this chapter fixes the per-device rate behind $\IronLawComputeTime/\DeviceCount$ and the link bandwidths behind $\CommunicationTime(\DeviceCount)$, while rack and pod reliability decide how often synchronization and recovery interrupt the step. Removing one physical ceiling therefore requires checking the rest of the fleet again; otherwise the investment creates capacity that the workload cannot use.
+A faster accelerator is counterproductive if cooling cannot remove its heat; a denser rack is futile if the grid cannot supply it; and a wider network is wasteful if the workload cannot use its bandwidth. In the Fleet Law's accounting, the hardware in this chapter fixes the per-device rate behind $\IronLawComputeTime/\DeviceCount$ and the link bandwidths behind $\CommunicationTime(\DeviceCount)$, while synchronization adds waiting time within the step, and rack and pod failures add recovery time to the training schedule. Removing one physical ceiling therefore requires checking the rest of the fleet again; otherwise the investment creates capacity that the workload cannot use.
 
 ::: {.callout-chapter-connection title="From silicon to wires"}
 
