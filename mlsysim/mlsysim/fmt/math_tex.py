@@ -93,9 +93,11 @@ _TEXT_SPAN = re.compile(r"\\(?:text|mathrm|operatorname)\{[^{}]*\}")
 def _upright_units(expression):
     """Reset each "number unit" pair a fmt_* helper printed as number, thin space, upright unit.
 
-    Digits right after ``^`` or ``_`` and anything inside ``\\text{...}`` are
-    left alone. A number and unit inside some other macro's argument cannot be
-    told from a quantity, so pass ``upright_units`` only on reviewed displays.
+    Digits right after ``^`` or ``_`` and anything inside a flat (unnested)
+    ``\\text{...}``, ``\\mathrm{...}`` or ``\\operatorname{...}`` span are left
+    alone. A nested group inside such a span, or a number and unit inside some
+    other macro's argument, cannot be told from a quantity and is converted, so
+    pass ``upright_units`` only on reviewed displays.
     """
     held = []
 
