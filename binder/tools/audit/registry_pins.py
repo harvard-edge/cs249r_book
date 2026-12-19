@@ -766,28 +766,36 @@ def _decode_spacing(text: str) -> str:
     return re.sub(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);", one, text)
 
 
-# Units a number can carry before a subtracting minus: an SI symbol with an
-# optional prefix (micro as U+00B5 or Greek U+03BC), compounds such as "GB/s",
-# and the unit words prose spells out. Any other word after a number ("p99
-# was", "Stage 2 reports") is not a unit, so a minus after it signs the next
-# number (Codex gate 29 S2-2).
-_UNIT_SYMBOL = (r"(?:[pnu\u00b5\u03bcmckMGTPE]?(?:s|m|g|W|Wh|J|Hz|B|b|bit|V|A|N|Pa|K|L|FLOPs?|ops?|"
-                r"OPS|FLOPS|IOPS|bps|Bps)|min|h|hr|°C|°F|%|x|×|dB|ppm|rpm|kph|mph|USD|\$)")
-_UNIT_WORDS = ("percent|percentage points?|points?|seconds?|minutes?|hours?|days?|weeks?|months?|years?|"
-               "milliseconds?|microseconds?|nanoseconds?|bytes?|bits?|tokens?|watts?|kilowatts?|megawatts?|"
-               "joules?|meters?|millimeters?|kilometers?|centimeters?|grams?|kilograms?|degrees?|volts?|"
-               "amps?|newtons?|steps?|samples?|requests?|calls?|GPUs?|nodes?|dollars?|cents?|tasks?")
-_UNIT_AFTER_NUMBER = re.compile(r"\d[\d,.]*\s*(?:" + _UNIT_SYMBOL + r"(?:/" + _UNIT_SYMBOL + r")*|(?:"
-                                + _UNIT_WORDS + r"))$", re.I)
+# Units a number can carry before a subtracting minus: an SI symbol with a
+# decimal or binary prefix (micro as U+00B5 or Greek U+03BC), a spelled unit
+# word, and rates built from either ("GB/s", "tokens/s"). Any other word after
+# a number ("p99 was", "Stage 2 reports") is not a unit, so a minus after it
+# signs the next number (Codex gate 29 S2-2, gate 30 S2-2).
+_UNIT_SYMBOL = (r"(?:(?:[KMGTPE]i|[pnu\u00b5\u03bcmckMGTPE])?(?:s|m|g|W|Wh|J|Hz|B|b|bit|V|A|N|Pa|K|L|FLOPs?|ops?|"
+                r"OPS|FLOPS|IOPS|bps|Bps)|min|h|hr|msec|usec|nsec|secs?|°C|°F|%|x|×|dB|ppm|rpm|kph|mph|USD|\$)")
+_UNIT_WORDS = (r"(?:percent|percentage points?|points?|seconds?|minutes?|hours?|days?|weeks?|months?|years?|"
+               r"milliseconds?|microseconds?|nanoseconds?|bytes?|bits?|tokens?|watts?|kilowatts?|megawatts?|"
+               r"joules?|meters?|millimeters?|kilometers?|centimeters?|grams?|kilograms?|degrees?|volts?|"
+               r"amps?|newtons?|cycles?|steps?|samples?|requests?|calls?|GPUs?|nodes?|dollars?|cents?|tasks?|"
+               r"instructions?|operations?|frames?|images?|queries?|examples?|sequences?|layers?|workers?)")
+_UNIT = r"(?:" + _UNIT_SYMBOL + r"|" + _UNIT_WORDS + r")"
+# A number that names a table, step or stage is a label, not a quantity: in
+# "Table 2 calls minus 62 ms an outlier" the minus signs 62 (Codex gate 30 S2-1).
+_NUMBERED_LABEL = re.compile(r"(?:table|figure|fig\.?|section|stage|step|equation|eq\.?|chapter|part|phase|"
+                             r"level|case|example|exercise|row|column|tier|class|version|item|rank|gpu|node)$", re.I)
 
 
 def _number_unit_before(prefix: str) -> bool:
-    """Whether ``prefix`` ends in a number and a recognized unit, so a minus
-    sign or the word "minus" after it subtracts: "124 ms − 62", "124 µs minus
-    62", "124 μs minus 62" (Codex gate 27 S2-3, gate 28 checker S2-3, gate 29
-    S2-2). Operator words ("2 times − 3") and other words ("p99 was minus
-    62") are not units, so the sign stays."""
-    return bool(_UNIT_AFTER_NUMBER.search(prefix))
+    """Whether ``prefix`` ends in a quantity, a number and a recognized unit, so
+    a minus sign or the word "minus" after it subtracts: "124 ms − 62", "124 µs
+    minus 62", "124 GiB minus 62", "124 tokens/s minus 62" (Codex gate 27 S2-3,
+    gate 28 checker S2-3, gate 29 S2-2, gate 30 S2-2). Operator words ("2 times
+    − 3"), other words ("p99 was minus 62") and numbered labels ("Table 2 calls
+    minus 62") are not quantities, so the sign stays."""
+    m = re.search(r"(\S+)?\s*\d[\d,.]*\s*" + _UNIT + r"(?:/" + _UNIT + r")*$", prefix, re.I)
+    if not m:
+        return False
+    return not (m.group(1) and _NUMBERED_LABEL.search(m.group(1)))
 
 
 def _sign_start(head: str) -> int | None:
@@ -810,6 +818,11 @@ def _sign_start_plain(head: str) -> int | None:
     """
     m = _SIGN_WORD.search(head)
     if m:
+        # "negative" is always unary: "the first 2 calls negative 70 ms" signs
+        # the 70 (Codex gate 30 S2-1). "minus" after a number or a quantity
+        # subtracts, and "plus or minus" is a margin.
+        if m.group(0).lower().startswith("negative"):
+            return m.start()
         prefix = head[:m.start()].rstrip()
         if (re.search(r"[\d)\]}]$", prefix) or re.search(r"plus[\s-]+or$", prefix, re.I)
                 or _number_unit_before(prefix)):

@@ -643,6 +643,20 @@ def test_sign_grammar_recognized_units_and_entity_names(quote, value, counted):
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 30 S2-1/S2-2: "negative" is unary, a numbered label is not a
+# quantity, and binary bytes, cycles, time aliases and word rates are units.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("Table 2 calls minus 62 ms an outlier", "62", False), ("Table 2 calls minus 62 ms an outlier", "-62", True),
+    ("the profiler assigns the first 2 calls negative 70 ms", "70", False),
+    ("the profiler assigns the first 2 calls negative 70 ms", "-70", True),
+    ("124 GiB minus 62 GiB", "62", True), ("124 GiB minus 62 GiB", "-62", False),
+    ("124 cycles minus 62 cycles", "62", True), ("124 tokens/s minus 62 tokens/s", "62", True),
+    ("the difference of 124 msec minus 62 msec", "62", True), ("12 calls minus 2 calls", "2", True),
+])
+def test_sign_grammar_unary_negative_labels_and_more_units(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
 @pytest.mark.parametrize("before", ["Those same 2&#x2009;", "Those same 2&ThinSpace;", "two times a "])
 def test_more_entity_and_word_multipliers_continue(before):
     assert rp._extends_a_number("million contact", before, " events")
