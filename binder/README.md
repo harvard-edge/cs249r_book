@@ -7,7 +7,7 @@
 [![PDF](https://img.shields.io/badge/Download-PDF-red)](https://mlsysbook.ai/book/assets/downloads/Machine-Learning-Systems.pdf)
 [![EPUB](https://img.shields.io/badge/Download-EPUB-green)](https://mlsysbook.ai/book/assets/downloads/Machine-Learning-Systems.epub)
 
-**[Read Online](https://mlsysbook.ai/book/)** | **[Volume I](https://mlsysbook.ai/vol1/)** | **[Volume II](https://mlsysbook.ai/vol2/)** | **[PDF](https://mlsysbook.ai/book/assets/downloads/Machine-Learning-Systems.pdf)**
+**[Read Online](https://mlsysbook.ai/book/)** | **[Volume I](https://mlsysbook.ai/vol1/)** | **[Volume II](https://mlsysbook.ai/vol2/)** | **[CLI Reference](docs/BINDER.md)** | **[Architecture](docs/ARCHITECTURE.md)** | **[Build Guide](docs/BUILD.md)**
 
 ---
 
@@ -22,11 +22,9 @@
 
 ## What This Is
 
-The ML Systems textbook teaches you how to engineer AI systems that work in the real world. It bridges machine learning theory with systems engineering practice, covering everything from neural network fundamentals to production deployment.
+The ML Systems textbook teaches how to engineer AI systems across four volumes (`books/vol1`–`books/vol4`, 71 numbered chapters), bridging machine learning algorithms with systems engineering from single-machine foundations to physical AI.
 
-This directory holds the textbook's build and quality toolchain: the `binder`
-command, its checks, and supporting tools. Run it from the repository root as
-`./binder/binder`. The book sources live in `books/`.
+This directory holds **Binder**, the textbook's build, formatting, and validation toolchain (`./binder/binder`), its 28 check groups / 194 scopes, containers, and supporting tools. Run it from the repository root as `./binder/binder`. The book sources live in `books/`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module layout and internals.
 
 ### This folder is also Binder's configuration folder
 
@@ -148,73 +146,81 @@ The four volumes study progressively larger units of analysis, from one model to
   </tbody>
 </table>
 
-#### Volume I: Build, Optimize, Deploy
+#### Volume I: Introduction to Machine Learning Systems (16 chapters, `books/vol1/`)
 
 <table width="100%" style="width:100%">
   <thead>
     <tr>
-      <th align="left" width="20%">Part</th>
-      <th align="left" width="25%">Focus</th>
+      <th align="left" width="22%">Part</th>
+      <th align="left" width="23%">Focus</th>
       <th align="left" width="55%">Chapters</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td><b>Foundations</b></td>
-      <td>Core concepts</td>
-      <td>Introduction, System Paradigms, DL Primer, Architectures</td>
+      <td>Core principles</td>
+      <td>Introduction (01), System Paradigms (02), ML Lifecycle (03), Data Engineering (04)</td>
     </tr>
     <tr>
-      <td><b>Development</b></td>
-      <td>Building blocks</td>
-      <td>Workflow, Data Engineering, Frameworks, Training</td>
+      <td><b>Build</b></td>
+      <td>Core mechanisms</td>
+      <td>NN Computation (05), NN Architectures (06), Frameworks (07), Training (08)</td>
     </tr>
     <tr>
-      <td><b>Optimization</b></td>
-      <td>Making it fast</td>
-      <td>Efficient AI, Optimizations, HW Acceleration, Benchmarking</td>
+      <td><b>Optimize</b></td>
+      <td>Efficiency &amp; speed</td>
+      <td>Data Selection (09), Model Compression (10), HW Acceleration (11), Benchmarking (12)</td>
     </tr>
     <tr>
-      <td><b>Deployment</b></td>
-      <td>Making it work</td>
-      <td>Serving, MLOps, Responsible Engineering</td>
+      <td><b>Deploy</b></td>
+      <td>Production systems</td>
+      <td>Model Serving (13), MLOps (14), Responsible Engineering (15), Conclusion (16)</td>
     </tr>
   </tbody>
 </table>
 
-#### Volume II: Scale, Distribute, Govern
+#### Volume II: Scaling Machine Learning Systems (17 chapters, `books/vol2/`)
 
 <table width="100%" style="width:100%">
   <thead>
     <tr>
-      <th align="left" width="25%">Part</th>
-      <th align="left" width="20%">Focus</th>
+      <th align="left" width="22%">Part</th>
+      <th align="left" width="23%">Focus</th>
       <th align="left" width="55%">Chapters</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td><b>Foundations of Scale</b></td>
-      <td>Infrastructure</td>
-      <td>Infrastructure, Storage, Communication</td>
+      <td><b>Fleet Foundations</b></td>
+      <td>Cluster infrastructure</td>
+      <td>Introduction (01), Compute Infrastructure (02), Network Fabrics (03), Data Storage (04)</td>
     </tr>
     <tr>
-      <td><b>Distributed Systems</b></td>
-      <td>Coordination</td>
-      <td>Distributed Training, Fault Tolerance, Inference, Edge Intelligence</td>
+      <td><b>Distributed ML</b></td>
+      <td>Multi-node training</td>
+      <td>Collective Communication (05), Distributed Training (06), Fault Tolerance (07), Fleet Orchestration (08)</td>
     </tr>
     <tr>
-      <td><b>Production Challenges</b></td>
-      <td>Operations</td>
-      <td>On-device Learning, Privacy & Security, Robust AI, Ops at Scale</td>
+      <td><b>Deployment at Scale</b></td>
+      <td>Serving &amp; operations</td>
+      <td>Performance Engineering (09), Inference (10), Edge Intelligence (11), Ops at Scale (12)</td>
     </tr>
     <tr>
-      <td><b>Responsible Deployment</b></td>
-      <td>Trust</td>
-      <td>Responsible AI, Sustainable AI, AI for Good, Frontiers</td>
+      <td><b>Responsible Fleet</b></td>
+      <td>Governance &amp; trust</td>
+      <td>Security &amp; Privacy (13), Robust AI (14), Sustainable AI (15), Responsible AI (16), Conclusion (17)</td>
     </tr>
   </tbody>
 </table>
+
+#### Volume III: Agentic Machine Learning Systems (20 chapters, `books/vol3/`)
+
+Covers foundation model inference and test-time compute (`01`–`03`), context engineering, KV cache, and long-term memory (`04`–`06`), tool calling, sandboxes, and security (`07`–`09`), agent harness, durable execution, failure recovery, evaluation, and operations (`10`–`14`), trajectory curation, fine-tuning, and RLVR (`15`–`17`), multi-agent systems, agent economics, and synthesis (`18`–`20`).
+
+#### Volume IV: Physical AI (18 chapters, `books/vol4/`)
+
+Covers the causal boundary (`01`), anatomy of body, brain, and nervous system (`02`–`04`), data, training, and evaluation (`05`–`07`), perception, memory, intent, planning, enforcement, and placement (`08`–`13`), and intervention, verification, release, responsibility, and the frontier (`14`–`18`).
 
 ---
 
@@ -222,7 +228,7 @@ The four volumes study progressively larger units of analysis, from one model to
 
 **Systems first**: Start with hardware constraints and work up to algorithms, not the other way around.
 
-**Production focus**: Every concept connects to real deployment scenarios, not just research benchmarks.
+**Production focus**: Every concept connects to production deployment scenarios, not only research benchmarks.
 
 **Open and evolving**: Community-driven updates keep content current with a fast-moving field.
 
@@ -264,10 +270,12 @@ output file even when you pass `--skip-validate`.
 ./binder/binder build pdf          # Build PDF
 ./binder/binder build epub         # Build EPUB
 
-# Utilities
-./binder/binder help               # Show all commands
-./binder/binder list               # List chapters
-./binder/binder check all          # Run curated validation checks (same family as pre-commit)
+# Utilities & validation
+./binder/binder --help             # Show all commands (also -h or help)
+./binder/binder list --vol1        # List chapters (--vol1 through --vol4)
+./binder/binder check all --vol1   # Run curated validation checks (same family as pre-commit)
+./binder/binder check all --vol1 --timing  # Show per-scope timings sorted slowest-first
+BINDER_NO_CACHE=1 ./binder/binder check code --vol1  # Bypass content-addressed check cache
 ./binder/binder fix repo-health    # Repo diagnostics
 ```
 
@@ -383,20 +391,26 @@ content, and learning-objectives page; it does not inspect figure geometry.
 ## Directory Structure
 
 ```text
-book/
-├── quarto/              # Book source (Quarto markdown)
-│   ├── contents/        # Chapter content
-│   │   ├── vol1/        # Volume I: Build, Optimize, Deploy
-│   │   ├── vol2/        # Volume II: Scale, Distribute, Govern
-│   │   ├── frontmatter/ # Preface, about, changelog
-│   │   └── backmatter/  # References, glossary
-│   ├── assets/          # Images, downloads
-│   └── config/          # Quarto configuration files
-├── cli/                 # Binder CLI tool
-├── docker/              # Development containers
-├── docs/                # Documentation
-├── tools/               # Build scripts
-└── binder               # CLI entry point
+.
+├── books/                         # Textbook sources (4 volumes, 71 chapters)
+│   ├── vol1/                      # Volume I: Introduction to ML Systems (01–16)
+│   ├── vol2/                      # Volume II: Scaling ML Systems (01–17)
+│   ├── vol3/                      # Volume III: Agentic ML Systems (01–20)
+│   ├── vol4/                      # Volume IV: Physical AI (01–18)
+│   ├── config/                    # Canonical _quarto-{html,pdf,epub}-vol{1..4}.yml
+│   ├── assets/                    # Shared TikZ, CSS, and downloadable assets
+│   └── shared/                    # Shared Lua filters, TeX templates, scripts, partials
+└── binder/                        # Build, formatting, and validation toolchain
+    ├── binder                     # CLI entry point (./binder/binder)
+    ├── postBuild                  # mybinder.org (repo2docker) TinyTorch hook
+    ├── requirements.txt           # mybinder.org (repo2docker) TinyTorch dependencies
+    ├── cli/                       # Modular CLI (main.py, core/, commands/, checks/, data/)
+    ├── config/                    # Linting configuration (.lycheeignore)
+    ├── docker/                    # Linux (Ubuntu 24.04) and Windows build containers
+    ├── docs/                      # Binder documentation (ARCHITECTURE, BINDER, BUILD, ...)
+    ├── tests/                     # Pytest test suite
+    ├── tools/                     # Dependency manifests, figure helpers, audit & release scripts
+    └── vscode-ext/                # VS Code / Cursor extension
 ```
 
 ---
@@ -406,8 +420,8 @@ book/
 <table width="100%" style="width:100%">
   <thead>
     <tr>
-      <th align="left" width="20%">Audience</th>
-      <th align="left" width="80%">Resources</th>
+      <th align="left" width="22%">Audience</th>
+      <th align="left" width="78%">Resources</th>
     </tr>
   </thead>
   <tbody>
@@ -416,12 +430,12 @@ book/
       <td><a href="https://mlsysbook.ai/book/">Online Book</a> ・ <a href="https://mlsysbook.ai/vol1/">Volume I</a> ・ <a href="https://mlsysbook.ai/vol2/">Volume II</a> ・ <a href="https://mlsysbook.ai/book/assets/downloads/Machine-Learning-Systems.pdf">PDF</a></td>
     </tr>
     <tr>
-      <td><b>Contributors</b></td>
-      <td><a href="docs/CONTRIBUTING.md">CONTRIBUTING.md</a> ・ <a href="docs/BUILD.md">BUILD.md</a></td>
+      <td><b>Authors &amp; Contributors</b></td>
+      <td><a href="docs/CONTRIBUTING.md">CONTRIBUTING.md</a> ・ <a href="docs/BUILD.md">BUILD.md</a> ・ <a href="docs/BINDER.md">BINDER.md</a> ・ <a href="docs/LEGO_CELLS.md">LEGO_CELLS.md</a></td>
     </tr>
     <tr>
-      <td><b>Developers</b></td>
-      <td><a href="docs/DEVELOPMENT.md">DEVELOPMENT.md</a> ・ <a href="docs/BINDER.md">BINDER.md</a></td>
+      <td><b>Binder Maintainers</b></td>
+      <td><a href="docs/ARCHITECTURE.md">ARCHITECTURE.md</a> ・ <a href="cli/README.md">cli/README.md</a> ・ <a href="docs/CONTAINER_BUILDS.md">CONTAINER_BUILDS.md</a></td>
     </tr>
   </tbody>
 </table>

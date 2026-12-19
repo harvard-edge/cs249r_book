@@ -1,21 +1,16 @@
 # Image Management Scripts
 
-Scripts for managing, processing, and validating images in the book.
+Scripts for compressing, analyzing, and generating images in MLSysBook. For routine validation (image formats, external links, SVG XML, missing images), prefer `./binder/binder check images`; for batch compression, prefer `./binder/binder fix images compress`.
 
 ## Image Processing
-- `compress_images.py` - Compress images to reduce file size
-- `remove_bg.py` - Remove backgrounds from images
+
+- `compress_images.py` — Compress images to reduce file size (also invoked by `./binder/binder fix images compress`).
+- `remove_bg.py` — Remove backgrounds from raster images.
 
 ## Figure Generation
-- `build_locator_stack.py` - Regenerate the Volume IV chapter locator stack figures (`fig_locator.svg`); needs `lualatex` and `pdftocairo`
 
-## Image Management
-- `manage_images.py` - Main image management utility
-- `download_external_images.py` - Download external images
-- `manage_external_images.py` - Manage external image references
-- `rename_auto_images.py` - Rename automatically generated images
-- `rename_downloaded_images.py` - Rename downloaded images
+- `build_locator_stack.py` — Regenerate the Volume IV chapter locator stack figures (`fig_locator.svg`); requires `lualatex` and `pdftocairo`.
 
-## Validation
-- `validate_image_references.py` - Ensure all image references are valid
-- `analyze_image_sizes.py` - Analyze image sizes and suggest optimizations
+## Analysis
+
+- `analyze_image_sizes.py` — Analyze image sizes across `books/` and flag oversized assets.

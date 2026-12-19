@@ -8,16 +8,16 @@ should source values after migration.
 
 | Concern | Location |
 |---------|----------|
-| Hardware specs | `mlsysim/hardware/registry.py` → `Hardware.*` |
-| Model workloads | `mlsysim/models/registry.py` → `Models.*` |
-| Datasets | `mlsysim/datasets/registry.py` → `Datasets.*` |
-| Fabrics / topology | `mlsysim/systems/registry.py` → `Systems.*` |
-| Cited appendix scalars | `mlsysim/literature/registry.py` → `Literature.*` |
-| Reliability / orchestration | `mlsysim/systems/` → `Systems.Reliability.*`, `Systems.Orchestration` |
-| MLOps thresholds | `mlsysim/ops/` → `Ops.Monitoring.*` |
-| Solver/engine defaults | `mlsysim/core/calibration.py` → `mlsysim.engine.calibration.*` |
-| Economics | `mlsysim/infra/pricing.py` → `Infrastructure.Pricing.*` |
-| Physics / units only | `mlsysim/core/units.py`, `mlsysim/physics/` |
+| Hardware specs | `mlsysim/mlsysim/hardware/registry.py` → `Hardware.*` |
+| Model workloads | `mlsysim/mlsysim/models/registry.py` → `Models.*` |
+| Datasets | `mlsysim/mlsysim/datasets/registry.py` → `Datasets.*` |
+| Fabrics / topology | `mlsysim/mlsysim/systems/registry.py` → `Systems.*` |
+| Cited appendix scalars | `mlsysim/mlsysim/literature/registry.py` → `Literature.*` |
+| Reliability / orchestration | `mlsysim/mlsysim/systems/` → `Systems.Reliability.*`, `Systems.Orchestration` |
+| MLOps thresholds | `mlsysim/mlsysim/ops/` → `Ops.Monitoring.*` |
+| Solver/engine defaults | `mlsysim/mlsysim/engine/calibration.py` → `mlsysim.engine.calibration.*` |
+| Economics | `mlsysim/mlsysim/infrastructure/pricing.py` → `Infrastructure.Pricing.*` |
+| Physics / units only | `mlsysim/mlsysim/core/units.py`, `mlsysim/mlsysim/physics/` |
 | Symbol → replacement map | `binder/tools/audit/migrate_constants_to_registry.py` |
 | Live manifest | `binder/tools/audit/artifacts/registry_migration_manifest.json` |
 

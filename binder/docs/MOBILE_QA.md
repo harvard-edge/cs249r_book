@@ -2,10 +2,12 @@
 
 The book uses Tufte-style margin notes and citations on the desktop layout
 (`reference-location: margin`, `sidenote: true` in
-[`books/config/_quarto-html-vol1.yml`](../../books/config/_quarto-html-vol1.yml) and
-[`_quarto-html-vol2.yml`](../../books/config/_quarto-html-vol2.yml)). Quarto's
-default behaviour is to collapse the margin column on narrow viewports and
-re-flow margin notes inline, but this needs periodic verification on real
+[`books/config/_quarto-html-vol1.yml`](../../books/config/_quarto-html-vol1.yml),
+[`_quarto-html-vol2.yml`](../../books/config/_quarto-html-vol2.yml),
+[`_quarto-html-vol3.yml`](../../books/config/_quarto-html-vol3.yml), and
+[`_quarto-html-vol4.yml`](../../books/config/_quarto-html-vol4.yml)). Quarto's
+default behavior is to collapse the margin column on narrow viewports and
+re-flow margin notes inline, but this needs periodic verification on physical
 devices.
 
 This file is the running checklist. Re-run after any change that touches
@@ -30,15 +32,16 @@ emulator covering the same widths.
 
 ## Pages to spot-check
 
-Pick chapters that exercise the full feature set:
+Pick chapters across Volumes I–IV (`books/vol1/`–`books/vol4/`) that exercise the full feature set:
 
-- A chapter with **lots of margin citations**: `vol1/intro/intro.qmd`
-- A chapter with **lots of sidenotes**: any `vol1/<chapter>/*.qmd` with
-  `[^margin]` references
-- A chapter with **figures + captions in the margin**: `vol1/dl_primer/dl_primer.qmd`
-- A chapter with **tables + code listings**: `vol1/training/training.qmd`
+- A chapter with **lots of margin citations**: `books/vol1/01_introduction/01_introduction.qmd`
+- A chapter with **lots of sidenotes**: any chapter under `books/vol1/`–`books/vol4/` with `[^margin]` references
+- A chapter with **figures + captions in the margin**: `books/vol1/06_nn_architectures/06_nn_architectures.qmd`
+- A chapter with **tables + code listings**: `books/vol1/08_training/08_training.qmd`
 - A chapter with **callout-heavy content** (Definition, Example, Quiz):
-  `vol1/frameworks/frameworks.qmd`
+  `books/vol1/07_frameworks/07_frameworks.qmd`
+- A Volume IV chapter with **custom frontmatter and locator figures**:
+  `books/vol4/01_boundary/01_boundary.qmd`
 
 ## Checklist
 

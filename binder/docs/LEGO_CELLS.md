@@ -137,13 +137,12 @@ Use this pass before chapter sign-off or pre-push `/precheck`.
 
 ```bash
 export PYTHONPATH=mlsysim
-python3 binder/tools/audit/lego_focal_verify.py books/vol1 books/vol2
+python3 binder/tools/audit/lego_focal_verify.py books/vol1 books/vol2 books/vol3 books/vol4
 python3 binder/tools/audit/fmt/audit_fmt_usage.py --root books
 python3 binder/tools/audit/fmt/fmt_prose_contract.py --root books
 ```
 
-Rank chapters by focal-verify failures + `{python}` ref density. Ledger:
-`binder/tools/audit/artifacts/lego_audit_ranked_chapters.md`.
+Rank chapters by focal-verify failures and `{python}` reference density from the tool output above.
 
 ### Phase 1 — Gates (per chapter or corpus)
 
@@ -155,7 +154,7 @@ python3 binder/tools/audit/book_check_lego_prose_units.py "$CH"
 python3 binder/tools/audit/fmt/fmt_prose_contract.py "$CH"
 python3 binder/tools/audit/audit_math_canonical.py "$CH"
 ./binder/binder check math --scope canonical --path "$CH"
-python3 binder/tools/scripts/maintenance/validate_inline_refs.py --path "$CH"
+./binder/binder check refs --scope inline --path "$CH"
 ```
 
 **Prose-unit contract (two lanes):** `lego-prose-units` / `book_check_lego_prose_units.py`
@@ -195,7 +194,7 @@ precision 1.
 **Corpus exec sweep** (all chapter QMDs, shared namespace):
 
 ```bash
-python3 binder/tools/audit/chapter_html_verify.py --vol1 training   # build + full lane
+python3 binder/tools/audit/chapter_html_verify.py --vol1 08_training   # build + full lane
 python3 binder/tools/audit/chapter_html_verify.py --report
 PYTHONPATH=mlsysim python3 binder/tools/audit/fmt/audit_lego_html.py
 ```
@@ -206,7 +205,7 @@ builds — restore from git if the render list shrinks.
 ### Phase 4 — HTML spot checks
 
 ```bash
-python3 binder/tools/audit/fmt/audit_html.py books/_build/html-audit/vol1/introduction.html
+python3 binder/tools/audit/fmt/audit_html.py books/_build/html-audit/vol1/01_introduction.html
 ```
 
 Spot-check certificates for substituted QMD→HTML prose; no literal `{python}`.

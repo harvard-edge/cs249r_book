@@ -64,7 +64,7 @@ You can build the containers locally using these commands:
 
 ### Manual Build Test
 ```bash
-# Test containerized build
+# Test containerized build (build_target: vol1, vol2, vol3, vol4, or all)
 gh workflow run book-build-container.yml \
   --field build_linux=true \
   --field build_windows=false \
@@ -99,23 +99,24 @@ gh workflow run book-build-container.yml \
 ### Pre-installed Dependencies
 
 #### Linux Container
-- **System**: Ubuntu 22.04 with all required libraries
-- **TeX Live**: Full distribution (texlive-full)
-- **R**: R-base with all required packages
-- **Python**: Python 3.13 with all requirements
-- **Quarto**: latest stable release, resolved at build time
-- **Tools**: Inkscape, Ghostscript, fonts
+- **System**: Ubuntu 24.04 (`FROM ubuntu:24.04` in `binder/docker/linux/Dockerfile`) with required rendering and font libraries
+- **TeX Live**: Installed via `binder/docker/linux/install-texlive-base.sh`, `binder/docker/linux/install-tl-collections.sh`, and `binder/tools/dependencies/tl_packages`
+- **R**: R-base with packages installed via `binder/tools/dependencies/install_packages.R` and verified by `binder/docker/linux/verify_r_packages.R`
+- **Python**: Python 3.12 (system Python + `/opt/venv` venv from `binder/tools/dependencies/requirements.lock.txt`)
+- **Quarto**: Latest stable release, resolved at build time
+- **Tools**: Inkscape, Ghostscript, Poppler (`poppler-utils`), fonts
 
 #### Windows Container
-- **System**: Windows Server Core 2022
-- **TeX Live**: MiKTeX distribution
-- **R**: R-base with all required packages
-- **Python**: Python 3.x with all requirements
-- **Quarto**: latest stable release, resolved at build time
-- **Tools**: Inkscape, Ghostscript, Poppler, Chocolatey package manager
+- **System**: Windows Server 2022 LTSC (`mcr.microsoft.com/windows/server:ltsc2022` in `binder/docker/windows/Dockerfile`)
+- **TeX Live**: TeX Live installed via `binder/docker/windows/install_texlive.ps1` and `binder/tools/dependencies/tl_packages`
+- **R**: R 4.5.2 with packages installed via `binder/tools/dependencies/install_packages.R` and verified by `binder/docker/windows/verify_r_packages.R`
+- **Python**: Python 3.13.1 with packages from `binder/tools/dependencies/requirements.lock.txt`
+- **Quarto**: Latest stable release, resolved at build time (via Scoop)
+- **Tools**: Inkscape, Ghostscript, Poppler, Chocolatey/Scoop package managers
 
-### Environment Variables
+### Environment Variables (Linux Container)
 ```bash
+VIRTUAL_ENV=/opt/venv
 R_LIBS_USER=/usr/local/lib/R/library
 QUARTO_LOG_LEVEL=INFO
 PYTHONIOENCODING=utf-8
@@ -126,9 +127,9 @@ LC_ALL=en_US.UTF-8
 ## Troubleshooting
 
 ### Container Build Issues
-1. Check container build logs in Actions
-2. Verify dependency files are up to date
-3. Test locally with `docker build -t test .`
+1. Check container build logs in Actions (`.github/workflows/infra-container-linux.yml` or `.github/workflows/infra-container-windows.yml`)
+2. Verify dependency files under `binder/tools/dependencies/` are up to date
+3. Test locally from the repo root with `docker build -f binder/docker/linux/Dockerfile -t mlsysbook-linux .`
 
 ### Build Issues
 1. Check if container exists: `ghcr.io/harvard-edge/cs249r_book/quarto-linux:latest`

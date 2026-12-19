@@ -12,7 +12,7 @@ This is separate from the MIT Press editorial audit loop documented in
 | Layer | What | Tool / code |
 |-------|------|-------------|
 | **Source** | Explicit author intent | `fmt(x, precision=N)`, `fmt_int(x)` in QMD cells |
-| **Runtime** | Fail on bad precision at exec | `mlsysim/mlsysim/fmt.py` `_check_fmt_precision` |
+| **Runtime** | Fail on bad precision at exec | `mlsysim/mlsysim/fmt/` (`core.py` precision guards) |
 | **Static + preview + HTML** | Catch what still slips through | Scripts in this directory |
 
 ## When to use what in QMD
@@ -29,7 +29,7 @@ Run from **repo root**. Set `PYTHONPATH=mlsysim` for any script that execs
 chapter cells.
 
 ```bash
-CH=books/vol1/training/training.qmd   # example
+CH=books/vol1/08_training/08_training.qmd   # example
 
 # 1. Auto-fix fmt() guard failures (traceback line numbers)
 PYTHONPATH=mlsysim python3 binder/tools/audit/fmt/fix_precision.py "$CH"
@@ -45,9 +45,9 @@ python3 binder/tools/audit/audit_math_canonical.py "$CH"
 # or: ./binder/binder check math --scope canonical --path "$CH"
 
 # 5. HTML render + final scan
-./binder/binder build html --vol1 vol1/training --skip-hygiene --skip-validate
+./binder/binder build html 08_training --vol1 --skip-hygiene --skip-validate
 python3 binder/tools/audit/fmt/audit_html.py \
-  books/_build/html-vol1/vol1/training/training.html
+  books/_build/html-vol1/chapters/08_training/vol1/08_training/08_training.html
 ```
 
 Exit code **0** = clean; **1** = findings (or exec failure for prose preview).
@@ -74,7 +74,7 @@ this script.
 | `fix_precision.py` | Apply fixes when `fmt()` raises `Formatting Precision Error` |
 | `fix_spurious_prose.py` | Rewrite `*_str = fmt(...)` lines whose output ends in `.0` |
 | `audit_prose.py` | Exec cells, substitute `{python}` refs, flag spurious `.0` |
-| `audit_math_canonical.py` | Thin CLI wrapper → `cli/checks/math_canonical.py` |
+| `audit_math_canonical.py` | Thin CLI wrapper → `binder/cli/checks/math_canonical.py` |
 | `audit_html.py` | Scan rendered HTML narrative for spurious `.0` |
 | `spurious_zero.py` | Shared false-positive filters (prose + HTML) |
 | `render_html.sh` | Sequential build, archive, audit all chapters in a volume |
@@ -99,7 +99,7 @@ committed. Use the tools above for repeatable audits.
 
 ## Related
 
-- `mlsysim/mlsysim/fmt.py` — `fmt()`, `fmt_int()`, precision guards
+- `mlsysim/mlsysim/fmt/` — `fmt()`, `fmt_int()`, precision guards
 - [`binder/docs/LEGO_CELLS.md`](../../../docs/LEGO_CELLS.md) — inline `{python}` cell placement and review contract
 - Pre-commit: `book-check-math` (includes `canonical` scope), `book-check-code` (echo, LEGO)
 

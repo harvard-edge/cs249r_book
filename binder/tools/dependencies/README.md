@@ -1,82 +1,48 @@
-# Python Dependencies
+# Book Toolchain Dependencies
 
-This directory contains Python dependencies organized in a clean, modular structure.
+This directory holds the canonical Python, R, and TeX Live dependency manifests for building and validating MLSysBook locally and in Docker containers.
 
-## Structure
-
-```
-requirements/
-├── base.txt          # Core dependencies (pandas, requests, etc.)
-├── production.txt    # Production-specific (includes base.txt)
-└── development.txt   # Full ML stack (includes production.txt)
-```
+> **Note (`mybinder.org` / TinyTorch):** Do not confuse these files with `binder/requirements.txt`, which exists for `repo2docker` (`mybinder.org`) to launch TinyTorch student notebooks. Book toolchain dependencies belong here.
 
 ## Files
 
-### `requirements/base.txt` (Core Dependencies)
-- Essential packages needed by all environments
-- Jupyter, pandas, requests, PyYAML, etc.
-- Lightweight foundation (~200MB)
+| File | Role |
+|------|------|
+| `requirements.txt` | Top-level Python dependencies for building, formatting, and checking the book (referenced by root `requirements.txt` via `-r binder/tools/dependencies/requirements.txt`). |
+| `requirements.lock.txt` | Fully pinned Python lockfile used by CI validation and Linux/Windows build containers (refreshed via `.github/workflows/infra-deps-resolve.yml`). |
+| `install_packages.R` | Installs the R packages required by Quarto chapters with R code chunks. |
+| `required_r_packages.R` | Canonical list of required R packages consumed by `install_packages.R` and container verification scripts. |
+| `tl_packages` | Canonical list of TeX Live packages installed in Linux (`binder/docker/linux/install-tl-collections.sh`) and Windows (`binder/docker/windows/install_texlive.ps1`) containers. |
 
-### `requirements/production.txt` (Container/Build)
-- Includes `base.txt` + production-specific packages
-- OpenAI API, Groq, pre-commit, Ghostscript, etc.
-- Excludes heavy ML libraries
-- Optimized for containers (~500MB)
+## Usage
 
-### `requirements/development.txt` (Full ML Stack)
-- Includes `production.txt` + ML dependencies
-- PyTorch, sentence-transformers, FAISS, scikit-learn
-- Required for cross-reference generation
-- Complete development environment (~4GB)
+### Local Development (Python)
 
-## Convenience Files
+From the repository root (inside a virtual environment):
 
-### `requirements.txt` (Default - Full)
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
+# Or directly:
+pip install -r binder/tools/dependencies/requirements.txt
 ```
-References `requirements/development.txt` for complete functionality
 
-### `requirements-build.txt` (Container Optimized)
+For reproducible container-equivalent versions:
+
 ```bash
-pip install -r requirements-build.txt
-```
-References `requirements/production.txt` for lightweight builds
-
-### `requirements-dev.txt` (Development Alias)
-```bash
-pip install -r requirements-dev.txt
-```
-Alias for `requirements/development.txt`
-
-## Usage Patterns
-
-### Container Builds (GitHub Actions)
-```yaml
-RUN pip install -r tools/dependencies/requirements-build.txt
-```
-**Result**: Fast builds, small containers (~500MB Python deps)
-
-### Local Development
-```bash
-# For full development (recommended)
-pip install -r tools/dependencies/requirements.txt
-
-# For container-optimized builds only
-pip install -r tools/dependencies/requirements-build.txt
+pip install -r binder/tools/dependencies/requirements.lock.txt
 ```
 
-### Cross-Reference Generation
-```bash
-# Use full dependencies for ML tools
-pip install -r tools/dependencies/requirements.txt
-python tools/scripts/cross_refs/cross_refs.py
+### Local Development (R)
+
+From the repository root in an R session:
+
+```r
+install.packages("remotes")
+source("binder/tools/dependencies/install_packages.R")
 ```
 
-## Migration Notes
+### Container Builds
 
-- **`requirements.txt`**: Full dependencies (unchanged for backward compatibility)
-- **`requirements-build.txt`**: New minimal set for containers (~500MB vs ~4GB)
-- **Containers should switch** to `requirements-build.txt` for 3-4GB savings
-- **Local development**: Continue using `requirements.txt`
+Both `binder/docker/linux/Dockerfile` and `binder/docker/windows/Dockerfile` copy `requirements.lock.txt`, `install_packages.R`, `required_r_packages.R`, and `tl_packages` from this directory during image builds. See [`binder/docs/CONTAINER_BUILDS.md`](../../docs/CONTAINER_BUILDS.md) for container details.

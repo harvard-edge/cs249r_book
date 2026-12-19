@@ -1,26 +1,24 @@
 # MLSysBook Git Hooks
 
-Custom hooks that run pre-commit on **all files** before each commit, matching CI behavior.
+Git commit hooks for MLSysBook are managed through [pre-commit](https://pre-commit.com/) and `.pre-commit-config.yaml` rather than custom shell scripts in this directory.
 
-## Setup (one-time)
+## Setup (One-Time)
 
-From the repo root:
+From the repository root:
 
 ```bash
-./binder/tools/git-hooks/setup.sh
+./binder/binder setup
 ```
 
-Or manually: `git config core.hooksPath binder/tools/git-hooks`
+This installs the standard pre-commit hook into `.git/hooks/pre-commit`. To run every hook across the full repository (matching CI):
 
-## What it does
+```bash
+pre-commit run --all-files
+```
 
-- **pre-commit**: Runs `pre-commit run --all-files` before every commit.
-- Ensures local commits pass the same checks as CI.
-- If any hook modifies files, the commit is aborted; stage the changes and commit again.
-
-## Revert to default hooks
+If a previous setup set `core.hooksPath`, reset it before reinstalling:
 
 ```bash
 git config --unset core.hooksPath
-pre-commit install --install-hooks
+./binder/binder setup
 ```

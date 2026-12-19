@@ -8,39 +8,48 @@ The container pre-installs all dependencies to eliminate the 30-45 minute setup 
 
 ## Structure
 
-```
-docker/quarto-build/
-├── Dockerfile          # Container definition
-├── README.md          # This file
-└── .dockerignore      # Files to exclude from build
+```text
+binder/docker/linux/
+├── Dockerfile                  # Container definition (Ubuntu 24.04, Python 3.12)
+├── README.md                   # This file
+├── .dockerignore               # Files to exclude from build context
+├── install-texlive-base.sh     # TeX Live base installer
+├── install-tl-collections.sh   # TeX Live collection and tl_packages installer
+└── verify_r_packages.R         # Post-install R package verification
 ```
 
 ## Container Contents
 
-- **Base**: Ubuntu 24.04
-- **TeX Live**: Full distribution (texlive-full)
-- **R**: R-base with all required packages
-- **Python**: Python 3.12 (Ubuntu's), packages in a venv at `/opt/venv`
+- **Base**: Ubuntu 24.04 (`FROM ubuntu:24.04`)
+- **TeX Live**: Installed via `install-texlive-base.sh`, `install-tl-collections.sh`, and `binder/tools/dependencies/tl_packages`
+- **R**: R-base with packages from `binder/tools/dependencies/install_packages.R`
+- **Python**: Python 3.12 (Ubuntu system Python), packages in `/opt/venv` from `binder/tools/dependencies/requirements.lock.txt`
 - **Quarto**: latest stable release, resolved at build time
-- **Tools**: Inkscape, Ghostscript, fonts
-- **Dependencies**: All from `tools/dependencies/`
+- **Tools**: Inkscape, Ghostscript, Poppler, fonts
+- **Dependencies**: All manifests from `binder/tools/dependencies/`
 
 ## Build Process
 
-The container is built and tested via GitHub Actions:
+The container is built and tested via GitHub Actions (`.github/workflows/infra-container-linux.yml`):
 
 ```bash
 # Trigger container build
-gh workflow run build-container.yml
+gh workflow run infra-container-linux.yml
+```
+
+To build locally from the repository root:
+
+```bash
+docker build -f binder/docker/linux/Dockerfile -t mlsysbook-linux .
 ```
 
 ## Usage
 
-The container is used in the containerized build workflow:
+The container is used in `.github/workflows/book-build-container.yml`:
 
 ```yaml
 container:
-  image: ghcr.io/harvard-edge/cs249r_book/quarto-build:latest
+  image: ghcr.io/harvard-edge/cs249r_book/quarto-linux:latest
   options: --user root
 ```
 
@@ -69,7 +78,7 @@ The container build includes 17 comprehensive tests:
 ## Registry
 
 - **Registry**: GitHub Container Registry (ghcr.io)
-- **Image**: `ghcr.io/harvard-edge/cs249r_book/quarto-build`
+- **Image**: `ghcr.io/harvard-edge/cs249r_book/quarto-linux`
 - **Tags**: `latest`, `main`, `dev`, branch-specific tags
 - **Size**: ~2-3GB (includes TeX Live, R, Python packages)
 
