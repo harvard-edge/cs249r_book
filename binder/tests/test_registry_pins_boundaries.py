@@ -670,6 +670,24 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 35: a verb ends the quantity phrase anywhere; a preposition only
+# when it stands right before the sign.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("a delay of 112 ms leaves minus 30 ms of onset margin", "-30", True),
+    ("a delay of 112 ms leaves minus 30 ms of onset margin", "30", False),
+    ("a delay of 112 ms leaves \u2212 30 ms of onset margin", "-30", True),
+    ("a delay of 112 ms leaves \u221230 ms of onset margin", "-30", True),
+    ("100 ms of total latency minus 70 ms of model execution", "70", True),
+    ("100 ms of total latency minus 70 ms of model execution", "-70", False),
+    ("the 100 ms budget for inference minus 70 ms of model execution", "70", True),
+    ("the 100 ms budget for inference \u2212 70 ms of model execution", "70", True),
+    ("a 40 ms margin of minus 30 ms", "-30", True), ("a 40 ms margin of minus 30 ms", "30", False),
+    ("124 ms was minus 62 ms", "-62", True), ("the 124 ms minus 62 ms gap", "62", True),
+])
+def test_sign_grammar_verbs_and_inner_prepositions(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
 # Codex gate 34: a quantity phrase may run up to four plain words after the unit,
 # and "net ROI" is a metric label.
 @pytest.mark.parametrize("quote,value,counted", [

@@ -782,14 +782,25 @@ _UNIT = r"(?:" + _UNIT_SYMBOL + r"|" + _UNIT_WORDS + r")"
 # A number that names a table, step or stage is a label, not a quantity: in
 # "Table 2 calls minus 62 ms an outlier" the minus signs 62 (Codex gate 30 S2-1).
 # Words that end a quantity phrase and introduce the value after them, so a
-# sign that follows applies to that value.
+# sign that follows applies to that value. Verbs, adverbs and conjunctions end
+# the phrase wherever they stand ("124 ms was minus 62 ms", "a delay of 30 ms
+# leaves minus 30 ms of margin"); prepositions and determiners only when they
+# stand last, right before the sign ("a margin of minus 30 ms"), because inside
+# the phrase they qualify the quantity ("100 ms of total latency minus 70 ms",
+# "the 100 ms budget for inference minus 70 ms") (Codex gate 35 S2-1/S2-2).
 _VALUE_INTRODUCERS = frozenset("""
     was is are were be been being am becomes became become reads read equals equal equaled
     gives give gave yields yield returns return shows show reaches reach reached hits hit
     falls fell fall drops dropped drop rises rose rise changes changed change shifts shifted
     moves moved sets set stays stayed remains remained goes went sits sat lands landed comes came
-    of at to by from as for into onto than then and or but nor so yet with without while whereas
-    versus vs via per near about around approximately roughly nearly almost only just
+    leaves leave left costs cost saves saved adds added takes took taken needs needed requires required
+    buys bought loses lost gains gained nets netted means meant implies implied makes made
+    produces produced brings brought cuts raises raised lowers lowered grows grew shrinks shrank
+    and or but nor so yet while whereas versus vs then
+    approximately roughly nearly almost only just about around
+    """.split())
+_TRAILING_INTRODUCERS = frozenset("""
+    of at to by from as for into onto than with without via per near
     the a an this that these those its their it which who whose where when
     """.split())
 # A parenthesized metric label reports the signed value that follows it: "(ROI
@@ -818,7 +829,8 @@ def _number_unit_before(prefix: str) -> bool:
                   prefix, re.I)
     if not m:
         return False
-    if any(w.lower() in _VALUE_INTRODUCERS for w in m.group(2).split()):
+    words = [w.lower() for w in m.group(2).split()]
+    if any(w in _VALUE_INTRODUCERS for w in words) or (words and words[-1] in _TRAILING_INTRODUCERS):
         return False
     return not (m.group(1) and _NUMBERED_LABEL.search(m.group(1)))
 
