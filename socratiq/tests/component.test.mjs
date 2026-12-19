@@ -62,6 +62,9 @@ test('the documented example preserves marks and loads packaged Study tools on d
   await page.goto(origin + '/site/vol1/example/');
   await expect(page.locator('#socratiq-reader')).toHaveAttribute('data-version', release.version);
   await page.getByRole('button', {name: 'Mark as read'}).first().click();
+  // Cross-tab writes queue behind a Web Lock. Reload once the reader
+  // confirms the change, then check persistence in the new document.
+  await expect(page.getByRole('button', {name: 'Mark as unread'})).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', {name: 'Mark as unread'})).toBeVisible();
   await page.getByRole('button', {name: 'Ask SocratiQ', exact: true}).click();
