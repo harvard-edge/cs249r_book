@@ -431,7 +431,9 @@ def _extends_a_number(quote: str, before: str, after: str) -> bool:
     # A second sign directly before a quote that opens with its own sign makes
     # "−−5" or "−-128", so the shown number is no longer the pinned one (Codex
     # gate 45 S2-1). A spaced binary minus before a negative operand stays.
-    if re.match(r"[-\u2212\u2011]\d", quote):
+    # The quote's own sign may stand behind an opening math delimiter, bracket
+    # or emphasis: "$(-1/3)/\\sqrt{2/9}$" (Codex gate 48 S2).
+    if re.match(r"(?:\\?\$|\\\(|[({\[]|\*{1,3}|~)*[-\u2212\u2011]\d", quote):
         if re.search(r"[-\u2212\u2011]$", _sign_context(before)):
             return True
         # Any sign the grammar reads as unary, spaced or spelled ("− -128",

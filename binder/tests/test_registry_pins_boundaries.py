@@ -670,6 +670,16 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 48: a second sign before a quote whose own sign stands behind an
+# opening math delimiter or bracket.
+@pytest.mark.parametrize("before,extends", [
+    ("advantage gives ", False), ("advantage gives \u2212", True), ("advantage gives -", True),
+    ("advantage gives minus ", True), ("the reward 1 \u2212 ", False),
+])
+def test_second_sign_before_a_grouped_signed_quote(before, extends):
+    assert rp._extends_a_number("$(-1/3)/\\sqrt{2/9}=-1/\\sqrt 2$", before, " for") == extends
+
+
 # Codex gate 47: spacing inside or after a braced TeX minus, and a sign word
 # before a quote that opens with its own sign.
 @pytest.mark.parametrize("head,signed", [
