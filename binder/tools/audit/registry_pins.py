@@ -792,13 +792,16 @@ _VALUE_INTRODUCERS = frozenset("""
     was is are were be been being am becomes became become reads read equals equal equaled
     gives give gave yields yield returns return shows show reaches reach reached hits hit
     falls fell fall drops dropped drop rises rose rise changes changed change shifts shifted
-    moves moved sets set stays stayed remains remained goes went sits sat lands landed comes came
+    moves moved sets stays stayed remains remained goes went sits sat lands landed comes came
     leaves leave left costs cost saves saved adds added takes took taken needs needed requires required
     buys bought loses lost gains gained nets netted means meant implies implied makes made
-    produces produced brings brought cuts raises raised lowers lowered grows grew shrinks shrank
+    produces produced produce brings brought cuts raises raised lowers lowered grows grew shrinks shrank
+    represents represent represented imply mean constitutes constitute amounts amount signed
     and or but nor so yet while whereas versus vs then
     approximately roughly nearly almost only just about around
     """.split())
+# "set" is left out: "the 100 ms set aside per request minus 70 ms" uses it as a
+# participle (Codex gate 36 S2-3); "sets" and "was set" still end the phrase.
 _TRAILING_INTRODUCERS = frozenset("""
     of at to by from as for into onto than with without via per near
     the a an this that these those its their it which who whose where when
@@ -811,6 +814,19 @@ _NUMBERED_LABEL = re.compile(r"(?:table|figure|fig\.?|section|stage|step|equatio
                              r"level|case|example|exercise|row|column|tier|class|version|item|rank|gpu|node)$", re.I)
 
 
+def _quantity_words(prefix: str) -> list[str] | None:
+    """The plain words between a trailing number-and-unit quantity and the end
+    of ``prefix``, or None when ``prefix`` does not end in a quantity phrase."""
+    m = re.search(r"(\S+)?\s*\d[\d,.]*\s*" + _UNIT + r"(?:/" + _UNIT + r")*((?:\s+[A-Za-z]+(?:-[A-Za-z]+)*){0,4})$",
+                  prefix, re.I)
+    if not m or (m.group(1) and _NUMBERED_LABEL.search(m.group(1))):
+        return None
+    words = [w.lower() for w in m.group(2).split()]
+    if any(w in _VALUE_INTRODUCERS for w in words) or (words and words[-1] in _TRAILING_INTRODUCERS):
+        return None
+    return words
+
+
 def _number_unit_before(prefix: str) -> bool:
     """Whether ``prefix`` ends in a quantity, a number and a recognized unit, so
     a minus sign or the word "minus" after it subtracts: "124 ms − 62", "124 µs
@@ -821,18 +837,11 @@ def _number_unit_before(prefix: str) -> bool:
     # Up to four plain words may name what the quantity is ("100 ms end-to-end
     # minus", "100 ms service budget minus", "100 ms latency objective minus",
     # "100 ms end-to-end tail target minus"), unless one of them is a verb,
-    # preposition or conjunction that introduces a new value: "124 ms was minus
-    # 62 ms" keeps its sign. A closed list of those words replaces the open
-    # list of nouns, which every gate from 31 to 34 had to extend (Codex gate
-    # 34 S2-1/S2-2).
-    m = re.search(r"(\S+)?\s*\d[\d,.]*\s*" + _UNIT + r"(?:/" + _UNIT + r")*((?:\s+[A-Za-z]+(?:-[A-Za-z]+)*){0,4})$",
-                  prefix, re.I)
-    if not m:
-        return False
-    words = [w.lower() for w in m.group(2).split()]
-    if any(w in _VALUE_INTRODUCERS for w in words) or (words and words[-1] in _TRAILING_INTRODUCERS):
-        return False
-    return not (m.group(1) and _NUMBERED_LABEL.search(m.group(1)))
+    # adverb or conjunction that introduces a new value, or the last is a
+    # preposition or determiner: "124 ms was minus 62 ms" and "a margin of
+    # minus 30 ms" keep their signs. A closed list of those words replaced the
+    # open list of nouns that gates 31 to 34 each had to extend.
+    return _quantity_words(prefix) is not None
 
 
 def _sign_start(head: str) -> int | None:
@@ -893,7 +902,15 @@ def _sign_start_plain(head: str) -> int | None:
             return m.start()
         # A number and its unit before the dash make it subtraction: "124 ms − 62"
         # (Codex gate 27 S2-3). Operator words after a number do not: "2 times − 3".
-        if _number_unit_before(prefix):
+        # After a quantity, a spaced and attached sign subtracts only when it
+        # follows the unit itself ("x −5" style); after words that name or
+        # describe the quantity, the attached glyph is the typeset unary minus:
+        # "a delay of 112 ms leaves −30 ms", "30 ms with a signed −30 ms" (Codex
+        # gate 36 S2-1/S2-2). The books hold no attached sign after such words.
+        q_words = _quantity_words(prefix)
+        if q_words is not None:
+            if q_words and m.start() > len(prefix) and m.end() - m.start() == 1:
+                return m.start()
             return None
         word = bool(last and re.fullmatch(r"[a-z]{2,}|a|[A-Z][a-z]+", last.group(0)))  # "of", "Wait"; not x, T, TB/s
         spaced_before = m.start() > len(prefix)

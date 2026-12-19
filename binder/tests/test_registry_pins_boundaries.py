@@ -670,6 +670,28 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 36: an attached sign after words that follow a quantity is unary;
+# "represents", "signed" and modal base forms introduce a value; "set aside" is
+# a participle.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("a delay of 112 ms with a signed \u221230 ms onset margin", "-30", True),
+    ("a delay of 112 ms with a signed \u221230 ms onset margin", "30", False),
+    ("a delay of 112 ms with a signed minus 30 ms onset margin", "-30", True),
+    ("a delay of 112 ms represents minus 30 ms of onset margin", "-30", True),
+    ("a delay of 112 ms represents \u221230 ms of onset margin", "-30", True),
+    ("a delay of 112 ms represents \u221230 ms of onset margin", "30", False),
+    ("a delay of 112 ms would imply minus 30 ms of onset margin", "-30", True),
+    ("a delay of 112 ms would mean minus 30 ms of onset margin", "-30", True),
+    ("a delay of 112 ms would produce minus 30 ms of onset margin", "-30", True),
+    ("the 100 ms set aside per request minus 70 ms of model execution", "70", True),
+    ("the 100 ms set aside per request minus 70 ms of model execution", "-70", False),
+    ("the 124 ms deadline sets minus 62 ms", "-62", True),
+    ("124 ms \u2212 62 ms", "62", True), ("the 100 ms service budget \u2212 70 ms", "70", True),
+])
+def test_sign_grammar_attached_signs_after_quantity_words(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
 # Codex gate 35: a verb ends the quantity phrase anywhere; a preposition only
 # when it stands right before the sign.
 @pytest.mark.parametrize("quote,value,counted", [
