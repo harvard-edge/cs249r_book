@@ -188,7 +188,17 @@ class RenderCommand:
         repo_root = Path(__file__).resolve().parents[3]
         if str(repo_root) not in sys.path:
             sys.path.insert(0, str(repo_root))
-        from scripts.generate_figure_contact_sheet import FigureContactSheetBuilder
+        try:
+            from scripts.generate_figure_contact_sheet import FigureContactSheetBuilder
+        except ImportError:
+            console.print(
+                "[red]Figure contact-sheet generator "
+                "(`scripts.generate_figure_contact_sheet`) is not available in this repository.[/red]"
+            )
+            console.print(
+                "[dim]Use `./binder/binder render plots` or `./binder/binder layout chapter` instead.[/dim]"
+            )
+            return False
 
         vol = "vol2" if ns.vol2 else ("vol1" if ns.vol1 else ("vol3" if ns.vol3 else ("vol4" if ns.vol4 else None)))
         if not vol:

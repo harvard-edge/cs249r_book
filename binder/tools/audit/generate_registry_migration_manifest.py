@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate dead_constants_verified.json and registry_migration_manifest.json.
+"""Generate registry_migration_manifest.json.
 
 Scans mlsysim.core.units for defined symbols, counts repo-wide references,
 and assigns migration targets using scripts/map_constants.py plus heuristics.
@@ -24,7 +24,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 CONSTANTS_PATH = REPO_ROOT / "mlsysim" / "mlsysim" / "core" / "constants.py"
 MAP_CONSTANTS_PATH = REPO_ROOT / "scripts" / "map_constants.py"
 OUT_DIR = REPO_ROOT / "binder" / "tools" / "audit" / "artifacts"
-DEAD_OUT = OUT_DIR / "dead_constants_verified.json"
 MANIFEST_OUT = OUT_DIR / "registry_migration_manifest.json"
 
 # Physics / units symbols that stay in constants.py (Phase 5 allowlist seed).
@@ -333,9 +332,9 @@ def build_records(
     return records
 
 def main() -> int:
-    """Write the dead-symbol list and the migration manifest to ``binder/tools/audit/artifacts``.
+    """Write the migration manifest to ``binder/tools/audit/artifacts``.
 
-    Prints both output paths and lists on stderr (up to 20) the ``migrate``
+    Prints the output path and lists on stderr (up to 20) the ``migrate``
     symbols that still lack a mapping. Returns 0; a missing constants file
     raises instead.
     """
@@ -356,17 +355,9 @@ def main() -> int:
         "keep_count": sum(1 for r in records if r.action == "keep"),
         "symbols": [asdict(r) for r in records],
     }
-    dead_payload = {
-        "verified": True,
-        "count": len(dead),
-        "symbols": [r.name for r in dead],
-        "details": [asdict(r) for r in dead],
-    }
 
-    DEAD_OUT.write_text(json.dumps(dead_payload, indent=2) + "\n", encoding="utf-8")
     MANIFEST_OUT.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
-    print(f"Wrote {DEAD_OUT.relative_to(REPO_ROOT)} ({len(dead)} dead symbols)")
     print(f"Wrote {MANIFEST_OUT.relative_to(REPO_ROOT)} ({len(records)} total symbols)")
     unknown = [r.name for r in records if r.tier == "unknown" and r.action == "migrate"]
     if unknown:

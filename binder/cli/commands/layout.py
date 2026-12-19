@@ -763,7 +763,17 @@ class LayoutCommand:
             root_str = str(self._repo_root())
             if root_str not in sys.path:
                 sys.path.insert(0, root_str)
-            from scripts.generate_figure_contact_sheet import FigureContactSheetBuilder
+            try:
+                from scripts.generate_figure_contact_sheet import FigureContactSheetBuilder
+            except ImportError:
+                console.print(
+                    "[red]Figure contact-sheet generator "
+                    "(`scripts.generate_figure_contact_sheet`) is not available in this repository.[/red]"
+                )
+                console.print(
+                    "[dim]Use `./binder/binder layout chapter` or `./binder/binder render plots` instead.[/dim]"
+                )
+                return False
             chapter_filter = self._parse_chapter_filter(opts.chapter)
             builder = FigureContactSheetBuilder(
                 volume=opts.volume,
