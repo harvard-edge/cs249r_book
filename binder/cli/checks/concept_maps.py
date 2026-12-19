@@ -44,10 +44,13 @@ class ConceptMapIssue:
     message: str
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def _read_yaml(path: Path) -> Any:
     """Load a YAML file, returning ``{}`` if it is empty, unreadable, or invalid."""
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        return yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_LOADER) or {}
     except Exception:
         return {}
 
@@ -60,16 +63,24 @@ def _frontmatter(path: Path) -> dict[str, Any]:
     propagates to the caller.
     """
     try:
-        text = path.read_text(encoding="utf-8")
+        with path.open("r", encoding="utf-8") as fh:
+            if fh.readline() != "---\n":
+                return {}
+            raw_lines = ["\n"]
+            found_end = False
+            for line in fh:
+                idx = line.find("---")
+                if idx != -1:
+                    raw_lines.append(line[:idx])
+                    found_end = True
+                    break
+                raw_lines.append(line)
+            if not found_end:
+                return {}
+            raw = "".join(raw_lines)
     except Exception:
         return {}
-    if not text.startswith("---\n"):
-        return {}
-    try:
-        _, raw, _ = text.split("---", 2)
-    except ValueError:
-        return {}
-    data = yaml.safe_load(raw) or {}
+    data = yaml.load(raw, Loader=_YAML_LOADER) or {}
     return data if isinstance(data, dict) else {}
 
 
@@ -96,7 +107,8 @@ def _validate_concept_map_file(
     qmd_frontmatter: dict[Path, dict[str, Any]],
     root: Path,
     findings: list[ConceptMapIssue],
-) -> None:
+    data: Any = None,
+) -> Any:
     """Validate one ``*_concepts.yml`` file and its link back to the source QMD.
 
     Appends errors to ``findings`` for a missing or malformed ``concept_map``
@@ -104,17 +116,19 @@ def _validate_concept_map_file(
     ``.qmd``, non-list or duplicate-bearing list fields, and non-list
     top-level ``keywords``/``topics_covered``. When the source exists, it
     also checks that the source QMD's frontmatter ``concepts`` value resolves
-    back to this file.
+    back to this file. Returns the parsed YAML mapping so callers do not
+    re-read the file.
     """
     rel_path = str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
-    data = _read_yaml(path)
+    if data is None:
+        data = _read_yaml(path)
     if not isinstance(data, dict) or "concept_map" not in data:
         findings.append(ConceptMapIssue("error", rel_path, "missing top-level concept_map object"))
-        return
+        return data
     concept_map = data["concept_map"]
     if not isinstance(concept_map, dict):
         findings.append(ConceptMapIssue("error", rel_path, "concept_map must be a mapping"))
-        return
+        return data
 
     missing = sorted(REQUIRED_CONCEPT_MAP_FIELDS - set(concept_map))
     for field in missing:
@@ -143,21 +157,21 @@ def _validate_concept_map_file(
         _validate_v2_file(concept_map, rel_path, findings)
 
     if not source_path or not source_path.exists():
-        return
+        return data
 
     source_meta = qmd_frontmatter.get(source_path)
     source_rel = str(source_path.relative_to(root)) if source_path.is_relative_to(root) else str(source_path)
     if source_meta is None:
         findings.append(ConceptMapIssue("error", rel_path, f"source QMD was not scanned: {source_rel}"))
-        return
+        return data
 
     concepts_ref = source_meta.get("concepts")
     if not concepts_ref:
         findings.append(ConceptMapIssue("error", source_rel, f"source QMD does not reference {path.name} in concepts"))
-        return
+        return data
     if not isinstance(concepts_ref, str):
         findings.append(ConceptMapIssue("error", source_rel, "frontmatter concepts value must be a string filename"))
-        return
+        return data
     referenced_path = (source_path.parent / concepts_ref).resolve()
     if referenced_path != path.resolve():
         findings.append(
@@ -167,6 +181,7 @@ def _validate_concept_map_file(
                 f"frontmatter concepts points to {concepts_ref}, not {path.name}",
             )
         )
+    return data
 
 
 def _owned_names(concept_map: dict[str, Any]) -> list[str]:
@@ -316,11 +331,10 @@ def check_concept_maps(contents_dir: Path, repo_root: Path, include_order: bool 
     for concept_path in sorted(
         p for p in contents_dir.glob("**/*_concepts.y*ml") if not is_generated(p, contents_dir)
     ):
-        _validate_concept_map_file(concept_path, qmd_frontmatter, repo_root, findings)
+        data = _validate_concept_map_file(concept_path, qmd_frontmatter, repo_root, findings)
         if concept_path.resolve() not in referenced_maps:
             concept_rel = str(concept_path.relative_to(repo_root)) if concept_path.is_relative_to(repo_root) else str(concept_path)
             findings.append(ConceptMapIssue("error", concept_rel, "concept map is not referenced by any QMD frontmatter"))
-        data = _read_yaml(concept_path)
         cm = data.get("concept_map") if isinstance(data, dict) else None
         if isinstance(cm, dict) and cm.get("schema_version") == 2:
             # A chapter folder sits directly under its volume directory.

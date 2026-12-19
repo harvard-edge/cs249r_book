@@ -85,7 +85,7 @@ if not DATA_FILE.is_file():
     raise FileNotFoundError(f"Authoritative abbreviations data file missing: {DATA_FILE}")
 
 with open(DATA_FILE, "r", encoding="utf-8") as _f:
-    _DATA = yaml.safe_load(_f)
+    _DATA = yaml.load(_f, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
 if not _DATA or "canonical_expansions" not in _DATA:
     raise ValueError(f"Invalid abbreviations data in {DATA_FILE}")
@@ -235,6 +235,33 @@ _CANONICAL_REVERSE_RE = {abbrev: _build_canonical_regex_reverse(abbrev, exp)
                          for abbrev, exp in _CANONICAL}
 _BARE_RE = {abbrev: _build_bare_regex(abbrev) for abbrev, _ in _CANONICAL}
 _EXPANSION_FOR = {abbrev: exp for abbrev, exp in _CANONICAL}
+
+# Combined prefilter regex matching any known abbreviation (longest-first,
+# case-sensitive, optional plural `s?`). Every forward intro (`(ABBREV)` or
+# `[ABBREV]`), reverse intro (`\bABBREV (...)`), and bare use
+# (`(?<![-\w])ABBREVs?(?![-\w])`) satisfies non-word boundaries around the
+# abbreviation token. Lines with no match skip Phase 1, Phase 2, and
+# `inline_protected_spans(line)` completely.
+_SORTED_ABBREVS = sorted(_CANONICAL_RE.keys(), key=len, reverse=True)
+if _SORTED_ABBREVS and all(a[:1].isalnum() or a[:1] == "_" for a in _SORTED_ABBREVS):
+    _ANY_ABBREV_RE = re.compile(
+        r"(?<!\w)(" + "|".join(re.escape(a) for a in _SORTED_ABBREVS) + r")s?(?!\w)"
+    )
+else:
+    _ANY_ABBREV_RE = re.compile(
+        "(" + "|".join(re.escape(a) for a in _SORTED_ABBREVS) + r")s?(?!\w)"
+    )
+
+# If a compound abbreviation ever embeds another abbreviation at non-word
+# boundaries (for example `DP-SGD` containing `SGD`), map the outer match
+# to every contained abbreviation so Phase 1 and Phase 2 evaluate all of them.
+_ABBREV_IMPLIES: dict[str, tuple[str, ...]] = {}
+for _a in _SORTED_ABBREVS:
+    _implied = [_a]
+    for _b in _SORTED_ABBREVS:
+        if _b != _a and re.search(r"(?<!\w)" + re.escape(_b) + r"s?(?!\w)", _a):
+            _implied.append(_b)
+    _ABBREV_IMPLIES[_a] = tuple(_implied)
 
 
 def _expansion_label(abbrev: str) -> str:
@@ -386,7 +413,22 @@ def check(
 
     walker = LineWalker(text)
     for line, state, line_num in walker:
-        # Phase 1: find canonical introductions on this line.
+        # Lines skipped for introductions are a subset of lines skipped for
+        # bare uses, so neither Phase 1 nor Phase 2 applies here.
+        if _skip_line_for_intro(line, state):
+            continue
+
+        # Prefilter: run one combined regex for all known abbreviations.
+        # Lines containing none skip Phase 1, Phase 2, and inline span parsing.
+        matched_tokens = _ANY_ABBREV_RE.findall(line)
+        if not matched_tokens:
+            continue
+
+        present_abbrevs: set[str] = set()
+        for tok in matched_tokens:
+            present_abbrevs.update(_ABBREV_IMPLIES[tok])
+
+        # Phase 1: find canonical introductions on this line (matched subset only).
         # Both forward (`expansion (ABBREV)`) and reverse (`ABBREV
         # (expansion)`) forms count as valid introductions per §10.5's
         # intent. Introductions count in headings too — a reader who
@@ -395,41 +437,40 @@ def check(
         intro_spans_by_abbrev: dict[str, list[tuple[int, int]]] = {}
         is_body_prose = not _skip_line_for_bare(line, state)
         line_spans = inline_protected_spans(line)
-        if not _skip_line_for_intro(line, state):
-            for abbrev in _CANONICAL_RE:
-                for pattern in (_CANONICAL_RE[abbrev],
-                                _CANONICAL_REVERSE_RE[abbrev]):
-                    for m in pattern.finditer(line):
-                        # The span still suppresses a bare-use flag on this line
-                        # even when it is not a reader-visible introduction.
-                        intro_spans_by_abbrev.setdefault(abbrev, []).append(
-                            (m.start(), m.end())
+        for abbrev in present_abbrevs:
+            for pattern in (_CANONICAL_RE[abbrev],
+                            _CANONICAL_REVERSE_RE[abbrev]):
+                for m in pattern.finditer(line):
+                    # The span still suppresses a bare-use flag on this line
+                    # even when it is not a reader-visible introduction.
+                    intro_spans_by_abbrev.setdefault(abbrev, []).append(
+                        (m.start(), m.end())
+                    )
+                    # An expansion that lives only inside an \index{} key,
+                    # inline code, or math never reaches the reader, so it
+                    # does not introduce the term. The house convention puts
+                    # an index tag right after the term (index.md), which
+                    # routinely duplicates the expansion inside the key —
+                    # counting that as a second introduction reported a
+                    # false over-expansion. (2026-08-17)
+                    if is_inside_index_entry(line, m.start()):
+                        continue
+                    if position_in_spans(m.start(), line_spans):
+                        continue
+                    if abbrev not in intro_line:
+                        intro_line[abbrev] = line_num
+                    if (
+                        is_body_prose
+                        and not _FOOTNOTE_DEF_RE.match(line.lstrip())
+                        and not _is_formal_definition_intro(
+                            line, m.start(), m.end()
                         )
-                        # An expansion that lives only inside an \index{} key,
-                        # inline code, or math never reaches the reader, so it
-                        # does not introduce the term. The house convention puts
-                        # an index tag right after the term (index.md), which
-                        # routinely duplicates the expansion inside the key —
-                        # counting that as a second introduction reported a
-                        # false over-expansion. (2026-08-17)
-                        if is_inside_index_entry(line, m.start()):
-                            continue
-                        if position_in_spans(m.start(), line_spans):
-                            continue
-                        if abbrev not in intro_line:
-                            intro_line[abbrev] = line_num
-                        if (
-                            is_body_prose
-                            and not _FOOTNOTE_DEF_RE.match(line.lstrip())
-                            and not _is_formal_definition_intro(
-                                line, m.start(), m.end()
-                            )
-                        ):
-                            intro_body.setdefault(abbrev, []).append(
-                                (line_num, m.start(), line)
-                            )
+                    ):
+                        intro_body.setdefault(abbrev, []).append(
+                            (line_num, m.start(), line)
+                        )
 
-        # Phase 2: find bare uses on this line.
+        # Phase 2: find bare uses on this line (matched subset only).
         # Bare uses are checked in body prose only: no headings, no
         # table headers, no block-level protected contexts.
         if not is_body_prose:
@@ -437,13 +478,14 @@ def check(
 
         spans = line_spans
 
-        for abbrev, bare_re in _BARE_RE.items():
+        for abbrev in present_abbrevs:
             # Already found the first bare use for this abbrev in this file.
             if abbrev in first_bare:
                 continue
             # Introduced on a previous line — any bare use here is fine.
             if abbrev in intro_line and intro_line[abbrev] < line_num:
                 continue
+            bare_re = _BARE_RE[abbrev]
             intro_spans = intro_spans_by_abbrev.get(abbrev, [])
             for m in bare_re.finditer(line):
                 if _is_bare_use_protected(line, m.start(), spans, intro_spans):

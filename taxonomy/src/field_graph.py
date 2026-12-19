@@ -36,8 +36,51 @@ from .visualization.diagrams import svg_map
 _BARE_SCI_SCALAR_RE = re.compile(r"^[+-]?[0-9]+(?:_[0-9]+)*(?:\.[0-9]*)?[eE][+-]?[0-9]+$")
 
 
-class _UniqueKeySafeLoader(yaml.SafeLoader):
-    """YAML SafeLoader that rejects duplicate keys and non-finite floats (including bare 1e999/-1e999 scalars)."""
+_BASE_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _UniqueKeySafeLoader(_BASE_SAFE_LOADER):
+    """YAML CSafeLoader/SafeLoader rejecting aliases, duplicate keys, and non-finite floats."""
+
+    def __init__(self, stream) -> None:
+        super().__init__(stream)
+        self._merge_seen: set[yaml.Node] = set()
+
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+        for key_node, value_node in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                if (
+                    value_node in self.constructed_objects
+                    or value_node in self.recursive_objects
+                    or value_node in self._merge_seen
+                ):
+                    raise ConceptGraphError(
+                        "YAML anchors/aliases are not allowed; write each value out in full"
+                    )
+                self._merge_seen.add(value_node)
+                if isinstance(value_node, yaml.SequenceNode):
+                    for sub in value_node.value:
+                        if (
+                            sub in self.constructed_objects
+                            or sub in self.recursive_objects
+                            or sub in self._merge_seen
+                        ):
+                            raise ConceptGraphError(
+                                "YAML anchors/aliases are not allowed; write each value out in full"
+                            )
+                        self._merge_seen.add(sub)
+        super().flatten_mapping(node)
+
+    def construct_object(self, node: yaml.Node, deep: bool = False):
+        if (
+            node in self.constructed_objects
+            or node in self.recursive_objects
+            or node in self._merge_seen
+        ):
+            raise ConceptGraphError(
+                "YAML anchors/aliases are not allowed; write each value out in full"
+            )
+        return super().construct_object(node, deep=deep)
 
 
 def _construct_unique_mapping(loader: _UniqueKeySafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
@@ -52,14 +95,14 @@ def _construct_unique_mapping(loader: _UniqueKeySafeLoader, node: yaml.MappingNo
 
 
 def _construct_finite_float(loader: _UniqueKeySafeLoader, node: yaml.ScalarNode) -> float:
-    val = yaml.SafeLoader.construct_yaml_float(loader, node)
+    val = loader.construct_yaml_float(node)
     if not isinstance(val, (int, float)) or not math.isfinite(float(val)):
         raise ConceptGraphError(f"non-finite YAML float {node.value!r} is forbidden")
     return float(val)
 
 
 def _construct_checked_str(loader: _UniqueKeySafeLoader, node: yaml.ScalarNode) -> str:
-    val = yaml.SafeLoader.construct_yaml_str(loader, node)
+    val = loader.construct_yaml_str(node)
     # Plain (unquoted) YAML 1.1 scalars without a decimal dot such as `1e999` or `-1e999`
     # fall through to `tag:yaml.org,2002:str`; reject unquoted exponent-overflow literals while
     # preserving explicitly quoted string literals (`"1e999"`, `'1e999'`).
@@ -95,12 +138,16 @@ def load_taxonomy_yaml(path: Path) -> object:
     duplicate mapping key here fails the build instead of breaking a downstream reader.
     """
     text = path.read_text(encoding="utf-8")
-    if any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(text, Loader=yaml.SafeLoader)):
-        raise ConceptGraphError(f"{path.name}: YAML anchors/aliases are not allowed; write each value out in full")
     try:
         return yaml.load(text, Loader=_UniqueKeySafeLoader)
     except ConceptGraphError as exc:
         raise ConceptGraphError(f"{path.name}: {exc}") from exc
+    except yaml.composer.ComposerError as exc:
+        if "alias" in str(exc).lower():
+            raise ConceptGraphError(
+                f"{path.name}: YAML anchors/aliases are not allowed; write each value out in full"
+            ) from exc
+        raise
 
 
 TAXONOMY_FILE = "taxonomy/taxonomy.yml"

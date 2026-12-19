@@ -42,6 +42,7 @@ import datetime as dt
 import hashlib
 import json
 import math
+import os
 import re
 import shlex
 import ssl
@@ -49,14 +50,14 @@ import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 try:
-    from cli.checks.generated_paths import is_generated
+    from cli.checks.generated_paths import GENERATED_DIRS, is_generated
 except ImportError:  # pragma: no cover - standalone or package-qualified import
-    from binder.cli.checks.generated_paths import is_generated
+    from binder.cli.checks.generated_paths import GENERATED_DIRS, is_generated
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MLSYSIM_DIR = REPO_ROOT / "mlsysim"
@@ -156,6 +157,9 @@ class ProvenanceViolation:
         }
 
 
+_BIB_ENTRY_HEADER_RE = re.compile(r"^@\w+\{\s*([^,\s]+)\s*,", re.MULTILINE)
+
+
 @dataclass
 class BibVerificationContext:
     """Cached bibliography keys and cryptographic ``bibs/manifest.json`` state."""
@@ -165,6 +169,8 @@ class BibVerificationContext:
     bib_text_by_vol: dict[str | None, str]
     keys_by_vol: dict[str | None, set[str]]
     entry_hash_cache: dict[tuple[str | None, str], str | None]
+    entry_offsets_by_vol: dict[str | None, dict[str, int]] = field(default_factory=dict)
+    bib_cache_by_path: dict[Path, tuple[str, set[str], dict[str, int]]] = field(default_factory=dict)
 
 
 def _rel(path: Path, repo_root: Path) -> str:
@@ -202,6 +208,14 @@ def _load_bib_context(repo_root: Path) -> BibVerificationContext:
     )
 
 
+def _index_bib_entry_offsets(bib_text: str) -> dict[str, int]:
+    """Build a single-pass map from BibTeX citekey to first entry start offset."""
+    offsets: dict[str, int] = {}
+    for m in _BIB_ENTRY_HEADER_RE.finditer(bib_text):
+        offsets.setdefault(m.group(1), m.start())
+    return offsets
+
+
 def _bib_text_and_keys(vol_name: str | None, repo_root: Path, ctx: BibVerificationContext) -> tuple[str, set[str]]:
     if vol_name in ctx.keys_by_vol:
         return ctx.bib_text_by_vol[vol_name], ctx.keys_by_vol[vol_name]
@@ -211,13 +225,22 @@ def _bib_text_and_keys(vol_name: str | None, repo_root: Path, ctx: BibVerificati
     candidates.extend([repo_root / "books" / "references.bib", repo_root / "bibs" / "references.bib"])
     for cand in candidates:
         if cand.exists():
-            text = cand.read_text(encoding="utf-8", errors="replace")
-            keys = set(re.findall(r"^@\w+\{([^,\s]+)\s*,", text, re.MULTILINE))
+            resolved = cand.resolve()
+            cached = ctx.bib_cache_by_path.get(resolved)
+            if cached is None:
+                text = resolved.read_text(encoding="utf-8", errors="replace")
+                offsets = _index_bib_entry_offsets(text)
+                keys = set(offsets)
+                cached = (text, keys, offsets)
+                ctx.bib_cache_by_path[resolved] = cached
+            text, keys, offsets = cached
             ctx.bib_text_by_vol[vol_name] = text
             ctx.keys_by_vol[vol_name] = keys
+            ctx.entry_offsets_by_vol[vol_name] = offsets
             return text, keys
     ctx.bib_text_by_vol[vol_name] = ""
     ctx.keys_by_vol[vol_name] = set()
+    ctx.entry_offsets_by_vol[vol_name] = {}
     return "", set()
 
 
@@ -225,11 +248,14 @@ def _compute_bib_entry_hash(vol_name: str | None, key: str, bib_text: str, ctx: 
     cache_key = (vol_name, key)
     if cache_key in ctx.entry_hash_cache:
         return ctx.entry_hash_cache[cache_key]
-    m = re.search(rf"^@\w+\{{\s*{re.escape(key)}\s*,", bib_text, re.MULTILINE)
-    if not m:
+    offsets = ctx.entry_offsets_by_vol.get(vol_name)
+    if offsets is None:
+        offsets = _index_bib_entry_offsets(bib_text)
+        ctx.entry_offsets_by_vol[vol_name] = offsets
+    start = offsets.get(key)
+    if start is None:
         ctx.entry_hash_cache[cache_key] = None
         return None
-    start = m.start()
     brace_open = bib_text.find("{", start)
     if brace_open == -1:
         ctx.entry_hash_cache[cache_key] = None
@@ -1283,11 +1309,18 @@ def discover_stray_book_datasets(scan_root: Path, repo_root: Path = REPO_ROOT) -
     if scan_root.is_file():
         candidates = [scan_root.resolve()] if scan_root.suffix.lower() in STRAY_DATASET_SUFFIXES else []
     elif scan_root.is_dir():
-        candidates = [
-            p.resolve()
-            for ext in sorted(STRAY_DATASET_SUFFIXES)
-            for p in sorted(scan_root.rglob(f"*{ext}"))
-        ]
+        candidates = []
+        for dirpath, dirnames, filenames in os.walk(scan_root):
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if d not in GENERATED_DIRS and not d.endswith("_files")
+            )
+            base = Path(dirpath)
+            for fname in filenames:
+                dot = fname.rfind(".")
+                if dot > 0 and fname[dot:].lower() in STRAY_DATASET_SUFFIXES:
+                    candidates.append((base / fname).resolve())
+        candidates.sort(key=lambda p: (p.suffix.lower(), p))
     else:
         return []
 

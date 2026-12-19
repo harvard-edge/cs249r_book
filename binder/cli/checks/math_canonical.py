@@ -266,21 +266,21 @@ def _suffix_of(ref: str) -> str:
     return ""
 
 
-def _audit_python_cells(qmd_path: Path) -> list[Violation]:
+def _audit_python_cells(qmd_path: Path, lines: list[str] | None = None) -> list[Violation]:
     """Find _str/_math/_eq/_frac assignments inside Python cells that don't
     use the canonical formatter family."""
     out: list[Violation] = []
-    lines = qmd_path.read_text(encoding="utf-8").splitlines()
+    if lines is None:
+        lines = qmd_path.read_text(encoding="utf-8").splitlines()
     rel = str(qmd_path)
     in_cell = False
     for i, line in enumerate(lines, 1):
-        if CELL_START.match(line):
-            in_cell = True
-            continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            continue
         if not in_cell:
+            if line.startswith("```{python}"):
+                in_cell = True
+            continue
+        if line.startswith("```") and CELL_END.match(line):
+            in_cell = False
             continue
 
         # We only check assignments where the variable name has an approved suffix.
@@ -338,21 +338,23 @@ def _audit_python_cells(qmd_path: Path) -> list[Violation]:
     return out
 
 
-def _audit_inline_refs(qmd_path: Path) -> list[Violation]:
+def _audit_inline_refs(qmd_path: Path, lines: list[str] | None = None) -> list[Violation]:
     """Find `{python} X` references in prose where X (or its last
     component) doesn't end in an approved suffix."""
     out: list[Violation] = []
-    lines = qmd_path.read_text(encoding="utf-8").splitlines()
+    if lines is None:
+        lines = qmd_path.read_text(encoding="utf-8").splitlines()
     rel = str(qmd_path)
     in_cell = False
     for i, line in enumerate(lines, 1):
-        if CELL_START.match(line):
+        if in_cell:
+            if line.startswith("```") and CELL_END.match(line):
+                in_cell = False
+            continue
+        if line.startswith("```{python}"):
             in_cell = True
             continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            continue
-        if in_cell:
+        if "`{python}" not in line:
             continue
 
         for m in INLINE_REF.finditer(line):
@@ -376,7 +378,7 @@ def _audit_inline_refs(qmd_path: Path) -> list[Violation]:
     return out
 
 
-def _audit_double_wrap(qmd_path: Path) -> list[Violation]:
+def _audit_double_wrap(qmd_path: Path, lines: list[str] | None = None) -> list[Violation]:
     """Find fmt-family calls whose first positional arg is itself a fmt-family
     call or a _str/_math/_eq/_frac variable.
 
@@ -385,17 +387,17 @@ def _audit_double_wrap(qmd_path: Path) -> list[Violation]:
     Seen in 2026-05 codemod artifacts.
     """
     out: list[Violation] = []
-    lines = qmd_path.read_text(encoding="utf-8").splitlines()
+    if lines is None:
+        lines = qmd_path.read_text(encoding="utf-8").splitlines()
     rel = str(qmd_path)
     in_cell = False
     for i, line in enumerate(lines, 1):
-        if CELL_START.match(line):
-            in_cell = True
-            continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            continue
         if not in_cell:
+            if line.startswith("```{python}"):
+                in_cell = True
+            continue
+        if line.startswith("```") and CELL_END.match(line):
+            in_cell = False
             continue
         m = DOUBLE_WRAP_CALL.search(line)
         if not m:
@@ -419,7 +421,7 @@ def _audit_double_wrap(qmd_path: Path) -> list[Violation]:
     return out
 
 
-def _audit_precision_loss_on_small_floats(qmd_path: Path) -> list[Violation]:
+def _audit_precision_loss_on_small_floats(qmd_path: Path, lines: list[str] | None = None) -> list[Violation]:
     """Find fmt(VAR, precision=0, ...) calls where VAR is assigned a non-
     integer literal float — i.e., a value with a meaningful fractional
     part where precision=0 silently discards the author's intent.
@@ -439,19 +441,19 @@ def _audit_precision_loss_on_small_floats(qmd_path: Path) -> list[Violation]:
     discards that intent regardless of which integer it lands on.
     """
     out: list[Violation] = []
-    lines = qmd_path.read_text(encoding="utf-8").splitlines()
+    if lines is None:
+        lines = qmd_path.read_text(encoding="utf-8").splitlines()
     rel = str(qmd_path)
     in_cell = False
     cell_assignments: dict[str, tuple[int, float]] = {}
     for i, line in enumerate(lines, 1):
-        if CELL_START.match(line):
-            in_cell = True
-            cell_assignments = {}
-            continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            continue
         if not in_cell:
+            if line.startswith("```{python}"):
+                in_cell = True
+                cell_assignments = {}
+            continue
+        if line.startswith("```") and CELL_END.match(line):
+            in_cell = False
             continue
 
         # Record any non-integer literal-float assignment. Skip values that
@@ -512,20 +514,20 @@ def _audit_precision_loss_on_small_floats(qmd_path: Path) -> list[Violation]:
     return out
 
 
-def _audit_spurious_decimal_precision(qmd_path: Path) -> list[Violation]:
+def _audit_spurious_decimal_precision(qmd_path: Path, lines: list[str] | None = None) -> list[Violation]:
     """Find fmt(INTEGER_LITERAL, precision>=1) — produces spurious .0 at runtime."""
     out: list[Violation] = []
-    lines = qmd_path.read_text(encoding="utf-8").splitlines()
+    if lines is None:
+        lines = qmd_path.read_text(encoding="utf-8").splitlines()
     rel = str(qmd_path)
     in_cell = False
     for i, line in enumerate(lines, 1):
-        if CELL_START.match(line):
-            in_cell = True
-            continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            continue
         if not in_cell:
+            if line.startswith("```{python}"):
+                in_cell = True
+            continue
+        if line.startswith("```") and CELL_END.match(line):
+            in_cell = False
             continue
 
         m = SPURIOUS_DECIMAL_FMT.search(line)
@@ -549,20 +551,20 @@ def _audit_spurious_decimal_precision(qmd_path: Path) -> list[Violation]:
     return out
 
 
-def _audit_implicit_int_cast_precision_zero(qmd_path: Path) -> list[Violation]:
+def _audit_implicit_int_cast_precision_zero(qmd_path: Path, lines: list[str] | None = None) -> list[Violation]:
     """Prefer fmt_int(...) over fmt(round/int(...), precision=0) for explicit intent."""
     out: list[Violation] = []
-    lines = qmd_path.read_text(encoding="utf-8").splitlines()
+    if lines is None:
+        lines = qmd_path.read_text(encoding="utf-8").splitlines()
     rel = str(qmd_path)
     in_cell = False
     for i, line in enumerate(lines, 1):
-        if CELL_START.match(line):
-            in_cell = True
-            continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            continue
         if not in_cell:
+            if line.startswith("```{python}"):
+                in_cell = True
+            continue
+        if line.startswith("```") and CELL_END.match(line):
+            in_cell = False
             continue
         if not IMPLICIT_INT_CAST_FMT.search(line):
             continue
@@ -584,7 +586,7 @@ def _audit_implicit_int_cast_precision_zero(qmd_path: Path) -> list[Violation]:
     return out
 
 
-def _audit_missing_fmt_imports(qmd_path: Path) -> list[Violation]:
+def _audit_missing_fmt_imports(qmd_path: Path, lines: list[str] | None = None) -> list[Violation]:
     """Find files where a fmt-family helper is called in a cell before any
     cell imports it from mlsysim.fmt.
 
@@ -595,7 +597,8 @@ def _audit_missing_fmt_imports(qmd_path: Path) -> list[Violation]:
     call whose name is not yet in the cumulative import set.
     """
     out: list[Violation] = []
-    lines = qmd_path.read_text(encoding="utf-8").splitlines()
+    if lines is None:
+        lines = qmd_path.read_text(encoding="utf-8").splitlines()
     rel = str(qmd_path)
     in_cell = False
     imported: set[str] = set()  # cumulative across cells in document order
@@ -607,15 +610,14 @@ def _audit_missing_fmt_imports(qmd_path: Path) -> list[Violation]:
     in_paren_import = False
 
     for i, line in enumerate(lines, 1):
-        if CELL_START.match(line):
-            in_cell = True
+        if not in_cell:
+            if line.startswith("```{python}"):
+                in_cell = True
             continue
-        if in_cell and CELL_END.match(line):
+        if line.startswith("```") and CELL_END.match(line):
             in_cell = False
             in_paren_import = False
             pending_import_buffer = []
-            continue
-        if not in_cell:
             continue
 
         # Multi-line paren import handling.
@@ -677,7 +679,7 @@ def _audit_missing_fmt_imports(qmd_path: Path) -> list[Violation]:
     return out
 
 
-def _audit_fmt_percent_suffix(qmd_path: Path) -> list[Violation]:
+def _audit_fmt_percent_suffix(qmd_path: Path, lines: list[str] | None = None) -> list[Violation]:
     """Flag ``fmt_percent(..., suffix=...)`` calls.
 
     ``fmt_percent()`` does not accept a ``suffix=`` keyword argument.  The
@@ -686,17 +688,17 @@ def _audit_fmt_percent_suffix(qmd_path: Path) -> list[Violation]:
     ``suffix=`` raises ``TypeError`` at render time.
     """
     out: list[Violation] = []
-    lines = qmd_path.read_text(encoding="utf-8").splitlines()
+    if lines is None:
+        lines = qmd_path.read_text(encoding="utf-8").splitlines()
     rel = str(qmd_path)
     in_cell = False
     for i, line in enumerate(lines, 1):
-        if CELL_START.match(line):
-            in_cell = True
-            continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            continue
         if not in_cell:
+            if line.startswith("```{python}"):
+                in_cell = True
+            continue
+        if line.startswith("```") and CELL_END.match(line):
+            in_cell = False
             continue
         if FMT_PERCENT_SUFFIX.search(line):
             out.append(
@@ -716,7 +718,7 @@ def _audit_fmt_percent_suffix(qmd_path: Path) -> list[Violation]:
     return out
 
 
-def _audit_manual_fmt_string_assembly(qmd_path: Path) -> list[Violation]:
+def _audit_manual_fmt_string_assembly(qmd_path: Path, lines: list[str] | None = None) -> list[Violation]:
     """Flag manual prefix/suffix assembly around fmt-family outputs.
 
     `fmt()` and `fmt_int()` return MarkdownStr and already support
@@ -725,17 +727,17 @@ def _audit_manual_fmt_string_assembly(qmd_path: Path) -> list[Violation]:
     easy to break in Quarto math/prose contexts.
     """
     out: list[Violation] = []
-    lines = qmd_path.read_text(encoding="utf-8").splitlines()
+    if lines is None:
+        lines = qmd_path.read_text(encoding="utf-8").splitlines()
     rel = str(qmd_path)
     in_cell = False
     for i, line in enumerate(lines, 1):
-        if CELL_START.match(line):
-            in_cell = True
-            continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            continue
         if not in_cell:
+            if line.startswith("```{python}"):
+                in_cell = True
+            continue
+        if line.startswith("```") and CELL_END.match(line):
+            in_cell = False
             continue
         if line.strip().startswith("#"):
             continue
@@ -771,18 +773,18 @@ def _extract_python_cells(lines: list[str]):
     start = 0
     body: list[str] = []
     for i, line in enumerate(lines, 1):
-        if not in_cell and CELL_START.match(line):
-            in_cell = True
-            start = i
-            body = []
+        if not in_cell:
+            if line.startswith("```{python}"):
+                in_cell = True
+                start = i
+                body = []
             continue
-        if in_cell and CELL_END.match(line):
+        if line.startswith("```") and CELL_END.match(line):
             yield start, "\n".join(body)
             in_cell = False
             body = []
             continue
-        if in_cell:
-            body.append(line)
+        body.append(line)
 
 
 def _call_name(node: ast.AST) -> str:
@@ -814,12 +816,15 @@ def _string_template(node: ast.AST) -> str:
     return ""
 
 
-def _audit_manual_markdown_math(qmd_path: Path) -> list[Violation]:
+def _audit_manual_markdown_math(qmd_path: Path, lines: list[str] | None = None) -> list[Violation]:
     """Flag MarkdownStr("$...$") and MarkdownStr("$$...$$") math wrappers."""
     out: list[Violation] = []
-    lines = qmd_path.read_text(encoding="utf-8").splitlines()
+    if lines is None:
+        lines = qmd_path.read_text(encoding="utf-8").splitlines()
     rel = str(qmd_path)
     for fence_line, src in _extract_python_cells(lines):
+        if "MarkdownStr" not in src:
+            continue
         try:
             tree = ast.parse(src)
         except SyntaxError:
@@ -855,16 +860,25 @@ def audit(paths: list[Path]) -> list[Violation]:
         else:
             files = sorted(p.rglob("*.qmd"))
         for f in files:
-            all_violations.extend(_audit_python_cells(f))
-            all_violations.extend(_audit_inline_refs(f))
-            all_violations.extend(_audit_double_wrap(f))
-            all_violations.extend(_audit_precision_loss_on_small_floats(f))
-            all_violations.extend(_audit_spurious_decimal_precision(f))
-            all_violations.extend(_audit_implicit_int_cast_precision_zero(f))
-            all_violations.extend(_audit_missing_fmt_imports(f))
-            all_violations.extend(_audit_fmt_percent_suffix(f))
-            all_violations.extend(_audit_manual_fmt_string_assembly(f))
-            all_violations.extend(_audit_manual_markdown_math(f))
+            text = f.read_text(encoding="utf-8")
+            has_cell = "```{python}" in text
+            has_inline = "`{python}" in text
+            if not has_cell and not has_inline:
+                continue
+            lines = text.splitlines()
+            if has_cell:
+                all_violations.extend(_audit_python_cells(f, lines=lines))
+            if has_inline:
+                all_violations.extend(_audit_inline_refs(f, lines=lines))
+            if has_cell:
+                all_violations.extend(_audit_double_wrap(f, lines=lines))
+                all_violations.extend(_audit_precision_loss_on_small_floats(f, lines=lines))
+                all_violations.extend(_audit_spurious_decimal_precision(f, lines=lines))
+                all_violations.extend(_audit_implicit_int_cast_precision_zero(f, lines=lines))
+                all_violations.extend(_audit_missing_fmt_imports(f, lines=lines))
+                all_violations.extend(_audit_fmt_percent_suffix(f, lines=lines))
+                all_violations.extend(_audit_manual_fmt_string_assembly(f, lines=lines))
+                all_violations.extend(_audit_manual_markdown_math(f, lines=lines))
     return all_violations
 
 

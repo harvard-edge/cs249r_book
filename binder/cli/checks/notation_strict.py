@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import collections
 import difflib
+import functools
 import hashlib
 import json
 import re
@@ -88,6 +89,12 @@ class RegistryEntry:
     domain: str = ""
 
 
+def _yaml_load(text: str):
+    """Parse YAML using libyaml CSafeLoader when available."""
+    import yaml  # local: binder imports this module eagerly
+    return yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
+
 @dataclass
 class Exemptions:
     index: Set[str] = field(default_factory=lambda: {"i", "j", "k"})
@@ -101,9 +108,8 @@ class Exemptions:
 
     @classmethod
     def load(cls, repo: Path) -> "Exemptions":
-        import yaml  # local: binder imports this module eagerly
         path = repo / "mlsysim" / "mlsysim" / "notation" / "data" / "exempt.yaml"
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = _yaml_load(path.read_text(encoding="utf-8"))
         roles = data.get("letters_by_role", {})
         return cls(set(roles.get("index", [])), set(roles.get("differential", [])),
                    set(roles.get("euler", [])), set(roles.get("transpose", [])),
@@ -731,12 +737,10 @@ def volume_of(rel: str) -> str:
     return m.group(1) if m else ""
 
 
-def notation_table_macros(repo: Path, volume: str) -> Set[str]:
-    """Macros in the symbol column of the volume's notation chapter tables (the column the
-    header names "Symbol", the first by default)."""
-    path = repo / "books" / volume / "frontmatter" / "notation.qmd"
-    if not path.exists():
-        return set()
+@functools.lru_cache(maxsize=32)
+def _cached_notation_table_macros(repo_str: str, volume: str, mtime_ns: int) -> frozenset[str]:
+    del mtime_ns  # part of the cache key for invalidation on file edits
+    path = Path(repo_str) / "books" / volume / "frontmatter" / "notation.qmd"
     names: Set[str] = set()
     col = 1
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -750,7 +754,18 @@ def notation_table_macros(repo: Path, volume: str) -> Set[str]:
             continue
         if len(cells) > col + 1:
             names |= set(re.findall(r"\\([A-Z][A-Za-z]*)", cells[col]))
-    return names
+    return frozenset(names)
+
+
+def notation_table_macros(repo: Path, volume: str) -> Set[str]:
+    """Macros in the symbol column of the volume's notation chapter tables (the column the
+    header names "Symbol", the first by default)."""
+    path = repo / "books" / volume / "frontmatter" / "notation.qmd"
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+    except OSError:
+        return set()
+    return set(_cached_notation_table_macros(str(repo), volume, mtime_ns))
 
 
 def local_macros(source: str) -> Set[str]:
@@ -1128,15 +1143,24 @@ def glyph_collisions(source: str, registry: Registry, level: int = 2) -> List[Di
     return out
 
 
+@functools.lru_cache(maxsize=8)
+def _cached_same_glyph_ok(path_str: str, mtime_ns: int) -> frozenset[frozenset]:
+    del mtime_ns  # part of the cache key for invalidation on file edits
+    try:
+        rows = (_yaml_load(Path(path_str).read_text(encoding="utf-8")) or {}).get("same_glyph_ok") or []
+    except Exception:
+        return frozenset()
+    return frozenset(frozenset(m.lstrip("\\") for m in r["macros"]) for r in rows if len(r.get("macros", [])) == 2)
+
+
 def _same_glyph_ok() -> Set[frozenset]:
     """Pairs listed under same_glyph_ok in data/vocabulary.yaml."""
     path = REPO_HINT / "mlsysim" / "mlsysim" / "notation" / "data" / "vocabulary.yaml"
     try:
-        import yaml  # local: binder imports this module eagerly
-        rows = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("same_glyph_ok") or []
-    except Exception:
+        mtime_ns = path.stat().st_mtime_ns
+    except OSError:
         return set()
-    return {frozenset(m.lstrip("\\") for m in r["macros"]) for r in rows if len(r.get("macros", [])) == 2}
+    return set(_cached_same_glyph_ok(str(path), mtime_ns))
 
 
 def assign_from_glossary(package: Dict, glossary: Dict, registry: Registry) -> Dict:
@@ -1217,7 +1241,6 @@ def _git_show(repo: Path, ref: str, rel: str) -> str:
 
 def registry_table_at(repo: Path, ref: str) -> Dict[str, str]:
     """Macro table (\\Name -> LaTeX) of the registry as it was at a git ref."""
-    import yaml
     base = "mlsysim/mlsysim/notation/data/"
     names = subprocess.run(["git", "-C", str(repo), "ls-tree", "--name-only", f"{ref}:{base}"],
                            capture_output=True, text=True, check=True).stdout.split()
@@ -1225,7 +1248,7 @@ def registry_table_at(repo: Path, ref: str) -> Dict[str, str]:
     for n in names:
         if not n.endswith(".yaml") or n in ("exempt.yaml", "vocabulary.yaml"):
             continue
-        data = yaml.safe_load(_git_show(repo, ref, base + n)) or {}
+        data = _yaml_load(_git_show(repo, ref, base + n)) or {}
         for e in data.get("symbols", []) or []:
             table[e["macro"]] = e["latex"]
             for a in e.get("aliases", []) or []:

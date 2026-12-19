@@ -16,6 +16,7 @@ of the five-stage cycle (see Pass 15 plan section 2).
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib
 import subprocess
 import sys
@@ -138,26 +139,24 @@ def resolve_scope(scope: str) -> list[Path]:
 # ── Rule file SHA ───────────────────────────────────────────────────────────
 
 
-def get_rule_file_sha() -> str:
-    """Get the git SHA of the merged prose-rule file so the ledger is reproducible.
-
-    Resolves the rule file relative to the repository root (via the project's
-    rules directory), so the scanner is portable across machines and checkouts.
-    """
+@functools.lru_cache(maxsize=4)
+def _git_toplevel(cwd_str: str) -> str | None:
+    """Resolve the git repository root for *cwd_str*, memoized per directory."""
     try:
-        repo_root = Path(
-            subprocess.check_output(
-                ["git", "rev-parse", "--show-toplevel"],
-                cwd=Path(__file__).resolve().parent,
-                text=True,
-            ).strip()
-        )
+        return subprocess.check_output(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=cwd_str,
+            text=True,
+        ).strip()
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
-        return "unknown"
+        return None
 
-    rule_file = repo_root / ".claude" / "rules" / "book-prose-merged.md"
-    if not rule_file.exists():
-        return "unknown"
+
+@functools.lru_cache(maxsize=8)
+def _git_rule_file_sha(rule_file_str: str, mtime_ns: int) -> str:
+    """Resolve the last commit SHA touching *rule_file_str*, memoized by (path, mtime_ns)."""
+    del mtime_ns  # part of the cache key for invalidation on file edits
+    rule_file = Path(rule_file_str)
     try:
         result = subprocess.run(
             ["git", "-C", str(rule_file.parent),
@@ -169,6 +168,24 @@ def get_rule_file_sha() -> str:
     except (subprocess.TimeoutExpired, OSError):
         pass
     return "unknown"
+
+
+def get_rule_file_sha() -> str:
+    """Get the git SHA of the merged prose-rule file so the ledger is reproducible.
+
+    Resolves the rule file relative to the repository root (via the project's
+    rules directory), so the scanner is portable across machines and checkouts.
+    """
+    toplevel = _git_toplevel(str(Path(__file__).resolve().parent))
+    if not toplevel:
+        return "unknown"
+
+    rule_file = Path(toplevel) / ".claude" / "rules" / "book-prose-merged.md"
+    try:
+        mtime_ns = rule_file.stat().st_mtime_ns
+    except OSError:
+        return "unknown"
+    return _git_rule_file_sha(str(rule_file), mtime_ns)
 
 
 # ── Main scan loop ──────────────────────────────────────────────────────────

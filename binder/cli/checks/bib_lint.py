@@ -367,6 +367,10 @@ class Violation:
 
 # ─── Parser (stateful, brace-counting, handles nested braces) ───────────────
 
+_ENTRY_START_RE = re.compile(r"@(\w+)\s*\{")
+_BRACE_RE = re.compile(r"[{}]")
+
+
 def parse_bib(text: str) -> tuple[list[Entry], list[str]]:
     """Parse a BibTeX file into entries and preamble passthrough chunks.
 
@@ -378,27 +382,30 @@ def parse_bib(text: str) -> tuple[list[Entry], list[str]]:
     entries: list[Entry] = []
     preamble_chunks: list[str] = []
 
-    # State: track cursor position and line number
+    # State: track cursor position and monotonically advancing line counter
+    # so start_line computation stays O(N) total across the file.
     i = 0
     n = len(text)
     last_chunk_start = 0
+    counted_pos = 0
+    line_no = 1
 
     while i < n:
         # Skip to next @
-        while i < n and text[i] != "@":
-            i += 1
-        if i >= n:
+        at_pos = text.find("@", i)
+        if at_pos == -1:
             # Trailing non-entry content
             if last_chunk_start < n:
                 preamble_chunks.append(text[last_chunk_start:n])
             break
+        i = at_pos
 
         # Capture any pre-@ content as a preamble chunk
         if i > last_chunk_start:
             preamble_chunks.append(text[last_chunk_start:i])
 
-        # Match @type{
-        m = re.match(r"@(\w+)\s*\{", text[i:])
+        # Match @type{ at offset i without slicing text
+        m = _ENTRY_START_RE.match(text, i)
         if not m:
             # Lone @, treat as content
             i += 1
@@ -407,7 +414,13 @@ def parse_bib(text: str) -> tuple[list[Entry], list[str]]:
 
         entry_type = m.group(1).lower()
         entry_start = i
-        body_brace_pos = i + m.end() - 1  # position of opening '{'
+        body_brace_pos = m.end() - 1  # position of opening '{'
+
+        # Advance line counter to entry_start in O(delta) without slicing text.
+        if entry_start > counted_pos:
+            line_no += text.count("\n", counted_pos, entry_start)
+            counted_pos = entry_start
+        start_line = line_no
 
         # Find matching close brace via brace counting.
         # At the entry-boundary level, we only care about { and }. Double
@@ -415,29 +428,26 @@ def parse_bib(text: str) -> tuple[list[Entry], list[str]]:
         # particularly because LaTeX accent macros like \"{o} (for ö) and
         # \'{e} (for é) contain characters that look like quote delimiters
         # but are just characters inside brace-quoted values. Ignoring
-        # quotes at this level is strictly correct because BibTeX entry
-        # structure is defined by balanced braces only.
+        # quotes at this level is exact because BibTeX entry structure is
+        # defined by balanced braces only.
         depth = 1
-        j = body_brace_pos + 1
-        while j < n and depth > 0:
-            c = text[j]
-            if c == "{":
+        j = body_brace_pos
+        for bm in _BRACE_RE.finditer(text, body_brace_pos + 1):
+            if bm.group(0) == "{":
                 depth += 1
-            elif c == "}":
+            else:
                 depth -= 1
                 if depth == 0:
+                    j = bm.start()
                     break
-            j += 1
 
         if depth != 0:
             raise ValueError(
-                f"Unbalanced braces starting at line "
-                f"{text[:entry_start].count(chr(10)) + 1}"
+                f"Unbalanced braces starting at line {start_line}"
             )
 
         entry_end = j + 1  # include closing '}'
         raw_entry = text[entry_start:entry_end]
-        start_line = text[:entry_start].count("\n") + 1
 
         if entry_type in ("string", "preamble", "comment"):
             # Pass through verbatim as a preamble chunk
