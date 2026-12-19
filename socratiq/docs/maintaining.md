@@ -2,6 +2,65 @@
 
 Start with [a minimal book page](embedding.md). Use the same entry point for every volume. The existing Quarto configs include the reader, which loads Study tools only on demand so someone reading a chapter can use progress without paying the cost of the full workspace.
 
+## Directory map
+
+All paths below start in `socratiq/`. This map groups related files and omits generated output.
+
+```text
+socratiq/
+├── src_reader/                 In-page reader, tutor, guides and Study loader
+│   ├── index.js                Reader entry point
+│   └── progress/
+│       ├── index.js            Section discovery and reading controls
+│       ├── catalog.mjs         Volume and chapter identities
+│       ├── ledger.mjs          Reading marks, practice and completion history
+│       ├── dashboard.js        My progress dialog
+│       ├── overview.js         Checklist, assignment order and resume links
+│       ├── achievements.mjs    Award rules
+│       ├── backup.js           Progress export and restore
+│       └── reports/
+│           ├── course.mjs      Plan file validation and encoding
+│           ├── plan-store.mjs  Per-volume storage and legacy reads
+│           ├── plan.js         Plan editor, import preview and draft state
+│           ├── profile.js      Optional report identity
+│           ├── dialog.js       Report scope and export checks
+│           ├── model.mjs       Chapter and volume summaries
+│           ├── preview.js      Screen and print views
+│           └── pdf.js          Downloadable document
+├── src_shared/                 Volume detection, providers and tutor policy
+├── src_shadow/js/              On-demand Study workspace
+├── cloudflare/                 Tutor gateway and gateway tests
+├── scripts/                    Component packaging, deployment and preservation
+├── tests/                      Unit tests, reader journeys and deployment checks
+└── docs/                       Design, integration, maintenance and release guides
+```
+
+Edit the source here, then run `npm run build:component` and `npm run verify:component`.
+The [build guide](../README.md#build-and-test) lists the generated book and Binder copies.
+The repository's `.github/workflows/socratiq-*.yml` files control CI and deployment.
+Chapter edits alone run the small catalog check to catch changes to titles and section anchors.
+
+## Walk through an assignment
+
+After building, run `npm run test:reader:browser -- reader-plan -g "instructor hands"`.
+The fixture serves a short chapter. The test uses separate browser contexts so that only
+the downloaded plan crosses from instructor to learner.
+
+1. Select Model Serving, set a deadline, save the plan and download it.
+2. In a fresh phone-sized context, import the file. Before accepting it, verify that
+   **Save plan** and **Download plan** are disabled. Canceling must preserve any draft.
+3. Use the plan, save it and follow **Next assignment**. Mark each section as read.
+   Reload before checking the assigned chapter count.
+4. Open **Reading report**, select **This volume**, check the assigned-only preview
+   and download the PDF with a sample name. The instructor's storage must remain unchanged.
+5. For the separate conflict tests, change the plan in another tab while the report
+   is open. If the preview is stale, printing and downloading must pause for review.
+   An unavailable plan must never silently widen the export to the entire book.
+
+Use `npm run test:reader:browser -- reader-plan reader-report reader-completion` for
+the full set of import, conflict, export and completion cases. The handoff test checks
+the PDF header. The report tests inspect content and privacy separately.
+
 ## Follow a section through the system
 
 1. `src_reader/progress/index.js` discovers anchored chapter sections. A bookmark tracks position. An explicit mark records completion because a reader can scroll past material while looking for a reference.
@@ -64,7 +123,7 @@ The report boundary lives under `src_reader/progress/reports/`. Keep learner dec
 
 - `model.mjs` projects the mounted chapter checklist or a catalog selection into plain rows. Use live section titles for a chapter. Volume summaries use only this book’s chapter stamps and saved activity. Filter chapter rows before computing totals. A missing or damaged selection must never silently expand an assigned report. Missing storage yields unavailable totals. Never infer an unread chapter from a failed read, or a completion date from a badge.
 - `course.mjs` validates the versioned plan exchange file against the current catalog. Export only the course title, volume, chapter paths and date-only deadlines. Keep assignment selection independent of earned badges. Never auto-save an imported plan.
-- `plan.js` and `profile.js` store explicit saves in `socratiq_reading_plan_v2:<volume>` and `socratiq_report_profile_v2:<volume>`. Both stay outside activity backups. The old shared plan is projected onto the current volume until the first save, including an explicit clear. A shared profile is loaded only by request. Keep conflict checks inside the progress lock.
+- `plan-store.mjs` and `profile.js` store explicit saves in `socratiq_reading_plan_v2:<volume>` and `socratiq_report_profile_v2:<volume>`. Both stay outside activity backups. The old shared plan is projected onto the current volume until the first save, including an explicit clear. A shared profile is loaded only by request. Keep conflict checks inside the progress lock.
 - `ledger.mjs` records the device-local first completion day on a deliberate final mark. Opening a chapter, restoring marks or upgrading practice must never invent a date. The optional completion mirror only recovers a matching reading history. Test old tabs, resets, alias collisions, quota failures and time-zone changes.
 - `dialog.js` owns the dashboard entry, dialog lifecycle and download. Keep the dialog outside the manuscript and excluded from tutor context. Discard stale asynchronous downloads when fields or progress change. `preview.js` supplies the visible checklist and the isolated print view.
 - `pdf.js` ships through the existing Study bundle so the lightweight reader stays independent of jsPDF. The version-checked loader must leave chat and its databases uninitialized. WinAnsi lines stay selectable. Other scripts use browser-shaped image lines. Use Print for a system-font alternative. Test long names, non-Latin text, page breaks, absence of hidden URLs or answer metadata, and loading Study after exporting.

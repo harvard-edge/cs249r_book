@@ -55,6 +55,8 @@ npm run build:component
 npm run verify:component
 npx playwright install chromium webkit firefox
 npm run test:reader:browser
+SOCRATIQ_READER_BROWSER=webkit npm run test:progress
+SOCRATIQ_READER_BROWSER=firefox npm run test:progress
 npm run test:local
 npm run test:gateway
 python3 -m unittest discover -s tests -p 'test_deploy*.py'

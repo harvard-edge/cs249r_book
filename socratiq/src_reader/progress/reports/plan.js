@@ -1,26 +1,7 @@
 import {catalog, volumes} from '../catalog.mjs';
 import {withProgressLock} from '../ledger.mjs';
-import {encodeCourse, legacyCourse, maxPlanBytes, parseCourse, titleLimit} from './course.mjs';
-
-const legacyKey = 'socratiq_reading_plan_v1';
-export const planKey = volume => 'socratiq_reading_plan_v2:' + volume;
-
-// Leave the shared 1.4 list untouched. Each volume independently supersedes
-// its own slice on the first explicit save, including a saved empty plan.
-function snapshot(volume) {
-  const raw = localStorage.getItem(planKey(volume));
-  const legacy = raw === null ? localStorage.getItem(legacyKey) : null;
-  return {raw, legacy};
-}
-
-function decode({raw, legacy}, volume) {
-  return raw === null ? legacyCourse(legacy, volume) : parseCourse(raw, volume, true);
-}
-
-export function savedCourse(volume) {
-  try { return decode(snapshot(volume), volume); }
-  catch { return {paths: [], title: '', due: {}, unavailable: true}; }
-}
+import {encodeCourse, maxPlanBytes, parseCourse, titleLimit} from './course.mjs';
+import {decode, snapshot, writePlan} from './plan-store.mjs';
 
 const styles = `
 .sq-reading-plan {font:14px/1.45 system-ui,sans-serif;overflow-wrap:anywhere;margin:8px 0 12px;color:var(--ink,#19283f)}
@@ -60,23 +41,25 @@ export function mountPlan(host, volume) {
   host.innerHTML = `
     <style>${styles}</style>
     <div class="sq-plan-row">
-      <button type="button">Import plan</button>
+      <button data-action="choose" type="button">Import plan</button>
       <input hidden type="file" accept=".json,application/json" aria-label="Choose plan file">
-      <button type="button">Download plan</button>
+      <button data-action="download" type="button">Download plan</button>
     </div>
     <p>Share a JSON file with the course title, selected chapters and optional due dates. Your profile and progress stay private.</p>
     <section class="sq-plan-preview" aria-label="Plan preview" hidden>
       <strong></strong><ul></ul>
       <p>Use this plan to replace your draft. Your saved plan stays unchanged until you save.</p>
-      <div class="sq-plan-row"><button type="button">Use this plan</button><button type="button">Cancel import</button></div>
+      <div class="sq-plan-row"><button data-action="use" type="button">Use this plan</button><button data-action="cancel" type="button">Cancel import</button></div>
     </section>
     <label class="sq-plan-title">Course title (optional)<input type="text" maxlength="${titleLimit}" autocomplete="off"></label>
     <p>Select a chapter to add a due date. Reports include all saved activity for the selected chapters, regardless of term dates.</p>
-    <div class="sq-plan-row"><button type="button" class="sq-plan-save">Save plan</button>
-      <button type="button">Clear selection</button><button type="button" hidden>Reload plan</button></div>
+    <div class="sq-plan-row"><button data-action="save" type="button" class="sq-plan-save">Save plan</button>
+      <button data-action="clear" type="button">Clear selection</button><button data-action="reload" type="button" hidden>Reload plan</button></div>
     <div role="status"></div>
     <details open><summary>${name} · <span></span></summary><div role="group" aria-label="${name}"></div></details>`;
-  const [choose, download, use, cancel, save, clear, reload] = host.querySelectorAll('button');
+  const actions = Object.fromEntries([...host.querySelectorAll('button[data-action]')]
+    .map(button => [button.dataset.action, button]));
+  const {choose, download, use, cancel, save, clear, reload} = actions;
   const file = host.querySelector('input[type=file]');
   const title = host.querySelector('input[type=text]');
   const preview = host.querySelector('.sq-plan-preview');
@@ -113,12 +96,16 @@ export function mountPlan(host, volume) {
   const read = () => selected().map(row => row.path);
   const course = () => ({title: title.value.trim(),
     due: Object.fromEntries(selected().filter(row => row.date.value).map(row => [row.path, row.date.value]))});
+  // A preview is separate from the editable draft. Never submit the draft
+  // while the user is looking at a different plan or waiting for its file.
+  let importing = false;
   function update() {
     const n = read().length;
     total.textContent = n + (n === 1 ? ' chapter selected' : ' chapters selected');
     all.checked = n === rows.length;
     all.indeterminate = n > 0 && !all.checked;
-    download.disabled = !n;
+    save.disabled = importing || !reload.hidden;
+    download.disabled = importing || !n;
     for (const {box, date} of rows) date.parentElement.hidden = !box.checked;
   }
   function select(data) {
@@ -163,9 +150,10 @@ export function mountPlan(host, volume) {
     changed();
   };
   reload.onclick = () => {
-    edited = save.disabled = false;
+    edited = false;
     revision = undefined;
     reload.hidden = true;
+    update();
     refresh();
     save.focus();
   };
@@ -181,10 +169,9 @@ export function mountPlan(host, volume) {
     if (!raw) return;
     try {
       await withProgressLock(() => {
-        if (!host.isConnected) return;
+        if (!host.isConnected || importing) return;
         if (revision !== before || !unchanged(snapshot(volume))) return conflict();
-        localStorage.setItem(planKey(volume), raw);
-        revision = {raw, legacy: null};
+        revision = writePlan(volume, raw);
         if (raw !== serialize()) return;
         edited = false;
         tell(read().length ? 'Plan saved in this browser.' : 'Saved plan cleared.');
@@ -206,10 +193,12 @@ export function mountPlan(host, volume) {
   let pending, request = 0;
   choose.onclick = () => file.click();
   file.onchange = async () => {
-    const current = ++request;
     const picked = file.files[0];
     file.value = '';
     if (!picked) return;
+    const current = ++request;
+    importing = true;
+    update();
     preview.hidden = true;
     try {
       if (picked.size > maxPlanBytes) throw new Error();
@@ -236,14 +225,20 @@ export function mountPlan(host, volume) {
       preview.scrollIntoView({block: 'start'});
       (list.tabIndex === 0 ? list : use).focus({preventScroll:true});
     } catch {
-      if (request === current) tell('Cannot import this plan. Choose a valid ' + name + ' JSON plan file.');
+      if (request !== current) return;
+      importing = false;
+      update();
+      tell('Cannot import this plan. Choose a valid ' + name + ' JSON plan file.');
     }
   };
   cancel.onclick = () => {
+    importing = false;
     preview.hidden = true;
+    update();
     choose.focus();
   };
   use.onclick = () => {
+    importing = false;
     preview.hidden = true;
     select(pending);
     changed();

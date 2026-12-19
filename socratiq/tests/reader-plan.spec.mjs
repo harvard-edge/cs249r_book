@@ -55,9 +55,13 @@ test('export a draft with due dates and preview its import before replacing or s
   await choose(plan, raw);
   const preview = plan.getByRole('region', {name:'Plan preview'});
   await expect(preview).toContainText('2028-02-29');
+  await expect(button(plan, 'Save plan')).toBeDisabled();
+  await expect(button(plan, 'Download plan')).toBeDisabled();
   await expect(title(plan)).toHaveValue('Earlier draft');
   await button(plan, 'Cancel import').click();
   await expect(preview).toBeHidden();
+  await expect(button(plan, 'Save plan')).toBeEnabled();
+  await expect(button(plan, 'Download plan')).toBeEnabled();
   await expect(title(plan)).toHaveValue('Earlier draft');
   await choose(plan, raw);
   await button(plan, 'Use this plan').click();
@@ -110,6 +114,8 @@ test('wrong volume and unrecognized file fields preserve the working draft and s
     JSON.stringify({...JSON.parse(assigned), studentId:'private'}), 'not JSON']) {
     await choose(plan, invalid);
     await expect(status(plan)).toContainText('Cannot import');
+    await expect(button(plan, 'Save plan')).toBeEnabled();
+    await expect(button(plan, 'Download plan')).toBeEnabled();
     await expect(button(plan, 'Use this plan')).toBeHidden();
     await expect(title(plan)).toHaveValue('Keep my edits');
     expect(await stored(page)).toEqual(before);
@@ -146,4 +152,55 @@ test('a phone reader can save from the last chapter and cancel an accidental dis
   await save(plan);
   await page.keyboard.press('Escape');
   await expect(button(page, 'Reading plan')).toBeFocused();
+});
+
+test('instructor hands a plan to a fresh mobile reader who completes it and downloads a report', async ({page, browser}) => {
+  const plan = await open(page);
+  await title(plan).fill('Serving seminar');
+  await chapter(plan).check();
+  await due(plan).fill('2028-02-29');
+  await save(plan);
+  const file = page.waitForEvent('download');
+  await button(plan, 'Download plan').click();
+  const syllabus = await (await file).path();
+
+  const student = await browser.newContext({
+    baseURL: new URL(page.url()).origin, viewport: {width:375, height:812},
+    storageState: {cookies:[], origins:[]},
+  });
+  try {
+    const phone = await student.newPage();
+    const editor = await open(phone, '/vol1/');
+    await expect(title(editor)).toHaveValue('');
+    const picker = phone.waitForEvent('filechooser');
+    await button(editor, 'Import plan').click();
+    await (await picker).setFiles(syllabus);
+    await expect(button(editor, 'Use this plan')).toBeVisible();
+    await expect(button(editor, 'Save plan')).toBeDisabled();
+    await button(editor, 'Use this plan').click();
+    await save(editor);
+    await phone.keyboard.press('Escape');
+    await phone.getByRole('link', {name:/Next assignment · Model Serving/}).click();
+    for (const id of ['inversion', 'queuing', 'summary']) {
+      const section = phone.locator('#sec-' + id);
+      await button(section, 'Mark as read').click();
+      await expect(button(section, 'Mark as unread')).toBeVisible();
+    }
+    await phone.reload();
+    await button(phone, 'My progress').click();
+    await expect(phone.getByText(/1 of 1 assigned chapter complete/)).toBeVisible();
+    await button(phone, 'Reading report').click();
+    await phone.getByLabel('Report scope').selectOption('volume');
+    await expect(phone.getByLabel('Assigned chapters only')).toBeChecked();
+    await expect(phone.locator('.sq-preview li')).toHaveCount(1);
+    await expect(phone.locator('.sq-preview li')).toContainText('Model Serving');
+    await phone.getByLabel('Name', {exact:true}).fill('Sample Student');
+    const pdf = phone.waitForEvent('download');
+    await button(phone, 'Download PDF').click();
+    const bytes = await readFile(await (await pdf).path());
+    expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('Sample Student');
+  } finally {
+    await student.close();
+  }
 });

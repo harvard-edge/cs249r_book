@@ -6,6 +6,8 @@
 - Save one reading plan and profile per volume. Download a plan to share with students, preview it before saving and add optional due dates.
 - Report a chapter or the current volume. Filter the volume to assigned chapters without exporting unrelated work. Earlier badges remain earned and old dates stay unknown.
 - Keep previous shared plan selections available in the matching book. Load an older shared profile only by explicit choice.
+- Resolve an import preview before saving or downloading a plan. If a report changes before export, review the updated preview before trying again.
+- Treat malformed legacy plans as unavailable so an assigned report cannot silently include the whole volume.
 
 ## 1.4.0 — release candidate
 

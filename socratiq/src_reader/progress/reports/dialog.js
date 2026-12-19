@@ -1,7 +1,8 @@
 import {chapterAt} from '../collection.mjs';
 import {buildReport} from './model.mjs';
 import {mountProfile} from './profile.js';
-import {mountPlan, planKey, savedCourse} from './plan.js';
+import {mountPlan} from './plan.js';
+import {planChanged, savedCourse} from './plan-store.mjs';
 import {preview, previewStyles, printReport} from './preview.js';
 
 const styles = `
@@ -17,10 +18,6 @@ const styles = `
 .sq-report .sq-report-status:not(:empty) {padding:10px 0}
 .sq-report .sq-preview {margin-top:14px;padding-top:8px;border-top:1px solid var(--line)}
 `;
-
-function planChanged(key, volume) {
-  return key === null || key === planKey(volume) || key === 'socratiq_reading_plan_v1';
-}
 
 // A plan edits the course syllabus. A report reads only the saved selection
 // and never writes to it or opens the plan editor behind the learner's back.
@@ -116,6 +113,15 @@ function mountReport({volume, ledger, entries, reportPDF, ui, dialog, signal}) {
     return buildReport({volume, ledger, entries, scope: scope.value, plan,
       course: plan.length ? course : undefined});
   }
+  let displayed;
+  // Storage events can be queued behind a click. Export only the report the
+  // learner saw, and require another click if its content changed.
+  function reviewedReport() {
+    if (JSON.stringify(displayed) === JSON.stringify(snapshot())) return displayed;
+    refresh();
+    status.textContent = 'Report changed. Review the updated preview and try again.';
+    return null;
+  }
   function refresh() {
     invalidate();
     selection.hidden = scope.value !== 'volume';
@@ -123,11 +129,11 @@ function mountReport({volume, ledger, entries, reportPDF, ui, dialog, signal}) {
     const count = course.paths.length;
     if (!explicitAll && (course.unavailable || count)) assigned.checked = true;
     hint.textContent = course.unavailable ? ' · Saved plan unavailable.' : count ? ' · ' + count + ' selected' : ' · Choose chapters in Reading plan.';
-    const current = snapshot(course);
-    contents.replaceChildren(current ? preview(current, ui) : ui('p', '',
+    displayed = snapshot(course);
+    contents.replaceChildren(displayed ? preview(displayed, ui) : ui('p', '',
       (course.unavailable ? 'Saved plan unavailable. ' : 'No assigned chapters. ') + 'Close this report and open Reading plan, or uncheck Assigned chapters only to include the whole book.'));
-    download.disabled = busy || !current;
-    print.disabled = !current;
+    download.disabled = busy || !displayed;
+    print.disabled = !displayed;
   }
   scope.onchange = refresh;
   assigned.onchange = () => {
@@ -135,11 +141,13 @@ function mountReport({volume, ledger, entries, reportPDF, ui, dialog, signal}) {
     refresh();
   };
   print.onclick = () => {
-    try { printReport(snapshot(), profile.read(), ui); }
+    const report = reviewedReport();
+    if (!report) return;
+    try { printReport(report, profile.read(), ui); }
     catch { status.textContent = 'Printing unavailable. Try Download PDF.'; }
   };
   download.onclick = async () => {
-    const report = snapshot();
+    const report = reviewedReport();
     if (!report || busy) return;
     const requested = revision;
     busy = download.disabled = true;
@@ -147,7 +155,7 @@ function mountReport({volume, ledger, entries, reportPDF, ui, dialog, signal}) {
     try {
       const blob = await reportPDF(report, profile.read());
       if (!dialog.open) return;
-      if (requested !== revision) {
+      if (requested !== revision || !reviewedReport()) {
         status.textContent = 'Report changed. Review your details and download again.';
         return;
       }
@@ -161,7 +169,7 @@ function mountReport({volume, ledger, entries, reportPDF, ui, dialog, signal}) {
       status.textContent = 'PDF unavailable. Try Print and choose Save as PDF, or reconnect and try again.';
     } finally {
       busy = false;
-      download.disabled = !snapshot();
+      download.disabled = !displayed;
     }
   };
   window.addEventListener('storage', ({key}) => {

@@ -159,3 +159,21 @@ test('a damaged plan never silently broadens an assigned report', async ({page})
   await expect(report.locator('.sq-preview')).toContainText('Model Serving');
   await expect(button(report,'Download PDF')).toBeEnabled();
 });
+
+for (const action of ['Print', 'Download PDF']) {
+  test(action + ' requires review when the plan changes before the storage event', async ({page, context}) => {
+    const key = 'socratiq_reading_plan_v1';
+    await page.addInitScript(() => window.addEventListener('storage', event => event.stopImmediatePropagation()));
+    await page.goto('/vol1/');
+    await page.evaluate(([key, path]) => localStorage.setItem(key, JSON.stringify([path])), [key, path]);
+    const report = await open(page);
+    await expect(report.locator('.sq-preview li')).toHaveCount(1);
+    const other = await context.newPage();
+    await other.goto('/vol1/');
+    await other.evaluate(key => localStorage.setItem(key, '[]'), key);
+    await button(report, action).click();
+    await expect(report.getByRole('status').filter({hasText:'Report changed'})).toBeVisible();
+    await expect(button(report, action)).toBeDisabled();
+    await expect(report.locator('.sq-preview')).toHaveCount(0);
+  });
+}

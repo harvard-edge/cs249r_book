@@ -58,7 +58,13 @@ export function encodeCourse(volume, paths, {title, due}, allowEmpty = false) {
 export function legacyCourse(raw, volume) {
   check(raw === null || (typeof raw === 'string' && raw.length <= maxPlanBytes));
   const selected = JSON.parse(raw ?? '[]');
-  check(Array.isArray(selected));
+  check(Array.isArray(selected) && selected.every(path => typeof path === 'string'));
+  // A legacy selection may belong entirely to other books. Unknown paths
+  // alone cannot safely be treated as an intentional empty plan.
+  if (!selected.length) return {title: '', paths: [], due: {}};
+  const known = new Set([...volumes.keys()].flatMap(key => catalog(key).map(item => item.path)));
+  check(selected.some(path => known.has(path)));
+  check(selected.every(path => !path.startsWith('/' + volume + '/') || known.has(path)));
   const paths = catalog(volume).map(chapter => chapter.path).filter(path => selected.includes(path));
   return {title: '', paths, due: {}};
 }

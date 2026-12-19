@@ -2,12 +2,14 @@
 
 SocratiQ is the book's in-page tutor and study workspace. The shared reader is
 included in the HTML configuration for all four volumes. The larger study bundle
-loads only when a reader opens **Study tools**.
+loads when a reader opens **Study tools** or requests a PDF. Exporting a
+reading report uses the PDF library without starting Study chat.
 
 | Start here | What you’ll find |
 | --- | --- |
 | [Learner guide](../books/shared/frontmatter/socratiq/socratiq.qmd) | Reading, practice, rewards, privacy and recovery |
 | [Learning design](docs/learning-design.md) | Research, tradeoffs and a proposed evaluation |
+| [Directory map](docs/maintaining.md#directory-map) | Source layout and an instructor-to-student walkthrough |
 | [Maintenance guide](docs/maintaining.md) | Data boundaries, adding features, guides and badges |
 | [Embedding](docs/embedding.md) | A working static chapter and the HTML contract |
 | [Release guide](docs/releases.md) | Preview, independent deployment and rollback |
@@ -380,6 +382,7 @@ npm run verify:component
 npm run test:local
 python3 -m unittest discover -s tests -p 'test_deploy*.py'
 SOCRATIQ_READER_BROWSER=webkit npm run test:progress
+SOCRATIQ_READER_BROWSER=firefox npm run test:progress
 npm run test:gateway
 npm run test:reader:browser
 cd ..
@@ -396,7 +399,7 @@ the volume prefix. The `socratiq-validate.yml` workflow checks rebuild drift and
 runs local, browser, and Quarto integration tests.
 
 Tests using constructed responses exercise behavior, not model quality. Storage
-tests use isolated browser data. Chromium and WebKit viewport tests cover phone
+tests use isolated browser data. Chromium, Firefox and WebKit viewport tests cover phone
 and tablet layouts; they do not replace physical-device checks of native
 selection handles, software keyboards, or assistive technology.
 

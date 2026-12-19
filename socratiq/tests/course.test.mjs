@@ -30,3 +30,11 @@ test('reject unknown assignments, wrong books, duplicates, invalid dates, and ex
   assert.throws(() => parseCourse(clear, 'vol1'));
   assert.deepEqual(parseCourse(clear, 'vol1', true).paths, []);
 });
+
+test('legacy plans distinguish unrelated volumes from unreadable selections', () => {
+  const other = catalog('vol2')[0].path;
+  assert.deepEqual(legacyCourse(JSON.stringify([other]), 'vol1').paths, []);
+  for (const raw of ['[123]', '["unknown"]', JSON.stringify([other, null]), JSON.stringify([other, "/vol1/removed"])]) {
+    assert.throws(() => legacyCourse(raw, 'vol1'));
+  }
+});

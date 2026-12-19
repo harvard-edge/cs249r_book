@@ -1,6 +1,6 @@
 import {catalog, volumes} from './catalog.mjs';
 import {chapterAt} from './collection.mjs';
-import {savedCourse} from './reports/plan.js';
+import {savedCourse} from './reports/plan-store.mjs';
 
 const styles = `
 .sq-panel .sq-volume-overview {margin:12px 0;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere;
