@@ -35,7 +35,6 @@ point.
 |------|--------------------------|
 | `images/` | [`images/README.md`](images/README.md) — `compress_images.py`, `remove_bg.py`, `build_locator_stack.py`, `analyze_image_sizes.py` |
 | `infrastructure/` | [`infrastructure/README.md`](infrastructure/README.md) — GitHub workflow cleanup and CI helpers |
-| `socratiQ/` | [`socratiQ/README.md`](socratiQ/README.md) — Compatibility mirror synced from `socratiq/` |
 | `content/` | Manuscript formatting and editing helpers (`format_div_spacing.py`, `format_python_in_qmd.py`, `format_tables.py`, `section_splitter.py`) |
 | `utilities/` | Pipe-table alignment utility (`prettify_pipe_tables.py`) |
 | `audit/` | [`audit/citation_reference_workflow.md`](audit/citation_reference_workflow.md) — citation-claim audit packet workflow |

@@ -64,8 +64,7 @@ python3 -m unittest discover -s tests -p 'test_deploy*.py'
 
 Run the version command once per intended release. Omit it when checking an
 already versioned candidate. Review and commit the source, tests, package files
-and generated artifacts in `books/shared/assets/scripts/socratiq/` and
-`binder/tools/scripts/socratiQ/bundle.js` together. Keep `dist/` untracked.
+and generated artifacts in `books/shared/assets/scripts/socratiq/` together. Keep `dist/` untracked.
 Do not change released bytes under an existing version. A repeat publish of
 the same bytes is safe.
 
