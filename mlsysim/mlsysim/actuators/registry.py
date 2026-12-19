@@ -178,7 +178,9 @@ class HubMotors(Registry):
         pole_pairs=20,
         mass=9.5 * ureg.kg,
         load_rating_per_pair=300.0 * ureg.kg,
-        rotor_inertia=None,  # needs source: the datasheet does not publish it
+        rotor_inertia=None,  # needs source: not published. Checked 2026-12-19: the ZLLG10ASM800 V1.0/V2.0
+        # parameter table on robotmotor.com (ZLTECH) and its made-in-china listing give no rotor inertia;
+        # ZLTECH lists one only for the 4.5-inch ZLLG45ASM200, a different motor. Ask the maker before filling it.
         metadata=Metadata(
             provenance=pc.ZLTECH_ZLLG10ASM800,
             description="ZLTECH ZLLG10ASM800-48 10-inch direct-drive wheel hub servo motor for industrial AMRs (60 N·m peak).",

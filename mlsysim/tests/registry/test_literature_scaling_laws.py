@@ -191,7 +191,7 @@ def test_epoch_sustainability_provenance_headers_and_manifest_receipt():
     from mlsysim import viz
 
     repo_root = Path(__file__).resolve().parents[3]
-    manifest_path = repo_root / "binder" / "tools" / "audits" / "epoch_sustainability_manifest.json"
+    manifest_path = repo_root / "books" / "vol2" / "15_sustainable_ai" / "data" / "epoch_sustainability_manifest.json"
     assert manifest_path.is_file(), f"Missing extraction receipt: {manifest_path}"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
