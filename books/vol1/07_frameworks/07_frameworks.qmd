@@ -1491,7 +1491,7 @@ The compiler fuses this into one kernel: `FusedAddRelu`. This scenario retains o
     1.  Dispatch and launch `Fused` kernel: `{python} FusionSpeedup.compiled_overhead_str` overhead.
     2.  Read/Write Memory: $2\TensorElementCount\ElementStorageSize$ bytes (the intermediate result stays on chip).
 *   **Total overhead**: `{python} FusionSpeedup.compiled_overhead_str` (`{python} FusionSpeedup.overhead_speedup_mult_str` less launch overhead).
-*   **Total memory traffic**: $2\TensorElementCount\ElementStorageSize$ bytes (`{python} FusionSpeedup.bw_efficiency_mult_str` bandwidth efficiency).
+*   **Total memory traffic**: $2\TensorElementCount\ElementStorageSize$ bytes (`{python} FusionSpeedup.bw_efficiency_mult_str` reduction in memory traffic).
 
 **Systems insight**:
 Fusion saves on both terms at once: half the launches and, by the fused-chain traffic rule of @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8 with $\ChainedOperationCount = 2$, half the idealized traffic.
@@ -1959,7 +1959,7 @@ The breakeven arithmetic treats the per-run saving as given, but its size depend
 | **Archetype**                 | **Dominant Iron Law Term**                                               | **Candidate Framework Strategy**                | **Rationale**                                                                                                                                                                       |
 |:------------------------------|:-------------------------------------------------------------------------|:------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **ResNet-50 (compute-bound)** | $\frac{\Operations}{\PeakRate \cdot \EfficiencyHw}$ (Compute)            | Compiled dense kernels                          | Regular dense kernels benefit from layout selection, precision lowering, and backend specialization; fusion helps most in surrounding memory- or launch-bound regions               |
-| **GPT-2 (bandwidth-bound)**   | $\frac{\DataVolume}{\Bandwidth}$ (Memory Bandwidth)                      | Fused attention + graph compilation             | Fused attention eliminates intermediate activation round-trips, while compilation removes kernel launch overhead; streaming parameter and KV-cache traffic remain bandwidth-limited |
+| **GPT-2 (bandwidth-bound)**   | $\frac{\DataVolume}{\Bandwidth}$ (Memory Bandwidth)                      | Fused attention + graph compilation             | Fused attention eliminates intermediate activation round-trips, while compilation reduces kernel launch overhead; streaming parameter and KV-cache traffic remain bandwidth-limited |
 | **DLRM (capacity-bound)**     | Capacity first, then $\frac{\DataVolume}{\Bandwidth}+\Latency$ (gathers) | Specialized lookup kernels and measured capture | Irregular gathers limit some optimizations; measure compilation benefits in dense regions and surrounding dispatch                                                                  |
 | **KWS (DS-CNN, power-bound)** | Energy and memory capacity (feasibility limits)                          | Static-arena microcontroller runtime            | Fixed memory and a small native runtime must fit the target before latency can be optimized                                                                                         |
 
@@ -2048,7 +2048,7 @@ Applying @eq-dispatch-overhead means comparing the software overhead $\HostSoftw
 
 ::: {#nbk-frameworks-dispatch-tax .callout-notebook title="Dispatch overhead at two scales"}
 
-**Problem**: Determine the threshold where host-side Python interpreter dispatch overhead bounds end-to-end execution time relative to accelerator hardware execution.
+**Problem**: Determine the threshold where host-side Python dispatch and driver launch overhead bounds end-to-end execution time relative to accelerator hardware execution.
 
 **Scenario one: Small multilayer perceptron (overhead bound)**
 
@@ -4493,7 +4493,7 @@ Engineers assume the most popular framework works for any project and that migra
 
 **Fallacy**: *Framework abstractions eliminate the need for systems knowledge.*
 
-Engineers assume high-level APIs handle all optimization automatically. The training step of @sec-ml-frameworks-putting-together-anatomy-training-step-c7f1 shows otherwise. Its ReLU has an arithmetic intensity (FLOPs performed per byte moved) of `{python} TrainingStepCalc.train_relu_ai_str`, about `{python} MnistTrainingStepCalc.relu_below_ridge_mult_str` below the H100's FP32 ridge of roughly `{python} MnistTrainingStepCalc.h100_fp32_ridge_str` FLOP/byte (the arithmetic intensity below which an operation is memory bound), and the whole step spends about `{python} MnistTrainingStepCalc.mnist_t_overhead_us_str` in host dispatch against well under a microsecond of ideal device time. No API call reveals either fact. Engineers must identify the limiting resource before choosing fusion, batching, layout, or precision optimizations.
+Engineers assume high-level APIs handle all optimization automatically. The training step of @sec-ml-frameworks-putting-together-anatomy-training-step-c7f1 shows otherwise. Its ReLU has an arithmetic intensity (FLOPs performed per byte moved) of `{python} TrainingStepCalc.train_relu_ai_str`, about `{python} MnistTrainingStepCalc.relu_below_ridge_mult_str` below the H100's FP32 ridge of roughly `{python} MnistTrainingStepCalc.h100_fp32_ridge_str` FLOP/byte (the arithmetic intensity below which an operation is memory bound), and the selected forward and backward operations incur about `{python} MnistTrainingStepCalc.mnist_t_overhead_us_str` of host dispatch overhead against well under a microsecond of ideal device time. No API call reveals either fact. Engineers must identify the limiting resource before choosing fusion, batching, layout, or precision optimizations.
 
 :::
 
@@ -4619,7 +4619,7 @@ Engineers assume compilation overhead is a one-time cost that pays off quickly. 
 
 **Pitfall**: *Using one execution policy for exploration and production.*
 
-The right framework mode depends on the loop. During exploration, eager execution and small tests shorten feedback by avoiding repeated graph captures and recompilations. During production serving or long training runs, compilation can amortize setup across many requests or samples. The deciding factors are workload duration and stability: compilation pays when graph structure and shapes recur, whereas changing control flow or input shapes can invalidate cached artifacts and restart the amortization. In the hypothetical ResNet-50 scenario, one `{python} CompilationBenchmark.compile_time_ref_s_str` compilation pays for itself only after about `{python} CompilationBenchmark.resnet_breakeven_images_str`. A prototyping loop that recompiles every few minutes never reaches that point, while a serving system passes it within minutes of steady traffic. One policy for both phases either slows research iteration or leaves production throughput unused.
+The right framework mode depends on the loop. During exploration, eager execution and small tests shorten feedback by avoiding repeated graph captures and recompilations. During production serving or long training runs, compilation can amortize setup across many requests or samples. The deciding factors are workload duration and stability: compilation pays when graph structure and shapes recur, whereas changing control flow or input shapes can invalidate cached artifacts and restart the amortization. In the hypothetical ResNet-50 scenario, one `{python} CompilationBenchmark.compile_time_ref_s_str` compilation pays for itself only after about `{python} CompilationBenchmark.resnet_breakeven_images_str`. A prototyping loop that recompiles before processing that many images never reaches that point, while a serving system can pass it within minutes at the assumed compiled rate. One policy for both phases either slows research iteration or leaves production throughput unused.
 
 :::
 

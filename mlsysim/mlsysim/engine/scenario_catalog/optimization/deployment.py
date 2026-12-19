@@ -160,7 +160,7 @@ EnergyPerInferenceTiers = _st.EnergyPerInferenceScenario(
 
 RadioUploadVsMobileNetV2 = _st.OffloadEnergyScenario(
     name="Sending 1 MB by radio against one MobileNetV2 inference on the phone",
-    description="Wi-Fi/LTE transmission energy against the NPU alone and against the whole phone.",
+    description="5G transmission energy against the NPU alone and against the whole phone.",
     payload=Q_(1, "MB"),  # scenario assumption: one raw sensor payload
     transmit_energy_per_byte=_NetworkEnergy.Per5gMb,
     local_run=MobileNetV2PhoneBatch1,
