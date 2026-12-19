@@ -80,20 +80,36 @@ _MATH_UNITS = {
     "s": r"\text{s}",
 }
 _MATH_QUANTITY = re.compile(
-    r"(?<![\w\\.])(\d[\d,]*(?:\.\d+)?) ("
+    r"(?<![\w\\.^_])(\d[\d,]*(?:\.\d+)?) ("
     + "|".join(re.escape(u) for u in sorted(_MATH_UNITS, key=len, reverse=True))
     + r")(?![\w/²])"
 )
 
 
+# Text spans already set upright; their contents are prose, not quantities.
+_TEXT_SPAN = re.compile(r"\\(?:text|mathrm|operatorname)\{[^{}]*\}")
+
+
 def _upright_units(expression):
-    """Reset each "number unit" pair a fmt_* helper printed as number, thin space, upright unit."""
+    """Reset each "number unit" pair a fmt_* helper printed as number, thin space, upright unit.
+
+    Digits right after ``^`` or ``_`` and anything inside ``\\text{...}`` are
+    left alone. A number and unit inside some other macro's argument cannot be
+    told from a quantity, so pass ``upright_units`` only on reviewed displays.
+    """
+    held = []
+
+    def _hold(match):
+        held.append(match.group(0))
+        return f"\x00{len(held) - 1}\x00"
 
     def _swap(match):
         number = match.group(1).replace(",", "{,}")
         return number + r"\," + _MATH_UNITS[match.group(2)]
 
-    return _MATH_QUANTITY.sub(_swap, str(expression))
+    masked = _TEXT_SPAN.sub(_hold, str(expression))
+    out = _MATH_QUANTITY.sub(_swap, masked)
+    return re.sub("\x00(\\d+)\x00", lambda m: held[int(m.group(1))], out)
 
 
 def fmt_display_math(expression, *, upright_units=False):

@@ -131,7 +131,15 @@ class TestFmtComposition:
         )
 
     def test_fmt_display_math_upright_units_leaves_math_alone(self):
-        for expr in (r"x_2 m", r"10^{12}\ \text{FLOPs}", r"82\ \text{ms}", r"2 \times 3", r"1.5\,\text{m/s}"):
+        for expr in (
+            r"x_2 m",
+            r"x^2 s",
+            r"\text{wait 5 ms}",
+            r"10^{12}\ \text{FLOPs}",
+            r"82\ \text{ms}",
+            r"2 \times 3",
+            r"1.5\,\text{m/s}",
+        ):
             assert fmt_display_math(expr, upright_units=True) == f"$${expr}$$"
         assert fmt_display_math(r"562.5 mm") == r"$$562.5 mm$$"
 
