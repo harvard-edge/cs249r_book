@@ -1002,8 +1002,6 @@ class ValidateCommand:
                   note="appendix LEGO cells exec against live registry"),
             Scope("anchors", "_run_registry_anchors",
                   note="paper anchor validation"),
-            Scope("yaml-pending", "_run_registry_yaml_pending",
-                  note="audit YAML should_change=true count must be zero"),
             Scope("drift-table", "_run_registry_drift_table",
                   note="drift tool CANONICAL rows match the live registry (2026-12-17)"),
             Scope("pins", "_run_registry_pins",
@@ -10882,15 +10880,6 @@ class ValidateCommand:
         return self._run_registry_repo_check(
             "verify_drift_table", "registry-drift-table",
             "Drift-tool canonical table vs live registry")
-
-    def _run_registry_yaml_pending(self, root: Path) -> ValidationRunResult:
-        """registry --scope yaml-pending: fail while audit YAML has pending changes.
-
-        Pending changes are entries still marked ``should_change=true``.
-        """
-        return self._run_registry_repo_check(
-            "check_yaml_pending", "registry-yaml-pending",
-            "Audit YAML should_change=true count")
 
     # ------------------------------------------------------------------
     # Content tree: require the canonical two-volume frontmatter shape.

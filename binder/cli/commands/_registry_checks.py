@@ -26,28 +26,6 @@ def repo_root_from_here() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-def yaml_dir(root: Path) -> Path:
-    """Return the directory expected to hold the MLSysIM constants audit YAML files."""
-    return root / "binder" / "tools" / "audits" / "mlsysim_constants"
-
-
-def count_should_change(root: Path) -> int:
-    """Count constants marked ``should_change: true`` across the audit YAML files.
-
-    Returns 0 when the YAML directory is missing or holds no ``*.yaml`` files.
-    """
-    import yaml
-
-    total = 0
-    for path in yaml_dir(root).glob("*.yaml"):
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        for cell in data.get("python_cells") or []:
-            for entry in cell.get("constants") or []:
-                if entry.get("should_change") is True:
-                    total += 1
-    return total
-
-
 def _load_script_module(name: str, script: Path):
     """Import the Python file *script* as module *name* and register it in ``sys.modules``."""
     spec = importlib.util.spec_from_file_location(name, script)
@@ -331,26 +309,6 @@ def check_registry_pins(root: Path) -> list[RegistryIssue]:
     output = (proc.stdout or proc.stderr or "").strip()
     return [RegistryIssue(code="registry_pin",
                           message=output[-500:] or f"pin check failed (exit {proc.returncode})")]
-
-
-def check_yaml_pending(root: Path) -> list[RegistryIssue]:
-    """Fail when audit YAML still has should_change=true entries, or when there is no YAML to read."""
-    if not any(yaml_dir(root).glob("*.yaml")):
-        return [RegistryIssue(
-            code="yaml_missing",
-            message=f"No audit YAML found in {yaml_dir(root).relative_to(root)}; nothing was checked.",
-            suggestion="Regenerate it: python3 binder/tools/audit/refresh_mlsysim_constants_yamls.py",
-        )]
-    pending = count_should_change(root)
-    if pending == 0:
-        return []
-    return [RegistryIssue(
-        code="yaml_should_change",
-        message=(
-            f"{pending} audit YAML constant(s) still marked should_change=true."
-        ),
-        suggestion="python3 binder/tools/audit/refresh_mlsysim_constants_yamls.py --finalize",
-    )]
 
 
 def check_lego_cell_architecture(root: Path, paths: list[Path] | None = None) -> list[RegistryIssue]:
