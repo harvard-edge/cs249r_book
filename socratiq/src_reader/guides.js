@@ -31,6 +31,8 @@ const topics = {
     'Mark every tracked section as read to collect the chapter badge. Try all chapter questions to add a practice check. If there are no questions, try recall in each section. A successful retry on a later day adds a star, including self-assessed recall. These marks describe study activity. Open My progress to see chapter badges and collection milestones.', '.sq-chapters > summary'],
   allVolumes: ['Reading progress', 'Find your next chapter across volumes',
     'In My progress, open All volumes to resume a chapter or return to practice. A dotted ring in the book sidebar marks a chapter in progress. A check means you earned its badge. Under Chapter badges, follow a locked badge to the chapter or its next unread section. These links never mark anything read.', '.sq-series-overview > summary'],
+  reports: ['Reading progress', 'Download a reading report',
+    'Open Reading report in My progress. Choose this chapter, the volume, all volumes or a reading plan. Select assigned chapters across books and save your plan to reuse it. Enter your name and course for the PDF. Save your profile only on a private device. Review the checklist, download the PDF and submit it yourself. Reports describe saved activity and are self-reported.', '.sq-report-open'],
   league: ['Reading progress', 'Weekly leaderboard with friends',
     'Open Weekly leaderboard and choose an alias. Exchange score codes with friends studying the same volume. Paste an updated code to refresh a score. Scores are self-reported and restart each Monday. Leave leaderboard removes the local board without erasing reading progress.', '.sq-dash-board > summary'],
   backup: ['Reading progress', 'Back up and restore progress',

@@ -460,6 +460,24 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
       }
       return [...awards].map(([path, flags]) => ({path, ...flags}));
     },
+    // Reports need counts for each catalog chapter, never the saved headings,
+    // individual outcomes or dates. Retired prompts keep their practice credit.
+    chapterActivity() {
+      refresh();
+      const chapters = new Map();
+      for (const section of sections.values()) {
+        const [path, id, extra] = canonical(section.key, volume).split('#');
+        if (extra !== undefined || !/^sec-[\w.-]+$/.test(id)) continue;
+        const counts = chapters.get(path) ?? {read: 0, attempted: 0, review: 0};
+        if (section.read) counts.read++;
+        for (const item of section.items.values()) {
+          if (item.firstAttempt != null) counts.attempted++;
+          if (!item.inactive && needsReview(item.result)) counts.review++;
+        }
+        chapters.set(path, counts);
+      }
+      return chapters;
+    },
     habits() {
       const {welcome, debugged} = this.stats();
       return {welcome, debugged};

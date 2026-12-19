@@ -207,6 +207,14 @@ supported. Check-understanding feedback is not a graded assessment or evidence
 of mastery. The graph's extracted relationships are not authored prerequisite
 relationships.
 
+## Reading reports for class
+
+Open **My progress → Reading report**. Select **This chapter** on a cataloged chapter page, **This volume**, **All volumes** or **Reading plan**. For a semester, check the assigned chapters and choose **Save plan**. Reopen the plan from its dashboard progress bar. To delete it, clear the selection and save. Only one plan is stored per browser origin.
+
+The chapter PDF uses current section marks and current prompts. Broader reports count earned chapter badges and summarize saved reading and practice. They include earlier work and cannot establish when a student finished. A report is an unsigned self-report. Students review it and upload it themselves. **Print** provides an HTML alternative if downloading the PDF library fails. Study quiz exports have a separate history.
+
+Optional name, course or term and student ID fields appear in the report. **Save profile** persists them in local storage across books on this origin. **Clear profile** removes the saved profile. On shared devices, leave fields unsaved and remove downloaded files after submission. The plan and identity are excluded from progress backups. Clearing site data removes both. Other scripts on the same origin can read local storage.
+
 ## Reading progress and weekly challenges
 
 The shared reader adds **My progress** on the volume landing page and on
@@ -416,6 +424,7 @@ node tests/reader-mode-eval.mjs /tmp/socratiq-mode-eval-UNIQUE-RUN
 | --- | --- |
 | `src_reader/index.js` | Book entry point and configuration |
 | `src_reader/progress/` | Reading marks, checks, rewards, backups and dashboard |
+| `src_reader/progress/reports/` | Local report profiles, chapter plans, summary model, preview, print and PDF rendering |
 | `src_reader/guides.js`, `onboarding.js` | Feature help and the first-use tour |
 | `src_reader/context.js` | Visible passage capture, math source, bounded context, source return |
 | `src_reader/picker.js` | Explicit paragraph picking, by pointer or keyboard |

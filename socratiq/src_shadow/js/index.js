@@ -151,6 +151,8 @@ import { initializePersistentTooltips } from "./components/tooltip/persistentToo
 import { reinitializeButtonListeners } from './components/quiz/create_quiz_button_grp.js';
 import { extractTOCAsync, extractTOCWithDebug, saveTOCToChapterMap, getTOCFromChapterMap, getAllChapterMapEntries, shouldExtractTOC } from "./libs/utils/tocExtractor.js";
 
+import {reportPDF} from '../../src_reader/progress/reports/pdf.js';
+
 const loaderMarkdown = `::: loader
 :::
 `;
@@ -199,8 +201,11 @@ let listenersInitialized = false;
 
 // Reader-owned activation never changes the legacy opt-in cookie.
 const studyAPI = {
+  reportPDF,
   version: import.meta.env.SOCRATIQ_STUDY_VERSION,
-  ready: null,
+  // PDF exports reuse this bundle without starting chat or opening its stores.
+  // Explicit embed consumers can still await ready before calling open().
+  get ready() { return main().then(() => studyAPI); },
   async open() {
     await main();
     const host = document.getElementById("widget-chat-container");
@@ -373,11 +378,7 @@ async function initializeApplication(isReEntry) {
   }
 }
 
-const initialReady = main();
-if (embeddedMode) studyAPI.ready = initialReady.then(() => studyAPI);
-// Consumers can still await ready and observe failure; this handler prevents an
-// unhandled rejection if a page loads the script without immediately awaiting it.
-(embeddedMode ? studyAPI.ready : initialReady).catch(() => {});
+if (!embeddedMode) main().catch(() => {});
 
 function initializeSocratiqToggle() {
   if (toggleInitialized) return;

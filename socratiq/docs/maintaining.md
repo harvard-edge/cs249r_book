@@ -57,3 +57,14 @@ Browser fixtures simulate learners. Review a rendered chapter with keyboard, tou
 - **Study excerpts.** The graph cache has a separate excerpt version. Older page headings can still match title-only quiz scores locally. Old excerpts stay out of AI requests until a visit rebuilds them. Section Quiz uses visible text from the section nearest the center of the viewport. A request with too little material should fail with guidance instead of including the entire page.
 
 The browser release, progress backup, graph excerpt cache and book build have separate versions because their compatibility requirements differ. Rehearse upgrades using old records and the deployed HTML before shipping a new browser package.
+
+## Maintaining local reading reports
+
+The report boundary lives under `src_reader/progress/reports/`. Keep learner declarations separate from reading records.
+
+- `model.mjs` projects the mounted chapter checklist or a catalog selection into plain rows. Use live section titles for a chapter. Wider scopes only know chapter stamps and saved activity. Missing storage yields unavailable totals. Never infer an unread chapter from a failed read, or a completion date from a badge.
+- `plan.js` and `profile.js` store only explicit saves in `socratiq_reading_plan_v1` and `socratiq_report_profile_v1`. Avoid adding either to the backup allowlist. Clear unrelated data independently. A cross-tab edit must not silently replace an unfinished draft.
+- `dialog.js` owns the dashboard entry, dialog lifecycle and download. Keep the dialog outside the manuscript and excluded from tutor context. Discard stale asynchronous downloads when fields or progress change. `preview.js` supplies the visible checklist and the isolated print view.
+- `pdf.js` ships through the existing Study bundle so the lightweight reader stays independent of jsPDF. The version-checked loader must leave chat and its databases uninitialized. WinAnsi lines stay selectable. Other scripts use browser-shaped image lines. Use Print for a system-font alternative. Test long names, non-Latin text, page breaks, absence of hidden URLs or answer metadata, and loading Study after exporting.
+
+Run the report unit tests with `node --test tests/report*.test.mjs`. After building the component, exercise `reader-report` and `reader-plan` through the progress browser suite. Inspect actual PDF pages with a PDF renderer before release.

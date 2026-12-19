@@ -3,6 +3,7 @@ import {chapterAt} from './collection.mjs';
 import {createLedger} from './ledger.mjs';
 
 const styles = `
+.sq-book .sq-book-meter {width:100%;height:9px;display:block;accent-color:var(--book);margin:6px 0}
 .sq-panel .sq-series-overview {border-bottom:1px solid var(--line);margin:0}
 .sq-panel .sq-series-overview>summary {padding:12px 0}
 .sq-panel .sq-series-overview .sq-book {
@@ -143,6 +144,11 @@ export function mountOverview({panel, volume, ledger, ui}) {
     if (attempted) details.push(count(attempted, 'question') + ' practiced');
     if (pending) details.push(pending.count + (pending.practice ? ' to revisit' : ' to review'));
     if (!reader.persistent) details.push('Session only');
+    const meter = ui('progress', 'sq-book-meter');
+    meter.setAttribute('aria-label', 'Chapter badges · Volume ' + numeral);
+    meter.max = chapters.length;
+    meter.value = completed.size;
+    status.before(meter);
     status.textContent = details.join(' · ');
 
     const saved = reader.persistent && bookmark(book, reader);

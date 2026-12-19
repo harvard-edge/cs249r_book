@@ -118,7 +118,7 @@ function mountRecall(entry, ledger, onChange) {
 
 const reviewLink = entry => reviewAnchor(entry, link);
 
-export function mountProgress(volume) {
+export function mountProgress(volume, reportPDF) {
   const main = document.querySelector('main#quarto-document-content');
   if (!main || !/^vol\d+$/.test(volume) || main.querySelector('.sq-track')) return;
   const ledger = createLedger(volume);
@@ -448,7 +448,7 @@ export function mountProgress(volume) {
     else if (changed) refreshProgress(); // Shared milestones can change in another volume.
   });
   function launch(event) {
-    dashboard = showDashboard({panel, awards, open: event.currentTarget, volume, home, chapters, ledger, resume, refresh, reviewLink, ui});
+    dashboard = showDashboard({panel, entries, reportPDF, awards, open: event.currentTarget, volume, home, chapters, ledger, resume, refresh, reviewLink, ui});
   }
   open.onclick = launch;
   watchCalendar(refreshProgress);

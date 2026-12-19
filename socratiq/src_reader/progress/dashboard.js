@@ -1,3 +1,4 @@
+import {mountReports} from './reports/dialog.js';
 import {withProgressLock} from './ledger.mjs';
 import {volumes} from './catalog.mjs';
 import {localPath, mountOverview} from './overview.js';
@@ -100,7 +101,7 @@ function streakLabel(stats) {
   return stats.xp + ' XP · ' + (stats.streak ? stats.streak + '-day streak' : 'Start a streak');
 }
 
-export function showDashboard({panel, open, volume, home, chapters, ledger, resume, refresh, reviewLink, ui, awards}) {
+export function showDashboard({panel, entries, reportPDF, open, volume, home, chapters, ledger, resume, refresh, reviewLink, ui, awards}) {
   const data = refresh();
   const close = ui('button', 'sq-dash-btn', 'Close');
   close.onclick = () => panel.close();
@@ -127,6 +128,8 @@ export function showDashboard({panel, open, volume, home, chapters, ledger, resu
   panel.append(next, hero);
 
   const updateOverview = mountOverview({panel, volume, ledger, ui});
+  const updateReports = volumes.has(volume)
+    ? mountReports({panel, volume, ledger, entries, reportPDF, ui}) : null;
   const league = ui('details', 'sq-dash-more sq-dash-board');
   const host = ui('div', '');
   const heading = ui('summary', '');
@@ -181,6 +184,7 @@ export function showDashboard({panel, open, volume, home, chapters, ledger, resu
     weekly.textContent = current.stats.weeklyXP + ' XP this week';
     updateLeague?.(current.stats);
     updateOverview();
+    updateReports?.();
     updateChapters?.(badges.chapters);
     updateMilestones?.(badges.milestones);
     redraw(habits, host => appendHabits(host, badges.habits, volume, ui));

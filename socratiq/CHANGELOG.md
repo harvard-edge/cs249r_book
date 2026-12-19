@@ -1,5 +1,12 @@
 # SocratiQ browser changes
 
+## 1.4.0 — release candidate
+
+- Download a self-reported reading PDF for the current chapter, a volume, all books or a selected reading plan. Preview the checklist and print it without sending a submission.
+- Enter optional report details for one export or save a profile in this browser. Clear the profile independently of reading history.
+- Select assigned chapters across books, save a plan locally and track earned badges in My progress. Existing marks and awards remain intact.
+- Load the matching PDF library on demand. PDF export leaves the Study workspace closed.
+
 ## 1.3.0 — release candidate
 
 - Open a draft on X or LinkedIn from a badge preview. The learner chooses whether to attach the PNG and publish.
