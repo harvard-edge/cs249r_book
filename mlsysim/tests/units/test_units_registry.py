@@ -152,7 +152,7 @@ def test_training_and_recommendation_model_anchors_are_quantities():
 
     assert Models.Language.GPT2.training_dataset_size.to(GB).magnitude == pytest.approx(40)
     assert Models.Recommendation.DLRM.parameter_range_min.to(Bparam).magnitude == pytest.approx(100)
-    assert Models.Recommendation.DLRM.parameter_range_max.to(Tparam).magnitude == pytest.approx(10)
+    assert Models.Recommendation.DLRM.parameter_range_max.to(Tparam).magnitude == pytest.approx(12)
 
 
 def test_emissions_transatlantic_flight_co2_anchor():

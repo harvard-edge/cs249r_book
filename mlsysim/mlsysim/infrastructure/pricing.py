@@ -11,6 +11,7 @@ _STORAGE = Metadata(provenance=pc.STORAGE_PRICING_2024)
 _LABELING = Metadata(provenance=pc.LABELING_PRICING_2024)
 _FLEET = Metadata(provenance=pc.FLEET_ECONOMICS_2024)
 _CAPITAL = Metadata(provenance=pc.BARROSO_DATACENTER_ECONOMICS)
+_H100_PRICES = Metadata(provenance=pc.H100_PURCHASE_PRICE_ANCHORS)
 _ONPREM = Metadata(provenance=pc.BARROSO_DATACENTER_ECONOMICS)
 _DISCOUNTS = Metadata(provenance=pc.CLOUD_COMMITMENT_DISCOUNT_RANGES)
 _NETWORK = Metadata(provenance=pc.NETWORK_CABLING_PRICES_2024)
@@ -229,12 +230,12 @@ class Capital(Registry):
     DgxH100NodeUsd = PricePoint(
         name="DGX H100 node (CapEx reference)",
         rate=350_000 * USD,
-        metadata=_CAPITAL,
+        metadata=_H100_PRICES,
     )
     H100GpuPurchaseUsd = PricePoint(
         name="H100 GPU purchase (utility-bill scenario)",
         rate=30_000 * USD,
-        metadata=_CAPITAL,
+        metadata=_H100_PRICES,
     )
     # --- Added 2026-09-28: amortization lifetimes (years, dimensionless) ---
     AcceleratorServiceLifeYears = PricePoint(

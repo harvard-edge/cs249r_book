@@ -475,3 +475,32 @@ def test_every_named_experiment_replays_after_json_roundtrip():
         packet = make_replay_packet(track="cloud", experiment=experiment, inputs=inputs)
         replayed = replay_experiment(json.loads(json.dumps(packet)))
         assert to_jsonable(replayed) == to_jsonable(expected)
+
+
+def test_roofline_names_the_format_of_a_substituted_rate():
+    """The iPhone registers only its INT8 headline; an FP16 roofline must say so
+    (Codex WP3 audit partial 8, 2026-12-17)."""
+    from mlsysim.labs.experiments.v1_11_experiments import analyze_roofline
+
+    kwargs = dict(operations=Q_(1e12, "flop"), base_bytes_moved=Q_(1e9, "byte"))
+    with pytest.warns(UserWarning, match="int8 rate"):
+        phone = analyze_roofline(hardware=Hardware.Mobile.iPhone15Pro, precision="fp16", **kwargs)
+    assert phone.peak_rate_format == "int8"
+    h100 = analyze_roofline(hardware=Hardware.Cloud.H100, precision="fp16", **kwargs)
+    assert h100.peak_rate_format == "fp16"
+
+
+def test_roofline_names_the_16_bit_sibling_it_substitutes():
+    """speedAI240 registers BF16 but not FP16; an FP16 roofline uses the BF16
+    rate and must label it bf16, not the FP8 headline (final audit 2026-12-18)."""
+    from mlsysim.labs.experiments.v1_11_experiments import analyze_roofline
+
+    device = Hardware.Cloud.Untether_speedAI240
+    kwargs = dict(operations=Q_(1e12, "flop"), base_bytes_moved=Q_(1e9, "byte"))
+    with pytest.warns(UserWarning, match="bf16 rate"):
+        result = analyze_roofline(hardware=device, precision="fp16", **kwargs)
+    assert result.peak_rate_format == "bf16"
+    bf16 = device.peak_for_precision("bf16", strict=True)
+    assert result.ridge_point.to("flop/byte").magnitude == pytest.approx(
+        (bf16 / device.memory.bandwidth).to("flop/byte").magnitude
+    )

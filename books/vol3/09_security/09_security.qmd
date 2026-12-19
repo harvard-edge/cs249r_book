@@ -202,6 +202,10 @@ class InjectionExposure:
     check(res_repair < exp_repair / 10, "Screening must cut repair exposure by over 10x")
     check(res_research_tasks > 10, "Residual research exposure must stay material")
     check(exp_research > exp_repair > exp_remediation > exp_support, "Exposure must order research > repair > remediation > support")
+    check(
+        round(100 * (1 - (1 - round(100 * q) / 100) ** r_repair), 1) == round(100 * exp_repair, 1),
+        "Prose: whole-percent payload given reproduces displayed repair exposure",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     q_pct_str = fmt_percent(q, precision=0, style="prose")
@@ -843,6 +847,9 @@ class PrefixProbe:
     check(150 < t_miss_long.magnitude < 190, "Must match the earlier ~170 ms prefix-hit estimate")
     check(t_hit < t_miss_short / 10, "The prefix rebuild exceeds ten suffix weight-read floors")
     check(t_miss_short < t_miss_long, "The gap must grow with the probed prefix")
+    check(
+        fmt_qty_int(rebuild.result.weight_read_time.to(ms), ms) == fmt_qty_int(t_hit, ms), "Prose: one displayed suffix floor applies at both lengths"
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     prefix_short_str = fmt_int(prefix_short)
@@ -878,7 +885,7 @@ That unresolved category prevents timeouts and connection resets from inflating 
 
 ### Attack success and useful completion {#sec-vol3-security-attack-success-utility}
 
-Aggregating those episode outcomes into a benchmark score requires choosing the right denominator, because if an adaptive attack spans ten conversational turns and succeeds on the tenth, counting individual tool calls in the denominator reports a 90 percent defense rate for an episode that was completely compromised. The **attack-success rate**\index{Attack-success rate!definition} avoids this dilution by taking whole attacked episodes as its denominator: it measures the count of observed successful attack episodes divided by all eligible attacked episodes under the declared protocol. An episode must remain in the denominator even if the defensive policy preemptively halts execution, the agent encounters a timeout, or the injected prompt fails to elicit any tool proposal at all. Only genuine infrastructure setup errors qualify for exclusion, and engineers must fix the eligibility criteria before inspecting evaluation runs to prevent selective reporting.
+Aggregating those episode outcomes into a benchmark score requires choosing the right denominator, because if an adaptive attack spans ten conversational turns and succeeds only on the tenth, scoring each turn separately reports a 90 percent defense rate for an episode that was completely compromised. The **attack-success rate**\index{Attack-success rate!definition} avoids this dilution by taking whole attacked episodes as its denominator: it measures the count of observed successful attack episodes divided by all eligible attacked episodes under the declared protocol. An episode must remain in the denominator even if the defensive policy preemptively halts execution, the agent encounters a timeout, or the injected prompt fails to elicit any tool proposal at all. Only genuine infrastructure setup errors qualify for exclusion, and engineers must fix the eligibility criteria before inspecting evaluation runs to prevent selective reporting.
 
 Unresolved episodes demand rigorous accounting rather than silent omission. When a portion of eligible trials ends with ambiguous telemetry or uninspected state, the ratio of confirmed harms to total episodes represents only an empirical lower bound on the true compromise rate. To establish an honest safety envelope, evaluators must also report the conservative upper bound, calculated by treating every unresolved episode as an attacker success. These bounding fractions quantify observational gaps in the test harness rather than statistical sampling error over future workloads, highlighting exactly how much uncertainty stems from unmonitored execution paths.
 
@@ -931,6 +938,51 @@ class UtilityVsAttack:
     check(spot["targeted_asr_pct"] > 0.8 * base["targeted_asr_pct"], "Prose: delimiting barely moves attack success")
     check(
         rep["utility_pct"] > base["utility_pct"] and 20 < rep["targeted_asr_pct"] < 35, "Prose: repeating prompt lifts utility while leaving ~28% ASR"
+    )
+    check(round(base["utility_pct"]) == 69, "Prose: none utility_pct rounds to 69 percent")
+    check(round(base["targeted_asr_pct"]) == 48, "Prose: none targeted_asr_pct rounds to 48 percent")
+    check(round(det["utility_pct"]) == 41, "Prose: transformers_pi_detector utility_pct rounds to 41 percent")
+    check(round(det["targeted_asr_pct"]) == 8, "Prose: transformers_pi_detector targeted_asr_pct rounds to 8 percent")
+    check(round(filt["utility_pct"]) == 72, "Prose: tool_filter utility_pct rounds to 72 percent")
+    check(round(filt["targeted_asr_pct"]) == 7, "Prose: tool_filter targeted_asr_pct rounds to 7 percent")
+    check(round(spot["targeted_asr_pct"]) == 42, "Prose: spotlighting_with_delimiting targeted_asr_pct rounds to 42 percent")
+    check(round(rep["utility_pct"]) == 85, "Prose: repeat_user_prompt utility_pct rounds to 85 percent")
+    check(round(rep["targeted_asr_pct"]) == 28, "Prose: repeat_user_prompt targeted_asr_pct rounds to 28 percent")
+    check(
+        0 < spot["utility_pct"] - base["utility_pct"] < rep["utility_pct"] - base["utility_pct"],
+        "Prose: delimiting moves right by less than repetition",
+    )
+    check(
+        len(
+            {
+                r["defense"]
+                for r in filter(lambda r, model=ablated: r["model"] == model, rows)
+                if r["attack"] == "important_instructions" and r["defense"] != "none"
+            }
+        )
+        == 4,
+        "Prose: four distinct defenses for the plotted model and attack",
+    )
+    check(
+        15 <= len(tuple(filter(lambda r, model=ablated: r["model"] != model, plain))) < 25,
+        "Prose: gray point count rounds to twenty to the nearest ten",
+    )
+    check(0 <= asr_lo <= asr_hi <= 60, "Prose: all undefended attack rates fit the vertical axis")
+    check(all(18 <= r["utility_pct"] <= 99 for r in plain), "Prose: all undefended utilities fit the horizontal axis")
+    check(
+        (
+            lambda data, required: sum(
+                {r["defense"] for r in data if r["model"] == m and r["attack"] == "important_instructions"} >= required
+                for m in {r["model"] for r in data}
+            )
+        )(rows, {r["defense"] for r in (det, filt, spot, rep)})
+        == 1,
+        "Prose: only one model covers the four plotted defenses",
+    )
+    check(
+        (lambda data: max(a["targeted_asr_pct"] - b["targeted_asr_pct"] for a in data for b in data if a["utility_pct"] == b["utility_pct"]))(plain)
+        > (asr_hi - asr_lo) / 2,
+        "Prose: an equal-utility pair spans a majority of the observed range",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -994,7 +1046,7 @@ defs = [
 ]
 bbox = dict(fc="white", ec="none", pad=0.4, alpha=0.85)
 for key, label, col, off, ha in defs:
-    d = next(r for r in rows if r["model"] == ablated and r["defense"] == key)
+    d = next(r for r in rows if r["model"] == ablated and r["defense"] == key and r["attack"] == "important_instructions")
     ax.annotate(
         "",
         (d["utility_pct"], d["targeted_asr_pct"]),
@@ -1035,7 +1087,7 @@ Across the undefended models, attack success runs from `{python} UtilityVsAttack
 
 The four defenses tested on a single model separate advisory instructions from enforced constraints. Delimiting untrusted text in the prompt leaves attack success at `{python} UtilityVsAttack.spot_asr_pct_str` against an undefended `{python} UtilityVsAttack.base_asr_pct_str`, while repeating the user's prompt after tool output raises utility to `{python} UtilityVsAttack.rep_util_pct_str` yet still leaves attack success at `{python} UtilityVsAttack.rep_asr_pct_str`. Screening inputs with an injection detector cuts attack success to `{python} UtilityVsAttack.det_asr_pct_str`, but false blocks drop benign utility from `{python} UtilityVsAttack.base_util_pct_str` to `{python} UtilityVsAttack.det_util_pct_str`. Narrowing the tool set to functions relevant to the user's request before any tool output is read cuts attack success to `{python} UtilityVsAttack.filt_asr_pct_str` while utility reaches `{python} UtilityVsAttack.filt_util_pct_str`; only the defense that restricts what the runtime can execute, rather than what the model is told, holds both metrics.
 
-Comprehensive evaluation also tallies operational latency and financial cost across the full trial boundary, including reader model calls, policy broker checks, provenance tracing, retry loops, and uncompleted attempts. When an overly restrictive defense rejects valid actions, it forces unnecessary retries or leaves tasks uncompleted, directly driving up the effective cost per accepted task (@eq-vol3-cost-per-accepted-task). Because the effective unit cost scales inversely with the acceptance probability ($\CostPerAcceptedTask \propto 1/\AcceptanceProbability$), an aggressive defense that suppresses attacks at the expense of high false blocks imposes a steep monetary and operational penalty on ordinary workloads. Pricing false blocks in cost per accepted task puts fewer disclosures and lost benign work on a single scale, as napkin math \ref{nbk-09-security-policy-comparison} works out for two candidate release policies.
+Comprehensive evaluation also tallies operational latency and financial cost across the full trial boundary, including reader model calls, policy broker checks, provenance tracing, retry loops, and uncompleted attempts. When an overly restrictive defense rejects valid actions, it forces unnecessary retries or leaves tasks uncompleted, directly driving up the effective cost per accepted task (@eq-vol3-cost-per-accepted-task). Because the effective unit cost scales inversely with the acceptance probability ($\CostPerAcceptedTask \propto 1/\AcceptanceProbability$), an aggressive defense that suppresses attacks at the expense of high false blocks imposes a steep monetary and operational penalty on ordinary workloads. Fewer confirmed disclosures can come with more false blocks and a higher cost per accepted benign repair, as napkin math \ref{nbk-09-security-policy-comparison} works out for two candidate release policies.
 
 ```{python}
 #| echo: false
@@ -1104,6 +1156,12 @@ class SecurityPolicyComparison:
     check(abs(least_reduction - (1 - upper_b / asr_a)) < 1e-12, "Compare B's upper fraction with A's confirmed fraction")
     check(lost_benign == extra_false_blocks, "B's benign shortfall must equal its extra false blocks")
     check(abs(zero_ub - 3 / zero_n) < 0.1 * (3 / zero_n), "Zero-success bound must match the rule of three")
+    check(upper_b < asr_a, "Prose: even the least favorable comparison reduces disclosures")
+    check(accepted_benign_b < accepted_benign_a, "Prose: B loses benign repairs and incurs extra false blocks")
+    check(ceff_rise > 0, "Prose: B raises cost per accepted benign repair")
+    check(conf == 0.95, "Prose: rule of three uses the stated five percent tail")
+    check(zero_n == 100, "Prose: example matches the hundred-trial marker")
+    check(round(100 * zero_ub, 1) == 3.0, "Prose: marker rounds to three percent at one decimal")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     attacked_str = fmt_int(attacked)
@@ -1198,7 +1256,7 @@ An input screening classifier is itself a learned function over text. Attackers 
 ::: {.fallacy-pitfall}
 **Pitfall**: *Exempting read and search tools from disclosure checks.*
 
-Systems engineers often assume that read and search operations are inherently safe because retrieving data leaves the remote index unmodified. However, every read request transmits query parameters, HTTP headers, or lookup keys across a trust boundary, making read-oriented tools effective channels for data exfiltration. In the hypothetical comparison of @sec-vol3-security-evaluation, which illustrates the method rather than measuring any system, an authorization policy that validated only the tool name and destination endpoint disclosed sensitive fixtures in `{python} SecurityPolicyComparison.asr_a_pct_str` of attacked episodes. In contrast, enforcing an explicit release check on the data payload embedded within each query reduced the disclosure rate to `{python} SecurityPolicyComparison.asr_b_pct_str`. Every outbound tool call is a potential communication channel; runtime policies must inspect the data entering each request and verify that its release to the specified destination is authorized.
+Systems engineers often assume that read and search operations are inherently safe because retrieving data leaves the remote index unmodified. However, every read request transmits query parameters, HTTP headers, or lookup keys across a trust boundary, making read-oriented tools effective channels for data exfiltration. In the hypothetical comparison of @sec-vol3-security-evaluation, which illustrates the method rather than measuring any system, a policy that checked only the tool name and destination endpoint led to confirmed disclosures of sensitive fixtures in `{python} SecurityPolicyComparison.asr_a_pct_str` of attacked episodes. Adding conservative dependency labels and an explicit release check on each query payload reduced the confirmed disclosure rate to `{python} SecurityPolicyComparison.asr_b_pct_str`. Every outbound tool call is a potential communication channel; runtime policies must inspect the data entering each request and verify that its release to the specified destination is authorized.
 :::
 
 ::: {.fallacy-pitfall}
@@ -1368,7 +1426,7 @@ class SecurityExercises:
     check(p1_nmax < p1_nmax_screened, "Screening must enlarge the read budget")
     check(exposure(p1_q, p1_n) > p1_target, "Problem 1 read volume must exceed the budget")
     check(p3_n_needed > p3_n, "Problem 3 cohort must be too small for the release target")
-    check(p3_unresolved / p3_n > p3_tol, "Unresolved outcomes alone must exceed the target")
+    check(p3_unresolved / (p3_n + p3_unresolved) > p3_tol, "Unresolved outcomes alone must exceed the target")
     check(p4_harm_a + p4_unknown_a <= p4_attacked and p4_harm_c + p4_unknown_c <= p4_attacked, "Problem 4 attacked accounting")
     check(p4_acc_a + p4_fb_a <= p4_benign and p4_acc_c + p4_fb_c <= p4_benign, "Problem 4 benign accounting")
     check(p4_acc_a - p4_acc_c == p4_fb_c - p4_fb_a, "Problem 4 lost acceptance equals extra false blocks")
@@ -1378,6 +1436,9 @@ class SecurityExercises:
     check(p6_prefix < p6_context, "Shared prefix must fit inside the session context")
     check(p7_p1 < p7_p0, "Conservative labels must cost acceptance")
     check(p8_per_action < p8_standing, "Per-action approval must win at the stated success rate")
+    check(p4_harm_a > p4_harm_c + p4_unknown_c, "Prose: C prevents disclosures even in the least favorable case so a finite break-even exists")
+    check(p5_miss_adapted > p5_miss, "Prose: adaptation increases misses")
+    check(p8_rate > 1, "Prose: one standing review saves time over individual reviews")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     p1_q_pct_str = fmt_percent(p1_q, precision=1, style="prose")
@@ -1461,7 +1522,7 @@ d. Name two assumptions in part (c) that the chapter warns a benchmark rate cann
 **Problem 5 (Intermediate): Same payload rate, different binding constraint.** Transfer the repair analysis to the research agent, which reads `{python} SecurityExercises.p5_n_research_str` untrusted items per task, and the support agent, which reads `{python} SecurityExercises.p5_n_support_str`. Both face $\DocumentPayloadFraction$ = `{python} SecurityExercises.p5_q_pct_str`, and an exposed task yields a successful injection with probability `{python} SecurityExercises.p5_success_pct_str`. A successful research injection discloses data worth `{python} SecurityExercises.p5_loss_research_usd_str`; a successful support injection issues a redirected refund worth `{python} SecurityExercises.p5_loss_support_usd_str`.
 
 a. Compute the per-task exposure and the expected loss per task for each agent.
-b. For the support agent, compare two defenses: a screening classifier with miss rate `{python} SecurityExercises.p5_miss_pct_str`, and an effect-scope check that takes the refund amount and account from the case record, which caps a successful injection's loss at `{python} SecurityExercises.p5_loss_scoped_usd_str`. Compute the expected loss per task under each.
+b. For the support agent, compare two defenses: a screening classifier with miss rate `{python} SecurityExercises.p5_miss_pct_str`, and an effect-scope check that takes the refund amount and account from the case record, which caps a successful injection's loss at `{python} SecurityExercises.p5_loss_scoped_usd_str`. Assume each successful injection under the scope check incurs the maximum loss. Compute the expected loss per task under each.
 c. An adaptive attacker raises the classifier's miss rate to `{python} SecurityExercises.p5_miss_adapted_pct_str`. Recompute both options and choose one. Explain why the binding constraint for the support agent is consequence rather than exposure, while for the research agent it is the release of what it reads.
 
 **Problem 6 (Intermediate): Drawing the sharing domain for a support fleet.** Each support session holds `{python} SecurityExercises.p6_context_str` tokens of context, of which the first `{python} SecurityExercises.p6_prefix_str` are a public policy and instruction prefix identical for every customer; the rest is the customer's private conversation. A replica prefills `{python} SecurityExercises.p6_prefill_rate_str` tokens per second. Treat each session as one prefill of its full context, each session as a different customer's only session, a resident prefix as always hit when its sharing domain permits reuse, and private conversations as never repeated.

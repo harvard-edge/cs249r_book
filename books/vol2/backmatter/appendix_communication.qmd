@@ -85,6 +85,18 @@ class CommAlphaBeta:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     crossover = ib_ndr_alpha_us * microsecond * ib_ndr_beta
+    table_alpha = (
+        nvlink_alpha_lo,
+        nvlink_alpha_hi,
+        pcie_alpha_lo,
+        pcie_alpha_hi,
+        ib_ndr_alpha_us * microsecond,
+        hdr_alpha_lo,
+        hdr_alpha_hi,
+        roce_alpha_lo,
+        roce_alpha_hi,
+        tcp_alpha_us * microsecond,
+    )
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ndr_alpha_lo <= Systems.SwitchFabric.AlphaNdr <= ndr_alpha_hi, "NDR α anchor must sit inside the ch05 NDR range")
@@ -98,6 +110,9 @@ class CommAlphaBeta:
         "Caption states the per-direction rate is half the bidirectional aggregate",
     )
     check(abs(crossover.to(KB).magnitude - round(crossover.to(KB).magnitude)) < 1e-6, "Crossover renders as an integer KB value")
+    check(max(table_alpha) > 10 * min(table_alpha), "Prose: startup latencies span over a decade")
+    check(4 * KB <= 0.10 * crossover, "Prose: even the larger short message adds at most 10% to startup")
+    check(grad_layer_mb_min * MB >= 10 * crossover, "Prose: smallest layer gradient clears crossover by a decade")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ib_ndr_alpha_us_str = fmt_time(ib_ndr_alpha_us * microsecond, unit=microsecond, precision=None, commas=False)
@@ -161,7 +176,7 @@ Below $\LatencyBandwidthCrossoverSize$, communication is **latency dominated**\i
 
 $\LatencyBandwidthCrossoverSize = \MessageStartupLatency\times \LinkBandwidth=$ `{python} CommAlphaBeta.ib_ndr_alpha_us_str` $\times$ `{python} CommAlphaBeta.ib_ndr_beta_gb_per_s_str` $=$ `{python} CommAlphaBeta.crossover_kb_str`
 
-**Analysis**: Messages smaller than `{python} CommAlphaBeta.crossover_kb_str` are latency dominated on IB NDR. Gradient tensors from a single layer of a large model are typically `{python} CommAlphaBeta.grad_layer_mb_range_str`, well above this threshold. Control messages, heartbeats, and barrier synchronizations, however, are well below it.
+**Analysis**: Messages smaller than `{python} CommAlphaBeta.crossover_kb_str` are latency dominated on IB NDR. In this example, we assume per-layer gradient tensors of `{python} CommAlphaBeta.grad_layer_mb_range_str`, well above this threshold. Control messages, heartbeats, and barrier synchronizations, however, are well below it.
 
 **Systems insight**: This is why data-parallel frameworks such as PyTorch DDP fuse small gradient tensors into larger "buckets" before launching an AllReduce through NCCL or Gloo. Sending each tensor individually would pay the `{python} CommAlphaBeta.ib_ndr_alpha_us_str` startup cost hundreds of times per iteration instead of a handful.
 
@@ -239,11 +254,18 @@ class CommCollectives:
     tree_time = calc_tree_allreduce_time(ring_msg, ring_n_gpus, ib_ndr_beta, ib_ndr_alpha_us * microsecond)
     ring_msg_params = int(ring_msg.to(GB).magnitude * BILLION / 2)
     min_transfer = ring_msg / ib_ndr_beta
+    ring_data = 2 * (ring_n_gpus - 1) / ring_n_gpus * min_transfer
+    tree_data = calc_tree_allreduce_time(ring_msg, ring_n_gpus, ib_ndr_beta, 0 * microsecond)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ring_time < tree_time, "Ring should be faster than tree for 1 GB message")
     check(ring_time >= min_transfer, "Ring time must cover link transfer floor")
     check(ring_msg_params == 500_000_000, "Prose names a 500M-parameter FP16 model for the 1 GB gradient")
+    check(
+        ((ring_time - ring_data) - (tree_time - tree_data)) <= 0.10 * (tree_data - ring_data),
+        "Prose: startup savings offset at most a tenth of the extra tree data time",
+    )
+    check(ring_n_gpus == 256, "Prose: the algorithm comparison uses 256 participants")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ring_n_str = fmt(ring_n_gpus, precision=0, commas=False)
@@ -389,6 +411,9 @@ class CommAlgorithmSelection:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(nvlink_to_ndr_ratio - 9) < 1e-9, "Per-direction NVLink/NDR ratio should be 9x")
+    check(
+        Systems.Nodes.DGX_H100.nics_per_node == Systems.Nodes.DGX_H100.accelerators_per_node, "Prose: DGX has as many network cards as accelerators"
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_bw_gb_per_s_str = fmt_bandwidth(nvlink_h100_perdir, unit=GB / second, precision=0, commas=False)
@@ -466,6 +491,12 @@ class CommPipeline:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3.0 < interleaved_bubble_reduction < 3.2, "Interleaved bubble reduction should be about 3.1x")
     check(transfer_ratio > v_interleave, "The last virtual stage has no outgoing activation transfer")
+    check(
+        max(bubble_p4_m16, bubble_p4_m32, bubble_p4_m64, bubble_p8_m32, bubble_p8_m64) < 0.20,
+        "Prose: every table entry meeting the conservative rule stays under 20%",
+    )
+    check(m_microbatches == 16, "Prose: the example uses sixteen microbatches")
+    check(p_stages == 8, "Prose: the interleaved example uses eight physical stages")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bubble_std_pct_str = fmt_percent(bubble_std, precision=1, commas=False, style='prose')
@@ -575,9 +606,15 @@ class CommCompression:
         )
         return (uncompressed - compressed).to(ms).magnitude
 
+    budget_columns = (
+        lambda budget: tuple(tuple(float(fmt(budget(t, r), precision=1, commas=False)) for r in (4, 16, 64, 256)) for t in (10, 40, 100))
+    )(breakeven_ms)
+
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ring_time >= min_transfer, "Uncompressed time must cover link transfer floor")
     check(compress_overhead < codec_budget, "Codec overhead must be less than the actual collective time saved")
+    check(compress_overhead <= 0.10 * ring_time, "Prose: codec cost takes at most a tenth of baseline time")
+    check(all(a < b for col in budget_columns for a, b in zip(col, col[1:])), "Prose: displayed codec limits rise strictly down every column")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ring_n_str = fmt(ring_n_gpus, precision=0, commas=False)
@@ -602,7 +639,7 @@ class CommCompression:
     breakeven_256_100_str = fmt(breakeven_ms(100, 256), precision=1, commas=False)
 ```
 
-Compressing a `{python} CommCompression.ring_msg_gb_str` gradient tensor by `{python} CommCompression.compress_ratio_mult_str` cuts ring AllReduce time on `{python} CommCompression.ring_n_str` GPUs from `{python} CommCompression.uncompressed_ms_str` to `{python} CommCompression.compressed_comm_ms_str`, but only if the GPU kernels that quantize or sparsify the tensor finish in less than the time saved. Gradient compression replaces the original $\CollectivePayloadSize$-byte gradient with a compressed representation of size $\CollectivePayloadSize/\CompressionRatio$, where $\CompressionRatio$ is the compression ratio. @Eq-compression-total expresses the total time with compression:
+Compressing a `{python} CommCompression.ring_msg_gb_str` gradient tensor by `{python} CommCompression.compress_ratio_mult_str` cuts ring AllReduce time on `{python} CommCompression.ring_n_str` GPUs from `{python} CommCompression.uncompressed_ms_str` to `{python} CommCompression.compressed_comm_ms_str`, excluding codec time. Total time falls only if encoding and decoding together take less than the communication time saved. Gradient compression replaces the original $\CollectivePayloadSize$-byte gradient with a compressed representation of size $\CollectivePayloadSize/\CompressionRatio$, where $\CompressionRatio$ is the compression ratio. @Eq-compression-total expresses the total time with compression:
 
 $$ \CompressedCommunicationTime = \CodecEncodeTime + \TransferTimeForPayload\!\left(\frac{\CollectivePayloadSize}{\CompressionRatio}\right) + \CodecDecodeTime $$ {#eq-compression-total}
 
@@ -631,7 +668,7 @@ The bandwidth term dominates the transfer when $\CollectivePayloadSize \gg \Late
 
 :::
 
-For the `{python} CommCompression.ring_n_str`-GPU InfiniBand NDR ring modeled above, break-even codec overhead limits (@tbl-compression-breakeven) scale with compression ratio and uncompressed AllReduce time after subtracting the fixed ring startup floor. Higher compression ratios tolerate larger codec overheads, up to the bandwidth-dependent portion of the uncompressed collective. These break-even limits show that gradient compression delivers the highest net benefit on lower-bandwidth interconnects where transfer times dominate. On high-speed fabrics, the tolerable codec overhead budget is tightly constrained and requires lightweight quantization or sparsification algorithms.
+For the `{python} CommCompression.ring_n_str`-GPU InfiniBand NDR ring modeled above, break-even codec overhead limits (@tbl-compression-breakeven) scale with compression ratio and uncompressed AllReduce time after subtracting the fixed ring startup floor. Higher compression ratios tolerate larger codec overheads, up to the bandwidth-dependent portion of the uncompressed collective. For a fixed payload, participant count, and compression ratio, lower bandwidth increases the time saved by compression. Higher bandwidth leaves less time for quantization or sparsification.
 
 | **Compression ratio ($\CompressionRatio$)** |  **AllReduce = 10 ms (max codec overhead, ms)** |  **AllReduce = 40 ms (max codec overhead, ms)** | **AllReduce = 100 ms (max codec overhead, ms)**  |
 |:--------------------------------------------|:-----------------------------------------------:|:-----------------------------------------------:|:------------------------------------------------:|

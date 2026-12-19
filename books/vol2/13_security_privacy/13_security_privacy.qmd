@@ -1336,6 +1336,15 @@ class ExtractionDefenseReference:
     gamma_rate = 1.0
     training_cost_usd = 5 * MILLION
     extraction_queries = 100 * MILLION
+    projection_rms_exponent = -4  # @carlini2024stealing, ada and babbage RMS mantissas share this exponent
+    ada_dim_queries_lt = 2_000_000  # @carlini2024stealing, dimension query upper bound
+    babbage_dim_queries_lt = 4_000_000  # @carlini2024stealing, dimension query upper bound
+    ada_matrix_queries_lt = 20_000_000  # @carlini2024stealing, matrix query upper bound
+    babbage_matrix_queries_lt = 40_000_000  # @carlini2024stealing, matrix query upper bound
+    ada_dim_usd = 1  # @carlini2024stealing, dimension recovery
+    babbage_dim_usd = 2  # @carlini2024stealing, dimension recovery
+    ada_matrix_usd = 4  # @carlini2024stealing, matrix recovery
+    babbage_matrix_usd = 12  # @carlini2024stealing, matrix recovery
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     capacity_remaining = math.exp(-gamma_rate * anomaly_score)
@@ -1345,6 +1354,18 @@ class ExtractionDefenseReference:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.54 < rate_reduction < 0.56, "Score 0.8 should reduce quota by about 55 percent")
     check(abs(breakeven_price_usd - 0.05) < 1e-9, "Break-even extraction price should be 0.05 USD/query")
+    check(ada_dim_queries_lt == 2 * 10**6, "Prose: ada dim query bound")
+    check(ada_dim_usd == 1, "Prose: ada dim cost")
+    check(ada_matrix_queries_lt == 2 * 10**7, "Prose: ada matrix query bound")
+    check(ada_matrix_usd == 4, "Prose: ada matrix cost")
+    check(babbage_dim_queries_lt == 4 * 10**6, "Prose: babbage dim query bound")
+    check(babbage_dim_usd == 2, "Prose: babbage dim cost")
+    check(babbage_matrix_queries_lt == 4 * 10**7, "Prose: babbage matrix query bound")
+    check(babbage_matrix_usd == 12, "Prose: babbage matrix cost")
+    check(projection_rms_exponent == -4, "Prose: ada and babbage RMS exponent")
+    check(free_queries_per_day < basic_queries_per_day < enterprise_queries_per_day, "Prose: increasing daily quotas")
+    check(free_burst_qps < basic_burst_qps, "Prose: higher basic burst")
+    check(gamma_rate == 1, "Prose: unit sensitivity")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     free_queries_per_day_str = fmt_rate(free_queries_per_day, "queries/day", precision=0, commas=True)
@@ -1414,6 +1435,8 @@ class OutputRoundingLeakage:
     check(abs(bits_removed - 13.2877) < 0.01, "Decimal rounding bit reduction changed")
     check(abs(retained_bits - 6.6582) < 0.01, "Two-decimal retained bits changed")
     check(topk_eliminated_pct > 99, "Top-k should eliminate most softmax entries")
+    check(class_count == 1000, "Prose: 1000 scores")
+    check(top_k == 5, "Prose: top five")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     class_count_value_str = fmt(class_count, precision=0, commas=False)
@@ -1519,6 +1542,13 @@ class DefenseOverheadAnalysis:
     check(total_defense_ms == 2.5, f"Expected 2.5 ms overhead, got {total_defense_ms}")
     check(extraction_cost_usd == training_cost_usd, "Extraction cost should match training cost")
     check(paid_tier_extraction_cost_usd < extraction_cost_usd, "Tier-capped extraction should cost less than pay-as-you-go")
+    check(ExtractionDefenseReference.training_cost_usd == 1000 * training_cost_usd, "Prose: three orders below large model")
+    check(attacker_daily_queries * extraction_days == extraction_queries, "Prose: undefended schedule collects the required set")
+    check(paid_tier_days_to_extract > extraction_days, "Prose: slower than unrestricted collection")
+    check(fidelity_drop_pct > 0, "Prose: surrogate accuracy drops")
+    check(abs(top5_accuracy_pct - baseline_top5_accuracy_pct) < 1, "Prose: top-5 within one percentage point")
+    check(round(extraction_queries / MILLION) == 5, "Prose: five million queries")
+    check(round(training_cost_usd / 1000) == 5, "Prose: training costs five thousand dollars")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     from mlsysim.fmt import fmt, fmt_count, fmt_percent, fmt_pp, fmt_rate, fmt_time, fmt_usd
@@ -1565,11 +1595,11 @@ class DefenseOverheadAnalysis:
 2.  **Monitor probing**: The monitoring path watches for systematic measurement behavior, including more than `{python} DefenseOverheadAnalysis.alert_queries_per_day_str` from one user or median inter-query gaps below `{python} DefenseOverheadAnalysis.alert_interquery_ms_str`; the lightweight detector adds `{python} DefenseOverheadAnalysis.monitoring_ms_str` per query.
 3.  **Shape outputs**: Output shaping rounds confidences to `{python} OutputRoundingLeakage.to_decimals_str` decimal places, retaining about `{python} OutputRoundingLeakage.retained_bits_str` from each rounded scalar probability, and returns only the top-`{python} OutputRoundingLeakage.top_k_neighbors_str` classes, eliminating `{python} OutputRoundingLeakage.topk_eliminated_pct_str` of distribution entries.
 4.  **Price extraction**: At pay-as-you-go `{python} DefenseOverheadAnalysis.price_per_query_usd_str` (above tier caps), `{python} DefenseOverheadAnalysis.extraction_queries_m_str` extraction queries cost `{python} DefenseOverheadAnalysis.extraction_cost_k_usd_str`, matching the training cost in this scenario. An attacker limited to the `{python} DefenseOverheadAnalysis.paid_tier_price_usd_month_str` tier (`{python} DefenseOverheadAnalysis.paid_tier_queries_per_day_str`) would need `{python} DefenseOverheadAnalysis.paid_tier_days_to_extract_str` and about `{python} DefenseOverheadAnalysis.paid_tier_extraction_cost_usd_str` total, which is cheaper under these assumptions. A daily quota slows collection but does not cap its lifetime total.
-5.  **Cap cumulative collection**: A per-principal lifetime budget closes that route. If each principal's queries beyond an allowance well below `{python} DefenseOverheadAnalysis.extraction_queries_m_str` are billed at the pay-as-you-go `{python} DefenseOverheadAnalysis.price_per_query_usd_str`, assembling the full extraction set costs close to `{python} DefenseOverheadAnalysis.extraction_cost_k_usd_str` on any tier, the same as training the model.
+5.  **Cap cumulative collection**: A per-principal lifetime budget closes that route. If each principal's queries beyond an allowance well below `{python} DefenseOverheadAnalysis.extraction_queries_m_str` are billed at the pay-as-you-go `{python} DefenseOverheadAnalysis.price_per_query_usd_str`, assembling the full extraction set on the paid tier costs close to `{python} DefenseOverheadAnalysis.extraction_cost_k_usd_str`, the cost of training the model.
 
 **Outcomes to measure**: Whether the design works is decided by four measurements, namely the surrogate's accuracy, the accuracy legitimate users still receive, the latency the controls add, and the share of users flagged by mistake. The values below are constructed inputs that show the shape of that measurement, not results derived from the controls above. Suppose the surrogate's accuracy drops from `{python} DefenseOverheadAnalysis.output_accuracy_no_defense_pct_str` without defenses to `{python} DefenseOverheadAnalysis.output_accuracy_with_defense_pct_str` with defenses, an `{python} DefenseOverheadAnalysis.fidelity_drop_pp_str` reduction, while legitimate top-5 accuracy remains `{python} DefenseOverheadAnalysis.top5_accuracy_pct_str`, close to the `{python} DefenseOverheadAnalysis.baseline_top5_accuracy_pct_str` baseline. Monitoring and output shaping add `{python} DefenseOverheadAnalysis.total_defense_ms_str` on top of `{python} DefenseOverheadAnalysis.base_inference_ms_str` inference, or `{python} DefenseOverheadAnalysis.overhead_pct_str` overhead, while flagging `{python} DefenseOverheadAnalysis.false_positive_pct_str` of users for manual review.
 
-**Systems insight**: Tier caps, monitoring, and output shaping slow an extractor; only the cumulative budget makes the full extraction set cost as much as retraining. Break-even is the design target rather than a weakness. At that price the query bill alone equals the cost of training an equivalent model. The extractor still pays for the surrogate's own training run and engineering on top of it while receiving a copy that the shaped outputs leave less faithful. Under the assumed equal-quality comparison, a lifetime price at or above break-even therefore removes the cost advantage of extraction over training an equivalent model independently. The residual route is to spread queries across many accounts, which account issuance controls and cross-account detection must bound, because a per-principal budget constrains an adversary only as far as principals map to real actors. The accuracy, latency, and false-positive figures are assumptions that the operator must measure before the design ships.
+**Systems insight**: Tier caps, monitoring, and output shaping slow an extractor; the cumulative budget brings the cost of the full extraction set close to the cost of retraining. Break-even is the design target rather than a weakness. At that price the query bill alone equals the cost of training an equivalent model. The extractor still pays for the surrogate's own training run and engineering on top of it while receiving a copy that the shaped outputs leave less faithful. Under the assumed equal-quality comparison, a lifetime price at or above break-even therefore removes the cost advantage of extraction over training an equivalent model independently. The residual route is to spread queries across many accounts, which account issuance controls and cross-account detection must bound, because a per-principal budget constrains an adversary only as far as principals map to real actors. The accuracy, latency, and false-positive figures are assumptions that the operator must measure before the design ships.
 
 :::
 
@@ -1610,6 +1640,9 @@ class ExtractionBudgetRegimes:
         0.95 * d.training_cost_usd < full_set_lifetime_usd < 1.05 * d.training_cost_usd,
         "Lifetime budget should price the full set near the training cost",
     )
+    check(full_set_lifetime_usd < d.training_cost_usd, "Prose: lifetime bill below training")
+    check(full_set_paid_tier_usd < 1000, "Prose: tier below $1000")
+    check(round(d.paid_tier_days_to_extract) == 500, "Prose: 500 days")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     lifetime_allowance_str = fmt_count(lifetime_allowance_queries, scale="K", commas=False)
@@ -1618,7 +1651,7 @@ class ExtractionBudgetRegimes:
 
 Pay-as-you-go pricing alone would charge the full training cost, but an extractor can stay inside the flat-fee tier, and tracking the cumulative bill against the queries collected shows what that choice is worth (@fig-extraction-cost-regimes). A daily quota stretches collection over `{python} DefenseOverheadAnalysis.paid_tier_days_to_extract_str` but leaves the total near `{python} DefenseOverheadAnalysis.paid_tier_extraction_cost_usd_str`. A lifetime budget that bills every query beyond an allowance of `{python} ExtractionBudgetRegimes.lifetime_allowance_str` queries at the pay-as-you-go price instead makes the bill climb with the extraction set itself, reaching about `{python} ExtractionBudgetRegimes.full_set_lifetime_usd_str` when the set is complete, close to the cost of training the model.
 
-::: {#fig-extraction-cost-regimes fig-env="figure" fig-pos="htb" fig-cap="**Extraction Cost under Three Billing Regimes**: Cumulative query bill for the illustrative ResNet-50 API scenario as an extractor collects responses. Pay-as-you-go pricing and a lifetime per-principal budget both reach the training cost when the extraction set is complete; a daily quota on a flat-fee tier only slows collection, so the full set still costs a fraction of training. The scenario inputs are constructed, not measured." fig-alt="Line chart of cumulative attacker cost in thousands of dollars against queries collected in millions, from 0 to 5 million. A dashed gray horizontal line marks the training cost at 5 thousand dollars. A dashed brown pay-as-you-go line rises straight to the training cost at 5 million queries. A solid dark lifetime-budget line runs just below the pay-as-you-go line and ends just below the training cost. A red daily-quota line rises slowly and ends under 1 thousand dollars, labeled 500 days of collection."}
+::: {#fig-extraction-cost-regimes fig-env="figure" fig-pos="htb" fig-cap="**Extraction Cost under Three Billing Regimes**: Cumulative query bill for the illustrative ResNet-50 API scenario as an extractor collects responses. When the extraction set is complete, pay-as-you-go pricing reaches the training cost and the lifetime per-principal bill falls just short; a daily quota on a flat-fee tier only slows collection, so the full set still costs a fraction of training. The scenario inputs are constructed, not measured." fig-alt="Line chart of cumulative attacker cost in thousands of dollars against queries collected in millions, from 0 to 5 million. A dashed gray horizontal line marks the training cost at 5 thousand dollars. A dashed brown pay-as-you-go line rises straight to the training cost at 5 million queries. A solid dark lifetime-budget line runs just below the pay-as-you-go line and ends just below the training cost. A red daily-quota line rises slowly and ends under 1 thousand dollars, labeled 500 days of collection."}
 
 ```{python}
 #| echo: false
@@ -1728,6 +1761,8 @@ class MiaAuditDpBound:
     for _i in range(201):
         _under = _under and audit(_i / 200) <= ceiling(_i / 200) + 1e-12
     check(_under, "Illustrative audit curve must lie under the DP ceiling")
+    check(epsilon == 1, "Prose: epsilon one")
+    check(audit(0.5) > 0.5, "Prose: quadratic audit above chance")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     epsilon_str = fmt(epsilon, precision=0, commas=False)
@@ -2010,6 +2045,8 @@ from mlsysim.fmt import check, fmt, fmt_count, fmt_memory, fmt_multiple
 class ReferenceClusterAttackSurface:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     surface = Scenarios.ReferenceJobAttackSurface
+    nightshade_doses = (0, 50, 100, 300)  # @shan2024, poisoned samples per concept
+    nightshade_prompts = 8  # @shan2024, source concepts
     dp_degree = surface.dp_degree
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -2027,6 +2064,10 @@ class ReferenceClusterAttackSurface:
     check(abs(grad_total.to(GB).magnitude - 350) < 0.5, "FP16 gradient of the 175B reference should be 350 GB")
     check(abs(ckpt_total.to(TB).magnitude - 2.45) < 0.01, "14 B/param checkpoint of the 175B reference should be 2.45 TB")
     check(abs(robust_traffic_ratio - dp_degree / 2) < 1e-9, "AllGather/AllReduce traffic ratio must equal N/2")
+    check(nightshade_doses == (0, 50, 100, 300), "Prose: four named doses")
+    check(nightshade_prompts == 8, "Prose: eight prompts")
+    check(node_count == 2 * dp_degree, "Prose: two nodes per replica")
+    check(surface.weight_bytes == grad_total, "Prose: weights equal gradient bytes")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_gpus_str = fmt_count(total_gpus)
@@ -2054,7 +2095,7 @@ Worker admission through attestation (@sec-security-privacy-fleet-attestation) r
 
 ### Collective traffic confidentiality {#sec-security-privacy-collective-traffic}
 
-Even when every admitted worker submits an honest update, the fabric that carries those updates introduces a second internal boundary around confidentiality. Moving `{python} ReferenceClusterAttackSurface.grad_total_gb_str` of plaintext FP16 gradients per step over remote direct memory access (RDMA) bypasses host CPUs for speed, but exposes sensitive training updates to any adversary who can tap the fabric links, switches, or management plane. Gradient inversion, examined for federated clients in @sec-security-privacy-gradient-inversion-risks-d2c1, demonstrates that exposed gradients can reconstruct training examples under particular observation and training conditions. The exposure of a gradient shard, aggregate, or activation therefore needs its own analysis of what an observer on the fabric can recover. A dedicated facility can restrict physical access to links and switches without eliminating the fabric trust boundary.
+Even when every admitted worker submits an honest update, the fabric that carries those updates introduces a second internal boundary around confidentiality. Moving the `{python} ReferenceClusterAttackSurface.grad_total_gb_str` FP16 gradient in plaintext each step over remote direct memory access (RDMA) bypasses host CPUs for speed, but exposes sensitive training updates to any adversary who can tap the fabric links, switches, or management plane. Gradient inversion, examined for federated clients in @sec-security-privacy-gradient-inversion-risks-d2c1, demonstrates that exposed gradients can reconstruct training examples under particular observation and training conditions. The exposure of a gradient shard, aggregate, or activation therefore needs its own analysis of what an observer on the fabric can recover. A dedicated facility can restrict physical access to links and switches without eliminating the fabric trust boundary.
 
 ::: {.column-margin .margin-pointer}
 ↩ RDMA and GPUDirect transports, which move payloads directly between accelerator memories, are established in @sec-network-fabrics-rdma.
@@ -3108,6 +3149,7 @@ class TEEMemoryFootprint:
     check(abs(resnet50_fp32_q.to(MB).magnitude - 102.2) < 0.05, "Margin SVG says 102.2 MB.")
     check(abs(resnet50_fp32_epc_ratio - 0.799) < 0.005, "ResNet-50 nameplate budget share changed")
     check(0 < byte_capacity_share < resnet50_fp32_epc_ratio < 1, "The decimal budget is smaller than the full byte count")
+    check(round(resnet18_int8_q.to(MB).magnitude, 1) == 11.7, "Prose: 11.7 MB INT8")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet18_fp32_mb_str = fmt_memory(resnet18_fp32_q, unit=MB, precision=1, commas=False)
@@ -3689,6 +3731,7 @@ class EncryptionOverhead:
     t_fhe_q = encrypted.fhe_latency
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(t_fhe_q.to(second).magnitude == 200, f"FHE time {t_fhe_q} unexpected")
+    check(round(t_aes_q.to(ms).magnitude, 1) == 20.5, "Prose: AES 20.5 ms")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     eo_base_ms_str = fmt_time(t_inference_q, ms, precision=0, commas=False)
     eo_aes_overhead_ms_str = fmt_time(overhead_aes_q, ms, precision=1, commas=False)
@@ -3965,6 +4008,7 @@ class DPCostAnalysis:
     from mlsysim.fmt import check
 
     check(error_per_person == 200, f"Expected $200 error, got {error_per_person}")
+    check(error_small > error_per_person, "Prose: larger error for smaller roster")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     from mlsysim.fmt import fmt, fmt_usd
@@ -4046,6 +4090,8 @@ class GaussianNoiseScale:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(9.6 < sigma_min < 9.8, f"sigma {sigma_min}")
+    check(round(sigma_min, 1) >= sigma_min, "Prose: printed threshold remains sufficient")
+    check(delta == 1e-5, "Prose: displayed slack is ten to the minus five")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sensitivity_str = fmt(sensitivity, precision=0, commas=False)
@@ -4308,6 +4354,41 @@ class PrivacyUtilityGaps:
     check(cifar_gap_lo / mnist_gap_max >= 3, "'several times the MNIST MLP accuracy cost'")
     check(6 <= abadi_cnn_gap <= 8, f"Abadi matched 2-conv CNN gap should be ~7 pp, got {abadi_cnn_gap}")
     check(1 < bu_ma_min_eps < 2 and bu_ma_max_eps > 30, f"Bu MA epsilon range unexpected: {bu_ma_min_eps}..{bu_ma_max_eps}")
+    check(
+        [round(r["accuracy_pct"]) for r in abadi_mnist if r["epsilon"] == 0.5] == [90], "Prose: 90, 95, and 97 percent across epsilon 0.5, 2, and 8"
+    )
+    check([round(r["accuracy_pct"]) for r in abadi_mnist if r["epsilon"] == 2] == [95], "Prose: 90, 95, and 97 percent across epsilon 0.5, 2, and 8")
+    check([round(r["accuracy_pct"]) for r in abadi_mnist if r["epsilon"] == 8] == [97], "Prose: 90, 95, and 97 percent across epsilon 0.5, 2, and 8")
+    check([round(r["accuracy_pct"]) for r in abadi_cifar if r["epsilon"] == 2] == [67], "Prose: 67, 70, and 73 percent across epsilon 2, 4, and 8")
+    check([round(r["accuracy_pct"]) for r in abadi_cifar if r["epsilon"] == 4] == [70], "Prose: 67, 70, and 73 percent across epsilon 2, 4, and 8")
+    check([round(r["accuracy_pct"]) for r in abadi_cifar if r["epsilon"] == 8] == [73], "Prose: 67, 70, and 73 percent across epsilon 2, 4, and 8")
+    check({round(r["nonprivate_baseline_pct"], 1) for r in abadi_mnist} == {98.3}, "Prose: 98.3 percent MNIST MLP baseline")
+    check({round(r["nonprivate_baseline_pct"], 0) for r in abadi_cifar} == {80}, "Prose: 80 percent matched CNN baseline")
+    check({round(r["nonprivate_baseline_pct"], 1) for r in de_wrn16} == {95.0}, "Prose: 95.0 to 95.5 percent WideResNet baseline")
+    check({round(r["nonprivate_baseline_pct"], 1) for r in de_wrn40} == {95.5}, "Prose: 95.0 to 95.5 percent WideResNet baseline")
+    check((min(r["epsilon"] for r in de_wrn16), max(r["epsilon"] for r in de_wrn16)) == (1, 8), "Prose: across epsilon 1 to 8")
+    check([round(r["accuracy_pct"], 1) for r in de_wrn16 if r["epsilon"] == 1] == [56.8], "Prose: rising from 56.8 to 79.5 percent")
+    check([round(r["accuracy_pct"], 1) for r in de_wrn16 if r["epsilon"] == 8] == [79.5], "Prose: rising from 56.8 to 79.5 percent")
+    check((min(r["epsilon"] for r in de_wrn40), max(r["epsilon"] for r in de_wrn40)) == (1, 8), "Prose: across epsilon 1 to 8")
+    check([round(r["accuracy_pct"], 1) for r in de_wrn40 if r["epsilon"] == 1] == [56.4], "Prose: rising from 56.4 to 81.4 percent")
+    check([round(r["accuracy_pct"], 1) for r in de_wrn40 if r["epsilon"] == 8] == [81.4], "Prose: rising from 56.4 to 81.4 percent")
+    check(round(bu_ma_min_eps, 2) == 1.19, "Prose: rising from 95 to 98 percent across moments-accountant epsilon 1.19 to 32.4")
+    check(round(bu_ma_max_eps, 1) == 32.4, "Prose: rising from 95 to 98 percent across moments-accountant epsilon 1.19 to 32.4")
+    check(round(bu_acc_min, 0) == 95, "Prose: rising from 95 to 98 percent across moments-accountant epsilon 1.19 to 32.4")
+    check(round(bu_acc_max, 0) == 98, "Prose: rising from 95 to 98 percent across moments-accountant epsilon 1.19 to 32.4")
+    check(all(x["test_accuracy_pct"] < y["test_accuracy_pct"] for x, y in zip(bu_mnist, bu_mnist[1:])), "Prose: rising from")
+    check(all(x["accuracy_pct"] < y["accuracy_pct"] for x, y in zip(de_wrn16, de_wrn16[1:])), "Prose: rising from")
+    check(all(x["accuracy_pct"] < y["accuracy_pct"] for x, y in zip(de_wrn40, de_wrn40[1:])), "Prose: rising from")
+    check(round(cifar_gap_lo) == 14, "Prose: roughly 14 to 15 points")
+    check(round(cifar_gap_hi) == 15, "Prose: roughly 14 to 15 points")
+    check(all(r["delta"] == 1e-5 for r in abadi_mnist + abadi_cifar + de_wrn16 + de_wrn40 + de_pre), "Prose: delta = 10^{-5}")
+    check("delta = 1e-5" in bu.provenance["epistemic"].split(")")[0].split("(")[-1], "Prose: delta = 10^{-5}")
+    check(all(r["pretraining"] == "public CIFAR-100 conv layers" for r in abadi_cifar), "Prose: pretrained on public CIFAR-100")
+    check(all("MLP" in r["architecture"] and r["pretraining"] == "none" for r in abadi_mnist), "Prose: single-hidden-layer MLP")
+    check(all("2-conv CNN" in r["architecture"] for r in abadi_cifar), "Prose: compact two-convolution CNN")
+    check(all(r["architecture"] == "WRN-28-10" for r in de_pre), "Prose: WRN-28-10")
+    check(pre_e1 < pre_e2 < pre_e8, "Prose: test accuracy rises to")
+    check(pre_e8 > max(cifar_de, cifar_wrn16), "Prose: test accuracy rises to")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mnist_gap_max_str = fmt(mnist_gap_max, precision=1, commas=False)
@@ -4541,6 +4622,8 @@ class PrivacyPriceAnalysis:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(cost_mult_strong > 1.5, "Scenario assumes a significant cost increase")
+    check(round(eps_strong) < round(eps_mod), "Prose: weaker than strong")
+    check(round(eps_weak) > max(round(eps_mod), round(eps_strong)), "Prose: weakest of three")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     eps_strong_str = fmt(eps_strong, precision=0, commas=False)
@@ -4559,9 +4642,9 @@ class PrivacyPriceAnalysis:
 
 Training a large language model on sensitive messages with DP-SGD\index{DP-SGD!training cost} reduces training-data extraction risk, but the protection is priced in compute and accuracy.
 
-With the privacy unit, the neighboring relation (adding or removing one unit versus replacing one), and $\PrivacyAdditiveSlack$ fixed, a smaller $\PrivacyBudget$ gives a stronger bound, and every change that lowers it (more noise, a smaller sampling rate, fewer steps) tends to cost accuracy or extra training. The recorded accountant inputs of this section, not the $\PrivacyBudget$ value alone, are what support a reproducible DP-SGD release. The three configurations below are planning assumptions whose $\PrivacyBudget$ values an external accountant would have to confirm, as the CIFAR-10 accountant inputs of @sec-security-privacy-practical-privacy-budget-example-dpsgd-image-classification-2662 illustrate. Read them for the direction of each trade. The noise multiplier sets the noise scale as a multiple of the clipping norm. The stronger configuration doubles the noise multiplier of the weaker one but also trains for more epochs, and more steps by themselves raise $\PrivacyBudget$; only the accountant can confirm that the extra noise more than offsets the extra steps.
+With the privacy unit, the neighboring relation (adding or removing one unit versus replacing one), and $\PrivacyAdditiveSlack$ fixed, a smaller $\PrivacyBudget$ gives a stronger bound, and every change that lowers it (more noise, a smaller sampling rate, fewer steps) tends to cost accuracy or extra training. The recorded accountant inputs of this section, not the $\PrivacyBudget$ value alone, are what support a reproducible DP-SGD release. The three configurations below are planning assumptions whose $\PrivacyBudget$ values an external accountant would have to confirm, as the CIFAR-10 accountant inputs of @sec-security-privacy-practical-privacy-budget-example-dpsgd-image-classification-2662 illustrate. Read them for the direction of each trade. The noise multiplier sets the noise scale as a multiple of the clipping norm. The stronger configuration doubles the noise multiplier of the weaker one. If it also requires more epochs, the extra steps alone raise $\PrivacyBudget$. Only the accountant can confirm that the extra noise more than offsets those steps.
 
-**Illustrative stronger-privacy configuration** (assumed accountant result $\PrivacyBudget=$ `{python} PrivacyPriceAnalysis.eps_strong_str`): The scenario assumes per-example gradients are clipped to norm $\GradientClippingNorm= 1.0$, `{python} PrivacyPriceAnalysis.clip_fraction_pct_str` of updates are affected by clipping, and the noise multiplier is $\PrivacyNoiseMultiplier= 1.0$. It further assumes `{python} PrivacyPriceAnalysis.epochs_mult_str` more epochs, a training-cost increase from a GPT-3-scale baseline of `{python} PrivacyPriceAnalysis.base_cost_usd_str` to approximately `{python} PrivacyPriceAnalysis.cost_strong_usd_str`, and an accuracy drop of `{python} PrivacyPriceAnalysis.acc_drop_strong_pct_str`.
+**Illustrative stronger-privacy configuration** (assumed accountant result $\PrivacyBudget=$ `{python} PrivacyPriceAnalysis.eps_strong_str`): The scenario assumes per-example gradients are clipped to norm $\GradientClippingNorm= 1.0$, `{python} PrivacyPriceAnalysis.clip_fraction_pct_str` of per-example gradients are clipped, and the noise multiplier is $\PrivacyNoiseMultiplier= 1.0$. It further assumes `{python} PrivacyPriceAnalysis.epochs_mult_str` more epochs, a training-cost increase from a GPT-3-scale baseline of `{python} PrivacyPriceAnalysis.base_cost_usd_str` to approximately `{python} PrivacyPriceAnalysis.cost_strong_usd_str`, and an accuracy drop of `{python} PrivacyPriceAnalysis.acc_drop_strong_pct_str`.
 
 **Illustrative weaker-privacy configuration** (assumed accountant result $\PrivacyBudget=$ `{python} PrivacyPriceAnalysis.eps_mod_str`): The scenario assumes a noise multiplier of $\PrivacyNoiseMultiplier= 0.5$, training overhead of `{python} PrivacyPriceAnalysis.overhead_mod_pct_str`, and an accuracy drop of `{python} PrivacyPriceAnalysis.acc_drop_mod_pct_str`.
 

@@ -12,31 +12,32 @@ taxonomy_concepts:
   - mlsys.host-device-interconnect
   - mlsys.scale-up-interconnect
 title: The Sensor Fusion Stutter
-scenario: A perception prototype uses two GPUs to run sensor fusion models with a hard real-time deadline of 33ms. The models take 20ms to compute. The two GPUs must exchange 2 GB of feature map data over a PCIe Gen4 x16 bus with a practical bandwidth of 60 GB/s.
+scenario: A perception prototype uses two GPUs to run sensor fusion models with a hard real-time deadline of 33ms. The models take 20ms to compute. The two GPUs must symmetrically exchange 2 GB total of feature map data (1 GB in each direction simultaneously) over a full-duplex PCIe Gen4 x16 bus (32 GB/s per direction theoretical, 64 GB/s bidirectional aggregate; 30 GB/s per direction or 60 GB/s aggregate practical).
 question: Based on a napkin math calculation, what is the most likely cause of the ~33ms 'dark time' latency overhead?
 details:
   realistic_solution: |
-    The PCIe bus is the bottleneck. The calculation shows that transferring 2 GB of data over a 60 GB/s bus takes approximately 33.3ms, which perfectly accounts for the 'dark time'. PCIe is a general-purpose bus and is not optimized for the high-frequency, high-volume data exchanges required by multi-GPU model parallelism. The correct architectural solution is to specify a system with a dedicated, high-bandwidth interconnect like NVLink.
+    The PCIe bus is the bottleneck. PCIe Gen4 x16 provides 32 GB/s per direction theoretical (64 GB/s full-duplex aggregate), or 30 GB/s per direction (60 GB/s aggregate) practical as given. Exchanging 2 GB total split symmetrically (1 GB each way simultaneously) takes 1 GB / 30 GB/s = 33.3ms (2 GB / 60 GB/s aggregate), which accounts for the 'dark time' (a 2 GB one-way transfer would take at least 2 GB / 32 GB/s = 62.5ms). PCIe is a general-purpose bus and is not optimized for the high-frequency, high-volume data exchanges required by multi-GPU model parallelism. The correct architectural solution is to specify a system with a dedicated, high-bandwidth interconnect like NVLink.
   common_mistake: |
     **The Pitfall:** Blaming the OS scheduler or assuming the hardware bus has infinite bandwidth.
     **The Rationale:** Engineers underestimate the sheer volume of data exchanged during multi-GPU fusion and fail to perform a basic bandwidth calculation.
     **The Consequence:** Spending weeks optimizing compute kernels or OS settings when the fundamental bottleneck is the physical bus interconnect.
   napkin_math: |
     **Assumptions & Constraints:**
-    - Intermediate data payload: 2 GB.
-    - PCIe Gen4 x16 practical bandwidth: 60 GB/s.
+    - Intermediate data exchange: 2 GB total split symmetrically (1 GB per direction simultaneously).
+    - PCIe Gen4 x16 bandwidth: 32 GB/s per direction theoretical (64 GB/s bidirectional aggregate); given practical rate is 30 GB/s per direction (60 GB/s aggregate full-duplex).
     - Expected compute latency: 20ms.
 
     **Calculations:**
-    - Transfer time: 2 GB / 60 GB/s = 0.0333 seconds = 33.3 ms.
+    - Symmetric transfer time (practical): 1 GB / 30 GB/s per direction = 2 GB / 60 GB/s aggregate = 0.0333 seconds = 33.3 ms.
+    - Reference theoretical bounds at 32 GB/s per direction: 1 GB / 32 GB/s = 31.25 ms symmetric floor; a 2 GB one-way transfer would take at least 2 GB / 32 GB/s = 62.5 ms.
     - Total latency: 20 ms + 33.3 ms = 53.3 ms.
     - Dark time calculation: 53.3 ms - 20 ms = 33.3 ms.
 
     **Conclusion & Interpretation:**
-    - **Result: 33.3 ms transfer latency (I/O-Bound)**. The 33ms overhead is entirely caused by PCIe bus saturation.
+    - **Result: 33.3 ms transfer latency (I/O-Bound)**. The 33ms overhead is caused by PCIe Gen4 x16 full-duplex bus saturation during the symmetric 1 GB per-direction exchange.
   options:
     - The OS scheduler overhead for managing two GPUs is causing context switching delays.
-    - The PCIe bus is saturated; transferring 2 GB at the given 60 GB/s bandwidth takes ~33ms.
+    - The PCIe bus is saturated; symmetrically exchanging 2 GB total (1 GB per direction) at 30 GB/s per direction (60 GB/s aggregate) takes ~33ms.
     - The sensor ingress pipeline is using slow Ethernet, creating a data input bottleneck before the GPUs are even used.
     - The model is memory-bound, and the 33ms is due to slow HBM access on the GPUs.
   correct_index: 1

@@ -15,14 +15,17 @@ details:
   napkin_math: |
     **Assumptions & Constraints:**
     - IO Dims: [1, 256, 512], Weight: [512, 1024].
-    - NPU Peak: 45 TOPS INT8.
+    - NPU Peak: estimated 45 TOPS INT8; LPDDR5X peak bandwidth 77 GB/s.
+    - INT8 tensors; the input, weights and output each cross DRAM once (no on-chip reuse across calls).
 
     **Calculations:**
     - Base MACs = 256 * 512 * 1024 = 134.2 M MACs.
     - 2:4 Structured Sparse MACs = 134.2M / 2 = 67.1 M MACs.
-    - Dense Latency = 134.2M / 45T = ~0.003 ms.
-    - Sparse Latency = 67.1M / 45T = ~0.0015 ms.
+    - Dense compute floor = 134.2M MACs * 2 ops/MAC = 268.4M ops / 45T = ~0.006 ms.
+    - Sparse compute floor = 67.1M MACs * 2 ops/MAC = 134.2M ops / 45T = ~0.003 ms.
+    - Dense traffic = 131,072 B input + 524,288 B weights + 262,144 B output = 917,504 B; at 77 GB/s = ~0.012 ms.
+    - Sparse traffic = 131,072 B input + 262,144 B kept weights + 65,536 B 2:4 index metadata (2 bits per kept value) + 262,144 B output = 720,896 B; at 77 GB/s = ~0.009 ms.
 
     **Conclusion & Interpretation:**
-    - **Result: ~0.0015 ms (Compute-Bound)**. Structured sparsity physically collapses the MAC trajectory by 50%, enabling pure architectural acceleration.
+    - **Result: ~0.009 ms, memory-bound in both cases.** 2:4 sparsity halves the MACs (the compute floor falls from ~0.006 ms to ~0.003 ms), but the transfer floor falls only from ~0.012 ms to ~0.009 ms, because the input and output do not shrink and the kept weights carry index metadata. Under this traffic model ~0.009 ms is an idealized memory-bound lower bound. The ~0.003 ms ideal sparse compute floor can set the latency only when the remaining DRAM traffic fits inside that compute interval (at 77 GB/s, about 230 KB in 0.003 ms: a fresh 131 KB input fits if the weights and output stay on-chip) and the sparse kernel actually sustains the assumed 45 TOPS.
 last_modified: '2026-04-01'

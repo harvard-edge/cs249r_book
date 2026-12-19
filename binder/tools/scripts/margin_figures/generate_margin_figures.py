@@ -831,7 +831,8 @@ def ch07_reliability_ladder():
 
 
 @margin("07_evaluation", "margin_exposure_wall_ladder", "hierarchy-ladder",
-        sources=("DoorCycle.t_target", "MtbfCampaign.t_continuous", "ExposureWall.t_e6", ".t_e9"))
+        sources=("DoorCycle.t_target", "MtbfCampaign.t_continuous", "MtbfCampaign.rate",
+                 "ExposureWall.t_e6", ".t_e9", ".rate_e6", ".rate_e9"))
 def ch07_exposure_wall_ladder():
     # Failure-free exposure a zero-event test needs, from the door campaign's
     # 99.9 percent trial count (in test-cell hours) to the 1e-9 per hour wall
@@ -842,11 +843,14 @@ def ch07_exposure_wall_ladder():
     h_door = mag(D.t_target, "hour")
     h_mtbf = mag(M.t_continuous, "hour")
     h_e6, h_e9 = mag(E.t_e6, "hour"), mag(E.t_e9, "hour")
+    # Each tier's hazard-rate exponent comes from its rate, not a typed label
+    # (2026-12-18, Codex gate 26 S2-1).
+    x4, x6, x9 = (round(np.log10(mag(r, "1/hour"))) for r in (M.rate, E.rate_e6, E.rate_e9))
     fig, ax = new_fig("hierarchy-ladder")
     fig.set_size_inches(1.25, 1.5)
-    ladder(ax, [(f"$10^{{-9}}$/h\n{h_e9 / 1e9:.1f}" + r"$\times10^{9}$ h", h_e9),
-                (f"$10^{{-6}}$/h\n{h_e6 / 1e6:.1f}" + r"$\times10^{6}$ h", h_e6),
-                (f"$10^{{-4}}$/h\n{h_mtbf:,.0f} h", h_mtbf), (f"door 99.9%\n{h_door:.1f} h", h_door)],
+    ladder(ax, [(f"$10^{{{x9}}}$/h\n{h_e9 / 1e9:.1f}" + r"$\times10^{9}$ h", h_e9),
+                (f"$10^{{{x6}}}$/h\n{h_e6 / 1e6:.1f}" + r"$\times10^{6}$ h", h_e6),
+                (f"$10^{{{x4}}}$/h\n{h_mtbf:,.0f} h", h_mtbf), (f"door 99.9%\n{h_door:.1f} h", h_door)],
            domain="time")
     return fig, [f"{h_door:.1f} hours", f"{h_mtbf:,.0f} hours", f"{h_e6 / 1e6:.1f} million hours",
                  f"{h_e9 / 1e9:.1f} billion hours"]

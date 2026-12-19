@@ -103,7 +103,7 @@ IllustrativeMemoryWall = _st.GrowthGapScenario(
 
 AlwaysOnObjectDetectorPhone = _st.BatteryBudgetScenario(
     name="An always-on object detector on a phone",
-    description="A background detector drawing 2 W continuously against a 15 Wh battery and a day.",
+    description="A background detector drawing 2 W continuously against an iPhone 15 Pro battery (12.7 Wh) and a day.",
     battery_energy=_Hardware.Mobile.iPhone15Pro.battery_capacity,
     power_draw=_ReferenceStats.MobilePower.ObjectDetector,
     required_runtime=Q_(24, "hour"),  # scenario assumption: a full day of use
@@ -160,7 +160,7 @@ EnergyPerInferenceTiers = _st.EnergyPerInferenceScenario(
 
 RadioUploadVsMobileNetV2 = _st.OffloadEnergyScenario(
     name="Sending 1 MB by radio against one MobileNetV2 inference on the phone",
-    description="Wi-Fi/LTE transmission energy against the NPU alone and against the whole phone.",
+    description="5G transmission energy against the NPU alone and against the whole phone.",
     payload=Q_(1, "MB"),  # scenario assumption: one raw sensor payload
     transmit_energy_per_byte=_NetworkEnergy.Per5gMb,
     local_run=MobileNetV2PhoneBatch1,

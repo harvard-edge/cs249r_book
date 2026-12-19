@@ -146,6 +146,7 @@ class InfraSetup:
     check(Systems.Fabrics.InfiniBand_NDR.bandwidth.to(Gbps).magnitude == 400, "Caption quotes 400 Gb/s NDR per port")
     check(abs(_fleet_mtbf.to(hour).magnitude - 2) < 0.05, "Caption quotes MTBF ~2 hours at 25K GPUs")
     check(_campus_power.to(MW).magnitude == 100, "Caption quotes a ~100 MW facility")
+    check(ref_cluster.node.accelerators_per_node == 8 and ref_cluster.node.accelerator == _h100, "Reference nodes contain eight H100s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(m_frontier.parameters)
@@ -297,6 +298,8 @@ class WaferScaleSpecs:
     """Cerebras WSE-3 (CS-3) core count, on-wafer SRAM, and memory bandwidth."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    wafer_diameter_mm = 300  # assumption: nominal wafer diameter for the WSE-3 comparison
+    cs2_delivery_kw = 23  # @Cerebras2021, CS-2 power delivery to WSE-2
     wse = Hardware.Cloud.Cerebras_CS3
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -305,6 +308,9 @@ class WaferScaleSpecs:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(wse.compute.core_count == 900_000, "WSE-3 core count should be 900,000")
     check(wse.memory.capacity.to(GiB).magnitude == 44, "WSE-3 SRAM should be the 44 GB nameplate")
+    check(wafer_diameter_mm == 300, "Wafer diameter matches prose")
+    check(cs2_delivery_kw == 23, "CS-2 power delivery matches the quoted limit")
+    check(round(wse.memory.bandwidth.to(PB / second).magnitude) == 21, "WSE-3 alt text quotes 21 PB/s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     core_count_str = fmt_count(wse.compute.core_count, precision=0, commas=True)
@@ -361,6 +367,7 @@ class ReticleLimitRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(reticle_limit.to(millimeter**2).magnitude) == 858, "Reticle limit should be 26 x 33 mm = 858 mm^2.")
     check(b200_equivalent_area > reticle_limit, "B200 dual-die equivalent area should exceed a single reticle exposure.")
+    check(b200_dies == 2, "B200 package uses two dies")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     reticle_limit_mm2_str = fmt_area(reticle_limit, unit=millimeter**2, commas=False)
@@ -414,6 +421,7 @@ class A100Specs:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(flops_fp16_tc.to(TFLOP / second).magnitude > 300, "A100 FP16 Tensor should be > 300 TFLOP/s")
     check(tdp.to(watt).magnitude == 400, "A100 SXM TDP should be 400 W")
+    check(nvlink == 2 * Hardware.Cloud.V100.nvlink.bandwidth, "Ampere doubles Volta NVLink")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     flops_fp16_tflop_per_s_str = fmt_flop_rate(flops_fp16_tc, unit=TFLOP / second, precision=0, commas=False)
@@ -569,6 +577,7 @@ class B200PerformanceScenario:
     check(fp8_flops.to(TFLOP / second).magnitude > 4000, "B200 should exceed 4,000 TFLOP/s FP8")
     check(tdp.to(watt).magnitude == 1000, "B200 TDP should be 1,000 W")
     check(nvlink.to(GB / second).magnitude == 1800, "B200 NVLink bandwidth should be 1,800 GB/s")
+    check(fp8_flops > Hardware.Cloud.B200.compute.peak_flops, "B200 dense FP16 peak trails FP8")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp8_tflop_per_s_str = fmt_flop_rate(fp8_flops, unit=TFLOP / second, precision=0, commas=True)
@@ -601,6 +610,7 @@ class B200NvlinkRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(die_to_die > Hardware.Cloud.B200.nvlink.bandwidth, "B200 die-to-die link should exceed its NVLink total")
+    check(Hardware.Cloud.B200.nvlink.bandwidth == 2 * Hardware.Cloud.H100.nvlink.bandwidth, "Blackwell doubles Hopper NVLink")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.B200.nvlink.bandwidth, unit=GB / second, precision=0, commas=False)
@@ -616,28 +626,72 @@ Each generation thus targeted the bottleneck its predecessor exposed. Volta adde
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ V100 TABLE RECAP
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: V100 row and caption of @tbl-gpu-evolution.
+# │ Context: V100 row and caption of @tbl-gpu-evolution, and the V100-to-B200
+# │          growth multiples in the paragraph after it.
 # │ Goal:    Plumb the V100 (Volta, 2017) reference specifications for the GPU
 # │          evolution table.
-# │ Show:    The V100's dense FP16 peak, TDP, and NVLink bandwidth.
-# │ How:     Read Hardware.Cloud.V100 and format its registry fields.
+# │ Show:    The V100's dense FP16 peak, TDP, and NVLink bandwidth; the
+# │          A100-to-H100 NVLink step; V100-to-B200 compute, bandwidth, and TDP
+# │          growth multiples.
+# │ How:     Read Hardware.Cloud.V100 and format its registry fields; divide
+# │          the later generations' registry values by the earlier ones.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_bandwidth, fmt_flop_rate, fmt_power
+from mlsysim.fmt import check, fmt_bandwidth, fmt_flop_rate, fmt_multiple, fmt_power
 
 class V100TableRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h_v100 = Hardware.Cloud.V100
+    h_b200 = Hardware.Cloud.B200
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the outputs format registry fields directly.
+    a100_to_h100_nvlink = (Hardware.Cloud.H100.nvlink.bandwidth / Hardware.Cloud.A100.nvlink.bandwidth).to("").magnitude
+    compute_growth = (h_b200.compute.peak_flops / h_v100.compute.peak_flops).to("").magnitude
+    bandwidth_growth = (h_b200.memory.bandwidth / h_v100.memory.bandwidth).to("").magnitude
+    tdp_growth = (h_b200.tdp / h_v100.tdp).to("").magnitude
+    # FLOP-per-byte gap of each generation relative to the V100 (the shaded band)
+    _v100_intensity = h_v100.compute.peak_flops / h_v100.memory.bandwidth
+    a100_gap = (Hardware.Cloud.A100.compute.peak_flops / Hardware.Cloud.A100.memory.bandwidth / _v100_intensity).to("").magnitude
+    h100_gap = (Hardware.Cloud.H100.compute.peak_flops / Hardware.Cloud.H100.memory.bandwidth / _v100_intensity).to("").magnitude
+    b200_gap = compute_growth / bandwidth_growth
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No guard: the outputs restate registry fields with no prose claim to bound.
+    check(h100_gap > 1.5 * a100_gap, "fig-alt: the gap widens sharply between the A100 and the H100")
+    check(0.9 * h100_gap < b200_gap < h100_gap, "fig-alt: the gap narrows slightly at the B200")
+    check(abs(a100_to_h100_nvlink - 1.5) < 0.05, f"Caption: smaller A100-to-H100 NVLink step than the doublings, got {a100_to_h100_nvlink:.2f}x")
+    check(compute_growth > bandwidth_growth > tdp_growth, "Compute should outgrow bandwidth, which should outgrow TDP")
+    check(
+        round(compute_growth / bandwidth_growth) == 2,
+        f"Prose and fig-alt: each byte feeds about twice as many operations, got {compute_growth / bandwidth_growth:.2f}x",
+    )
+    check(
+        5 < compute_growth / tdp_growth < 6,
+        f"Prose: more than five times (fivefold) the peak operations per watt, got {compute_growth / tdp_growth:.2f}x",
+    )
+    check(
+        1 < a100_to_h100_nvlink < 2
+        and Hardware.Cloud.A100.nvlink.bandwidth == 2 * h_v100.nvlink.bandwidth
+        and h_b200.nvlink.bandwidth == 2 * Hardware.Cloud.H100.nvlink.bandwidth,
+        "Only the middle NVLink increase falls short of doubling",
+    )
+    check(
+        h_v100.nvlink.direction
+        == Hardware.Cloud.A100.nvlink.direction
+        == Hardware.Cloud.H100.nvlink.direction
+        == h_b200.nvlink.direction
+        == "bidirectional_total"
+        and all(h.nvlink.bandwidth == 2 * h.nvlink.bandwidth_per_direction for h in (h_v100, Hardware.Cloud.A100, Hardware.Cloud.H100, h_b200)),
+        "All NVLink totals must be bidirectional",
+    )
+    check((round(compute_growth), round(bandwidth_growth, 1), round(tdp_growth, 1)) == (18, 8.9, 3.3), "All endpoint labels must agree with the plot")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     flops_fp16_tflop_per_s_str = fmt_flop_rate(h_v100.compute.peak_flops, unit=TFLOP / second, precision=0, commas=False)
     tdp_w_str = fmt_power(h_v100.tdp, unit=watt, precision=0, commas=False)
     nvlink_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.V100.nvlink.bandwidth, unit=GB / second, precision=0, commas=False)
+    a100_to_h100_nvlink_mult_str = fmt_multiple(a100_to_h100_nvlink, precision=1, commas=False)
+    compute_growth_mult_str = fmt_multiple(compute_growth, precision=0, commas=False)
+    bandwidth_growth_mult_str = fmt_multiple(bandwidth_growth, precision=1, commas=False)
+    tdp_growth_mult_str = fmt_multiple(tdp_growth, precision=1, commas=False)
 ```
 
 | **Architecture**     | **Year** |    **Key innovation**   |                         **Peak tensor**                         |                   **TDP**                    |             **NVLink BW (bidirectional)**              |
@@ -647,11 +701,11 @@ class V100TableRecap:
 | **Hopper** (H100)    |   2022   | Transformer Engine, FP8 | `{python} H100PerformanceScenario.h100_fp8_tflop_per_s_str` FP8 |        `{python} H100Specs.tdp_w_str`        |        `{python} H100Specs.nvlink_gb_per_s_str`        |
 | **Blackwell** (B200) |   2024   |    Dual-die, NVLink 5   |    `{python} B200PerformanceScenario.fp8_tflop_per_s_str` FP8   | `{python} B200PerformanceScenario.tdp_w_str` | `{python} B200PerformanceScenario.nvlink_gb_per_s_str` |
 
-: **NVIDIA GPU Architecture Evolution**: Each generation introduces architectural features targeted at the dominant ML workload pattern of its era. Efficiency rises substantially but unevenly across generations, while bidirectional NVLink bandwidth increases from `{python} V100TableRecap.nvlink_gb_per_s_str` on V100 to `{python} B200PerformanceScenario.nvlink_gb_per_s_str` on B200, with a smaller 1.5$\times$ A100-to-H100 step between the larger doubling jumps; these bidirectional totals are twice the per-direction link rates (such as the per-direction H100 figure in @fig-wafer-scale-engine). {#tbl-gpu-evolution}
+: **NVIDIA GPU Architecture Evolution**: Each generation introduces architectural features targeted at the dominant ML workload pattern of its era. Efficiency rises substantially but unevenly across generations, while bidirectional NVLink bandwidth increases from `{python} V100TableRecap.nvlink_gb_per_s_str` on V100 to `{python} B200PerformanceScenario.nvlink_gb_per_s_str` on B200, with a smaller `{python} V100TableRecap.a100_to_h100_nvlink_mult_str` A100-to-H100 step between the larger doubling jumps; these bidirectional totals are twice the per-direction link rates (such as the per-direction H100 figure in @fig-wafer-scale-engine). {#tbl-gpu-evolution}
 
-Because accelerator generations turn over faster than the facility that houses them, a data center must anticipate refresh cycles before the first rack arrives. Those generations also changed interconnect capacity and power (@tbl-gpu-evolution). From V100 to B200, dense FP16 throughput rose 18$\times$, memory bandwidth 8.9$\times$, and thermal design power (TDP) 3.3$\times$ (@fig-gpu-scaling-trends). These are growth multiples over the whole span, not annual rates, and their ratios carry the planning lesson. Each byte delivered from memory must now feed about twice as many operations, and each watt of the power allowance supplies more than five times as many peak operations. That first ratio raises the data reuse a workload needs to approach peak throughput. Even with the fivefold gain in peak operations per watt, reaching the 18$\times$ compute multiple still required raising per-device TDP by 3.3$\times$, and that higher per-device wattage multiplied by device count sets the rack load. A facility that replaces accelerators one for one to gain compute density therefore outruns both its memory delivery and its cooling envelope.
+Because accelerator generations turn over faster than the facility that houses them, a data center must anticipate refresh cycles before the first rack arrives. Those generations also changed interconnect capacity and power (@tbl-gpu-evolution). From V100 to B200, dense FP16 throughput rose `{python} V100TableRecap.compute_growth_mult_str`, memory bandwidth `{python} V100TableRecap.bandwidth_growth_mult_str`, and thermal design power (TDP) `{python} V100TableRecap.tdp_growth_mult_str` (@fig-gpu-scaling-trends). These are growth multiples over the whole span, not annual rates, and their ratios carry the planning lesson. Each byte delivered from memory must now feed about twice as many operations, and each watt of the power allowance supplies more than five times as many peak operations. That first ratio raises the data reuse a workload needs to approach peak throughput. Even with the fivefold gain in peak operations per watt, reaching the `{python} V100TableRecap.compute_growth_mult_str` compute multiple still required raising per-device TDP by `{python} V100TableRecap.tdp_growth_mult_str`, and that higher per-device wattage multiplied by device count sets the accelerator share of the rack load. A facility that replaces accelerators one for one to gain compute density therefore risks outrunning both its memory delivery and its cooling envelope.
 
-::: {#fig-gpu-scaling-trends fig-env="figure" fig-pos="htb" fig-cap="**Compute, Bandwidth, and Power Scale at Three Different Rates**: Dense FP16 Tensor throughput, memory bandwidth, and thermal design power for NVIDIA data center accelerators, normalized to the V100 on a log scale, where the shaded gap between the compute and bandwidth lines is the growth in arithmetic intensity a kernel needs to stay compute-bound. Compute rises 18$\times$, bandwidth 8.9$\times$, and TDP 3.3$\times$, so the endpoint gains in arithmetic exceed the gains in memory bandwidth and power allowance. These are peak specifications, not measured application throughput. Specifications come from the MLSysIM hardware registry." fig-alt="Line chart on a logarithmic growth axis with points placed at their release years, V100 (2017), A100 (2020), H100 (2022), and B200 (2024), so each slope is a growth rate per year. Series are labeled directly at their right ends: dense FP16 Tensor throughput reaching 18 times, memory bandwidth 8.9 times, and dashed thermal design power 3.3 times. The region between the throughput and bandwidth lines is shaded and widens after the A100; a leader into it reads about 2 times FLOP per byte."}
+::: {#fig-gpu-scaling-trends fig-env="figure" fig-pos="htb" fig-cap="**Compute, Bandwidth, and Power Scale at Three Different Rates**: Dense FP16 Tensor throughput, memory bandwidth, and thermal design power for NVIDIA data center accelerators, normalized to the V100 on a log scale, where the shaded gap between the compute and bandwidth lines is the growth in arithmetic intensity a kernel needs to stay compute-bound. Compute rises `{python} V100TableRecap.compute_growth_mult_str`, bandwidth `{python} V100TableRecap.bandwidth_growth_mult_str`, and TDP `{python} V100TableRecap.tdp_growth_mult_str`, so the endpoint gains in arithmetic exceed the gains in memory bandwidth and power allowance. These are peak specifications, not measured application throughput. Specifications come from the MLSysIM hardware registry." fig-alt="Line chart on a logarithmic growth axis with points placed at their release years, V100 (2017), A100 (2020), H100 (2022), and B200 (2024), so each slope is a growth rate per year. Series are labeled directly at their right ends: dense FP16 Tensor throughput reaching 18 times, memory bandwidth 8.9 times, and dashed thermal design power 3.3 times. The region between the throughput and bandwidth lines is shaded, widens sharply between the A100 and the H100, and narrows slightly at the B200; a leader into it reads about 2 times FLOP per byte."}
 
 ```{python}
 #| echo: false
@@ -841,6 +895,12 @@ class GpuEfficiencyTableRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(_v100_eff < _a100_eff < _h100_eff < _b200_eff, "Power efficiency must increase monotonically across generations")
     check(5.0 < (_b200_eff / _v100_eff).magnitude < 6.0, f"B200 vs V100 expected ~5.4x, got {(_b200_eff / _v100_eff).magnitude}")
+    check(
+        _b200_eff > 5 * _v100_eff
+        and max(_a100_eff / _v100_eff, _h100_eff / _a100_eff, _b200_eff / _h100_eff)
+        > min(_a100_eff / _v100_eff, _h100_eff / _a100_eff, _b200_eff / _h100_eff),
+        "More than fivefold overall with unequal step ratios",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v100_efficiency_tflop_per_s_per_w_str = fmt_compute_efficiency(_v100_eff, unit=TFLOP / second / watt, precision=2, commas=False)
@@ -1034,6 +1094,42 @@ class FlopsPerWattTrend:
     check(1.1 <= annual <= 1.3, f"Prose says about 1.2x per year, got {annual:.2f}.")
     check(3.5 <= doubling_years <= 4.5, f"Prose says doubling about every four years, got {doubling_years:.1f}.")
     check(5 <= v100_to_b200 <= 6, f"Prose says V100 to B200 is about 5.4x, got {v100_to_b200:.1f}.")
+    check(
+        next(int(r["release_date"][:4]) for r in rows if r["device"] == "NVIDIA B200")
+        - next(int(r["release_date"][:4]) for r in rows if r["device"] == "NVIDIA Tesla V100 SXM2")
+        == 7
+        and v100_to_b200 > annual**7,
+        "NVIDIA endpoints span seven years and outgrow the fit",
+    )
+    check(
+        "2017 onward" in viz.load_series("vol2/02_compute_infrastructure/data/accelerator_flops_per_watt.csv").provenance["notes"],
+        "Epoch selection must document the 2017 start",
+    )
+    check(
+        all(
+            r["tdp_w"] and r["fp16_tensor_flops"] and math.isclose(r["flops_per_w"], r["fp16_tensor_flops"] / r["tdp_w"], rel_tol=1e-6) for r in rows
+        ),
+        "Every point must represent dense throughput per watt",
+    )
+    check(
+        min(r["release_date"][:4] for r in rows) == "2017" and max(r["release_date"][:4] for r in rows) == "2026",
+        "Epoch release window must match the plot",
+    )
+    check(round(annual, 1) == 1.2, "Annual fit must round to the alt text")
+    check(
+        (
+            round(_series_ratio(rows, "NVIDIA Tesla V100 SXM2"), 2),
+            round(_series_ratio(rows, "NVIDIA A100 SXM4 40 GB"), 2),
+            round(_series_ratio(rows, "NVIDIA H100 SXM5 80GB"), 1),
+            round(_series_ratio(rows, "NVIDIA B200"), 2),
+        )
+        == (0.42, 0.78, 1.4, 2.25),
+        "Four labeled points must round to the alt text",
+    )
+    check(
+        len(table) == 4 and (lambda names, keys: all(names.count(k) == 1 for k in keys))([r["device"] for r in rows], [t[2] for t in table]),
+        "Each highlighted SKU must occur exactly once",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     device_count_str = fmt_int(len(rows))
@@ -1044,7 +1140,7 @@ class FlopsPerWattTrend:
     v100_to_b200_mult_str = fmt_multiple(round(v100_to_b200, 1))
 ```
 
-The four generations in @tbl-power-efficiency sit on a broader and slower trend. Across the `{python} FlopsPerWattTrend.device_count_str` accelerator models released since 2017 for which Epoch AI records both a dense FP16 tensor rate and a TDP, from every major vendor, peak arithmetic per watt improved about `{python} FlopsPerWattTrend.annual_mult_str` per year, doubling roughly every `{python} FlopsPerWattTrend.doubling_years_str` years (@fig-flops-per-watt-trend) [@epochai2026hardware]. The leading NVIDIA parts improved faster, `{python} FlopsPerWattTrend.v100_to_b200_mult_str` from the V100 to the B200 in seven years (the fixed-precision gain noted earlier), because frontier devices adopt new process nodes and tensor formats first. A fleet on a `{python} FlopsPerWattTrend.refresh_years_str`-year refresh cycle therefore gains about `{python} FlopsPerWattTrend.per_refresh_mult_str` in peak arithmetic per watt each cycle on the broad trend. This ratio predicts the workload gain only if both generations sustain the same fraction of peak throughput and draw the same fraction of rated power.
+The four generations in @tbl-power-efficiency sit on a broader and slower trend. Across the `{python} FlopsPerWattTrend.device_count_str` accelerator entries since 2017 in the Epoch AI sample with a dense FP16 or BF16 tensor rate and a published or estimated TDP, peak arithmetic per watt improved about `{python} FlopsPerWattTrend.annual_mult_str` per year, doubling roughly every `{python} FlopsPerWattTrend.doubling_years_str` years (@fig-flops-per-watt-trend) [@epochai2026hardware]. The leading NVIDIA parts improved faster, `{python} FlopsPerWattTrend.v100_to_b200_mult_str` from the V100 to the B200 in seven years (the fixed-precision gain noted earlier), because frontier devices adopt new process nodes and tensor formats first. A fleet on a `{python} FlopsPerWattTrend.refresh_years_str`-year refresh cycle therefore gains about `{python} FlopsPerWattTrend.per_refresh_mult_str` in peak arithmetic per watt each cycle on the broad trend. This ratio predicts the workload gain only if both generations sustain the same fraction of peak throughput and draw the same fraction of rated power.
 
 ::: {.column-margin .margin-pointer}
 ↪ How these peak ratios screen a fleet refresh decision is developed in @sec-ml-operations-scale-power-efficiency.
@@ -1138,8 +1234,8 @@ Faster per-chip arithmetic leaves a cluster stalled if inter-chip collectives st
 # │ Show: BF16 peak, HBM capacity (branded 95 GB label of a 95 GiB part),
 # │       and HBM bandwidth for the pod-scale training discussion.
 # │ How: Read Hardware.Cloud.TPUv1..TPUv5p compute, memory, and ICI specs.
-# │      TPU v2 ICI bandwidth stays a table literal because the v2 ICI link
-# │      is not yet in the registry. The v3 peak is the per-chip
+# │      TPU v2 ICI is the registry's Jouppi 2020 Table 3 figure (added
+# │      2026-12-18; it was a table literal). The v3 peak is the per-chip
 # │      Jouppi 2020 Table 3 figure held by Hardware.Cloud.TPUv3.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -1152,8 +1248,12 @@ class TpuV5pRecap:
     v3 = Hardware.Cloud.TPUv3
     v4 = Hardware.Cloud.TPUv4
     v5p = Hardware.Cloud.TPUv5p
+    cores_per_chip = 2  # Google Cloud TPU v5p documentation, TensorCores per chip
+    mxus_per_core = 4  # Google Cloud TPU system architecture, v5p MXUs per TensorCore
+    mxu_side = 128  # Google Cloud TPU system architecture, v5p square MXU dimension
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    v2_ici_one_dir = v2.nvlink.bandwidth_per_direction
     v3_ici_one_dir = v3.nvlink.bandwidth_per_direction
     v4_ici_one_dir = v4.nvlink.bandwidth_per_direction
     v5p_ici_one_dir = v5p.nvlink.bandwidth_per_direction
@@ -1166,6 +1266,7 @@ class TpuV5pRecap:
     check(v3.compute.peak_flops < v4.compute.peak_flops, "TPU v3 peak must be the per-chip figure, below TPU v4")
     check(v3.nvlink.direction == "per_direction", "TPU v3 ICI is stored per direction, matching the table column")
     check(v3_pod_peak.to(PFLOP / second).magnitude > 100, "Prose says a TPU v3 pod exceeds 100 PFLOP/s")
+    check((cores_per_chip, mxus_per_core, mxu_side) == (2, 4, 128), "TPU core and MXU geometry must match prose")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v1_int8_tops_str = fmt_ops_rate(v1.compute.peak_flops, unit=TOPS, precision=0, commas=False)
@@ -1175,6 +1276,7 @@ class TpuV5pRecap:
     v2_hbm_gb_str = fmt_memory_capacity(v2.memory.capacity, unit=GiB, precision=0, commas=False)
     v3_hbm_gb_str = fmt_memory_capacity(v3.memory.capacity, unit=GiB, precision=0, commas=False)
     v4_hbm_gb_str = fmt_memory_capacity(v4.memory.capacity, unit=GiB, precision=0, commas=False)
+    v2_ici_gb_per_s_str = fmt_bandwidth(v2_ici_one_dir, unit=GB / second, precision=0, commas=False)
     v3_ici_gb_per_s_str = fmt_bandwidth(v3_ici_one_dir, unit=GB / second, precision=0, commas=False)
     v4_ici_gb_per_s_str = fmt_bandwidth(v4_ici_one_dir, unit=GB / second, precision=0, commas=False)
     v3_pod_chips_str = fmt(v3_pod_chips, precision=0, commas=True)
@@ -1195,7 +1297,7 @@ The TPU v5p\index{TPU!v5p} (2023) continued this pod-scale design for high-end t
 | **Generation** | **Year** |     **Key innovation**     |              **Peak BF16**               |               **HBM**                |    **ICI BW (aggregate, one direction)**    |
 |:---------------|:--------:|:--------------------------:|:----------------------------------------:|:------------------------------------:|:-------------------------------------------:|
 | **TPU v1**     |   2015   | Systolic array (inference) | `{python} TpuV5pRecap.v1_int8_tops_str`* |                  —                   |                      —                      |
-| **TPU v2**     |   2017   |   High-bandwidth memory    |    `{python} TpuV5pRecap.v2_bf16_str`    | `{python} TpuV5pRecap.v2_hbm_gb_str` |                   248 GB/s                  |
+| **TPU v2**     |   2017   |   High-bandwidth memory    |    `{python} TpuV5pRecap.v2_bf16_str`    | `{python} TpuV5pRecap.v2_hbm_gb_str` |  `{python} TpuV5pRecap.v2_ici_gb_per_s_str` |
 | **TPU v3**     |   2018   | Liquid cooling, pod scale  |    `{python} TpuV5pRecap.v3_bf16_str`    | `{python} TpuV5pRecap.v3_hbm_gb_str` |  `{python} TpuV5pRecap.v3_ici_gb_per_s_str` |
 | **TPU v4**     |   2021   | Optical switch, SparseCore |    `{python} TpuV5pRecap.v4_bf16_str`    | `{python} TpuV5pRecap.v4_hbm_gb_str` |  `{python} TpuV5pRecap.v4_ici_gb_per_s_str` |
 | **TPU v5p**    |   2023   |     Larger pods, HBM2e     |   `{python} TpuV5pRecap.peak_bf16_str`   |  `{python} TpuV5pRecap.hbm_gb_str`   | `{python} TpuV5pRecap.v5p_ici_gb_per_s_str` |
@@ -1266,6 +1368,7 @@ class TensorCoreTdpRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: the outputs restate registry peaks; the ratio is quoted without a bound.
+    check(abs((_fp8_tc / _fp16_tc).to("").magnitude - 2) < 0.05 and _tc_vs_cuda > 2, "FP8 doubles FP16 and Tensor Cores lead CUDA")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tc_tflop_per_s_str = fmt_flop_rate(_fp16_tc, unit=TFLOPs / second, precision=0, commas=False)
@@ -1325,6 +1428,7 @@ class MemoryBandwidthIntroRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(token_floor > 100 * millisecond, "Prose claims a latency floor of over 100 ms per token")
+    check(weights_fp16 > Hardware.Cloud.H100.memory.capacity, "FP16 weights exceed actual HBM")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_bw_tb_per_s_str = fmt_bandwidth(h100_bw, unit=TB / second, precision=2, commas=False)
@@ -1341,7 +1445,7 @@ That floor reflects a structural divergence. Transistor scaling has multiplied l
 
 Three levers ease that constraint. Sharding spreads the weights across more memory paths, so each path streams fewer bytes. Quantization shrinks the bytes themselves. Reuse lets each fetched byte feed more arithmetic, which batching and on-chip tiling make possible. The Roofline Model, recapped for one machine in @sec-appdx-dam-taxonomy-roofline, tests whether the resulting data supply can feed the arithmetic units. Its ridge point, peak arithmetic divided by memory bandwidth, is the number of operations a kernel must perform per byte fetched before arithmetic rather than memory becomes the limit. The ridge point recurs throughout the analysis below, and @sec-compute-roofline evaluates it for the H100. Where each architecture places its bytes sets how much bandwidth those levers can draw on (@fig-accelerator-memory-tier-map), because moving the active working set closer to arithmetic increases available bandwidth while reducing the capacity that can reside there.
 
-::: {#fig-accelerator-memory-tier-map fig-env="figure" fig-pos="htb" fig-cap="**Accelerator Memory Tiers**: Peak memory bandwidth and capacity separate local-SRAM designs (solid stars), HBM accelerators (half-tone filled circles), and edge and shared-LPDDR devices (hollow squares); all three are memory, so they share one hue and differ by marker. The dotted arrow marks the design trade-off: moving data closer to compute raises bandwidth but reduces capacity." fig-alt="Log-log scatter plot of memory capacity in gigabytes vs. peak memory bandwidth. All markers use one blue memory hue, and a shaded region encloses each cluster in three clearly stepped tints, darkest for the tier nearest compute: solid stars for local-SRAM designs at low capacity and very high bandwidth, with the outlying WSE-3 wafer in its own small region near 44 GB, half-tone filled circles for HBM accelerators at tens to hundreds of gigabytes and lower bandwidth, and hollow squares for edge and shared-LPDDR devices at the lowest bandwidth. A dotted arrow points from the HBM cluster toward the SRAM cluster, labeled closer to compute: more bandwidth, less capacity."}
+::: {#fig-accelerator-memory-tier-map fig-env="figure" fig-pos="htb" fig-cap="**Accelerator Memory Tiers**: Peak memory bandwidth and capacity separate local-SRAM designs (solid stars), HBM accelerators (half-tone filled circles), and edge and shared-LPDDR devices (hollow squares); all three are memory, so they share one hue and differ by marker. The dotted arrow marks the design trade-off: moving data closer to compute raises bandwidth but reduces capacity." fig-alt="Log-log scatter plot of memory capacity in gigabytes vs. peak memory bandwidth. All markers use one blue memory hue, and a shaded region encloses each cluster in three clearly stepped tints, darkest for the tier nearest compute. Solid stars mark local-SRAM designs at low capacity and very high bandwidth, with the outlying WSE-3 wafer in its own small region near 44 GB. Half-tone filled circles mark HBM accelerators at tens to hundreds of gigabytes and lower bandwidth, and hollow squares mark edge and shared-LPDDR devices at the lowest bandwidth. A dotted arrow points from the HBM cluster toward the SRAM cluster, labeled closer to compute: more bandwidth, less capacity."}
 
 ```{python}
 #| echo: false
@@ -1624,6 +1728,7 @@ class ArchetypeCEdgeTier:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(sustained_high.to(watt).magnitude <= 5, "Prose says a few watts sustained")
     check(100 < tdp_ratio < 1000, "Prose says roughly two orders of magnitude below one H100")
+    check(sustained_low < sustained_high, "Phone power range must ascend")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sustained_low_w_str = fmt_power(sustained_low, unit=watt, precision=0, commas=False)
@@ -1652,22 +1757,33 @@ Within the data center tiers, HBM moves memory onto the accelerator package, buy
 # │ Show:    The H100's FP8 peak, HBM capacity, and memory bandwidth.
 # │ How:     Read Hardware.Cloud.H100 and format its registry fields.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_bandwidth, fmt_memory_capacity
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_memory_capacity
 
 class MemoryBandwidthCacheRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100 = Hardware.Cloud.H100
+    mem = Hardware.Tech.Memory  # Horowitz 45 nm SRAM reads are per 32-bit word
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the outputs format registry fields directly.
+    # SRAM-energy footnote: per-bit read energy of the 8 KB and 32 KB arrays,
+    # against the per-bit HBM2 access energy.
+    sram_8kb_pj_per_bit = mem.SRAM_8KB.energy_per_access.to(pJ).magnitude / 32
+    sram_32kb_pj_per_bit = mem.SRAM_32KB.energy_per_access.to(pJ).magnitude / 32
+    hbm2_pj_per_bit = mem.HBM2_AccessEnergy2017.energy_per_byte.to(pJ / byte).magnitude / 8
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No guard: the outputs restate registry fields with no prose claim to bound.
+    check(hbm2_pj_per_bit / sram_32kb_pj_per_bit > 10, "Footnote: HBM2 per bit costs an order of magnitude more than SRAM.")
+    check(round(h100.memory.capacity.to(GiB).magnitude) == 80, "H100 nameplate must match the node drawing")
+    check(sram_8kb_pj_per_bit < sram_32kb_pj_per_bit, "SRAM energy endpoints must ascend")
+    check(round(hbm2_pj_per_bit) == 4, "HBM energy must round to 4 pJ per bit")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp8_tflop_per_s_str = fmt_flop_rate(h100.compute.precision_flops["fp8"], unit=TFLOP / second, precision=0, commas=True)
     h100_mem_gb_str = fmt_memory_capacity(h100.memory.capacity, unit=GiB, precision=0, commas=False)
     h100_bw_tb_per_s_str = fmt_bandwidth(h100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
+    sram_8kb_pj_per_bit_str = fmt(sram_8kb_pj_per_bit, precision=2, commas=False)
+    sram_32kb_pj_per_bit_str = fmt(sram_32kb_pj_per_bit, precision=2, commas=False)
+    hbm2_pj_per_bit_str = fmt_int(round(hbm2_pj_per_bit))
 ```
 
 HBM\index{HBM!bandwidth wall} increases that data supply within the package,[^fn-hbm-memory-origin] yet even on-package memory faces a steep delivery-to-compute gap when operand reuse is low. An H100 can execute `{python} MemoryBandwidthCacheRecap.h100_fp8_tflop_per_s_str` of low-precision matrix arithmetic, but the batch-1 weight-streaming example for our `{python} InfraSetup.frontier_params_b_str` model supplies too little reuse to approach that peak. In a bandwidth-floor model its arithmetic units would use well under 1 percent of the matrix peak while the weights stream in. The limiting resource is the speed of *delivery* relative to *multiplication*. Once weights fit through sharding or compression, the serving path must still deliver the active shards at the required rate, and additional arithmetic capacity alone does not raise a binding bandwidth ceiling.
@@ -1678,7 +1794,7 @@ HBM is the bottom on-package tier of the accelerator memory hierarchy, beneath t
 ↪ The single-accelerator memory hierarchy, from registers and shared memory through HBM to host memory, is collected for reference in @sec-appdx-dam-taxonomy-memory-hierarchy.
 :::
 
-[^fn-sram-energy-efficiency]: **SRAM energy (pJ/bit)**\index{SRAM!energy efficiency}: Reading a bit from an 8--32 KB on-chip SRAM array costs roughly 0.15--0.3 pJ at the 45 nm node [@horowitz2014], while fetching a bit from HBM2 costs about 4 pJ [@oconnor2017fine]. This order-of-magnitude energy difference is the physical driver behind kernel fusion: every intermediate result kept in SRAM instead of written to HBM saves both time and significant power and thermal headroom.
+[^fn-sram-energy-efficiency]: **SRAM energy (pJ/bit)**\index{SRAM!energy efficiency}: Reading a bit from an 8--32 KB on-chip SRAM array costs roughly `{python} MemoryBandwidthCacheRecap.sram_8kb_pj_per_bit_str`--`{python} MemoryBandwidthCacheRecap.sram_32kb_pj_per_bit_str` pJ at the 45 nm node [@horowitz2014], while fetching a bit from HBM2 costs about `{python} MemoryBandwidthCacheRecap.hbm2_pj_per_bit_str` pJ [@oconnor2017fine]. This order-of-magnitude energy difference is the physical driver behind kernel fusion: every intermediate result kept in SRAM instead of written to HBM saves both time and significant power and thermal headroom.
 
 ```{python}
 #| echo: false
@@ -1754,6 +1870,10 @@ class V100MemoryWallRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: the outputs restate registry fields with no prose claim to bound.
+    check(
+        Hardware.Cloud.H100.compute.peak_flops / h_v100.compute.peak_flops > Hardware.Cloud.H100.memory.bandwidth / h_v100.memory.bandwidth > 1,
+        "H100 compute growth must beat bandwidth growth",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mem_bw_gb_per_s_str = fmt_bandwidth(h_v100.memory.bandwidth, unit=GB / second, precision=0, commas=False)
@@ -1772,7 +1892,8 @@ class V100MemoryWallRecap:
 # │          derive the H100 FP16 ridge point.
 # │ Show:    The H100 HBM bandwidth and FP16 peak, the DDR5 bandwidth, their
 # │          ratio, and the ridge point.
-# │ How:     Divide the registry HBM bandwidth by the host DRAM bandwidth; take
+# │ How:     Compute eight DDR5-4800 channels from the registry speed grade,
+# │          divide the registry HBM bandwidth by it; take
 # │          the ridge point from the H100 registry entry.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_bandwidth, fmt_flop_rate
@@ -1780,20 +1901,25 @@ from mlsysim.fmt import fmt_bandwidth, fmt_flop_rate
 class MemoryBandwidthPitfallRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100 = Hardware.Cloud.H100
-    ddr_bw = Hardware.Tech.Storage.HostDram.bandwidth
+    ddr5 = Hardware.Tech.Memory.DDR5_4800
+    server_channels = 8  # assumption: DDR5 channels on a high-end server CPU socket
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Peak per socket: channels x 64 data pins x per-pin rate.
+    ddr_bw = (server_channels * ddr5.interface_width.to(bit).magnitude * ddr5.pin_data_rate).to(GB / second)
     hbm_ddr_ratio = (h100.memory.bandwidth / ddr_bw).to_base_units().magnitude
     ridge = h100.ridge_point()
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(15 < hbm_ddr_ratio < 20, "HBM3 should be roughly 17x a host DDR5 memory system")
+    check(300 < ddr_bw.to(GB / second).magnitude < 320, "Eight DDR5-4800 channels peak near 307 GB/s")
+    check(10 < hbm_ddr_ratio < 12, "HBM3 should be roughly 11x an eight-channel DDR5-4800 socket")
     check(290 < ridge.to(flop / byte).magnitude < 300, "H100 FP16 ridge point should be about 295 FLOP/byte")
+    check(server_channels == 8 and ddr5.interface_width.to(bit).magnitude == 64, "DDR calculation assumes eight 64-bit channels")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_bw_tb_per_s_str = fmt_bandwidth(h100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
     h100_flops_fp16_tflop_per_s_str = fmt_flop_rate(h100.compute.peak_flops, unit=TFLOP / second, precision=0, commas=False)
-    ddr_bw_gb_per_s_str = fmt_bandwidth(ddr_bw, unit=GB / second, precision=0, commas=False)
+    ddr_bw_gb_per_s_str = fmt_bandwidth(round(ddr_bw.to(GB / second).magnitude) * GB / second, unit=GB / second, precision=0, commas=False)
     hbm_ddr_ratio_mult_str = fmt_multiple(round(hbm_ddr_ratio), precision=0, commas=False)
     ridge_flop_per_byte_str = fmt_arithmetic_intensity(
         round(ridge.to(flop / byte).magnitude) * flop / byte, unit=flop / byte, precision=0, commas=False
@@ -1821,28 +1947,29 @@ class MemoryBandwidthPitfallRecap:
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: DDR pin-bandwidth paragraph in @sec-compute-hbm and the bandwidth
 # │          row of @tbl-hbm-comparison.
-# │ Goal:    Plumb the host DDR5 memory bandwidth from the registry.
-# │ Show:    The host DRAM bandwidth in GB/s.
-# │ How:     Format the Hardware.Tech.Storage.HostDram bandwidth registry
-# │          field.
+# │ Goal:    Reuse the eight-channel DDR5-4800 socket bandwidth.
+# │ Show:    The socket's peak DRAM bandwidth in GB/s.
+# │ How:     Read the value MemoryBandwidthPitfallRecap computes from the
+# │          Hardware.Tech.Memory.DDR5_4800 registry entry.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_bandwidth
 
 class MemoryBandwidthDdrRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # No separate constants: OUTPUT formats the registry field directly.
+    # No separate constants: OUTPUT reuses the socket bandwidth computed in
+    # MemoryBandwidthPitfallRecap, which guards it.
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the output formats a registry field directly.
+    # No derived values: the output reuses one computed bandwidth.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No guard: the output restates a registry field with no prose claim to bound.
+    # No guard here: MemoryBandwidthPitfallRecap checks the bandwidth it computes.
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    ddr_bw_gb_per_s_str = fmt_bandwidth(Hardware.Tech.Storage.HostDram.bandwidth, unit=GB / second, precision=0, commas=False)
+    ddr_bw_gb_per_s_str = MemoryBandwidthPitfallRecap.ddr_bw_gb_per_s_str
 ```
 
-To see why HBM requires on-package stacking rather than a wider motherboard bus, consider how traditional DDR memory connects to the processor through pins on the edge of a printed circuit board. Each DIMM communicates over a 64-bit bus, and even with multiple channels (8 channels is typical for a high-end server CPU), a modern server tops out at roughly `{python} MemoryBandwidthDdrRecap.ddr_bw_gb_per_s_str` of aggregate memory bandwidth.
+To see why HBM requires on-package stacking rather than a wider motherboard bus, consider how traditional DDR memory connects to the processor through pins on the edge of a printed circuit board. Each DIMM communicates over a 64-bit bus, and even the eight channels typical of a high-end server CPU socket, populated with DDR5-4800, peak at about `{python} MemoryBandwidthDdrRecap.ddr_bw_gb_per_s_str` of aggregate memory bandwidth per socket.
 
 The physical distance from the DIMM slot to the processor die is measured in centimeters, and every centimeter of copper trace introduces capacitance, signal attenuation, and energy loss. At DDR5 data rates (4,800--6,400 MT/s per pin), the signal conditioning circuits must compensate for that degradation, consuming substantial power per bit transferred. Increasing the data rate on these long traces requires progressively more power for signal conditioning, creating a diminishing-returns curve that DDR5 is already approaching.
 
@@ -1867,7 +1994,7 @@ The shorter path also lowers transfer energy per bit\index{HBM!energy efficiency
 | **Interface width** |                          64-bit                         |                      1024-bit per stack                      |                            16$\times$ wider                           |
 | **Energy**          |                        ~20 pJ/bit                       |                          ~4 pJ/bit                           |                         ~5$\times$ efficiency                         |
 
-: **HBM vs. Standard DRAM Comparison**: HBM achieves its bandwidth advantage through three simultaneous innovations: 3D die stacking (more bits per package), TSV interconnects (shorter signal paths), and on-package placement (proximity to the processor). The bandwidth figures describe each memory's local requester path: CPU to host DDR5 and H100 GPU to its own HBM3. A GPU request to host DRAM must also traverse the node interconnect and is not represented by the DDR5 channel figure. The energy row uses published per-bit access estimates for off-package DRAM at the 45 nm node [@horowitz2014] and for HBM2 [@oconnor2017fine] rather than measurements of the DDR5 and HBM3 parts named in the column heads. {#tbl-hbm-comparison}
+: **HBM vs. Standard DRAM Comparison**: HBM achieves its bandwidth advantage through three simultaneous innovations: 3D die stacking (more bits per package), TSV interconnects (shorter signal paths), and on-package placement (proximity to the processor). The bandwidth figures describe each memory's local requester path: CPU to host DDR5 and H100 GPU to its own HBM3. The DDR5 bandwidth totals every channel on one socket, while the interface width is that of a single channel. A GPU request to host DRAM must also traverse the node interconnect, which the DDR5 figure does not include. The energy row uses published per-bit access estimates for off-package DRAM at the 45 nm node [@horowitz2014] and for HBM2 [@oconnor2017fine] rather than measurements of the DDR5 and HBM3 parts named in the column heads. {#tbl-hbm-comparison}
 
 ```{python}
 #| echo: false
@@ -1914,6 +2041,7 @@ class HbmB200Recap:
     check(low_cost_per_gb < high_cost_per_gb, "HBM $/GB range should be ordered")
     check(ddr_low_per_gb < low_cost_per_gb, "DDR5 should cost less per GB than HBM")
     check(round(gpt3_weight_fraction * 100) == 55, "B200 should hold about 55 percent of GPT-3 FP16 weights.")
+    check(h100_low_cost < low_cost and h100_high_cost < high_cost, "Both B200 cost endpoints exceed H100 counterparts")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     capacity_gb_str = fmt_memory_capacity(capacity, unit=GiB, precision=0, commas=False)
@@ -1956,6 +2084,8 @@ class HbmPackagingAreaRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     interposer_area = 1000 * millimeter**2  # scenario assumption: large-interposer package illustration
     hbm_stack_area = 100 * millimeter**2  # scenario assumption: approximate HBM stack footprint
+    hbm2_to_hbm3e_width_bits = 1024  # JEDEC JESD235 and JESD238, per stack
+    hbm4_width_bits = 2048  # JEDEC JESD270-4, per stack
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # No derived values: the outputs format the two scenario areas directly.
@@ -1963,6 +2093,7 @@ class HbmPackagingAreaRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(interposer_area >= 10 * hbm_stack_area, "Large interposer should cover the area of several HBM stacks.")
     check(hbm_stack_area.to(millimeter**2).magnitude == 100, "HBM stack area anchor should stay near 100 mm^2.")
+    check(ReticleLimitRecap.reticle_limit + 3 * hbm_stack_area > interposer_area, "A reticle plus even three stacks must exceed the stated threshold")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     interposer_area_mm2_str = fmt_area(interposer_area, unit=millimeter**2, commas=True)
@@ -1996,6 +2127,10 @@ class InfraFrontierMemoryHbmRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: the outputs restate registry fields with no prose claim to bound.
+    check(
+        Hardware.Cloud.H100.memory.capacity < Hardware.Cloud.MI300X.memory.capacity < host_dram_low < host_dram_high,
+        "HBM and host ranges must ascend and remain separate",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
@@ -2111,6 +2246,11 @@ class DataMovementEnergy:
     check(abs(hbm_operand.magnitude - 63.5) < 0.5, f"HBM FP16 operand fetch drifted: {hbm_operand}")
     check(30 < fetch_over_mac < 60, f"Fetch-to-MAC energy ratio left the 'tens of times' band: {fetch_over_mac}")
     check(4 < dram_over_hbm < 6, f"DRAM-to-HBM per-bit ratio drifted: {dram_over_hbm}")
+    check(round(dram_per_byte.to(pJ / byte).magnitude / 8) == 20, "DRAM energy must round to 20 pJ per bit")
+    check(
+        round(hbm_operand.to(pJ).magnitude) == 64 and round(mac_energy.to(pJ).magnitude, 1) == 1.5 and round(fetch_over_mac) == 42,
+        "Energy bars and fetch multiple must match alt text",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     hbm_pj_per_bit_value_str = fmt_magnitude(hbm_per_byte, unit=pJ / bit, precision=2, commas=False)
@@ -2164,6 +2304,8 @@ class HbmGenerationRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.6 < h100_vs_a100_bw_gain < 0.7, "H100 HBM3 should deliver roughly 65 percent more bandwidth than A100 HBM2e")
+    check(a100_40.memory.capacity < a100.memory.capacity and h100.memory.capacity < h100_capacity_high, "Both capacity ranges ascend")
+    check(a100.memory.capacity == h100.memory.capacity < b200.memory.capacity, "Equal A100 and H100 shares precede a larger B200 share")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_bw_tb_per_s_str = fmt_bandwidth(a100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
@@ -2269,6 +2411,10 @@ class TokenLatencyScenario:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(t_mem > 10 * t_comp, f"Worked example says decode is memory-bound, got t_mem={t_mem}, t_comp={t_comp}")
+    check(
+        scenario.batch_size == scenario.tp_size == 1 and scenario.precision == "fp16" and h_h100 == Hardware.Cloud.H100,
+        "Worked decode uses one FP16 request and one H100 path",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h_h100.compute.peak_flops, unit=TFLOP / second, precision=0, commas=False)
@@ -2366,6 +2512,21 @@ class H200Comparison:
         abs(speedup - bw_ratio) / bw_ratio < 0.10,
         "Solver ITL speedup should track the HBM bandwidth ratio for memory-bound decode",
     )
+    check(
+        h200.compute.peak_flops == h_h100.compute.peak_flops and h200.memory.capacity > h_h100.memory.capacity and bw_ratio > 1 and speedup > 1,
+        "Faster H200 memory and larger capacity at equal peak must yield a speedup",
+    )
+    check(
+        res_h100.model_weights_size == res_h200.model_weights_size
+        and abs((res_h100.model_weights_size - model.size_in_bytes(BYTES_FP16)).to(byte).magnitude) < 1
+        and res_h100.model_weights_size > h_h100.memory.capacity,
+        "Both serve full FP16 weights larger than H100 HBM",
+    )
+    check(
+        all(any(t.startswith("Decode roofline: Memory;") for t in result.constraint_trace) for result in (res_h100, res_h200))
+        and round(speedup, 1) == round(bw_ratio, 1),
+        "Both serving cases must be memory bound",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bw_gain_mult_str = fmt_multiple((h200.memory.bandwidth / h_h100.memory.bandwidth).to_base_units().magnitude, precision=1, commas=True)
@@ -2411,6 +2572,17 @@ class A100HbmQuantRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(a100_token.to(millisecond).magnitude > 50, "A100 token latency should exceed 50 ms")
+    check(
+        all(
+            abs((lat * bw / payload).to("").magnitude - 1) < 1e-6
+            for lat, bw, payload in ((a100_token, a100_bw, weights), (h100_token, h100_bw, weights), (b200_token, b200_bw, weights))
+        ),
+        "Each displayed quotient must match the scenario latency",
+    )
+    check(
+        weights > max(Hardware.Cloud.A100.memory.capacity, Hardware.Cloud.H100.memory.capacity) and a100_token > h100_token > b200_token,
+        "Both older parts overflow and streaming times fall in order",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_params_b_str = fmt_params(params)
@@ -2457,6 +2629,7 @@ class TrillionModelFloor:
     check(round(weight.to(TB).magnitude) == 2, f"Expected 2 TB weight, got {weight}")
     check(round(token_b200.to(ms).magnitude) == 250, f"Expected 250 ms token latency on B200, got {token_b200}")
     check(round(token_hbm4.to(ms).magnitude) == 125, f"Expected 125 ms token latency on HBM4, got {token_hbm4}")
+    check((hbm4_low_bw.to(TB / second).magnitude, hbm4_bw.to(TB / second).magnitude) == (12, 16), "Projected HBM4 range agrees with table")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_params_t_str = fmt_int(model_params_t)
@@ -2510,6 +2683,7 @@ class TokenLatencyDominanceRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: TokenLatencyScenario guards the decode share; this recap restates it.
+    check(t_mem > 10 * t_comp, "Memory time must dwarf compute as in the weight-only example")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dominance_pct_str = fmt_percent(dominance, precision=1, commas=False, style="prose")
@@ -2630,6 +2804,7 @@ class RooflineLandscapeMath:
     check(decode_batch_intensity < cnn_intensity < ridge, "Batch-32 decode and the CNN point should sit below the ridge.")
     check(prefill_intensity > ridge, "The 512-token prefill point should sit above the ridge.")
     check(train_intensity > ridge, "Training landscape point should be compute-bound.")
+    check(10 * decode_intensity < ridge and decode_intensity < decode_batch_intensity, "Batching raises decode intensity from far below the ridge")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     decode_intensity_str = fmt_arithmetic_intensity(decode_intensity * (flop / byte), precision=0, commas=False)
@@ -2837,6 +3012,7 @@ class BatchReuseRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(frac_batch < 1, "Batch-64 decode should still sit below the H100 FP16 ridge")
     check(abs(gain - batch) < 1e-6, "Below the ridge, the weight-only bound scales linearly with batch")
+    check(batch > 1 and frac_batch > frac_b1, "Batching raises the decode bound")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     batch_str = fmt(batch, precision=0, commas=False)
@@ -2904,6 +3080,7 @@ class RooflineInferenceMath:
     check(abs(inf_intensity - 1.0) < 1e-9, "Decode intensity should be 1 FLOP/byte")
     check(0.3 < inf_peak_pct < 0.4, "Decode throughput should be about 0.34% of H100 peak")
     check(train_intensity > ridge, "Training example should be compute-bound")
+    check(train_intensity >= 5 * ridge, "Training must clear the ridge by several fold")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
@@ -2966,6 +3143,9 @@ from mlsysim.fmt import fmt_flop_rate, fmt_ops_rate
 class TensorCorePrecisionRecap:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fp64_bytes = 8  # IEEE 754 binary64 storage
+    tf32_compute_bits = 19  # NVIDIA TensorFloat-32 compute format, excluding storage padding
+    fp4_bits = 4  # OCP MX specification, FP4 E2M1
     # No separate constants: OUTPUT formats registry fields directly.
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -2973,6 +3153,10 @@ class TensorCorePrecisionRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: the outputs restate registry fields with no prose claim to bound.
+    check(
+        abs((Hardware.Cloud.H100.compute.precision_flops["fp8"] / Hardware.Cloud.H100.compute.peak_flops).to("").magnitude - 2) < 0.05,
+        "Supported FP8 peak doubles dense FP16",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tc_tflop_per_s_str = fmt_flop_rate(Hardware.Cloud.H100.compute.peak_flops, unit=TFLOPs / second, precision=0, commas=False)
@@ -3109,6 +3293,7 @@ class InfraFrontierTdpTransitionRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: the outputs restate registry fields with no prose claim to bound.
+    check(Models.Language.GPT3.parameters * (2 * BYTES_FP16 + 3 * BYTES_FP32) >= 2 * TB, "Persistent Adam rows alone reach multiple TB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
@@ -3127,8 +3312,8 @@ The accelerator's physics establish a concrete problem. Our `{python} InfraFront
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Opening paragraph of @sec-compute-node.
 # │ Goal:    Show that the running model's FP16 weights span several H100s.
-# │ Show:    The running model's parameter count (the minimum GPU count is
-# │          guarded, not printed).
+# │ Show:    The running model's parameter count and the minimum H100 count
+# │          (guarded and printed as a word).
 # │ How:     Divide the registry GPT-3 FP16 weight bytes by H100 HBM capacity
 # │          and round up.
 # └─────────────────────────────────────────────────────────────────────────────
@@ -3141,13 +3326,19 @@ class InfraFrontierNodeMemRecap:
     min_gpus = math.ceil((weights_fp16 / gpu_hbm).to_base_units().magnitude)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(min_gpus == 5, "Prose says the FP16 weights span at least five accelerators")
+    check(min_gpus == 5, f"The node-memory recap expects the FP16 weights to need five H100s, got {min_gpus}.")
+    check(
+        Systems.Nodes.DGX_H100.accelerators_per_node == 8 and Models.Language.GPT3.parameters * (2 * BYTES_FP16 + 3 * BYTES_FP32) > 8 * gpu_hbm,
+        "Persistent state exceeds eight devices",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
+    # 2026-12-18 (Codex gate 14 S3 sweep): the count was typed as "five" in prose.
+    min_gpus_word_str = MarkdownStr({4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}[min_gpus])
 ```
 
-A node\index{Node!accelerator aggregation} packages several accelerators inside one server chassis to pool memory and compute beyond a single chip, yet each accelerator retains its own private HBM. For the `{python} InfraFrontierNodeMemRecap.frontier_params_b_str` model, FP16 weights alone span at least five accelerators and the full training state exceeds an entire 8-H100 chassis, forcing model state to live across separate memories. Aggregating accelerators solves that capacity gap only if the interconnect between them is fast enough that the group behaves as one machine rather than as several machines passing messages.
+A node\index{Node!accelerator aggregation} packages several accelerators inside one server chassis to pool memory and compute beyond a single chip, yet each accelerator retains its own private HBM. For the `{python} InfraFrontierNodeMemRecap.frontier_params_b_str` model, FP16 weights alone span at least `{python} InfraFrontierNodeMemRecap.min_gpus_word_str` accelerators and the full training state exceeds an entire 8-H100 chassis, forcing model state to live across separate memories. Aggregating accelerators solves that capacity gap only if the interconnect between them is fast enough that the group behaves as one machine rather than as several machines passing messages.
 
 How the training system divides that state determines what crosses the local fabric. Tensor parallelism divides individual operations across accelerators and exchanges partial results inside every layer; pipeline parallelism assigns successive model stages to different groups and passes activations and gradients across stage boundaries; data parallelism assigns different training examples to model replicas whose gradient updates must be combined; and optimizer sharding or memory offload moves parameter and optimizer shards to meet the capacity budget. Whether those exchanges are cheap or ruinous depends on the node's internal fabric, making the node the first scale level where individual accelerator specifications matter less than the wires between accelerators.
 
@@ -3180,6 +3371,18 @@ class H100NvlinkNodeRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: the outputs restate registry fields with no prose claim to bound.
+    check(
+        Models.Language.GPT3.size_in_bytes(BYTES_FP16)
+        <= Systems.Nodes.DGX_H100.accelerators_per_node * Hardware.Cloud.H100.memory.capacity
+        < Models.Language.GPT3.parameters * (2 * BYTES_FP16 + 3 * BYTES_FP32),
+        "Node fits weights but not persistent Adam rows",
+    )
+    check(
+        Hardware.Cloud.H100.interconnect.bandwidth < MemoryBandwidthPitfallRecap.ddr_bw
+        and 5 < (Hardware.Cloud.H100.memory.bandwidth / MemoryBandwidthPitfallRecap.ddr_bw).to("").magnitude < 20,
+        "PCIe trails DDR which trails HBM",
+    )
+    check(Systems.Nodes.DGX_H100.accelerators_per_node == 8 and _nvlink_ib_gap > 1, "Eight GPUs share a faster local fabric")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.nvlink.bandwidth, unit=GB / second, precision=0, commas=False)
@@ -3187,6 +3390,7 @@ class H100NvlinkNodeRecap:
     nvlink_ib_gap_mult_str = fmt_multiple(_nvlink_ib_gap, precision=0, commas=False)
     ib_bw_gb_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=GB / second, precision=0, commas=False)
     gpus_per_node_str = fmt(Systems.Nodes.DGX_H100.accelerators_per_node, precision=0, commas=False)
+    gpus_per_node_mult_str = fmt_multiple(Systems.Nodes.DGX_H100.accelerators_per_node, precision=0, commas=False)
     gpu_hbm_gb_str = fmt_memory_capacity(Hardware.Cloud.H100.memory.capacity, unit=GiB, precision=0, commas=False)
     node_hbm_gb_str = fmt_memory_capacity(
         Hardware.Cloud.H100.memory.capacity * Systems.Nodes.DGX_H100.accelerators_per_node, unit=GiB, precision=0, commas=False
@@ -3205,7 +3409,7 @@ class H100NvlinkNodeRecap:
 
 :::
 
-Holding the overflow in host DRAM cannot replace wiring eight accelerators together. A server's DDR5 channels supply ample capacity (`{python} H100NvlinkNodeRecap.host_dram_low_gb_str` to `{python} H100NvlinkNodeRecap.host_dram_high_tb_str` per node) at a fraction of HBM's cost, but their bandwidth, roughly an order of magnitude below HBM and lower still from a GPU across its PCIe link, is too low to feed Tensor Cores on the active forward and backward path. Pooling the HBM of eight accelerators inside one chassis keeps the active working set in high-bandwidth memory, with the caveat that each accelerator's HBM remains private to its own package. Software must shard or replicate tensors explicitly and invoke collectives or peer-to-peer transfers whenever an operation crosses device boundaries, so an eight-GPU node delivers 8$\times$ aggregate capacity and 8$\times$ aggregate compute without ever behaving like a single shared-memory processor.
+Holding the overflow in host DRAM cannot replace wiring eight accelerators together. A server's DDR5 channels supply ample capacity (`{python} H100NvlinkNodeRecap.host_dram_low_gb_str` to `{python} H100NvlinkNodeRecap.host_dram_high_tb_str` per node) at a fraction of HBM's cost, but their bandwidth, roughly an order of magnitude below HBM and lower still from a GPU across its PCIe link, is too low to feed Tensor Cores on the active forward and backward path. Pooling the HBM of eight accelerators inside one chassis keeps the active working set in high-bandwidth memory, with the caveat that each accelerator's HBM remains private to its own package. Software must shard or replicate tensors explicitly and invoke collectives or peer-to-peer transfers whenever an operation crosses device boundaries, so an eight-GPU node delivers `{python} H100NvlinkNodeRecap.gpus_per_node_mult_str` aggregate capacity and `{python} H100NvlinkNodeRecap.gpus_per_node_mult_str` aggregate compute without ever behaving like a single shared-memory processor.
 
 ```{python}
 #| echo: false
@@ -3239,6 +3443,10 @@ class SuperChipStackCount:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(stacks_low > b200.memory.hbm_stacks, "The super-chip should need far more stacks than a B200 package")
+    check(
+        stack_low < stack_high and stacks_high >= stacks_low > max(h100.memory.hbm_stacks, b200.memory.hbm_stacks),
+        "Required stacks exceed both configurations in an ordered range",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weights_fp16_gb_str = fmt_memory(weights_fp16, unit=GB, precision=0, commas=False)
@@ -3281,6 +3489,7 @@ class InfraFrontierNodeBudgetRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(total_static.to(GB).magnitude - 2100) < 1, "Static training state should be about 2.1 TB")
+    check(gpus_per_node == 8 and total_static > 2 * node_hbm > 2 * gpu_hbm, "Static subtotal exceeds twice the entire eight-device node")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
@@ -3295,7 +3504,7 @@ class InfraFrontierNodeBudgetRecap:
 
 ### Bandwidth hierarchy {#sec-compute-bandwidth-hierarchy}
 
-Placing a layer-by-layer tensor-parallel collective across a 50 GB/s inter-node link instead of a 450 GB/s intra-node link multiplies its transfer floor ninefold and stalls every accelerator in the group. Multi-accelerator systems are governed less by the *number of chips* than by the *speed at which they can exchange data* across physical boundaries. Data movement speed drops by orders of magnitude as it crosses package, board, and rack boundaries, each with a different physical medium, connector technology, and signaling constraint. This physical ordering of data transfer rates, from on-chip SRAM at the fast end to the wide-area network at the slow end, is the bandwidth hierarchy\index{Bandwidth hierarchy!distance scaling}; this ordering dictates where in the hierarchy each type of parallelism can operate efficiently. The cliff between intra-node and inter-node links is where the communication wall first appears.
+Placing a layer-by-layer tensor-parallel collective across a 50 GB/s inter-node link instead of a 450 GB/s intra-node link multiplies its transfer floor ninefold and can stall accelerators that need the result before the transfer completes. Multi-accelerator systems are governed less by the *number of chips* than by the *speed at which they can exchange data* across physical boundaries. Data movement speed drops by orders of magnitude as it crosses package, board, and rack boundaries, each with a different physical medium, connector technology, and signaling constraint. This physical ordering of data transfer rates, from on-chip SRAM at the fast end to the wide-area network at the slow end, is the bandwidth hierarchy\index{Bandwidth hierarchy!distance scaling}; this ordering dictates where in the hierarchy each type of parallelism can operate efficiently. The cliff between intra-node and inter-node links is where the communication wall first appears.
 
 The hierarchy reflects the physical cost of distance. Shorter signal paths over denser wiring achieve higher throughput at lower energy per bit, so at each boundary the effective bandwidth $(\Bandwidth)$ drops by roughly an order of magnitude while latency $(\Latency)$ rises. The exact size of each gap depends on link count, signaling, and the measurement boundary, but the gradient itself sets a scaling ceiling for distributed training. The common mistake is to treat all cluster communication as equal. Parallelism placement must be hierarchy-aware, because putting high-frequency synchronization such as tensor parallelism on a slow tier leaves the arithmetic units $(\PeakRate)$ waiting and collapses scaling efficiency $(\ScalingEfficiency)$, the share of ideal linear speedup that the cluster delivers.
 
@@ -3323,6 +3532,7 @@ from mlsysim.fmt import fmt_bandwidth
 class BandwidthHierarchyTableRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h100 = Hardware.Cloud.H100
+    hbm_latency = Hardware.Tech.Memory.HopperGlobalMemory.latency  # microbenchmarked Hopper global-memory access
     nvlink_latency = Hardware.Tech.Interconnect.NVLink.latency
     pcie_latency = Hardware.Tech.Interconnect.PCIeGen5.latency
     ib_latency = Systems.Fabrics.InfiniBand_NDR.latency
@@ -3338,16 +3548,18 @@ class BandwidthHierarchyTableRecap:
     check(round(hbm_to_nvlink, 1) == 7.4, "Caption quotes a 7.4x HBM-to-NVLink drop")
     check(round(nvlink_to_ib, 1) == 9.0, "Caption quotes a 9x NVLink-to-InfiniBand drop")
     check(round(ib_to_storage, 1) == 7.1, "Caption quotes a 7.1x InfiniBand-to-storage drop")
-    check(nvlink_latency < pcie_latency < ib_latency, "Latency should rise at each boundary")
+    check(hbm_latency < nvlink_latency < pcie_latency < ib_latency, "Latency should rise at each boundary")
     # Tier bandwidths quoted as literals in the @fig-infra-bandwidth-hierarchy and
     # @fig-node-topology-comparison captions and their static SVGs.
     check(h100.nvlink.bandwidth_per_direction.to(GB / second).magnitude == 450, "Captions quote 450 GB/s NVLink per direction")
     check(h100.nvlink.bandwidth.to(GB / second).magnitude == 900, "Caption quotes 900 GB/s NVLink bidirectional")
     check(Systems.Fabrics.InfiniBand_NDR.bandwidth.to(GB / second).magnitude == 50, "Caption quotes 50 GB/s InfiniBand NDR per port")
     check(h100.storage.bandwidth.to(GB / second).magnitude == 7, "Caption quotes a 7 GB/s storage path")
+    check(round(h100.memory.bandwidth.to(TB / second).magnitude, 2) == 3.35, "Innermost tier must match the literal rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     hbm_bw_tb_per_s_str = fmt_bandwidth(h100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
+    hbm_latency_ns_str = fmt_time(round(hbm_latency.to(nanosecond).magnitude) * nanosecond, nanosecond, precision=0, commas=False)
     nvlink_latency_us_str = fmt_time(nvlink_latency, microsecond, precision=1, commas=False)
     pcie_latency_us_str = fmt_time(pcie_latency, microsecond, precision=0, commas=False)
     ib_latency_us_str = fmt_time(ib_latency, microsecond, precision=0, commas=False)
@@ -3363,12 +3575,12 @@ class BandwidthHierarchyTableRecap:
 
 Each cliff in that bandwidth staircase has a physical cause at its distance scale. Millimeter-long traces on a silicon interposer can carry a wide, slow-clocked parallel interface without serializer/deserializer (SerDes) transceivers. NVLink crosses tens of centimeters of board copper, which requires SerDes transceivers with equalization to recover the signal at high per-lane rates. PCIe pays for universal compatibility with protocol overhead (packet headers, flow-control credits, and error checking). InfiniBand crosses meters of cable between racks, adding optical conversion on longer runs, forward error correction, and switch hops. @Sec-network-fabrics-serdes develops the signaling physics behind these cliffs, and for node design, link count and sustained bandwidth must be evaluated together with the power and cooling load of the components that provide them. Latency figures across these tiers are comparable only when they measure the same thing (a memory access, a link transfer, or a complete collective), and bandwidth ratios only when they compare matching endpoints and directions, as the representative paths of @tbl-bandwidth-hierarchy-compute do.
 
-| **Domain**           |  **Interconnect**  |                         **Bandwidth**                         |                          **Latency**                           | **Scaling limit**  |
-|:---------------------|:------------------:|:-------------------------------------------------------------:|:--------------------------------------------------------------:|:------------------:|
-| **Intra-package**    | Silicon interposer |  ~`{python} BandwidthHierarchyTableRecap.hbm_bw_tb_per_s_str` |                        $<100\text{ ns}$                        |    Single chip     |
-| **Intra-node**       |     NVLink/ICI     |  ~`{python} H100NvlinkNodeRecap.nvlink_per_dir_gb_per_s_str`  | ~`{python} BandwidthHierarchyTableRecap.nvlink_latency_us_str` | Node (8--16 chips) |
-| **Intra-node (I/O)** |   PCIe Gen5 x16    | ~`{python} BandwidthHierarchyTableRecap.pcie_bw_gb_per_s_str` |  ~`{python} BandwidthHierarchyTableRecap.pcie_latency_us_str`  |  CPU-GPU, NIC-GPU  |
-| **Inter-node**       |   InfiniBand NDR   |  ~`{python} BandwidthHierarchyTableRecap.ib_bw_gb_per_s_str`  |   ~`{python} BandwidthHierarchyTableRecap.ib_latency_us_str`   |  Pod (thousands)   |
+| **Domain**           |  **Interconnect**  |                         **Bandwidth**                         |                               **Latency**                                | **Scaling limit**  |
+|:---------------------|:------------------:|:-------------------------------------------------------------:|:------------------------------------------------------------------------:|:------------------:|
+| **Intra-package**    | Silicon interposer |  ~`{python} BandwidthHierarchyTableRecap.hbm_bw_tb_per_s_str` | ~`{python} BandwidthHierarchyTableRecap.hbm_latency_ns_str` (HBM access) |    Single chip     |
+| **Intra-node**       |    H100 NVLink     |  ~`{python} H100NvlinkNodeRecap.nvlink_per_dir_gb_per_s_str`  |      ~`{python} BandwidthHierarchyTableRecap.nvlink_latency_us_str`      | Node (8--16 chips) |
+| **Intra-node (I/O)** |   PCIe Gen5 x16    | ~`{python} BandwidthHierarchyTableRecap.pcie_bw_gb_per_s_str` |       ~`{python} BandwidthHierarchyTableRecap.pcie_latency_us_str`       |  CPU-GPU, NIC-GPU  |
+| **Inter-node**       |   InfiniBand NDR   |  ~`{python} BandwidthHierarchyTableRecap.ib_bw_gb_per_s_str`  |        ~`{python} BandwidthHierarchyTableRecap.ib_latency_us_str`        |  Pod (thousands)   |
 
 : **The Bandwidth Hierarchy**: These representative paths have different bandwidth budgets. Link bandwidths are per direction; link count, signaling, and system configuration determine the gap between tiers. These example bandwidth gaps favor placing frequent tensor-parallel collectives within the fast communication domain, which need not coincide with a server boundary. {#tbl-bandwidth-hierarchy-compute}
 
@@ -3413,6 +3625,12 @@ class BandwidthStaircase:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         gap_nv_ib > 8, f"Narrative Violation: Bandwidth staircase collapsed! Ratio is only {gap_nv_ib:.1f}x (per-direction NVLink/IB should be ~9x)"
+    )
+    check(
+        nvlink_bw == Hardware.Cloud.H100.nvlink.bandwidth_per_direction
+        and ib_bw == Systems.Fabrics.InfiniBand_NDR.bandwidth
+        and hbm_bw == Hardware.Cloud.H100.memory.bandwidth,
+        "Transfer paths must use the quoted hierarchy rates",
     )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     transfer_gb_str = fmt_memory(transfer, unit=GB, precision=0, commas=False)
@@ -3487,6 +3705,7 @@ class InfraFrontierNodeTpRecap:
     check(microbatch == 1, "Prose says one sequence per microbatch")
     check(groups * step.data_parallel == step.fleet.total_accelerators, "Each GPU belongs to one data-parallel group")
     check(activation < gradient_per_rank, "One activation message should be smaller than one gradient shard")
+    check(step.precision == "fp16" and bytes_fp16 == 2, "Activation and gradient use FP16 storage")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
@@ -3608,6 +3827,11 @@ class BandwidthHierarchyNvlinkRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Prose spells out "four NVSwitch chips" (small count in running text).
     check(Systems.Nodes.DGX_H100.nvswitch_count == 4, "Prose says each DGX H100 baseboard has four NVSwitch chips")
+    check(
+        Systems.Nodes.DGX_H100.accelerators_per_node == 8
+        and Hardware.Cloud.H100.nvlink.bandwidth == 2 * Hardware.Cloud.H100.nvlink.bandwidth_per_direction,
+        "Eight devices and symmetric NVLink accounting",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_links_str = fmt(Systems.Nodes.DGX_H100.nvlink_links_per_accelerator, precision=0, commas=False)
@@ -3642,6 +3866,7 @@ class NodeCapacityDenseRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: the outputs restate registry fields with no prose claim to bound.
+    check(Systems.Nodes.DGX_H100.accelerators_per_node == 8, "Combined peak assumes eight accelerators")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     node_hbm_cap_gb_str = fmt_memory_capacity(
@@ -3682,7 +3907,7 @@ class V100NodePowerRecap:
     fabric_power_w_str = fmt_power(fabric_power, unit=watt, precision=0, commas=False)
 ```
 
-The result is a node with `{python} NodeCapacityDenseRecap.node_hbm_cap_gb_str` of aggregate HBM capacity and a combined peak compute throughput of 8 $\times$ `{python} NodeCapacityDenseRecap.h100_fp8_tflop_per_s_str`, while each GPU retains private HBM. Training frameworks partition tensors explicitly across those devices, and NVSwitch reduces the communication cost between shards without making placement or collective synchronization transparent. The NVSwitch chips themselves consume approximately `{python} V100NodePowerRecap.nvswitch_power_w_str` each (`{python} V100NodePowerRecap.fabric_power_w_str` total for the NVSwitch fabric), a nontrivial power overhead justified by the bisection bandwidth it provides. In physical terms, the NVSwitch fabric alone consumes more power than an entire previous-generation GPU (the V100 drew `{python} V100NodePowerRecap.tdp_w_str`).
+The result is a node with `{python} NodeCapacityDenseRecap.node_hbm_cap_gb_str` of aggregate HBM capacity and a combined peak compute throughput of 8 $\times$ `{python} NodeCapacityDenseRecap.h100_fp8_tflop_per_s_str`, while each GPU retains private HBM. Training frameworks partition tensors explicitly across those devices, and NVSwitch reduces the communication cost between shards without making placement or collective synchronization transparent. In a separate node scenario, we budget `{python} V100NodePowerRecap.nvswitch_power_w_str` per NVSwitch chip (`{python} V100NodePowerRecap.fabric_power_w_str` total for the NVSwitch fabric), a nontrivial power overhead justified by the bisection bandwidth it provides. This fabric budget alone exceeds the TDP of a previous-generation GPU (the V100 was rated at `{python} V100NodePowerRecap.tdp_w_str`).
 
 ```{python}
 #| echo: false
@@ -3769,6 +3994,14 @@ class TensorParallelAllReduce:
     check(cumulative < pcie_cumulative, "NVLink cumulative communication must be faster than PCIe")
     check(0.88 < nvlink_compute_fraction < 0.90, "Prose quotes computation at about 89 percent with NVLink")
     check(0.45 < pcie_wait_fraction < 0.50, "Example quotes about 47 percent communication over PCIe")
+    check(
+        tp_gpus == step.fleet.node.accelerators_per_node == 8 and allreduces_per_layer_step == 2 * allreduces_per_layer_pass,
+        "Eight ranks and both forward and backward passes",
+    )
+    check(
+        nvlink_bw == Hardware.Cloud.H100.nvlink.bandwidth_per_direction and pcie_bw == Hardware.Cloud.H100.interconnect.bandwidth,
+        "Both modeled links must match the displayed rates",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tp_gpus_str = fmt_int(tp_gpus)
@@ -3788,7 +4021,7 @@ class TensorParallelAllReduce:
     peak_16bit_tflop_per_s_str = fmt_flop_rate(peak_16bit, unit=TFLOP / second, precision=0, commas=True)
 ```
 
-Tracing one microbatch of the running `{python} TensorParallelAllReduce.model_params_b_str`B model through its intra-node tensor-parallel exchanges shows what that NVSwitch power budget buys. Take the shared reference step as an input schedule: eight-way tensor parallelism across one node's `{python} TensorParallelAllReduce.tp_gpus_str` GPUs issues two activation-sized AllReduces per layer in each forward and backward pass (`{python} TensorParallelAllReduce.sync_events_str` collectives across `{python} TensorParallelAllReduce.layers_str` layers), each reducing an FP16 activation tensor of roughly `{python} TensorParallelAllReduce.allreduce_mb_str`.
+Tracing one microbatch of the running `{python} TensorParallelAllReduce.model_params_b_str`B model through its intra-node tensor-parallel exchanges shows what that NVSwitch power budget buys. Take the shared reference step as an input schedule: eight-way tensor parallelism across one node's `{python} TensorParallelAllReduce.tp_gpus_str` GPUs at each pipeline stage issues two activation-sized AllReduces per layer in each forward and backward pass (`{python} TensorParallelAllReduce.sync_events_str` collectives in total across all `{python} TensorParallelAllReduce.layers_str` layers), each reducing an FP16 activation tensor of roughly `{python} TensorParallelAllReduce.allreduce_mb_str`.
 
 ::: {.column-margin .margin-pointer}
 ↪ How tensor parallelism splits weight matrices across devices is developed in @sec-distributed-training-systems-systems-tensor-parallelism-d76e.
@@ -3800,7 +4033,7 @@ Taking the ring collective traffic volume from @sec-collective-communication as 
 ↪ The $\MessageStartupLatency$-$\LinkBandwidth$ model and its startup-versus-bandwidth crossover are developed in @sec-appdx-comm-foundations-alpha-beta.
 :::
 
-Against the group's `{python} TensorParallelAllReduce.compute_step_ms_str` per-microbatch compute time (at `{python} TensorParallelAllReduce.local_efficiency_pct_str` of the `{python} TensorParallelAllReduce.peak_16bit_tflop_per_s_str` dense FP16 peak), that unoverlapped NVLink floor leaves computation at `{python} TensorParallelAllReduce.nvlink_compute_fraction_pct_str` of combined compute-plus-communication time, and adding per-round ring startup over the step's microbatches brings total modeled tensor-parallel communication to `{python} TensorParallelAllReduce.tp_step_s_str`. Real tensor-parallel efficiency depends on overlap, latency, and contention, so it must be measured rather than inferred from peak link bandwidth alone.
+Against the full model's `{python} TensorParallelAllReduce.compute_step_ms_str` per-microbatch compute time (at `{python} TensorParallelAllReduce.local_efficiency_pct_str` of the `{python} TensorParallelAllReduce.peak_16bit_tflop_per_s_str` dense FP16 peak), that unoverlapped NVLink floor leaves computation at `{python} TensorParallelAllReduce.nvlink_compute_fraction_pct_str` of combined compute-plus-communication time, and including per-round ring startup brings modeled tensor-parallel communication per stage over all microbatches in the step to `{python} TensorParallelAllReduce.tp_step_s_str`. Real tensor-parallel efficiency depends on overlap, latency, and contention, so it must be measured rather than inferred from peak link bandwidth alone.
 
 ```{python}
 #| echo: false
@@ -3893,6 +4126,8 @@ class AlternativeNodeArchitectureRecap:
         gaudi2.nvlink.bandwidth_per_direction < h100.nvlink.bandwidth_per_direction < tpu_v5p.nvlink.bandwidth_per_direction,
         "Matched per-direction link rates should order Gaudi 2 < H100 < TPU v5p",
     )
+    check(node_accelerators == 8, "MI300X comparison assumes eight packages")
+    check(gaudi3.memory.capacity >= h100.memory.capacity, "Gaudi 3 must retain at least H100 capacity")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(frontier.parameters, scale="B", precision=0, commas=False)
@@ -3923,23 +4158,23 @@ These alternatives are not a ranking of vendors. They are different placements o
 
 The node's aggregate HBM must hold far more than the weights, and how that state divides across the node's memory tiers decides which parallelism strategies are possible. Consider the memory budget for training our `{python} InfraFrontierNodeBudgetRecap.frontier_params_b_str` model. The model weights in FP16 require `{python} InfraFrontierNodeBudgetRecap.weights_gb_str`. The Adam optimizer maintains two additional values for every parameter (first and second moments) in FP32 precision, adding `{python} InfraFrontierNodeBudgetRecap.frontier_params_b_value_str` $\times 10^9 \times 2 \times 4$ bytes = `{python} InfraFrontierNodeBudgetRecap.optimizer_gb_str`. Gradients require another `{python} InfraFrontierNodeBudgetRecap.gradients_gb_str`. This subtotal is approximately `{python} InfraFrontierNodeBudgetRecap.total_static_tb_str`, far exceeding both a single accelerator's `{python} InfraFrontierNodeBudgetRecap.gpu_hbm_gb_str` HBM and an 8-H100 node's `{python} InfraFrontierNodeBudgetRecap.node_hbm_gb_str` aggregate HBM, and it still omits two terms. Activations are the intermediate results the backward pass needs. The FP32 master weights are a full-precision copy of the parameters that the optimizer updates, kept because an update far smaller than a weight would be lost to FP16 rounding; this is the mixed-precision copy introduced with the precision formats in @sec-compute-tensor-cores.
 
-A common misconception is that a model's memory footprint equals its weight storage. With those two terms included, the FP32 master weights, optimizer moments, gradients, and activations collectively consume about 7--8$\times$ the memory of the FP16 parameters alone. These components reside in different tiers of the node's memory hierarchy. For our `{python} InfraSetup.frontier_params_b_str` model, training memory partitions across six distinct components (@tbl-memory-breakdown).
-
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ TRAINING MEMORY BREAKDOWN TABLE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-memory-breakdown in @sec-compute-node-memory.
+# │ Context: @tbl-memory-breakdown in @sec-compute-node-memory, and the
+# │          non-weight multiple in the paragraph before it.
 # │ Goal:    Itemize the running model's mixed-precision Adam training memory
 # │          by component.
 # │ Show:    Bytes per parameter and total size for weights, gradients, master
 # │          weights, both Adam moments, the activation range, and the total
-# │          range.
+# │          range; the non-weight state and the Adam moments as multiples of
+# │          the FP16 weights.
 # │ How:     Multiply GPT-3 parameters by FP16 or FP32 bytes per component; add
 # │          the scenario activation range.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_qty_range, fmt_range
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_multiple, fmt_multiple_range, fmt_qty_range, fmt_range
 
 class InfraFrontierNodeTableRecap:
 
@@ -3957,10 +4192,22 @@ class InfraFrontierNodeTableRecap:
     optimizer_v = optimizer_m
     total_min = weights + gradients + master_weights + optimizer_m + optimizer_v + activation_min
     total_max = weights + gradients + master_weights + optimizer_m + optimizer_v + activation_max
+    non_weight_min_ratio = ((total_min - weights) / weights).to("").magnitude
+    non_weight_max_ratio = ((total_max - weights) / weights).to("").magnitude
+    moments_to_weights = ((optimizer_m + optimizer_v) / weights).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(weights.to(GB).magnitude - 350) < 1, "Table lists 350 GB of FP16 weights for 175B parameters")
     check(optimizer_m > weights, "FP32 optimizer moment must exceed FP16 weights")
+    check(
+        round(non_weight_min_ratio) == 7 and round(non_weight_max_ratio) == 8,
+        f"Prose: non-weight state is about 7-8x the FP16 weights, got {non_weight_min_ratio:.2f}-{non_weight_max_ratio:.2f}",
+    )
+    check(abs(moments_to_weights - 4) < 1e-9, f"Caption: Adam moments are 4x the FP16 weights, got {moments_to_weights}")
+    check(
+        optimizer_m + optimizer_v > max(weights, gradients, master_weights, activation_max) and activation_min < activation_max,
+        "Combined moments strictly outweigh every other row",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
@@ -3973,7 +4220,11 @@ class InfraFrontierNodeTableRecap:
     optimizer_v_gb_str = fmt_memory(optimizer_v, unit=GB, precision=0, commas=False)
     activation_range_gb_str = fmt_qty_range(activation_min, activation_max, GB, precision=0, commas=False)
     total_range_tb_str = fmt_qty_range(total_min, total_max, TB, precision=1, commas=False)
+    non_weight_range_mult_str = fmt_multiple_range(round(non_weight_min_ratio), round(non_weight_max_ratio), precision=0, commas=False)
+    moments_to_weights_mult_str = fmt_multiple(moments_to_weights, precision=0, commas=False)
 ```
+
+A common misconception is that a model's memory footprint equals its weight storage. With those two terms included, the FP32 master weights, optimizer moments, gradients, and activations collectively consume about `{python} InfraFrontierNodeTableRecap.non_weight_range_mult_str` the memory of the FP16 parameters alone. These components reside in different tiers of the node's memory hierarchy. For our `{python} InfraSetup.frontier_params_b_str` model, training memory partitions across six distinct components (@tbl-memory-breakdown).
 
 | **Component**                            | **Precision** |                **Memory per parameter**               | **Total for `{python} InfraFrontierNodeTableRecap.frontier_params_b_str` model** |
 |:-----------------------------------------|:-------------:|:-----------------------------------------------------:|:--------------------------------------------------------------------------------:|
@@ -3985,7 +4236,7 @@ class InfraFrontierNodeTableRecap:
 | **Activations**                          |     Mixed     |                        Variable                       |          `{python} InfraFrontierNodeTableRecap.activation_range_gb_str`          |
 | **Total**                                |               |                                                       |          **`{python} InfraFrontierNodeTableRecap.total_range_tb_str`**           |
 
-: **Training Memory Breakdown for a 175B-Parameter Frontier Model**: The optimizer state alone (first and second moments in FP32) consumes 4$\times$ the memory of the model weights, making optimizer memory the dominant component of training memory. This is why memory optimization techniques focus heavily on optimizer state sharding and offloading. {#tbl-memory-breakdown}
+: **Training Memory Breakdown for a 175B-Parameter Frontier Model**: The optimizer state alone (first and second moments in FP32) consumes `{python} InfraFrontierNodeTableRecap.moments_to_weights_mult_str` the memory of the model weights, making optimizer memory the dominant component of training memory. This is why memory optimization techniques focus heavily on optimizer state sharding and offloading. {#tbl-memory-breakdown}
 
 ```{python}
 #| echo: false
@@ -4011,6 +4262,11 @@ class InfraFrontierNodeWeightsRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_footprint_min < total_footprint_max, "Footprint range must be ordered")
+    check(
+        (total_footprint_min, total_footprint_max) == (InfraFrontierNodeTableRecap.total_min, InfraFrontierNodeTableRecap.total_max)
+        and persistent_state > InfraFrontierNodeBudgetRecap.total_static,
+        "Recap must reproduce both table limits and extend the subtotal",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_footprint_tb_str = fmt_qty_range(total_footprint_min, total_footprint_max, TB, precision=1, commas=False)
@@ -4051,6 +4307,9 @@ class TrainingStateReconcile:
     check(
         abs((bytes_per_param - reference_bytes_per_param).to(byte / param).magnitude) < 1e-9,
         "Table rows should sum to the reference 16 bytes per parameter",
+    )
+    check(
+        persistent_state > Systems.Nodes.DGX_H100.accelerators_per_node * Hardware.Cloud.H100.memory.capacity, "One node cannot fit persistent state"
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -4131,6 +4390,10 @@ class NodeCapacityTrainMemRecap:
     check(state_half_pipeline > gpu_hbm, "Prose says four stages would not fit")
     check(41.5 * GB < headroom < 42.5 * GB, "Prose quotes about 42 GB of headroom against the decimal capacity")
     check(12.5 * GB < sharded_per_gpu < 13.5 * GB, "Prose quotes about 13 GB with FP32 state sharded across replicas")
+    check(
+        layers_per_stage * pp_depth == model.layers and replica_gpus * dp_degree == step.fleet.total_accelerators,
+        "Equal stages must cover every layer and replicas must cover the fleet",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     node_hbm_cap_gb_str = fmt_memory_capacity(node_hbm, unit=GiB, precision=0, commas=False)
@@ -4227,6 +4490,7 @@ class MemoryBandwidthNodeTableRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(node_hbm.to(GiB).magnitude) == 640, f"Expected 640 GiB node HBM, got {node_hbm}")
     check(host_dram > node_hbm, "Host DRAM capacity must exceed node HBM capacity")
+    check(BandwidthHierarchyTableRecap.hbm_latency < 1 * microsecond, "HBM access stays below the table limit")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_bw_tb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
@@ -4307,6 +4571,7 @@ class InfraFrontierNodeModelRecap:
     check(
         abs((post_offload_per_gpu - (weight_per_gpu + grad + act + buf)).to(GB).magnitude) < 1e-9, "Offload subtracts only master weights and moments"
     )
+    check(node_gpus == 8, "TP-8 uses eight devices")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
@@ -4320,7 +4585,7 @@ class InfraFrontierNodeModelRecap:
     weights_grads_per_gpu_gb_str = fmt_memory(weight_per_gpu + grad, unit=GB, precision=1, commas=False)
 ```
 
-Combining all five memory components for our `{python} InfraSetup.frontier_params_b_str` model on a single DGX H100 node in example \ref{exmp-compute-infrastructure-memory-budget-175b-training-dgx-h_h100} shows why closing the budget requires coordinating sharding, checkpointing, and offload together rather than tuning any one component in isolation.
+Combining the memory requirements for weights, gradients, master weights, optimizer moments, activations, and buffers for our `{python} InfraSetup.frontier_params_b_str` model on a single DGX H100 node in example \ref{exmp-compute-infrastructure-memory-budget-175b-training-dgx-h_h100} shows why closing the budget requires coordinating sharding, checkpointing, and offload together rather than tuning any one component in isolation.
 
 ::: {#exmp-compute-infrastructure-memory-budget-175b-training-dgx-h_h100 .callout-example title="Memory budget for 175B training on DGX H100"}
 
@@ -4441,6 +4706,7 @@ class SingleNodeTrainingTime:
     check(2.5 < node_years < 3, "One node should need about 2.8 years of compute")
     check(10 < nodes_for_target < 100, "A two-week compute-only schedule should need tens of nodes")
     check(1000 < nodes_for_one_day <= 1100, "A one-day compute-only schedule should need about 1,024 nodes")
+    check(target_days == 2 * 7 and gpus_per_node == 8, "Two-week target on eight-device nodes")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     node_years_str = fmt(node_years, precision=1, commas=False)
@@ -4471,6 +4737,12 @@ class NodeCapacityTransitionRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: the output restates registry fields with no prose claim to bound.
+    check(
+        InfraFrontierNodeBudgetRecap.weights
+        <= Hardware.Cloud.H100.memory.capacity * Systems.Nodes.DGX_H100.accelerators_per_node
+        < TrainingStateReconcile.persistent_state,
+        "Weights fit but Adam state does not",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     node_hbm_cap_gb_str = fmt_memory_capacity(
@@ -4506,6 +4778,8 @@ class RackPowerRackRecap:
     rack = Systems.Racks.DGX_H100_4Node
     cluster_gpus = Scenarios.DenseLLMPretrainingReference.system.total_accelerators
     traditional_rack = Infrastructure.Racks.Traditional.power_kw * kilowatt
+    rack_height_u = 42  # assumption: standard enclosure in the rack example
+    dgx_height_u = 8  # NVIDIA DGX H100 User Guide, system dimensions in rack units
     liquid_rack = Infrastructure.Racks.AI_High.power_kw * kilowatt
     node_price = Infrastructure.Pricing.Capital.DgxH100NodeUsd.rate
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -4514,6 +4788,12 @@ class RackPowerRackRecap:
     racks_for_cluster = cluster_gpus / rack.accelerator_count
     cluster_power = racks_for_cluster * rack.total_power
     rack_hardware_usd = rack.nodes_per_rack * node_price.to(USD).magnitude
+    # Rack cabling paragraph: one InfiniBand cable per NIC and two Ethernet
+    # management cables per node (the DGX H100 management ports, an assumption here).
+    mgmt_cables_per_node = 2
+    rack_ib_cables = rack.nodes_per_rack * rack.node.nics_per_node
+    rack_mgmt_cables = rack.nodes_per_rack * mgmt_cables_per_node
+    rack_data_cables = rack_ib_cables + rack_mgmt_cables
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(7 * kW < node_power < 11 * kW, "DGX H100 node envelope should land between 7 and 11 kW")
@@ -4524,6 +4804,8 @@ class RackPowerRackRecap:
     # The static margin figure (vol2_compute_infrastructure_margin_002.svg) labels these two values.
     check(traditional_rack.to(kilowatt).magnitude == 12, "Margin figure marks a 12 kW traditional rack")
     check(round(rack.total_power.to(kilowatt).magnitude, 1) == 33.5, "Margin figure marks the DGX rack at 33.5 kW")
+    check(round(liquid_rack.to(kW).magnitude) == 100, "Liquid rack must round to the margin label")
+    check(rack.nodes_per_rack == 4 and rack.accelerator_count == 32, "Four eight-device nodes per rack")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rack_power_kw_str = fmt_power(rack.total_power, unit=kilowatt, precision=1, commas=False)
@@ -4538,6 +4820,10 @@ class RackPowerRackRecap:
     traditional_rack_kw_str = fmt_power(traditional_rack, unit=kilowatt, precision=0, commas=False)
     liquid_rack_kw_str = fmt_power(liquid_rack, unit=kilowatt, precision=0, commas=False)
     rack_hardware_musd_usd_str = fmt_usd(rack_hardware_usd / 1e6, precision=1, commas=False)
+    mgmt_cables_per_node_word_str = "two" if mgmt_cables_per_node == 2 else fmt(mgmt_cables_per_node, precision=0, commas=False)
+    rack_ib_cables_str = fmt(rack_ib_cables, precision=0, commas=False)
+    rack_mgmt_cables_str = fmt(rack_mgmt_cables, precision=0, commas=False)
+    rack_data_cables_str = fmt(rack_data_cables, precision=0, commas=False)
 ```
 
 ```{python}
@@ -4606,6 +4892,10 @@ class H100TdpRackRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(cluster_power_delta.to(kW).magnitude > 300, "Power ramp should exceed 300 kW")
+    check(
+        gpu_tdp == Hardware.Cloud.H100.tdp and RackPowerRackRecap.rack.total_power > RackPowerRackRecap.rack.accelerator_count * gpu_tdp,
+        "Rack draw must cover the same H100s plus overhead",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tdp_w_str = fmt_power(gpu_tdp, unit=watt, precision=0, commas=False)
@@ -4706,6 +4996,7 @@ class H100TdpWallRecap:
     # Registry sanity checks
     check(800 <= die_area.to(millimeter**2).magnitude <= 830, "H100 die area should stay near 814 mm^2.")
     check(80 <= h100_heat_flux.to(watt / (centimeter**2)).magnitude <= 90, "H100 heat flux should stay near 86 W/cm^2.")
+    check(Hardware.Cloud.B200.tdp > h100_tdp and stove_ratio > 1, "Blackwell raises package load and H100 exceeds burner flux")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tdp_w_str = fmt_power(h100_tdp, unit=watt, precision=0, commas=False)
@@ -4875,6 +5166,7 @@ class B200PerformanceScenarioSecComputeTdpRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(years == 8, "Prose says 'in eight years' (2017 to 2025)")
     check(4 < tdp_growth < 5, "Prose says TDP has more than quadrupled")
+    check(v100.tdp < Hardware.Cloud.A100.tdp < Hardware.Cloud.H100.tdp < b200.tdp < b300.tdp, "Device power rises at every named step")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tdp_w_str = fmt_power(b200.tdp, unit=watt, precision=0, commas=True)
@@ -4882,7 +5174,7 @@ class B200PerformanceScenarioSecComputeTdpRecap:
     tdp_cagr_pct_str = fmt_percent(round(tdp_cagr, 2), precision=0, commas=False, style="prose")
 ```
 
-Successive data center GPUs show that rising watt budget directly. The V100 (2017) operated at `{python} V100TdpRecap.tdp_w_str` TDP, the A100 (2020) increased to `{python} A100TdpTrajectoryRecap.tdp_w_str`, the H100 (2022) reached `{python} H100TdpTrajectoryRecap.tdp_w_str`, the B200 (2024) draws `{python} B200PerformanceScenarioSecComputeTdpRecap.tdp_w_str`, and its Blackwell Ultra successor, the B300 (2025), is rated at up to `{python} B200PerformanceScenarioSecComputeTdpRecap.b300_tdp_w_str`. In eight years, TDP\index{Thermal design power!scaling trajectory} has more than quadrupled, growing at approximately `{python} B200PerformanceScenarioSecComputeTdpRecap.tdp_cagr_pct_str` per year.
+Successive data center GPUs show that rising watt budget directly. The V100 (2017) was rated at `{python} V100TdpRecap.tdp_w_str` TDP, the A100 (2020) increased to `{python} A100TdpTrajectoryRecap.tdp_w_str`, the H100 (2022) reached `{python} H100TdpTrajectoryRecap.tdp_w_str`, the B200 (2024) is rated at `{python} B200PerformanceScenarioSecComputeTdpRecap.tdp_w_str`, and its Blackwell Ultra successor, the B300 (2025), has a maximum TGP of `{python} B200PerformanceScenarioSecComputeTdpRecap.b300_tdp_w_str`, although some eight-GPU boards run it lower. In eight years, rated power\index{Thermal design power!scaling trajectory} has more than quadrupled, growing at approximately `{python} B200PerformanceScenarioSecComputeTdpRecap.tdp_cagr_pct_str` per year.
 
 ```{python}
 #| echo: false
@@ -4985,6 +5277,10 @@ class ChipVersusSystemPower:
     frontier_sys = _series.find("name", "Frontier")
     sys_last = _series.largest("power_mw", "first_operational_date", f"{end_year}-12-31")
     sys_growth = sys_last["power_mw"] / frontier_sys["power_mw"]
+    _by_vendor = {}
+    for _r in chips:
+        _by_vendor.setdefault(_r["vendor"], []).append((_r["release_year"], _r["power_w"]))
+    vendor_lines = [sorted(v) for v in _by_vendor.values()]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     for _r in chips:
@@ -4993,12 +5289,60 @@ class ChipVersusSystemPower:
                 abs(_r["power_w"] - registry_tdp_w[_r["label"]].to(watt).magnitude) < 1,
                 f"{_r['label']} series rating disagrees with the registry TDP.",
             )
+    check(
+        all(b[1] >= a[1] for line in vendor_lines for a, b in zip(line, line[1:])),
+        "Prose: within each vendor's line no generation is rated below the one before it",
+    )
     check(plateau_low_sys["first_operational_date"][:4] == "2013", "Prose starts the plateau in 2013.")
     check(15 <= plateau_low_sys["power_mw"] <= plateau_sys["power_mw"] <= 35, "Prose says the record sat between 20 and 30 MW before 2022.")
     check(frontier_sys["first_operational_date"][:4] == str(break_year), "Prose dates Frontier to 2022.")
     check(int(chip_last["release_year"]) == end_year and sys_last["first_operational_date"][:4] == str(end_year), "Prose ends both series in 2025.")
     check(1.5 <= chip_growth <= 2.5, f"Prose says the package rating doubled, got {chip_growth:.1f}.")
     check(6 <= sys_growth <= 12, f"Prose says the largest system grew ~9x, got {sys_growth:.1f}.")
+    check({r["vendor"] for r in chips} == {"NVIDIA", "Google", "AMD", "Intel"}, "Package series must cover exactly the named vendors")
+    check(
+        frontier_sys["power_mw"]
+        > max((r["power_mw"] or 0) for r in systems if r["first_operational_date"] < "2023" and r["name"] != "Oak Ridge NL Frontier")
+        and sys_last["name"] == "xAI Colossus Memphis Phase 3"
+        and sorted(r["power_mw"] for r in systems if r["power_mw"] is not None)[-2] < sys_last["power_mw"],
+        "Frontier and Colossus must each lead their windows outright",
+    )
+    check(
+        chip_last["power_metric"] == "Maximum TGP" and sorted(r["power_w"] for r in chips)[-2] < chip_last["power_w"],
+        "Highest package rating must be unique and use maximum TGP",
+    )
+    check(
+        round(chip_last["power_w"]) == round(Hardware.Cloud.B300.tdp.to(watt).magnitude) and chip_last["label"] == "B300",
+        "B300 maximum rating must match the registry and alt text",
+    )
+    check(
+        {r["label"]: round(r["power_w"]) for r in chips if r["label"] in ("TPU v1", "K20X", "H100", "B200", "B300")}
+        == {"TPU v1": 75, "K20X": 235, "H100": 700, "B200": 1000, "B300": 1400},
+        "Five alt-text package ratings must match",
+    )
+    check(
+        min(r["release_year"] for r in chips) == 2012
+        and max(r["release_year"] for r in chips) == end_year == 2025
+        and break_year == 2022
+        and end_year - break_year == 3
+        and next(r["release_year"] for r in chips if r["label"] == "H100") == break_year,
+        "Chart window and H100 comparison must span the stated dates",
+    )
+    check(
+        min(r["first_operational_date"] for r in systems if r["power_mw"] is not None).startswith("2010-")
+        and round(_series.largest("power_mw", "first_operational_date", "2010-12-31")["power_mw"]) == 8,
+        "System record starts in 2010 at 8 MW",
+    )
+    check(
+        round(plateau_low_sys["power_mw"], -1) == 20
+        and round(plateau_sys["power_mw"], -1) == 30
+        and round(frontier_sys["power_mw"]) == 40
+        and round(sys_last["power_mw"], -1) == 350
+        and "Colossus" in sys_last["name"],
+        "System records must match the named staircase labels",
+    )
+    check(round(sys_growth) == 9 and sys_growth > 2 * chip_growth > 2, "Ninefold system growth must substantially exceed package growth")
+    check(max(r["first_operational_date"][:4] for r in systems if r["power_mw"] is not None) == "2025", "Later dated systems would extend the chart")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     chip_count_str = fmt_int(len(chips))
@@ -5014,7 +5358,7 @@ class ChipVersusSystemPower:
     break_year_str, end_year_str = str(break_year), str(end_year)
 ```
 
-The propagation is visible at both ends of the stack in published data. Vendors publish a power rating for each accelerator package, and @fig-chip-vs-cluster-power (a) collects those ratings across `{python} ChipVersusSystemPower.chip_count_str` NVIDIA, Google, AMD, and Intel parts. The ratings follow each vendor's own convention (TDP, maximum board power, or maximum TGP), so they bound design envelopes rather than measure consumption, but they climb steadily from one generation to the next. Panel (b) plots the facility power of supercomputers that Epoch AI tracks for AI work, together with the largest one operating at each date [@epochai2026supercomputers; @pilz2025supercomputers]. From 2013 through 2021 that record stayed between `{python} ChipVersusSystemPower.plateau_low_power_str` and `{python} ChipVersusSystemPower.plateau_power_str`, a level set by national high-performance computing systems. The Frontier supercomputer raised it to `{python} ChipVersusSystemPower.frontier_power_str` in `{python} ChipVersusSystemPower.break_year_str`, and AI training clusters then lifted it to about `{python} ChipVersusSystemPower.sys_last_power_str` by `{python} ChipVersusSystemPower.end_year_str`, a `{python} ChipVersusSystemPower.sys_growth_mult_str` increase in three years.
+The propagation is visible at both ends of the stack in published data. Vendors publish a power rating for each accelerator package, and @fig-chip-vs-cluster-power (a) collects those ratings across `{python} ChipVersusSystemPower.chip_count_str` NVIDIA, Google, AMD, and Intel parts. The ratings follow each vendor's own convention (TDP, maximum board power, or maximum TGP), so they bound design envelopes rather than measure consumption, but within each vendor's line no generation is rated below the one before it. Panel (b) plots the facility power of supercomputers that Epoch AI tracks for AI work, together with the largest one operating at each date [@epochai2026supercomputers; @pilz2025supercomputers]. From 2013 through 2021 that record stayed between `{python} ChipVersusSystemPower.plateau_low_power_str` and `{python} ChipVersusSystemPower.plateau_power_str`, a level set by national high-performance computing systems. The Frontier supercomputer raised it to `{python} ChipVersusSystemPower.frontier_power_str` in `{python} ChipVersusSystemPower.break_year_str`, and AI training clusters then lifted it to about `{python} ChipVersusSystemPower.sys_last_power_str` by `{python} ChipVersusSystemPower.end_year_str`, a `{python} ChipVersusSystemPower.sys_growth_mult_str` increase in three years.
 
 Over those same three years, the rating of one package rose from the H100's `{python} ChipVersusSystemPower.h100_tdp_str` TDP to the `{python} ChipVersusSystemPower.chip_last_label_str`'s `{python} ChipVersusSystemPower.chip_last_power_str` maximum TGP, roughly a `{python} ChipVersusSystemPower.chip_growth_mult_str` increase across the two rating conventions. The system rating grew much faster than the package rating. Attributing that difference to fleet size would require comparable package ratings, accelerator counts, and the power drawn by the rest of each system.
 
@@ -5117,9 +5461,9 @@ DVFS also couples software optimization to the power envelope. A kernel that ach
 
 At fleet scale, DVFS also affects power planning. Average workload draw can fall below the configured limit because communication phases and incomplete occupancy leave circuitry idle, but averages do not replace sustained and transient design cases. Some operators deliberately lower accelerator power caps to fit more devices within a fixed facility budget, accepting workload-dependent throughput loss in exchange for lower per-device draw. Power capping is a form of the compute-efficiency trade-off at the operational level.
 
-The physical challenge of `{python} H100TdpWallRecap.tdp_w_str` lies in its heat flux\index{Thermal design power!heat flux}. An H100 die measures approximately `{python} H100TdpWallRecap.die_area_mm2_str` (roughly $29{\times}28$ mm). Dissipating `{python} H100TdpWallRecap.tdp_w_str` from this area produces a heat flux of approximately `{python} H100TdpWallRecap.h100_heat_flux_w_per_cm2_str`. For comparison, the surface of an electric stovetop burner at high heat produces approximately `{python} H100TdpWallRecap.stove_heat_flux_w_per_cm2_str`. An H100 die generates `{python} H100TdpWallRecap.stove_ratio_mult_str` the heat flux of a stove burner, concentrated on an area the size of a large postage stamp.
+The physical challenge of `{python} H100TdpWallRecap.tdp_w_str` lies in its heat flux\index{Thermal design power!heat flux}. An H100 die measures approximately `{python} H100TdpWallRecap.die_area_mm2_str`. Dissipating `{python} H100TdpWallRecap.tdp_w_str` from this area produces a heat flux of approximately `{python} H100TdpWallRecap.h100_heat_flux_w_per_cm2_str`. For comparison, the surface of an electric stovetop burner at high heat produces approximately `{python} H100TdpWallRecap.stove_heat_flux_w_per_cm2_str`. An H100 die generates `{python} H100TdpWallRecap.stove_ratio_mult_str` the heat flux of a stove burner, concentrated on an area the size of a large postage stamp.
 
-The B200's `{python} H100TdpWallRecap.b200_tdp_w_str` envelope spans a dual-die package. In this comparison, the average heat flux remains comparable while the package heat-removal rate increases by `{python} H100TdpWallRecap.b200_vs_h100_tdp_gain_pct_str`. Cooling must keep junction temperature\index{Cooling!junction temperature} and memory temperature within the applicable product limits under the specified inlet and load conditions. A single temperature threshold cannot stand in for those separate requirements.
+The B200's `{python} H100TdpWallRecap.b200_tdp_w_str` envelope spans a dual-die package. At the rated TDP of each device, the required package heat-removal rate rises by `{python} H100TdpWallRecap.b200_vs_h100_tdp_gain_pct_str` over the H100's `{python} H100TdpWallRecap.tdp_w_str`. Cooling must keep junction temperature\index{Cooling!junction temperature} and memory temperature within the applicable product limits under the specified inlet and load conditions. A single temperature threshold cannot stand in for those separate requirements.
 
 The thermal interface material (TIM)\index{Thermal interface material!degradation} between the package and its cooling assembly is one part of that heat-transfer path, and it is the part that ages. Training alternates compute-dense phases with communication phases, so the die heats and cools many times per minute; under that cycling, a phase-change or paste TIM can pump out (migrate away from the contact surface) or crack. Increased thermal resistance can raise temperature at the same load, but the performance effect depends on the remaining thermal margin and the device's control policy. A temperature trend alone does not identify the cause; inlet conditions, flow, contact, and workload also require inspection. When thermal limits reduce clocks without stopping execution, the result is a gray failure, a performance degradation that monitoring must distinguish from an application or network bottleneck.
 
@@ -5143,6 +5487,10 @@ class RackPowerTdpRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: RackPowerRackRecap guards this rack power; this recap restates it.
+    check(
+        rack.nodes_per_rack == 4 and rack.total_power >= 2.5 * RackPowerRackRecap.traditional_rack,
+        "Four-node draw rounds to at least three conventional racks",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rack_power_kw_str = fmt_power(rack.total_power, unit=kilowatt, precision=1, commas=False)
@@ -5220,6 +5568,7 @@ class PdnDroopEstimate:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(300 < delta_i.magnitude < 450, "A 300 W step at 0.8 V should be several hundred amperes")
     check(droop_slow_share < rail_tolerance < droop_fast_share, "Decoupling should be what keeps the droop inside tolerance")
+    check(droop_fast_share >= 2 * rail_tolerance, "Fast edge exceeds twice the operating tolerance")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     p_high_w_str = fmt_power(p_high, unit=watt, precision=0, commas=False)
@@ -5424,6 +5773,7 @@ class AirCoolingMassFlow:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(6.5 < mass_flow.magnitude < 6.7, f"Air mass flow drifted: {mass_flow.magnitude:.2f} kg/s")
     check(5.4 < volumetric_flow.magnitude < 5.6, f"Volumetric flow drifted: {volumetric_flow.magnitude:.2f} m^3/s")
+    check(delta_t.to("kelvin").magnitude == 35 - 20, "Temperature rise must match inlet and outlet")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cp_j_per_kg_k_str = fmt_specific_heat(cp, precision=0, commas=True)
@@ -5533,6 +5883,7 @@ class ImmersionFluidCost:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(cost_low < cost_high, "Cost range must be ordered")
+    check(price_low < price_high and volume_low < volume_high, "Both input ranges must ascend")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     price_low_usd_str = fmt_usd(price_low, precision=0, commas=False)
@@ -5622,11 +5973,11 @@ The four-node DGX H100 rack draws `{python} RackPowerRackRecap.rack_power_kw_str
 
 ### Rack design considerations {#sec-compute-rack-design}
 
-Packing `{python} RackPowerRackRecap.rack_power_kw_str` of compute and thermal hardware into a standard 42U frame leaves almost no room for conventional server layouts. In an enterprise 42U rack, servers are installed as independent 1U or 2U pizza-box units, each with its own fans, power supplies, and cable connections. A single DGX H100 instead occupies 8U and contains 8 GPUs, the NVSwitch fabric, multiple power supplies, and (in liquid-cooled configurations) coolant manifolds with quick-connect fittings. Four DGX units fill 32U of a 42U rack, leaving only 10U for networking switches, cable management, and PDUs.
+The rack requires `{python} RackPowerRackRecap.rack_power_kw_str` including facility cooling. Packing its hardware into a standard 42U frame leaves almost no room for conventional server layouts. In an enterprise 42U rack, servers are installed as independent 1U or 2U pizza-box units, each with its own fans, power supplies, and cable connections. A single DGX H100 instead occupies 8U and contains 8 GPUs, the NVSwitch fabric, multiple power supplies, and (in liquid-cooled configurations) coolant manifolds with quick-connect fittings. Four DGX units fill 32U of a 42U rack, leaving only 10U for networking switches, cable management, and PDUs.
 
 The transition from traditional server form factors to ML-optimized designs is driven by the same power density challenge that motivates engineered airflow or liquid cooling. A traditional 1U server dissipates 300--500 W and requires only modest airflow for cooling. Dividing the modeled `{python} RackPowerRackRecap.rack_power_kw_str` four-node rack total by four assigns approximately `{python} RackPowerRackRecap.node_power_kw_str` per DGX H100 node including its share of allocated facility cooling (about `{python} RackPowerRackRecap.node_it_power_kw_str` of node IT and conversion load across its 8 GPUs, NVSwitches, host, networking, and power conversion), requiring either high-volume forced airflow (in air-cooled configurations) or liquid cooling plumbing (in liquid-cooled configurations). The form factor must accommodate both the compute hardware and the thermal management infrastructure, which is why ML nodes are substantially taller (8U vs. 1U) than traditional servers.
 
-Connecting those dense 8U nodes turns cable management into a nontrivial engineering challenge. Each DGX H100 node has eight InfiniBand cables (one per GPU), two Ethernet management cables, power cables, and, for liquid-cooled units, coolant hoses. A fully populated rack contains over 40 high-speed cables whose layout is governed by three strict physical constraints: airflow clearance, minimum bend radius, and electromagnetic interference. In air-cooled designs, cables must not obstruct intake or exhaust airflow, because even a localized blockage creates hot spots that trigger thermal throttling. High-speed cables simultaneously enforce a minimum bend radius (for installed fiber optic cable, typically 10--15$\times$ the outer diameter, per the manufacturer's specification [@foa2020bendradius]), below which optical fibers suffer attenuation and induce bit errors or complete link drops. Densely bundling high-speed copper cables can also induce electromagnetic crosstalk that degrades signal quality.
+Connecting those dense 8U nodes turns cable management into a nontrivial engineering challenge. Each DGX H100 node has eight InfiniBand cables (one per GPU), `{python} RackPowerRackRecap.mgmt_cables_per_node_word_str` Ethernet management cables, power cables, and, for liquid-cooled units, coolant hoses. A fully populated four-node rack therefore carries `{python} RackPowerRackRecap.rack_data_cables_str` network cables (`{python} RackPowerRackRecap.rack_ib_cables_str` InfiniBand and `{python} RackPowerRackRecap.rack_mgmt_cables_str` management) before any power cord or coolant hose, and their layout is governed by three strict physical constraints: airflow clearance, minimum bend radius, and electromagnetic interference. In air-cooled designs, cables must not obstruct intake or exhaust airflow, because even a localized blockage creates hot spots that trigger thermal throttling. High-speed cables simultaneously enforce a minimum bend radius (for installed fiber optic cable, typically 10--15$\times$ the outer diameter, per the manufacturer's specification [@foa2020bendradius]), below which optical fibers suffer attenuation and induce bit errors or complete link drops. Densely bundling high-speed copper cables can also induce electromagnetic crosstalk that degrades signal quality.
 
 Those physical routing tolerances carry directly into deployment schedules. In large installations, the cable plant alone can take weeks to install and test, and cable routing errors are one of the most common causes of post-installation debugging delays. Commissioning and burn-in\index{Commissioning!burn-in and validation}, covering cable validation, firmware qualification, sustained thermal soak, and collective-communication stress runs, are therefore a required phase of the build rather than schedule slack, because compressing acceptance testing turns installation defects into production failures that idle the full fleet.
 
@@ -5713,6 +6064,8 @@ class StragglerFailureCost:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(direct_cost - 2048) < 1, f"Direct straggler cost drifted: {direct_cost}")
     check(abs(cluster_cost - 80000) < 1, f"Cluster straggler cost drifted: {cluster_cost}")
+    check(9 <= cluster_gpus / Scenarios.DenseLLMPretrainingReference.system.total_accelerators <= 11, "Outage fleet is about ten reference clusters")
+    check(rollback_low < rollback_high and direct_cost < cluster_cost < total_low < total_high, "Fleet loss grows with each rollback endpoint")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     failed_gpus_str = fmt(failed_gpus, precision=0, commas=False)
@@ -5730,7 +6083,7 @@ class StragglerFailureCost:
 
 The economics of cooling reliability shift when moving from independent inference servers to tightly coupled training clusters. In a distributed training run using synchronous parallelism, a cooling-loop failure that idles one slice of the cluster can halt the entire job. Consider a cooling failure that triggers a thermal shutdown of the `{python} StragglerFailureCost.failed_gpus_str` GPUs served by one coolant distribution unit within a `{python} StragglerFailureCost.cluster_gpus_str`-GPU cluster, about ten times the `{python} RackPowerRackRecap.cluster_gpus_str`-GPU reference cluster. The example counts lost compute capacity, excluding repair and replacement costs. If the repair time for a CDU pump is `{python} StragglerFailureCost.repair_hours_str`, the immediate loss of `{python} StragglerFailureCost.failed_gpus_str` GPUs at the fleet's reference in-service rate of `{python} StragglerFailureCost.gpu_hour_rate_usd_str` per GPU-hour is `{python} StragglerFailureCost.direct_cost_usd_str`.
 
-When the job cannot continue elastically (resizing onto the surviving accelerators rather than stalling the entire run) and the remaining `{python} StragglerFailureCost.idle_gpus_str` GPUs stay unavailable for other work, the synchronous blast radius inflates that local loss to `{python} StragglerFailureCost.cluster_cost_usd_str` in lost compute time. Adding checkpoint retrieval and rollback of `{python} StragglerFailureCost.rollback_low_min_str` to `{python} StragglerFailureCost.rollback_high_min_str` minutes of lost computation brings the illustrative lost-compute total to `{python} StragglerFailureCost.total_low_usd_str`--`{python} StragglerFailureCost.total_high_usd_str` before any additional recovery delay. The energy the rollback repeats belongs to the facility energy account of @sec-sustainable-ai-cooling. Whether N+1 cooling redundancy is worth its price follows from comparing these expected outage losses and recovery behavior with that price, rather than from treating redundancy as an unconditional requirement.
+When the job cannot continue elastically (resizing onto the surviving accelerators rather than stalling the entire run) and the remaining `{python} StragglerFailureCost.idle_gpus_str` GPUs stay unavailable for other work, the synchronous blast radius inflates that local loss to `{python} StragglerFailureCost.cluster_cost_usd_str` in lost compute time. Adding the cost of repeating `{python} StragglerFailureCost.rollback_low_min_str` to `{python} StragglerFailureCost.rollback_high_min_str` minutes of lost computation brings the illustrative lost-compute total to `{python} StragglerFailureCost.total_low_usd_str`--`{python} StragglerFailureCost.total_high_usd_str` before any additional recovery delay. The energy the rollback repeats belongs to the facility energy account of @sec-sustainable-ai-cooling. Whether N+1 cooling redundancy is worth its price follows from comparing these expected outage losses and recovery behavior with that price, rather than from treating redundancy as an unconditional requirement.
 
 ::: {.column-margin}
 ![](images/svg/compute_infrastructure_cooling_failure_blast.svg){width="100%" fig-alt="Blast-radius fan: one red square labeled CDU sends gray arrows to six identical blue dots."}
@@ -5822,6 +6175,8 @@ class PodScaleInventory:
     check(scale_up == 8, "Prose says the pod examples step up to eight times the reference cluster")
     check(pod_node_mass.to(metric_ton).magnitude > 130, "Prose says 1,024 nodes weigh over 130 metric tons")
     check(7 < pod_power.to(MW).magnitude < 10, "Pod rack power should land in the 7-10 MW band")
+    check(rack.nodes_per_rack == 4 and nodes % rack.nodes_per_rack == 0, "Pod fills whole four-node racks")
+    check(pod_node_mass.to(metric_ton).magnitude > int(pod_node_mass.to(metric_ton).magnitude), "Strictly over the printed integer tonnes")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nodes_str = fmt(nodes, precision=0, commas=True)
@@ -5880,6 +6235,10 @@ class PodTrainingMath:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(_step.precision == "fp16", "Run planning uses the shared step's 16-bit precision")
     check(23 < t_compute_hr < 25, "Prose quotes a compute-only baseline of approximately 24 hours")
+    check(
+        abs((_total_flops * flop / cluster_throughput).to(hour).magnitude / t_compute_hr - 1) < 1e-6,
+        "Displayed FLOPs divided by throughput must reproduce solver hours",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_b_value_str = fmt(gpt3_params_b, precision=0, commas=False)
@@ -6003,6 +6362,10 @@ class TrainingTime175B:
         "Final-time failure share uses the final-time denominator",
     )
     check(t_total_weeks < 4, "Training should complete within 4 weeks")
+    check(
+        n_gpus == PodTrainingMath.n_gpus == 8192 and t_physics_hr < t_comm_hr < t_ckpt_hr < t_fail_hr < t_maint_hr,
+        "All losses add time to the stated 8192-device run",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_physics_hr_str = fmt_time(t_physics_hr, 'hour', precision=1, commas=True, style='word')
@@ -6089,6 +6452,14 @@ class WscThroughput:
         abs((wsc_oversub - wsc_inject / (2 * oversub_factor)).to(TB / second).magnitude) < 1e-9,
         "Oversubscribed bisection is injection / (2 x oversubscription)",
     )
+    check(
+        9 <= n_gpus / ReferenceClusterTrainingTime.ref_gpus <= 11 and n_gpus > PodScaleInventory.gpus,
+        "Warehouse example rounds the pod up to about ten reference clusters",
+    )
+    check(
+        Systems.Clusters.Reference_25K_H100.total_accelerators == 25_000 and round(gpu_mtbf / 25_000) == 2 and round(gpu_mtbf / n_gpus) == 5,
+        "Both fleet intervals must follow the same MTTF",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     wsc_fp16_eflop_per_s_str = fmt_flop_rate(wsc_fp16, unit=EFLOP / second, precision=2, commas=False)
@@ -6156,6 +6527,7 @@ class EmbeddingTierPricing:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(dram_high < hbm_low, "Host DRAM should be cheaper per GB than HBM across both ranges")
+    check(dram_low < dram_high < hbm_low < hbm_high, "Both memory price ranges ascend without overlap")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dram_low_usd_str = fmt_usd(dram_low, precision=0, commas=False)
@@ -6203,6 +6575,7 @@ class InfraFrontierTdpRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: the outputs restate registry fields with no prose claim to bound.
+    check(diffusion.denoising_steps > 1, "Diffusion requires repeated evaluations")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
@@ -6232,6 +6605,7 @@ class RooflineTdpRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: the output restates a registry field with no prose claim to bound.
+    check(Hardware.Cloud.H100.ridge_point() > 10 * RooflineInferenceMath.inf_intensity_q, "Single decode uses under a tenth of the compute ceiling")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_bw_tb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
@@ -6270,6 +6644,7 @@ class MoETdpRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(active_params < total_params, "MoE active parameters must be fewer than total parameters.")
     check(0 < active_experts <= experts, "MoE active experts must be within the expert count.")
+    check(active_experts < experts and total_params >= 2 * active_params, "Router selects a strict subset and most parameters stay inactive")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_params_b_str = fmt_params(total_params, scale="B", precision=1, commas=False)
@@ -6303,10 +6678,13 @@ Once a workload's binding resource is identified, the numerical precision policy
 # │          @sec-compute-infrastructure-precision-throughput-tradeoffs-49a5.
 # │ Goal:    Show how quantization shrinks the running model's weights and the
 # │          GPUs needed to hold them.
-# │ Show:    FP16, INT8, and INT4 weight sizes and the H100 HBM capacity.
+# │ Show:    FP16, INT8, and INT4 weight sizes, the H100 HBM capacity, and
+# │          the spelled-out GPU count at each precision.
 # │ How:     Size GPT-3 weights at each precision; divide by H100 HBM and round
 # │          up.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr
+
 class InfraFrontierStragglerRecap3:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     model = Models.Language.GPT3
@@ -6322,6 +6700,7 @@ class InfraFrontierStragglerRecap3:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check((gpus_fp16, gpus_int8, gpus_int4) == (5, 3, 2), "Prose walks 5 -> 3 -> 2 GPUs for FP16/INT8/INT4 weights")
+    check(weights_fp16 == 2 * weights_int8 == 4 * weights_int4, "INT8 halves and INT4 quarters raw FP16 bytes")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(model.parameters, scale="B", precision=0, commas=False)
@@ -6329,9 +6708,13 @@ class InfraFrontierStragglerRecap3:
     weights_int8_gb_str = fmt_memory(weights_int8, unit=GB, precision=0, commas=False)
     weights_int4_gb_str = fmt_memory(weights_int4, unit=GB, precision=1, commas=False)
     gpu_hbm_gb_str = fmt_memory_capacity(gpu_hbm, unit=GiB, precision=0, commas=False)
+    _words = {2: "two", 3: "three", 5: "five"}
+    gpus_fp16_word_str = MarkdownStr(_words[gpus_fp16])
+    gpus_int8_word_str = MarkdownStr(_words[gpus_int8])
+    gpus_int4_word_str = MarkdownStr(_words[gpus_int4])
 ```
 
-For inference, quantization\index{Quantization!serving economics} changes both weight storage and the possible hardware topology. Our `{python} InfraFrontierStragglerRecap3.frontier_params_b_str` model at FP16 requires `{python} InfraFrontierStragglerRecap3.weights_fp16_gb_str`, so the parameters alone span at least five `{python} InfraFrontierStragglerRecap3.gpu_hbm_gb_str` H100 GPUs. Quantizing to INT8 halves the weight payload to `{python} InfraFrontierStragglerRecap3.weights_int8_gb_str`, which fits on three GPUs, and INT4 shrinks it further to `{python} InfraFrontierStragglerRecap3.weights_int4_gb_str`, which fits on two GPUs. These are weight-only capacity bounds; quantization metadata, attention state, and workspace also need memory. Reading 4-bit rather than 16-bit weights quarters the raw payload, but it does not change physical bandwidth or guarantee a fourfold token-latency reduction. Kernel support, conversion work, other traffic, and any change in device count determine the realized gain, subject to validation of model quality.
+For inference, quantization\index{Quantization!serving economics} changes both weight storage and the possible hardware topology. Our `{python} InfraFrontierStragglerRecap3.frontier_params_b_str` model at FP16 requires `{python} InfraFrontierStragglerRecap3.weights_fp16_gb_str`, so the parameters alone span at least `{python} InfraFrontierStragglerRecap3.gpus_fp16_word_str` `{python} InfraFrontierStragglerRecap3.gpu_hbm_gb_str` H100 GPUs. Quantizing to INT8 halves the weight payload to `{python} InfraFrontierStragglerRecap3.weights_int8_gb_str`, which fits on `{python} InfraFrontierStragglerRecap3.gpus_int8_word_str` GPUs, and INT4 shrinks it further to `{python} InfraFrontierStragglerRecap3.weights_int4_gb_str`, which fits on `{python} InfraFrontierStragglerRecap3.gpus_int4_word_str` GPUs. These are weight-only capacity bounds; quantization metadata, attention state, and workspace also need memory. Reading 4-bit rather than 16-bit weights quarters the raw payload, but it does not change physical bandwidth or guarantee a fourfold token-latency reduction. Kernel support, conversion work, other traffic, and any change in device count determine the realized gain, subject to validation of model quality.
 
 ### Benchmarking accelerator performance {#sec-compute-infrastructure-benchmarking-accelerator-performance-6920}
 
@@ -6378,6 +6761,7 @@ class A100ServingTdpRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: the output restates a registry field with no prose claim to bound.
+    check(Hardware.Cloud.A100.tdp < Hardware.Cloud.H100.tdp, "Serving comparison requires lower A100 power")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tdp_w_str = fmt_power(Hardware.Cloud.A100.tdp, unit=watt, precision=0, commas=False)
@@ -6456,6 +6840,7 @@ class ServingReplicaEstimate:
     check(10 < step_time.magnitude < 20, "A TP-8 decode step should take about 13 ms")
     check(50 < replicas < 200, "The napkin estimate should need on the order of 100 replicas")
     check(0.5 < ref_fraction < 1.0, "Prose compares the serving fleet with most of the reference cluster")
+    check(gpus_per_replica == 8, "Each serving replica occupies eight devices")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     request_rate_str = fmt_rate(request_rate, "requests/s", commas=True)
@@ -6564,6 +6949,14 @@ class EmergingInfrastructureRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(cxl.bandwidth < h100.memory.bandwidth, "CXL memory should remain slower than HBM")
     check(wse.memory.capacity < frontier_weights, "WSE SRAM should not hold 175B FP16 weights")
+    check(
+        round(h100.memory.bandwidth.to(TB / second).magnitude, 2) == 3.35
+        and round(cxl.bandwidth.to(GB / second).magnitude) == 64
+        and round(cxl_vs_hbm_gap.to("").magnitude) == 52,
+        "Both bars and the 52-fold gap must match",
+    )
+    check(wse.interconnect.bandwidth_per_direction.to(Gbps).magnitude == 12 * 100, "Aggregate equals twelve 100 GbE ports")
+    check(frontier_weights > 2 * wse.memory.capacity, "Full weights exceed twice the wafer SRAM")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(frontier.parameters, scale="B", precision=0, commas=False)
@@ -6573,7 +6966,7 @@ class EmergingInfrastructureRecap:
     cxl_bw_gb_per_s_str = fmt_bandwidth(cxl.bandwidth, unit=GB / second, precision=0, commas=False)
     cxl_vs_hbm_gap_mult_str = fmt_multiple(round(cxl_vs_hbm_gap.to_base_units().magnitude), precision=0, commas=False)
     wse_sram_gb_str = fmt_memory_capacity(wse.memory.capacity, unit=GiB, precision=0, commas=False)
-    wse_memoryx_bw_tb_per_s_str = fmt_bandwidth(wse.interconnect.bandwidth, unit=TB / second, precision=1, commas=False)
+    wse_memoryx_bw_gb_per_s_str = fmt_bandwidth(wse.interconnect.bandwidth_per_direction, unit=GB / second, precision=0, commas=False)
 ```
 
 A new data center will host several generations of accelerators over its facility life, which operators typically depreciate across 15--20 years [@barroso2019], so future-facing technologies matter only when they change a durable planning constraint. The useful test is not whether a technology is novel, but which wall it moves, what new wall appears after the move, and which fleet-design decision changes as a result. Compute Express Link (CXL) moves the memory-capacity boundary, wafer-scale integration the chip-to-chip communication boundary, and optical circuit switching the fabric topology and power boundary, while advanced packaging moves the die boundary inside the accelerator package. None of them repeals the physics of data movement; each relocates the place where infrastructure teams must spend power, cooling, cost, and software complexity.
@@ -6596,7 +6989,7 @@ The new wall is bandwidth. A representative CXL memory path over PCIe Gen5 x16 p
 
 At the opposite extreme from CXL sits the wafer-scale engine introduced in @sec-compute-wafer-scale. Its on-wafer fabric removes package- and board-level transfers for mapped operations, but it does not make communication free. Infrastructure planning instead shifts toward capacity, placement, and injection bandwidth.
 
-Our `{python} EmergingInfrastructureRecap.frontier_params_b_str` running model needs `{python} EmergingInfrastructureRecap.frontier_weights_gb_str` for FP16 weights alone, far beyond the `{python} EmergingInfrastructureRecap.wse_sram_gb_str` of on-wafer SRAM. Cerebras addresses this through weight streaming\index{Wafer-scale integration!weight streaming}: external MemoryX units feed weights to the wafer over a `{python} EmergingInfrastructureRecap.wse_memoryx_bw_tb_per_s_str` path while the wafer executes each layer, decoupling model capacity from the on-wafer memory. Weight streaming was designed for training. Activations stay on the wafer while weights stream in layer by layer and gradients stream back to MemoryX, which performs the optimizer update. The approach works when each layer's computation is large enough to hide the streaming time. The wafer trades the communication wall for a streaming-bandwidth wall.
+Our `{python} EmergingInfrastructureRecap.frontier_params_b_str` running model needs `{python} EmergingInfrastructureRecap.frontier_weights_gb_str` for FP16 weights alone, far beyond the `{python} EmergingInfrastructureRecap.wse_sram_gb_str` of on-wafer SRAM. Cerebras addresses this through weight streaming\index{Wafer-scale integration!weight streaming}: external MemoryX units feed weights to the wafer while it executes each layer, over the system's twelve 100 GbE ports, an aggregate of at most `{python} EmergingInfrastructureRecap.wse_memoryx_bw_gb_per_s_str` (Cerebras publishes no separate MemoryX streaming rate), decoupling model capacity from the on-wafer memory. Weight streaming was designed for training. Activations stay on the wafer while weights stream in layer by layer and gradients stream back to MemoryX, which performs the optimizer update. The approach works when each layer's computation is large enough to hide the streaming time. The wafer trades the communication wall for a streaming-bandwidth wall.
 
 The lesson for infrastructure planners is not that wafer-scale systems replace GPU fleets. It is that memory proximity and memory capacity trade against each other. WSE-style designs buy extraordinary local bandwidth by putting the working set near the arithmetic, while CXL buys flexible capacity by moving memory farther away. HBM sits between those extremes: off-chip but on-package, smaller than host memory but fast enough for the active computation. The right architecture is the one whose memory tier matches the workload's reuse pattern.
 
@@ -6653,6 +7046,10 @@ class InfraFrontierStragglerRecap23:
     )
     check(eff_256 > eff_1k > eff_8k, "Modeled scaling efficiency should fall with cluster size")
     check(speedup_1k_to_8k < hardware_ratio, "Eight times the GPUs should buy less than an eightfold speedup")
+    check(
+        gpus_8k == Scenarios.DenseLLMPretrainingStep8K.fleet.total_accelerators == 8192 and speedup_1k_to_8k > 1,
+        "The stated fleet must deliver a speedup",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_params_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
@@ -6669,7 +7066,7 @@ class InfraFrontierStragglerRecap23:
 
 Amdahl's law\index{Amdahl's law!parallel scaling limit} bounds speedup when a fixed workload has a fixed serial fraction. Distributed training also incurs communication, pipeline, and I/O costs that can change with partitioning and scale; these are not all an invariant serial fraction. For a `{python} InfraFrontierStragglerRecap23.frontier_params_b_str`-parameter model with `{python} InfraFrontierStragglerRecap23.gradients_fp16_gb_str` of gradients, the AllReduce at each training step must combine contributions across the participating group. It can do so through ring or tree exchanges; direct transfers between every pair are not required.
 
-Even for a carefully engineered fabric, the modeled scaling efficiency of the running model falls from `{python} InfraFrontierStragglerRecap23.eff_256_str` at 256 GPUs to `{python} InfraFrontierStragglerRecap23.eff_1k_str` at `{python} InfraFrontierStragglerRecap23.gpus_1k_str` GPUs and `{python} InfraFrontierStragglerRecap23.eff_8k_str` at `{python} InfraFrontierStragglerRecap23.gpus_8k_str`. Growing from the reference cluster to the 8,192-GPU scenario of @sec-compute-pod therefore multiplies the hardware `{python} InfraFrontierStragglerRecap23.hardware_ratio_mult_str` but the speed only `{python} InfraFrontierStragglerRecap23.speedup_1k_to_8k_mult_str`, and `{python} InfraFrontierStragglerRecap23.idle_share_8k_pct_str` of the larger cluster's locally achievable throughput is lost to communication and pipeline bubbles. That run still finishes in days, so the scale is worth buying for a deadline, but each added GPU returns less than the one before it; without an engineered fabric and overlapped communication, the curve flattens far sooner.
+Even for a carefully engineered fabric, the modeled scaling efficiency of the running model falls from `{python} InfraFrontierStragglerRecap23.eff_256_str` at 256 GPUs to `{python} InfraFrontierStragglerRecap23.eff_1k_str` at `{python} InfraFrontierStragglerRecap23.gpus_1k_str` GPUs and `{python} InfraFrontierStragglerRecap23.eff_8k_str` at `{python} InfraFrontierStragglerRecap23.gpus_8k_str`. Growing from the reference cluster to the 8,192-GPU scenario of @sec-compute-pod therefore multiplies the hardware `{python} InfraFrontierStragglerRecap23.hardware_ratio_mult_str` but the speed only `{python} InfraFrontierStragglerRecap23.speedup_1k_to_8k_mult_str`, and `{python} InfraFrontierStragglerRecap23.idle_share_8k_pct_str` of the larger cluster's locally achievable throughput is lost to communication and pipeline bubbles. That run still finishes in days, so the scale is worth buying for a deadline, but average throughput per GPU falls at each modeled scale increase; without an engineered fabric and overlapped communication, the curve flattens far sooner.
 
 The correct approach is to profile useful compute time, exposed communication time, and idle time at the current scale before buying the next pod. If the added GPUs mostly increase exposed communication, procurement is buying idle time rather than training progress. @Sec-distributed-training-scaling-math turns this local ratio into a scaling-efficiency estimate before committing to procurement.
 
@@ -6693,6 +7090,10 @@ class RooflineFallaciesRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: the output restates a registry ratio with no prose bound.
+    check(
+        RooflineInferenceMath.inf_intensity_q < 0.01 * (Hardware.Cloud.H100.compute.peak_flops / Hardware.Cloud.H100.memory.bandwidth),
+        "Single decode remains below one percent of peak",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_ridge_str = fmt_arithmetic_intensity(
@@ -6735,6 +7136,7 @@ class RackPowerFallaciesRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: RackPowerRackRecap guards this rack power; this recap restates it.
+    check(Systems.Racks.DGX_H100_4Node.nodes_per_rack == 4, "Rack example assumes four systems")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rack_power_kw_str = fmt_power(rack.total_power, unit=kilowatt, precision=1, commas=False)
@@ -6774,6 +7176,7 @@ class MemoryBandwidthFallaciesRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(peak_ratio > bw_ratio, "Headline B200 FP8 gain should exceed its bandwidth gain over H100")
+    check(bw_ratio > 1 and b200.ridge_point() > 10 * RooflineInferenceMath.inf_intensity_q, "B200 improves bandwidth and stays deeply memory bound")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_bw_tb_per_s_str = fmt_bandwidth(h100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
@@ -6782,7 +7185,7 @@ class MemoryBandwidthFallaciesRecap:
     peak_ratio_mult_str = fmt_multiple(peak_ratio, precision=1, commas=False)
 ```
 
-Suppose a team deploys B200 GPUs (`{python} B200PerformanceScenario.fp8_tflop_per_s_str` FP8 peak) for an inference workload serving a 7B-parameter model at batch size 1, where an arithmetic intensity of approximately 1 FLOP/byte places the workload deep in the memory-bound region. The B200's memory bandwidth (`{python} MemoryBandwidthFallaciesRecap.b200_bw_tb_per_s_str`) is `{python} MemoryBandwidthFallaciesRecap.bw_ratio_mult_str` higher than the H100's (`{python} MemoryBandwidthFallaciesRecap.h100_bw_tb_per_s_str`). Comparing B200 FP8 against H100 FP16/BF16-class throughput gives a peak arithmetic ratio of about `{python} MemoryBandwidthFallaciesRecap.peak_ratio_mult_str`, but also changes the precision convention. At a fixed weight footprint, the bandwidth-only model instead predicts a gain of about `{python} MemoryBandwidthFallaciesRecap.bw_ratio_mult_str`. The low intensity limits the fraction of arithmetic peak that this model can use, though it does not measure idle time; the comparison that matters is bandwidth per dollar at the measured serving rate, and the larger arithmetic peak alone does not establish better value.
+Suppose a team deploys B200 GPUs (`{python} B200PerformanceScenario.fp8_tflop_per_s_str` FP8 peak) for an inference workload serving a 7B-parameter model at batch size 1, where streaming FP16 weights at an arithmetic intensity of approximately `{python} RooflineInferenceMath.inf_intensity_str` places the workload deep in the memory-bound region. The B200's memory bandwidth (`{python} MemoryBandwidthFallaciesRecap.b200_bw_tb_per_s_str`) is `{python} MemoryBandwidthFallaciesRecap.bw_ratio_mult_str` higher than the H100's (`{python} MemoryBandwidthFallaciesRecap.h100_bw_tb_per_s_str`). Comparing B200 FP8 against H100 FP16/BF16-class throughput gives a peak arithmetic ratio of about `{python} MemoryBandwidthFallaciesRecap.peak_ratio_mult_str`, but also changes the precision convention. At a fixed weight footprint, the bandwidth-only model instead predicts a gain of about `{python} MemoryBandwidthFallaciesRecap.bw_ratio_mult_str`. The low intensity limits the fraction of arithmetic peak that this model can use, though it does not measure idle time; the comparison that matters is bandwidth per dollar at the measured serving rate, and the larger arithmetic peak alone does not establish better value.
 
 :::
 
@@ -6935,6 +7338,7 @@ class A100FallaciesRecap:
     check(round(option_a_lat.to(ms).magnitude, 1) == 69.2, f"Expected 69.2 ms option_a_lat, got {option_a_lat}")
     check(round(option_b_lat.to(ms).magnitude, 1) == 21.1, f"Expected 21.1 ms option_b_lat, got {option_b_lat}")
     check(round(speedup, 1) == 3.3, f"Expected 3.3x speedup, got {speedup:.1f}")
+    check(weights_int8 <= option_b_hbm < weights_fp16 <= option_a_hbm and h100_bw > a100_bw, "Only A fits FP16 while faster B fits INT8")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_params_b_str = fmt_params(model.parameters)
@@ -6977,6 +7381,7 @@ class A100UniformFleetRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: the output restates a registry field with no prose claim to bound.
+    check(Hardware.Cloud.A100.memory.bandwidth != Hardware.Cloud.H100.memory.bandwidth, "A100 and H100 bandwidths must differ")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mem_bw_tb_per_s_str = fmt_bandwidth(Hardware.Cloud.A100.memory.bandwidth, unit=TB / second, precision=2, commas=False)
@@ -7022,6 +7427,11 @@ class SummaryScaleScenario:
     check(params_b == 175, "GPT-3 params should be 175B")
     check(token_floor > 100 * millisecond, "Summary claims a latency floor of over 100 ms per token")
     check(abs(fleet_mtbf.to(hour).magnitude - 5) < 0.01, "Takeaway says a failure about every five hours")
+    check(TrainingStateReconcile.persistent_state > 2 * TB, "Summary requires more than two TB of training state")
+    check(
+        Hardware.Cloud.H100.nvlink.bandwidth_per_direction > 2 * Systems.Fabrics.InfiniBand_NDR.bandwidth,
+        "Local transfers enjoy a several-fold rate advantage",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp8_tflop_per_s_str = fmt_flop_rate(flops, unit=TFLOP / second, precision=0, commas=True)
@@ -7046,7 +7456,7 @@ At the device level, the generality tax (principle \ref{pri-generality-tax}) exp
 * **Infrastructure walls cascade**: Memory, communication, power, and reliability walls appear at escalating physical scales, each level's limit becomes an input to the next, and new technologies relocate a wall rather than remove it. With independent failures and a per-GPU MTTF of `{python} SummaryScaleScenario.gpu_mtbf_hours_str`, the mean interval between GPU failures shrinks with fleet size, to about five hours in the `{python} SummaryScaleScenario.fleet_gpus_str`-GPU example, so recovery and checkpoint storage belong in infrastructure planning from the start.
 * **Capacity and bandwidth are separate tests**: Capacity decides whether model state fits; bandwidth decides how fast low-reuse phases run. For single-request LLM decode, weight traffic commonly sets the latency floor. The ridge point ($\RooflineRidgePoint$ = peak FLOP/s divided by memory BW) separates bandwidth- from compute-bound operation, but batch shape, fusion, precision, reuse, and the modeled memory level determine where each training or inference phase lies.
 * **Bandwidth hierarchy guides parallelism placement**: The `{python} SummaryScaleScenario.nvlink_ib_gap_mult_str` per-direction bandwidth gap in the NVLink–InfiniBand example favors keeping frequent tensor-parallel exchanges inside the fast interconnect domain. Pipeline and data parallelism can span slower links, but their traffic and synchronization still have to fit the workload's time budget.
-* **A node aggregates private memories**: Eight accelerators multiply HBM capacity, but each device's memory stays private, so the running model's `{python} TrainingStateReconcile.persistent_tb_str` of persistent training state must be partitioned across nodes. Tensor parallelism inside the node and eight pipeline stages across nodes bring it to `{python} NodeCapacityTrainMemRecap.state_per_gpu_gb_str` per GPU without sharding, and optimizer sharding, activation checkpointing, and memory tiering are the next steps when activations and workspace do not fit.
+* **A node aggregates private memories**: Eight accelerators multiply HBM capacity, but each device's memory stays private, so the running model's `{python} TrainingStateReconcile.persistent_tb_str` of persistent training state must be partitioned across nodes. Tensor parallelism inside the node and eight pipeline stages across nodes bring it to `{python} NodeCapacityTrainMemRecap.state_per_gpu_gb_str` per GPU without sharding state across replicas, and optimizer sharding, activation checkpointing, and memory tiering are the next steps when activations and workspace do not fit.
 * **Plan on sustained throughput, not peak**: A run planned from peak FLOP/s needs GPU-hours in inverse proportion to its measured utilization, so capacity planning must use sustained throughput measured with a consistent model-FLOP convention, precision, system scale, and workload shape.
 * **Rack power and cooling bound installable compute**: Watts per rack, delivery losses, and cooling class, not FLOP/s, set how much compute a facility can install and sustain; at pod scale, network topology, cooling, and power delivery must be co-designed for the dominant workload.
 * **Price useful work, not hardware**: A sound purchase diagnoses the binding constraint first, then compares GPU-hours from different generations, an FP8 peak that doubles advertised capacity, and bandwidth per dollar for decode only through sustained throughput on the target workload. Power, cooling, facilities, and utilization then set the lifetime cost of that useful work, so hardware price alone cannot settle a purchase.

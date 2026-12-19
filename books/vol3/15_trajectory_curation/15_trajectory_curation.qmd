@@ -188,6 +188,8 @@ class InterventionOrderTradeoff:
     check(abs(system_share - 0.9) < 1e-12, "System-rung share")
     check(abs(10 * flops_res.to(flop).magnitude - flops_all.to(flop).magnitude) < 1e6, "Residual corpus is one tenth")
     check(cost_all < 1_000 * USD, "Accelerator bill stays small")
+    check(model.parameters == model.effective_compute_parameters, "Prose: Dense training activates all parameters")
+    check(accel.compute.peak_precision in ("fp16", "bf16", "fp16_dense", "bf16_dense"), "Prose: Peak must describe dense 16-bit arithmetic")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Every export is consumed in the notebook below.
@@ -483,6 +485,7 @@ class SplitScreeningBudget:
     check(abs(matrix_bytes.to(MB).magnitude - 51.2) < 1e-9, "Decimal raw matrix size")
     check(0.873 < candidate_probabilities[0] < 0.874, "Candidate probability at J=0.5")
     check(candidate_probabilities[1] > 0.9999999, "Candidate probability at J=0.8")
+    check(round(similarities[1], 1) == 0.8, "Prose: Upper plotted probe must remain at J = 0.8")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # All exports are consumed below.
@@ -597,7 +600,7 @@ When evaluating non-deterministic tasks, verification harnesses enforce a declar
 
 ### Cascade economics {#sec-vol3-verifier-economics}
 
-Running an eight-second sandboxed test suite before a twenty-millisecond process audit burns seconds of verifier slot time on candidates that a fast check would have rejected immediately. To price and optimize the order in which checks run for a given admission route, let $\text{chk}_1,\ldots,\text{chk}_{\AdmissionCheckCount}$ represent the sequence of admission predicates in execution order. Define $\CheckPassProbability_i=\Pr(\text{chk}_i\text{ passes}\mid \text{chk}_1,\ldots,\text{chk}_{i-1}\text{ pass})$ as the conditional pass probability of predicate $\text{chk}_i$, with $\CheckPassProbability_1$ denoting the unconditional pass probability of the initial check. Let $\CheckSlotTime_i$ represent the expected verifier slot time conditional on reaching that check, measured in seconds. Under short-circuit evaluation, which stops at the first non-passing predicate, the expected verification time per attempted record is:
+Running an eight-second sandboxed test suite before a 200-millisecond process audit burns seconds of verifier slot time on candidates that a fast check would have rejected immediately. To price and optimize the order in which checks run for a given admission route, let $\text{chk}_1,\ldots,\text{chk}_{\AdmissionCheckCount}$ represent the sequence of admission predicates in execution order. Define $\CheckPassProbability_i=\Pr(\text{chk}_i\text{ passes}\mid \text{chk}_1,\ldots,\text{chk}_{i-1}\text{ pass})$ as the conditional pass probability of predicate $\text{chk}_i$, with $\CheckPassProbability_1$ denoting the unconditional pass probability of the initial check. Let $\CheckSlotTime_i$ represent the expected verifier slot time conditional on reaching that check, measured in seconds. Under short-circuit evaluation, which stops at the first non-passing predicate, the expected verification time per attempted record is:
 
 $$\ExpectedCheckingTime=\sum_{i=1}^{\AdmissionCheckCount} \CheckSlotTime_i\prod_{j=1}^{\AdmissionCheckIndex-1}\CheckPassProbability_j,$$ {#eq-verifier-cost-cascade}
 
@@ -671,6 +674,11 @@ class VerificationCascadeEconomicsThroughput:
     alt_ratio_p = variant.result.cost_per_rejection["process"].to(second).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The paragraph before @fig-vol3-verifier-cascade names the outcome suite and process audit by duration.
+    check(
+        costs_s[checks.index("outcome")] == 8 and abs(costs_s[checks.index("process")] - 0.2) < 1e-12,
+        "Prose: an eight-second outcome test suite and a 200-millisecond process audit",
+    )
     # Independent exhaustive outcome check over every pass/fail combination.
     enumerated_s = [0.0, 0.0]
     enumerated_yield = 0.0
@@ -704,6 +712,15 @@ class VerificationCascadeEconomicsThroughput:
     check(abs(swap_gain_s - (expected_s[1] - expected_s[0])) < 1e-12, "exchange gain equals cost difference")
     check(ratio_p < ratio_o, "order rule puts P before O")
     check(alt_ratio_p > ratio_o, "checkpoint variant reverses the order")
+    check(checks == ["record", "use", "process", "outcome", "target"], "Prose: Input table rows must match positional predicate data")
+    check(
+        scenario.orders == [["record", "use", "process", "outcome", "target"], ["record", "use", "outcome", "process", "target"]],
+        "Prose: Both schedule rows must match the evaluated routes",
+    )
+    check(2 * ratio_p <= ratio_o, "Prose: Process rejection must have a substantial cost advantage")
+    check(round(pass_rates[2], 1) == pass_rates[2], "Prose: Process denominator must survive one-decimal display")
+    check(round(pass_rates[3], 1) == pass_rates[3], "Prose: Outcome denominator must survive one-decimal display")
+    check(ratio_t < ratio_o, "Prose: Target review costs less per rejection than outcome testing")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_str = fmt_int(n_rollouts)
@@ -1002,7 +1019,7 @@ class MixedCurationTokenBudgetAllocation:
 
 ::: {#nbk-14-sizing-and-token-budget-allocation .callout-notebook title="One pool, three different token allocations"}
 
-**Problem**: Consider a hypothetical retained corpus containing `{python} MixedCurationTokenBudgetAllocation.n_total_str` records categorized into disjoint roles. The demonstration policy admits direct successes and recovery trajectories; negative trajectories are reserved for diagnostic logging and preference modeling, providing zero imitation targets for this artifact. Using the hypothetical per-record means listed in @tbl-vol3-curation-token-allocation, determine the fractional share that recovery trajectories occupy across three distinct denominators: total records, tokens (stored in the repository and processed by this artifact), and supervised target tokens.
+**Problem**: Consider a hypothetical retained corpus containing `{python} MixedCurationTokenBudgetAllocation.n_total_str` records categorized into disjoint roles. The demonstration policy admits direct successes and recovery trajectories; negative trajectories are reserved for diagnostic logging and preference modeling, providing zero imitation targets for this artifact. Given the hypothetical per-record means in @tbl-vol3-curation-token-allocation, what fraction of retained records, all stored tokens, stored tokens in admitted demonstrations, and supervised target tokens do recovery trajectories account for?
 
 | Retained class |                                                      Records |                                Mean stored tokens per record |                      Mean selected target tokens per record |
 |:---------------|-------------------------------------------------------------:|-------------------------------------------------------------:|------------------------------------------------------------:|
@@ -1014,9 +1031,9 @@ class MixedCurationTokenBudgetAllocation:
 
 **Math**: Total stored tokens follow $\StoredTokenVolume_j = \CategoryRecordCount_j\MeanStoredTokensPerRecord^{(\TrajectoryCategoryIndex)}$: direct successes account for `{python} MixedCurationTokenBudgetAllocation.v_direct_str`, recovery traces account for `{python} MixedCurationTokenBudgetAllocation.v_recover_str`, and negatives account for `{python} MixedCurationTokenBudgetAllocation.v_negative_str`, totaling `{python} MixedCurationTokenBudgetAllocation.v_total_str` across the repository and `{python} MixedCurationTokenBudgetAllocation.v_demo_str` across admitted demonstration records. Supervised target tokens follow $\TargetTokenVolume_j = \CategoryRecordCount_j\MeanTargetTokensPerRecord_j$: direct demonstrations contribute `{python} MixedCurationTokenBudgetAllocation.u_direct_total_str` target tokens and recovery traces contribute `{python} MixedCurationTokenBudgetAllocation.u_recover_total_str` target tokens, totaling `{python} MixedCurationTokenBudgetAllocation.u_total_str` supervisory tokens.
 
-**Result**: Recovery accounts for `{python} MixedCurationTokenBudgetAllocation.count_share_pct_str` of total retained records, `{python} MixedCurationTokenBudgetAllocation.stored_share_pct_str` of all stored tokens in the repository, `{python} MixedCurationTokenBudgetAllocation.demo_context_share_pct_str` of the admitted demonstration tokens, and `{python} MixedCurationTokenBudgetAllocation.target_share_pct_str` of active target supervision tokens. The two token shares answer different questions. The repository share includes negatives that this artifact never trains on, so it prices storage; the admitted-demonstration share counts the tokens that training actually processes, so it prices compute.
+**Result**: Recovery accounts for `{python} MixedCurationTokenBudgetAllocation.count_share_pct_str` of total retained records, `{python} MixedCurationTokenBudgetAllocation.stored_share_pct_str` of all stored tokens in the repository, `{python} MixedCurationTokenBudgetAllocation.demo_context_share_pct_str` of the admitted demonstration tokens, and `{python} MixedCurationTokenBudgetAllocation.target_share_pct_str` of active target supervision tokens. The two stored-token shares answer different questions. The repository share includes negatives that this artifact never trains on, so it guides storage planning. For compute budgeting, the admitted-demonstration share gives the recovery share of processed tokens if training processes each admitted token once with no extra tokens.
 
-**Systems insight**: Always formulate training mixtures in terms of target tokens while budgeting accelerator compute and memory in terms of processed tokens. The operational multiplier separating these two metrics is the stored-to-target token ratio: `{python} MixedCurationTokenBudgetAllocation.ctx_recover_str` stored tokens per target token for recovery traces, compared to `{python} MixedCurationTokenBudgetAllocation.ctx_direct_str` for direct successes. Increasing the recovery proportion inflates processed context volume far faster than supervised gradient signal. An engineering team that configures a mixture purely by record count will request a `{python} MixedCurationTokenBudgetAllocation.count_share_pct_str` recovery ratio but will end up committing `{python} MixedCurationTokenBudgetAllocation.stored_share_pct_str` of repository storage and `{python} MixedCurationTokenBudgetAllocation.demo_context_share_pct_str` of processed training tokens to recovery records. Naive multi-turn serialization that repeatedly unrolls conversational prefixes amplifies this computational overhead even further.
+**Systems insight**: Always formulate training mixtures in terms of target tokens while budgeting accelerator compute and memory in terms of processed tokens. The operational multiplier separating these two metrics is the stored-to-target token ratio: `{python} MixedCurationTokenBudgetAllocation.ctx_recover_str` stored tokens per target token for recovery traces, compared to `{python} MixedCurationTokenBudgetAllocation.ctx_direct_str` for direct successes. Increasing the recovery proportion inflates processed context volume far faster than supervised gradient signal. An engineering team that configures the retained mixture purely by record count will request a `{python} MixedCurationTokenBudgetAllocation.count_share_pct_str` recovery ratio but will end up committing `{python} MixedCurationTokenBudgetAllocation.stored_share_pct_str` of all stored tokens and `{python} MixedCurationTokenBudgetAllocation.demo_context_share_pct_str` of stored tokens in admitted demonstrations to recovery records. Naive multi-turn serialization that repeatedly unrolls conversational prefixes amplifies this computational overhead even further.
 
 :::
 
@@ -1246,6 +1263,7 @@ class VerifierBurstExhaustion:
     check(0.74 < rho < 0.76, "Nominal utilization below one")
     check(abs(net.to(1 / second).magnitude - 18.5) < 0.05, "Prose says staging grows by about 18.5 records per second during the burst")
     check(0 < high_mark_set <= high_mark < 1, "Watermark within its bound")
+    check(t_exhaust < 3600 * second, "Prose: Burst fills staging in minutes, before an hour elapses")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Every export is consumed in the notebook below.
@@ -1294,7 +1312,7 @@ A **collection credit**\index{Collection credit!definition}[^fn-credit-flow-cura
 ![](images/svg/vol3-collection-pipeline.svg)
 :::
 
-A collection credit bounds captured-record staging, however, rather than every execution resource in the cluster. Accelerator memory for model inference, sandbox container filesystems, verifier scratch disks, and external object stores each need their own capacity pools, because storing a lightweight URI reference in a message queue does not bound the multi-gigabyte container image or execution trace behind it. Admission controllers therefore reserve capacity across every required pool up front so a stage never holds an accelerator slot while blocking on an unreserved downstream buffer. Within the staging pool itself, credits hold total reserved bytes below the cap even when active rollouts finish while verification is paused, as napkin math \ref{nbk-14-sizing-intermediate-staging-buffers-and} works out for a hypothetical collector.
+A collection credit bounds captured-record staging, however, rather than every execution resource in the cluster. Accelerator memory for model inference, sandbox container filesystems, verifier scratch disks, and external object stores each need their own capacity pools, because storing a lightweight URI reference in a message queue does not bound the multi-gigabyte container image or execution trace behind it. Admission controllers therefore reserve capacity across every required pool up front so a stage never holds an accelerator slot while blocking on an unreserved downstream buffer. Within the staging pool itself, credits hold total reserved bytes within the cap even when active rollouts finish while verification is paused, as napkin math \ref{nbk-14-sizing-intermediate-staging-buffers-and} works out for a hypothetical collector.
 
 ```{python}
 #| echo: false
@@ -1375,7 +1393,7 @@ class CollectionCreditCapacity:
 
 **Math**: The `{python} CollectionCreditCapacity.outstanding_str` outstanding runs hold every credit: staged records reserve `{python} CollectionCreditCapacity.queued_str` and running rollouts `{python} CollectionCreditCapacity.running_str`, for `{python} CollectionCreditCapacity.capacity_str` total with `{python} CollectionCreditCapacity.unused_str` credits free, so the dispatcher admits nothing. Draining the queue takes ⌈`{python} CollectionCreditCapacity.outstanding_str` / `{python} CollectionCreditCapacity.verifiers_str`⌉ = `{python} CollectionCreditCapacity.waves_str` waves of `{python} CollectionCreditCapacity.service_str`, or `{python} CollectionCreditCapacity.drain_str`.
 
-**Systems insight**: Total byte consumption is strictly bounded by credits multiplied by the ceiling ($\RecordSizeCeiling$), independent of arrival timing, while drain latency scales as ⌈credits / verifiers⌉ times service time. Adding verifiers accelerates queue drainage without increasing the byte bound; expanding credits raises both. Engineers should dimension credit pools against physical staging limits and scale verifiers to meet drain deadlines, treating a slower assessment as a longer drain with the reservation still actively held.
+**Systems insight**: Credits multiplied by the per-record ceiling ($\RecordSizeCeiling$) bound reserved payload bytes independent of arrival timing, while drain latency equals ⌈outstanding records / verifiers⌉ times service time. Adding verifiers shortens the drain only when it reduces the number of waves, without increasing the byte bound. Expanding credits raises the byte bound and can lengthen the drain if more records accumulate. Engineers should dimension credit pools against physical staging limits and scale verifiers to meet drain deadlines, treating a slower assessment as a longer drain with the reservation still actively held.
 
 :::
 
@@ -1673,6 +1691,9 @@ class CurationArtifactYield:
     check(abs(cost_per_artifact - 20.0) < 1e-12, "Cost per emitted artifact")
     check(abs(cost_per_attempt / emission_yield - cost_per_artifact) < 1e-9, "Unit cost = attempt cost / yield")
     check(abs(cost_at_double_yield - 10.0) < 1e-9, "Doubling yield halves unit cost")
+    check(
+        2 * emission_yield <= Scenarios.DemonstrationAdmissionOrder.result.route_yield, "Prose: Emission must be substantially lower than admission"
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # All values appear in the immediately following notebook.
@@ -1734,7 +1755,7 @@ When an agent fails, the easiest operational reaction is often to bundle the fai
 ::: {.fallacy-pitfall}
 **Fallacy**: *A random split of collected traces holds out unseen tasks.*
 
-Applying uniform random sampling across collected trajectories partitions individual attempts rather than underlying problem instances. When an evaluation harness collects `{python} RandomSplitLeakage.k_str` attempts per task and allocates a `{python} RandomSplitLeakage.f_train_pct_str` fraction to training, `{python} RandomSplitLeakage.straddle_pct_str` of the tasks end up present in both the training and test sets (@sec-vol3-flywheel-evaluation). Under this configuration, test metrics reflect the agent's ability to recall previously seen problem setups rather than its capability to generalize to novel tasks. Data splitting must occur at the granularity of task groups, with environment-seed variants inheriting their group's assignment. Any downstream derivatives (redacted transcripts, paraphrased prompts, or deduplicated variants) must also inherit the assignment of their source task so that syntactic transformations do not accidentally leak problem state across the evaluation boundary.
+Applying uniform random sampling across collected trajectories partitions individual attempts rather than underlying problem instances. When an evaluation harness collects `{python} RandomSplitLeakage.k_str` attempts per task and independently assigns each attempt to training with probability `{python} RandomSplitLeakage.f_train_pct_str`, an expected `{python} RandomSplitLeakage.straddle_pct_str` of the tasks appear in both the training and test sets (@sec-vol3-flywheel-evaluation). Under this configuration, test metrics reflect the agent's ability to recall previously seen problem setups rather than its capability to generalize to novel tasks. Data splitting must occur at the granularity of task groups, with environment-seed variants inheriting their group's assignment. Any downstream derivatives (redacted transcripts, paraphrased prompts, or deduplicated variants) must also inherit the assignment of their source task so that syntactic transformations do not accidentally leak problem state across the evaluation boundary.
 :::
 
 ::: {.fallacy-pitfall}

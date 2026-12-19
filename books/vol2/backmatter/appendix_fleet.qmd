@@ -82,6 +82,7 @@ class FleetStateRule:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ckpt_bpp == weight_bpp + optim_bpp, "Checkpoint = BF16 weights + FP32 optimizer state")
+    check(state_bpp > ckpt_bpp, "Training includes gradient storage absent from the checkpoint")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     state_bpp_str = fmt(state_bpp, precision=0, commas=False)
@@ -106,7 +107,7 @@ The transition from single-machine to fleet-scale reasoning requires extending t
 
 ## Numbers Every Fleet Engineer Should Know {#sec-appdx-fleet-foundations-numbers-to-know}
 
-Crossing a server chassis boundary drops per-direction interconnect bandwidth by nearly an order of magnitude from intra-node NVLink to inter-node InfiniBand, while scaling a job from one node to thousands of accelerators shrinks the expected interval between hardware failures from years to hours. Just as single-machine analysis depends on a set of core numbers within each node, fleet-scale engineering is governed by the ratios and scaling behaviors that operate between nodes. Because hardware ratios shift across generations and failure rates depend on the assumed fault model, the reference values in this section provide baseline sanity checks while the accompanying equations show how to substitute different system assumptions.
+Crossing a server chassis boundary drops per-direction interconnect bandwidth by nearly an order of magnitude from intra-node NVLink to inter-node InfiniBand, while scaling a job from one GPU to thousands of GPUs shrinks the expected interval between GPU failures from years to hours. Just as single-machine analysis depends on a set of core numbers within each node, fleet-scale engineering is governed by the ratios and scaling behaviors that operate between nodes. Because hardware ratios shift across generations and failure rates depend on the assumed fault model, the reference values in this section provide baseline sanity checks while the accompanying equations show how to substitute different system assumptions.
 
 ::: {#psp-appendix-fleet-node-level-numbers .callout-perspective title="Node-level numbers for fleet reasoning"}
 
@@ -158,6 +159,8 @@ class FleetNumbersHighlights:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the appendix reports these reference values directly.
+    check(nvlink_to_ib > 1, "Displayed NVLink speedup exceeds parity")
+    check(n_ref_gpus == 1024, "Cluster size matches the 1024 GPU efficiency profile")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_to_ib_ratio_mult_str = fmt_multiple(nvlink_to_ib, precision=0, commas=False)
@@ -220,6 +223,8 @@ class FleetQuickRef:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the table reports these reference values directly.
+    check(round(Systems.Clusters.Frontier_8K.total_accelerators / 1000) == 8, "First MTBF cluster rounds to 8K")
+    check(round(Systems.Clusters.Mega_100K.total_accelerators / 1000) == 100, "Second MTBF cluster rounds to 100K")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
@@ -282,6 +287,7 @@ class FleetInvariantNumbers:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the appendix reports these reference values directly.
+    check(8 <= nvlink_to_ib_ratio.to('').magnitude < 10, "NVLink gap approaches a decade from below")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_to_ib_ratio_mult_str = fmt_multiple(nvlink_to_ib_ratio.to("").magnitude, precision=0, commas=False)
@@ -316,7 +322,7 @@ The bandwidth-optimal Ring AllReduce algorithm transfers $2(\AcceleratorCount-1)
 
 ### Communication numbers {.unnumbered}
 
-Whether a parallelism strategy can exchange activations on every layer or must amortize gradient updates across microbatches depends on which tier of the network hierarchy its traffic crosses. Each step down the hierarchy trades lower per-link bandwidth and higher one-way latency for larger physical reach across racks and data centers.
+Whether a parallelism strategy can exchange activations on every layer or must amortize gradient updates across microbatches depends on which tier of the network hierarchy its traffic crosses. Leaving the node trades bandwidth for reach: an H100 sends more data per second over all its NVLink links together than through one NDR port, and longer paths across racks and data centers add transit delay.
 
 ```{python}
 #| echo: false
@@ -354,6 +360,23 @@ class FleetCommNumbers:
         and Hardware.Cloud.TPUv5p.nvlink.bandwidth_per_direction < Hardware.Cloud.TPUv5p.nvlink.bandwidth,
         "All rows in @tbl-fleet-bandwidth-hierarchy must report per-direction bandwidth",
     )
+    check(nvlink_to_ib > 1, "Displayed ratio shows a drop at the NDR boundary")
+    check(
+        Systems.Fabrics.InfiniBand_NDR.latency
+        < Systems.Fabrics.InfiniBand_HDR.latency
+        < Systems.Fabrics.RoCE_100G.latency
+        < Systems.Fabrics.Ethernet_100G.latency
+        < cross_dc_latency,
+        "Transit latency increases down the latency table",
+    )
+    check(
+        round((Systems.Fabrics.Ethernet_100G.latency / Systems.Fabrics.InfiniBand_NDR.latency).to('').magnitude) > 1,
+        "TCP transit is slower than NDR after rounding",
+    )
+    check(
+        round((Systems.Fabrics.Ethernet_100G.latency / Systems.SwitchFabric.AlphaNdr).to('').magnitude) > 1,
+        "TCP exceeds the NDR launch time after rounding",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_bw_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.H100.nvlink.bandwidth_per_direction, unit=GB / second, precision=0, commas=False)
@@ -361,7 +384,7 @@ class FleetCommNumbers:
     ib_ndr_bw_gb_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=GB / second, precision=0, commas=False)
     ib_hdr_bw_gb_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_HDR.bandwidth, unit=GB / second, precision=0, commas=False)
     ib_xdr_bw_gb_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_XDR.bandwidth, unit=GB / second, precision=0, commas=False)
-    ib_gxdr_bw_gb_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_GXDR.bandwidth, unit=GB / second, precision=0, commas=False)
+    ib_gdr_bw_gb_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_GDR.bandwidth, unit=GB / second, precision=0, commas=False)
     roce_bw_gb_per_s_str = fmt_bandwidth(Systems.Fabrics.RoCE_100G.bandwidth, unit=GB / second, precision=1, commas=False)
     tpuv5_ici_gb_per_s_str = fmt_bandwidth(Hardware.Cloud.TPUv5p.nvlink.bandwidth_per_direction, unit=GB / second, precision=0, commas=True)
     ib_ndr_lat_us_str = fmt_time(Systems.Fabrics.InfiniBand_NDR.latency, unit=microsecond, precision=0, commas=False)
@@ -370,7 +393,7 @@ class FleetCommNumbers:
     tcp_lat_us_str = fmt_time(Systems.Fabrics.Ethernet_100G.latency, unit=microsecond, precision=0, commas=False)
     ib_ndr_alpha_us_str = fmt_time(Systems.SwitchFabric.AlphaNdr, unit=microsecond, precision=1, commas=False)
     nvlink_to_ib_ratio_mult_str = fmt_multiple(nvlink_to_ib, precision=0, commas=False)
-    ib_gxdr_line_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_GXDR.bandwidth, unit=terabit / second, precision=1, commas=False)
+    ib_gdr_line_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_GDR.bandwidth, unit=terabit / second, precision=1, commas=False)
     ib_xdr_line_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_XDR.bandwidth, unit=Gbps, precision=0, commas=False)
     ib_ndr_line_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=Gbps, precision=0, commas=False)
     ib_hdr_line_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_HDR.bandwidth, unit=Gbps, precision=0, commas=False)
@@ -388,16 +411,16 @@ class FleetCommNumbers:
 
 The bandwidth cliff between intra-node fabrics and scale-out network ports decides where tensor, pipeline, and data-parallel traffic must stay local (@tbl-fleet-bandwidth-hierarchy).
 
-| **Interconnect**                                           |                    **Bandwidth**                    | **Typical role**                            |
-|:-----------------------------------------------------------|:---------------------------------------------------:|:--------------------------------------------|
-| **NVLink 4.0 (H100)**                                      |  `{python} FleetCommNumbers.nvlink_bw_gb_per_s_str` | Tensor parallelism within a node            |
-| **TPU v5p ICI**                                            |  `{python} FleetCommNumbers.tpuv5_ici_gb_per_s_str` | Intra-pod model parallelism (Google)        |
-| **PCIe Gen5 x16**                                          |  `{python} FleetCommNumbers.pcie5_bw_gb_per_s_str`  | CPU-GPU data transfer, NIC attachment       |
-| **IB GXDR (`{python} FleetCommNumbers.ib_gxdr_line_str`)** | `{python} FleetCommNumbers.ib_gxdr_bw_gb_per_s_str` | Next-gen inter-node (2026+)                 |
-| **IB XDR (`{python} FleetCommNumbers.ib_xdr_line_str`)**   |  `{python} FleetCommNumbers.ib_xdr_bw_gb_per_s_str` | Inter-node standard (2025+)                 |
-| **IB NDR (`{python} FleetCommNumbers.ib_ndr_line_str`)**   |  `{python} FleetCommNumbers.ib_ndr_bw_gb_per_s_str` | Current inter-node standard for AI clusters |
-| **IB HDR (`{python} FleetCommNumbers.ib_hdr_line_str`)**   |  `{python} FleetCommNumbers.ib_hdr_bw_gb_per_s_str` | Previous-gen inter-node                     |
-| **RoCE v2 (`{python} FleetCommNumbers.roce_line_str`)**    |   `{python} FleetCommNumbers.roce_bw_gb_per_s_str`  | Budget clusters, inference fleets           |
+| **Interconnect**                                         |                   **Bandwidth**                    | **Typical role**                            |
+|:---------------------------------------------------------|:--------------------------------------------------:|:--------------------------------------------|
+| **NVLink 4.0 (H100)**                                    | `{python} FleetCommNumbers.nvlink_bw_gb_per_s_str` | Tensor parallelism within a node            |
+| **TPU v5p ICI**                                          | `{python} FleetCommNumbers.tpuv5_ici_gb_per_s_str` | Intra-pod model parallelism (Google)        |
+| **PCIe Gen5 x16**                                        | `{python} FleetCommNumbers.pcie5_bw_gb_per_s_str`  | CPU-GPU data transfer, NIC attachment       |
+| **IB GDR (`{python} FleetCommNumbers.ib_gdr_line_str`)** | `{python} FleetCommNumbers.ib_gdr_bw_gb_per_s_str` | Next-gen inter-node (2026+)                 |
+| **IB XDR (`{python} FleetCommNumbers.ib_xdr_line_str`)** | `{python} FleetCommNumbers.ib_xdr_bw_gb_per_s_str` | Inter-node standard (2025+)                 |
+| **IB NDR (`{python} FleetCommNumbers.ib_ndr_line_str`)** | `{python} FleetCommNumbers.ib_ndr_bw_gb_per_s_str` | Current inter-node standard for AI clusters |
+| **IB HDR (`{python} FleetCommNumbers.ib_hdr_line_str`)** | `{python} FleetCommNumbers.ib_hdr_bw_gb_per_s_str` | Previous-gen inter-node                     |
+| **RoCE v2 (`{python} FleetCommNumbers.roce_line_str`)**  |  `{python} FleetCommNumbers.roce_bw_gb_per_s_str`  | Budget clusters, inference fleets           |
 
 : **Communication Bandwidth Hierarchy**: Per-direction bandwidth drops by roughly `{python} FleetCommNumbers.nvlink_to_ib_ratio_mult_str` crossing from intra-node (NVLink) to inter-node (InfiniBand). This ratio compares the H100 NVLink one-way rate against one InfiniBand NDR port and determines parallelism placement. {#tbl-fleet-bandwidth-hierarchy}
 
@@ -442,6 +465,15 @@ class FleetComputationNumbers:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the table reports these reference values directly.
+    check(
+        round(100 * ReferenceStats.TrainingScaleProfiles.Eff32Gpu)
+        > round(100 * ReferenceStats.TrainingScaleProfiles.Eff256Gpu)
+        > round(100 * ReferenceStats.TrainingScaleProfiles.Eff1024Gpu)
+        > round(100 * ReferenceStats.TrainingScaleProfiles.Eff8192Gpu),
+        "Displayed scaling efficiency declines at every step",
+    )
+    check(ReferenceStats.TrainingScaleProfiles.Eff32Gpu >= 0.90, "Small job retains at least nine tenths of ideal scaling")
+    check(Literature.Training.MfuLow < Literature.Training.MfuHigh, "MFU range has an upper endpoint above its lower endpoint")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mfu_range_str = fmt_percent_range(Literature.Training.MfuLow, Literature.Training.MfuHigh, precision=0, commas=False, style='prose')
@@ -467,7 +499,7 @@ Scaling efficiency ($\ScalingEfficiency$) measures how much useful computation s
 | **1,024 GPUs**   | ~`{python} FleetComputationNumbers.eff_1024_pct_str` | Pipeline fill and drain become visible           |
 | **8,192 GPUs**   | ~`{python} FleetComputationNumbers.eff_8192_pct_str` | Pipeline bubble dominates at a fixed batch       |
 
-: **Scaling Efficiency by Cluster Size**: Modeled for the 175B reference job (eight-way tensor and eight-way pipeline parallelism, HDR InfiniBand, fixed GPT-3 batch); the 32-GPU row is a book convention. These values are not a universal function of cluster size, since workload, parallelism, batch, fabric, and baseline measurement determine the observed loss. {#tbl-fleet-scaling-efficiency}
+: **Scaling Efficiency by Cluster Size**: Modeled for the 175B reference job (eight-way tensor and eight-way pipeline parallelism, NDR InfiniBand, fixed GPT-3 batch); the 32-GPU row is a book convention. These values are not a universal function of cluster size, since workload, parallelism, batch, fabric, and baseline measurement determine the observed loss. {#tbl-fleet-scaling-efficiency}
 
 Past a few thousand GPUs the fixed per-step costs of pipeline fill and drain dominate, which is why production systems grow the global batch, interleave pipeline stages, and overlap collectives with compute. Systems built this way, such as MegaScale, report near-linear scaling on thousands of GPUs [@jiang2024megascale].
 
@@ -514,6 +546,10 @@ class FleetMtbfTable:
     check(
         0 < no_failure_100k_24h < 1 - failure_display_floor, "The failure probability must exceed the displayed bound while survival remains possible"
     )
+    check(Systems.Reliability.Gpu.mttf_hours >= 2 * HOURS_PER_YEAR, "Individual GPU lifetime spans years")
+    check(1 * hour <= mtbf_8192_h < 24 * hour, "Thousands of GPUs bring the interval into hours")
+    check(mtbf_256_h >= 2 * HOURS_PER_DAY * hour, "Hundreds of GPUs allow multiple days between failures")
+    check(1 * minute <= mtbf_100k_h < 1 * hour, "Large fleet failure interval falls below an hour")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mtbf_256_hours_str = fmt_time(mtbf_256_h.to(hour).magnitude, 'hour', precision=1, commas=False)
@@ -650,6 +686,29 @@ class FleetOverheadBudget:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the table reports these reference values directly.
+    check(
+        round(100 * Ops.TrainingRunOverheads.FailureRecovery)
+        > max(
+            round(100 * Ops.TrainingRunOverheads.Checkpoint),
+            round(100 * Ops.TrainingRunOverheads.Maintenance),
+            round(100 * Ops.TrainingRunOverheads.PipelineBubble),
+        ),
+        "Recovery leads all other displayed overheads without a tie",
+    )
+    check(
+        sum(
+            round(100 * float(fmt(x, precision=2, commas=False)))
+            for x in (
+                Ops.TrainingRunOverheads.PipelineBubble,
+                Ops.TrainingRunOverheads.Checkpoint,
+                Ops.TrainingRunOverheads.FailureRecovery,
+                Ops.TrainingRunOverheads.Maintenance,
+                retained_share,
+            )
+        )
+        == 100,
+        "Displayed overhead subtraction balances at caption precision",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pipeline_pct_str = fmt_percent(Ops.TrainingRunOverheads.PipelineBubble, precision=0, commas=False, style='symbol')
@@ -706,6 +765,13 @@ class FleetPowerNumbers:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the tables report these reference values directly.
+    check(
+        Infrastructure.FacilityCooling.LiquidCooled.pue < min(Infrastructure.FacilityCooling.BestAir.pue, Infrastructure.FacilityCooling.Typical.pue),
+        "Liquid cooling uniquely minimizes PUE",
+    )
+    check(1 <= Infrastructure.FacilityCooling.LiquidCooled.pue <= 1.10, "Liquid facility load within ten percent of IT load")
+    check(tenk_it_power.to(MW).magnitude == round(tenk_it_power.to(MW).magnitude), "Whole MW result preserves the table equality")
+    check(Infrastructure.FacilityCooling.Typical.metadata.provenance.id.endswith('-2022'), "Typical profile cites the 2022 survey")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rack_trad_kw_str = fmt_power(Infrastructure.Racks.Traditional.power_kw * kilowatt, unit=kilowatt, precision=0, commas=False)
@@ -887,6 +953,9 @@ class FleetScalingCalloutRecap:
         abs(implied - (observed * baseline * baseline_eff) / target) < 1e-12,
         "Overall scaling efficiency must equal baseline efficiency times relative step-up",
     )
+    check(baseline == 1024, "Baseline size matches the 1024 GPU efficiency profile")
+    check(target > baseline, "Target fleet is larger")
+    check(0 < relative_eff < 1, "Scale up loses efficiency")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     scaling_callout_baseline_gpus_str = fmt(baseline, precision=0)
@@ -897,7 +966,7 @@ class FleetScalingCalloutRecap:
     scaling_callout_implied_eff_pct_str = fmt_percent(implied, precision=1, commas=False, style='prose')
 ```
 
-On a real cluster, that shift from HBM bandwidth to network and synchronization limits shows up directly in step throughput: when a training job provisioned with `{python} FleetScalingCalloutRecap.scaling_callout_target_gpus_str` GPUs achieves only `{python} FleetScalingCalloutRecap.scaling_callout_observed_ratio_mult_str` the throughput of a `{python} FleetScalingCalloutRecap.scaling_callout_baseline_gpus_str`-GPU baseline that itself runs at `{python} FleetScalingCalloutRecap.scaling_callout_baseline_eff_pct_str` scaling efficiency, the `{python} FleetScalingCalloutRecap.scaling_callout_relative_eff_pct_str` relative step-up yields an implied overall scaling efficiency of about `{python} FleetScalingCalloutRecap.scaling_callout_implied_eff_pct_str` at the larger size. The three subsections that follow separate whether that loss comes from an unavoidable Amdahl serial fraction, an unfavorable communication-computation ratio, or a fixed-problem strong-scaling regime.
+Network and synchronization costs can limit step throughput as the job grows. In this example, when a training job provisioned with `{python} FleetScalingCalloutRecap.scaling_callout_target_gpus_str` GPUs achieves only `{python} FleetScalingCalloutRecap.scaling_callout_observed_ratio_mult_str` the throughput of a `{python} FleetScalingCalloutRecap.scaling_callout_baseline_gpus_str`-GPU baseline that itself runs at `{python} FleetScalingCalloutRecap.scaling_callout_baseline_eff_pct_str` scaling efficiency, the `{python} FleetScalingCalloutRecap.scaling_callout_relative_eff_pct_str` relative step-up yields an implied overall scaling efficiency of about `{python} FleetScalingCalloutRecap.scaling_callout_implied_eff_pct_str` at the larger size. The three subsections that follow separate whether that loss comes from an unavoidable Amdahl serial fraction, an unfavorable communication-computation ratio, or a fixed-problem strong-scaling regime.
 
 ### Amdahl's Law at fleet scale {#sec-appdx-fleet-foundations-amdahls-fleet}
 
@@ -984,6 +1053,18 @@ class FleetAmdahlOverheadRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the callout reports these reference values directly.
+    check(
+        2
+        <= 1
+        / (
+            Ops.TrainingRunOverheads.PipelineBubble
+            + Ops.TrainingRunOverheads.Checkpoint
+            + Ops.TrainingRunOverheads.FailureRecovery
+            + Ops.TrainingRunOverheads.Maintenance
+        )
+        <= 5,
+        "Treating all four overheads as serial gives a fewfold ceiling",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pipeline_pct_str = fmt_percent(Ops.TrainingRunOverheads.PipelineBubble, precision=0, commas=False, style='prose')
@@ -1000,11 +1081,11 @@ The overhead budgets of @tbl-fleet-overhead-budgets measure a different quantity
 
 ### The communication-computation ratio {#sec-appdx-fleet-foundations-comm-compute-ratio}
 
-When 256 GPUs train a 340M-parameter model over InfiniBand, gradient AllReduce takes about three times longer than the forward and backward passes combined, leaving the accelerators idle for most of the step. Any distributed training strategy must determine whether computation between synchronization points takes long enough to hide the communication. @Eq-comm-compute-ratio defines the **communication-computation ratio** ($\CommunicationComputeRatio$) that answers this directly:
+When 256 GPUs train a 340M-parameter model over InfiniBand NDR under the assumptions in @tbl-fleet-comm-comp, gradient AllReduce takes about three times as long as the forward and backward passes combined. Without overlap or other useful work, the accelerators wait for most of the step. Any distributed training strategy must determine whether computation between synchronization points takes long enough to hide the communication. @Eq-comm-compute-ratio defines the **communication-computation ratio** ($\CommunicationComputeRatio$) that answers this directly:
 
 $$ \CommunicationComputeRatio= \frac{\CommunicationTime(\DeviceCount)}{\IronLawComputeTime/\DeviceCount} $$ {#eq-comm-compute-ratio}
 
-When $\CommunicationComputeRatio< 1$, computation takes longer than communication; hiding that communication still requires independent work and sufficient resources. When $\CommunicationComputeRatio> 1$, the system is communication bound\index{Communication-bound workload}, and GPUs spend more time waiting for data than computing on it.
+When $\CommunicationComputeRatio< 1$, computation takes longer than communication; hiding that communication still requires independent work and sufficient resources. When $\CommunicationComputeRatio> 1$, the system is communication bound\index{Communication-bound workload}, and communication takes longer than computation even if the two overlap.
 
 The ratio is the time-domain form of the **communication intensity** (CI)\index{Communication intensity!appendix refresher} defined in @sec-vol2-introduction-ci-ratio, the bytes a step moves across the network per FLOP it executes locally. If each device moves $\NetworkTrafficVolume$ bytes across the network per step at effective network bandwidth $\NetworkBandwidth$ and executes its $\Operations$ local FLOPs at realized rate $\RealizedDeviceComputeRate$, then in the bandwidth-dominated regime
 
@@ -1070,6 +1151,10 @@ class FleetCommCompRatio:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(rho_7b > 0.1, "7B comm ratio must be nontrivial")
     check(rho_350m > 0.01, "350M comm ratio must be nontrivial")
+    check(Systems.Clusters.Research_256.total_accelerators == 256, "Worked ring uses 256 ranks")
+    check(round(Models.Language.BERT_Large.parameters.to(param).magnitude / 1e6) == 340, "Small model rounds to 340 million parameters")
+    check(round(rho_350m) == 3, "Small model AllReduce rounds to triple compute time")
+    check(rho_7b < 1, "Compute takes longer in the large model comparison")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dp_gpu_count_str = fmt(Systems.Clusters.Research_256.total_accelerators, precision=0, commas=False)
@@ -1102,7 +1187,7 @@ The `{python} FleetCommCompRatio.params_7b_b_str` model on `{python} FleetCommCo
 
 ### Weak scaling at fleet scale {#sec-appdx-fleet-foundations-weak-scaling-fleet}
 
-Provisioning 8,192 GPUs to finish a fixed 7B-parameter training run faster quickly hits Amdahl's synchronization wall. Using those same 8,192 GPUs to train a 70B- or 700B-parameter model keeps per-device arithmetic work high enough to amortize communication. Amdahl's Law paints a pessimistic picture because it assumes a fixed problem size. Fleet-scale training therefore often follows **weak scaling**\index{Weak scaling!fleet scale}: the problem size (tokens, data, model parameters) grows proportionally with the number of GPUs. Gustafson's Law captures this more optimistic view [@gustafson1988]. If $\ScaledSerialFraction$ is the serial share of the scaled run on $\DeviceCount$ devices, the scaled speedup is $\DeviceCount - \ScaledSerialFraction(\DeviceCount - 1)$, which grows nearly linearly with $\DeviceCount$ while $\ScaledSerialFraction$ stays small. Because $\ScaledSerialFraction$ is measured on the scaled run rather than on the single-device baseline, it is not Amdahl's $\SerialFraction$.
+Provisioning 8,192 GPUs to finish a fixed 7B-parameter training run faster quickly hits Amdahl's synchronization wall. Using those same 8,192 GPUs to train a 70B- or 700B-parameter model helps amortize gradient communication if each GPU processes more tokens between synchronizations. Amdahl's Law paints a pessimistic picture because it assumes a fixed problem size. Fleet-scale training therefore often follows **weak scaling**\index{Weak scaling!fleet scale}: the problem size (tokens, data, model parameters) grows proportionally with the number of GPUs. Gustafson's Law captures this more optimistic view [@gustafson1988]. If $\ScaledSerialFraction$ is the serial share of the scaled run on $\DeviceCount$ devices, the scaled speedup is $\DeviceCount - \ScaledSerialFraction(\DeviceCount - 1)$, which grows nearly linearly with $\DeviceCount$ while $\ScaledSerialFraction$ stays small. Because $\ScaledSerialFraction$ is measured on the scaled run rather than on the single-device baseline, it is not Amdahl's $\SerialFraction$.
 
 Weak scaling reflects how fleets are actually used, not merely a mathematical convenience. Engineers do not use 8,192 GPUs to train a 7B model faster; they use them to train a 70B or 700B model in reasonable time. As models and training batches grow, engineers often increase the compute performed between synchronization points. For dense Transformers, compute is commonly estimated as about 6$\times$ parameters $\times$ tokens, while gradient communication scales with parameter bytes. The communication-computation ratio $\CommunicationComputeRatio$ therefore depends on batch size, sequence length, accumulation, and parallelism layout rather than on parameter count alone.
 
@@ -1146,6 +1231,7 @@ class FleetEffectiveFlops:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the callout reports these reference values directly.
+    check(n_gpus == 1024, "Fleet matches the 1024 GPU scaling factor")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     _peak_tflop_per_s_str = fmt_qty_int(peak_1024_qty, TFLOP / second, commas=True)
@@ -1227,6 +1313,15 @@ class FleetThermalRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(pue_savings_annual_usd > 1e6, "Prose: the PUE gap at the reference IT load is worth millions of dollars per year")
+    check(Infrastructure.Racks.Traditional.power_kw <= Infrastructure.AIR_COOLING_LIMIT_KW, "Traditional rack fits the air cooling budget")
+    check(rack_ratio > 1, "Current AI racks draw more than traditional racks")
+    check(
+        max(Infrastructure.FacilityCooling.BestAir.pue, Infrastructure.FacilityCooling.LiquidCooled.pue)
+        < min(pue_industry_avg, Infrastructure.FacilityCooling.Legacy.pue),
+        "Both cooling examples beat both survey averages",
+    )
+    check(Infrastructure.FacilityCooling.Typical.metadata.provenance.id.endswith('-2022'), "Industry profile cites the 2022 survey")
+    check(Infrastructure.FacilityCooling.Legacy.metadata.provenance.id.endswith('-2023'), "Industry profile cites the 2023 survey")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rack_trad_kw_str = fmt_power(Infrastructure.Racks.Traditional.power_kw * kilowatt, unit=kilowatt, precision=0, commas=False)
@@ -1344,6 +1439,8 @@ class FleetSummaryRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the summary restates reference values directly.
+    check(round(nvlink_to_ib_ratio.to('').magnitude) > 1, "Rounded NVLink advantage exceeds parity")
+    check(n_ref_gpus == 1024, "Summary cluster matches the 1024 GPU efficiency profile")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_to_ib_ratio_mult_str = fmt_multiple(nvlink_to_ib_ratio.to("").magnitude, precision=0, commas=False)

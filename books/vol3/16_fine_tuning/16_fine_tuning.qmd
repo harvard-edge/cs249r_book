@@ -382,6 +382,10 @@ class SelectedTargetAccounting:
     check(dilution_without > dilution_with > 1, "masking concentrates weight")
     check(dilution_double_obs > dilution_without, "longer observations dilute more")
     check(checkpoint_observation > observation, "checkpoint grows the observations")
+    check(round(100 * observation_share, 1) == 77.1, "Prose: Observation segment rounds to 77.1%")
+    check(round(100 * without_share, 1) == 4.9, "Prose: Response-only mask rounds to 4.9%")
+    check(Scenarios.RecoveryRecordTargetMaskDoubledObservations.observation == 2 * observation, "Prose: Observation count doubles")
+    check(Scenarios.RecoveryRecordTargetMaskDoubledObservations.response == response, "Prose: Response length stays fixed")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     prompt_str = fmt_int(prompt)
@@ -436,7 +440,7 @@ class SelectedTargetAccounting:
 
 :::
 
-Beyond that hypothetical token inventory, recorded repair trajectories show that its observation-heavy proportions are realistic. @Fig-vol3-trajectory-composition splits the transcripts of five published agent configurations on the same repository-repair tasks [@jimenez2024swebench] by the role that produced each message.
+Beyond that hypothetical token inventory, recorded repair trajectories show that its observation-heavy proportions are realistic. @Fig-vol3-trajectory-composition splits the transcripts of five published agent configurations on the same repository-repair benchmark [@jimenez2024swebench] by the role that produced each message.
 
 ```{python}
 #| echo: false
@@ -455,7 +459,8 @@ from mlsysim.fmt import check, fmt_int, fmt_percent
 
 class TrajectoryComposition:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    runs = load_series("vol3/10_agent_harness/data/swe_bench_verified_trajectories.csv").entries
+    _runs_series = load_series("vol3/10_agent_harness/data/swe_bench_verified_trajectories.csv")
+    runs = _runs_series.entries
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _totals = {}
@@ -476,6 +481,11 @@ class TrajectoryComposition:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(obs_shares[0] > 0.5, "Prose says observations are the majority in every configuration")
     check(model_shares[-1] < 1 / 3, "Prose says model output is under a third everywhere")
+    check(len(configs) == 5, "Prose: Chart has five configuration groups")
+    check("evaluation/verified/" in _runs_series.provenance["locator"], "Prose: all five configurations ran the same SWE-bench Verified benchmark")
+    check(all(v[0] + v[1] + v[2] == v[3] for v in _totals.values()), "Prose: Role counts exhaust each configuration total")
+    check((round(100 * obs_shares[0]), round(100 * obs_shares[-1])) == (56, 72), "Prose: obs range matches whole-percent endpoints")
+    check((round(100 * model_shares[0]), round(100 * model_shares[-1])) == (12, 31), "Prose: model range matches whole-percent endpoints")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_configs_str = fmt_int(len(configs))
@@ -715,6 +725,10 @@ class PackingOccupancy:
         "Worked calculation: 256 and 8,192 targets give a 32x coefficient ratio",
     )
     check(abs(padded_occupancy - mean_length / max(lengths)) < 1e-12, "Padded occupancy is mean/max")
+    check(sorted(lengths) == [512, 512, 1024, 1024, 2048, 4096, 8192, 32768], "Prose: Batch matches the stated length inventory")
+    check(round(100 * padded_occupancy, 1) == 19.1, "Prose: Padded bar rounds to 19.1%")
+    check(round(100 * packed_occupancy, 1) == 76.6, "Prose: Packed bar rounds to 76.6%")
+    check(round(packed_occupancy / padded_occupancy) == 4, "Prose: Occupancy ratio rounds to four")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Consumed in the worked calculation.
@@ -768,7 +782,7 @@ Suppose a repair policy trained on this corpus is placed in a fresh bounded tria
 
 ***Exposure bias***\index{Exposure bias!definition} is the mismatch between training a sequential policy on reference prefixes and running it on prefixes produced by its own earlier outputs [@bengio2015scheduledsampling; @ranzato2016sequence].
 
-1. **Significance**: It converts a per-step error rate into a horizon-dependent cost. Unchecked horizon compounding (@sec-vol3-intro-horizon-arithmetic) already makes the failure probability roughly $\TurnHorizon\PerStepErrorRate$ for a small per-step rate $\PerStepErrorRate$. When disagreement is measured solely on reference states at rate $\ReferenceStateDisagreementRate$, the best available bound on excess task cost is $\TurnHorizon^2\ReferenceStateDisagreementRate$ (theorem \ref{thrm-15-imitation-regret}), one further factor of $\TurnHorizon$.
+1. **Significance**: It converts a per-step error rate into a horizon-dependent cost. Unchecked horizon compounding (@sec-vol3-intro-horizon-arithmetic) already makes the failure probability roughly $\TurnHorizon\PerStepErrorRate$ for a small per-step rate $\PerStepErrorRate$. When disagreement is measured solely on reference states at rate $\ReferenceStateDisagreementRate$, the unsaturated bound on excess task cost is $\TurnHorizon^2\ReferenceStateDisagreementRate$ (theorem \ref{thrm-15-imitation-regret}), one further factor of $\TurnHorizon$.
 2. **Distinction**: It reflects a structural property of the training distribution rather than an isolated mistake. A policy can err on states the corpus covers and recover on states it never showed.
 3. **Common pitfall**: Interpreting low offline validation loss on recorded prefixes as evidence that deployed execution will succeed. Offline loss samples only the reference trajectory, revealing nothing about the states the deployed policy visits once it deviates.
 
@@ -894,7 +908,7 @@ Achieving that tighter bound depends on the deviation disadvantage $\DeviationDi
 
 **Math**: The reference-state bound multiplies $\TurnHorizon^2=$ `{python} DistributionBounds.horizon_sq_str` by $\ReferenceStateDisagreementRate=$ `{python} DistributionBounds.error_dec_str`, giving `{python} DistributionBounds.expert_str` normalized cost units, below the cap of `{python} DistributionBounds.horizon_str`. The learner-state bound multiplies $\DeviationDisadvantage \TurnHorizon=$ `{python} DistributionBounds.horizon_str` by the same rate, giving `{python} DistributionBounds.local_str`. If the disadvantage instead reaches $\DeviationDisadvantage=\TurnHorizon$, the learner bound returns to `{python} DistributionBounds.horizon_bound_str`. Matching the learner-state bound on reference states requires $\ReferenceStateDisagreementRate$ equal to that bound divided by $\TurnHorizon^2$, about `{python} DistributionBounds.matching_pct_str`.
 
-**Result**: At this horizon the two bounds differ by `{python} DistributionBounds.gap_mult_str` for the same measured error rate.
+**Result**: At this horizon the two bounds differ by `{python} DistributionBounds.gap_mult_str` for the same assumed error rate.
 
 **Systems insight**: Before either bound reaches its cap, the ratio of the bounds at the same positive error rate is $\TurnHorizon/\DeviationDisadvantage$. It grows linearly with the horizon for a fixed positive deviation disadvantage. In this regime, offline imitation must be $\TurnHorizon/\DeviationDisadvantage$ times more accurate on reference states to carry the guarantee that labeling learner-visited states provides. The reference-state bound also saturates at its cap once $\TurnHorizon\ge 1/\ReferenceStateDisagreementRate$, here `{python} DistributionBounds.saturation_str` steps, beyond which it constrains nothing. Long-horizon agents with cheap, recoverable deviations are therefore where on-policy labeling pays most. When one deviation can spoil the task ($\DeviationDisadvantage$ near $\TurnHorizon$), the learner-state bound is no better than the quadratic one, and the runtime checks that invariant closure (principle \ref{pri-invariant-closure}) requires carry the reliability.
 
@@ -1101,6 +1115,11 @@ class PreferenceMargin:
     check(gradient_coefficient_doubled > gradient_coefficient, "Beta prefactor outweighs saturation in this fixed pair")
     check(0.0708 < gradient_coefficient < 0.0710, "Full coefficient at beta 0.2")
     check(0.0925 < gradient_coefficient_doubled < 0.0927, "Full coefficient at beta 0.4")
+    check(
+        (doubled.policy_preferred, doubled.reference_preferred, doubled.policy_dispreferred, doubled.reference_dispreferred)
+        == (policy_w, reference_w, policy_l, reference_l),
+        "Prose: Both scales use identical log sums",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # All exports are consumed in the notebook.
@@ -1351,6 +1370,7 @@ class AdapterStateInventory:
     check(adapter_weights + adapter_gradients + adapter_master + adapter_moments == adapter_state, "sum")
     check(base_share > 0.99, "frozen base dominates the adapter-run state")
     check(parameter_fraction < 0.01 < lora_fraction_of_full, "memory falls far less than parameter count")
+    check(rank_doubling_increment == adapter_state, "Prose: Twice the rank adds one original adapter allocation")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Consumed inputs and results use the shared formatters.
@@ -1556,7 +1576,7 @@ The implicit reward margin computed in direct preference optimization reflects p
 
 **Fallacy**: *Training a small fraction of the parameters shrinks training memory in proportion.*
 
-Parameter-efficient fine-tuning cuts the number of updated weights to a small fraction, but accelerator memory does not scale down linearly with the parameter fraction. In napkin math \ref{nbk-15-adapter-state-inventory}, low-rank adapters account for `{python} AdapterStateInventory.parameter_fraction_pct_str` of total model parameters, yet the training job still requires `{python} AdapterStateInventory.lora_fraction_pct_str` of the parameter-associated memory consumed by a full fine-tuning run. This `{python} AdapterStateInventory.reduction_mult_str` reduction is governed by bytes per parameter across base and adapter states rather than the parameter count alone. The frozen base weights must remain resident in memory throughout forward and backward passes, accounting for `{python} AdapterStateInventory.base_share_pct_str` of what remains, while dynamic activation buffers and workspace memory scale with sequence length for both approaches. Dimension adapter training hardware by accounting for frozen base representations and empirically measured activation peaks (@sec-vol3-fine-tuning-peft).
+Parameter-efficient fine-tuning cuts the number of updated weights to a small fraction, but accelerator memory does not scale down linearly with the parameter fraction. In napkin math \ref{nbk-15-adapter-state-inventory}, low-rank adapters contain `{python} AdapterStateInventory.parameter_fraction_pct_str` as many parameters as the base model, yet the training job still requires `{python} AdapterStateInventory.lora_fraction_pct_str` of the parameter-associated memory consumed by a full fine-tuning run. This `{python} AdapterStateInventory.reduction_mult_str` reduction is governed by bytes per parameter across base and adapter states rather than the parameter count alone. The frozen base weights must remain resident in memory throughout forward and backward passes, accounting for `{python} AdapterStateInventory.base_share_pct_str` of what remains, while dynamic activation buffers and workspace memory scale with sequence length for both approaches. Dimension adapter training hardware by accounting for frozen base representations and empirically measured activation peaks (@sec-vol3-fine-tuning-peft).
 
 :::
 

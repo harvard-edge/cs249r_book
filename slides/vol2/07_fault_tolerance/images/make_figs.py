@@ -26,7 +26,7 @@ Not from MLSysIM, and typed below:
     values as the slide's card: ViT_L_16 SWAG_E2E_V1 305.2M, 88.064;
     EfficientNet_B4 V1 19.3M, 83.384; MobileNet_V3_Large V2 5.5M, 75.274.
     (The chapter rounds them to 307M, 19M, 5.4M and 88, 83, 75 percent.)
-  - Cascade (Example 7.1): p99 45 to 800 ms; feature-service span 12 to
+  - Cascade (Example 7.1): p99 80 to 800 ms; feature-service span 15 to
     700 ms; model inference 40 ms.
   - DCP trace: measured on a laptop by dcp_trace.py in this folder (four CPU
     ranks, gloo, torch 2.11): shard files at 0.00, 0.18, 2.14, 3.28 ms and
@@ -534,7 +534,7 @@ for k in (1, 2, 3):
 
 def cascade(path, k):
     fig, ax = plt.subplots(figsize=(3.6, 1.45))
-    spans = [('feature service', 12, 700), ('model inference', 40, 40)]
+    spans = [('feature service', 15, 700), ('model inference', 40, 40)]
     for i, (nm, base, inc) in enumerate(spans):
         y = 1 - i
         ax.barh(y + 0.21, base, color=C['memory'], height=0.36)

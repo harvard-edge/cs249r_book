@@ -272,6 +272,17 @@ HOROWITZ_ENERGY = _lit(
     "Horowitz (2014), \"Computing's Energy Problem (and what we can do about it)\", ISSCC — 45 nm per-operation/per-byte energies",
     url="https://ieeexplore.ieee.org/document/6757323",
 )
+# The 640 pJ 32-bit DRAM read is from the energy table of Horowitz's ISSCC 2014
+# keynote (45 nm), reproduced as Table 1 of Han et al. (2015); the ISSCC paper
+# text itself gives 1.3-2.6 nJ per 64-bit access. Split out 2026-12-17 (SSOT
+# audit L4-103/104) so the DRAM entry cites where its numbers are printed.
+HOROWITZ_ENERGY_TABLE_DRAM = _lit(
+    "prov:horowitz-2014-energy-table-dram",
+    "Horowitz (2014) ISSCC keynote 45 nm energy table, 32-bit DRAM read 640 pJ, as reproduced in Han et al. (2015), Learning both Weights and Connections, Table 1",
+    url="https://arxiv.org/abs/1506.02626",
+    verified="2026-12-17",
+    notes="640 pJ per 32-bit read; 160 pJ/B = 640 pJ / 4 B. The ISSCC 2014 paper text gives 1.3-2.6 nJ per 64-bit access (163-325 pJ/B).",
+)
 ON_CHIP_MEMORY_ACCESS_ENERGY_ANCHORS = Provenance(
     id="prov:on-chip-memory-access-energy-anchors",
     kind=ProvenanceKind.ILLUSTRATIVE,
@@ -1004,7 +1015,7 @@ OPEN_X_EMBODIMENT_DATASET = _lit(
     "Open X-Embodiment Collaboration et al. (2023), Open X-Embodiment: Robotic Learning Datasets and RT-X Models",
     url="https://arxiv.org/abs/2310.08864",
     verified="2026-09-18",
-    notes="1M+ robot trajectories across 22 embodiments and 527 tasks.",
+    notes="The paper reports 1M+ real robot trajectories across 22 embodiments and 527 skills; episodes stores that rounded lower bound. The release overview sheet (v1.0) lists 1,372,481 physical episodes; a chapter that needs the exact composition reads its Tier 2 CSV.",
 )
 
 DROID_DATASET = _lit(
@@ -1017,10 +1028,10 @@ DROID_DATASET = _lit(
 
 BRIDGE_DATA_V2_DATASET = _lit(
     "prov:bridge-data-v2-2023",
-    "Walke et al. (2023), BridgeData V2: A Dataset for Robot Manipulation at Scale",
-    url="https://arxiv.org/abs/2308.08451",
-    verified="2026-09-18",
-    notes="60k trajectories across 24 environments for visual-motor skill learning with WidowX 250.",
+    "Walke et al. (2023), BridgeData V2: A Dataset for Robot Learning at Scale, CoRL 2023",
+    url="https://arxiv.org/abs/2308.12952",
+    verified="2026-12-17",
+    notes="60,096 trajectories across 24 environments with a WidowX 250 (Abstract and Sec. 3). Title and arXiv id corrected 2026-12-17.",
 )
 
 ALOHA_BIMANUAL_DATASET = _lit(
@@ -1341,12 +1352,30 @@ INFINIBAND_XDR_GBS = Provenance(
     verified="2026-03-06",
 )
 
+INFINIBAND_GDR_GBS = Provenance(
+    id="prov:infiniband-gdr-gbs-derived",
+    kind=ProvenanceKind.DERIVED,
+    ref="InfiniBand GDR 1.6 Tb/s per port (IBTA roadmap, after XDR 800 Gb/s) → 200 GB/s",
+    url="https://www.infinibandta.org/infiniband-roadmap/",
+    notes="Byte rate = line rate ÷ 8. Roadmap generation, not shipping. Added 2026-12-17; the entry was named GXDR and cited the XDR record.",
+    verified="2026-12-17",
+)
+
 ETHERNET_400G_GBS = Provenance(
     id="prov:ethernet-400g-gbs-derived",
     kind=ProvenanceKind.DERIVED,
     ref="400 GbE → 50 GB/s",
     notes="Byte rate = 400 Gb/s ÷ 8.",
     verified="2026-03-06",
+)
+
+ETHERNET_1P6T_GBS = Provenance(
+    id="prov:ethernet-1p6t-gbs-derived",
+    kind=ProvenanceKind.DERIVED,
+    ref="IEEE Std 802.3dj-2026, 1.6 Tb/s Ethernet (8 x 200 Gb/s lanes) → 200 GB/s",
+    url="https://standards.ieee.org/ieee/802.3dj/11067/",
+    notes="Byte rate = 1600 Gb/s ÷ 8. Added 2026-12-17; the entry had cited the 800 GbE record.",
+    verified="2026-12-17",
 )
 
 ETHERNET_800G_GBS = Provenance(
@@ -1611,6 +1640,13 @@ BARROSO_DATACENTER_ECONOMICS = _lit(
     "prov:barroso-datacenter-economics",
     "Barroso et al. (2018), The Datacenter as a Computer (3rd ed.)",
     url="https://doi.org/10.1007/978-3-031-01761-2",
+)
+
+H100_PURCHASE_PRICE_ANCHORS = _est(
+    "prov:h100-purchase-price-anchors",
+    "MLSysIM H100 purchase-price anchors (one GPU about $30,000; one eight-GPU DGX H100 node about $350,000)",
+    notes="Representative 2023-2024 street prices reported in industry press; NVIDIA publishes no list price. Split from the Barroso et al. (2018) record 2026-12-17 (SSOT audit L1-54/55): that book predates the H100 and supports the costing method, not these prices.",
+    verified="2026-12-17",
 )
 
 CAPACITY_LEAD_TIMES = _est(

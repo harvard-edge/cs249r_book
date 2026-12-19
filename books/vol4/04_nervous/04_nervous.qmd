@@ -135,6 +135,10 @@ class MachineStallTravel:
     check(abs(t_intent.to(millisecond).magnitude - 335.61) < 5e-3, f"Intent inference latency drifted: {t_intent}")
     check(abs(d_chunk.magnitude - 60.0) < 1e-6, f"Chunk-inference travel drifted: {d_chunk}")
     check(abs(d_intent.magnitude - 503.41) < 5e-3, f"Intent-inference travel drifted: {d_intent}")
+    check(
+        0.45 <= (d_intent / Embodied.Scenario.WarehouseAisle.d_clear).to("dimensionless").magnitude < 0.5,
+        "Prose: intent travel approaches half the available clearance from below",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
@@ -256,6 +260,7 @@ class TickVocabulary:
     check(abs(t_wcet.to(microsecond).magnitude - 250.0) < 1e-9, f"Declared WCET drifted: {t_wcet}")
     check(abs(t_unloaded.to(microsecond).magnitude - 135.0) < 1e-9, f"Unloaded execution drifted: {t_unloaded}")
     check(t_unloaded < t_wcet < t_deadline < t_period, "Unloaded < WCET < deadline < period")
+    check(t_wcet_gap == t_wcet - t_unloaded, "Prose: hatched interval equals declared minus unloaded execution")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_period_str = fmt_latency(t_period, unit=millisecond, precision=0)
@@ -489,6 +494,10 @@ class MachineTiers:
     f_current = RM.current_loop_rate  # category: chosen (drive current-loop rate)
     f_perm = RM.permission_rate  # category: chosen (permission tick)
     t_tick_jitter = 10 * microsecond  # category: illustrative (release-jitter allowance of the tick; scenario assumption)
+    sample_jitter_us = 1  # assumption for FOC current sampling
+    alignment_ns = 100  # assumption for PWM and drive-bus synchronization
+    payload_limit_kB_s = 100  # assumption for H4 decimal payload bandwidth
+    handoff_budget_ms = 30.0  # assumption for H2 state estimation
     v = RM.base.max_velocity  # category: illustrative (drive limit)
     t_exp = 15 * millisecond  # category: illustrative (exposure in a 300 lux scene; scenario assumption)
 
@@ -519,6 +528,14 @@ class MachineTiers:
     check(n_per_renewal == 2, f"Setpoints per renewal drifted: {n_per_renewal}")
     check(abs(v.to(meter / second).magnitude - 1.5) < 1e-9, f"Drive limit drifted: {v}")
     check(abs(d_exp.magnitude - 22.5) < 1e-9, f"Exposure travel drifted: {d_exp}")
+    check(sample_jitter_us == 1, "Prose: current sampling jitter limit is one microsecond")
+    check(alignment_ns == 100, "Prose: PWM and bus alignment limit is one hundred nanoseconds")
+    check(payload_limit_kB_s == 100, "Prose: decimal spline budget is one hundred kilobytes per second")
+    check(
+        (Embodied.Scenario.WarehouseAisle.chunk_wire_bytes * f_chunk).to("kB/s").magnitude < payload_limit_kB_s,
+        "Prose: spline stream stays below its decimal payload budget",
+    )
+    check(round(handoff_budget_ms, 1) == 30.0, "Prose: state estimation has a thirty millisecond budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     f_chunk_str = fmt_frequency(f_chunk, unit=hertz, precision=0)
@@ -530,7 +547,7 @@ class MachineTiers:
     f_current_str = fmt_frequency(f_current, unit=kHz, precision=0)
     t_current_str = fmt_latency(t_current, unit=microsecond, precision=0)
     f_perm_str = fmt_frequency(f_perm.to(kHz), unit=kHz, precision=0)
-    t_perm_str = fmt_latency(t_perm, unit=microsecond, precision=0)
+    t_perm_str = fmt_latency(t_perm, unit=microsecond, precision=0, commas=True)
     t_tick_jitter_str = fmt_latency(t_tick_jitter, unit=microsecond, precision=0)
     n_per_renewal_str = fmt_int(n_per_renewal)
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
@@ -541,7 +558,7 @@ class MachineTiers:
 The mobile manipulator's motor inverters regulate winding current every `{python} MachineTiers.t_current_str` (`{python} MachineTiers.f_current_str`), while its chunk policy requires `{python} MachineStallTravel.t_chunk_str` at p99 latency to ingest camera frames and generate an action chunk. No single cadence can serve both the winding's electromagnetic dynamics and the cost of deep visual inference. The four tiers named in @sec-nervous-multi-rate-bridge therefore each take their rate from a different time constant:
 
 1. **Inner Commutation and Current Loop (`{python} MachineTiers.f_current_str`, `{python} MachineTiers.t_current_str` cycle):** The PWM carrier frequency, selected to balance switching losses, current ripple, and acoustic noise, fixes the sampling instants. Phase currents are sampled once per carrier period at its midpoint, so a `{python} MachineTiers.f_current_str` carrier yields $\SamplingPeriod =$ `{python} MachineTiers.t_current_str`. The stator winding's electrical time constant establishes the plant pole that the current regulator must compensate. For the hub motors, $\ElectricalTimeConstant = \PhaseInductance/\PhaseResistance =$ `{python} WindingTimeConstant.tau_e_str` (@sec-body-electrical-time-constants) places that pole near `{python} WindingTimeConstant.f_pole_str`. The closed-loop current bandwidth is tuned well above this pole and at least a factor of ten below the sampling rate, reaching at most about `{python} WindingTimeConstant.f_bw_cap_str` [@franklin1998digital]. This loop executes directly within drive silicon and commands electromagnetic torque through the motor controller.
-2. **Permission and Position-Supervision Tick (`{python} MachineTiers.f_perm_str`, `{python} MachineTiers.t_perm_str` $\pm$ `{python} MachineTiers.t_tick_jitter_str` cycle):** The rate here is set by distance rather than by a plant pole. Each tick of detection delay is base travel the stopping budget must absorb, and each tick must also supply the drives a fresh position setpoint. At one tick per millisecond both demands are met with the margins quantified below, while the drives close the subordinate velocity and current loops.
+2. **Permission and Position-Supervision Tick (`{python} MachineTiers.f_perm_str`, `{python} MachineTiers.t_perm_str` nominal period, $\pm$ `{python} MachineTiers.t_tick_jitter_str` release jitter):** The rate here is set by distance rather than by a plant pole. Each tick of detection delay is base travel the stopping budget must absorb, and each tick must also supply the drives a fresh position setpoint. At one tick per millisecond both demands are met with the margins quantified below, while the drives close the subordinate velocity and current loops.
 3. **Action-Chunk Policy Stream (`{python} MachineTiers.f_chunk_str`, `{python} MachineTiers.t_chunk_period_str` cycle):** Bridging observation age and mechanical execution, the local policy emits receding-horizon action chunks ($\ActionChunkHorizon =$ `{python} MachineTiers.chunk_horizon_str` waypoints spaced `{python} MachineTiers.chunk_step_str` apart). On this machine, the policy is a compact visuomotor network following the Action Chunking with Transformers (ACT) architecture, which decodes an entire chunk in a single forward pass. @Sec-brain-action-chunking priced it against the iterative diffusion and flow-matching heads that trade more passes for expressiveness. Each pass must stream the model's weights from memory on the application processor's accelerator, which caps the pass rate near $\ProposerEvaluationRate \le \SustainedMemoryBandwidth/\WeightMemory$. Because one pass yields all `{python} MachineTiers.chunk_horizon_str` setpoints, that sweep is paid once per chunk rather than once per setpoint, which is what lets the policy renew at this rate.
 4. **Multimodal Intent Planner (`{python} MachineTiers.f_intent_str`, `{python} MachineTiers.t_intent_period_str` cycle):** A high-capacity VLA model turns camera frames and a natural-language instruction into task goals and navigation targets. Its period is set by the prefill and weight sweeps of @sec-brain-memory-wall, not by any plant dynamics. It may therefore steer the chunk policy but never hold a chunk lease, the authority to keep driving the actuators that @sec-nervous-lease-sizing sizes in tens of milliseconds.
 
@@ -658,7 +675,7 @@ $$\DelayPhaseLag = \CrossoverFrequency\left(\frac{\SamplingPeriod}{2} + \Enforce
 
 Consider an illustrative joint-loop crossover of `{python} TickDelayBudget.f_c_str` and a design phase erosion allowance of `{python} TickDelayBudget.phi_allow_str`$^\circ$. At a `{python} TickDelayBudget.f_c_str` crossover, each `{python} TickDelayBudget.t_bus_str` of pure delay along the loop spans that fraction of a full $360^\circ$ oscillation cycle and costs `{python} TickDelayBudget.phi_bus_str`$^\circ$ of phase margin. A `{python} TickDelayBudget.t_tick_str` tick's sample-and-hold accounts for `{python} TickDelayBudget.phi_zoh_str`$^\circ$, which fits comfortably within the budget. However, the `{python} TickDelayBudget.t_bus_str` fieldbus transit cycle contributes `{python} TickDelayBudget.phi_bus_str`$^\circ$ on its own, and the enforcer's declared worst-case execution time of `{python} TickDelayBudget.t_comp_str` adds another `{python} TickDelayBudget.phi_comp_str`$^\circ$. The combined delay of `{python} TickDelayBudget.tau_total_str` imposes `{python} TickDelayBudget.phi_total_str`$^\circ$ of phase lag, `{python} TickDelayBudget.over_mult_str` the allowance. If the controller delays output release until the subsequent tick boundary, total phase erosion escalates to `{python} TickDelayBudget.phi_next_str`$^\circ$ over `{python} TickDelayBudget.tau_next_str`.
 
-Because that phase budget tolerates at most `{python} TickDelayBudget.tau_allowed_str` of total delay, less than a single bus cycle, no increase in tick frequency can keep a `{python} TickDelayBudget.f_c_str` loop closed across this communication bus within its erosion allowance. The loop might remain stable, but it would spend phase margin the design never allocated to delay. Given `{python} TickDelayBudget.tau_total_str` of unavoidable transit and processing latency, a `{python} TickDelayBudget.t_tick_str` tick stays within the chosen phase erosion allowance only at crossover frequencies no greater than `{python} TickDelayBudget.f_max_str`. Reducing the tick rate to `{python} TickDelayBudget.f_tick_slow_str` increases the sample-and-hold penalty alone to `{python} TickDelayBudget.phi_slow_str`$^\circ$, whereas driving the tick frequency toward infinity still leaves the bus transport penalty untouched. Loop placement, rather than clock scaling, resolves this architectural constraint.
+Because that phase budget tolerates at most `{python} TickDelayBudget.tau_allowed_str` of total delay, less than a single bus cycle, no increase in tick frequency can keep a `{python} TickDelayBudget.f_c_str` loop closed across this communication bus within its erosion allowance. The loop might remain stable, but it would spend phase margin the design never allocated to delay. Given `{python} TickDelayBudget.tau_total_str` of effective delay from sampling, transport, and computation, a `{python} TickDelayBudget.t_tick_str` tick stays within the chosen phase erosion allowance only at crossover frequencies no greater than `{python} TickDelayBudget.f_max_str`. Reducing the tick rate to `{python} TickDelayBudget.f_tick_slow_str` increases the sample-and-hold penalty alone to `{python} TickDelayBudget.phi_slow_str`$^\circ$, whereas driving the tick frequency toward infinity still leaves the bus transport penalty untouched. Loop placement, rather than clock scaling, resolves this architectural constraint.
 
 ::: {.column-margin}
 <!-- fig-alt hand-types the phase terms; TickDelayBudget guards them (3.6, 1.8, 7.2, 12.6 against 5 degrees).
@@ -734,12 +751,17 @@ class MultirateStall:
     t_expiry = LEASE.result.stall_lease_expiry.to(millisecond)  # lease lapses
     t_brake = LEASE.result.stall_brake_onset.to(millisecond)
     renewal_to_onset = LEASE.result.admission_to_brake_onset.to(millisecond)
+    first_step = int(-(-t_infer.magnitude // t_step.magnitude))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_last_adm.magnitude - 90.0) < 1e-9, f"Last admission drifted: {t_last_adm}")
     check(abs(t_expiry.magnitude - 150.0) < 1e-9, f"Lease expiry drifted: {t_expiry}")
     check(abs(renewal_to_onset.magnitude - 82.0) < 1e-9, f"Renewal-to-onset drifted: {renewal_to_onset}")
     check(t_renew + (t_renew - t_infer) / 2 < t_lease, "The lease must outlast one renewal period")
+    check(
+        list(range(round(first_step * t_step.magnitude), round(t_expiry.magnitude), round(t_step.magnitude))) == [50, 75, 100, 125],
+        "Prose: waypoints match the four labeled times",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_renew_str = fmt_latency(t_renew, unit=millisecond, precision=0)
@@ -749,7 +771,7 @@ class MultirateStall:
     renewal_to_onset_str = fmt_latency(renewal_to_onset, unit=millisecond, precision=0)
 ```
 
-::: {#fig-04-multirate-cadence-buffer data-explore="original-v4-04-multirate-cadence-buffer" data-explore-key="vol4:fig-04-multirate-cadence-buffer" fig-env="figure" fig-pos="t" fig-cap="**Multi-rate cadence and the mailbox exchange**: (a) The running machine's clocks during a proposer stall, to scale. The chunk policy renews every `{python} MultirateStall.t_renew_str` and needs `{python} MultirateStall.t_infer_str`; setpoints remain on the `{python} MultirateStall.t_step_str` grid measured from capture. The first usable setpoint falls on the next grid line after inference. When the third renewal never completes, the tick keeps executing the admitted chunk only until the `{python} MultirateStall.t_lease_str` lease from the last admission lapses; the tick, bus, and brake onset then put the fallback stop `{python} MultirateStall.renewal_to_onset_str` after that admission. (b) The single-slot seqlock in the microcontroller's own memory, in event order. The receive interrupt makes the counter odd, copies a checked frame, and makes it even; the tick accepts a copy only when it reads the same even value before and after. A tick that preempts a write reads an odd value and keeps its last validated chunk, and a stalled application processor leaves the slot unchanged while the lease runs." fig-alt="Two panels. Panel a, a timeline from 0 to about 210 milliseconds with five lanes. Chunk policy: inference bars from 0 to 40 and 50 to 90, then a hatched stalled bar from 100 onward. Setpoints: ticks at 50, 75, 100 and 125 milliseconds. Lease: a dashed outline from 40 to 100 and a filled bar from 90 to 150 labeled lease 60 ms from last admission. Permission tick: fine lines every 1 millisecond. Drives: tracking until 150, a short green interval to 172 labeled tick plus bus plus onset 22 ms, then a red fallback stop. Dashed vertical lines mark last admission at 90, lease expiry at 150, and a red brake onset at 172. Panel b, three lanes in event order: receive ISR writer, sequence counter, and permission tick reader, in three cases. Clean exchange: the writer copies a frame while the counter goes 7 then 8, and the reader reads 8 twice and accepts. Tick preempts a write: the counter reads 9 during a paused write, the reader rejects, then after the counter becomes 10 the reader accepts. Application processor stalls: no frame arrives and the reader reads 10 again twice."}
+::: {#fig-04-multirate-cadence-buffer data-explore="original-v4-04-multirate-cadence-buffer" data-explore-key="vol4:fig-04-multirate-cadence-buffer" fig-env="figure" fig-pos="t" fig-cap="**Multi-rate cadence and the mailbox exchange**: (a) The running machine's clocks during a proposer stall, to scale. The timeline assumes a live host heartbeat, dispatch at capture, and admission at inference completion. The chunk policy renews every `{python} MultirateStall.t_renew_str` and needs `{python} MultirateStall.t_infer_str`; setpoints remain on the `{python} MultirateStall.t_step_str` grid measured from capture. The first usable setpoint falls on the next grid line after inference. When the third renewal never completes, the tick keeps executing the admitted chunk only until the `{python} MultirateStall.t_lease_str` lease from the last admission lapses; the tick, bus, and brake onset then put the fallback stop `{python} MultirateStall.renewal_to_onset_str` after that admission. (b) The single-slot seqlock in the microcontroller's own memory, in event order. The receive interrupt makes the counter odd, copies a checked frame, and makes it even; the tick accepts a copy only when it reads the same even value before and after. A tick that preempts a write reads an odd value and keeps its last validated chunk, and a stalled application processor leaves the slot unchanged while the lease runs." fig-alt="Two panels. Panel a, a timeline from 0 to about 210 milliseconds with five lanes. Chunk policy: inference bars from 0 to 40 and 50 to 90, then a hatched stalled bar from 100 onward. Setpoints: ticks at 50, 75, 100 and 125 milliseconds. Lease: a dashed outline from 40 to 100 and a filled bar from 90 to 150 labeled lease 60 ms from last admission. Permission tick: fine lines every 1 millisecond. Drives: tracking until 150, a short green interval to 172 labeled tick plus bus plus onset 22 ms, then a red fallback stop. Dashed vertical lines mark last admission at 90, lease expiry at 150, and a red brake onset at 172. Panel b, three lanes in event order: receive ISR writer, sequence counter, and permission tick reader, in three cases. Clean exchange: the writer copies a frame while the counter goes 7 then 8, and the reader reads 8 twice and accepts. Tick preempts a write: the counter reads 9 during a paused write, the reader rejects, then after the counter becomes 10 the reader accepts. Application processor stalls: no frame arrives and the reader reads 10 again twice."}
 
 ```{python}
 #| echo: false
@@ -1095,6 +1117,7 @@ class MachineLeaseBudget:
     check(abs(t_chunk_period.magnitude - 50.0) < 1e-6, f"Chunk period drifted: {t_chunk_period}")
     check(abs(t_renewal_need.magnitude - 55.0) < 1e-6, f"Lease lower limit drifted: {t_renewal_need}")
     check(t_renewal_need < t_lease, "Lease rule: chunk period plus jitter must be shorter than the lease")
+    check(abs((d_onset - v * t_act).to(millimeter).magnitude) < 1e-6, "Prose: onset distance equals speed times actuator delay")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
@@ -1286,7 +1309,7 @@ Fresh evidence at admission still cannot rely on a single host timeout, because 
 
 Three independent supervisory timers guard the exchange. Two of them enforce the lease and heartbeat events above, the third guards the permission path itself, and each monitors a distinct failure domain:
 
-1. **The chunk lease ($\ChunkLease =$ `{python} MachineLeaseBudget.t_lease_str`):** Bounds how long an admitted proposal may command actuators. Only a freshly validated, admitted proposal chunk renews the lease. Its duration is derived directly from the physical stopping budget, sitting between the renewal floor and the pre-brake ceiling (napkin math \ref{nbk-nervous-watchdog-stopping-lease}).
+1. **The chunk lease ($\ChunkLease =$ `{python} MachineLeaseBudget.t_lease_str`):** Bounds how long an admitted proposal may command actuators. Only a freshly validated, admitted proposal chunk renews the lease. Its duration is chosen within the physical stopping budget, sitting between the renewal floor and the pre-brake ceiling (napkin math \ref{nbk-nervous-watchdog-stopping-lease}).
 2. **The host heartbeat ($\HostHeartbeatRate =$ `{python} MachineLeaseBudget.f_heartbeat_str`, timeout `{python} MachineLeaseBudget.t_heartbeat_timeout_str`):** Asserts that the application processor operating system kernel and user-space runtime remain alive. Expiry of this timeout revokes the active proposal without waiting for the chunk lease. Heartbeat pulses **never renew the chunk lease**, because a live process can easily suffer algorithmic livelock or produce corrupted, out-of-distribution setpoints.
 3. **The microcontroller self-watchdog ($\SelfWatchdogTimeout =$ `{python} MachineLeaseBudget.t_self_watchdog_str`):** Monitors whether the permission path completes its required checks within the watchdog interval. The permission loop feeds this hardware watchdog only upon successfully completing all verification checks in a tick; a hung enforcer trips the watchdog even if timer interrupts continue firing (@sec-nervous-fallacies-pitfalls).
 
@@ -1345,7 +1368,7 @@ An overrun costs something different at each of the four tiers:
 
 * **Current loop (`{python} MachineTiers.f_current_str`):** Its timing jitter allowance is sub-microsecond ($< 1\,\MicroUnitPrefix\text{s}$ for current-loop sampling and $< 100\text{ ns}$ for hardware PWM phase alignment). A timing overrun, gate-drive desynchronization, or current spike trips a hardware fault line that disables the inverter's PWM stages.
 * **Permission tick (`{python} MachineTiers.f_perm_str`):** A deadline overrun by the enforcer software sends the machine to the local deceleration stop.
-* **Chunk policy (`{python} MachineTiers.f_chunk_str`):** Inference latency is stochastic (`{python} MachineStallTravel.t_chunk_str` at p99), so some chunks arrive late. A late chunk costs nothing until the active chunk's lease or evidence deadline runs out, and the enforcer never waits on the proposer's optimistic estimate of when it will finish. When either deadline passes, the enforcer commands the state-matched fallback.
+* **Chunk policy (`{python} MachineTiers.f_chunk_str`):** Inference latency is stochastic (`{python} MachineStallTravel.t_chunk_str` at p99), and chunks can arrive late. A late chunk costs nothing until the active chunk's lease or evidence deadline runs out, and the enforcer never waits on the proposer's optimistic estimate of when it will finish. When either deadline passes, the enforcer commands the state-matched fallback.
 * **Intent planner (`{python} MachineTiers.f_intent_str`):** Its goals expire under a separate *intent lease*, a longer grant of authority over the goal itself rather than over any motion (developed in @sec-intent-lease). When it lapses, the system holds station instead of chasing a stale goal.
 
 The lease notebook charged the tick and the bus cycle as fixed terms, `{python} MachineLeaseBudget.t_tick_str` and `{python} MachineLeaseBudget.t_bus_str`, as though each were certain to finish on time. That premise is the next thing to establish. It requires a worst-case response bound for every stage between the mailbox and the drives, and no benchmark or faster processor substitutes for one.
@@ -1446,7 +1469,7 @@ class TickResponseBudget:
 ↪ How host memory traffic would inflate the permission tick's interference if both paths shared one die is developed in @sec-placement-resource-contention.
 :::
 
-Neither a low average latency nor a modest processor utilization can substitute for that analytical bound,[^fn-math-liu-layland] because a single missed deadline degrades the machine across multiple architectural layers. When a deadline slips, distributed motor drives must hold their previous position setpoint for an entire additional bus cycle, causing the actuator setpoint to lag by a full period (`{python} TickResponseBudget.t_period_str`) rather than the conventional half-period delay associated with a zero-order hold. Repeated deadline misses manifest as timing jitter, which @cervin2003control analyze as a direct erosion of phase margin in digital feedback loops closed through the tick. Within the safety subsystem, a delayed tick evaluates an expired lease or safety violation late; at the drive velocity limit, each `{python} TickResponseBudget.t_period_str` delay incurs an irreversible loss of `{python} TickResponseBudget.d_miss_str` in physical stopping clearance.
+Neither a low average latency nor a modest processor utilization can substitute for that analytical bound,[^fn-math-liu-layland] because a single missed deadline degrades the machine across multiple architectural layers. When a missed deadline costs a transmission slot, distributed motor drives hold their previous position setpoint for an additional bus cycle, adding a full period (`{python} TickResponseBudget.t_period_str`) to the conventional half-period delay associated with a zero-order hold. Repeated deadline misses manifest as timing jitter, which @cervin2003control analyze as a direct erosion of phase margin in digital feedback loops closed through the tick. Within the safety subsystem, a delayed tick evaluates an expired lease or safety violation late; at the drive velocity limit, each `{python} TickResponseBudget.t_period_str` delay incurs an irreversible loss of `{python} TickResponseBudget.d_miss_str` in physical stopping clearance.
 
 [^fn-math-liu-layland]: **Rate-Monotonic Scheduling**\index{Rate-monotonic scheduling}: @liu1973scheduling established that static-priority rate-monotonic scheduling guarantees periodic task schedulability when total processor utilization satisfies $\TaskSetUtilization \le \PeriodicTaskCount(2^{1/\PeriodicTaskCount} - 1)$, converging to $\ln(2) \approx 0.693$ for large $\PeriodicTaskCount$. The utilization bound is sufficient, not necessary, so a task set that exceeds it may still meet every deadline; with shared-resource blocking and deadlines shorter than periods, only the exact response-time test of @sec-appendix-systems-timers decides.
 
@@ -1603,6 +1626,9 @@ class FieldbusSchedulability:
     check(abs(t_total_ethercat.to(microsecond).magnitude - 22.04) < 1e-6, f"Unexpected EtherCAT total: {t_total_ethercat}")
     check(abs(t_margin_ethercat.to(microsecond).magnitude - 977.96) < 1e-6, f"Unexpected unallocated bus time: {t_margin_ethercat}")
     check(rho_ethercat < 0.05, "EtherCAT utilization must be under 5%")
+    check(num_axes == RM.servo_axes, "Prose: shared bus covers every machine servo axis")
+    check(cycle_time == RM.fieldbus_cycle, "Prose: the bus comparison uses the machine cycle")
+    check(CAN_ARM.cycle == cycle_time, "Prose: arm utilization and spare time use the shared cycle")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     num_axes_str = fmt_int(num_axes)
@@ -1649,10 +1675,10 @@ class FieldbusSchedulability:
 
 **Variables**:
 
-* `{python} FieldbusSchedulability.num_axes_str` servo axes, `{python} FieldbusSchedulability.arm_axes_str` arm joints and `{python} FieldbusSchedulability.drive_axes_str` drive wheels (datasheet), exchanged every `{python} FieldbusSchedulability.cycle_time_str` bus cycle (illustrative).
+* `{python} FieldbusSchedulability.num_axes_str` servo axes (chosen), `{python} FieldbusSchedulability.arm_axes_str` arm joints (datasheet) and `{python} FieldbusSchedulability.drive_axes_str` drive wheels, exchanged every `{python} FieldbusSchedulability.cycle_time_str` bus cycle (illustrative).
 * An `{python} FieldbusSchedulability.pdo_bytes_str`-byte record per axis in each direction, a 32-bit position and two 16-bit words (chosen).
-* CAN FD at $1\text{ Mbps}$ nominal and $5\text{ Mbps}$ in the data phase (chosen). A CAN frame carries one message, so each axis needs a command frame and a feedback frame. The arbitration field and the trailer run at the nominal rate, `{python} FieldbusSchedulability.bits_nom_str` bits; the data-length code, payload, 4-bit stuff count, 17-bit CRC, and 6 fixed CRC stuff bits run at the data rate, `{python} FieldbusSchedulability.bits_dat_str` bits [@iso11898-1-2015] (building on @bosch2012canfd). Across the two phases, the totals include the worst-case `{python} FieldbusSchedulability.stuff_bits_str` dynamic stuff bits, because a bound must assume the bit pattern that lengthens the frame most.
-* EtherCAT at $100\text{ Mbps}$ (datasheet), one frame carrying every axis's command and feedback with a `{python} FieldbusSchedulability.ethercat_header_str`-byte header, and a forwarding delay of `{python} FieldbusSchedulability.ethercat_hop_str` per node, the shift-register pass-through of a slave controller that never buffers the frame (both illustrative).
+* CAN FD at $1\text{ Mbps}$ nominal and $5\text{ Mbps}$ in the data phase (chosen). A CAN frame carries one message, so each axis needs a command frame and a feedback frame. The arbitration field and the trailer run at the nominal rate, `{python} FieldbusSchedulability.bits_nom_str` bits; the error state indicator, data-length code, payload, 4-bit stuff count, 17-bit CRC, and 6 fixed CRC stuff bits run at the data rate, `{python} FieldbusSchedulability.bits_dat_str` bits [@iso11898-1-2015] (building on @bosch2012canfd). Across the two phases, the totals include the worst-case `{python} FieldbusSchedulability.stuff_bits_str` dynamic stuff bits, because a bound must assume the bit pattern that lengthens the frame most.
+* EtherCAT at $100\text{ Mbps}$ (datasheet), one frame carrying every axis's command and feedback with `{python} FieldbusSchedulability.ethercat_header_str` bytes of frame overhead, and a forwarding delay of `{python} FieldbusSchedulability.ethercat_hop_str` per node, the shift-register pass-through of a slave controller that never buffers the frame (both illustrative).
 
 **Math**: One CAN FD frame, then all frames on one bus and on an arm bus:
 `{python} FieldbusSchedulability.canfd_frame_math`
@@ -1662,7 +1688,7 @@ The base's `{python} FieldbusSchedulability.n_frames_base_str` frames take `{pyt
 
 **Result**: One CAN FD bus fills `{python} FieldbusSchedulability.rho_one_pct_str` of the cycle on serialization alone. A bus per limb passes, the arm bus at `{python} FieldbusSchedulability.rho_arm_pct_str` with `{python} FieldbusSchedulability.t_left_arm_str` left for blocking, competing frames, and retransmissions. EtherCAT occupies `{python} FieldbusSchedulability.rho_ethercat_pct_str` and leaves `{python} FieldbusSchedulability.t_margin_ethercat_str` unallocated by this calculation.
 
-**Systems insight**: CAN FD's accelerated data phase cannot salvage a single shared bus topology. Every transmitted frame still incurs arbitration and trailer bit times at the lower nominal rate, and CAN requires distinct command and feedback frames for each joint axis. EtherCAT, in contrast, aggregates all axes into a single circulating telegram processed on the fly. Neither occupancy figure represents an end-to-end response bound. A rigorous CAN FD analysis must incorporate message arbitration, non-preemptive blocking, and retransmissions, whereas an EtherCAT budget must include coordinator cycle jitter, slave hardware propagation, and drive firmware latencies. Any unmodeled delay $\UnmodeledCommandPathDelay$ that creeps into the physical command path consumes $\SpeedAtDetection\,\UnmodeledCommandPathDelay$ of stopping clearance.
+**Systems insight**: CAN FD's accelerated data phase cannot salvage a single shared bus topology. Every transmitted frame still incurs arbitration and trailer bit times at the lower nominal rate, and this CAN FD configuration uses distinct command and feedback frames for each joint axis. EtherCAT, in contrast, aggregates all axes into a single circulating telegram processed on the fly. Neither occupancy figure represents an end-to-end response bound. A rigorous CAN FD analysis must incorporate message arbitration, non-preemptive blocking, and retransmissions, whereas an EtherCAT budget must include coordinator cycle jitter, slave hardware propagation, and drive firmware latencies. Any unmodeled delay $\UnmodeledCommandPathDelay$ that creeps into the physical command path consumes $\SpeedAtDetection\,\UnmodeledCommandPathDelay$ of stopping clearance.
 
 :::
 
@@ -1806,7 +1832,7 @@ class CheckpointEstimates:
 
 The lease budget counts the permission tick and the bus cycle as bounded terms. These items test whether you can supply the bounds it assumes.
 
-- [ ] **Percentile vs. bound**: Can you explain why a measured $\text{p99}$ response time, however long the test that produced it, can refute a declared WCET ($\WorstCaseExecutionTime_i$) or characterize tested runs, yet can never establish the analytical response-time bound required by @eq-nervous-response-budget?
+- [ ] **Percentile vs. bound**: Can you explain why a measured $\text{p99}$ execution time, however long the test that produced it, can refute a declared WCET ($\WorstCaseExecutionTime_i$) or characterize tested runs, yet can never establish the analytical response-time bound required by @eq-nervous-response-budget?
 - [ ] **Response-time estimate**: If the longest tick-masking section in the link driver grew from `{python} CheckpointEstimates.t_block_str` to `{python} CheckpointEstimates.t_block_new_str`, with the tick's WCET and interference unchanged, would the tick still meet its `{python} CheckpointEstimates.t_deadline_str` deadline, and by how much would it pass or miss?
 - [ ] **Bus occupancy estimate**: With one command frame and one feedback frame per axis at `{python} CheckpointEstimates.t_frame_str` each, how many axes can one CAN FD bus serve within a `{python} CheckpointEstimates.cycle_str` cycle before any blocking is counted?
 - [ ] **Synchronization vs. latency**: Can you explain why tightly synchronized drive clocks do not bound how long a newly issued command takes to reach the drives?
@@ -2253,6 +2279,9 @@ class HumanoidFallDeadline:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(z_c.to(meter).magnitude - 0.9) < 1e-9, f"Humanoid CoM height drifted: {z_c}")
     check(abs(t_fall.magnitude - 302.9) < 0.5, f"Humanoid fall timescale drifted: {t_fall}")
+    check(
+        round((z_c / t_fall**2).to(meter / second**2).magnitude, 2) == 9.81, "Prose: pendulum calculation uses the printed gravitational acceleration"
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_fall_str = fmt_latency(t_fall_rounded, unit=millisecond, precision=0)
@@ -2346,7 +2375,7 @@ Independence keeps the checks running but does not decide how long the last admi
 * **Locate interface regressions at their handoff**: The system handoff record maps every timing and clearance limit to one of five architectural boundaries, binding each to operational preconditions, evidence categories, and bound types. When performance regresses, engineers can isolate the offending subsystem against its allocated budget using like-for-like evidence.
 :::
 
-Physical stopping limits, inference renewal rates, and the Nervous System's response delays converge on one governing parameter, how long an admitted proposal may command the actuators. When a timing question arises on a new machine, the first diagnostic is to price that parameter, converting the lease path to distance at the operating speed and comparing it with what the stopping budget has left. A lease that cannot fit between the renewal floor and the pre-brake ceiling cannot sustain uninterrupted proposal tracking at that speed, and a faster processor helps only if it lets the renewal period, and with it the floor, shrink.
+Physical stopping limits, inference renewal rates, and the Nervous System's response delays converge on one governing parameter, how long an admitted proposal may command the actuators. When a timing question arises on a new machine, the first diagnostic is to price that parameter, converting the lease path to distance at the operating speed and comparing it with what the stopping budget has left. A lease that cannot fit between the renewal floor and the pre-brake ceiling cannot sustain uninterrupted proposal tracking at that speed, and a faster processor can help by shortening the renewal period to lower the floor or by reducing the age of the evidence at admission to raise the ceiling.
 
 The first law, irreversibility (principle \ref{pri-vol4-irreversibility}), places a time limit on the authority granted to each proposal. Motion that cannot be undone may be granted only for as long as the stopping budget can still guarantee the stop. The chunk lease is that rule written as a number, and the handoff record is where the number is kept. Everything the machine later learns or is permitted to do inherits this bound.
 

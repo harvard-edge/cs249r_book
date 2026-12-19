@@ -51,8 +51,12 @@ HARDWARE = [
 
 # (display name, source) for the interconnect table. A "nvlink:" source reads
 # a GPU's NVLink; "pcie:" its host interface; "fabric:" a Systems.Fabrics entry.
+# Every exported bandwidth_gbs is the one-way rate a ring collective sees;
+# quoted_gbs and quoted_as keep the figure as the registry records it.
 INTERCONNECTS = [
+    ("NVLink A100", "nvlink:Cloud.A100"),
     ("NVLink H100", "nvlink:Cloud.H100"),
+    ("NVLink H200", "nvlink:Cloud.H200"),
     ("NVLink B200", "nvlink:Cloud.B200"),
     ("PCIe Gen5 x16", "pcie:Cloud.H100"),
     ("InfiniBand NDR", "fabric:InfiniBand_NDR"),
@@ -79,6 +83,10 @@ MODELS = [
     ("BERT-Large (340M)", "Language.BERT_Large"),
 ]
 
+# Simulator reliability and checkpoint-storage inputs (registry paths).
+GPU_MTBF = "Scenarios.GpuFailureLadder.component_mtbf"
+CHECKPOINT_PATH = "Systems.Storage.Production2KCheckpointPath"
+
 
 def mlsysim_deps() -> list[str]:
     meta = tomllib.loads((MLSYSIM_ROOT / "pyproject.toml").read_text())
@@ -104,12 +112,17 @@ def build() -> dict:
         from mlsysim.hardware.registry import Hardware
         from mlsysim.models.registry import Models
         from mlsysim.systems.registry import Systems
+        from mlsysim import Scenarios
     except ImportError as exc:  # pragma: no cover - environment problem
         sys.exit(
             f"Cannot import MLSysIM from {MLSYSIM_ROOT}: {exc}\n"
             "Install its dependencies first:\n"
             "  python3 -m pip install $(python3 staffml/app/scripts/export_mlsysim_data.py --print-deps)"
         )
+
+    # Bind each GPU to its own NVLink entry by registry reference, so the
+    # simulator never pairs a device with another device's link.
+    nvlink_by_ref = {source.split(":")[1]: name for name, source in INTERCONNECTS if source.startswith("nvlink:")}
 
     hardware = []
     for name, tier, ref, precision, unit, memory_type in HARDWARE:
@@ -119,15 +132,33 @@ def build() -> dict:
         if is_ops != (unit == "INT8"):
             sys.exit(f"{ref}: {precision} is {rate.units}, which does not match the {unit} label")
         tera = rate.to("TOPS" if is_ops else "TFLOPs/s").magnitude
+        # INT8 roof for plotting INT8 workloads: only a rate registered for
+        # INT8 (strict lookup), never a proxy (final audit 2026-12-18).
+        int8 = hw.peak_for_precision("int8", strict=True)
+        # How far to trust the compute figure: an estimate (Google and Qualcomm
+        # publish no NPU rate), a headline whose format is assumed, or a listed
+        # rate. Displays must carry the qualifier (final audit 2026-12-18).
+        kind = getattr(getattr(hw.metadata, "provenance", None), "kind", None)
+        if getattr(kind, "value", kind) == "estimate":
+            basis = "estimate"
+        elif precision == "peak" and hw.compute.peak_precision_assumed:
+            basis = "assumed format"
+        else:
+            basis = "listed"
         hardware.append({
             "name": name,
             "tier": tier,
             "compute_tflops": num(tera),
             "compute_unit": unit,
+            "int8_tops": num(int8.to("TOPS").magnitude) if int8 is not None else None,
+            "compute_basis": basis,
             "bandwidth_tbs": num(hw.memory.bandwidth.to("TB/s").magnitude),
             # Vendors quote HBM/LPDDR capacity in binary units ("80 GB" is
             # 80 GiB), so this field carries the GiB value under the GB label.
             "memory_gb": num(hw.memory.capacity.to("GiB").magnitude),
+            # Exact capacity in bytes, for arithmetic against decimal-GB sizes.
+            "memory_bytes": int(round(hw.memory.capacity.to("byte").magnitude)),
+            "intra_node_link": nvlink_by_ref.get(ref),
             "memory_type": memory_type,
             "tdp_w": num(hw.tdp.to("W").magnitude),
             "year": int(hw.release_year),
@@ -139,15 +170,18 @@ def build() -> dict:
         kind, ref = source.split(":")
         if kind == "fabric":
             link = getattr(Systems.Fabrics, ref)
-            bw, lat = link.bandwidth, link.latency
+            # A NIC line rate (400 Gb/s NDR) is quoted per direction.
+            quoted, quoted_as, one_way, lat = link.bandwidth, "per_direction", link.bandwidth, link.latency
         else:
             hw = walk(Hardware, ref)
             link = hw.nvlink if kind == "nvlink" else hw.interconnect
-            bw = link.bandwidth
+            quoted, quoted_as, one_way = link.bandwidth, link.direction, link.bandwidth_per_direction
             lat = link.latency if link.latency is not None else Hardware.Tech.Interconnect.PCIeGen5.latency
         interconnects.append({
             "name": name,
-            "bandwidth_gbs": num(bw.to("GB/s").magnitude),
+            "bandwidth_gbs": num(one_way.to("GB/s").magnitude),
+            "quoted_gbs": num(quoted.to("GB/s").magnitude),
+            "quoted_as": quoted_as,
             "latency_us": num(lat.to("us").magnitude),
             "mlsysim": f"{'Systems.Fabrics' if kind == 'fabric' else 'Hardware'}.{ref}",
         })
@@ -170,10 +204,26 @@ def build() -> dict:
             "layers": int(m.layers),
             "hidden_dim": int(m.hidden_dim),
             "heads": int(m.heads),
+            # Grouped-query attention stores K and V for kv_heads, not heads.
+            "kv_heads": int(m.kv_heads if m.kv_heads is not None else m.heads),
             # Training cost per token: 2N forward plus 4N backward.
             "flops_per_token": num(6 * params),
             "mlsysim": f"Models.{ref}",
         })
+
+    mtbf = walk(Scenarios, GPU_MTBF.split(".", 1)[1])
+    ckpt = walk(Systems, CHECKPOINT_PATH.split(".", 1)[1])
+    reliability = {
+        "gpu_mtbf_hours": num(mtbf.to("hour").magnitude),
+        "mlsysim": GPU_MTBF,
+    }
+    # Each node writes its shard to local NVMe staging; the durable store
+    # caps the fleet-wide drain rate.
+    checkpoint_storage = {
+        "local_stage_per_node_gbs": num(ckpt.local_stage.aggregate_bandwidth.to("GB/s").magnitude),
+        "durable_write_gbs": num(ckpt.write_bandwidth.to("GB/s").magnitude),
+        "mlsysim": CHECKPOINT_PATH,
+    }
 
     return {
         "_generated_by": "staffml/app/scripts/export_mlsysim_data.py (do not edit by hand)",
@@ -181,6 +231,8 @@ def build() -> dict:
         "interconnects": interconnects,
         "latency": latency,
         "models": models,
+        "reliability": reliability,
+        "checkpoint_storage": checkpoint_storage,
     }
 
 

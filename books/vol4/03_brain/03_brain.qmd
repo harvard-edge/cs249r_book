@@ -344,6 +344,17 @@ class StateOfPractice:
     check(abs(oft_speedup - 26.1) < 0.05, f"OFT speedup drifted: {oft_speedup}")
     check(abs(fast_ratio - 13.2) < 0.05, f"FAST compression drifted: {fast_ratio}")
     check(dp_execute < dp_predict < pi0_h < act_k, "Horizon ordering drifted")
+    check(10 <= dp_predict < 100, "Prose: shortest predicted horizon is in the tens")
+    check(100 <= act_k < 1000, "Prose: longest prediction reaches hundreds")
+    check(pi0_params - pi0_expert >= 2e9 * param, "Prose: backbone alone has multiple billions of parameters")
+    check(min(helix_s2_lo, gr00t_s2_rate) > 2 * hertz, "Prose: both slow tiers exceed the machine intent rate")
+    check(min(helix_s1_rate, gr00t_s1_rate) > 20 * hertz, "Prose: both fast tiers exceed machine renewal")
+    check(helix_s2_lo <= helix_s2_hi, "Prose: Helix range runs from lower to upper rate")
+    check(round(pi0_params.to(param).magnitude / 1e09, 1) == 3.3, "Prose: pi0_params matches the scaling figure at its printed precision")
+    check(round(gr00t_params.to(param).magnitude / 1e09, 1) == 2.2, "Prose: gr00t_params matches the scaling figure at its printed precision")
+    check(round(helix_s2_params.to(param).magnitude / 1e09, 0) == 7, "Prose: helix_s2_params matches the scaling figure at its printed precision")
+    check(round(helix_s1_params.to(param).magnitude / 1e06, 0) == 80, "Prose: helix_s1_params matches the scaling figure at its printed precision")
+    check(round(pi0_expert.to(param).magnitude / 1e06, 0) == 300, "Prose: pi0_expert matches the scaling figure at its printed precision")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dp_predict_str, dp_execute_str, act_k_str = fmt_int(dp_predict), fmt_int(dp_execute), fmt_int(act_k)
@@ -427,6 +438,8 @@ class TokenFootprint:
     check(visual_tokens + prompt_tokens + state_tokens > s_round, "S must exceed the rounded 800 tokens")
     check(n_layers == 32 and d_model == 4096, f"Backbone shape drifted: {n_layers} x {d_model}")
     check(kv_token_bytes == 524288, f"KV bytes per token drifted: {kv_token_bytes}")
+    check(tok.frame_px == 224, "Prose: input side is 224 pixels")
+    check(visual_tokens + prompt_tokens + state_tokens < 1.1 * s_round, "Prose: context overshoot stays below ten percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cameras_str = fmt_int(cameras)
@@ -518,7 +531,7 @@ These stages, and the ingestion before them, all run on the application processo
 ↩ That every added layer of onboard compute draws against fixed memory bandwidth, electrical power, and thermal dissipation is established in @sec-boundary-bedrock-laws.
 :::
 
-Published measurements on the machine's own module show how far apart those costs sit before any of that arithmetic. The MLPerf Inference edge suite times one query at a time, its single-stream scenario, for a fixed set of reference models [@reddi2020mlperf]. Vendor submissions for the 64 GB Jetson AGX Orin place those reference latencies directly against the chunk and intent periods of the running machine (@fig-03-measured-orin-latency).
+Published measurements on the machine's own module show how far apart those costs sit before any of that arithmetic. The MLPerf Inference edge suite times one query at a time, its single-stream scenario, for a fixed set of reference models [@reddi2020mlperf]. Vendor submissions for the 64 GB Jetson AGX Orin place those reference latencies directly against the chunk and intent cadences of the running machine (@fig-03-measured-orin-latency).
 
 ```{python}
 #| echo: false
@@ -574,12 +587,41 @@ class MeasuredOrinLatency:
     _gptj_rows = sorted((r for r in _rows if r["benchmark"] == "gptj-99"), key=lambda r: r["round"])
     gptj_earlier = float(_gptj_rows[0]["value"])
     gptj_sw_gain = gptj_earlier / lat["gptj-99"]
+    rounds_by_task = {
+        b: sorted((r["round"] for r in rows if r["benchmark"] == b), key=lambda v: tuple(map(int, v[1:].split("."))))
+        for b, rows in zip(lat, [_rows] * len(lat))
+    }
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(RM.brain_soc.name == Hardware.Edge.JetsonAGXOrin.name, "Prose says the measurements are on the machine's own module")
     check(n_fit_chunk == 3, "Prose says three reference models fit one chunk period")
     check(gptj_over_intent > 5 and span > 1e4, "Prose says the language model overruns the intent period several-fold")
     check(gptj_sw_gain > 2, "The earlier submission latency is more than twice the later submission latency")
+    check(lat["resnet50"] < 1, "Prose: classification takes less than one ms")
+    check(round(lat["bert-99"]) == 6, "Prose: bert-99 rounds to 6 ms")
+    check(round(lat["retinanet"]) == 12, "Prose: retinanet rounds to 12 ms")
+    check(round(lat["rnnt"]) == 94, "Prose: rnnt rounds to 94 ms")
+    check(round(lat["3d-unet-99"] / 1000) == 4, "Prose: 3d-unet-99 rounds to 4 s")
+    check(round(lat["gptj-99"] / 1000) == 4, "Prose: gptj-99 rounds to 4 s")
+    check(round(lat["stable-diffusion-xl"] / 1000) == 10, "Prose: stable-diffusion-xl rounds to 10 s")
+    check(len(benchmarks) == 7, "Prose: seven plotted tasks")
+    check(
+        tuple(b for b, _, _ in benchmarks) == ("resnet50", "bert-99", "retinanet", "rnnt", "3d-unet-99", "gptj-99", "stable-diffusion-xl"),
+        "Prose: bar order follows the task list",
+    )
+    check(
+        all(v[-1:] == ["v4.1" if b in ("gptj-99", "stable-diffusion-xl") else "v3.1"] for b, v in rounds_by_task.items()),
+        "Prose: latest release matches each captioned edition",
+    )
+    check(rounds_by_task["gptj-99"] == ["v4.0", "v4.1"], "Prose: GPT-J comparison uses adjacent rounds with unique rows")
+    check(all(v.count(v[-1]) == 1 for v in rounds_by_task.values()), "Prose: one unambiguous latest submission per task")
+    check(
+        "v3.1" in book_style.load_series("vol4/03_brain/data/mlperf_inference_edge_orin.csv").provenance["source"]
+        and "v4.1" in book_style.load_series("vol4/03_brain/data/mlperf_inference_edge_orin.csv").provenance["source"],
+        "Prose: source covers both plotted editions",
+    )
+    check(round(t_chunk) == 50, "Prose: t_chunk marker rounds to 50 ms")
+    check(round(t_intent) == 500, "Prose: t_intent marker rounds to 500 ms")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_chunk_str = fmt_int(round(t_chunk))
@@ -592,7 +634,7 @@ class MeasuredOrinLatency:
     span_mult_str = fmt_multiple(round(span, -3), precision=0, commas=True)
 ```
 
-:::: {#fig-03-measured-orin-latency fig-env="figure" fig-pos="htb" fig-cap="**Measured single-query latency on the application processor**: The 90th-percentile time to answer one query, on a logarithmic axis, for each MLPerf Inference edge reference model on the 64 GB Jetson AGX Orin in unconstrained MaxN power mode, using vendor-submitted quantized TensorRT engines. Dashed lines mark the machine's chunk renewal period and intent revision period; blue bars finish within one chunk period, the orange bar within the intent period, and gray bars within neither. The reference models span four orders of magnitude on the same silicon, so which proposer a design can afford is fixed by the model class before any tuning. Vendor submissions, latest round per model (v3.1, or v4.1 for the two generative models); data from the MLCommons inference results repositories [@reddi2020mlperf]." fig-alt="Horizontal bar chart on a logarithmic time axis from 0.1 milliseconds to 100 seconds with seven bars, each labeled with a task and its latency. From shortest: image classification under 1 millisecond, question answering about 6 milliseconds, object detection about 12 milliseconds, speech recognition about 94 milliseconds, 3D medical segmentation about 4 seconds, text summarization about 4 seconds, and text-to-image generation about 10 seconds. The three shortest bars are blue, the speech bar orange, and the three longest gray. A dashed vertical line at 50 milliseconds is labeled chunk period and another at 500 milliseconds is labeled intent period."}
+:::: {#fig-03-measured-orin-latency fig-env="figure" fig-pos="htb" fig-cap="**Measured single-query latency on the application processor**: The 90th-percentile time to answer one query, on a logarithmic axis, for each MLPerf Inference edge reference model on the 64 GB Jetson AGX Orin in unconstrained MaxN power mode, using vendor-submitted quantized TensorRT engines. Dashed lines mark the machine's chunk renewal period and intent revision period; blue bars finish within one chunk period, the orange bar within the intent period, and gray bars within neither. The reference models span four orders of magnitude on the same silicon, so which proposer a design can afford is fixed by the model class before any tuning. Vendor submissions, latest round per model (v3.1, or v4.1 for the two generative models); data from the MLCommons inference results repositories [@reddi2020mlperf]." fig-alt="Horizontal bar chart on a logarithmic time axis from 0.1 milliseconds to 200 seconds with seven bars, each labeled with a task and its latency. From top to bottom, the bars show image classification under 1 millisecond, question answering about 6 milliseconds, object detection about 12 milliseconds, speech recognition about 94 milliseconds, 3D medical segmentation about 4 seconds, text summarization about 4 seconds, and text-to-image generation about 10 seconds. The three shortest bars are blue, the speech bar orange, and the three longest gray. A dashed vertical line at 50 milliseconds is labeled chunk period and another at 500 milliseconds is labeled intent period."}
 
 ```{python}
 #| echo: false
@@ -634,6 +676,7 @@ ax.set_yticks(list(y))
 ax.set_yticklabels([t for _, t in tasks])
 ax.set_xscale("log")
 ax.set_xlim(0.1, 2e5)
+check(ax.get_xlim() == (0.1, 2e5), "Alt: the time axis runs from 0.1 milliseconds to 200 seconds")
 ax.set_ylim(len(tasks) - 0.5, -1.1)
 ax.set_xticks([0.1, 1, 10, 100, 1000, 10000, 100000])
 ax.set_xticklabels(["0.1", "1", "10", "100", "1,000", "10,000", "100,000"])
@@ -733,6 +776,7 @@ class IntentModelLatency:
     parallel_slack = Scenarios.IntentModelParallelFiveHertz.slack_fraction
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(fp16.t_decode > fp16.t_prefill, "Prose: decode sweeps dominate the evaluation at 16-bit weights")
     check(abs(m_fp16.to(GB).magnitude - 14.0) < 1e-9, f"FP16 weights drifted: {m_fp16}")
     check(abs(t_sweep_fp16.to(millisecond).magnitude - 98.04) < 5e-3, f"FP16 sweep drifted: {t_sweep_fp16}")
     check(abs(f_wall.magnitude - 10.20) < 5e-3, f"Memory-wall rate drifted: {f_wall}")
@@ -754,6 +798,8 @@ class IntentModelLatency:
         [round(x.to(millisecond).magnitude) for x in (t_prefill, fp16.t_decode, int4.t_decode, t_period)] == [189, 588, 147, 500],
         "Envelope margin labels drifted",
     )
+    check(int4_parallel.prefill_tokens == s_in + d_action, "Prose: parallel prefill includes all action slots")
+    check(int4_parallel.decode_steps == 0, "Prose: parallel head needs no sequential decoding")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_str = fmt_params(n_params, precision=0)
@@ -800,19 +846,23 @@ class IntentModelLatency:
     three_total_str = fmt_latency(round(int4_three.t_total.to(millisecond).magnitude) * millisecond, unit=millisecond, precision=0)
 
     sweep_display_math = fmt_display_math(
-        rf"\WeightSweepTime = \frac{{\WeightMemory}}{{\SustainedMemoryBandwidth}} = \frac{{{m_fp16_str}}}{{{b_sus_str}}} \approx {sweep_fp16_str}, \qquad \ProposerEvaluationRate \le \frac{{1}}{{\WeightSweepTime}} \approx {f_wall_str}"
+        rf"\WeightSweepTime = \frac{{\WeightMemory}}{{\SustainedMemoryBandwidth}} = \frac{{{m_fp16_str}}}{{{b_sus_str}}} \approx {sweep_fp16_str}, \qquad \ProposerEvaluationRate \le \frac{{1}}{{\WeightSweepTime}} \approx {f_wall_str}",
+        upright_units=True,
     )
     flops_display_math = fmt_display_math(
         rf"\PrefillOperations \approx 2 \Parameters \SequenceLength + 2 \LayerCount \HiddenDimension \SequenceLength^2 = {sci_latex(flops_linear, precision=2)} + {sci_latex(flops_attn, precision=2)} \approx {sci_latex(int4.prefill_flops, precision=2)}\ \text{{FLOPs}}"
     )
     prefill_display_math = fmt_display_math(
-        rf"\PrefillPassTime = \frac{{\PrefillOperations}}{{\EfficiencyHw\,\PeakRate}} = \frac{{{sci_latex(int4.prefill_flops, precision=2)}\ \text{{FLOPs}}}}{{{_u_display} \times {pi_str}}} \approx {prefill_ms_str}"
+        rf"\PrefillPassTime = \frac{{\PrefillOperations}}{{\EfficiencyHw\,\PeakRate}} = \frac{{{sci_latex(int4.prefill_flops, precision=2)}\ \text{{FLOPs}}}}{{{_u_display} \times {pi_str}}} \approx {prefill_ms_str}",
+        upright_units=True,
     )
     fp16_total_display_math = fmt_display_math(
-        rf"\FullPrecisionInferenceTime = \PrefillPassTime + (\EmittedTokenCount-1)\,\WeightSweepTime \approx {prefill_whole_str} + {decode_steps_str} \times {sweep_fp16_str} \approx {prefill_whole_str} + {decode_fp16_str} = {total_fp16_str}"
+        rf"\FullPrecisionInferenceTime = \PrefillPassTime + (\EmittedTokenCount-1)\,\WeightSweepTime \approx {prefill_whole_str} + {decode_steps_str} \times {sweep_fp16_str} \approx {prefill_whole_str} + {decode_fp16_str} = {total_fp16_str}",
+        upright_units=True,
     )
     int4_total_display_math = fmt_display_math(
-        rf"\QuantizedInferenceTime \approx {prefill_whole_str} + {decode_steps_str} \times {sweep_int4_str} \approx {prefill_whole_str} + {decode_int4_str} = {total_int4_str}, \qquad \ProposerEvaluationRate \le {f_int4_str}"
+        rf"\QuantizedInferenceTime \approx {prefill_whole_str} + {decode_steps_str} \times {sweep_int4_str} \approx {prefill_whole_str} + {decode_int4_str} = {total_int4_str}, \qquad \ProposerEvaluationRate \le {f_int4_str}",
+        upright_units=True,
     )
 
 IntentModelLatency.u_display = IntentModelLatency._u_display
@@ -888,7 +938,8 @@ roof_ridge_str = fmt_arithmetic_intensity(ridge * flop / byte, precision=1)
 roof_attainable_str = fmt_qty(attainable(I_TOKEN) * node.compute.peak_flops.units, unit="TFLOP/s", precision=3)
 roof_fraction_pct_str = fmt_percent(attainable(I_TOKEN) / peak, precision=2, style="prose")
 roof_ridge_display_math = fmt_display_math(
-    rf"\RooflineRidgePoint = \frac{{\PeakRate}}{{\Bandwidth}} = \frac{{{roof_peak_str}}}{{{roof_bw_str}}} \approx {roof_ridge_str}"
+    rf"\RooflineRidgePoint = \frac{{\PeakRate}}{{\Bandwidth}} = \frac{{{roof_peak_str}}}{{{roof_bw_str}}} \approx {roof_ridge_str}",
+    upright_units=True,
 )
 
 points = [
@@ -968,7 +1019,7 @@ For this weight-streaming example, $\HalfPrecisionGemvIntensity = 1.0\,\text{FLO
 
 1.  **Significance**: A proposer whose weights do not stay on chip must stream them at least once per fresh evaluation, which gives @eq-brain-memory-wall. On the machine's application processor, the intent model's `{python} IntentModelLatency.m_fp16_str` of FP16 weights at `{python} IntentModelLatency.b_sus_str` sustained allow at most `{python} IntentModelLatency.f_wall_str` before any vision or decoding work, two orders of magnitude below the `{python} TwoSpeedRates.f_tick_str` permission tick.
 2.  **Distinction**: A compute bound yields to faster arithmetic; the memory wall yields only to fewer bytes per evaluation (fewer or narrower weights, or weights that stay resident on chip) or to more bandwidth. It is also distinct from memory capacity: a model can fit in DRAM and still be too slow to stream.
-3.  **Common pitfall**: A frequent misconception is that a processor's peak arithmetic rating predicts its batch-1 inference rate. Single-token weight streaming on this processor reaches only about `{python} roof_fraction_pct_str` of its dense FP16 peak, so the rating overstates the attainable rate by orders of magnitude.
+3.  **Common pitfall**: A frequent misconception is that a processor's peak arithmetic rating predicts its batch-1 inference rate. Single-token weight streaming on this processor can reach at most about `{python} roof_fraction_pct_str` of its dense FP16 peak, so the rating overstates the attainable rate by orders of magnitude.
 
 :::
 
@@ -1019,7 +1070,7 @@ That is about `{python} IntentModelLatency.f_fp16_str`.
 *INT4 weights shrink only the bandwidth term.* Storing the weights in four bits cuts them to `{python} IntentModelLatency.m_int4_str` and each sweep to `{python} IntentModelLatency.sweep_int4_str`, but the prefill still multiplies 16-bit activations at the FP16 rate:
 `{python} IntentModelLatency.int4_total_display_math`
 
-*Sensitivity.* Parallel decoding [@kim2025openvlaoft] moves the action tokens into the prefill ($\SequenceLength + \EmittedTokenCount =$ `{python} IntentModelLatency.parallel_tokens_str`) and removes the decode sweeps, giving `{python} IntentModelLatency.parallel_total_str`, only `{python} IntentModelLatency.parallel_slack_pct_str` inside a `{python} IntentModelLatency.period_5hz_str` period with the processor busy for all of it. Three camera views ($\SequenceLength \approx$ `{python} IntentModelLatency.s_three_str`) raise the INT4 total to `{python} IntentModelLatency.three_total_str`.
+*Sensitivity.* Parallel decoding [@kim2025openvlaoft] moves the action tokens into the prefill ($\SequenceLength + \EmittedTokenCount =$ `{python} IntentModelLatency.parallel_tokens_str`) and removes the decode sweeps, giving `{python} IntentModelLatency.parallel_total_str`, only `{python} IntentModelLatency.parallel_slack_pct_str` inside a `{python} IntentModelLatency.period_5hz_str` period with the processor busy for nearly all of it. Three camera views ($\SequenceLength \approx$ `{python} IntentModelLatency.s_three_str`) raise the INT4 total to `{python} IntentModelLatency.three_total_str`.
 
 **Result**: At INT4 one evaluation takes about `{python} IntentModelLatency.total_int4_str`. A published measurement of the same model and quantization on this processor reports `{python} IntentModelLatency.t_measured_str` per frame [@franklin2024openvla], a gap of `{python} IntentModelLatency.measured_gap_pct_str`. That agreement is closer than two illustrative factors deserve, showing that the model has the right terms rather than that $\EfficiencyHw$ and the sustained fraction are exact. A `{python} IntentModelLatency.rate_next_str` rate would need a `{python} IntentModelLatency.period_next_str` period, so the machine runs its intent model at `{python} IntentModelLatency.rate_str`, one evaluation per `{python} IntentModelLatency.period_str`.
 
@@ -1097,6 +1148,10 @@ class IntentQuantization:
     check(f_ceiling > RM.intent_rate, "The deployed rate must sit below the weight-only ceiling")
     check(abs(scale_overhead - 0.03125) < 1e-12, f"Scale overhead drifted: {scale_overhead}")
     check(ovla_int8_rate < ovla_train_rate, "The int8 run must be slower than the training control rate")
+    check(acc_int4 < acc_fp16, "Prose: module INT4 scores below FP16")
+    check(abs(acc_int8 - acc_fp16) <= 0.01, "Prose: module 8-bit within one percentage point of FP16")
+    check(ovla_int8 < ovla_bf16, "Prose: desktop INT8 loses success versus bfloat16")
+    check(abs(ovla_int4 - ovla_bf16) <= 0.01, "Prose: desktop INT4 within one percentage point of bfloat16")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bpp_fp16_str = fmt_int(bpp_fp16.magnitude)
@@ -1133,7 +1188,7 @@ class IntentQuantization:
     ovla_train_rate_str = fmt_frequency(ovla_train_rate, unit=hertz, precision=0)
 ```
 
-To shrink the bandwidth-bound decode sweeps that dominate that evaluation, the memory wall leaves two levers on the weight term, fewer weights or fewer bytes per weight. A smaller model may lose task recognition capability, which requires task evidence, so the selected design keeps the `{python} IntentModelLatency.params_str`-parameter model and pulls the second lever. **Quantization**\index{Quantization!weight-only} stores each weight as a low-precision integer plus a shared scale, and reconstructs an approximate weight when the kernel needs it. In the common symmetric form, the weights are divided into groups of $\QuantizationBlockSize$, each group keeps one 16-bit scale $\QuantizationScale$, and each weight $\FullPrecisionWeight_i$ becomes a $\QuantizationBitWidth$-bit integer $\IntegerWeightCode_i$ [@jacob2018quantization; @lin2024awq]:
+To shrink the bandwidth-bound decode sweeps that dominate that evaluation at 16-bit weights, the memory wall leaves two levers on the weight term, fewer weights or fewer bytes per weight. A smaller model may lose task recognition capability, which requires task evidence, so the selected design keeps the `{python} IntentModelLatency.params_str`-parameter model and pulls the second lever. **Quantization**\index{Quantization!weight-only} stores each weight as a low-precision integer plus a shared scale, and reconstructs an approximate weight when the kernel needs it. In the common symmetric form, the weights are divided into groups of $\QuantizationBlockSize$, each group keeps one 16-bit scale $\QuantizationScale$, and each weight $\FullPrecisionWeight_i$ becomes a $\QuantizationBitWidth$-bit integer $\IntegerWeightCode_i$ [@jacob2018quantization; @lin2024awq]:
 $$\QuantizationScale = \frac{\max_{i \in \text{group}} |\FullPrecisionWeight_i|}{2^{\QuantizationBitWidth-1} - 1}, \qquad \IntegerWeightCode_i = \operatorname{clamp}\!\left(\operatorname{round}\!\left(\frac{\FullPrecisionWeight_i}{\QuantizationScale}\right),\, -2^{\QuantizationBitWidth-1},\, 2^{\QuantizationBitWidth-1} - 1\right), \qquad \ReconstructedWeight_i = \QuantizationScale\, \IntegerWeightCode_i$$
 Rounding moves each reconstructed weight $\ReconstructedWeight_i$ at most $\QuantizationScale/2$ from $\FullPrecisionWeight_i$, so one large weight in a group coarsens the step for all the others; choosing which weights to protect from that error is where quantization methods differ. The stored size is $\QuantizationBitWidth/8$ bytes per weight plus the scales' share. At $\QuantizationBitWidth = 4$ with the `{python} IntentQuantization.group_str`-weight groups that activation-aware weight quantization (AWQ) uses [@lin2024awq], the scales add `{python} IntentQuantization.scale_overhead_pct_str` to the four-bit payload, which the half-byte-per-parameter figure used here leaves out.
 
@@ -1153,7 +1208,7 @@ Two families of quantization act on different terms of the latency. *Weight-only
 
 : **Weight-only quantization of the intent model**: Computed latency uses the sustained bandwidth and the illustrative prefill utilization of @sec-brain-memory-wall; measured latency and action scores are the Jetson AI Lab means over BridgeData V2 episodes on the 64 GB Jetson AGX Orin module [@franklin2024openvla]. The episodes were included in training; the reported score is one minus the mean range-normalized root-mean-square error against their recorded actions, not agreement with FP16 or a closed-loop task-success rate. The source labels its 8-bit build FP8, but runs it in a mode that stores 8-bit weights and computes in 16 bits, the same weight-only form the computed row assumes. The FP16 measurement used a general-purpose runtime (Hugging Face) rather than the optimized one (MLC) used for the other two. {#tbl-03-intent-quantization tbl-colwidths="[16,12,12,12,16,16,16]"}
 
-The computed and measured columns agree within `{python} IntentQuantization.gap_8_pct_str` for the 8-bit format and `{python} IntentQuantization.gap_4_pct_str` for INT4. The model underestimates the FP16 run by `{python} IntentQuantization.gap_16_pct_str`, consistent with that run's slower runtime, so the comparison supports the model's two terms rather than its exact constants. The table also shows where weight-only quantization stops paying. Each halving of the bytes halves the sweep, but the `{python} IntentModelLatency.prefill_ms_str` prefill is untouched, and at INT4 it is already `{python} IntentQuantization.prefill_share_pct_str` of the latency. Even weights that cost no bytes at all would leave the prefill, so no weight-only format can lift the intent model above `{python} IntentQuantization.f_ceiling_str`. Beyond that ceiling, the gain must come from integer arithmetic in the prefill, fewer input tokens, or a processor with a higher compute roof.
+The computed and measured columns differ by about `{python} IntentQuantization.gap_8_pct_str` for the 8-bit format and `{python} IntentQuantization.gap_4_pct_str` for INT4. The model underestimates the FP16 run by `{python} IntentQuantization.gap_16_pct_str`, consistent with that run's slower runtime, so the comparison supports the model's two terms rather than its exact constants. The table also shows where weight-only quantization stops paying. Each halving of the bytes halves the sweep, but the `{python} IntentModelLatency.prefill_ms_str` prefill is untouched, and at INT4 it is already `{python} IntentQuantization.prefill_share_pct_str` of the latency. Even weights that cost no bytes at all would leave the prefill, so no weight-only format can lift the intent model above `{python} IntentQuantization.f_ceiling_str`. Beyond that ceiling, the gain must come from integer arithmetic in the prefill, fewer input tokens, or a processor with a higher compute roof.
 
 The last column carries the cost. On this module the INT4 build's action score fell from `{python} IntentQuantization.acc_fp16_prose_pct_str` to `{python} IntentQuantization.acc_int4_prose_pct_str` [@franklin2024openvla]. OpenVLA's authors, measuring task success on a real robot with a desktop GPU, found a different pattern. INT4 weights kept `{python} IntentQuantization.ovla_int4_pct_str` success against `{python} IntentQuantization.ovla_bf16_pct_str` for bfloat16, while INT8 weights through a general-purpose quantization library fell to `{python} IntentQuantization.ovla_int8_pct_str`. The cause was time rather than rounding, because the library's added quantization operations cost more than the saved bytes, so the INT8 policy ran at `{python} IntentQuantization.ovla_int8_rate_str` on the evaluation GPU, against the `{python} IntentQuantization.ovla_train_rate_str` control rate of its training data. The robot therefore met each observation later than the demonstrations had [@kim2024openvla]. On the module an 8-bit format was nearly free and INT4 reduced the offline action score; on the desktop GPU the 8-bit build lost success through its slower loop and INT4 was nearly free. The two 8-bit results used different software and kernels, and the two studies scored different tasks, so the pair shows that a bit width alone does not predict the outcome; the quantization method, the kernels, the control rate they allow, and the task together do.
 
@@ -1302,7 +1357,7 @@ If a proposer emits only one future setpoint per evaluation and takes longer tha
 
 ***Temporal action chunking***\index{Temporal action chunking!definition}\index{Action chunking!definition} is the policy formulation that predicts an entire horizon of $\ActionChunkHorizon$ future continuous actions $\PolicyActionWindow = [\CognitivePolicyAction_{t}, \dots, \CognitivePolicyAction_{t+\ActionChunkHorizon-1}]$ in a single neural evaluation or diffusion rollout, amortizing parameter memory transfers across extended physical execution windows.
 
-1.  **Significance**: Chunking divides the weight traffic per executed setpoint by up to $\ActionChunkHorizon$, a factor reached only when each chunk executes in full. The mobile manipulator's chunk policy emits `{python} ChunkSchedule.horizon_str` setpoints per chunk but replans after every `{python} ChunkSchedule.n_per_renewal_str` of them, so each of its weight sweeps serves only `{python} ChunkSchedule.n_per_renewal_str` executed setpoints. Chunking also leaves the delay before a new observation can change the motion at one renewal period plus one inference, `{python} ChunkSchedule.t_reaction_str` for its chunk policy. It does not make fresh observations or policy decisions arrive at the waypoint rate; a downstream controller tracks the accepted trajectory between model updates.
+1.  **Significance**: Chunking divides the weight traffic per executed setpoint by up to $\ActionChunkHorizon$, a factor reached only when each chunk executes in full. The mobile manipulator's chunk policy emits `{python} ChunkSchedule.horizon_str` setpoints per chunk but replans after every `{python} ChunkSchedule.n_per_renewal_str` of them, so each of its weight sweeps serves only `{python} ChunkSchedule.n_per_renewal_str` executed setpoints. For a scene change just after a capture, chunking leaves the delay to a fresh proposal at one renewal period plus the assumed p99 inference time, about `{python} ChunkSchedule.t_reaction_str` for its chunk policy; slower inferences take longer. It does not make fresh observations or policy decisions arrive at the waypoint rate; a downstream controller tracks the accepted trajectory between model updates.
 2.  **Distinction**: Unlike single-step policies $\CognitivePolicyAction_{t} \sim \LearnerPolicy(\cdot \mid \MultimodalObservation_{t})$, which condition only on the current observation and re-evaluate the full neural network at every control step, action chunking deliberately generates multi-step feedforward trajectories. It executes only the start of each before the next replaces it (receding-horizon execution), and it joins successive chunks at each seam, by direct replacement, by blending overlapping chunks, or by freezing the setpoints that execute during inference, to reconcile slow neural deliberation with fast closed-loop control.
 3.  **Common pitfall**: Executing action chunks open-loop, without smoothing across chunk boundaries or a check by the permission path. Switching between independently generated horizons injects acceleration jumps and torque shocks that excite mechanical gearbox resonances, and blending overlapping chunks does not by itself prevent them, because the interpolator on the permission path determines continuity at each seam.
 
@@ -1319,7 +1374,7 @@ On the running machine, the smaller chunk policy follows its own illustrative sc
 * *Policy replanning rate* ($\ChunkRenewalRate =$ `{python} ChunkSchedule.f_replan_str`, period $\ChunkRenewalPeriod =$ `{python} ChunkSchedule.t_replan_str`): The cadence at which the smaller chunk policy begins an evaluation from fresh sensory frames. The period is chosen as a whole number of setpoint steps, here `{python} ChunkSchedule.n_per_renewal_str`, so that every renewal begins on a setpoint boundary.
 * *Closed-loop reaction latency* ($\ChunkReactionLatency = \ChunkRenewalPeriod + \ProposerInferenceTime =$ `{python} ChunkSchedule.t_replan_str` $+$ `{python} ChunkSchedule.t_infer_str` $=$ `{python} ChunkSchedule.t_reaction_str`): The worst sampling-phase wait plus the assumed inference time until a revised proposal is available, excluding further admission and physical response delay.
 
-In this illustrative schedule, a disturbance immediately after capture can wait up to `{python} ChunkSchedule.t_reaction_str` for a revised learned proposal, before any additional admission and actuation delay. The independent permission path need not wait for that revision. Current qualified evidence, meaning measurements whose error bound and age have been established for this use (@sec-perception-error-clearance develops how), can trigger a protective response while the policy computes. Its ability to detect the relevant obstacle and complete a feasible response needs its own timing and sensing evidence. Chunking keeps candidate waypoints available; it establishes neither that response nor its deadline.
+In this illustrative schedule, a disturbance immediately after capture waits about `{python} ChunkSchedule.t_reaction_str`, at the assumed p99 inference time, for a revised learned proposal, before any additional admission and actuation delay. The independent permission path need not wait for that revision. Current qualified evidence, meaning measurements whose error bound and age have been established for this use (@sec-perception-error-clearance develops how), can trigger a protective response while the policy computes. Its ability to detect the relevant obstacle and complete a feasible response needs its own timing and sensing evidence. Chunking keeps candidate waypoints available; it establishes neither that response nor its deadline.
 
 ```{python}
 #| echo: false
@@ -1400,7 +1455,7 @@ class DecoderFamilies:
 ```
 
 [Pricing the decoder families]{.heading-3-inline}
-The three decoder families of @sec-brain-learned-representations differ in how they turn one observation into a chunk, and the machine's processor prices that difference. Suppose the intent-sized backbone, with its deployed INT4 weights, produced one fresh chunk of $\ActionChunkHorizon =$ `{python} ChunkSchedule.horizon_str` setpoints of `{python} IntentModelLatency.d_action_str` values each. Every family first pays the same compute-bound prefill of the observation, about `{python} DecoderFamilies.t_prefill_str`, and then the families part ways:
+The three decoder families of @sec-brain-learned-representations differ in how they turn one observation into a chunk, and the machine's processor prices that difference. Suppose the intent-sized backbone, with its deployed INT4 weights, produced one fresh chunk of $\ActionChunkHorizon =$ `{python} ChunkSchedule.horizon_str` setpoints of `{python} IntentModelLatency.d_action_str` values each. The compute-bound prefill of the observation sets a common floor of about `{python} DecoderFamilies.t_prefill_str`, and the families then part ways:
 
 * Binned autoregressive decoding emits `{python} DecoderFamilies.n_binned_str` tokens. Prefill emits the first, and each of the remaining `{python} DecoderFamilies.n_decode_str` tokens requires another sweep of the backbone weights, for about `{python} DecoderFamilies.t_binned_str` in all.
 * FAST tokens cut the sequence to about `{python} DecoderFamilies.fast_tokens_str` tokens, the count its authors report per arm for a one-second chunk and therefore generous for this shorter chunk, about `{python} DecoderFamilies.t_fast_str`, still sequential.
@@ -1539,6 +1594,17 @@ class EmbodiedModelScaling:
         and rob_by_model["π0 (pi-zero)"][1] == pi0_total_params,
         "Local plot CSV landmark VLA parameter counts drifted from MLSysIM registry",
     )
+    check(end_year == 2026, "Prose: plot ends in 2026")
+    check("2018-2026" in series.provenance["locator"], "Prose: catalog locator covers the figure window")
+    check(10**6.5 <= min(lang_only_rows)[1] < 10**7.5, "Prose: earliest gray point is of order ten million")
+    check(max(p for _, p, _ in lang_only_rows) > 1e14, "Prose: gray series exceeds 10^14")
+    check(round(rob_by_model["OpenVLA"][1] / 1e9, 0) == 7, "Prose: OpenVLA label rounds to 7B")
+    check(round(rob_by_model["Helix"][1] / 1e9, 0) == 7, "Prose: Helix label rounds to 7B")
+    check(round(rob_by_model["GR00T N1 2B"][1] / 1e9, 1) == 2.2, "Prose: GR00T N1 2B label rounds to 2.2B")
+    check(int(rob_by_model["RT-2"][0]) == 2023, "Prose: RT-2 published in 2023")
+    check(int(rob_by_model["PaLM-E"][0]) == 2023, "Prose: PaLM-E published in 2023")
+    check(round(helix_s1_params / 1e6) == 80, "Prose: helix_s1_params rounds to 80M")
+    check(round(pi0_expert_params / 1e6) == 300, "Prose: pi0_expert_params rounds to 300M")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_models_str = fmt_int(n_models)
@@ -1555,9 +1621,9 @@ class EmbodiedModelScaling:
     split_ratio_mult_str = fmt_multiple(round(split_ratio), precision=0)
 ```
 
-Chunking reduces the weight traffic per waypoint, but the decoder pricing showed that each fresh context still waits for the large backbone's prefill, whatever the decoder. That prefill floor and the weight-streaming ceiling of @fig-cadence-gap explain why embodied models in the published literature split into two parameter regimes rather than converging on a single model size (@fig-03-parameter-by-domain). Across `{python} EmbodiedModelScaling.n_models_str` distinct language and robotics models with disclosed parameter counts in the Epoch AI catalog between `{python} EmbodiedModelScaling.start_year_str` and `{python} EmbodiedModelScaling.end_year_str` (`{python} EmbodiedModelScaling.n_lang_str` language entries and `{python} EmbodiedModelScaling.n_rob_str` robotics entries, with `{python} EmbodiedModelScaling.n_overlap_str` multimodal models tagged in both domains) [@epochai2026models], language models climbed continuously past hundreds of billions of parameters. Embodied vision-language-action backbones rose with that curve from RT-1 (`{python} EmbodiedModelScaling.rt1_str`) to PaLM-E (`{python} EmbodiedModelScaling.palm_e_str`) and RT-2 (`{python} EmbodiedModelScaling.rt2_str`) in 2023, then settled lower with OpenVLA (`{python} IntentModelLatency.params_str`), $\pi_0$ (`{python} StateOfPractice.pi0_params_str`), Helix System 2 (`{python} StateOfPractice.helix_s2_params_str`), and GR00T N1 (`{python} StateOfPractice.gr00t_params_str`), each drawing on pretrained vision-language models to inherit web-scale semantic and visual breadth [@brohan2023rt1; @bjorck2025gr00t; @black2024pi0; @kim2024openvla; @figureai2025helix; @brohan2023rt2; @driess2023palme]. Alongside those backbones, a compact tier of visuomotor chunk policies and action experts, including ACT (`{python} EmbodiedModelScaling.chunk_params_str`), Octo-Base (`{python} EmbodiedModelScaling.octo_str`), Helix System 1 (`{python} StateOfPractice.helix_s1_params_str`), and the $\pi_0$ action expert (`{python} StateOfPractice.pi0_expert_str`), stayed near $10^8$ parameters (`{python} EmbodiedModelScaling.split_ratio_mult_str` smaller than the machine's `{python} IntentModelLatency.params_str` intent model) so that onboard processors can renew trajectories at tens of hertz [@zhao2023learning; @octo_2023].
+Chunking reduces the weight traffic per waypoint, but the decoder pricing showed that each fresh context still waits for the large backbone's prefill, whatever the decoder. That prefill floor and the weight-streaming ceiling of @fig-cadence-gap explain why embodied models in the published literature split into two parameter regimes rather than converging on a single model size (@fig-03-parameter-by-domain). Across `{python} EmbodiedModelScaling.n_models_str` distinct language and robotics models with disclosed parameter counts in the Epoch AI catalog between `{python} EmbodiedModelScaling.start_year_str` and `{python} EmbodiedModelScaling.end_year_str` (`{python} EmbodiedModelScaling.n_lang_str` language entries and `{python} EmbodiedModelScaling.n_rob_str` robotics entries, with `{python} EmbodiedModelScaling.n_overlap_str` multimodal models tagged in both domains) [@epochai2026models], language models climbed past hundreds of billions of parameters. Embodied vision-language-action backbones rose with that curve from RT-1 (`{python} EmbodiedModelScaling.rt1_str`) to PaLM-E (`{python} EmbodiedModelScaling.palm_e_str`) and RT-2 (`{python} EmbodiedModelScaling.rt2_str`) in 2023, then settled lower with OpenVLA (`{python} IntentModelLatency.params_str`), $\pi_0$ (`{python} StateOfPractice.pi0_params_str`), Helix System 2 (`{python} StateOfPractice.helix_s2_params_str`), and GR00T N1 (`{python} StateOfPractice.gr00t_params_str`), each drawing on pretrained vision-language models to inherit web-scale semantic and visual breadth [@brohan2023rt1; @bjorck2025gr00t; @black2024pi0; @kim2024openvla; @figureai2025helix; @brohan2023rt2; @driess2023palme]. Alongside those backbones, a compact tier of visuomotor chunk policies and action experts, including ACT (`{python} EmbodiedModelScaling.chunk_params_str`), Octo-Base (`{python} EmbodiedModelScaling.octo_str`), Helix System 1 (`{python} StateOfPractice.helix_s1_params_str`), and the $\pi_0$ action expert (`{python} StateOfPractice.pi0_expert_str`), stayed near $10^8$ parameters (the machine's `{python} IntentModelLatency.params_str` intent model has `{python} EmbodiedModelScaling.split_ratio_mult_str` as many parameters as ACT) so that onboard processors can renew trajectories at tens of hertz [@zhao2023learning; @octo_2023].
 
-::: {#fig-03-parameter-by-domain fig-env="figure" fig-pos="htb" fig-cap="**Parameter scaling of language and robotics models, 2018 to 2026**: Each point plots one distinct model with a disclosed parameter count on a logarithmic axis against its publication date (multimodal robotics models tagged in both domains are plotted once in the robotics series). Language models scale continuously past $10^{11}$ parameters, while robotics models after 2022 bifurcate into multi-billion-parameter vision-language-action backbones that supply open-world semantic grounding and compact $80\text{M}$–$300\text{M}$ visuomotor chunk policies and action experts that fit real-time renewal budgets on embedded processors. Catalog series from @epochai2026models; component sizes for ACT, Helix System 1, and the $\pi_0$ action expert from @zhao2023learning, @figureai2025helix, and @black2024pi0." fig-alt="Scatter plot of model parameter counts on a logarithmic axis from below 10 to the 5 to above 10 to the 14 against publication years from 2018 to 2026. Gray points show language models rising from about 10 to the 7 to above 10 to the 14. Blue circles mark other robotics models, including the labeled pre-bifurcation baseline RT-1 at 35 million parameters below the shaded bands, copper squares mark multi-billion-parameter robotics backbones including PaLM-E at 562 billion, RT-2 at 55 billion, OpenVLA and Helix at 7 billion, pi0 at 3.3 billion, and GR00T N1 at 2.2 billion, and teal triangles inside a shaded band between 60 million and 380 million parameters mark compact chunk policies and action experts including ACT at 80 million, Octo-Base at 93 million, Helix System 1 at 80 million, and the pi0 action expert at 300 million."}
+::: {#fig-03-parameter-by-domain fig-env="figure" fig-pos="htb" fig-cap="**Parameter scaling of language and robotics models, 2018 to 2026**: Each point plots a model or component with a disclosed parameter count on a logarithmic axis against its publication date (multimodal robotics models tagged in both domains are plotted once in the robotics series). Language models scale past $10^{11}$ parameters, while robotics models after 2022 bifurcate into multi-billion-parameter vision-language-action backbones that supply open-world semantic grounding and compact $80\text{M}$–$300\text{M}$ visuomotor chunk policies and action experts sized for real-time renewal budgets. Catalog series from @epochai2026models; component sizes for ACT, Helix System 1, and the $\pi_0$ action expert from @zhao2023learning, @figureai2025helix, and @black2024pi0." fig-alt="Scatter plot of model parameter counts on a logarithmic axis from below 10 to the 5 to above 10 to the 14 against publication years from 2018 to 2026. Gray points show language models rising from about 10 to the 7 to above 10 to the 14. Blue circles mark other robotics models, including the labeled pre-bifurcation baseline RT-1 at 35 million parameters below the shaded bands, copper squares mark multi-billion-parameter robotics backbones including PaLM-E at 562 billion, RT-2 at 55 billion, OpenVLA and Helix at 7 billion, pi0 at 3.3 billion, and GR00T N1 at 2.2 billion, and teal triangles inside a shaded band between 60 million and 380 million parameters mark compact chunk policies and action experts including ACT at 80 million, Octo-Base at 93 million, Helix System 1 at 80 million, and the pi0 action expert at 300 million."}
 
 ```{python}
 #| echo: false
@@ -1737,6 +1803,7 @@ from mlsysim.fmt import (
     fmt_int,
     fmt_display_math,
     check,
+    MarkdownStr,
 )
 
 class ActionChunkingLPDDR5:
@@ -1837,6 +1904,7 @@ class ActionChunkingLPDDR5:
     check(0.45 < combined_ratio < 0.55, f"Weights plus KV must claim about half the SoC memory: {combined_ratio}")
     # margin_kv_history_memory_ladder.svg fig-alt hand-types 68.7 GB, 21 GB, 14 GB, 419 MB, and 0.52 MB.
     check(round(soc_mem.to(GB).magnitude, 1) == 68.7 and round(kv_per_step.magnitude) == 419, "KV ladder margin labels drifted")
+    check(round(history_window.to(second).magnitude) == 5, "Prose: retention rounds to five seconds")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_str = fmt_params(params, precision=0)
@@ -1858,6 +1926,9 @@ class ActionChunkingLPDDR5:
     chunk_latency_str = fmt_latency(chunk_latency, unit=millisecond, precision=0)
     kv_layers_str = fmt_int(kv_layers)
     cameras_str = fmt_int(cameras)
+    cameras_word_str = MarkdownStr(
+        {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}[cameras]
+    )  # prose spells counts under ten
     patches_per_frame_str = fmt_int(patches_per_frame)
     visual_tokens_str = fmt_int(visual_tokens)
     context_tokens_str = fmt_int(context_tokens)
@@ -1871,7 +1942,8 @@ class ActionChunkingLPDDR5:
     soc_mem_gb_str = fmt_memory(soc_mem, unit=GB, precision=1)
 
     tau_step_display_math = fmt_display_math(
-        rf"\AmortizedActionStepTime = \frac{{\WeightSweepTime}}{{\ActionChunkHorizon}} = \frac{{{t_stream_ms_str}}}{{{chunk_horizon_str}\text{{ setpoints}}}} \approx {tau_step_str}\text{{ per setpoint}}"
+        rf"\AmortizedActionStepTime = \frac{{\WeightSweepTime}}{{\ActionChunkHorizon}} = \frac{{{t_stream_ms_str}}}{{{chunk_horizon_str}\text{{ setpoints}}}} \approx {tau_step_str}\text{{ per setpoint}}",
+        upright_units=True,
     )
     t_replan_str = fmt_latency((1 / chunk_rate).to(millisecond), unit=millisecond, precision=0)
     renewal_gap_str = fmt(renewal_gap, precision=1)
@@ -1884,14 +1956,16 @@ class ActionChunkingLPDDR5:
     t_decode_int4_str = fmt_latency(round(t_decode_int4.magnitude) * millisecond, unit=millisecond, precision=0)
     intent_period_str = fmt_latency((1 / intent_rate).to(millisecond), unit=millisecond, precision=0)
     renewal_display_math = fmt_display_math(
-        rf"\frac{{\QuantizedInferenceTime}}{{\ChunkRenewalPeriod}} = \frac{{{intent_latency_str}}}{{{t_replan_str}}} \approx {renewal_gap_str}\text{{ renewal periods}}, \qquad \frac{{{chunk_weight_mem_str}}}{{{b_sustained_str}}} \approx {chunk_t_stream_str}"
+        rf"\frac{{\QuantizedInferenceTime}}{{\ChunkRenewalPeriod}} = \frac{{{intent_latency_str}}}{{{t_replan_str}}} \approx {renewal_gap_str}\text{{ renewal periods}}, \qquad \frac{{{chunk_weight_mem_str}}}{{{b_sustained_str}}} \approx {chunk_t_stream_str}",
+        upright_units=True,
     )
     bus_display_math = fmt_display_math(
         r"\begin{aligned}"
         rf"\EmittedTokenCount\,\QuantizedWeightMemory\,\IntentProposerRate + \ChunkDecoderWeightMemory\,\ChunkDecoderRate"
         rf" &= {sweeps_per_eval_str} \times {weight_mem_int4_str} \times {intent_rate_str} + {chunk_weight_mem_str} \times {chunk_rate_str}"
         rf" \\ &= {intent_bw_str} + {chunk_bw_str} = {proposer_bw_str}"
-        r"\end{aligned}"
+        r"\end{aligned}",
+        upright_units=True,
     )
 ```
 
@@ -1910,13 +1984,13 @@ class ActionChunkingLPDDR5:
 *Amortization.* Counting weight traffic only, as @sec-brain-action-chunking did, and setting aside the prefill's arithmetic and the other decode sweeps, one FP16 sweep that emitted a whole chunk would be shared by $\ActionChunkHorizon$ setpoints:
 `{python} ActionChunkingLPDDR5.tau_step_display_math`
 
-*Renewal.* A fresh chunk still waits for a whole INT4 evaluation, prefill and decode together, while the chunk policy streams its own weights in about a millisecond; the rest of its inference target goes to vision encoding and the decoder's arithmetic:
+*Renewal.* Even a single intent-model action requires a whole INT4 evaluation, prefill and decode together, while the chunk policy streams its own weights in about a millisecond; the rest of its inference target goes to vision encoding and the decoder's arithmetic:
 `{python} ActionChunkingLPDDR5.renewal_display_math`
 
 *Bus share.* The INT4 intent model streams its weights $\EmittedTokenCount$ times per evaluation, once under the prefill and once per remaining token (@eq-brain-eval-latency); the chunk policy streams its weights once per renewal:
 `{python} ActionChunkingLPDDR5.bus_display_math`
 
-**Result**: Amortization cuts the weight time per setpoint to `{python} ActionChunkingLPDDR5.tau_step_str`, but each fresh intent-model chunk arrives `{python} ActionChunkingLPDDR5.renewal_gap_str` renewal periods after its capture. The chunk policy's sweep takes `{python} ActionChunkingLPDDR5.chunk_sweep_share_pct_str` of its period. Together the two proposers average `{python} ActionChunkingLPDDR5.proposer_bw_str` of weight traffic, `{python} ActionChunkingLPDDR5.proposer_share_pct_str` of the sustained bandwidth.
+**Result**: Amortization cuts the weight time per setpoint to `{python} ActionChunkingLPDDR5.tau_step_str`, but each fresh intent-model action arrives `{python} ActionChunkingLPDDR5.renewal_gap_str` renewal periods after its capture. The chunk policy's sweep takes `{python} ActionChunkingLPDDR5.chunk_sweep_share_pct_str` of its period. Together the two proposers average `{python} ActionChunkingLPDDR5.proposer_bw_str` of weight traffic, `{python} ActionChunkingLPDDR5.proposer_share_pct_str` of the sustained bandwidth.
 
 **Systems insight**: Amortization is a supply lever, not a renewal lever, so the machine renews with a second, smaller proposer. That average bandwidth share, however, hides the timing contention. For `{python} ActionChunkingLPDDR5.t_decode_int4_str` of every `{python} ActionChunkingLPDDR5.intent_period_str`, the intent model's decode sweeps are modeled at the full sustained bandwidth, so a chunk-policy evaluation that overlaps them competes for the same bus, and its latency target holds only if it is measured under that contention. A late renewal is not free: the arm keeps moving on the previous chunk, and the chunk lease bounds how far.
 
@@ -1925,7 +1999,7 @@ class ActionChunkingLPDDR5:
 In the selected design, the `{python} ActionChunkingLPDDR5.chunk_params_str`-parameter chunk policy uses ACT as its size reference and is assumed to be adapted to the mobile manipulator. It proposes base velocity and arm joint targets together at `{python} ActionChunkingLPDDR5.chunk_rate_str` (a `{python} ChunkSchedule.t_replan_str` replanning period), emitting waypoints spaced at $\SetpointStepInterval =$ `{python} ActionChunkingLPDDR5.chunk_step_str` (a `{python} ChunkSchedule.f_supply_str` supply rate), within a `{python} ActionChunkingLPDDR5.chunk_latency_str` p99 inference target that includes vision. The permission path interpolates admitted waypoints into per-cycle setpoints and the drives close their velocity and current loops at their own faster rates. The intent model revises its target at `{python} ActionChunkingLPDDR5.intent_rate_str`. This specification defines a candidate architecture rather than a measured timing result, as loaded execution must establish the inference target, and because a percentile target still permits overruns, the chunk lease contains a missed renewal.
 
 [What retained history would cost]{.heading-3-inline}
-The deployed intent model reads one frame and keeps nothing between evaluations, so the budget in napkin math \ref{nbk-brain-lpddr5-memory-wall-bottleneck-action-chunking} is complete for it. A standard multi-head attention estimate prices what a hypothetical multi-camera history extension would add beyond the published OpenVLA checkpoint's single-frame context window, exposing the storage cost without claiming that the published checkpoint supports that history. Under @eq-brain-kv-cache, full-width FP16 keys and values across all `{python} ActionChunkingLPDDR5.kv_layers_str` layers cost `{python} ActionChunkingLPDDR5.kv_per_token_str` per token (@sec-brain-learned-representations). One synchronized set of `{python} ActionChunkingLPDDR5.cameras_str` $224{\times}224$ frames (`{python} ActionChunkingLPDDR5.cameras_str` $\times$ `{python} ActionChunkingLPDDR5.patches_per_frame_str` $=$ `{python} ActionChunkingLPDDR5.visual_tokens_str` patch tokens) adds `{python} ActionChunkingLPDDR5.kv_per_frame_str`, and counting language and proprioception tokens raises each step to $\SequenceLength \approx$ `{python} ActionChunkingLPDDR5.context_tokens_str` tokens, or `{python} ActionChunkingLPDDR5.kv_per_step_str` of KV cache per observation step. Retaining an unpruned `{python} ActionChunkingLPDDR5.history_window_str` window at `{python} ActionChunkingLPDDR5.history_rate_str` would accumulate `{python} ActionChunkingLPDDR5.kv_history_str` of KV cache.
+The deployed intent model reads one frame and keeps nothing between evaluations, so the budget in napkin math \ref{nbk-brain-lpddr5-memory-wall-bottleneck-action-chunking} needs no allowance for retained history. A standard multi-head attention estimate prices what a hypothetical multi-camera history extension would add beyond the published OpenVLA checkpoint's single-frame context window, exposing the storage cost without claiming that the published checkpoint supports that history. Under @eq-brain-kv-cache, full-width FP16 keys and values across all `{python} ActionChunkingLPDDR5.kv_layers_str` layers cost `{python} ActionChunkingLPDDR5.kv_per_token_str` per token (@sec-brain-learned-representations). One synchronized set of `{python} ActionChunkingLPDDR5.cameras_word_str` $224{\times}224$ frames (`{python} ActionChunkingLPDDR5.cameras_str` $\times$ `{python} ActionChunkingLPDDR5.patches_per_frame_str` $=$ `{python} ActionChunkingLPDDR5.visual_tokens_str` patch tokens) adds `{python} ActionChunkingLPDDR5.kv_per_frame_str`, and counting language and proprioception tokens raises each step to $\SequenceLength \approx$ `{python} ActionChunkingLPDDR5.context_tokens_str` tokens, or `{python} ActionChunkingLPDDR5.kv_per_step_str` of KV cache per observation step. Retaining an unpruned `{python} ActionChunkingLPDDR5.history_window_str` window at `{python} ActionChunkingLPDDR5.history_rate_str` would accumulate `{python} ActionChunkingLPDDR5.kv_history_str` of KV cache.
 
 Combined with the intent model's `{python} ActionChunkingLPDDR5.weight_mem_str` of FP16 weights, that retained cache claims `{python} ActionChunkingLPDDR5.combined_mem_str`, about half of the application processor's `{python} ActionChunkingLPDDR5.soc_mem_gb_str` (the module sold as 64 GB counts in binary gigabytes, $64 \times 2^{30}$ bytes) before runtime overhead, on DRAM that perception, mapping, and the chunk policy also share. Even where memory capacity permits, rereading a multi-gigabyte cache on each step adds traffic on the same shared memory bus. Bounding retained history therefore protects both memory capacity and timely renewal. Spatial pooling or cross-attention can reduce context traffic, whereas fixed-horizon action output does not by itself bound the observation history retained by the backbone.
 
@@ -2103,7 +2177,7 @@ An interval and a waypoint carry different information. If a setpoint specifies 
 
 On one clock, the schedule looks like @fig-03-chunk-supply-horizon. With direct replacement, each chunk is in force for only `{python} ConveyorChunkSizing.chunk_period_str` before its successor replaces it, so motion computed from that capture ends when the capture is `{python} ConveyorChunkSizing.open_loop_str` old, inside the `{python} ConveyorChunkSizing.tau_ev_str` evidence horizon. Temporal ensembling instead retains contributions from older chunks. A blend must exclude contributions whose evidence has expired and carry the oldest capture time among the contributions it retains; the direct-replacement timing strip does not bound the age of that blend. If the chunk policy overruns its inference target, the notebook's assumption no longer holds, and if renewal stops altogether, a further setpoint remains eligible only while both its evidence and the active chunk lease remain valid. If the implementation uses temporal ensembling, it must filter expired contributions before blending and date the result from the oldest retained evidence; seam continuity and feasibility still require independent checks.
 
-::: {#fig-03-chunk-supply-horizon data-explore="original-v4-03-chunk-supply-horizon" data-explore-key="vol4:fig-03-chunk-supply-horizon" fig-env="figure" fig-pos="htb" fig-cap="**Chunk supply against the evidence horizon**: With direct replacement, time runs from the capture that the first chunk is computed from. The chunk policy renews every `{python} ConveyorChunkSizing.chunk_period_str` and needs `{python} ConveyorChunkSizing.chunk_latency_str` per evaluation, so each chunk is in force for one renewal period and is replaced when its evidence is `{python} ConveyorChunkSizing.open_loop_str` old. The first chunk predicts a capture-relative horizon of `{python} ConveyorChunkSizing.chunk_span_str`, including the prefix already elapsed before arrival, but the tracked mug stays within the grasp tolerance only for the `{python} ConveyorChunkSizing.tau_ev_str` evidence horizon; the hatched tail is supply that keeps the setpoint stream full if renewal slips, not permission to execute it." fig-alt="Direct-replacement timing strip with five lanes on a shared millisecond axis from 0 to 400. Capture ticks every 50 milliseconds; inference bars 40 milliseconds long starting at each capture; a lane showing chunks 0 to 3 each in force for 50 milliseconds starting at 40; the first chunk's capture-relative span from 0 to 400 split into an elapsed, unavailable prefix to 40, an in-force segment from 40 to 90, a segment labeled evidence still valid to a red dashed line at 219, and a hatched segment labeled buffer, not permission to 400; and setpoint ticks every 25 milliseconds. Brackets above mark the 25 millisecond step, the 50 millisecond renewal, and the 90 millisecond age at replacement."}
+::: {#fig-03-chunk-supply-horizon data-explore="original-v4-03-chunk-supply-horizon" data-explore-key="vol4:fig-03-chunk-supply-horizon" fig-env="figure" fig-pos="htb" fig-cap="**Chunk supply against the evidence horizon**: With direct replacement, time runs from the capture that the first chunk is computed from. The chunk policy renews every `{python} ConveyorChunkSizing.chunk_period_str` and needs `{python} ConveyorChunkSizing.chunk_latency_str` per evaluation, so each chunk is in force for one renewal period and is replaced when its evidence is `{python} ConveyorChunkSizing.open_loop_str` old. The first chunk predicts a capture-relative horizon of `{python} ConveyorChunkSizing.chunk_span_str`, including the prefix already elapsed before arrival, but the tracked mug is guaranteed to stay within the grasp tolerance only for the `{python} ConveyorChunkSizing.tau_ev_str` evidence horizon; the hatched tail is supply that keeps the setpoint stream full if renewal slips, not permission to execute it." fig-alt="Direct-replacement timing strip with five lanes on a shared millisecond axis from 0 to 400. Capture ticks every 50 milliseconds; inference bars 40 milliseconds long starting at each capture; a lane showing chunks 0 to 3 each in force for 50 milliseconds starting at 40; the first chunk's capture-relative span from 0 to 400 split into an elapsed, unavailable prefix to 40, an in-force segment from 40 to 90, a segment labeled evidence still valid to a red dashed line at 219, and a hatched segment labeled buffer, not permission to 400; and setpoint ticks every 25 milliseconds. Brackets above mark the 25 millisecond step, the 50 millisecond renewal, and the 90 millisecond age at replacement."}
 
 ```{python}
 #| echo: false
@@ -2217,7 +2291,7 @@ The geometric bottleneck costs capability. A target pose cannot say how to fold 
 | Gemini Robotics (2025) [@geminirobotics2025; @geminirobotics2025gemini15] | Cloud-hosted backbone with an on-robot action decoder; embodied-reasoning model as orchestrator | Backbone under `{python} StateOfPractice.gemini_backbone_str`; about `{python} StateOfPractice.gemini_e2e_str` end to end; `{python} StateOfPractice.gemini_rate_str` control with chunks                                                                                                                                                                                                                       | Points, boxes, and grasps (ER); language step instructions (1.5) |
 | This machine                                                              | INT4 intent model above an ACT chunk policy                                                     | `{python} IntentModelLatency.params_str` at `{python} IntentModelLatency.rate_str` (`{python} IntentModelLatency.total_int4_str` computed); `{python} ProposerInterface.chunk_params_str` at `{python} ActionChunkingLPDDR5.chunk_rate_str`, $\ActionChunkHorizon =$ `{python} ChunkSchedule.horizon_str` at `{python} ChunkSchedule.step_str`                                                                  | Target pose with capture time                                    |
 
-: **State of practice in learned proposers, as of 2026**: Published decoder mechanisms, sizes, and rates, with the interface each dual system passes from its slow model to its fast one. Rates and latencies are as the authors report them on different hardware, so they compare designs, not processors; none was measured on the machine's application processor. {#tbl-03-state-of-practice tbl-colwidths="[16,26,40,18]"}
+: **State of practice in learned proposers, as of 2026**: Published decoder mechanisms, sizes, and rates, with the interface each dual system passes from its slow model to its fast one. Except for the modeled final row, rates and latencies are as the authors report them on different hardware, so they compare designs, not processors; none was measured on the machine's application processor. {#tbl-03-state-of-practice tbl-colwidths="[16,26,40,18]"}
 
 ### Information the proposer must supply {#sec-brain-proposer-information}
 
@@ -2255,7 +2329,7 @@ The fields in @tbl-03-proposal-record-schema illustrate the information needed t
 
 Before analyzing runtime failure modes, check that you can separate what a chunk supplies from how long the evidence behind it holds.
 
-- [ ] **Amortization vs. renewal**: Can you explain why a chunk cuts the intent model's weight time per setpoint to `{python} ActionChunkingLPDDR5.tau_step_str` yet leaves each fresh intent-model chunk several renewal periods late, and why that forces a second proposer?
+- [ ] **Amortization vs. renewal**: Can you explain why a chunk cuts the intent model's weight time per setpoint to `{python} ActionChunkingLPDDR5.tau_step_str` yet even a single intent-model action takes several renewal periods, and why that forces a second proposer?
 - [ ] **KV cache growth**: Can you use @eq-brain-kv-cache to size the cache for a retained history, and explain why reading that cache competes with current sensor transfers on the same bus?
 - [ ] **Supply vs. validity**: Can you explain why $\MinimumChunkSetpointCount$ action intervals require an additional endpoint when the chunk supplies only waypoints, why the evidence age of motion from one observation must stay inside $\EvidenceHorizon$, and why the remaining setpoints are a buffer rather than a plan?
 - [ ] **Slip estimate**: If residual slip on the conveyor quadrupled, by what factor would @eq-brain-evidence-horizon shrink $\EvidenceHorizon$, and would the `{python} ConveyorChunkSizing.open_loop_str` age at replacement still fit inside it?
@@ -2264,7 +2338,7 @@ Before analyzing runtime failure modes, check that you can separate what a chunk
 
 ## Cognitive Vulnerabilities {#sec-brain-cognitive-vulnerabilities}
 
-A chunk proposed by a mobile manipulator's policy can arrive within its `{python} ActionChunkingLPDDR5.chunk_latency_str` execution budget, with every joint setpoint smooth and within kinematic limits, and yet still collide the gripper into the rim of the mug. The trajectory meets its real-time deadline, but its physical content is wrong, and the most consequential failures of learned physical AI systems sit in that gap. Learned foundation models expand task coverage across open-world environments, but no general proof of their integrated, closed-loop behavior across unconstrained state spaces is available. Engineering practice must instead analyze verified components within explicitly bounded operating regions.
+A chunk proposed by a mobile manipulator's policy can arrive within its `{python} ActionChunkingLPDDR5.chunk_latency_str` p99 inference budget, with every joint setpoint smooth and within kinematic limits, and yet still collide the gripper into the rim of the mug. The trajectory meets its real-time deadline, but its physical content is wrong, and the most consequential failures of learned physical AI systems sit in that gap. Learned foundation models expand task coverage across open-world environments, but no general proof of their integrated, closed-loop behavior across unconstrained state spaces is available. Engineering practice must instead analyze verified components within explicitly bounded operating regions.
 
 Without a verified input domain and sensitivity bound, small sensing changes to a learned proposer can yield unexpectedly large changes in proposed motion, a sensitivity demonstrated early by imperceptible image perturbations that flipped image classification outputs [@szegedy2013intriguing]. Benchmark success does not establish closed-loop stability, timing bounds, or physical safety under unseen operating conditions; those guarantees require independent evidence across the model, the software runtime, and the physical plant.[^fn-math-lipschitz-calibration] Even when a valid sensitivity bound exists, it characterizes only the relationship between input perturbations and output deviations over a specified domain. It provides no proof that the nominal proposed action is collision-free or physically admissible, meaning analytical bounds can inform, but never replace, an independent permission decision.
 
@@ -2332,6 +2406,8 @@ class CalibrationRegimes:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(all(c > a for _, c, a in regimes.regimes), "Every regime must report more confidence than success")
     check(_in[1] - _in[2] < _near[1] - _near[2] < _sensor[1] - _sensor[2] < _far[1] - _far[2], "Gap ordering drifted")
+    check(len(regimes.regimes) == 4, "Prose: table covers four regimes")
+    check(min(c - a for _, c, a in (_near, _sensor, _far)) >= 0.10, "Prose: shifted gaps are at least ten percentage points")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     in_pair_math = fmt_math(rf"\text{{conf}}={_in[1]:.2f}, \, \text{{acc}}={_in[2]:.2f}")
@@ -2470,14 +2546,14 @@ Action chunking keeps the arm supplied between renewals, but every setpoint in a
 
 Lateness is not the only failure. A proposal can arrive on time and confidently direct the gripper toward a handle printed on cardboard, and only independent evidence, such as a depth measurement, can expose that mistake. Physical AI architectures assign semantic interpretation to the learned proposer and execution authority to the permission path. Six quantitative relations price a learned proposer on the machine's processor and size its chunks against a moving target (@tbl-03-key-equations).
 
-| Equation                                                                                                                                                                                                                         | What it bounds or decides                                                                                                                                                                                                      | Derived                        |
-|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------|
-| $\ProposerEvaluationRate \le \SustainedMemoryBandwidth/\WeightMemory$                                                                                                                                                            | The memory wall: the peak renewal frequency when every evaluation cycle streams nonresident weights from memory before performing additional work                                                                              | @eq-brain-memory-wall          |
-| $\ArithmeticIntensity = \text{FLOPs}/\text{bytes transferred}$                                                                                                                                                                   | Arithmetic intensity vs. the processor ridge point, determining whether a workload phase is bandwidth-bound or compute-bound (batch-1 decode sits near one FLOP per byte; prefill approaches $\SequenceLength$ FLOPs per byte) | @eq-brain-arithmetic-intensity |
-| $\ProposerInferenceTime \approx \max\!\left(\frac{\PrefillOperations}{\EfficiencyHw\,\PeakRate}, \frac{\WeightMemory}{\SustainedMemoryBandwidth}\right) + (\EmittedTokenCount-1)\frac{\WeightMemory}{\SustainedMemoryBandwidth}$ | The latency of a complete evaluation, combining compute-bound prefill with bandwidth-bound decode sweeps; weight-only quantization reduces only the second term                                                                | @eq-brain-eval-latency         |
-| $\KvCacheMemory = 2 \times \LayerCount \times \HiddenDimension \times \SequenceLength \times \ElementStorageSize$                                                                                                                | The memory capacity occupied and reread by retained context, scaling linearly with the preserved token sequence length                                                                                                         | @eq-brain-kv-cache             |
-| $\MinimumChunkSetpointCount = \left\lceil (\ChunkRenewalPeriod + \ProposerInferenceTime)/\SetpointStepInterval \right\rceil$                                                                                                     | Minimum action intervals from capture to replacement. Interpolating between waypoints requires one additional endpoint                                                                                                         | @eq-brain-min-supply           |
-| $\EvidenceHorizon = \sqrt{2(\PositionalTaskTolerance - \InitialTrackingError)/\SlipAccelerationBound}$                                                                                                                           | The evidence horizon during which target tracking remains within physical tolerance; the total latency span $\ChunkRenewalPeriod + \ProposerInferenceTime$ must fit inside this limit                                          | @eq-brain-evidence-horizon     |
+| Equation                                                                                                                                                                                                                         | What it bounds or decides                                                                                                                                                                                                                        | Derived                        |
+|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------|
+| $\ProposerEvaluationRate \le \SustainedMemoryBandwidth/\WeightMemory$                                                                                                                                                            | The memory wall: the peak renewal frequency when every evaluation cycle streams nonresident weights from memory before performing additional work                                                                                                | @eq-brain-memory-wall          |
+| $\ArithmeticIntensity = \text{FLOPs}/\text{bytes transferred}$                                                                                                                                                                   | Arithmetic intensity vs. the processor ridge point, determining whether a workload phase is bandwidth-bound or compute-bound (batch-1 decode with FP16 weights sits near one FLOP per byte; prefill approaches $\SequenceLength$ FLOPs per byte) | @eq-brain-arithmetic-intensity |
+| $\ProposerInferenceTime \approx \max\!\left(\frac{\PrefillOperations}{\EfficiencyHw\,\PeakRate}, \frac{\WeightMemory}{\SustainedMemoryBandwidth}\right) + (\EmittedTokenCount-1)\frac{\WeightMemory}{\SustainedMemoryBandwidth}$ | The latency of a complete evaluation, combining compute-bound prefill with bandwidth-bound decode sweeps; weight-only quantization reduces only the second term                                                                                  | @eq-brain-eval-latency         |
+| $\KvCacheMemory = 2 \times \LayerCount \times \HiddenDimension \times \SequenceLength \times \ElementStorageSize$                                                                                                                | The memory capacity occupied and reread by retained context, scaling linearly with the preserved token sequence length                                                                                                                           | @eq-brain-kv-cache             |
+| $\MinimumChunkSetpointCount = \left\lceil (\ChunkRenewalPeriod + \ProposerInferenceTime)/\SetpointStepInterval \right\rceil$                                                                                                     | Minimum action intervals from capture to replacement. Interpolating between waypoints requires one additional endpoint                                                                                                                           | @eq-brain-min-supply           |
+| $\EvidenceHorizon = \sqrt{2(\PositionalTaskTolerance - \InitialTrackingError)/\SlipAccelerationBound}$                                                                                                                           | The evidence horizon during which target tracking remains within physical tolerance; the total latency span $\ChunkRenewalPeriod + \ProposerInferenceTime$ must fit inside this limit                                                            | @eq-brain-evidence-horizon     |
 
 : **Key equations of the cognitive brain**: The bounds that price a learned proposer on the machine's processor and size its chunks against a moving target, with the place each is derived. {#tbl-03-key-equations tbl-colwidths="[36,46,18]"}
 

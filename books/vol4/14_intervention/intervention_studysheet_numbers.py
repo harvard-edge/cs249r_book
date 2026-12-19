@@ -136,7 +136,7 @@ def numbers() -> dict:
 
     # ---- Q2: ASSUMED arm joint-torque change 24 N.m under the chapter's 750 N.m/s torque-rate ceiling
     smax = 15 / 8                                           # peak slope of the quintic smoothstep
-    rate = 750.0                                            # N.m/s, chapter InterventionBlendBudget arm_rate
+    rate = Scenarios.WarehouseTakeoverBrakingBlend.torque_rate_limit.to("N*m/s").magnitude  # chapter InterventionBlendBudget arm_rate
     dq = 24.0
     qblend = smax * dq / rate * 1e3
     n.update(smax=f(smax, 3), qrate=f(rate, 0), qdtorque=f(dq, 0), qblend=f(qblend, 0),
@@ -153,7 +153,10 @@ def numbers() -> dict:
     n.update(window=f(Scenarios.WarehouseFixedWindowAtAisleSpeed.takeover.to("ms").magnitude, 0),
              fwtravel=f(fw.takeover_travel.to("m").magnitude, 2),
              fwover=f(-fw.with_takeover.spare.to("m").magnitude, 2),
-             fwcrawl=f(fc.speed.to("m/s").magnitude, 2), fwmargin=f(fc.result.deadline.to("s").magnitude, 1))
+             fwcrawl=f(fc.speed.to("m/s").magnitude, 2),
+             # complete budget, as in the chapter (InterventionFixedWindowPitfall.t_left_crawl):
+             # margin left after the window once dispatch-to-admission is charged
+             fwmargin=f(fc.result.time_left_after_admission.to("s").magnitude, 1))
     # book finding: the same overrun with the dispatch-to-admission travel charged (complete budget)
     n.update(fwovercomplete=f(-fw.with_takeover.spare.to("m").magnitude
                               + v * aisle.t_dispatch_to_admission.to("s").magnitude, 2))
@@ -162,9 +165,10 @@ def numbers() -> dict:
     trav = at_aisle.result.takeover_travel.to("mm").magnitude
     sp = at_aisle.result.machine_with_dispatch.spare.to("mm").magnitude
     n.update(m2travel=f(trav, 1), m2spare=f(sp, 1), m2ratio=f(trav / sp, 1))
-    # ---- Session table: the base's braking blend beyond the resident stop (chapter: InterventionBlendBudget)
+    # ---- Session table: the reserve the base's braking blend would use (chapter: InterventionBlendBudget.excess_in,
+    # the conservative per-tick check that charges a fresh resident stop at each blended speed)
     blend = Scenarios.WarehouseTakeoverBrakingBlend.result
-    bover = round(blend.excess_over_scurve.to("mm").magnitude, 1)
+    bover = round(blend.reserve_use.to("mm").magnitude, 1)
     assert abs(blend.speed.to("m/s").magnitude - vin) < 1e-12 and bover > tleft3
     n.update(blendover=f(bover, 1), blendshort=f(bover - tleft3, 1))
     return n

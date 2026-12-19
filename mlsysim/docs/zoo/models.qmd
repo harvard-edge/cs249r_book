@@ -47,8 +47,8 @@ MLSys·im supports six concrete workload architectures, each with distinct scali
 
 | Type | Architecture | Key Characteristic | Example Models |
 |:-----|:-------------|:-------------------|:---------------|
-| **Transformer** | Dense attention | 2P FLOPs/token + quadratic prefill attention; KV-cache grows with sequence length | GPT-4, LLaMA, BERT |
-| **Sparse (MoE)** | Mixture-of-Experts | Active params ≪ total params; expert-parallel All-to-All dispatch | Mixtral, DeepSeek-V3 |
+| **Transformer** | Dense attention | 2P FLOPs/token + quadratic prefill attention; KV-cache grows with sequence length | GPT-3, LLaMA, BERT |
+| **Sparse (MoE)** | Mixture-of-Experts | 2 × active params FLOPs/token; active params ≪ total params; expert-parallel All-to-All dispatch | Mixtral, DeepSeek-V3, GPT-4 (estimated profile) |
 | **CNN** | Convolutional | Fixed FLOPs per image; spatial feature-map reuse | ResNet-50, EfficientNet |
 | **SSM (Mamba)** | State-space model | O(1) recurrent state cache; linear-time sequence processing | Mamba-130M, Mamba-2.8B |
 | **Diffusion** | Iterative denoising | $T \times$ FLOPs/step; latency scales linearly with denoising steps | Stable Diffusion v1.5 |
@@ -80,10 +80,24 @@ def auto_scale(q):
                 return f"{scaled.magnitude:,.1f} {scaled.units:~P}"
     return f"{q.magnitude:,.1f} {q.units:~P}"
 
+def work_unit(item):
+    # inference_flops counts a different unit of work per family (see Workload docstring in models/types.py);
+    # the column keeps per-token and per-sequence values from being compared directly.
+    # Transformers record their unit in inference_flops_tokens: 1 for per-token figures, the
+    # reference length for a whole-sequence figure, None when that length is unrecorded.
+    kind = type(item).__name__
+    if kind in ("TransformerWorkload", "SparseTransformerWorkload"):
+        tokens = item.inference_flops_tokens
+        unit = ("per token" if tokens == 1 else "per sequence (length unrecorded)" if tokens is None
+                else f"per {tokens}-token sequence")
+        return unit + (" (active params)" if kind == "SparseTransformerWorkload" else "")
+    return {"SSMWorkload": "per token step", "DiffusionWorkload": "per denoiser step",
+            "EmbodiedWorkload": "per policy step"}.get(kind, "per input")
+
 def print_model_table(title, model_class):
     print(f"### {title}")
-    print("| Model | Architecture | Parameters | Inference FLOPS | Layers |")
-    print("|:---|:---:|:---:|:---:|:---:|")
+    print("| Model | Architecture | Parameters | Inference FLOPs | Work unit | Layers |")
+    print("|:---|:---:|:---:|:---:|:---:|:---:|")
 
     for attr_name in sorted(dir(model_class)):
         if attr_name.startswith("_"): continue
@@ -91,8 +105,13 @@ def print_model_table(title, model_class):
         if "Workload" in type(item).__name__:
             params = auto_scale(getattr(item, 'parameters', None))
             flops = auto_scale(getattr(item, 'inference_flops', None))
-            layers = getattr(item, 'layers', "---")
-            print(f"| **{item.name}** | {item.architecture} | {params} | {flops} | {layers} |")
+            # A whole-sequence figure with no recorded length has no source to check it
+            # against (BERT-Large: Devlin et al. give no FLOP count), so mark it.
+            if "length unrecorded" in work_unit(item) and getattr(item, 'inference_flops', None) is not None:
+                flops += " (illustrative)"
+            layers = getattr(item, 'layers', None)
+            layers = "---" if layers is None else layers
+            print(f"| **{item.name}** | {item.architecture} | {params} | {flops} | {work_unit(item)} | {layers} |")
     print("\n")
 
 reg = getattr(mlsysim, 'Models', None)
@@ -128,7 +147,7 @@ As a rough guide:
 - **TinyML MCUs** (`{python} f"{_stm32_kib:.0f} KiB–{_esp32_mib:.0f} MiB"` memory): only `Tiny` models fit (DS-CNN, MicroSpeech, WakeVision)
 - **Edge devices** (Jetson, `{python} f"{_jetson_nano_gib:.0f}–{_jetson_agx_gib:.0f} GiB"`): small Vision and Language models at int8
 - **Single Cloud GPU** (`{python} f"{_a100_gib:.0f}–{_h200_gib:.0f} GiB"`): models up to ~30B parameters at fp16 on an `{python} f"{_a100_gib:.0f} GiB"` GPU
-- **Multi-GPU clusters**: `{python} f"{_llama70_b:.1f}B"`+ models in fp16 require distributed serving or training
+- **Larger GPUs and multi-GPU clusters**: `{python} f"{_llama70_b:.1f}B"`+ models in fp16 overflow an `{python} f"{_a100_gib:.0f} GiB"` GPU; a `{python} f"{_h200_gib:.0f} GiB"` H200 holds their weights, but KV cache and activations push large-batch serving, and always training, onto several GPUs
 
 ### Textbook Connection
 

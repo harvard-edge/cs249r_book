@@ -640,6 +640,7 @@ class CheckpointCadence:
     check(abs(stride_gain - math.sqrt(reexec_turn_s / suffix_turn_s)) < 1e-9, "Stride gain is sqrt of cost ratio")
     check(abs(every_turn_total_s - 52.0) < 1e-9, "Every-turn policy costs 52 s")
     check(every_turn_total_s > 8 * best[5], "Every-turn policy is far worse than the best stride")
+    check(reexec_turn_s >= 100 * suffix_turn_s, "Prose: replay saves at least two orders of magnitude in per-turn time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # All exported strings have inline consumers.
@@ -794,6 +795,10 @@ class ResumePrefill:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Prose claims
     check(2.0 < t_prefill_s < 2.7, f"Prefill floor should be about 2.3 s, got {t_prefill_s:.2f}")
+    check(
+        (scenario.floors.peak_precision or scenario.floors.precision).split("_")[0] in ("fp8", "int8"),
+        "Prose: cold resume uses an eight-bit compute peak",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     context_str = fmt_int(context_tokens)
@@ -1013,6 +1018,7 @@ class RetentionCost:
     check(attempt_share < 0.01, "A year of retention is under 1 percent of an attempt")
     check(log_share < 0.001, "The log alone is under 0.1 percent of an attempt")
     check(workspace_bytes_share > 0.9, "The workspace dominates the bytes")
+    check(months == 12, "Prose: the replay bill covers one full year")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     turns_str = fmt_int(turns)
@@ -1040,7 +1046,7 @@ class RetentionCost:
 
 **Result**: About `{python} RetentionCost.attempt_share_pct_str` of the attempt's cost, of which the log alone is `{python} RetentionCost.log_share_pct_str`.
 
-**Systems insight**: A year of full recovery and replay retention adds under 1 percent to $\AttemptCost$ in @eq-vol3-cost-per-accepted-task, and the workspace snapshot, not the log, is `{python} RetentionCost.workspace_share_str` of the bytes. The bill grows linearly with retention months and bytes per turn, so the effective lever is sharing workspace bases by content address across trajectories of the same repository; truncating the log saves almost nothing. Set retention by the recovery and replay promise, because pruning a required artifact forfeits a reconstruction claim to save `{python} RetentionCost.log_share_pct_str` of an attempt.
+**Systems insight**: A year of full recovery and replay retention adds under 1 percent to $\AttemptCost$ in @eq-vol3-cost-per-accepted-task, and the workspace snapshot, not the log, is `{python} RetentionCost.workspace_share_str` of the bytes. The bill grows linearly with retention months and bytes per turn, so the effective lever is sharing workspace bases by content address across trajectories of the same repository; truncating the log saves almost nothing. Set retention by the recovery and replay promise, because deleting the entire log forfeits a reconstruction claim to save `{python} RetentionCost.log_share_pct_str` of an attempt.
 
 :::
 
@@ -1188,7 +1194,7 @@ Providing these guarantees costs a write acknowledgment per external dispatch, a
 
 * **The event log, rather than the LLM context window, serves as the authoritative recovery record**: A deterministic reducer folds recorded decisions, delivered inputs, and resource reservations back into the trajectory's control state. In the event of a crash, recovery incurs the modest CPU cost of local log reconstruction rather than invoking redundant, nondeterministic model turns. The prompt context is merely a transient view assembled from this underlying history, and cannot reconstruct past state on its own.
 * **Durability is meaningful only relative to a declared failure domain**: An acknowledgment guarantees persistence only against the specific faults its underlying storage tier is provisioned to survive. Because the runtime must hold external dispatch until the intent is acknowledged, the write latency of that storage layer establishes the performance floor for every dispatch. An absent intent record proves that no dispatch took place only when the surviving log history can be verified as complete.
-* **Fine-grained event logging shifts the checkpoint optimum**: Classical checkpoint cadence balances capture overhead against lost execution time. Because replaying a deterministic event log is orders of magnitude cheaper than invoking new model calls, logging each turn lengthens the optimal checkpoint stride by the square root of the re-execution-to-reconstruction cost ratio. In the worked trace, the stride grows by a factor of `{python} CheckpointCadence.stride_gain_mult_str`. Under the same approximation, choosing a stride within a factor of `{python} YoungInterval.miss_small_str` of the optimum raises the expected cadence-dependent overhead by at most `{python} YoungInterval.small_penalty_pct_str`.
+* **Fine-grained event logging shifts the checkpoint optimum**: Classical checkpoint cadence balances capture overhead against lost execution time. Because replaying a deterministic event log is orders of magnitude cheaper than invoking new model calls, logging each turn lengthens the optimal checkpoint stride by the square root of the re-execution-to-reconstruction cost ratio. At the crash rate estimated from the worked trace, the optimal stride under this approximation becomes `{python} CheckpointCadence.stride_gain_mult_str` longer. Under the same approximation, choosing a stride within a factor of `{python} YoungInterval.miss_small_str` of the optimum raises the expected cadence-dependent overhead by at most `{python} YoungInterval.small_penalty_pct_str`.
 * **Resuming an agent requires acquiring authorization rather than merely restoring memory**: Reconstructed state explains why past decisions occurred, but the ownership lease, the fencing epoch, remaining token allowances, and human approvals govern subsequent actions. Any in-doubt external side effects and financial liabilities transfer intact to the new worker. A worker retaining compatible KV state avoids prefix recomputation, but the placement decision also depends on queueing, transfer delay, and capacity.
 * **Deterministic replay serves a different diagnostic purpose than a live rerun**: In regression replay, the test harness feeds recorded inputs back into the agent logic with live tool execution disabled, isolating the exact state boundary where behavior diverges. Conversely, re-running an agent against live models generates an entirely new trajectory; because model sampling and external environments drift, divergences during a rerun cannot isolate where the original execution went wrong.
 * **Retention policies must reflect operational guarantees rather than raw storage costs**: Fast crash recovery, regression replay, and post-incident auditing require different artifacts over distinct operational lifetimes. Long-term object storage is inexpensive. In the worked estimate, retaining every recovery and replay input for a full year costs about `{python} RetentionCost.attempt_share_pct_str` of a single attempt. Eagerly pruning intermediate artifacts saves negligible budget while permanently forfeiting the ability to verify or reconstruct past runs.

@@ -135,6 +135,14 @@ class InferenceSetup:
     check(h100_mem < llama70b_fp16 < 2 * h100_mem, "70B FP16 weights must exceed one 80 GB GPU but fit on two")
     check(llama70b_int4 < mem_a100, "70B INT4 weights must fit on a single A100")
     check(llama13b_fp16 < mem_a100, "13B FP16 weights must fit on a single A100")
+    check(
+        50 <= (Scenarios.Llama3_70BLongContextAdmissionDgxH100.result.kv_per_request / nvlink_per_dir).to("ms").magnitude <= 200,
+        "Prose: 128K transfer on the order of 100 ms",
+    )
+    check(round(llama70b_fp16.to("GB").magnitude) == 140, "Prose: 140 GB FP16 bar")
+    check(round(llama70b_int4.to("GB").magnitude) == 35, "Prose: 35 GB INT4 bar")
+    check(round(h100_mem.to("GiB").magnitude) == 80, "Prose: 80 GB H100 label")
+    check(round((llama70b_fp16 / llama70b_int4).to("").magnitude) == 4, "Prose: fourfold payload reduction")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_mem_gb_str = fmt_memory_capacity(h100_mem, unit=GiB, precision=0, commas=False)
@@ -483,6 +491,10 @@ class ServingTaxBudget:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(scenario.exchanges == 4, "Prose says four sequential exchanges")
     check(exchanges_high < outside, "The exchanges must fit inside the non-compute slack")
+    check(exchange_low < exchange_high, "Prose: ascending exchange range")
+    check(round(model_time.to("ms").magnitude) == 70, "Prose: 70 ms execution")
+    check(round(target.to("ms").magnitude) == 100, "Prose: 100 ms target")
+    check(round(outside.to("ms").magnitude) == 30, "Prose: 30 ms slack")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     target_ms_str = fmt_time(target, millisecond, precision=0, commas=False)
     model_ms_str = fmt_time(model_time, millisecond, precision=0, commas=False)
@@ -565,6 +577,10 @@ class ServingCostSimple:
     check(round(serving_training_ratio) == 9, "Serving/training ratio should round to 9x")
     check(round(crossover_weeks) == 6, "Crossover prose says roughly six weeks for the 70B LLM scenario")
     check(10**dau_exp == dau, "dau_exp must match dau in scientific form")
+    check(training_cost == 2 * 1_000_000, "Prose: training bar is $2 million")
+    check(round(annual_serving_cost / 1_000_000, 2) == 18.25, "Prose: annual bar is $18.25 million")
+    check(round(serving_training_ratio, 1) == 9.1, "Prose: 9.1 times ratio")
+    check(0.9 <= efficiency_savings / training_cost < 1, "Prose: savings nearly cover training")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     annual_reqs_calc_math = fmt_math(
         rf"10^{{{dau_exp}}}\,\text{{users}} \times {reqs_per_day}\,\text{{reqs}} " rf"\times {days_per_year}\,\text{{days}} \approx"
@@ -826,9 +842,52 @@ plt.close()
 
 :::
 
+```{python}
+#| echo: false
+#| label: serving-cost-crossover-scenarios
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SERVING COST CROSSOVER SCENARIOS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-serving-cost-crossover caption and its plot cell.
+# │
+# │ Goal:    Hold the low-traffic scenario A inputs in one place and derive the
+# │          crossover timings the caption quotes for scenarios A and B.
+# │ Show:    B crosses in roughly six weeks; A at month 10, with \$180K of
+# │          cumulative serving (3.6x training) by month 36.
+# │ How:     crossover = training / monthly serving; serving at the horizon =
+# │          monthly serving x 36; B's weeks come from ServingCostSimple.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_multiple, fmt_usd
+
+class ServingCrossoverScenarios:
+    """Scenario A inputs and the A and B crossover timings for @fig-serving-cost-crossover."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    train_a = 50_000  # scenario assumption: small model, low traffic, training cost (USD)
+    serve_per_month_a = 5_000  # scenario assumption: monthly serving cost (USD)
+    horizon_months = 36  # plotted deployment horizon
+    crossover_b_weeks = ServingCostSimple.crossover_weeks
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    crossover_a_months = train_a / serve_per_month_a
+    serve_a_horizon = serve_per_month_a * horizon_months
+    serve_a_horizon_ratio = serve_a_horizon / train_a
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(crossover_a_months - 10) < 1e-9, f"Caption: scenario A crosses at month 10, got {crossover_a_months}")
+    check(round(crossover_b_weeks) == 6, f"Caption: scenario B crosses in roughly six weeks, got {crossover_b_weeks:.2f}")
+    check(horizon_months == 36, "Prose: 36-month horizon")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    crossover_b_weeks_word_str = MarkdownStr({6: "six"}[round(crossover_b_weeks)])
+    crossover_a_months_str = fmt_int(round(crossover_a_months), commas=False)
+    serve_a_horizon_usd_str = fmt_usd(serve_a_horizon, scale="K")
+    serve_a_horizon_ratio_mult_str = fmt_multiple(serve_a_horizon_ratio, precision=1, commas=False)
+```
+
 The cost ranges in @tbl-cost-ratios give a static comparison. @Fig-serving-cost-crossover instead accumulates assumed monthly serving expense over a 36-month deployment and marks when the serving portion equals the initial training expense: within days in the plotted recommendation scenario, roughly six weeks in the 70B LLM scenario, and ten months in the low-traffic scenario. These timings follow from the specified expenses, not from model size or user count, and a larger training expense, lower traffic, or shorter deployment can reverse which activity dominates. When recurring traffic makes inference the dominant expense, serving-specific designs can substantially reduce cost and power per query [@patel2024], provided each optimization targets the workload's actual bottleneck and the right level of the serving stack.
 
-::: {#fig-serving-cost-crossover fig-env="figure" fig-pos="htb" fig-cap="**The Serving Cost Crossover**: Cumulative total deployment cost (initial training plus ongoing serving) over 36 months for three illustrative scenarios. Vertical markers (scenarios A and B) indicate when cumulative serving cost equals the one-time training cost: within days in the high-traffic recommendation scenario (C), roughly six weeks in the 70B LLM scenario (B), and at month 10 in the low-traffic scenario (A), where cumulative serving reaches \$180K (3.6× training) by month 36. Only deployments shorter than 10 months or with lower monthly traffic keep training dominant in scenario A. These timings follow from the assumed training costs, traffic, and unit serving prices." fig-alt="Line chart on a log cost axis showing cumulative total deployment cost over 36 months for three scenarios, drawn as gray lines of different weights and labeled at their right ends with each scenario's training and monthly serving cost. Dotted horizontal lines mark each scenario's training cost, open circles mark where each total reaches twice its training cost, and for scenarios A and B a short dashed vertical segment rises from the training baseline to that circle."}
+::: {#fig-serving-cost-crossover fig-env="figure" fig-pos="htb" fig-cap="**The Serving Cost Crossover**: Cumulative total deployment cost (initial training plus ongoing serving) over 36 months for three illustrative scenarios. Vertical markers (scenarios A and B) indicate when cumulative serving cost equals the one-time training cost: within days in the high-traffic recommendation scenario (C), roughly `{python} ServingCrossoverScenarios.crossover_b_weeks_word_str` weeks in the 70B LLM scenario (B), and at month `{python} ServingCrossoverScenarios.crossover_a_months_str` in the low-traffic scenario (A), where cumulative serving reaches `{python} ServingCrossoverScenarios.serve_a_horizon_usd_str` (`{python} ServingCrossoverScenarios.serve_a_horizon_ratio_mult_str` training) by month 36. Only deployments shorter than `{python} ServingCrossoverScenarios.crossover_a_months_str` months or with lower monthly traffic keep training dominant in scenario A. These timings follow from the assumed training costs, traffic, and unit serving prices." fig-alt="Line chart on a log cost axis showing cumulative total deployment cost over 36 months for three scenarios, drawn as gray lines of different weights and labeled at their right ends with each scenario's training and monthly serving cost. Dotted horizontal lines mark each scenario's training cost, open circles mark where each total reaches twice its training cost, and for scenarios A and B a short dashed vertical segment rises from the training baseline to that circle."}
 
 ```{python}
 #| echo: false
@@ -861,8 +920,8 @@ FS = 10.5  # prints at >= 9 pt when the figure is scaled to 5 in
 months = np.linspace(0, 36, 500)
 
 # Scenario A: Small model, low traffic
-train_a = 0.05  # $50K = $0.05M
-serve_per_month_a = 0.005  # $5K/month = $0.005M
+train_a = ServingCrossoverScenarios.train_a / MILLION  # $50K = $0.05M
+serve_per_month_a = ServingCrossoverScenarios.serve_per_month_a / MILLION  # $5K/month = $0.005M
 cum_a_train = np.full_like(months, train_a)
 cum_a_serve = train_a + serve_per_month_a * months
 crossover_a = train_a / serve_per_month_a  # 10 months
@@ -1407,7 +1466,8 @@ The execution-only feasibility condition is $\BatchServiceTime(\BatchSize) \le \
 # │ How: X(B) = B / (T_fixed + B * T_var).
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+from mlsysim.core.units import ms
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_time
 
 class BatchingEfficiency:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1423,9 +1483,18 @@ class BatchingEfficiency:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(b_knee_llm == 80, f"LLM knee mismatch: {b_knee_llm}")
     check(b_knee_vis == 2, f"Vision knee mismatch: {b_knee_vis}")
+    _weight_stream = (InferenceSetup.llama70b_fp16 / InferenceSetup.h100_bw).to(llm.fixed_time.units)
+    check(
+        abs((_weight_stream / llm.fixed_time).to("").magnitude - 1) < 0.1,
+        f"Prose: the fixed time is roughly one FP16 weight stream, got {_weight_stream}",
+    )
+    check(vis.knee == b_knee_vis, "Prose: printed vision division equals knee")
+    check(llm.knee == b_knee_llm, "Prose: printed decode division equals knee")
+    check(round(llm.per_request_time.to("ms").magnitude, 1) == 0.5, "Prose: 0.5 ms marginal time")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bec_llm_knee_str = fmt_int(b_knee_llm, commas=False)
     bec_vision_knee_str = fmt_int(b_knee_vis, commas=False)
+    llm_fixed_ms_str = fmt_time(llm.fixed_time, ms, precision=0, commas=False)
 
     # The two times of each case, read from its scenario (added 2026-11-20; typed in the notebook before).
     def _times(case):
@@ -1453,9 +1522,9 @@ The knee occurs where the variable compute cost $(\BatchSize\times \MarginalRequ
    - Knee: `{python} BatchingEfficiency.llm_knee_math` `{python} BatchingEfficiency.bec_llm_knee_str`.
    - **Result**: The larger fixed cost in this decode example moves the overhead-amortization knee to a larger batch.
    - **Where 0.5 ms comes from**: It is an assumed marginal cost per added sequence, dominated by reading that sequence's own KV state at a moderate context length. Unlike the weight stream, that read is private to each sequence, so it grows with batch size instead of being shared.
-   - **Where 40 ms comes from**: It is roughly the time to stream the model's `{python} InferenceSetup.llama70b_fp16_gb_str` of FP16 weights through one H100's `{python} InferenceSetup.h100_mem_bw_tb_per_s_str` of HBM bandwidth, the aggregate weight traffic of one decode step expressed in single-device time. No single H100 holds those weights. The reference replica of @sec-performance-engineering-fleet-capacity spreads them over eight GPUs, which divides both $\BatchFixedOverheadTime$ and $\MarginalRequestServiceTime$ by the tensor-parallel degree and leaves their ratio, and therefore the knee, unchanged.
+   - **Where `{python} BatchingEfficiency.llm_fixed_ms_str` comes from**: It is roughly the time to stream the model's `{python} InferenceSetup.llama70b_fp16_gb_str` of FP16 weights through one H100's `{python} InferenceSetup.h100_mem_bw_tb_per_s_str` of HBM bandwidth, the aggregate weight traffic of one decode step expressed in single-device time. No single H100 holds those weights. The reference replica of @sec-performance-engineering-fleet-capacity spreads them over eight GPUs. If both $\BatchFixedOverheadTime$ and $\MarginalRequestServiceTime$ scale inversely with the tensor-parallel degree, their ratio and therefore the knee remain unchanged.
 
-**Systems insight**: Because streaming the weights is the dominant per-step cost of decode, the system has not reached the efficiency knee until batch size `{python} BatchingEfficiency.bec_llm_knee_str`. The knee depends on the ratio of fixed to per-request cost, not on how many devices share them, which is why sharing weight reads across concurrent requests matters at every replica size. The batch a service actually runs also depends on context length, cache capacity, kernel efficiency, and the latency target; continuous batching and paged allocation are the mechanisms that let a replica reach it.
+**Systems insight**: Because streaming the weights is the dominant per-step cost of decode in this model, the system has not reached the efficiency knee until batch size `{python} BatchingEfficiency.bec_llm_knee_str`. The knee depends on the ratio of fixed to per-request cost, which is why sharing weight reads across concurrent requests matters at every replica size. The batch a service actually runs also depends on context length, cache capacity, kernel efficiency, and the latency target; continuous batching and paged allocation are the mechanisms that let a replica reach it.
 
 :::
 
@@ -1525,6 +1594,36 @@ class ServingFrontier:
     check(20 <= gen_ratio <= 80, f"Prose says GB200 is roughly 44x an H100 with a 50 tok/s/user minimum, got {gen_ratio:.1f}.")
     check(gen_ratio > 5 * peak_ratio, "Prose says the measured gap far exceeds the peak-rate gap.")
     check(10 <= b200_span <= 60, f"Prose says the B200 frontier spans roughly 30x, got {b200_span:.1f}.")
+    check(set(series.column("precision")) == {"fp8"}, "Prose: FP8 configurations only")
+    check(set(zip(series.column("isl"), series.column("osl"))) == {(1024, 1024)}, "Prose: 1,024 in and 1,024 out")
+    check(
+        all(0 <= x <= 280 and 1 <= y <= 1.5e4 for points in observed.values() for x, y in points),
+        "Prose: each counted configuration inside the plotted axes",
+    )
+    check([y for _, y in observed["b200"]].count(b200_peak) == 1, "Prose: unique B200 peak")
+    check(all(len(f) >= 2 for f in frontiers.values()), "Prose: every frontier has a falling segment")
+    check(gb200_rack.accelerator_count == 72, "Prose: 72-GPU domain")
+    check(len(best_at_target) == 5, "Prose: five rings")
+    check(target_tps_user == 50, "Prose: 50 token/s target")
+    check(
+        target_tps_user < min(best_at_target.values())[0] <= max(best_at_target.values())[0] <= 1.3 * target_tps_user,
+        "Prose: rings strictly right and within 30% of target",
+    )
+    check(
+        best_at_target["gb200"][1] > best_at_target["b200"][1] > best_at_target["mi355x"][1] > best_at_target["h200"][1] > best_at_target["h100"][1],
+        "Prose: strict five-ring output order",
+    )
+    check("snapshot 2026-10-" in series.provenance["source"], "Prose: October 2026 snapshot")
+    check("DeepSeek-R1" in series.provenance["source"], "Prose: DeepSeek-R1 benchmark")
+    check(max(series.column("date")) < "2026-11-01", "Prose: no runs after October 2026")
+    check(
+        all(
+            sum(x >= t and y == peak for x, y in data[k]) == 1
+            for data, t, winners in [(observed, target_tps_user, best_at_target)]
+            for k, (_, peak) in winners.items()
+        ),
+        "Prose: unique eligible winner per ring",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     target_tps_user_str = fmt_int(target_tps_user)
@@ -1652,6 +1751,7 @@ class LittlesLawExample:
     check(replicas_needed == 13, "Utilization-sized candidate should be 13 replicas")
     check(mean_executing == 80 and mean_waiting == 20, "Mean occupancy must separate execution and waiting")
     check(service_utilization <= utilization_target, "Candidate must satisfy the mean utilization target")
+    check(abs(scenario.arrival_rate / scenario.replica_throughput - throughput_floor) < 1e-9, "Prose: throughput floor at full utilization")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mean_inflight_calc_math = fmt_math(rf"{target_throughput} \times {mean_latency_s} =")
     mean_inflight_str = fmt_int(mean_inflight, commas=False)
@@ -1766,6 +1866,7 @@ class DynamicBatchingResNet50:
     check(rho_a > 1, "Option A must be overloaded")
     check(rho_b < 1 and rho_c < 1, "Batching options must be sustainable")
     check(rho_c < rho_b, "Wider window must lower utilization")
+    check(twindow_c_ms > twindow_b_ms, "Prose: C has a wider window")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     arrival_qps_str = fmt_rate(arrival_qps, "QPS")
     replicas_str = fmt_int(replicas, commas=False)
@@ -2201,6 +2302,7 @@ class BatchingRequestTotals:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(totals == [150, 280, 220, 240], f"Total tokens mismatch: {totals}")
+    check(list(output_lengths) == [50, 200, 100, 150], "Prose: R1–R4 output column and completion order")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     r1_total_str = fmt_int(totals[0])
@@ -2280,6 +2382,10 @@ class BatchingWorkedExample:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(latency_reduction_pct == 37.5, f"Expected 37.5% reduction, got {latency_reduction_pct}")
     check(total_iterations == max_output, "total iterations equals the longest output")
+    check(n_requests == 4, "Prose: four requests")
+    check(output_lengths[1] > max(output_lengths[:1] + output_lengths[2:]), "Prose: R2 alone finishes last")
+    check(output_lengths[1] == 200, "Prose: R2 completes at 200")
+    check([output_lengths[0], output_lengths[2], output_lengths[3]] == [50, 100, 150], "Prose: R1, R3, R4 release iterations")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_iterations_str = fmt_int(total_iterations, commas=False)
@@ -2360,7 +2466,7 @@ Average latency comparison
 - Traditional: `{python} BatchingWorkedExample.trad_lat_ms_str` (all requests)
 - Continuous: (`{python} BatchingWorkedExample.r1_lat_ms_str` + `{python} BatchingWorkedExample.r3_lat_str` + `{python} BatchingWorkedExample.r4_lat_str` + `{python} BatchingWorkedExample.r2_lat_str`) / 4 = `{python} BatchingWorkedExample.cont_avg_lat_str`
 
-**Result**: Under fixed membership, only `{python} BatchingWorkedExample.useful_seq_iters_str` of the `{python} BatchingWorkedExample.total_seq_iters_str` sequence-iterations do useful work. Continuous admission hands the rest to R5, R6, and R7, which start generating at iterations 50, 100, and 150 instead of waiting for a new batch, so the same 200 iterations now advance seven requests rather than four. Releasing each response on completion separately reduces the original requests' average latency by `{python} BatchingWorkedExample.latency_red_pct_str`, numerically matching the unused-slot ratio, and static batching that released responses on completion would obtain the same original-request latencies.
+**Result**: Under fixed membership, only `{python} BatchingWorkedExample.useful_seq_iters_str` of the `{python} BatchingWorkedExample.total_seq_iters_str` sequence-iterations do useful work. Continuous admission admits R5, R6, and R7 into slots freed after iterations 50, 100, and 150 instead of waiting for a new batch, so the same 200 iterations now advance seven requests rather than four. Releasing each response on completion separately reduces the original requests' average latency by `{python} BatchingWorkedExample.latency_red_pct_str`, numerically matching the unused-slot ratio, and static batching that released responses on completion would obtain the same original-request latencies.
 
 **Systems insight**: Response release and slot reuse are separate decisions. Removing a response barrier helps the requests already in the batch; only continuous admission recovers the stranded iteration capacity shown in @fig-continuous-batching-comparison, and that recovered capacity is what raises a replica's throughput.
 
@@ -2436,6 +2542,31 @@ class ContinuousBatchingBenefit:
     check(creative_speedup <= creative_upper, "Creative-writing speedup should not exceed upper bound")
     check(rag_speedup <= rag_upper, "RAG speedup should not exceed upper bound")
     check(round(text_waste_pct) == 50, "2x speedup should imply 50 percent waste")
+    check(
+        all(
+            gain < ceiling
+            for gain, ceiling in (
+                (code_speedup, code_upper),
+                (chat_speedup, chat_upper),
+                (text_speedup, text_upper),
+                (creative_speedup, creative_upper),
+                (rag_speedup, rag_upper),
+            )
+        ),
+        "Prose: all realized gains strictly below their ceilings",
+    )
+    check(rag_waste_pct > max(code_waste_pct, chat_waste_pct, text_waste_pct, creative_waste_pct), "Prose: RAG has most recoverable waste")
+    check(code_waste_pct < min(chat_waste_pct, text_waste_pct, creative_waste_pct, rag_waste_pct), "Prose: code has least recoverable waste")
+    check(
+        all(
+            (a - b) * (x - y) > 0
+            for pairs in [((code_cv, code_upper), (chat_cv, chat_upper), (text_cv, text_upper), (creative_cv, creative_upper), (rag_cv, rag_upper))]
+            for a, x in pairs
+            for b, y in pairs
+            if a != b
+        ),
+        "Prose: ceiling rises with CV in the table",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     code_cv_str = fmt(code_cv, precision=1, commas=False)
@@ -2544,6 +2675,9 @@ class A100HardwareScenario:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(nvlink > pcie, "NVLink should be faster than PCIe")
     check(pcie_transfer > nvlink_transfer, "PCIe transfer should be slower than NVLink")
+    check(max(p50_latency, p95_latency) <= p99_target, "Prose: p50 and p95 meet target")
+    check(p99_latency > p99_target, "Prose: p99 misses target")
+    check(short_token_threshold < medium_token_threshold, "Prose: nonempty middle token range")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pcie_gen4_gb_per_s_str = fmt_bandwidth(pcie, unit=GB / second, precision=0, commas=False)
@@ -2578,7 +2712,7 @@ class A100HardwareScenario:
 1. **Request classification**: Classify requests by expected output length (short: under `{python} A100HardwareScenario.short_token_threshold_str` tokens, medium: `{python} A100HardwareScenario.short_token_threshold_str` to `{python} A100HardwareScenario.medium_token_threshold_str` tokens, long: over `{python} A100HardwareScenario.medium_token_threshold_str` tokens)
 2. **Differentiated batching**: Limit short batches to `{python} A100HardwareScenario.short_batch_size_str`, medium to `{python} A100HardwareScenario.medium_batch_size_str`, long to `{python} A100HardwareScenario.long_batch_size_str`
 
-Grouping requests by expected length shrinks the spread of output lengths inside each batch, which is the quantity @eq-waste-ratio says drives both waste and waiting. The scenario assumes a post-mitigation p99 latency of $\TailRequestLatency =$ `{python} A100HardwareScenario.p99_after_ms_str`; a real service confirms it by replaying the same arrival workload and measuring the tail.
+Grouping requests by expected length shrinks the spread of output lengths inside each batch, which can reduce waste by raising the ratio of mean to maximum length in @eq-waste-ratio. Under a response barrier, shorter requests can also spend less time waiting for the longest request. The scenario assumes a post-mitigation p99 latency of $\TailRequestLatency =$ `{python} A100HardwareScenario.p99_after_ms_str`; a real service confirms it by replaying the same arrival workload and measuring the tail.
 
 :::
 
@@ -2962,6 +3096,8 @@ class LogicScaling:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(latency_expansion == 128, "The margin comparison uses 128 reasoning tokens.")
     check(t_reasoning == reasoning_steps * t_std, "Reasoning time must exclude the answer token.")
+    check(round(t_std.to("ms").magnitude) == 100, "Prose: 100 ms direct answer")
+    check(round(t_reasoning.to("s").magnitude, 1) == 12.8, "Prose: 12.8 seconds reasoning")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     steps_str = fmt_int(reasoning_steps, commas=False)
     t_std_ms_str = fmt_time(t_std, ms, precision=0, commas=False)
@@ -2989,7 +3125,7 @@ class LogicScaling:
 2. **Added reasoning time**: `{python} LogicScaling.steps_str` $\times$ `{python} LogicScaling.t_std_ms_str` = `{python} LogicScaling.time_s_str`.
 3. **Total decode time**: Including the answer token brings the total to `{python} LogicScaling.total_s_str`.
 
-**Systems insight**: The per-token time is a round figure chosen for easy arithmetic, more than ten times the batch-one decode step of the reference 70B replica in @sec-performance-engineering-roofline. At a constant time per token, reasoning alone takes `{python} LogicScaling.steps_str` times as long as the one-token answer. A faster replica shortens both times in proportion. For a longer answer, the same reasoning budget adds a smaller fraction of the direct decode time. A search step that evaluates several candidates in parallel adds compute and KV residency without adding the same serial latency, which is why reasoning budgets must be stated in both time and capacity. At fleet scale, compute allocation weighs the measured quality gain against both the request deadline and the capacity the additional work consumes.
+**Systems insight**: The per-token time is a round figure chosen for easy arithmetic, more than ten times the bandwidth floor for a batch-one decode step of the reference 70B replica in @sec-performance-engineering-roofline. At a constant time per token, reasoning alone takes `{python} LogicScaling.steps_str` times as long as the one-token answer. A faster replica shortens both times in proportion. For a longer answer, the same reasoning budget adds a smaller fraction of the direct decode time. A search step that evaluates several candidates in parallel adds compute and KV residency without adding the same serial latency, which is why reasoning budgets must be stated in both time and capacity. At fleet scale, compute allocation weighs the measured quality gain against both the request deadline and the capacity the additional work consumes.
 
 :::
 
@@ -3107,6 +3243,13 @@ class KVCacheWallInputs:
     check(long_context_tokens == 128_000, "The chart ends at 128 thousand tokens per request.")
     check(weights + batch_example_kv > hbm, "Batch 2 at 128K context must exceed one H100")
     check(15 < batch_largest_wall_k < 20, "fig-alt says batch 8 hits the capacity line near 17K tokens")
+    check(model.kv_heads == 8, "Prose: eight KV heads")
+    check(round(hbm_cap_gb) == 80, "Prose: 80 GB ceiling")
+    check(round(weights_gb) == 35, "Prose: 35 GB weight band")
+    check(batch_example == 2, "Prose: two-request footprint")
+    check(batch_largest == 8, "Prose: eight-request crossing")
+    check(weights + long_context_k * kv_per_1k < hbm, "Prose: batch one remains below capacity")
+    check(long_context_k * kv_per_1k >= 0.9 * (hbm - weights), "Prose: one long request consumes nearly all remaining HBM")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weights_gb_str = fmt_memory(weights, unit=GB, precision=0, commas=False)
@@ -3289,6 +3432,11 @@ class KVCacheCapacityEstimator:
         max_batch * kv_cache_full <= available_kv < (max_batch + 1) * kv_cache_full,
         "The KV budget must fit the reported batch but no additional request.",
     )
+    check(round(available_kv_display) == 526, "Prose: 526 GB KV budget")
+    check(total_hbm.to("GiB").magnitude == 640, "Prose: 640 GiB physical node capacity")
+    check(n_layers == 80, "Prose: 80 layers")
+    check(n_kv_heads == 8, "Prose: eight KV heads")
+    check(d_head == 128, "Prose: 128-wide heads")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     available_kv_gb_str = fmt_memory(available_kv, unit=GB, precision=1, commas=False)
@@ -3383,6 +3531,7 @@ class InternalFragmentation:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.9 < idle_share < 1, "Short outputs should leave most of the reservation idle")
+    check(max_tokens == 4096, "Prose: 4,096-token reservation")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     max_tokens_str = fmt_int(max_tokens, commas=True)
@@ -3758,6 +3907,10 @@ class PrefixCachingAnalysis:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(kv_cached < kv_no_cache, "Cached must be smaller than uncached")
     check(memory_reduction_pct_val > 70, "Prefix caching should give substantial savings (>70%)")
+    check(n_layers == 80, "Prose: 80 layers")
+    check(hidden_dim == 64 * 128, "Prose: 64 heads of width 128 in the KV payload")
+    check(bytes_per_element == 2, "Prose: FP16 state width")
+    check(_model.heads == 64, "Prose: 64 full attention heads")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tokens_per_user_str = fmt_count(tokens_per_user, label="token")
@@ -3855,6 +4008,11 @@ class KVCacheCalc:
 
     check(kv_fp16 > 5 * GB, f"KV cache should be substantial, got {kv_fp16.to(GB).magnitude:.1f} GB")
     check(abs((gqa_kv_fp16 / (kv_fp16 / 8)).to("").magnitude - 1) < 1e-6, "GQA cache should be 8x smaller than MHA baseline")
+    check(kv_layers == 80, "Prose: 80 layers")
+    check(kv_head_dim == 128, "Prose: 128-wide heads")
+    check(kv_seq_len == 4096, "Prose: 4096-token context")
+    check(batch8_kv_fp16 >= h100_mem, "Prose: eight caches exhaust HBM")
+    check(gqa_kv_heads == 8, "Prose: eight displayed GQA heads")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kv_fp16_gb_str = fmt_memory(kv_fp16, unit=GB, precision=1, commas=False)
@@ -3967,6 +4125,20 @@ class PrecisionDividend:
     )
     check(abs(gqa_dividend / mha_dividend - 1) < 0.02, "Whole-request rounding should keep the dividends within two percent of each other")
     check(7 < gqa_max_batch_fp16 / max_batch_fp16 < 9, "Prose says the MHA replica admits roughly an eighth as many requests")
+    check(kv_int8_per_gpu * 2 == kv_fp16_per_gpu, "Prose: MHA cache halves")
+    check(gqa_kv_int8_per_gpu * 2 == gqa_kv_fp16_per_gpu, "Prose: GQA cache halves")
+    check(
+        abs(
+            (
+                (avail_kv_int4 / kv_int8_per_gpu) / (avail_kv_fp16 / kv_fp16_per_gpu)
+                - (avail_kv_int4 / gqa_kv_int8_per_gpu) / (avail_kv_fp16 / gqa_kv_fp16_per_gpu)
+            )
+            .to("")
+            .magnitude
+        )
+        < 1e-9,
+        "Prose: equal dividends before flooring",
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_mem_gb_str = fmt_memory_capacity(h100_mem, unit=GB, precision=0, commas=False)
     fp16_weight_per_gpu_gb_str = fmt_memory(fp16_weight_per_gpu, unit=GB, precision=1, commas=False)
@@ -4114,6 +4286,13 @@ class SpeculativeSpeedup:
     check(K == 5, "The acceptance comparison assumes five draft tokens.")
     check(1 < et_low < et_med < et_case < et_high < K + 1, "Expected output must rise with acceptance and stay within the round budget.")
     check(1 < sp_low < sp_med < sp_high, "All three examples should beat serial decoding, with less gain at lower acceptance.")
+    check(draft_cost_ratio == 1 / 20, "Prose: 20 times faster draft")
+    check(alpha_high == 0.9, "Prose: 90 percent high acceptance")
+    check(alpha_med == 0.7, "Prose: 70 percent medium acceptance")
+    check(alpha_low == 0.5, "Prose: 50 percent low acceptance")
+    check(round(sp_high, 1) == 3.7, "Prose: 3.7 times at high acceptance")
+    check(round(sp_med, 1) == 2.4, "Prose: 2.4 times at medium acceptance")
+    check(round(sp_low, 1) == 1.6, "Prose: 1.6 times at low acceptance")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sp_high_mult_str = fmt_multiple(sp_high, precision=1, commas=False)
@@ -5451,6 +5630,12 @@ class MoEEconomics:
     from mlsysim.fmt import check, fmt, fmt_int, fmt_memory
 
     check(compute_ratio > 5, f"MoE should give >5x compute reduction, got {compute_ratio:.1f}x")
+    check(round(moe_mem_fp16.to("GB").magnitude) == 1342, "Prose: 1342 GB resident")
+    check(round(dense_mem_fp16.to("GB").magnitude) == 800, "Prose: 800 GB dense")
+    check(round(moe_decode_bytes.to("GB").magnitude) == 74, "Prose: 74 GB active")
+    check(round(bw_ratio, 1) == 10.8, "Prose: 10.8 times traffic reduction")
+    check(_mixtral.active_experts_per_token < _mixtral.experts, "Prose: Mixtral uses a proper subset")
+    check(_moe.active_experts_per_token < _moe.experts, "Prose: DeepSeek uses a proper subset")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dense_mem_gb_str = fmt_memory(dense_mem_fp16, unit=GB, precision=0, commas=False)
@@ -5526,6 +5711,7 @@ class MoECapacityPlan:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(nodes_needed == 2, f"Expected two nodes, got {nodes_needed}")
     check(0.5 * millisecond < total_decode < 2.0 * millisecond, f"Expected ~1ms, got {total_decode.to(millisecond).magnitude:.2f} ms")
+    check(n_gpus == nodes_needed * node_gpus, "Prose: read split uses the provisioned cluster")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     read_per_gpu_gb_str = fmt_memory(read_per_gpu, unit=GB, precision=1, commas=False)
     t_read_ms_str = fmt_time(t_read, millisecond, precision=2, commas=False)
@@ -5619,6 +5805,7 @@ class Mixtral8x7BSpec:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(replicated_bytes > h100_mem, "Replicated FP16 Mixtral must exceed one H100")
     check(ep_bytes_per_gpu < h100_mem / 2, "4-way expert parallelism must leave room for KV cache")
+    check(experts_per_gpu * ep_degree == _model.experts, "Prose: equal placement accounts for all experts")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_params_b_str = fmt_params(_model.parameters, scale="B", precision=1, commas=False)
@@ -5689,6 +5876,8 @@ class MetaEmbeddingScaleCheck:
     check(dense_int8 > storage, "Dense INT8 lower bound should exceed the stated storage total")
     check(effective_bytes_per_entity < min_dimension, "100 TB over 10T entities cannot hold a dense 128d INT8 vector per entity")
     check(storage >= 5 * table_size, "Platform resident tier should sit well above one model's embedding tables")
+    check(min_dimension == 128, "Prose: 128-dimensional lower endpoint")
+    check(2 * storage < dense_int8, "Prose: fewer than half fit dense INT8 vectors")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     storage_tb_str = fmt_memory(storage, unit=TB, precision=0, commas=False)
@@ -5796,6 +5985,7 @@ class InterconnectSpecs:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(nvlink.bandwidth_per_direction > 5 * pcie_bw, "Per-direction NVLink should exceed PCIe Gen5 by more than 5x")
+    check(round(eth_100g.bandwidth.to("Gbps").magnitude) == 100, "Prose: 100G Ethernet row")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_bw_str = fmt_bandwidth(nvlink.bandwidth_per_direction, unit=GB / second, precision=0, commas=False)
@@ -5880,6 +6070,7 @@ class ArchetypeBTailAtScale:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(tail_events_per_s >= 100, "Rare tail events should still occur hundreds of times per second")
+    check(p99_slo.to("ms").magnitude > 10, "Prose: end-to-end tail target exceeds ranking budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     p99_slo_ms_str = fmt_time(p99_slo, ms, precision=0, commas=False)
@@ -5928,15 +6119,16 @@ class FanoutTailBudget:
     check(0.62 < request_slow_prob < 0.64, "100 leaves at p99 should leave ~63% of requests slow")
     check(0.9e-4 < leaf_slow_budget < 1.1e-4, "Leaf slow budget should be ~0.01%")
     check(99.98 < leaf_percentile < 99.995, "Leaf target should sit near p99.99")
+    check(abs(leaf_slow_prob - 0.01) < 1e-12, "Prose: p99 leaf threshold")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     leaves_str = fmt_int(leaves, commas=False)
     request_slow_pct_str = fmt_percent(round(request_slow_prob, 2), precision=0, commas=False, style="prose")  # prose says "about"
     leaf_slow_budget_pct_str = fmt_percent(round(leaf_slow_budget, 4), precision=2, commas=False, style="prose")  # prose says "about"
 ```
 
-Judging routing by completed-request tail latency is hardest when one request must wait on multiple destinations at once. When a serving request fans out to `{python} FanoutTailBudget.leaves_str` backend shards that each meet their own p99 latency target independently, the assembled response misses that threshold about `{python} FanoutTailBudget.request_slow_pct_str` of the time. Many serving requests are not one call but a set of parallel sub-requests whose results must all return before the response can be assembled. Examples are a ranking query that scores candidates on many shards, a recommendation that looks up embeddings across tables, and a sharded model whose replicas must all finish a step. Because the request completes only when its slowest leaf returns, it inherits the tail of every leaf it touches, the way a series system fails when any one component fails. If each of $\SeriesComponentCount$ leaves independently exceeds its own latency threshold with probability $\IndependentEventProbability$, the request exceeds it with probability $1 - (1 - \IndependentEventProbability)^{\SeriesComponentCount}$.
+Judging routing by completed-request tail latency is hardest when one request must wait on multiple destinations at once. When a serving request fans out to `{python} FanoutTailBudget.leaves_str` backend shards with independent latencies and a common p99 threshold, the assembled response misses that threshold about `{python} FanoutTailBudget.request_slow_pct_str` of the time. Many serving requests are not one call but a set of parallel sub-requests whose results must all return before the response can be assembled. Examples are a ranking query that scores candidates on many shards, a recommendation that looks up embeddings across tables, and a sharded model whose replicas must all finish a step. Because the request completes only when its slowest leaf returns, it inherits the tail of every leaf it touches, the way a series system fails when any one component fails. If each of $\SeriesComponentCount$ leaves independently exceeds its own latency threshold with probability $\IndependentEventProbability$, the request exceeds it with probability $1 - (1 - \IndependentEventProbability)^{\SeriesComponentCount}$.
 
-Reading the same expression backward turns it into a budgeting rule. To keep the whole request within its p99 target, each of the `{python} FanoutTailBudget.leaves_str` leaves may be slow only about `{python} FanoutTailBudget.leaf_slow_budget_pct_str` of the time, so the leaf target moves from p99 to roughly p99.99. Fan-out width is therefore a tail-latency cost that the service pays per request, and the levers act on different terms. Fewer, larger shards lower $\SeriesComponentCount$. Queue-aware routing and isolation lower $\IndependentEventProbability$ by keeping leaves out of their own queueing tails. A deadline with a partial or default result, as in the search cascade of @sec-inference-scale-google-search-ranking-aab2, caps the damage when a leaf still misses. Hedged requests lower $\IndependentEventProbability$ further at the price of duplicated work. The independence assumption is optimistic, because a shared switch, host, or hot key slows many leaves together, so the measured composed tail is the quantity to budget, not the formula alone.
+Reading the same expression backward turns it into a budgeting rule. To keep the whole request within its p99 target, each of the `{python} FanoutTailBudget.leaves_str` leaves may be slow only about `{python} FanoutTailBudget.leaf_slow_budget_pct_str` of the time, so the leaf target moves from p99 to roughly p99.99. Fan-out width is therefore a tail-latency cost that the service pays per request, and the levers act on different terms. Fewer, larger shards lower $\SeriesComponentCount$. Queue-aware routing and isolation lower $\IndependentEventProbability$ by keeping leaves out of their own queueing tails. A deadline with a partial or default result, as in the search cascade of @sec-inference-scale-google-search-ranking-aab2, caps the damage when a leaf still misses. Hedged requests lower $\IndependentEventProbability$ further at the price of duplicated work. The independence assumption can fail because a shared switch, host, or hot key slows many leaves together, so the measured composed tail is the quantity to budget, not the formula alone.
 
 ::: {.column-margin .margin-pointer}
 ↩ The same independence model applied to storage reads, and hedged reads with their failure-domain placement, are established in @sec-storage-tier3-pfs.
@@ -6066,6 +6258,7 @@ class HeterogeneousGpuCluster:
     check(target_qps <= total_cap, "Target QPS must not exceed total cluster capacity")
     check(abs(n_h100 * h100_weight + n_a100 * a100_weight - 1) < 1e-9, "Per-GPU routing shares must sum to one")
     check(abs(h100_util - a100_util) < 1e-9, "Weighted routing must equalize utilization")
+    check(h100_util_equal < a100_util_equal, "Prose: round-robin loads A100s more heavily")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_weight_pct_str = fmt_percent(h100_weight, precision=1, commas=False, style='prose')
@@ -6513,6 +6706,10 @@ class NoisyNeighborImpact:
     check(other_seqs < base_seqs, "The burst must shrink the other tenants' batches")
     check(p99_high_ms < slo_ms, "Unprotected P99 in this scenario stays below the SLO")
     check(protected_p99_ms < p99_low_ms, "Quotas must protect the other tenants' latency")
+    check(pool_tenants == 3, "Prose: three KV tenants")
+    check(tenant_burst_qps > tenant_base_qps, "Prose: burst exceeds baseline")
+    check(throttled_qps < tenant_burst_qps, "Prose: quota constrains burst")
+    check(p99_low_ms <= p99_high_ms, "Prose: ordered p99 range")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kv_pool_gb_str = fmt_memory(kv_pool, unit=GB, precision=0, commas=False)
@@ -6541,7 +6738,7 @@ GPU memory contention\index{Resource contention!GPU memory} can limit admission 
 
 **Scenario**: An inference platform serves 10 tenants on shared H100 GPUs at `{python} NoisyNeighborImpact.tenant_base_qps_str` each under a `{python} NoisyNeighborImpact.slo_ms_str` p99 SLO. Tenant 3 bursts to `{python} NoisyNeighborImpact.tenant_burst_qps_str`, `{python} NoisyNeighborImpact.burst_mult_str` its baseline.
 
-**Diagnosis**: Without quotas, contention raises pool-wide p99 into the `{python} NoisyNeighborImpact.p99_low_ms_str` to `{python} NoisyNeighborImpact.p99_high_ms_str` range in this scenario, eroding every tenant's headroom while remaining within the stated target. With quotas, Tenant 3 is limited to `{python} NoisyNeighborImpact.tenant_throttled_qps_str` and the other tenants retain `{python} NoisyNeighborImpact.protected_p99_ms_str` p99. Throttling turns Tenant 3's excess into rejected or delayed requests, which are judged against Tenant 3's own contract rather than spread across the pool.
+**Diagnosis**: Without quotas, contention raises pool-wide p99 into the `{python} NoisyNeighborImpact.p99_low_ms_str` to `{python} NoisyNeighborImpact.p99_high_ms_str` range in this scenario, eroding pool-wide headroom while remaining within the stated target. With quotas, Tenant 3 is limited to `{python} NoisyNeighborImpact.tenant_throttled_qps_str` and the other tenants retain `{python} NoisyNeighborImpact.protected_p99_ms_str` p99. Throttling turns Tenant 3's excess into rejected or delayed requests, which are judged against Tenant 3's own contract rather than spread across the pool.
 
 **Systems lesson**: Shared capacity raises utilization only when it is coupled with isolation. Quotas turn pool-wide erosion of latency headroom into an admission decision confined to the tenant that caused it; without them, a larger burst or a tighter SLO turns the same erosion into violations across the pool.
 
@@ -6717,6 +6914,11 @@ class ColdStartTimeline:
         6.0 < t_cold.to("minute").magnitude < 7.5,
         f"Header and prose quote ~6.7 min cold start; ReplicaColdStartProfile moved ({t_cold.to('minute').magnitude:.2f} min)",
     )
+    check(6.5 <= t_cold.to("minute").magnitude < 7, "Prose: nearly seven minutes")
+    check(round(artifact.to("GB").magnitude) == 140, "Prose: cold-start artifact matches the 140 GB FP16 figure")
+    check(lead_min == 30, "Prose: 05:30 and 08:30 starts precede ramps by 30 minutes")
+    check(predictive_peak_replicas == 30, "Prose: 30 replicas at peak")
+    check(predictive_peak_replicas < reactive_peak_replicas, "Prose: predictive peak lower")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fetch_min_str = fmt_time(t_fetch, 'minute', precision=1, commas=False, style='word')
@@ -8131,6 +8333,9 @@ class ReplicaDecodeBudget:
     check(totals[0] / floor_ms > 10, "Baseline should sit more than an order of magnitude above the bandwidth floor")
     check(allreduce_per_collective_us > 10 * collective_estimate_us, "Budgeted AllReduce should exceed the launch-plus-transfer estimate")
     check(round_ms > tpot_target_ms > speculative_ms, "Prose says the round gap exceeds the target while the per-token average meets it")
+    check(tensor_parallel_degree == 8, "Prose: eight-way shard split")
+    check(tpot_target_ms == 50, "Prose: 50 ms target")
+    check(abs(spec.verify_time.to("ms").magnitude - totals[2]) < 1e-9, "Prose: verification equals tuned step")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tpot_target_ms_str = fmt_time(tpot_target_ms * ms, millisecond, precision=0, commas=False)
@@ -8183,7 +8388,7 @@ Starting from that baseline budget, the first experiment targets weight-read tra
 
 The second experiment targets\index{Operator fusion!case study} exposed attention, element-wise work, and launch gaps, using the single-replica levers of @sec-performance-engineering-kernel-levers. Assume a validated fused decode-attention kernel, the single-pass kernel over the KV cache of @sec-inference-scale-phase-asymmetry, reduces attention by `{python} ReplicaDecodeBudget.attention_cut_pct_str`, fusion reduces element-wise work to `{python} ReplicaDecodeBudget.fused_elementwise_ms_str`, and graph replay reduces launch and runtime overhead to `{python} ReplicaDecodeBudget.replay_overhead_ms_str`. These are scenario assumptions, and each intervention would be tested separately before the combination is retained. The step becomes `{python} ReplicaDecodeBudget.round2_total_ms_str`, inside the target with almost no slack, still about `{python} ReplicaDecodeBudget.final_over_floor_mult_str` above the baseline FP16 weight-streaming floor (and roughly `{python} ReplicaDecodeBudget.final_over_int4_floor_mult_str` above the `{python} ReplicaDecodeBudget.int4_floor_ms_str` INT4 weight-streaming floor).
 
-Communication remains `{python} ReplicaDecodeBudget.allreduce_ms_str`, unchanged in absolute time even as its share of the shorter step grows, and it costs far more than launch and transfer alone predict. Spread across the `{python} ReplicaDecodeBudget.allreduces_per_step_str` AllReduces of an `{python} ReplicaDecodeBudget.n_layers_str`-layer step, that interval implies about `{python} ReplicaDecodeBudget.allreduce_per_collective_us_str` per collective, against roughly `{python} ReplicaDecodeBudget.collective_estimate_us_str` of launch and transfer, or about `{python} ReplicaDecodeBudget.allreduce_estimate_ms_str` per step. The difference is the protocol and synchronization cost of small collectives that @sec-performance-engineering-overlap flags for measurement, and a trace that attributed it would make communication the next experiment.
+Communication remains `{python} ReplicaDecodeBudget.allreduce_ms_str`, unchanged in absolute time even as its share of the shorter step grows, and it costs far more than launch and transfer alone predict. Spread across the `{python} ReplicaDecodeBudget.allreduces_per_step_str` AllReduces of an `{python} ReplicaDecodeBudget.n_layers_str`-layer step, that interval implies about `{python} ReplicaDecodeBudget.allreduce_per_collective_us_str` per collective, against roughly `{python} ReplicaDecodeBudget.collective_estimate_us_str` of launch and transfer, or about `{python} ReplicaDecodeBudget.allreduce_estimate_ms_str` per step. The difference may reflect the protocol and synchronization cost of small collectives that @sec-performance-engineering-overlap flags for measurement, and a trace that attributed it would make communication the next experiment.
 
 The third experiment changes how much output each step yields. Assume a draft model proposes $\SpeculativeDraftLength=$ `{python} SpeculativeSpeedup.K_str` tokens in `{python} ReplicaDecodeBudget.draft_ms_str`, verification costs one round-two step, and each candidate is accepted independently with probability $\DraftTokenAcceptanceProbability=$ `{python} SpeculativeSpeedup.alpha_case_str`. @Eq-speculative-expected-tokens gives `{python} ReplicaDecodeBudget.emitted_str` tokens per round, so a `{python} ReplicaDecodeBudget.round_ms_str` round yields `{python} ReplicaDecodeBudget.speculative_ms_str` per emitted token, an amortized `{python} ReplicaDecodeBudget.speedup_str`-fold improvement in TPOT. The tokens, however, arrive in blocks. The gap between blocks is a whole round, `{python} ReplicaDecodeBudget.round_ms_str`, which exceeds the same `{python} ReplicaDecodeBudget.tpot_target_ms_str` if the endpoint also states it as a per-gap TBT target. Speculation thus meets an average-cadence contract with room to spare while missing a per-gap one on every round, which is why the TPOT and TBT targets of @sec-inference-scale-singlemachine-serving-insufficient-3f13 are stated separately. The gain also belongs to batch one; as the speculative-decoding policy in @sec-inference-scale-speculative-decoding-c438 warns, larger batches consume the spare compute that made verification cheap.
 
@@ -8204,11 +8409,11 @@ User request → Feature collection → Embedding lookup → Model inference →
 
 The hybrid sharding strategy\index{Embedding table!hybrid sharding} in lighthouse \ref{lhs-inference-embedding-sharding-at-meta} supplies the sparse path: replication protects hot entries, column sharding spreads warm-entry access, and row sharding places the cold tail. Feature-level batching then combines lookups across requests. The remaining design decision is where each stage runs. In the GPU-CPU hybrid architecture\index{Hardware specialization!GPU-CPU hybrid}, memory-rich CPU servers serve sparse embeddings while GPUs execute dense ranking. @Tbl-meta-dlrm-hybrid-hardware connects that placement to the end-to-end latency budget.
 
-| **Component**          | **Hardware** | **Latency** | **Throughput** |
-|:-----------------------|:------------:|:-----------:|:--------------:|
-| **Embedding lookup**   |  CPU + SSD   |     2 ms    | 50M lookups/s  |
-| **Feature processing** |     CPU      |     1 ms    |   10M ops/s    |
-| **Dense ranking**      |     GPU      |    1.5 ms   |  100K infs/s   |
+| **Component**          | **Hardware** |                    **Latency**                     |      **Throughput**     |
+|:-----------------------|:------------:|:--------------------------------------------------:|:-----------------------:|
+| **Embedding lookup**   |  CPU + SSD   | `{python} RecsysLatencyBreakdown.embedding_ms_str` | 50M lookups/s per shard |
+| **Feature processing** |     CPU      |  `{python} RecsysLatencyBreakdown.feature_ms_str`  |        10M ops/s        |
+| **Dense ranking**      |     GPU      |  `{python} RecsysLatencyBreakdown.ranking_ms_str`  |       100K infs/s       |
 
 : **Illustrative Hybrid CPU/GPU Architecture**: Illustrative hardware-workload mapping for the recommendation scenario. CPU + SSD handles the bandwidth-bound sparse path; CPU handles low-arithmetic-intensity feature processing; GPU handles the compute-dense ranking forward pass. The component budgets exclude queueing and response delivery; their sum alone does not establish the p99 target. {#tbl-meta-dlrm-hybrid-hardware tbl-colwidths="[32,22,16,30]"}
 
@@ -8303,6 +8508,10 @@ class RankingCascadeCost:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(final_eval_reduction == 10_000, "Final L3 evaluation reduction should be 10,000x")
     check(5_500 <= cost_reduction_rounded <= 5_600, "Rounded cascade cost reduction should be about 5,600x")
+    check(l0_budget_ms == 10, "Prose: L0 table budget")
+    check(l1_budget_ms == 20, "Prose: L1 table budget")
+    check(l2_budget_ms == 50, "Prose: L2 table budget")
+    check(l3_budget_ms == 100, "Prose: L3 table budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     final_eval_reduction_mult_str = fmt_multiple(final_eval_reduction, precision=0, commas=True)
