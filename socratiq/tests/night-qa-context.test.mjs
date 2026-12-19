@@ -58,7 +58,9 @@ test('embedded context button and keyboard mentions select context before sendin
     });
     await page.goto(`${origin}/qa/chapter/?PRIVATE_QUERY#PRIVATE_FRAGMENT`);
     const study = page.locator('#widget-chat-container');
-    await expect(study.getByRole('button', {name: 'Close study tools'})).toBeVisible();
+    // Each run starts with a cold Vite dependency cache. Allow for that
+    // first compilation while keeping the usual deadline for interactions.
+    await expect(study.getByRole('button', {name: 'Close study tools'})).toBeVisible({timeout: 20000});
     const citations = await page.evaluate(async () => {
       const {getCurrentPageUrl} = await import('/js/utils/textExtractor.js');
       return {url:getCurrentPageUrl(), text:window.textMap.sortedEntries.map(entry=>entry.text).join(' ')};
