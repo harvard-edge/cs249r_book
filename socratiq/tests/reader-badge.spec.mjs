@@ -1,6 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-import {achievements} from '../src_reader/progress/achievements.mjs';
+import {collection} from '../src_reader/progress/collection.mjs';
+import {createLedger} from '../src_reader/progress/ledger.mjs';
 
 test('badge preview and explicit PNG export omit the browsing URL and private data', async ({page}) => {
   await page.setViewportSize({width: 320, height: 640});
@@ -58,8 +59,9 @@ test('each earned badge has a distinct medal and a complete phone caption', asyn
   await page.setViewportSize({width: 320, height: 640});
   await page.goto('/vol1/chapter/');
   // Wire the entire catalog so an added badge must have matching artwork.
-  const names = achievements({everRead:false, attempted:0, best:0, practiceDays:0, chapters:0, recoveryDays:0})
-    .map(badge => badge.name);
+  const open = volume => createLedger(volume, {storage: null});
+  const names = collection('vol1', open('vol1'), open)().habits.map(badge => badge.name);
+  expect(names).toEqual(expect.arrayContaining(['Welcome back', 'Debugged it', 'Beyond the chapter']));
   const medals = await page.evaluate(async names => {
     const {showBadge} = await import('/badge.js');
     const designs = new Set();
@@ -67,8 +69,11 @@ test('each earned badge has a distinct medal and a complete phone caption', asyn
       showBadge({name, earned: true}, 'vol1');
       const dialog = document.querySelector('dialog.sq-badge[open]');
       const caption = dialog.querySelector('textarea');
+      const target = name === 'Beyond the chapter'
+        ? 'Machine Learning Systems\nhttps://mlsysbook.ai/'
+        : 'Machine Learning Systems, Volume I\nhttps://mlsysbook.ai/vol1/';
       if (!caption.value.includes('“' + name + '”') || caption.value.includes('SocratiQ') ||
-          !caption.value.endsWith('Machine Learning Systems, Volume I\nhttps://mlsysbook.ai/vol1/')) {
+          !caption.value.endsWith(target)) {
         throw new Error('Unexpected caption for ' + name);
       }
       if (caption.scrollHeight > caption.clientHeight || dialog.scrollWidth > dialog.clientWidth) {
@@ -76,11 +81,96 @@ test('each earned badge has a distinct medal and a complete phone caption', asyn
       }
       const medal = document.createElement('canvas');
       // Isolate the symbol from the badge name so text cannot mask duplicated icons.
-      medal.getContext('2d').drawImage(dialog.querySelector('canvas'), 790, 200, 220, 230, 0, 0, 100, 100);
+      medal.getContext('2d').drawImage(dialog.querySelector('canvas'), 770, 152, 326, 326, 0, 0, 100, 100);
       designs.add(medal.toDataURL());
       dialog.close();
     }
     return designs.size;
   }, names);
   expect(medals).toBe(names.length);
+});
+
+test('content shares use the public catalog even on another page with a private URL', async ({page}) => {
+  await page.setViewportSize({width: 320, height: 640});
+  await page.goto('/vol1/chapter/?PRIVATE_QUERY#PRIVATE_ANCHOR');
+  await page.evaluate(async () => {
+    const {showBadge} = await import('/badge.js');
+    const input = {kind: 'chapter', id: '13_model_serving', name: 'PRIVATE_NAME', title: 'PRIVATE_TITLE',
+      path: 'https://example.org/PRIVATE_PATH', earned: true, practiced: true, revisited: true};
+    showBadge({...input, earned: false}, 'vol1');
+    showBadge({...input, id: '__proto__'}, 'vol1');
+    showBadge({...input, kind: 'other'}, 'vol1');
+    showBadge(input, 'vol2');
+    showBadge(input, 'vol1');
+  });
+  const modal = page.getByRole('dialog', {name: 'Share badge'});
+  await expect(modal).toHaveCount(1);
+  await expect(modal.getByLabel('Caption')).toHaveValue(
+    'I earned the “Request Router” badge! I read, practiced and revisited this chapter.\n' +
+    'Model Serving · Machine Learning Systems, Volume I\nhttps://mlsysbook.ai/vol1/13_model_serving/13_model_serving.html');
+  await expect(modal.locator('canvas')).toHaveAttribute('aria-label', /^Request Router\. Model Serving/);
+  await expect(modal.getByText('Download PNG')).toBeEnabled();
+  expect(await modal.evaluate(el => {
+    const field = el.querySelector('textarea');
+    return el.scrollWidth <= el.clientWidth && field.scrollHeight <= field.clientHeight;
+  })).toBeTruthy();
+});
+
+test('collection shares honor scope, with caption fallback if encoding fails', async ({page}) => {
+  await page.goto('/vol1/chapter/');
+  const results = await page.evaluate(async () => {
+    const {showBadge} = await import('/badge.js');
+    HTMLCanvasElement.prototype.toBlob = callback => callback(null);
+    return [['part', 'vol1-foundations'], ['volume', 'vol1'], ['series', 'series']].map(([kind, id]) => {
+      showBadge({kind, id, earned: true}, 'vol1');
+      const modal = document.querySelector('dialog.sq-badge[open]');
+      const caption = modal.querySelector('textarea').value;
+      if (!modal.querySelector('[role=status]').textContent.includes('Image unavailable')) {
+        throw new Error('Missing fallback for ' + kind);
+      }
+      modal.close();
+      return caption;
+    });
+  });
+  expect(results[0]).toContain('https://mlsysbook.ai/vol1/parts/foundations_principles.html');
+  expect(results[1]).toMatch(/Volume I complete[\s\S]*https:\/\/mlsysbook.ai\/vol1\/$/);
+  expect(results[2]).toMatch(/Systems Scholar[\s\S]*https:\/\/mlsysbook.ai\/$/);
+});
+
+test('chapter illustrations are distinct and both upgrade pins fit at shelf and export sizes', async ({page}) => {
+  await page.goto('/vol1/chapter/');
+  const issues = await page.evaluate(async () => {
+    const {catalog, volumes} = await import('/catalog.mjs');
+    const {drawAward} = await import('/enamel.js');
+    const issues = [];
+    for (const volume of volumes.keys()) {
+      const designs = new Set();
+      for (const chapter of catalog(volume)) {
+        for (const size of [44, 326]) {
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = size + 4;
+          const ctx = canvas.getContext('2d', {willReadFrequently: true});
+          ctx.translate(2, 2);
+          const badge = {...chapter, kind: 'chapter', earned: true, practiced: true, revisited: true};
+          drawAward(ctx, size, badge, volume);
+          const id = [volume, chapter.id, size].join('/');
+          const pixels = ctx.getImageData(0, 0, size + 4, size + 4).data;
+          if (!pixels.some(value => value)) issues.push('empty ' + id);
+          for (let y = 0; y < size + 4; y++) {
+            for (let x = 0; x < size + 4; x++) {
+              if (x >= 2 && x < size + 2 && y >= 2 && y < size + 2) continue;
+              if (pixels[((size + 4) * y + x) * 4 + 3]) issues.push('overflow ' + id);
+            }
+          }
+          if (size === 44) {
+            const image = canvas.toDataURL();
+            if (designs.has(image)) issues.push('duplicate ' + id);
+            designs.add(image);
+          }
+        }
+      }
+    }
+    return [...new Set(issues)];
+  });
+  expect(issues).toEqual([]);
 });

@@ -20,10 +20,14 @@ For example, a learner might recognize “leave headroom” from the original ch
 
 [Hakulinen and colleagues](https://acris.aalto.fi/ws/portalfiles/portal/62500758/Hakulinen_4221_14385_1_PB.pdf) randomly varied badge visibility in a data structures course. The intervention changed how students worked. That finding supports examining behavior separately from learning. In an image annotation experiment, [Mekler and colleagues](https://www.sciencedirect.com/science/article/pii/S0747563215301229) observed more output without a corresponding improvement in intrinsic motivation.
 
-SocratiQ therefore reports reading marks and attempts separately. XP gives credit for trying even after a mistake. The first attempt rule limits repeated clicking for points. It still rewards a guess, and a reader can mark a section without reading it. A successful later attempt can earn a one-time bonus, including when the learner self-assesses. The same opportunity follows a first-try success or an immediate correction, so waiting to fix an error offers no advantage. The [achievement rules](../src_reader/progress/achievements.mjs) compute badges from the same history without adding another XP bonus.
+SocratiQ therefore reports reading marks and attempts separately. XP gives credit for trying even after a mistake. The first attempt rule limits repeated clicking for points. It still rewards a guess, and a reader can mark a section without reading it. A successful later attempt can earn a one-time bonus, including when the learner self-assesses. The same opportunity follows a first-try success or an immediate correction, so waiting to fix an error offers no advantage. Badges carry no additional XP. The reader records chapter completion when it can see the entire section checklist. This lets learners reopen a section for review without losing the chapter badge.
 
 | Badge family | What the design encourages | What the record cannot establish |
 | --- | --- | --- |
+| Chapter badges | Finish the tracked reading. A check mark records practice coverage and a star records a successful later recheck. Either can come first. | Reading marks are voluntary. A recheck can be self-assessed. Neither establishes mastery. |
+| Collection shields | Find the remaining chapters in a part, volume or series. | A complete collection says nothing about exam readiness. |
+| Welcome back and Debugged it | Resume after a gap or correct a missed graded item on a later day. | Why a learner paused or how they arrived at the answer. |
+| Beyond the chapter | Practice in different volumes on the same site. | Transfer of learning between subjects. |
 | First page and Curious | Take the first step in reading or practice. | Attention, effort or accuracy. |
 | In practice and Deep practice | Attempt different questions instead of replaying one for credit. | Depth of reasoning. Even a large count can reflect guessing. |
 | On a roll and Spaced out | Recognize consecutive activity and offer a separate goal for irregular schedules. | Spaced out tracks qualifying practice on distinct dates. The questions can cover entirely different topics. |

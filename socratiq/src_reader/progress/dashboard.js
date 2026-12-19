@@ -1,6 +1,6 @@
 import {withProgressLock} from './ledger.mjs';
 import {mountBackup} from './backup.js';
-import {medalIcon} from './medals.js';
+import {drawAward} from './enamel.js';
 import {showGuide} from '../guides.js';
 import {version} from '../version.js';
 import {showBadge} from './badge.js';
@@ -39,8 +39,12 @@ dialog.sq-panel {
 .sq-panel .sq-dash-next a {display:block;font-size:15px;line-height:1.4;margin:4px 0 0;text-decoration:underline;text-underline-offset:3px;color:var(--accent)!important;font-weight:650}
 .sq-panel .sq-award {display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
 .sq-panel .sq-award small,.sq-panel .sq-dash-note {display:block;font-size:13px;color:var(--muted)}
-.sq-panel .sq-medal {display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:#f0f3f7;color:#616d80;border:1px solid #d5dce4;box-sizing:border-box}
-.sq-panel .sq-medal[data-earned] {background:#fff2cd;color:#844615;border:1px solid #c38b35;box-shadow:inset 0 0 0 3px #fff9ea,inset 0 0 0 4px #efca7d}
+.sq-panel .sq-collection {margin:0;border-bottom:1px solid var(--line)}
+.sq-panel .sq-collection>summary {padding:12px 0;outline-offset:-1px}
+.sq-panel .sq-collection>summary small {color:var(--muted);font-size:13px;font-weight:500}
+.sq-panel .sq-collection .sq-award:last-child {border:0}
+.sq-panel .sq-habits {margin-top:16px}
+.sq-panel .sq-award .sq-stage {color:var(--accent);font-weight:650}
 .sq-panel .sq-dash-note {margin:16px 0 8px}
 .sq-panel .sq-dash-note.sq-dash-row {display:flex;flex-wrap:wrap;gap:4px 12px;margin:10px 0 0}
 .sq-panel .sq-dash-note>span {flex:1 1 220px}
@@ -96,8 +100,8 @@ function streakLabel(stats) {
   return stats.xp + ' XP · ' + (stats.streak ? stats.streak + '-day streak' : 'Start a streak');
 }
 
-export function showDashboard({panel, open, volume, home, chapters, ledger, resume, refresh, reviewLink, ui}) {
-  const {stats, label, attempted, total, reviews, otherReviews, continuation, practice} = refresh();
+export function showDashboard({panel, open, volume, home, chapters, ledger, resume, refresh, reviewLink, ui, awards}) {
+  const {stats, label, attempted, total, recalls, recalled, reviews, otherReviews, continuation, practice} = refresh();
   const close = ui('button', 'sq-dash-btn', 'Close');
   close.onclick = () => panel.close();
   const head = ui('div', 'sq-dash-head sq-dash-row');
@@ -121,7 +125,12 @@ export function showDashboard({panel, open, volume, home, chapters, ledger, resu
   if (stats.best) hero.append(ui('span', 'sq-personal', 'Personal best · ' + count(stats.best, 'day')));
 
   const next = ui('div', 'sq-dash-next');
-  if (!home) next.append(ui('div', '', label + (total ? ' · ' + attempted + ' of ' + total + ' questions practiced' : '')));
+  if (!home) {
+    const summary = [label];
+    if (total > recalls) summary.push((attempted - recalled) + ' of ' + (total - recalls) + ' self-checks tried');
+    if (recalls) summary.push(recalled + ' of ' + recalls + ' recall prompts tried');
+    next.append(ui('div', '', summary.join(' · ')));
+  }
   const saved = resume.load();
   const links = [...reviews.map(entry => reviewLink(entry)), ...otherReviews];
   const reading = continuation || saved;
@@ -180,7 +189,10 @@ export function showDashboard({panel, open, volume, home, chapters, ledger, resu
   const backup = ui('div', 'sq-backup-host');
   panel.append(backup);
   mountBackup(backup, volume, ledger.persistent);
-  appendBadges(panel, stats.badges, volume, ui);
+  const shelf = awards(stats);
+  appendCollection(panel, 'chapters', 'Chapter badges', shelf.chapters, volume, ui);
+  appendCollection(panel, 'milestones', 'Collection milestones', shelf.milestones, volume, ui);
+  appendHabits(panel, shelf.habits, volume, ui);
 
   const rules = ui('details', 'sq-dash-more');
   rules.append(ui('summary', '', 'How XP and streaks work'), ui('p', '',
@@ -207,14 +219,50 @@ export function showDashboard({panel, open, volume, home, chapters, ledger, resu
   panel.scrollTop = 0;
 }
 
+// Render at double density but choose fine details based on the display size.
+// The adjacent text always supplies the badge name and status.
+export function awardIcon(badge, volume, size) {
+  const canvas = document.createElement('canvas');
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.width = canvas.height = size * 2;
+  canvas.style.width = canvas.style.height = size + 'px';
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.scale(2, 2);
+    drawAward(ctx, size, badge, volume);
+  }
+  return canvas;
+}
+
+// Pin this chapter, then follow book order. Defer the gallery of canvases until
+// the learner opens it, leaving backups and habit awards within easy reach.
+function appendCollection(panel, group, label, badges, volume, ui) {
+  if (!badges.length) return;
+  const shelf = ui('details', 'sq-dash-more sq-collection sq-' + group);
+  const heading = ui('summary', '', label);
+  const earned = badges.filter(b => b.earned).length;
+  heading.append(ui('small', '', ' · ' + earned + ' of ' + badges.length + ' earned'));
+  shelf.append(heading);
+  shelf.ontoggle = () => {
+    if (!shelf.open) return;
+    shelf.ontoggle = null;
+    if (group === 'chapters') shelf.append(ui('p', '',
+      'Mark every section read to earn a badge. Try all self-checks to add a checkmark. If there are no quizzes, use section recall. Answer correctly or recall again on a later day to add a star.'));
+    const current = group === 'chapters' && badges.find(b => location.pathname.endsWith(b.path));
+    if (current) shelf.append(awardRow(current, volume, ui));
+    for (const badge of badges) if (badge !== current) shelf.append(awardRow(badge, volume, ui));
+  };
+  panel.append(shelf);
+}
+
 // Earned cards stay directly shareable. Surface a few reachable goals before
 // the rest so a growing catalog never hides the controls behind a long list.
-function appendBadges(panel, badges, volume, ui) {
+function appendHabits(panel, badges, volume, ui) {
   const earned = badges.filter(badge => badge.earned);
   const pending = badges.filter(badge => !badge.earned);
   pending.sort((a, b) => b.current / b.target - a.current / a.target);
-  const heading = ui('div', 'sq-dash-row');
-  heading.append(ui('strong', '', 'Badges'), ui('span', 'sq-kicker', earned.length + ' of ' + badges.length + ' earned'));
+  const heading = ui('div', 'sq-dash-row sq-habits');
+  heading.append(ui('strong', '', 'Habit badges'), ui('span', 'sq-kicker', earned.length + ' of ' + badges.length + ' earned'));
   panel.append(heading);
   for (const badge of earned) panel.append(awardRow(badge, volume, ui));
   const featured = earned.length ? 2 : 3;
@@ -229,14 +277,19 @@ function appendBadges(panel, badges, volume, ui) {
 
 function awardRow(badge, volume, ui) {
   const row = ui('div', 'sq-award');
-  const medal = ui('span', 'sq-medal');
-  medal.setAttribute('aria-hidden', 'true');
-  medal.append(medalIcon(badge.name));
+  row.dataset.kind = badge.kind || 'habit';
+  row.dataset.earned = String(badge.earned);
   const text = ui('div', '');
-  text.append(ui('strong', '', badge.name), ui('small', '', badge.description));
-  row.append(medal, text);
+  text.append(ui('strong', '', badge.name));
+  if (badge.title) text.append(ui('small', '', badge.title));
+  if (badge.kind === 'chapter' && badge.earned) {
+    const marks = ['Read', badge.practiced && 'Practiced', badge.revisited && 'Revisited'];
+    text.append(ui('small', 'sq-stage', marks.filter(Boolean).join(' · ')));
+  } else if (badge.description && badge.description !== badge.title) {
+    text.append(ui('small', '', badge.description));
+  }
+  row.append(awardIcon(badge, volume, 44), text);
   if (badge.earned) {
-    medal.dataset.earned = '';
     const share = ui('button', 'sq-dash-btn', 'Share');
     share.setAttribute('aria-label', 'Share ' + badge.name);
     share.onclick = () => {

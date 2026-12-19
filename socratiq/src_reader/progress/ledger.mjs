@@ -51,6 +51,112 @@ function earlier(a, b) {
   return a == null ? b : b == null ? a : Math.min(a, b);
 }
 
+// Chapter completion is observed while the full chapter is mounted. Stored
+// sections alone cannot tell us how many other sections were never visited.
+export function validChapter(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === 2 && typeof value.practiced === 'boolean' &&
+    typeof value.revisited === 'boolean';
+}
+
+// Upgrades may be recorded on a different row than the underlying activity.
+// Include retired questions because revising a chapter keeps past credit.
+export function unsupportedUpgrades(sections) {
+  const attempts = new Set(), recoveries = new Set();
+  for (const section of sections) {
+    const path = section.key.split('#', 1)[0];
+    for (const item of section.items.values()) {
+      if (item.firstAttempt != null) attempts.add(path);
+      if (item.recovery != null) recoveries.add(path);
+    }
+  }
+  return sections.filter(section => {
+    const path = section.key.split('#', 1)[0];
+    return (section.chapter?.practiced && !attempts.has(path)) ||
+      (section.chapter?.revisited && !recoveries.has(path));
+  });
+}
+
+export function validCorrection(item) {
+  return item.corrected === true && /^q-[a-z0-9]{1,16}$/.test(item.key) &&
+    (item.result === 'correct' || (item.result === 'missed' && validDay(item.lastMiss))) &&
+    validDay(item.recovery) && validDay(item.firstAttempt) && item.recovery > item.firstAttempt;
+}
+
+function combineChapter(a, b) {
+  return {practiced: a?.practiced || b.practiced, revisited: a?.revisited || b.revisited};
+}
+
+// An older open tab rewrites v1 rows without the optional milestone fields.
+// Mirror only those fields, never answers or text. Canonical paths let the
+// same record survive both preview and published deployments.
+export const awardsKey = volume => 'socratiq_awards_v1:' + volume;
+
+function canonical(key, volume) {
+  const i = key.indexOf('/' + volume + '/');
+  return i < 0 ? key : key.slice(i);
+}
+
+export function awardMirror(rows, volume) {
+  const stamps = [];
+  // An old tab can reset a volume and recreate the first row on the same
+  // calendar day. Require evidence for every previously read section.
+  const sections = new Map();
+  for (const row of rows) {
+    if (!validDay(row.firstRead)) continue;
+    const [path, id] = canonical(row.key, volume).split('#');
+    if (!sections.has(path)) sections.set(path, []);
+    sections.get(path).push([id, row.firstRead]);
+  }
+  for (const {key, firstRead, chapter, items} of rows) {
+    const corrections = items.filter(i => i.corrected).map(({key, firstAttempt, recovery}) =>
+      ({key, firstAttempt, recovery}));
+    if (chapter || corrections.length) {
+      const path = canonical(key, volume);
+      const reads = chapter ? sections.get(path.split('#')[0]) : undefined;
+      stamps.push({key: path, reads, chapter, corrections});
+    }
+  }
+  return stamps.length ? JSON.stringify(stamps) : null;
+}
+
+// Never create activity or override inline fields. Ignore orphaned or damaged
+// hints so they cannot disable the primary ledger or leak extra data on export.
+export function recoverAwards(rows, volume, raw) {
+  if (!raw) return;
+  let stamps;
+  try { stamps = new Map(JSON.parse(raw).map(s => [s.key, s])); } catch { return; }
+  const recovered = new Set();
+  const reads = new Map();
+  for (const row of rows) {
+    if (typeof row?.key === 'string' && validDay(row.firstRead)) reads.set(canonical(row.key, volume), row.firstRead);
+  }
+  for (const row of rows) {
+    if (typeof row?.key !== 'string' || !Array.isArray(row.items)) continue;
+    const stamp = stamps.get(canonical(row.key, volume));
+    if (!stamp) continue;
+    const path = canonical(row.key, volume).split('#')[0];
+    if (row.chapter === undefined && validDay(row.firstRead) && validChapter(stamp.chapter) &&
+        Array.isArray(stamp.reads) && stamp.reads.length && stamp.reads.every(pair =>
+          Array.isArray(pair) && typeof pair[0] === 'string' && validDay(pair[1]) &&
+          reads.get(path + '#' + pair[0]) === pair[1])) {
+      row.chapter = stamp.chapter;
+      recovered.add(row);
+    }
+    if (!Array.isArray(stamp.corrections)) continue;
+    const corrections = new Map(stamp.corrections.map(i => [i?.key, i]));
+    for (const item of row.items) {
+      const old = corrections.get(item?.key);
+      if (old && item && item.corrected === undefined && old.firstAttempt === item.firstAttempt &&
+          old.recovery === item.recovery && validCorrection({...item, corrected: true})) item.corrected = true;
+    }
+  }
+  if (recovered.size) {
+    const usable = rows.filter(r => typeof r?.key === 'string' && Array.isArray(r.items) && r.items.every(Boolean));
+    for (const row of unsupportedUpgrades(usable)) if (recovered.has(row)) delete row.chapter;
+  }
+}
+
 // Older records used the full deployment path. A mirror and its root book
 // share a ledger, so resolve both to the current path before counting or
 // exporting. Distinct aliases can be merged. Exact duplicates remain invalid.
@@ -60,6 +166,9 @@ export function rebaseSections(rows, volume, prefix) {
   const segment = '/' + volume + '/';
   for (const row of rows) {
     if (typeof row?.key !== 'string' || names.has(row.key)) return rows;
+    // Validate the original claims before merging can replace their evidence.
+    if (row.chapter !== undefined && (!validDay(row.firstRead) || !validChapter(row.chapter))) return rows;
+    if (!Array.isArray(row.items) || row.items.some(i => i?.corrected !== undefined && !validCorrection(i))) return rows;
     names.add(row.key);
     const start = row.key.indexOf(segment);
     const key = start < 0 ? row.key : prefix + row.key.slice(start);
@@ -68,7 +177,7 @@ export function rebaseSections(rows, volume, prefix) {
       result.set(key, {...row, key});
       continue;
     }
-    if (!Array.isArray(previous.items) || !Array.isArray(row.items)) return rows;
+    if (row.chapter) previous.chapter = combineChapter(previous.chapter, row.chapter);
     previous.read ||= row.read;
     previous.firstRead = earlier(previous.firstRead, row.firstRead);
     if (!previous.title && row.title) previous.title = row.title;
@@ -83,6 +192,7 @@ export function rebaseSections(rows, volume, prefix) {
         // override an attempt, and each first attempt or recovery counts once.
         const chosen = old.result === 'missed' || item.result === 'reviewed' ? old : item;
         items.set(item.key, {...chosen,
+          ...(old.corrected || item.corrected ? {corrected: true} : {}),
           firstAttempt: earlier(old.firstAttempt, item.firstAttempt),
           recovery: earlier(old.recovery, item.recovery) ?? null,
           lastMiss: chosen.result === 'missed' && (old.lastMiss != null || item.lastMiss != null)
@@ -96,19 +206,23 @@ export function rebaseSections(rows, volume, prefix) {
 
 // Keep readable activity available on this page. If anything could not be
 // decoded, a later write would discard the original records, so stop saving.
-function decode(raw, damaged, volume, prefix) {
+function decode(raw, damaged, volume, prefix, mirror) {
   const sections = new Map();
   if (raw === null) return sections;
   let entries;
   try { entries = JSON.parse(raw); } catch { damaged(); return sections; }
   if (!Array.isArray(entries)) { damaged(); return sections; }
-  for (const entry of rebaseSections(entries, volume, prefix)) {
+  entries = rebaseSections(entries, volume, prefix);
+  recoverAwards(entries, volume, mirror);
+  for (const entry of entries) {
     if (typeof entry?.key !== 'string' || !Array.isArray(entry.items) || sections.has(entry.key)) {
       damaged();
       continue;
     }
     const firstRead = validDay(entry.firstRead) ? entry.firstRead : null;
     if ((entry.firstRead != null && firstRead === null) || (entry.read && firstRead === null)) damaged();
+    const completed = firstRead !== null && validChapter(entry.chapter);
+    if (entry.chapter !== undefined && !completed) damaged();
     const items = new Map();
     for (const item of entry.items) {
       if (typeof item?.key !== 'string' || !outcomes.has(item.result) || items.has(item.key)
@@ -116,15 +230,25 @@ function decode(raw, damaged, volume, prefix) {
         damaged();
         continue;
       }
+      const corrected = validCorrection(item);
+      if (item.corrected !== undefined && !corrected) damaged();
       items.set(item.key, {key: item.key, result: item.result,
         ...(validDay(item.recheckAfter) ? {recheckAfter: item.recheckAfter} : {}),
+        ...(corrected ? {corrected: true} : {}),
         ...(item.inactive === true ? {inactive: true} : {}),
         firstAttempt: item.result === 'reviewed' ? null : item.firstAttempt,
         lastMiss: item.result === 'missed' && validDay(item.lastMiss) ? item.lastMiss : null,
         recovery: item.result !== 'reviewed' && validDay(item.recovery) && item.recovery > item.firstAttempt
           ? item.recovery : null});
     }
-    sections.set(entry.key, {key: entry.key, title: typeof entry.title === 'string' ? entry.title.slice(0, 160) : '', read: firstRead !== null && entry.read === true, firstRead, items});
+    sections.set(entry.key, {key: entry.key,
+      title: typeof entry.title === 'string' ? entry.title.slice(0, 160) : '',
+      read: firstRead !== null && entry.read === true, firstRead, items,
+      ...(completed ? {chapter: entry.chapter} : {})});
+  }
+  for (const section of unsupportedUpgrades([...sections.values()])) {
+    damaged();
+    delete section.chapter;
   }
   return sections;
 }
@@ -136,7 +260,7 @@ function summarize(sections, today) {
   const practiceDays = new Set();
   const recoveryDays = new Set();
   const chapters = new Set();
-  let everRead = false;
+  let everRead = false, debugged = false, welcome = false;
   let xp = 0, weeklyXP = 0, read = 0, attempted = 0;
   function credit(day, points) {
     if (day === null) return;
@@ -153,6 +277,7 @@ function summarize(sections, today) {
     for (const item of section.items.values()) {
       if (item.firstAttempt === null) continue;
       attempted++;
+      if (item.corrected) debugged = true;
       if (chapter) chapters.add(chapter);
       practiceDays.add(item.firstAttempt);
       credit(item.firstAttempt, 5);
@@ -166,6 +291,7 @@ function summarize(sections, today) {
 
   let streak = 0, best = 0, previous;
   for (const day of [...days].filter(day => day <= today).sort((a, b) => a - b)) {
+    if (previous !== undefined && day - previous >= 7) welcome = true;
     streak = day === previous + 1 ? streak + 1 : 1;
     best = Math.max(best, streak);
     previous = day;
@@ -176,24 +302,30 @@ function summarize(sections, today) {
     everRead, attempted, best, practiceDays: practiceDays.size,
     chapters: chapters.size, recoveryDays: recoveryDays.size,
   });
-  return {streak, best, xp, weeklyXP, week, badges, read, attempted};
+  return {streak, best, xp, weeklyXP, week, badges, read, attempted, welcome, debugged};
 }
 
 // Reload changed data before each operation so an idle tab does not overwrite
 // another tab's progress. Keep working in memory if the browser blocks writes.
 export function createLedger(volume, {storage = browserStorage(), now = () => new Date()} = {}) {
   const key = 'socratiq_ledger_v1:' + volume;
-  const prefix = (globalThis.location?.pathname ?? '').split('/' + volume + '/')[0];
+  // Cross-volume summaries read other volumes while on the active book's page.
+  const pathname = globalThis.location?.pathname ?? '';
+  const start = pathname.indexOf('/' + volume + '/');
+  const prefix = start < 0 ? '' : pathname.slice(0, start);
   let persistent = Boolean(storage);
-  let cached = null;
+  const companion = awardsKey(volume);
+  let cached = null, mirror = null;
   let sections = new Map();
 
   function refresh() {
     if (!persistent) return;
     try {
       const raw = storage.getItem(key);
-      if (raw !== cached) {
-        sections = decode(raw, () => { persistent = false; }, volume, prefix);
+      const hints = storage.getItem(companion);
+      if (raw !== cached || hints !== mirror) {
+        mirror = hints;
+        sections = decode(raw, () => { persistent = false; }, volume, prefix, mirror);
         cached = raw;
       }
     } catch { persistent = false; }
@@ -209,8 +341,25 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
     sections.set(sectionKey, section);
     if (!persistent) return;
     try {
-      cached = JSON.stringify([...sections.values()].map(s => ({...s, items: [...s.items.values()]})));
-      storage.setItem(key, cached);
+      const rows = [...sections.values()].map(s => ({...s, items: [...s.items.values()]}));
+      cached = JSON.stringify(rows);
+      try { storage.setItem(key, cached); }
+      catch (error) {
+        // Give primary activity priority when the optional mirror fills storage.
+        if (!mirror || error.name !== 'QuotaExceededError') throw error;
+        storage.removeItem(companion);
+        try { storage.setItem(key, cached); }
+        catch (retry) { storage.setItem(companion, mirror); throw retry; }
+        mirror = null;
+      }
+      const next = awardMirror(rows, volume);
+      if (next !== mirror) {
+        try {
+          if (next) storage.setItem(companion, next);
+          else storage.removeItem(companion);
+          mirror = next;
+        } catch { /* The complete record is already saved inline. */ }
+      }
     } catch { persistent = false; }
   }
 
@@ -221,6 +370,50 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
       const section = sections.get(sectionKey);
       const answers = section ? Object.fromEntries([...section.items].map(([k, item]) => [k, item.result])) : {};
       return {read: section?.read ?? false, answers};
+    },
+    // Call after the marks and checks for the page are reconciled. Preserve
+    // milestones across later edits, section reordering and manual unmarks.
+    recordChapter(entries) {
+      if (!entries.length) return;
+      const path = entries[0].key.split('#', 1)[0];
+      if (!path || !entries.every(e => e.key.startsWith(path + '#'))) return;
+      return withProgressLock(() => {
+        refresh();
+        const stamp = [...sections.values()].find(s => s.chapter && s.key.startsWith(path + '#'));
+        if (!stamp && !entries.every(e => sections.get(e.key)?.read)) return;
+        const structured = entries.some(e => e.items.some(id => id !== 'recall'));
+        let count = 0, practiced = true, revisited = false;
+        for (const entry of entries) {
+          const section = sections.get(entry.key);
+          for (const id of entry.items) {
+            const item = section?.items.get(id);
+            if (item?.recovery != null) revisited = true;
+            if (structured && id === 'recall') continue;
+            if (item?.firstAttempt == null) practiced = false;
+            count++;
+          }
+        }
+        const chapter = combineChapter(stamp?.chapter, {practiced: count > 0 && practiced, revisited});
+        if (stamp && stamp.chapter.practiced === chapter.practiced && stamp.chapter.revisited === chapter.revisited) return;
+        return update(stamp?.key ?? entries[0].key, section => {
+          section.chapter = chapter;
+          return true;
+        });
+      });
+    },
+    chapterAwards() {
+      refresh();
+      const awards = new Map();
+      for (const section of sections.values()) {
+        if (!section.chapter) continue;
+        const path = section.key.split('#', 1)[0];
+        awards.set(path, combineChapter(awards.get(path), section.chapter));
+      }
+      return [...awards].map(([path, flags]) => ({path, ...flags}));
+    },
+    habits() {
+      const {welcome, debugged} = this.stats();
+      return {welcome, debugged};
     },
     mark(sectionKey, read) {
       return update(sectionKey, section => {
@@ -289,6 +482,13 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
         if (success && after !== null && today > after && today > firstAttempt) recovery ??= today;
         if (previous?.result === result && previous.lastMiss === lastMiss && previous.recovery === recovery) return false;
         const item = {key: itemKey, result, firstAttempt, lastMiss, recovery};
+        // Distinguish a later correction from an ordinary successful recheck.
+        // Earlier data does not imply that the learner ever missed a question.
+        const correction = result === 'correct' && previous?.result === 'missed' &&
+          after !== null && today > after && today > firstAttempt;
+        if ((previous?.corrected || correction) && validCorrection({...item, corrected: true})) {
+          item.corrected = true;
+        }
         if (success && !recovery && today > firstAttempt) item.recheckAfter = today;
         section.items.set(itemKey, item);
         return true;
@@ -301,8 +501,8 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
     reset() {
       if (!writing) return withProgressLock(() => this.reset());
       sections.clear();
-      cached = null;
-      try { storage.removeItem(key); persistent = true; } catch { persistent = false; }
+      cached = mirror = null;
+      try { storage.removeItem(companion); storage.removeItem(key); persistent = true; } catch { persistent = false; }
       return persistent;
     },
   };

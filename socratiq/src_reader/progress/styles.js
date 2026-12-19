@@ -58,9 +58,12 @@ export const progressStyles = `
 .sq-next {margin-inline-start:auto;max-width:100%;font-weight:600}
 .sq-reward {flex:1 0 100%;display:grid;gap:6px}
 .sq-unlocked {
-  display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;background:#fff6df;border:1px solid #edd497;
+  display:grid;gap:8px;background:#fff6df;border:1px solid #edd497;
   padding:9px 14px;border-radius:10px;color:#55390f
 }
+.sq-new-award {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sq-new-award>div {flex:1 1 100px;overflow-wrap:anywhere}
+.sq-new-award strong {display:block}
 .sq-unlocked span {font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.6px}
 .sq-unlocked strong {font-size:16px}
 .sq-unlocked button {margin-inline-start:auto;border-color:#ae8b50}
@@ -85,8 +88,8 @@ export const progressStyles = `
   .sq-end .sq-reward {order:3}
   .sq-end .sq-undo + .sq-count {flex:1 0 100%}
   .sq-end .sq-undo ~ .sq-view {order:1;margin-inline-start:auto}
-  .sq-end .sq-unlocked {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;padding:10px}
-  .sq-end .sq-unlocked button {grid-column:2;grid-row:1/3}
+  .sq-end .sq-unlocked {padding:10px}
+  .sq-end .sq-unlocked button {flex:auto}
   .sq-end .sq-unlocked span {font-size:10px}
   .sq-next {width:100%}
   .sq-next .sq-jump {width:100%;text-align:center}

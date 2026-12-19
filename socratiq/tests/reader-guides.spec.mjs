@@ -56,3 +56,14 @@ test('switching provider clears the draft key and consent before connecting', as
   await expect(draft).toHaveValue('');
   await expect(remember).not.toBeChecked();
 });
+
+test('the opt-in chapter guide highlights the shelf without expanding it', async ({page}) => {
+  await page.goto('/vol1/13_model_serving/13_model_serving.html');
+  await page.getByRole('button', {name: 'My progress'}).click();
+  await opener(page).click();
+  const topic = guide(page).locator('details').filter({hasText: 'Collect chapter badges'});
+  await topic.locator('summary').click();
+  await topic.getByRole('button', {name: 'Show me'}).click();
+  await expect(page.locator('.sq-chapters > summary')).toBeFocused();
+  await expect(page.locator('.sq-chapters')).not.toHaveAttribute('open', '');
+});

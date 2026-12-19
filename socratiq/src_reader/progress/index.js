@@ -1,7 +1,9 @@
 import {createLedger, withProgressLock} from './ledger.mjs';
 import {mountChecks, syncChecks} from './checkpoints.js';
 import {wireNavigation, reviewLink as reviewAnchor} from './navigation.js';
-import {showDashboard, watchCalendar} from './dashboard.js';
+import {collection, chapterAt, newlyEarned} from './collection.mjs';
+import {accentFor} from './enamel.js';
+import {awardIcon, showDashboard, watchCalendar} from './dashboard.js';
 import {showBadge} from './badge.js';
 import {progressStyles} from './styles.js';
 
@@ -126,7 +128,9 @@ export function mountProgress(volume) {
   const ledger = createLedger(volume);
   const chapters = chapterLinks(volume);
   const resume = bookmark(volume, chapters);
-  const accent = {vol1: '#8e1537', vol2: '#1f407a', vol3: '#581c87', vol4: '#065f46'}[volume] || '#28516c';
+  const chapter = chapterAt(volume, location.pathname);
+  const awards = collection(volume, ledger);
+  const accent = accentFor(volume);
   document.documentElement.style.setProperty('--sq-accent', accent);
   const bar = ui('div', 'sq-track sq-overview');
   bar.setAttribute('role', 'region');
@@ -196,7 +200,7 @@ export function mountProgress(volume) {
     const progress = ui('button', 'sq-view', 'View progress');
     progress.setAttribute('aria-haspopup', 'dialog');
     progress.onclick = launch;
-    const reward = ui('div', 'sq-reward');
+    const reward = ui('div', 'sq-track sq-reward');
     reward.setAttribute('aria-live', 'polite');
     footer.append(mark, status, progress, next, reward);
     section.append(footer);
@@ -221,7 +225,7 @@ export function mountProgress(volume) {
   let lastMarked;
   function refresh() {
     const stats = ledger.stats();
-    let read = 0, attempted = 0, total = 0;
+    let read = 0, attempted = 0, total = 0, recalls = 0, recalled = 0;
     const reviews = [];
     let untried;
     for (const entry of entries) {
@@ -243,6 +247,10 @@ export function mountProgress(volume) {
 
       if (missed) reviews.push(entry);
       if (tried < entry.items.length) untried ??= entry;
+      if (entry.items.includes('recall')) {
+        recalls++;
+        if (answers.recall && answers.recall !== 'reviewed') recalled++;
+      }
       attempted += tried;
       total += entry.items.length;
       entry.status.textContent = [done ? '✓ Read' : '', entry.items.length ? tried + '/' + entry.items.length + ' practiced' : '',
@@ -304,49 +312,73 @@ export function mountProgress(volume) {
         }
       }
     }
-    return {stats, label, attempted, total, reviews, otherReviews, continuation, practice};
+    return {stats, label, attempted, total, recalls, recalled, reviews, otherReviews, continuation, practice};
   }
 
-  let previous = ledger.stats();
-  function celebrate(entry) {
+  let previous = awards();
+  let lastXP = ledger.stats().xp;
+  function celebrate(entry, question) {
+    if (chapter) ledger.recordChapter(entries);
     const {stats} = refresh();
-    if (stats.xp > previous.xp) entry.status.append(' · +' + (stats.xp - previous.xp) + ' XP');
-    entry.reward.replaceChildren();
-    const unlocked = stats.badges.filter((b, i) => b.earned && !previous.badges[i]?.earned);
-    previous = stats;
+    if (stats.xp > lastXP) entry.status.append(' · +' + (stats.xp - lastXP) + ' XP');
+    lastXP = stats.xp;
+    const current = awards(stats);
+    const unlocked = newlyEarned(previous, current);
+    previous = current;
+    if (!unlocked.length) return;
+    for (const other of entries) other.reward.replaceChildren();
+    // Place the announcement beside the triggering question, even on a phone
+    // where the next prompt can be several screens away from the footer.
+    if (question) question.querySelector('.sq-check').after(entry.reward);
+    else entry.mark.parentElement.append(entry.reward);
+    const award = ui('div', 'sq-unlocked');
     for (const badge of unlocked) {
-      const award = ui('div', 'sq-unlocked');
-      const label = ui('strong', '', badge.name);
+      const row = ui('div', 'sq-new-award');
+      const title = ui('div', '');
+      const marks = ['Read', badge.practiced && 'Practiced', badge.revisited && 'Revisited'];
+      const label = badge.kind === 'chapter' ? marks.filter(Boolean).join(' · ') : 'Badge earned';
+      title.append(ui('span', '', label), ui('strong', '', badge.name));
       const share = ui('button', 'sq-action', 'Share badge');
       share.setAttribute('aria-label', 'Share badge · ' + badge.name);
-      share.onclick = () => showBadge(badge, volume);
-      award.append(ui('span', '', 'Badge earned'), label, share);
-      entry.reward.append(award);
+      share.onclick = () => {
+        share.focus({preventScroll: true});
+        showBadge(badge, volume);
+      };
+      row.append(awardIcon(badge, volume, 42), title, share);
+      award.append(row);
     }
+    entry.reward.append(award);
   }
   for (const entry of entries) {
-    const onChange = () => {
+    const onChange = question => {
       // Reviewing a finished section must not replace the next unread bookmark.
       if (!entry.read) resume.save(entry);
-      celebrate(entry);
+      celebrate(entry, question);
     };
     entry.items = mountChecks(entry.section, entry.key, ledger, onChange);
     // Legacy chapters have a question list and a separate answer link, but
     // no machine-readable key. Offer recall without inferring a correct answer.
     // Keep an existing recall task reachable after structured quizzes arrive.
     if (!entry.items.length || ledger.get(entry.key).answers.recall) mountRecall(entry, ledger, onChange);
-    entry.mark.onclick = () => withProgressLock(() => {
+    entry.mark.onclick = () => {
+      // Two clicks queued behind the same lock have the same intent.
       const done = !entry.read;
-      ledger.mark(entry.key, done);
-      lastMarked = done ? entry : null;
-      const next = entries.slice(entries.indexOf(entry) + 1).find(e => !ledger.get(e.key).read)
-        || entries.find(e => !ledger.get(e.key).read);
-      resume.save(done ? next : entry, nextChapter);
-      celebrate(entry);
-    });
+      return withProgressLock(() => {
+        if (ledger.get(entry.key).read === done) return;
+        ledger.mark(entry.key, done);
+        lastMarked = done ? entry : null;
+        const next = entries.slice(entries.indexOf(entry) + 1).find(e => !ledger.get(e.key).read)
+          || entries.find(e => !ledger.get(e.key).read);
+        resume.save(done ? next : entry, nextChapter);
+        celebrate(entry);
+      });
+    };
   }
   withProgressLock(() => {
     for (const entry of entries) ledger.reconcileQuestions(entry.key, entry.items.filter(k => k !== 'recall'));
+    // Backfill previously completed chapters without replaying old celebrations.
+    if (chapter) ledger.recordChapter(entries);
+    previous = awards();
     refresh();
   });
   wireNavigation(entries, panel);
@@ -374,18 +406,19 @@ export function mountProgress(volume) {
       entry.reward.replaceChildren();
       syncChecks(entry.section, ledger.get(entry.key).answers);
     }
-    previous = refresh().stats;
+    lastXP = refresh().stats.xp;
+    previous = awards();
   }
   window.addEventListener('pageshow', reconcile);
   window.addEventListener('storage', event => {
     if (event.key === 'socratiq_resume_v1:' + volume) updateResume();
-    if (!event.key || event.key === 'socratiq_ledger_v1:' + volume) {
+    if (!event.key || /^socratiq_(ledger|awards)_v1:/.test(event.key)) {
       if (panel.open) panel.close();
       reconcile();
     }
   });
   function launch(event) {
-    showDashboard({panel, open: event.currentTarget, volume, home, chapters, ledger, resume, refresh, reviewLink, ui});
+    showDashboard({panel, awards, open: event.currentTarget, volume, home, chapters, ledger, resume, refresh, reviewLink, ui});
   }
   open.onclick = launch;
   watchCalendar(panel, refresh);

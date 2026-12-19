@@ -27,6 +27,8 @@ const topics = {
     'Review a miss now. After a correct answer or self-assessment, look for Practice again on a later local day. Try without the book first. A successful recheck earns a bonus once per question, even if you got it right the first time.', '.sq-dash-next a[href*="#sq-practice-"]'],
   rewards: ['Reading progress', 'XP, streaks and badges',
     'Earn XP for a first reading mark or first attempt. Answer correctly or recall it on a later day for a one-time bonus. Earning XP on consecutive local days builds your streak. Badges recognize participation. Choose Share on an earned badge to preview the card, download it or copy its caption. Nothing posts automatically.', '.sq-award button'],
+  chapterAwards: ['Reading progress', 'Collect chapter badges',
+    'Mark every tracked section as read to collect the chapter badge. Try all chapter questions to add a practice check. If there are no questions, try recall in each section. A successful retry on a later day adds a star, including self-assessed recall. These marks describe study activity. Open My progress to see chapter badges and collection milestones.', '.sq-chapters > summary'],
   league: ['Reading progress', 'Weekly leaderboard with friends',
     'Open Weekly leaderboard and choose an alias. Exchange score codes with friends studying the same volume. Paste an updated code to refresh a score. Scores are self-reported and restart each Monday. Leave leaderboard removes the local board without erasing reading progress.', '.sq-dash-board > summary'],
   backup: ['Reading progress', 'Back up and restore progress',

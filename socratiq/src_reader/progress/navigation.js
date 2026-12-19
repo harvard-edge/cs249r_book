@@ -74,7 +74,18 @@ export function wireNavigation(entries, panel) {
         event.shiftKey || event.altKey || anchor.origin !== location.origin ||
         anchor.pathname !== location.pathname || !anchor.hash) return;
     if (panel.open) panel.close();
-    requestAnimationFrame(() => arrive(anchor.hash));
+    // Firefox can perform its native focus reset after the next animation
+    // frame. Wait for the actual navigation before focusing the new target.
+    const hash = anchor.hash;
+    const origin = document.activeElement;
+    const focusTarget = () => requestAnimationFrame(() => {
+      // Do not interrupt a learner who already moved to the next control.
+      const active = document.activeElement;
+      if (active !== origin && active !== anchor && active?.matches('button,input,textarea,select,summary,a[href]')) return;
+      if (location.hash === hash) arrive(hash);
+    });
+    if (location.hash === hash) focusTarget();
+    else window.addEventListener('hashchange', focusTarget, {once: true});
   });
   if (location.hash) {
     const hash = location.hash;

@@ -1,5 +1,12 @@
 # SocratiQ browser changes
 
+## 1.2.0 — release candidate
+
+- Collect an illustrated badge for each completed chapter. Add a check for practice and a star for a successful later visit. Read a part, volume or the full series to collect its shield.
+- Celebrate returning after a break, correcting a missed question on a later day and practicing across volumes. Combine simultaneous awards into a single announcement.
+- Include chapter milestones in local progress backups. Reopen previously completed chapters to credit them. Earlier backups remain readable.
+- Share an illustrated card with a public link to the relevant chapter, part, volume or series. The new chapter guide appears in Guides without restarting the tour.
+
 ## 1.1.2 — release candidate
 
 - Lead shared badges with the learning activity and book title. Keep each link on the public volume because readers can earn a badge across chapters and share it later.

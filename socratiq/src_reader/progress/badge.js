@@ -1,8 +1,5 @@
-import {drawMedal} from './medals.js';
-
-// Only the public volume and earned badge leave the page. Never use location.href,
-// a stored profile, quiz answers, or an external image service to draw the card.
-const accents = {vol1: '#8e1537', vol2: '#1f407a', vol3: '#581c87', vol4: '#065f46'};
+import {drawAward, accentFor} from './enamel.js';
+import {catalog, parts, volumes} from './catalog.mjs';
 
 const milestones = {
   'First page': 'Marked my first section as read',
@@ -13,72 +10,87 @@ const milestones = {
   'Spaced out': 'Practiced on four different days',
   'Connections': 'Practiced across three chapters',
   'Comeback': 'Completed rechecks on three different days',
+  'Welcome back': 'Returned to study after a week or more',
+  'Debugged it': 'Corrected a missed check on a later day',
+  'Beyond the chapter': 'Practiced in two volumes',
   'Deep practice': 'Practiced 25 different questions',
 };
 
 const bookTitle = 'Machine Learning Systems';
-const volumeNumber = volume => ({vol1: 'I', vol2: 'II', vol3: 'III', vol4: 'IV'}[volume] || volume.slice(3));
+const volumeNumber = volume => volumes.get(volume)?.numeral ?? volume.slice(3);
+
+// Rebuild the public record from trusted IDs. Never share a title, a URL or a
+// passage from the browser location, a backup, or the learner's private notes.
+function publicAward(input, volume) {
+  if (input?.earned !== true || typeof volume !== 'string' || !/^vol[1-9]\d{0,2}$/.test(volume)) return;
+  const {kind = 'habit', id, name} = input;
+  const base = {kind, earned: true, path: '/' + volume + '/'};
+  if (kind === 'habit' && typeof name === 'string' && Object.hasOwn(milestones, name)) {
+    return {...base, name, action: milestones[name], path: name === 'Beyond the chapter' ? '/' : base.path};
+  }
+  if (kind === 'volume' && id === volume && volumes.has(volume)) {
+    return {...base, id, name: 'Volume ' + volumeNumber(volume) + ' complete',
+      action: 'Read every required chapter in this volume'};
+  }
+  if (kind === 'series' && id === 'series') {
+    return {...base, id, path: '/', name: 'Systems Scholar', action: 'Read every volume in the series'};
+  }
+  if (kind !== 'chapter' && kind !== 'part') return;
+  const source = kind === 'chapter' ? catalog(volume) : parts(volume);
+  const entry = source.find(item => item.id === id);
+  if (!entry) return;
+  if (kind === 'part') return {...base, ...entry, action: 'Read every required chapter in this part'};
+  const practiced = input.practiced === true;
+  const revisited = input.revisited === true;
+  const action = practiced && revisited ? 'Read, practiced and revisited this chapter'
+    : practiced ? 'Read and practiced this chapter'
+    : revisited ? 'Read and revisited this chapter' : 'Read this chapter';
+  return {...base, ...entry, practiced, revisited, action};
+}
 
 function drawCard(canvas, badge, volume, accent) {
   const ctx = canvas.getContext('2d');
-  const gold = '#ffdb89', ivory = '#fff9eb';
-  const wash = ctx.createLinearGradient(0, 0, 1200, 630);
-  wash.addColorStop(0, '#151723');
-  wash.addColorStop(1, accent);
-  ctx.fillStyle = wash;
+  const series = badge.path === '/';
+  ctx.fillStyle = '#fcfaf4';
   ctx.fillRect(0, 0, 1200, 630);
-  ctx.strokeStyle = '#ffffff55';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(36, 36, 1128, 558);
-  ctx.fillStyle = gold;
-  ctx.fillRect(90, 153, 74, 4);
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 0, 24, 630);
+  ctx.fillStyle = '#d1cec7';
+  ctx.fillRect(92, 138, 1018, 2);
+  ctx.fillRect(92, 492, 1018, 2);
 
-  ctx.save();
-  ctx.translate(902, 315);
-  function disc(radius, color) {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(0, 0, radius, 0, 2 * Math.PI);
-    ctx.fill();
-  }
-  for (let i = 0; i < 72; i++) {
-    ctx.rotate(Math.PI / 36);
-    ctx.fillStyle = i % 3 ? '#ffdb8977' : gold;
-    ctx.fillRect(-1, 180, 2, i % 3 ? 15 : 39);
-  }
-  disc(166, gold);
-  disc(161, accent);
-  disc(151, gold);
-  disc(148, '#191924');
-  drawMedal(ctx, badge.name, gold, ivory);
-  ctx.restore();
-
-  function line(text, font, y, color = ivory) {
+  function line(text, font, y, color = '#182536', width = 650, x = 92) {
     ctx.fillStyle = color;
     ctx.font = font;
     // Scale type uniformly so a longer title never distorts the letterforms.
-    const scale = Math.min(1, 565 / ctx.measureText(text).width);
+    const scale = Math.min(1, width / ctx.measureText(text).width);
     ctx.save();
-    ctx.translate(90, y);
+    ctx.translate(x, y);
     ctx.scale(scale, scale);
     ctx.fillText(text, 0, 0);
     ctx.restore();
   }
-  line(bookTitle, 'bold 30px system-ui', 117);
-  line('BADGE EARNED     ·     VOLUME ' + volumeNumber(volume), 'bold 22px system-ui', 235, gold);
-  line(badge.name, 'bold 92px Georgia, serif', 340);
-  line(milestones[badge.name], '31px system-ui', 413);
-  line('mlsysbook.ai/' + volume + '/', '25px system-ui', 538, gold);
+  line(bookTitle, 'bold 46px Georgia, serif', 102, '#182536', 1018);
+  const scope = series ? 'BOOK SERIES' : 'VOLUME ' + volumeNumber(volume);
+  line(scope + '     /     BADGE EARNED', 'bold 24px system-ui', 232, accent);
+  line(badge.name, 'bold 102px Georgia, serif', 351);
+  line(badge.action, '33px system-ui', 426, '#354555');
+  const subject = badge.title || (series ? 'Machine Learning Systems series' : volumes.get(volume)?.title || scope);
+  line(subject, '500 28px system-ui', 565, '#26374a', 710);
+  line('mlsysbook.ai/' + (series ? '' : volume + '/'), 'bold 25px system-ui', 565, accent, 260, 850);
+  ctx.translate(770, 152);
+  drawAward(ctx, 326, badge, volume);
 }
 
-export function showBadge(badge, volume) {
-  if (badge?.earned !== true || !Object.hasOwn(milestones, badge.name) || !/^vol[1-9]\d*$/.test(volume)) return;
+export function showBadge(input, volume) {
+  const badge = publicAward(input, volume);
+  if (!badge) return;
   const dialog = document.createElement('dialog');
   dialog.className = 'sq-badge';
   dialog.setAttribute('data-sq-ui', '');
   dialog.setAttribute('data-socratiq-ignore', '');
   dialog.setAttribute('aria-label', 'Share badge');
-  dialog.style.setProperty('--badge-accent', accents[volume] || '#343551');
+  dialog.style.setProperty('--badge-accent', accentFor(volume));
   dialog.innerHTML = `
     <style>
       dialog.sq-badge {color-scheme:light;color:#19243a;background:white;font:15px/1.5 system-ui;
@@ -101,10 +113,15 @@ export function showBadge(badge, volume) {
       .sq-badge button[data-primary]:enabled {background:var(--badge-accent);color:white;border-color:transparent}
       .sq-badge button:disabled {opacity:.6;cursor:default}
       .sq-badge [role=status]:not(:empty) {display:block;margin-top:12px}
+      @media(max-width:420px) {
+        .sq-badge .sq-badge-actions button {padding:8px 5px;font-size:14px}
+        .sq-badge textarea {font-size:15px;line-height:1.35;padding:8px 5px;margin-bottom:10px}
+        .sq-badge .sq-badge-note {font-size:13px;margin-bottom:10px}
+      }
     </style>
     <div><strong>Share badge</strong><button type="button" autofocus>Close</button></div>
     <canvas width="1200" height="630" role="img"></canvas>
-    <span class="sq-badge-note">Only your badge and book volume appear on the card. You choose where to share it.</span>
+    <span class="sq-badge-note">Your name, scores and answers stay private.</span>
     <label>Caption<textarea readonly rows="3"></textarea></label>
     <div class="sq-badge-actions"><button type="button" data-primary disabled>Download PNG</button>
     <button type="button">Copy caption</button>
@@ -114,13 +131,16 @@ export function showBadge(badge, volume) {
   const caption = dialog.querySelector('textarea');
   const status = dialog.querySelector('[role=status]');
   const canvas = dialog.querySelector('canvas');
-  const book = bookTitle + ', Volume ' + volumeNumber(volume);
+  const book = badge.path === '/' ? bookTitle : bookTitle + ', Volume ' + volumeNumber(volume);
   const title = badge.name + ' · ' + book;
-  canvas.setAttribute('aria-label', title + '. ' + (milestones[badge.name]));
-  // A badge can be shared from a different chapter days after it was earned.
-  // The public volume is the stable destination for these milestones.
-  const action = milestones[badge.name];
-  caption.value = `I ${action[0].toLowerCase()}${action.slice(1)} and earned the “${badge.name}” badge!\n${book}\nhttps://mlsysbook.ai/${volume}/`;
+  const subject = badge.title ? badge.title + ' · ' + book : book;
+  canvas.setAttribute('aria-label', [badge.name, subject, badge.action].join('. '));
+  const action = badge.action;
+  const detail = action[0].toLowerCase() + action.slice(1);
+  const message = badge.kind === 'chapter'
+    ? `I earned the “${badge.name}” badge! I ${detail}.`
+    : `I ${detail} and earned the “${badge.name}” badge!`;
+  caption.value = `${message}\n${subject}\nhttps://mlsysbook.ai${badge.path}`;
   copy.onclick = async () => {
     try {
       await navigator.clipboard.writeText(caption.value);

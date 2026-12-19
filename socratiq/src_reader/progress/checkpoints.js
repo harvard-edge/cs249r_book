@@ -254,7 +254,7 @@ export function mountChecks(sectionElement, sectionKey, ledger, onChange) {
     const view = enhance(item, reveal, keys.length, answers[key], result => {
       ledger.answer(sectionKey, key, result, sectionElement.querySelector('h2')?.textContent.trim());
       updateSummary(sectionElement, ledger.get(sectionKey).answers);
-      onChange();
+      onChange(item);
     });
     view.key = key;
     mounted.set(item, view);

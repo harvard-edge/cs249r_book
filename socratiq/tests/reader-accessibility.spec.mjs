@@ -70,3 +70,20 @@ test('reading progress, leaderboard and social badge preview support accessible 
   await page.getByRole('button', {name:'Share First page'}).click();
   expect(await violations(page, '.sq-badge')).toEqual([]);
 });
+
+test('chapter celebrations and expanded collections are accessible on a phone', async ({page}) => {
+  await page.setViewportSize({width: 360, height: 740});
+  await page.goto('/vol1/13_model_serving/13_model_serving.html');
+  for (const id of ['inversion', 'queuing', 'summary']) {
+    const section = page.locator('#sec-' + id);
+    await section.getByRole('button', {name: 'Mark as read', exact: true}).click();
+    await expect(section.getByRole('button', {name: 'Mark as unread', exact: true})).toBeVisible();
+  }
+  await expect(page.getByRole('button', {name: 'Share badge · Request Router'})).toBeVisible();
+  expect(await violations(page, '.sq-unlocked')).toEqual([]);
+  await page.getByRole('button', {name: 'My progress', exact: true}).click();
+  await page.locator('.sq-chapters > summary').click();
+  await page.locator('.sq-milestones > summary').click();
+  await expect(page.locator('.sq-chapters .sq-award').first()).toContainText('Request Router');
+  expect(await violations(page, '.sq-panel')).toEqual([]);
+});

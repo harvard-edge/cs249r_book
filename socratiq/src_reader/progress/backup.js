@@ -1,4 +1,4 @@
-import {rebaseSections, withProgressLock} from './ledger.mjs';
+import {awardMirror, awardsKey, recoverAwards, rebaseSections, unsupportedUpgrades, validChapter, validCorrection, withProgressLock} from './ledger.mjs';
 
 // The file represents activity, never computed XP or badge claims. Replaying
 // the ledger after reload applies the same rules as opening a chapter normally.
@@ -9,7 +9,7 @@ const volumeID = /^vol[1-9]\d{0,2}$/;
 const sectionID = /^sec-[\w.-]{1,256}$/;
 const itemID = /^(recall|q-[a-z0-9]{1,16})$/;
 const outcomes = ['reviewed', 'correct', 'missed', 'practice'];
-const keys = volume => ['socratiq_ledger_v1:' + volume, 'socratiq_resume_v1:' + volume];
+const keys = volume => ['socratiq_ledger_v1:' + volume, 'socratiq_resume_v1:' + volume, awardsKey(volume)];
 const snapshot = volume => keys(volume).map(key => localStorage.getItem(key));
 
 function requireValid(ok) {
@@ -30,7 +30,8 @@ function title(text) {
 }
 
 function validateItem(item) {
-  fields(item, ['key', 'result', 'firstAttempt', 'lastMiss', 'recovery', 'inactive', 'recheckAfter']);
+  fields(item, ['key', 'result', 'firstAttempt', 'lastMiss', 'recovery', 'inactive', 'recheckAfter', 'corrected']);
+  if ('corrected' in item) requireValid(validCorrection(item));
   if ('recheckAfter' in item) requireValid(day(item.recheckAfter) && day(item.firstAttempt));
   if ('inactive' in item) requireValid(item.inactive === true && item.result !== 'reviewed' && item.key !== 'recall');
   requireValid(typeof item.key === 'string' && itemID.test(item.key) && outcomes.includes(item.result));
@@ -62,19 +63,23 @@ function chapterPath(path, volume, prefix) {
   return prefix + path.slice(path.indexOf('/' + volume + '/'));
 }
 
+function validateSection(entry, volume, prefix) {
+  fields(entry, ['key', 'title', 'read', 'firstRead', 'items', 'chapter']);
+  if ('chapter' in entry) requireValid(day(entry.firstRead) && validChapter(entry.chapter));
+  requireValid(typeof entry.key === 'string' && typeof entry.read === 'boolean');
+  const [path, id, extra] = entry.key.split('#');
+  requireValid(extra === undefined && id && sectionID.test(id));
+  entry.key = chapterPath(path, volume, prefix) + '#' + id;
+  if ('title' in entry) title(entry.title);
+  requireValid(day(entry.firstRead) || (!entry.read && entry.firstRead === null));
+  eachUnique(entry.items, 256, validateItem);
+}
+
 function validateVolume(book, prefix) {
   fields(book, ['key', 'sections', 'resume']);
   requireValid(typeof book.key === 'string' && volumeID.test(book.key));
-  eachUnique(book.sections, 5000, entry => {
-    fields(entry, ['key', 'title', 'read', 'firstRead', 'items']);
-    requireValid(typeof entry.key === 'string' && typeof entry.read === 'boolean');
-    const [path, id, extra] = entry.key.split('#');
-    requireValid(extra === undefined && id && sectionID.test(id));
-    entry.key = chapterPath(path, book.key, prefix) + '#' + id;
-    if ('title' in entry) title(entry.title);
-    requireValid(day(entry.firstRead) || (!entry.read && entry.firstRead === null));
-    eachUnique(entry.items, 256, validateItem);
-  });
+  eachUnique(book.sections, 5000, entry => validateSection(entry, book.key, prefix));
+  requireValid(!unsupportedUpgrades(book.sections).length);
   if (book.resume !== null) {
     fields(book.resume, ['path', 'id', 'title']);
     title(book.resume.title);
@@ -104,7 +109,7 @@ function collect(prefix) {
     if (match) names.add(match[1]);
   }
   for (const key of [...names].sort()) {
-    const [ledger, resume] = snapshot(key);
+    const [ledger, resume, mirror] = snapshot(key);
     try {
       const sections = JSON.parse(ledger ?? '[]');
       if (Array.isArray(sections) && !sections.length && !resume) continue;
@@ -116,9 +121,10 @@ function collect(prefix) {
       const paths = new Set(sections.map(entry => entry.key));
       requireValid(paths.size === sections.length);
       for (const entry of sections) {
-        validateVolume({key, sections: [{...entry}], resume: null}, prefix);
+        validateSection({...entry}, key, prefix);
       }
       const book = {key, sections: rebaseSections(sections, key, prefix), resume: bookmark};
+      recoverAwards(book.sections, key, mirror);
       validateVolume(book, prefix);
       volumes.push(book);
     } catch {
@@ -144,7 +150,8 @@ function write(key, value) {
 function replace(selected) {
   const changes = [];
   for (const {book, before} of selected) {
-    const after = [JSON.stringify(book.sections), book.resume ? JSON.stringify(book.resume) : null];
+    const after = [JSON.stringify(book.sections), book.resume ? JSON.stringify(book.resume) : null,
+      awardMirror(book.sections, book.key)];
     for (const [i, key] of keys(book.key).entries()) {
       if (localStorage.getItem(key) !== before[i]) return 'Progress changed. Choose the file again to refresh the preview.';
       changes.push({key, old: before[i], value: after[i], delta: (after[i]?.length || 0) - (before[i]?.length || 0)});

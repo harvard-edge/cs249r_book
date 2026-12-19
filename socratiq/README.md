@@ -242,6 +242,15 @@ XP on consecutive local calendar days extends the streak. The current
 streak remains available through the day after the last activity. The
 personal best and earned badges survive a gap.
 
+In **My progress**, circular badges recognize study habits. Hexagonal
+badges identify individual chapters. Mark every tracked section read to
+earn the chapter badge. Attempt all built-in questions to add a check mark,
+or use each section's recall prompt if the chapter has no built-in questions.
+One successful later-day recheck adds a star independently, including
+self-assessed recall. A shield requires all the chapter badges in a part,
+volume or series. Neither upgrade is required. Reopen a previously completed
+chapter to register its badge from older reading marks.
+
 The optional **Weekly leaderboard** compares self-reported snapshots.
 Choose an alias and exchange codes with friends in the same volume.
 Copy the code or use the device share sheet if available.
@@ -251,15 +260,15 @@ Scores can be edited by the sender, so avoid using them for credit or prizes.
 **Leave leaderboard** removes the alias and scores without erasing progress.
 
 Earned badges open a local preview. The learner may download the PNG, copy
-the caption or invoke native file sharing where supported. The card contains
-the achievement and public volume URL. No name, answers or browsing parameters
+the caption or invoke native file sharing where supported. A chapter badge caption
+links to the public chapter. No name, answers or browsing parameters
 are included. Nothing is posted automatically.
 
 Choose **Guides** in the reader or dashboard to search by task. **Show me**
 focuses an available control without activating it. A new topic gets a label
 inside Guides. Readers can clear the labels without repeating onboarding.
 
-Reading marks, section titles, outcomes, activity dates, bookmarks and
+Reading marks, chapter completions, outcomes, section titles, dates, bookmarks and
 leaderboard snapshots use browser local storage. They do not sync between
 devices or appear in Study tools exports. Clearing site data erases them.
 Clearing only cached web files normally leaves local storage intact. Before

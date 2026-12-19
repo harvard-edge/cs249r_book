@@ -38,6 +38,12 @@ From `socratiq/`, use Node 22 and the committed lockfile. Choose a stable
 compatible features, and major for incompatible embed or storage changes.
 Plan a backward-compatible data migration before releasing any storage change.
 A JavaScript rollback cannot undo modifications to browser storage.
+Before testing an upgrade or rollback, download progress from the current
+reader and close older book tabs. Older versions can discard award fields
+when saving and may reject newer backups. The current reader can open
+earlier progress files. Reopen each completed chapter once to credit marks
+that predate chapter badges. The compatibility copy is best effort when
+storage is full and cannot reconstruct missing historical corrections.
 
 ```sh
 npm ci
