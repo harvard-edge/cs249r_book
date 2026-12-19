@@ -1825,6 +1825,8 @@ At the center, all three questions must be answered together. Data selection and
 ↪ How pruning shrinks a model's memory footprint, and why its effect on speed depends on the sparsity pattern the hardware can exploit, is developed in @sec-model-compression-pruning-d1cb.
 :::
 
+The D·A·M triad locates where coupled bottlenecks sit, but locating an axis is only qualitative. Answering the two halves of the dual mandate requires measuring both how quickly predictions fail when the data axis shifts and where execution time goes on the machine, beginning with silent quality loss after deployment.
+
 ## When ML Systems Fail Silently {#sec-introduction-ml-vs-traditional-software-e19a}
 
 ```{python}
@@ -1873,7 +1875,7 @@ class PedestrianRecallDrift:
     frames_per_window_str = fmt_int(frames_per_window, commas=False)
 ```
 
-Even when every component executes without error, a shift on the data axis can still degrade predictions silently. That vulnerability governs the first half of the dual mandate: keeping learned behavior trustworthy after deployment. In an automotive driver-assistance system, diagnostic trouble codes and hardware watchdog timers expose hardware or communication faults, yet they do not measure how often a perception model detects pedestrians. When seasonal conditions introduce low-angle winter sunlight, heavy precipitation, or bulky clothing underrepresented in training, pedestrian recall can decline from `{python} PedestrianRecallDrift.recall_before_pct_str` to `{python} PedestrianRecallDrift.recall_after_pct_str` even while the accelerator processes images at full frame rate without raising a hardware fault.
+In an automotive driver-assistance system, diagnostic trouble codes and hardware watchdog timers expose hardware or communication faults, yet they do not measure how often a perception model detects pedestrians. When seasonal conditions introduce low-angle winter sunlight, heavy precipitation, or bulky clothing underrepresented in training, pedestrian recall can decline from `{python} PedestrianRecallDrift.recall_before_pct_str` to `{python} PedestrianRecallDrift.recall_after_pct_str` even while the accelerator processes images at full frame rate without raising a hardware fault.
 
 In this example, the miss rate triples, from `{python} PedestrianRecallDrift.misses_before_str` in `{python} PedestrianRecallDrift.frames_per_window_str` pedestrian frames to `{python} PedestrianRecallDrift.misses_after_str` in `{python} PedestrianRecallDrift.frames_per_window_str`. That is a substantial change in detection quality, but it does not imply a tripling of vehicle-level safety risk, because other parts of the vehicle's system also shape how a missed detection affects a driving decision. Correct execution and predictive quality are separate properties, and an ML system must be engineered and monitored for both.
 
@@ -1928,6 +1930,10 @@ A real machine does not achieve the datasheet minimum of $1/\PeakRate$ seconds p
 $$\Time = \underbrace{\frac{\DataVolume}{\Bandwidth}}_{\text{Memory Time}} + \underbrace{\frac{\Operations}{\PeakRate \cdot \EfficiencyHw}}_{\text{Compute Time}} + \underbrace{\Latency}_{\text{Latency Overhead}}$$ {#eq-intro-iron-law}
 
 Dividing that sum by the operations performed, $\Operations$, gives the realized $\text{Seconds/FLOP}$ of the Machine factor in @eq-intro-dam-iron-law, so all three terms set its value. The product and the sum are therefore two forms of the same iron law, one factoring the work and the other unpacking the Machine factor. A workload whose memory term is large relative to its operation count has a large realized $\text{Seconds/FLOP}$, however fast its arithmetic units are.
+
+::: {.column-margin .margin-pointer}
+↪ The term-by-term unit check showing that every iron-law term is measured in seconds, and its use as a test for any performance equation, are collected for reference in @sec-appdx-machine-foundations-dimensional-analysis-76b3.
+:::
 
 Together, @eq-intro-dam-iron-law and @eq-intro-iron-law account for the physical-execution half of the dual mandate introduced in @sec-introduction-ai-moment-37f1:
 
@@ -2055,7 +2061,7 @@ Even as a sum, the iron law identifies which physical constraint dominates befor
 Whether the memory term or the compute term dominates depends on the workload's arithmetic intensity\index{Arithmetic intensity!first use} $(\ArithmeticIntensity = \Operations/\DataVolume)$, the operations it performs per byte it moves. A workload that performs few operations per byte, relative to what the machine's arithmetic units could process in the time each byte takes to arrive, waits on memory; one that performs many waits on computation. Improving the smaller of the two terms yields a limited end-to-end gain, while overhead $(\Latency)$ sits outside this comparison and can dominate small requests. The single-accelerator estimate below describes a workload that waits on memory, whose movement term outweighs its compute term.
 
 ::: {.column-margin .margin-pointer}
-↪ The roofline model, which bounds attainable throughput by arithmetic intensity and locates the ridge point, is developed in @sec-hardware-acceleration-roofline-model-42ff.
+↪ The Roofline Model, which bounds attainable throughput by arithmetic intensity and locates the ridge point, is developed in @sec-hardware-acceleration-roofline-model-42ff.
 :::
 
 ```{python}
@@ -2134,15 +2140,7 @@ class LocalExecution:
 
 Large training runs specialize the D·A·M product form of @eq-intro-dam-iron-law by folding memory stalls, synchronization, and overhead into a single end-to-end utilization factor across parallel accelerators. Estimating multi-day training schedules from operation counts and realized utilization is developed once the training loop and its bottlenecks are established in @sec-model-training-iron-law-training-performance-a53f.
 
-::: {.column-margin .margin-pointer}
-↪ The training-time form of the iron law, which converts an operation count into days of training at a realized utilization, is developed in @sec-model-training-iron-law-training-performance-a53f.
-:::
-
 Every term of the iron law is measured in seconds, but time is not the only physical constraint. For battery-powered edge devices and data-center servers alike, energy dissipation and thermal limits often cap the system before throughput limits are reached. Moving bits across the memory hierarchy also costs **data-movement energy**\index{Data-movement energy!definition}, which parallels the delay of the memory term: fetching bytes from off-chip DRAM consumes orders of magnitude more energy than performing local arithmetic [@horowitz2014], so minimizing avoidable data movement ($\DataVolume$) improves both execution time and energy efficiency.
-
-::: {.column-margin .margin-pointer}
-↪ The term-by-term unit check showing that every iron-law term is measured in seconds, and its use as a test for any performance equation, are collected for reference in @sec-appdx-machine-foundations-dimensional-analysis-76b3.
-:::
 
 ::: {.column-margin .margin-pointer}
 ↪ The energy ladder from on-chip arithmetic to off-chip memory, and why its gap makes data movement a primary target for accelerator design, are developed in @sec-hardware-acceleration-machine-learning-hardware-specialization-09c5.
@@ -2759,15 +2757,7 @@ Because the definition rests on statistical evidence, a requirement can be fixed
 
 Shipping a trained model to production does not end the engineering work, because the evidence behind it must be reassessed as conditions change. Unlike conventional software, where version control and continuous integration track code-defined behavior alone, learned behavior couples code, dataset versions, model artifacts, and live monitoring evidence in a recurring lifecycle from problem definition through data collection, preparation, training, evaluation, deployment, and monitoring\index{ML development lifecycle!vs. traditional software}. When evaluation fails or production quality degrades, evidence routes work back to earlier stages rather than ending at release, a workflow developed in @sec-ml-workflow-understanding-ml-lifecycle-ca87.
 
-::: {.column-margin .margin-pointer}
-↪ The workflow controls that learned behavior adds to established software practice are developed in @sec-ml-workflow-understanding-ml-lifecycle-ca87.
-:::
-
 Those lifecycle stages operate across four **deployment paradigms**\index{Deployment paradigm!definition}—cloud\index{Cloud ML}, edge\index{Edge ML!latency and bandwidth}, mobile\index{Mobile ML!resource constraints}, and TinyML\index{TinyML}—whose compute, memory, and power envelopes span orders of magnitude. Cloud servers trade large compute budgets against infrastructure cost and operational complexity, whereas edge, mobile, and microcontroller deployments constrain memory, latency, connectivity, and battery life directly on the device. Because each tier sets which models fit, how often weights can be updated, and where data may move, the physical limits that separate these four regimes are developed in @sec-ml-systems-deployment-spectrum-71be.
-
-::: {.column-margin .margin-pointer}
-↪ The light barrier, power wall, and memory wall that shape these operating envelopes are developed in @sec-ml-systems-deployment-spectrum-71be.
-:::
 
 In every deployment context, the model eventually meets inputs its evaluation never sampled. In autonomous driving, perception runs on the vehicle while cloud clusters train updated weights on logged fleet data. The Waymo Open Dataset\index{Waymo!domain gaps} shows pronounced domain gaps among San Francisco, Phoenix, and Mountain View [@sun2020waymo], and models that score well on benchmarks often lose accuracy when deployment inputs shift [@koh2021wilds]. Every remote update must therefore be revalidated against the population it will actually serve.
 
@@ -2947,7 +2937,7 @@ class DriftFallacy:
 
 **Fallacy**: *ML systems can be deployed once and left to run indefinitely.*
 
-Deployed ML systems cannot assume static performance over time: environmental distribution shifts can degrade a frozen model even when underlying execution code remains untouched. In this illustrative scenario, a recommendation system deployed at `{python} DriftFallacy.acc_initial_pct_str` accuracy drops to `{python} DriftFallacy.acc_final_pct_str` within `{python} DriftFallacy.months_str` as purchasing patterns shift, losing `{python} DriftFallacy.acc_drop_str` without any code changes. The ML lifecycle (@sec-introduction-defining-ai-engineering-19ce) therefore treats outcome monitoring and evidence-based retraining as operational requirements. Without continuous monitoring, systems can appear healthy while prediction quality silently erodes.
+Deployed ML systems cannot assume static performance over time: environmental distribution shifts can degrade a frozen model even when underlying execution code remains untouched. In an illustrative scenario, a recommendation system deployed at `{python} DriftFallacy.acc_initial_pct_str` accuracy drops to `{python} DriftFallacy.acc_final_pct_str` within `{python} DriftFallacy.months_str` as purchasing patterns shift, losing `{python} DriftFallacy.acc_drop_str` without any code changes. The ML lifecycle (@sec-introduction-defining-ai-engineering-19ce) therefore treats outcome monitoring and evidence-based retraining as operational requirements. Without continuous monitoring, systems can appear healthy while prediction quality silently erodes.
 
 :::
 

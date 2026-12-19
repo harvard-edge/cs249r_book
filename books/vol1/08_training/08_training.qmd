@@ -453,7 +453,7 @@ Here $\Operations$ counts useful model forward-and-backward FLOPs, excluding rem
 
 :::
 
-Three levers for improvement follow from @eq-training-iron-law: reduce total operations through data curation or algorithmic innovation, increase peak throughput through hardware selection and precision formats, or improve utilization through pipeline orchestration. Measured runs show how far below peak the utilization factor sits. Counting only useful model arithmetic, Megatron-Turing NLG trained at `{python} MeasuredUtilizationAnchors.mtnlg_mfu_pct_str` of peak and PaLM at `{python} MeasuredUtilizationAnchors.palm_mfu_pct_str` [@chowdhery2022palm]. The `{python} MeasuredUtilizationAnchors.megatron_peak_pct_str` of peak that @narayanan2021 report for Megatron-LM is higher because their count includes rematerialization work, which $\Operations$ excludes. Although memory does not appear in the law at all, it acts as a feasibility constraint because a configuration whose state does not fit runs at no speed. The chapter map (@tbl-training-chapter-spine) shows which section works on which factor, and @tbl-optimization places each optimization technique against the factor it moves, with its memory effect listed separately.
+Three levers for improvement follow from @eq-training-iron-law: reduce total operations through data curation or algorithmic innovation, increase peak throughput through hardware selection and precision formats, or improve utilization through pipeline orchestration. Measured runs show how far below peak the utilization factor sits. Counting only useful model arithmetic, Megatron-Turing NLG trained at `{python} MeasuredUtilizationAnchors.mtnlg_mfu_pct_str` of peak and PaLM at `{python} MeasuredUtilizationAnchors.palm_mfu_pct_str` [@chowdhery2022palm]. The `{python} MeasuredUtilizationAnchors.megatron_peak_pct_str` of peak that @narayanan2021 report for Megatron-LM is higher because their count includes rematerialization work, which $\Operations$ excludes. Although memory does not appear in the law at all, it acts as a feasibility constraint because a configuration whose state does not fit runs at no speed. The chapter map (@tbl-training-chapter-spine) shows which section works on which factor, and the optimization summary in @sec-model-training-pipeline-optimizations-cd9d places each technique against the factor it moves, with its memory effect listed separately.
 
 The training-time law focuses on execution efficiency, how fast the hardware processes a given workload. It does not predict how data quality, dataset size, or curriculum design determines the total operations $\Operations$ needed to reach a target accuracy; that workload must be supplied or estimated separately. A cleaner dataset or a better data mix can reduce the number of epochs required, shrinking $\Operations$ without touching hardware at all. Holding the workload fixed, the question is how to execute it as fast as possible.
 
@@ -601,10 +601,12 @@ class LlamaTraining:
     ub_num_gpus_str = fmt_count(num_gpus, commas=True)
     ub_cluster_days_str = fmt_time(cluster_days, "day", precision=1, commas=False, style="word")
     ub_rental_usd_str = fmt_usd(rental_cost, precision=2, commas=False, scale="M")
+    ub_rental_rate_str = fmt_usd(rental_rate, precision=0, commas=False)
+    ub_purchase_price_str = fmt_usd(purchase_price, precision=0, commas=True)
     ub_breakeven_str = fmt(breakeven_runs, precision=1, commas=False)
 ```
 
-The same conversion scales to runs far larger than GPT-2. A `{python} LlamaTraining.ub_params_b_str`-parameter Llama 2 model trained on `{python} LlamaTraining.ub_tokens_t_str` tokens across a `{python} LlamaTraining.ub_num_gpus_str`-accelerator H100 cluster at the same utilization takes about `{python} LlamaTraining.ub_cluster_days_str` and `{python} LlamaTraining.ub_rental_usd_str` of rented accelerator time. The purchase price of the GPUs alone equals the rental charge for about `{python} LlamaTraining.ub_breakeven_str` such runs. Buying and operating a cluster also requires hosts, networking, facilities, power, and staff (@sec-responsible-engineering-total-cost-ownership-35c1 develops the full cost model).
+The same conversion scales to runs far larger than GPT-2. A `{python} LlamaTraining.ub_params_b_str`-parameter Llama 2 model trained on `{python} LlamaTraining.ub_tokens_t_str` tokens across a `{python} LlamaTraining.ub_num_gpus_str`-accelerator H100 cluster at the same utilization takes about `{python} LlamaTraining.ub_cluster_days_str` and `{python} LlamaTraining.ub_rental_usd_str` of rented accelerator time at `{python} LlamaTraining.ub_rental_rate_str` per accelerator-hour. The purchase price of the GPUs alone (`{python} LlamaTraining.ub_purchase_price_str` per GPU) equals the rental charge for about `{python} LlamaTraining.ub_breakeven_str` such runs. Buying and operating a cluster also requires hosts, networking, facilities, power, and staff (@sec-responsible-engineering-total-cost-ownership-35c1 develops the full cost model).
 
 Not every training workload is bound by arithmetic. DLRM\index{DLRM!embedding bottleneck}, the book's capacity-bound lighthouse, uses `{python} GPT2LighthouseSpecs.dlrm_table_gb_str` of FP32 embedding tables\index{Embedding table!capacity bottleneck} in the reference configuration. Production recommenders can have `{python} GPT2LighthouseSpecs.dlrm_params_min_b_str` to `{python} GPT2LighthouseSpecs.dlrm_params_max_t_str` parameters, mostly in those tables. Fitting the tables in memory is the first training problem, whereas dense models such as GPT-2 meet arithmetic and activation-memory limits first.
 
@@ -781,6 +783,7 @@ class GPT2Compute:
 
     total_layer_gflop_str = fmt_flops(round(flops_layer_fwd / 1e9) * 1e9 * flop, unit=GFLOPs, precision=0, commas=True)
     ffn_billion_str = fmt_int(flops_ffn / BILLION, commas=True)
+    ffn_billion_math_str = fmt_int(flops_ffn / BILLION, commas=False)
     six_pd_tflop_str = fmt_flops(round(six_pd_step / 1e12) * 1e12 * flop, unit=TFLOPs, precision=0, commas=False)
     attn_step_tflop_str = fmt_flops(round(attn_step / 1e12) * 1e12 * flop, unit=TFLOPs, precision=0, commas=False)
 
@@ -798,6 +801,7 @@ class GPT2Compute:
     batch_str = fmt(batch, precision=0, commas=False)
     seq_len_str = fmt(seq_len, precision=0, commas=False)
     hidden_str = fmt(hidden_dim, precision=0, commas=False)
+    heads_str = fmt(heads, precision=0, commas=False)
     head_dim_str = fmt(head_dim, precision=0, commas=False)
     n_layers_gpt2_str = fmt(layers, precision=0, commas=False)
     training_steps_str = fmt_count(steps, label="step")
@@ -808,7 +812,7 @@ class GPT2Compute:
 
 ::: {#nbk-training-gpt-2-attention-layer-computation .callout-notebook title="GPT-2 attention layer computation"}
 
-Each GPT-2 layer performs attention computations that exemplify dense matrix multiplication demands. For one GPT-2 transformer layer (all heads combined) with batch size $\BatchSize$ = `{python} GPT2Compute.batch_str`, sequence length $\SequenceLength$ = `{python} GPT2Compute.seq_len_str`, and hidden dimension $\HiddenDimension$ = `{python} GPT2Compute.hidden_str`:
+Each GPT-2 layer performs attention computations that exemplify dense matrix multiplication demands. For one GPT-2 transformer layer (all heads combined) with batch size $\BatchSize$ = `{python} GPT2Compute.batch_str`, sequence length $\SequenceLength$ = `{python} GPT2Compute.seq_len_str`, and hidden dimension $\HiddenDimension$ = `{python} GPT2Compute.hidden_str` ($\AttentionHeadCount$ = `{python} GPT2Compute.heads_str` heads of dimension $\AttentionHeadDimension$ = `{python} GPT2Compute.head_dim_str`, so $\AttentionHeadCount \cdot \AttentionHeadDimension = \HiddenDimension$):
 
 **Query, Key, Value Projections** (the three linear transformations that create attention inputs, 3 separate matrix multiplications):
 \begin{gather*}
@@ -830,7 +834,7 @@ $$
 $$
 **Feed-Forward Network** (Two linear transformations with expansion factor 4):
 $$
-\FeedForwardOperations\approx `{python} GPT2Compute.ffn_coeff_str` \times \BatchSize\times \SequenceLength\times \HiddenDimension^2
+\FeedForwardOperations\approx `{python} GPT2Compute.ffn_coeff_str` \times \BatchSize\times \SequenceLength\times \HiddenDimension^2 \approx `{python} GPT2Compute.ffn_billion_math_str` \text{ billion FLOPs}
 $$
 **Computation Scale**
 
@@ -1171,7 +1175,7 @@ For GPT-2's `{python} GPT2Optimizer.model_params_b_str` parameters in FP32 (`{py
 - Adam State ($\AdamFirstMoment_t$, $\AdamSecondMoment_t$): `{python} GPT2Optimizer.model_params_b_str` $\times$ `{python} GPT2Optimizer.adam_bytes_value_str` bytes = `{python} GPT2Optimizer.adam_state_gb_str`
 - Total static memory: `{python} GPT2Optimizer.total_static_fp32_gb_str`
 
-This static training state alone, `{python} GPT2Optimizer.total_static_fp32_gb_str` for GPT-2, takes about `{python} GPT2Optimizer.h100_share_pct_str` of an H100's `{python} GPT2Optimizer.h100_mem_capacity_gb_str` binary (`{python} GPT2Optimizer.h100_mem_decimal_gb_str` decimal) capacity before any activation is stored, and how much room the activations need depends on batch size and sequence length. The activation notebook below adds the batch-dependent term at batch 32, and the pipeline optimizations then remove it piece by piece until the walkthrough (@sec-model-training-putting-together-gpt2-optimization-walkthrough-def7) fits the step on one accelerator.
+This static training state alone, `{python} GPT2Optimizer.total_static_fp32_gb_str` for GPT-2, takes about `{python} GPT2Optimizer.h100_share_pct_str` of an H100's `{python} GPT2Optimizer.h100_mem_capacity_gb_str` binary (`{python} GPT2Optimizer.h100_mem_decimal_gb_str` decimal) capacity before any activation is stored, and how much room the activations need depends on batch size and sequence length. Napkin math \ref{nbk-training-gpt-2-activation-memory-breakdown} adds the batch-dependent term at batch 32, and the pipeline optimizations then remove it piece by piece until the walkthrough (@sec-model-training-putting-together-gpt2-optimization-walkthrough-def7) fits the step on one accelerator.
 
 **System Decisions Driven by Optimizer**
 
@@ -1210,7 +1214,7 @@ Optimizer memory, once quantified, fixes what each update must read and write. I
 \end{algorithm}
 ```
 
-Beyond the 3$\times$ parameter-plus-state capacity footprint established above, Steps 1 and 2 of @algo-adam-update impose a memory-bandwidth bottleneck. The update consists of elementwise operations with an arithmetic intensity below $1\text{ FLOP/byte}$. In FP32, updating each weight requires reading four values ($\LossGradient_t, \ModelWeight_t, \AdamFirstMoment_{t-1}, \AdamSecondMoment_{t-1}$) and writing three ($\AdamFirstMoment_t, \AdamSecondMoment_t, \ModelWeight_{t+1}$), streaming `{python} GPT2Optimizer.adam_update_bytes_str` across the memory bus for roughly a dozen arithmetic operations. Because matrix execution units (such as Tensor Cores) sit idle during this memory-bound phase, high-performance training systems use fused optimizer kernels to combine moment updates, bias correction, and weight writes into a single kernel launch per parameter group, minimizing round-trips through device memory.
+Beyond the 3$\times$ parameter-plus-state capacity footprint of @sec-model-training-optimization-algorithm-system-implications-f9f2, the four steps of @algo-adam-update impose a memory-bandwidth bottleneck. The update consists of elementwise operations with an arithmetic intensity below $1\text{ FLOP/byte}$. In FP32, updating each weight requires reading four values ($\LossGradient_t, \ModelWeight_t, \AdamFirstMoment_{t-1}, \AdamSecondMoment_{t-1}$) and writing three ($\AdamFirstMoment_t, \AdamSecondMoment_t, \ModelWeight_{t+1}$), streaming `{python} GPT2Optimizer.adam_update_bytes_str` across the memory bus for roughly a dozen arithmetic operations. Because matrix execution units (such as Tensor Cores) sit idle during this memory-bound phase, high-performance training systems use fused optimizer kernels to combine moment updates, bias correction, and weight writes into a single kernel launch per parameter group, minimizing round-trips through device memory.
 
 #### Reducing optimizer memory {#sec-model-training-optimizer-memory-training-loop-4383}
 
@@ -1484,7 +1488,7 @@ This exceeds a single H100's `{python} GPT2ActivationMemory.h100_mem_capacity_gb
 
 :::
 
-Each remedy in the notebook buys memory with something else, as recomputation spends arithmetic, offloading spends transfer time, and a smaller micro-batch spends more passes per update. The same trade-off between stored activations, recomputation, and batch size drives the memory-computation analysis that follows.
+Each remedy in napkin math \ref{nbk-training-gpt-2-activation-memory-breakdown} buys memory with something else, as recomputation spends arithmetic, offloading spends transfer time, and a smaller micro-batch spends more passes per update. The same trade-off between stored activations, recomputation, and batch size drives the memory-computation analysis that follows.
 
 #### Memory-computation trade-offs {#sec-model-training-memorycomputation-tradeoffs-411e}
 
@@ -2734,6 +2738,7 @@ Memory management\index{Memory management!activation retention}\index{GPU memory
 # │ How: Calculate memory footprint for ResNet-50 and GPT-3.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
 from mlsysim.fmt import fmt, check, fmt_count, fmt_memory, fmt_memory_capacity, fmt_params, fmt_percent
 
 class ResNetMemoryScaling:
@@ -2746,9 +2751,10 @@ class ResNetMemoryScaling:
     # ResNet-50 Conv1 output: 112 × 112 × 64
     first_conv_h, first_conv_w, first_conv_c = 112, 112, 64
 
-    # Scenario assumptions for saved activations and transient storage at batch 32.
-    act_b32 = 8 * GB
-    grad_b32 = 4 * GB
+    # Saved activations anchored to the batch-64 scenario (halved linearly for batch 32)
+    # and transient storage at batch 32.
+    act_b32 = Scenarios.ResNet50Fp32AdamBatch64.activations / 2
+    grad_b32 = 2 * GB
 
     # GPT-3
     gpt3 = Models.Language.GPT3
@@ -2769,7 +2775,6 @@ class ResNetMemoryScaling:
     first_conv = first_conv_h * first_conv_w * first_conv_c * BYTES_FP32
     param_mem = Models.Vision.ResNet50.size_in_bytes(BYTES_FP32)
 
-    # Batch 32 (compare totals against nominal A100 capacity)
     total_mem_b32 = act_b32 + grad_b32 + param_mem
 
     # Batch 64 (Doubling acts/grads)
@@ -3084,6 +3089,7 @@ class BillionParamTrainingMemory:
     persistent_gb_str = fmt_memory(round((persistent).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
     persistent_mult_str = fmt_multiple(round(persistent_mult), precision=0, commas=False)
     act_gb_str = fmt_memory(act_bytes, unit=GB, precision=1, commas=False)
+    total_gb_str = fmt_memory(total, unit=GB, precision=1, commas=False)
     beyond_weights_gb_str = fmt_memory(beyond_weights, unit=GB, precision=1, commas=False)
     batch_str = fmt(batch_size, precision=0, commas=False)
     layers_str = fmt(layers, precision=0, commas=False)
@@ -3101,7 +3107,7 @@ class BillionParamTrainingMemory:
 
 The ResNet-50 breakdown in @sec-ml-frameworks-pytorch-autograd-internals-4fa0 already showed training memory several times the size of the stored weights. The following scenario extends the comparison to gradients, optimizer state, and saved activations at billion-parameter scale.
 
-**Problem**: Calculate the memory that gradients, optimizer states, and forward activations add beyond raw model weights in this billion-parameter training scenario.
+**Problem**: Calculate the memory that gradients, master weights, optimizer states, and forward activations add beyond raw model weights in this billion-parameter training scenario.
 
 **Math**:
 
@@ -3113,7 +3119,7 @@ The ResNet-50 breakdown in @sec-ml-frameworks-pytorch-autograd-internals-4fa0 al
     $$ \ActivationMemory \approx \BatchSize \times \LayerCount \times \SequenceLength \times \HiddenDimension \times \LayerSavedTensorCount\times \ElementStorageSize $$
     For a `{python} BillionParamTrainingMemory.seq_len_str`-token sequence, `{python} BillionParamTrainingMemory.width_str`-wide hidden state, $\LayerSavedTensorCount =$ `{python} BillionParamTrainingMemory.saved_tensors_str` saved tensor per layer, and $\ElementStorageSize = 2$ bytes for FP16: `{python} BillionParamTrainingMemory.act_calc_math`. Materialized attention terms can add a separate $\BatchSize \times \AttentionHeadCount \times \SequenceLength^2$ component, which is why memory-efficient attention kernels matter.
 
-**Systems insight**: A `{python} BillionParamTrainingMemory.weights_gb_str` model carries `{python} BillionParamTrainingMemory.persistent_gb_str` of steady-state training state once gradients and optimizer buffers have been allocated, `{python} BillionParamTrainingMemory.persistent_mult_str` its FP16 weights (16 bytes per parameter in the mixed-precision Adam recipe), while its checkpoint file holds 14 bytes per parameter. During a training step, batch-dependent activations add another `{python} BillionParamTrainingMemory.act_gb_str`, raising the peak to about `{python} BillionParamTrainingMemory.beyond_weights_gb_str` beyond the weights.
+**Systems insight**: A `{python} BillionParamTrainingMemory.weights_gb_str` model carries `{python} BillionParamTrainingMemory.persistent_gb_str` of steady-state training state once gradients and optimizer buffers have been allocated, `{python} BillionParamTrainingMemory.persistent_mult_str` its FP16 weights (16 bytes per parameter in the mixed-precision Adam recipe), while its checkpoint file holds 14 bytes per parameter. During a training step, batch-dependent activations add another `{python} BillionParamTrainingMemory.act_gb_str`, raising the peak to about `{python} BillionParamTrainingMemory.total_gb_str` (`{python} BillionParamTrainingMemory.beyond_weights_gb_str` beyond the weights).
 
 :::
 
@@ -3890,7 +3896,7 @@ Buffer management is the main trade-off. A buffer that is too small causes the G
 
 Prefetch buffers and overlap depth are tunable, so the same machinery adapts to whichever stage is the bottleneck, whether slow storage, limited network bandwidth, or computational throughput. Prefetching and overlapping deliver the greatest gains when preprocessing lies on the critical path but can run concurrently with model computation. In an illustrative image pipeline, random cropping (`{python} PreprocessingScenarios.crop_time_ms_str`), color jittering (`{python} PreprocessingScenarios.jitter_time_ms_str`), and normalization (`{python} PreprocessingScenarios.norm_time_ms_str`) total `{python} PreprocessingScenarios.total_preprocess_ms_str` per batch. Overlap can hide up to the concurrent accelerator-computation time; any excess remains on the critical path. NLP workloads similarly benefit when tokenization and subword processing would otherwise block the training loop.
 
-The primary trade-off is memory: prefetch buffers consume host memory, or device memory when a separate device-side queue is used, in proportion to buffer depth and batch size. With batch size `{python} PreprocessingScenarios.buffer_batch_size_str` high-resolution images (`{python} PreprocessingScenarios.buffer_dims_math` pixels), one buffered batch requires approximately `{python} PreprocessingScenarios.buffer_batch_mem_gb_str`. With `{python} PreprocessingScenarios.num_workers_str` and `{python} PreprocessingScenarios.prefetch_factor_str`, the `{python} PreprocessingScenarios.prefetch_buffer_batches_str`-batch prefetch window can hold about `{python} PreprocessingScenarios.buffer_total_mem_gb_str`. Tuning these parameters requires empirical testing because excessive workers contend for CPU, storage, and memory resources, while insufficient buffering reintroduces data stalls. Practical tuning begins with a modest worker count, increases it while measuring throughput and memory, and stops when additional workers no longer reduce accelerator idle time. When the input pipeline already exceeds compute demand, deeper prefetching adds complexity without improving throughput.
+The primary trade-off is memory: prefetch buffers consume host memory, or device memory when a separate device-side queue is used, in proportion to buffer depth and batch size. At batch size `{python} PreprocessingScenarios.buffer_batch_size_str`, one buffered batch of high-resolution RGB images (`{python} PreprocessingScenarios.buffer_dims_math` pixels in FP32) requires approximately `{python} PreprocessingScenarios.buffer_batch_mem_gb_str`. With `{python} PreprocessingScenarios.num_workers_str` and `{python} PreprocessingScenarios.prefetch_factor_str`, the `{python} PreprocessingScenarios.prefetch_buffer_batches_str`-batch prefetch window can hold about `{python} PreprocessingScenarios.buffer_total_mem_gb_str`. Tuning these parameters requires empirical testing because excessive workers contend for CPU, storage, and memory resources, while insufficient buffering reintroduces data stalls. Practical tuning begins with a modest worker count, increases it while measuring throughput and memory, and stops when additional workers no longer reduce accelerator idle time. When the input pipeline already exceeds compute demand, deeper prefetching adds complexity without improving throughput.
 
 ### Mixed-precision training {#sec-model-training-mixedprecision-training-9218}
 
@@ -4597,7 +4603,7 @@ class AttentionMemoryCalc:
     matrix_dim_math = fmt_math(f"{seq_len}{{\\times}}{seq_len}")
 ```
 
-The memory bottleneck emerges from materializing the $\SequenceLength{\times}\SequenceLength$ intermediate matrices for scores and probabilities. For a sequence length of `{python} AttentionMemoryCalc.fa_seq_len_str` with head dimension $\AttentionHeadDimension =$ `{python} AttentionMemoryCalc.embed_dim_str` (typical for a single attention head), the attention score matrix alone requires `{python} AttentionMemoryCalc.attn_bytes_formula_str` bytes = `{python} AttentionMemoryCalc.attn_matrix_mb_str` in FP32. This section counts FP32 scores throughout, since autocast policies commonly keep softmax in FP32; at FP16 every figure halves, as in the arithmetic-intensity estimate (@sec-model-training-arithmetic-intensity-training-bottlenecks-4446) and the earlier activation notebook, which counted FP16 probabilities, while the quadratic growth stays the same. With `{python} AttentionMemoryCalc.fa_n_heads_str`, this grows to `{python} AttentionMemoryCalc.total_attn_gb_str` for the intermediate attention matrices alone, not including the keys, queries, values, or output tensors.
+The memory bottleneck emerges from materializing the $\SequenceLength{\times}\SequenceLength$ intermediate matrices for scores and probabilities. For a sequence length of `{python} AttentionMemoryCalc.fa_seq_len_str` with head dimension $\AttentionHeadDimension =$ `{python} AttentionMemoryCalc.embed_dim_str` (typical for a single attention head), the attention score matrix alone requires `{python} AttentionMemoryCalc.attn_bytes_formula_str` bytes = `{python} AttentionMemoryCalc.attn_matrix_mb_str` in FP32. This section counts FP32 scores throughout, since autocast policies commonly keep softmax in FP32; at FP16 every figure halves, as in the arithmetic-intensity estimate (@sec-model-training-arithmetic-intensity-training-bottlenecks-4446) and napkin math \ref{nbk-training-gpt-2-activation-memory-breakdown}, which counted FP16 probabilities, while the quadratic growth stays the same. With `{python} AttentionMemoryCalc.fa_n_heads_str`, this grows to `{python} AttentionMemoryCalc.total_attn_gb_str` for the intermediate attention matrices alone, not including the keys, queries, values, or output tensors.
 
 GPU memory hierarchy creates the opportunity for I/O-aware attention. HBM\index{HBM!memory bandwidth} offers large off-chip capacity, while much smaller on-chip SRAM has substantially higher bandwidth and lower latency. Attention implementations that materialize the quadratic intermediates in HBM must write and later read them during backpropagation. Because that traffic grows with the square of sequence length, it takes a growing share of step time as sequences lengthen.
 
@@ -5139,7 +5145,7 @@ class GPT2SqrtCheckpoint:
 
 Setting the derivative of total memory cost $(\ActivationCheckpointCount\times \ActivationMemory^{(\LayerIndex)} + (\LayerCount/\ActivationCheckpointCount) \times \ActivationMemory^{(\LayerIndex)})$ with respect to the checkpoint count $\ActivationCheckpointCount$ to zero yields the analytical optimum at $\ActivationCheckpointCount= \sqrt{\LayerCount}$. In the standard $\sqrt{\LayerCount}$ checkpointing scheme, this costs roughly one extra forward pass, about one-third more total step compute, in exchange for minimizing activation footprint under this analytical model. For GPT-2 with forty-eight transformer layers, the operational difference is substantial. Uncheckpointed training requires `{python} GPT2SqrtCheckpoint.full_memory_math` in full activation storage. Uniform checkpointing (`{python} GPT2SqrtCheckpoint.sqrt_layers_math` checkpoints) requires `{python} GPT2SqrtCheckpoint.ckpt_memory_math`, which saves `{python} GPT2SqrtCheckpoint.memory_saved_pct_str` of activation memory for approximately `{python} GPT2SqrtCheckpoint.extra_compute_pct_str` additional total step computation (by recomputing one forward pass over the uncheckpointed layers during backpropagation).
 
-A practical schedule treats $\sqrt{\LayerCount}$ as a starting point rather than the answer, because the derivation above priced a stored segment input and one layer of the live segment as equal amounts of memory. In GPT-2 they differ greatly because each segment input is only the hidden tensor, whereas each layer of the live segment being recomputed also holds its attention and feed-forward intermediates. When stored inputs are this cheap, adding segments shrinks the large live segment at little cost in stored inputs, so the best count lies above $\sqrt{\LayerCount}$, while the recomputation stays at about one extra forward pass for any count. The GPT-2 notebook below therefore counts the small segment inputs and the large live segment separately, and it uses eight equal segments of six layers, an even division of the forty-eight layers just above that starting point.
+A practical schedule treats $\sqrt{\LayerCount}$ as a starting point rather than the answer, because the derivation above priced a stored segment input and one layer of the live segment as equal amounts of memory. In GPT-2 they differ greatly because each segment input is only the hidden tensor, whereas each layer of the live segment being recomputed also holds its attention and feed-forward intermediates. When stored inputs are this cheap, adding segments shrinks the large live segment at little cost in stored inputs, so the best count lies above $\sqrt{\LayerCount}$, while the recomputation stays at about one extra forward pass for any count. Napkin math \ref{nbk-training-gpt-2-segment-checkpointing} therefore counts the small segment inputs and the large live segment separately, and it uses eight equal segments of six layers, an even division of the forty-eight layers just above that starting point.
 
 ```{python}
 #| echo: false
