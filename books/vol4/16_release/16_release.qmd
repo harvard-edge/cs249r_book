@@ -283,6 +283,10 @@ class ReleaseEnvelope:
     check(abs(AISLE.f_latch_limit.to(newton).magnitude - 100.0) < 1e-9, "Latch limit 100 N")
     check(abs(AISLE.v_handover.to(meter / second).magnitude - 0.10) < 1e-9, "Handover speed 0.10 m/s")
     check(abs(AISLE.f_contact_criterion.to(newton).magnitude - 50.0) < 1e-9, "Handover criterion 50 N")
+    check(
+        INSPECTED.variant(speed=v_restricted).result.spare > v_restricted * AISLE.t_dispatch_to_admission,
+        "Restricted travel retains clearance after admission",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_aisle_str = fmt_velocity(AISLE.v_aisle, unit=meter / second, precision=1)
@@ -819,6 +823,8 @@ class ReleaseClaims:
     check(abs(t_latest_takeover.magnitude - 751.6) < 0.05, "C6 fallback by 751.6 ms at 0.75 m/s")
     check(abs(RM.tcp_speed_limit.to(meter / second).magnitude - 1.0) < 1e-9, "C1 mug pick under the 1.0 m/s TCP limit")
     check(abs(v_handover_ceiling.magnitude - 0.2415) < 5e-5, "C1 transient handover ceiling 0.24 m/s")
+    check(round(AISLE.enforcer_wcet.to(microsecond).magnitude) == 250, "Graph alt text gives WCET in microseconds as 250")
+    check(round(AISLE.enforcer_deadline.to(microsecond).magnitude) == 400, "Graph alt text gives DEADLINE in microseconds as 400")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     budget_str = fmt_length(budget_aisle, unit=millimeter, precision=1)
@@ -1769,6 +1775,34 @@ class FleetEvidence:
     miles = inj["ro_miles_millions"]
     inj_width = 100 * (inj["pct_reduction_ci_hi"] - inj["pct_reduction_ci_lo"])
     ssi_width = 100 * (ssi["pct_reduction_ci_hi"] - ssi["pct_reduction_ci_lo"])
+    latest_cut = max(r["data_cut"] for r in rows)
+    panel = list(
+        filter(
+            lambda r, cut=latest_cut: r["data_cut"] == cut
+            and r["outcome"]
+            in (
+                "Police-reported",
+                "Any-injury-reported",
+                "Any Airbag Deployment",
+                "Ego Vehicle Airbag Deployment",
+                "Suspected Serious Injury+",
+                "Any Fatal",
+            ),
+            rows,
+        )
+    )
+    common = [r for r in panel if r["outcome"] in ("Police-reported", "Any-injury-reported", "Any Airbag Deployment")]
+    ego = _latest(rows, "Ego Vehicle Airbag Deployment")
+    series = [r for r in rows if r["outcome"] in ("Any-injury-reported", "Suspected Serious Injury+")]
+    by_cut = sorted((r["data_cut"], r["ro_miles_millions"]) for r in series)
+    widths = {(r["data_cut"], r["outcome"]): r["pct_reduction_ci_hi"] - r["pct_reduction_ci_lo"] for r in series}
+    injury = sorted((cut, w) for (cut, name), w in widths.items() if name == "Any-injury-reported")
+    paired_widths = [
+        (w, table.get((cut, "Any-injury-reported"), float("inf")))
+        for table in [widths]
+        for (cut, name), w in table.items()
+        if name == "Suspected Serious Injury+"
+    ]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(inj["data_cut"] == ssi["data_cut"] == fat["data_cut"], "All three outcomes must come from the same release")
@@ -1777,6 +1811,20 @@ class FleetEvidence:
         fat["waymo_count"] <= 3 and fat["pct_reduction_ci_hi"] > -0.3,
         "Prose says the fatal interval rests on a handful of events and reaches near zero",
     )
+    check(inj["data_cut"] == latest_cut, "Headline cut matches the newest figure cut")
+    check(len(panel) == len({r["outcome"] for r in panel}) == 6, "Panel A shows six distinct estimates")
+    check(all(m == n for (c, m), (d, n) in zip(by_cut, by_cut[1:]) if c == d), "Paired points share exposure in each cut")
+    check(all(y < x for (_, x), (_, y) in zip(injury, injury[1:])), "Injury widths decrease at every release")
+    check(all(w > 2 * base for w, base in paired_widths), "Serious injury exceeds twice the injury width at each paired cut")
+    check(ssi["waymo_count"] <= 5, "Serious injury rests on a handful of crashes")
+    check(round(100 * min(r["pct_reduction_ci_lo"] for r in common)) == -86, "Common outcomes lower endpoint rounds to -86 percent")
+    check(round(100 * max(r["pct_reduction_ci_hi"] for r in common)) == -71, "Common outcomes upper endpoint rounds to -71 percent")
+    check(round(100 * min(r["pct_reduction_ci_lo"] for r in [ego])) == -98, "Robotaxi airbag lower endpoint rounds to -98 percent")
+    check(round(100 * max(r["pct_reduction_ci_hi"] for r in [ego])) == -92, "Robotaxi airbag upper endpoint rounds to -92 percent")
+    check(round(100 * fat["pct_reduction_ci_hi"]) == -18, "Fatal upper endpoint rounds to negative eighteen percent")
+    check(round(min(m for _, m in by_cut), -1) == 30, "Panel B starts near thirty million miles")
+    check(round(max(m for _, m in by_cut), -1) == 270, "Panel B ends near 270 million miles")
+    check(miles == ssi["ro_miles_millions"] == fat["ro_miles_millions"], "Headline outcomes share the same exposure")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     _y, _m = divmod(int(inj["data_cut"]), 100)

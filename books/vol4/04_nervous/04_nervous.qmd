@@ -135,6 +135,10 @@ class MachineStallTravel:
     check(abs(t_intent.to(millisecond).magnitude - 335.61) < 5e-3, f"Intent inference latency drifted: {t_intent}")
     check(abs(d_chunk.magnitude - 60.0) < 1e-6, f"Chunk-inference travel drifted: {d_chunk}")
     check(abs(d_intent.magnitude - 503.41) < 5e-3, f"Intent-inference travel drifted: {d_intent}")
+    check(
+        0.45 <= (d_intent / Embodied.Scenario.WarehouseAisle.d_clear).to("dimensionless").magnitude < 0.5,
+        "Prose: intent travel approaches half the available clearance from below",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
@@ -256,6 +260,7 @@ class TickVocabulary:
     check(abs(t_wcet.to(microsecond).magnitude - 250.0) < 1e-9, f"Declared WCET drifted: {t_wcet}")
     check(abs(t_unloaded.to(microsecond).magnitude - 135.0) < 1e-9, f"Unloaded execution drifted: {t_unloaded}")
     check(t_unloaded < t_wcet < t_deadline < t_period, "Unloaded < WCET < deadline < period")
+    check(t_wcet_gap == t_wcet - t_unloaded, "Prose: hatched interval equals declared minus unloaded execution")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_period_str = fmt_latency(t_period, unit=millisecond, precision=0)
@@ -523,6 +528,14 @@ class MachineTiers:
     check(n_per_renewal == 2, f"Setpoints per renewal drifted: {n_per_renewal}")
     check(abs(v.to(meter / second).magnitude - 1.5) < 1e-9, f"Drive limit drifted: {v}")
     check(abs(d_exp.magnitude - 22.5) < 1e-9, f"Exposure travel drifted: {d_exp}")
+    check(sample_jitter_us == 1, "Prose: current sampling jitter limit is one microsecond")
+    check(alignment_ns == 100, "Prose: PWM and bus alignment limit is one hundred nanoseconds")
+    check(payload_limit_kB_s == 100, "Prose: decimal spline budget is one hundred kilobytes per second")
+    check(
+        (Embodied.Scenario.WarehouseAisle.chunk_wire_bytes * f_chunk).to("kB/s").magnitude < payload_limit_kB_s,
+        "Prose: spline stream stays below its decimal payload budget",
+    )
+    check(round(handoff_budget_ms, 1) == 30.0, "Prose: state estimation has a thirty millisecond budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     f_chunk_str = fmt_frequency(f_chunk, unit=hertz, precision=0)
@@ -738,12 +751,17 @@ class MultirateStall:
     t_expiry = LEASE.result.stall_lease_expiry.to(millisecond)  # lease lapses
     t_brake = LEASE.result.stall_brake_onset.to(millisecond)
     renewal_to_onset = LEASE.result.admission_to_brake_onset.to(millisecond)
+    first_step = int(-(-t_infer.magnitude // t_step.magnitude))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_last_adm.magnitude - 90.0) < 1e-9, f"Last admission drifted: {t_last_adm}")
     check(abs(t_expiry.magnitude - 150.0) < 1e-9, f"Lease expiry drifted: {t_expiry}")
     check(abs(renewal_to_onset.magnitude - 82.0) < 1e-9, f"Renewal-to-onset drifted: {renewal_to_onset}")
     check(t_renew + (t_renew - t_infer) / 2 < t_lease, "The lease must outlast one renewal period")
+    check(
+        list(range(round(first_step * t_step.magnitude), round(t_expiry.magnitude), round(t_step.magnitude))) == [50, 75, 100, 125],
+        "Prose: waypoints match the four labeled times",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_renew_str = fmt_latency(t_renew, unit=millisecond, precision=0)
@@ -1099,6 +1117,7 @@ class MachineLeaseBudget:
     check(abs(t_chunk_period.magnitude - 50.0) < 1e-6, f"Chunk period drifted: {t_chunk_period}")
     check(abs(t_renewal_need.magnitude - 55.0) < 1e-6, f"Lease lower limit drifted: {t_renewal_need}")
     check(t_renewal_need < t_lease, "Lease rule: chunk period plus jitter must be shorter than the lease")
+    check(abs((d_onset - v * t_act).to(millimeter).magnitude) < 1e-6, "Prose: onset distance equals speed times actuator delay")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
@@ -1605,6 +1624,9 @@ class FieldbusSchedulability:
     check(abs(t_total_ethercat.to(microsecond).magnitude - 22.04) < 1e-6, f"Unexpected EtherCAT total: {t_total_ethercat}")
     check(abs(t_margin_ethercat.to(microsecond).magnitude - 977.96) < 1e-6, f"Unexpected unallocated bus time: {t_margin_ethercat}")
     check(rho_ethercat < 0.05, "EtherCAT utilization must be under 5%")
+    check(num_axes == RM.servo_axes, "Prose: shared bus covers every machine servo axis")
+    check(cycle_time == RM.fieldbus_cycle, "Prose: the bus comparison uses the machine cycle")
+    check(CAN_ARM.cycle == cycle_time, "Prose: arm utilization and spare time use the shared cycle")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     num_axes_str = fmt_int(num_axes)
@@ -2255,6 +2277,9 @@ class HumanoidFallDeadline:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(z_c.to(meter).magnitude - 0.9) < 1e-9, f"Humanoid CoM height drifted: {z_c}")
     check(abs(t_fall.magnitude - 302.9) < 0.5, f"Humanoid fall timescale drifted: {t_fall}")
+    check(
+        round((z_c / t_fall**2).to(meter / second**2).magnitude, 2) == 9.81, "Prose: pendulum calculation uses the printed gravitational acceleration"
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_fall_str = fmt_latency(t_fall_rounded, unit=millisecond, precision=0)

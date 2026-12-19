@@ -344,6 +344,17 @@ class StateOfPractice:
     check(abs(oft_speedup - 26.1) < 0.05, f"OFT speedup drifted: {oft_speedup}")
     check(abs(fast_ratio - 13.2) < 0.05, f"FAST compression drifted: {fast_ratio}")
     check(dp_execute < dp_predict < pi0_h < act_k, "Horizon ordering drifted")
+    check(10 <= dp_predict < 100, "Prose: shortest predicted horizon is in the tens")
+    check(100 <= act_k < 1000, "Prose: longest prediction reaches hundreds")
+    check(pi0_params - pi0_expert >= 2e9 * param, "Prose: backbone alone has multiple billions of parameters")
+    check(min(helix_s2_lo, gr00t_s2_rate) > 2 * hertz, "Prose: both slow tiers exceed the machine intent rate")
+    check(min(helix_s1_rate, gr00t_s1_rate) > 20 * hertz, "Prose: both fast tiers exceed machine renewal")
+    check(helix_s2_lo <= helix_s2_hi, "Prose: Helix range runs from lower to upper rate")
+    check(round(pi0_params.to(param).magnitude / 1e09, 1) == 3.3, "Prose: pi0_params matches the scaling figure at its printed precision")
+    check(round(gr00t_params.to(param).magnitude / 1e09, 1) == 2.2, "Prose: gr00t_params matches the scaling figure at its printed precision")
+    check(round(helix_s2_params.to(param).magnitude / 1e09, 0) == 7, "Prose: helix_s2_params matches the scaling figure at its printed precision")
+    check(round(helix_s1_params.to(param).magnitude / 1e06, 0) == 80, "Prose: helix_s1_params matches the scaling figure at its printed precision")
+    check(round(pi0_expert.to(param).magnitude / 1e06, 0) == 300, "Prose: pi0_expert matches the scaling figure at its printed precision")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dp_predict_str, dp_execute_str, act_k_str = fmt_int(dp_predict), fmt_int(dp_execute), fmt_int(act_k)
@@ -427,6 +438,8 @@ class TokenFootprint:
     check(visual_tokens + prompt_tokens + state_tokens > s_round, "S must exceed the rounded 800 tokens")
     check(n_layers == 32 and d_model == 4096, f"Backbone shape drifted: {n_layers} x {d_model}")
     check(kv_token_bytes == 524288, f"KV bytes per token drifted: {kv_token_bytes}")
+    check(tok.frame_px == 224, "Prose: input side is 224 pixels")
+    check(visual_tokens + prompt_tokens + state_tokens < 1.1 * s_round, "Prose: context overshoot stays below ten percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cameras_str = fmt_int(cameras)
@@ -518,7 +531,7 @@ These stages, and the ingestion before them, all run on the application processo
 ↩ That every added layer of onboard compute draws against fixed memory bandwidth, electrical power, and thermal dissipation is established in @sec-boundary-bedrock-laws.
 :::
 
-Published measurements on the machine's own module show how far apart those costs sit before any of that arithmetic. The MLPerf Inference edge suite times one query at a time, its single-stream scenario, for a fixed set of reference models [@reddi2020mlperf]. Vendor submissions for the 64 GB Jetson AGX Orin place those reference latencies directly against the three cadences of the running machine (@fig-03-measured-orin-latency).
+Published measurements on the machine's own module show how far apart those costs sit before any of that arithmetic. The MLPerf Inference edge suite times one query at a time, its single-stream scenario, for a fixed set of reference models [@reddi2020mlperf]. Vendor submissions for the 64 GB Jetson AGX Orin place those reference latencies directly against the chunk and intent cadences of the running machine (@fig-03-measured-orin-latency).
 
 ```{python}
 #| echo: false
@@ -574,12 +587,41 @@ class MeasuredOrinLatency:
     _gptj_rows = sorted((r for r in _rows if r["benchmark"] == "gptj-99"), key=lambda r: r["round"])
     gptj_earlier = float(_gptj_rows[0]["value"])
     gptj_sw_gain = gptj_earlier / lat["gptj-99"]
+    rounds_by_task = {
+        b: sorted((r["round"] for r in rows if r["benchmark"] == b), key=lambda v: tuple(map(int, v[1:].split("."))))
+        for b, rows in zip(lat, [_rows] * len(lat))
+    }
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(RM.brain_soc.name == Hardware.Edge.JetsonAGXOrin.name, "Prose says the measurements are on the machine's own module")
     check(n_fit_chunk == 3, "Prose says three reference models fit one chunk period")
     check(gptj_over_intent > 5 and span > 1e4, "Prose says the language model overruns the intent period several-fold")
     check(gptj_sw_gain > 2, "The earlier submission latency is more than twice the later submission latency")
+    check(lat["resnet50"] < 1, "Prose: classification takes less than one ms")
+    check(round(lat["bert-99"]) == 6, "Prose: bert-99 rounds to 6 ms")
+    check(round(lat["retinanet"]) == 12, "Prose: retinanet rounds to 12 ms")
+    check(round(lat["rnnt"]) == 94, "Prose: rnnt rounds to 94 ms")
+    check(round(lat["3d-unet-99"] / 1000) == 4, "Prose: 3d-unet-99 rounds to 4 s")
+    check(round(lat["gptj-99"] / 1000) == 4, "Prose: gptj-99 rounds to 4 s")
+    check(round(lat["stable-diffusion-xl"] / 1000) == 10, "Prose: stable-diffusion-xl rounds to 10 s")
+    check(len(benchmarks) == 7, "Prose: seven plotted tasks")
+    check(
+        tuple(b for b, _, _ in benchmarks) == ("resnet50", "bert-99", "retinanet", "rnnt", "3d-unet-99", "gptj-99", "stable-diffusion-xl"),
+        "Prose: bar order follows the task list",
+    )
+    check(
+        all(v[-1:] == ["v4.1" if b in ("gptj-99", "stable-diffusion-xl") else "v3.1"] for b, v in rounds_by_task.items()),
+        "Prose: latest release matches each captioned edition",
+    )
+    check(rounds_by_task["gptj-99"] == ["v4.0", "v4.1"], "Prose: GPT-J comparison uses adjacent rounds with unique rows")
+    check(all(v.count(v[-1]) == 1 for v in rounds_by_task.values()), "Prose: one unambiguous latest submission per task")
+    check(
+        "v3.1" in book_style.load_series("vol4/03_brain/data/mlperf_inference_edge_orin.csv").provenance["source"]
+        and "v4.1" in book_style.load_series("vol4/03_brain/data/mlperf_inference_edge_orin.csv").provenance["source"],
+        "Prose: source covers both plotted editions",
+    )
+    check(round(t_chunk) == 50, "Prose: t_chunk marker rounds to 50 ms")
+    check(round(t_intent) == 500, "Prose: t_intent marker rounds to 500 ms")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_chunk_str = fmt_int(round(t_chunk))
@@ -592,7 +634,7 @@ class MeasuredOrinLatency:
     span_mult_str = fmt_multiple(round(span, -3), precision=0, commas=True)
 ```
 
-:::: {#fig-03-measured-orin-latency fig-env="figure" fig-pos="htb" fig-cap="**Measured single-query latency on the application processor**: The 90th-percentile time to answer one query, on a logarithmic axis, for each MLPerf Inference edge reference model on the 64 GB Jetson AGX Orin in unconstrained MaxN power mode, using vendor-submitted quantized TensorRT engines. Dashed lines mark the machine's chunk renewal period and intent revision period; blue bars finish within one chunk period, the orange bar within the intent period, and gray bars within neither. The reference models span four orders of magnitude on the same silicon, so which proposer a design can afford is fixed by the model class before any tuning. Vendor submissions, latest round per model (v3.1, or v4.1 for the two generative models); data from the MLCommons inference results repositories [@reddi2020mlperf]." fig-alt="Horizontal bar chart on a logarithmic time axis from 0.1 milliseconds to 100 seconds with seven bars, each labeled with a task and its latency. From top to bottom, the bars show image classification under 1 millisecond, question answering about 6 milliseconds, object detection about 12 milliseconds, speech recognition about 94 milliseconds, 3D medical segmentation about 4 seconds, text summarization about 4 seconds, and text-to-image generation about 10 seconds. The three shortest bars are blue, the speech bar orange, and the three longest gray. A dashed vertical line at 50 milliseconds is labeled chunk period and another at 500 milliseconds is labeled intent period."}
+:::: {#fig-03-measured-orin-latency fig-env="figure" fig-pos="htb" fig-cap="**Measured single-query latency on the application processor**: The 90th-percentile time to answer one query, on a logarithmic axis, for each MLPerf Inference edge reference model on the 64 GB Jetson AGX Orin in unconstrained MaxN power mode, using vendor-submitted quantized TensorRT engines. Dashed lines mark the machine's chunk renewal period and intent revision period; blue bars finish within one chunk period, the orange bar within the intent period, and gray bars within neither. The reference models span four orders of magnitude on the same silicon, so which proposer a design can afford is fixed by the model class before any tuning. Vendor submissions, latest round per model (v3.1, or v4.1 for the two generative models); data from the MLCommons inference results repositories [@reddi2020mlperf]." fig-alt="Horizontal bar chart on a logarithmic time axis from 0.1 milliseconds to 200 seconds with seven bars, each labeled with a task and its latency. From top to bottom, the bars show image classification under 1 millisecond, question answering about 6 milliseconds, object detection about 12 milliseconds, speech recognition about 94 milliseconds, 3D medical segmentation about 4 seconds, text summarization about 4 seconds, and text-to-image generation about 10 seconds. The three shortest bars are blue, the speech bar orange, and the three longest gray. A dashed vertical line at 50 milliseconds is labeled chunk period and another at 500 milliseconds is labeled intent period."}
 
 ```{python}
 #| echo: false
@@ -733,6 +775,7 @@ class IntentModelLatency:
     parallel_slack = Scenarios.IntentModelParallelFiveHertz.slack_fraction
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(d_action * t_sweep_fp16 > t_prefill, "Prose: decode sweeps dominate the evaluation at 16-bit weights")
     check(abs(m_fp16.to(GB).magnitude - 14.0) < 1e-9, f"FP16 weights drifted: {m_fp16}")
     check(abs(t_sweep_fp16.to(millisecond).magnitude - 98.04) < 5e-3, f"FP16 sweep drifted: {t_sweep_fp16}")
     check(abs(f_wall.magnitude - 10.20) < 5e-3, f"Memory-wall rate drifted: {f_wall}")
@@ -754,6 +797,8 @@ class IntentModelLatency:
         [round(x.to(millisecond).magnitude) for x in (t_prefill, fp16.t_decode, int4.t_decode, t_period)] == [189, 588, 147, 500],
         "Envelope margin labels drifted",
     )
+    check(int4_parallel.prefill_tokens == s_in + d_action, "Prose: parallel prefill includes all action slots")
+    check(int4_parallel.decode_steps == 0, "Prose: parallel head needs no sequential decoding")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_str = fmt_params(n_params, precision=0)
@@ -1102,6 +1147,10 @@ class IntentQuantization:
     check(f_ceiling > RM.intent_rate, "The deployed rate must sit below the weight-only ceiling")
     check(abs(scale_overhead - 0.03125) < 1e-12, f"Scale overhead drifted: {scale_overhead}")
     check(ovla_int8_rate < ovla_train_rate, "The int8 run must be slower than the training control rate")
+    check(acc_int4 < acc_fp16, "Prose: module INT4 scores below FP16")
+    check(abs(acc_int8 - acc_fp16) <= 0.01, "Prose: module 8-bit within one percentage point of FP16")
+    check(ovla_int8 < ovla_bf16, "Prose: desktop INT8 loses success versus bfloat16")
+    check(abs(ovla_int4 - ovla_bf16) <= 0.01, "Prose: desktop INT4 within one percentage point of bfloat16")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bpp_fp16_str = fmt_int(bpp_fp16.magnitude)
@@ -1138,7 +1187,7 @@ class IntentQuantization:
     ovla_train_rate_str = fmt_frequency(ovla_train_rate, unit=hertz, precision=0)
 ```
 
-To shrink the bandwidth-bound decode sweeps that dominate that evaluation, the memory wall leaves two levers on the weight term, fewer weights or fewer bytes per weight. A smaller model may lose task recognition capability, which requires task evidence, so the selected design keeps the `{python} IntentModelLatency.params_str`-parameter model and pulls the second lever. **Quantization**\index{Quantization!weight-only} stores each weight as a low-precision integer plus a shared scale, and reconstructs an approximate weight when the kernel needs it. In the common symmetric form, the weights are divided into groups of $\QuantizationBlockSize$, each group keeps one 16-bit scale $\QuantizationScale$, and each weight $\FullPrecisionWeight_i$ becomes a $\QuantizationBitWidth$-bit integer $\IntegerWeightCode_i$ [@jacob2018quantization; @lin2024awq]:
+To shrink the bandwidth-bound decode sweeps that dominate that evaluation at 16-bit weights, the memory wall leaves two levers on the weight term, fewer weights or fewer bytes per weight. A smaller model may lose task recognition capability, which requires task evidence, so the selected design keeps the `{python} IntentModelLatency.params_str`-parameter model and pulls the second lever. **Quantization**\index{Quantization!weight-only} stores each weight as a low-precision integer plus a shared scale, and reconstructs an approximate weight when the kernel needs it. In the common symmetric form, the weights are divided into groups of $\QuantizationBlockSize$, each group keeps one 16-bit scale $\QuantizationScale$, and each weight $\FullPrecisionWeight_i$ becomes a $\QuantizationBitWidth$-bit integer $\IntegerWeightCode_i$ [@jacob2018quantization; @lin2024awq]:
 $$\QuantizationScale = \frac{\max_{i \in \text{group}} |\FullPrecisionWeight_i|}{2^{\QuantizationBitWidth-1} - 1}, \qquad \IntegerWeightCode_i = \operatorname{clamp}\!\left(\operatorname{round}\!\left(\frac{\FullPrecisionWeight_i}{\QuantizationScale}\right),\, -2^{\QuantizationBitWidth-1},\, 2^{\QuantizationBitWidth-1} - 1\right), \qquad \ReconstructedWeight_i = \QuantizationScale\, \IntegerWeightCode_i$$
 Rounding moves each reconstructed weight $\ReconstructedWeight_i$ at most $\QuantizationScale/2$ from $\FullPrecisionWeight_i$, so one large weight in a group coarsens the step for all the others; choosing which weights to protect from that error is where quantization methods differ. The stored size is $\QuantizationBitWidth/8$ bytes per weight plus the scales' share. At $\QuantizationBitWidth = 4$ with the `{python} IntentQuantization.group_str`-weight groups that activation-aware weight quantization (AWQ) uses [@lin2024awq], the scales add `{python} IntentQuantization.scale_overhead_pct_str` to the four-bit payload, which the half-byte-per-parameter figure used here leaves out.
 
@@ -1544,6 +1593,17 @@ class EmbodiedModelScaling:
         and rob_by_model["π0 (pi-zero)"][1] == pi0_total_params,
         "Local plot CSV landmark VLA parameter counts drifted from MLSysIM registry",
     )
+    check(end_year == 2026, "Prose: plot ends in 2026")
+    check("2018-2026" in series.provenance["locator"], "Prose: catalog locator covers the figure window")
+    check(10**6.5 <= min(lang_only_rows)[1] < 10**7.5, "Prose: earliest gray point is of order ten million")
+    check(max(p for _, p, _ in lang_only_rows) > 1e14, "Prose: gray series exceeds 10^14")
+    check(round(rob_by_model["OpenVLA"][1] / 1e9, 0) == 7, "Prose: OpenVLA label rounds to 7B")
+    check(round(rob_by_model["Helix"][1] / 1e9, 0) == 7, "Prose: Helix label rounds to 7B")
+    check(round(rob_by_model["GR00T N1 2B"][1] / 1e9, 1) == 2.2, "Prose: GR00T N1 2B label rounds to 2.2B")
+    check(int(rob_by_model["RT-2"][0]) == 2023, "Prose: RT-2 published in 2023")
+    check(int(rob_by_model["PaLM-E"][0]) == 2023, "Prose: PaLM-E published in 2023")
+    check(round(helix_s1_params / 1e6) == 80, "Prose: helix_s1_params rounds to 80M")
+    check(round(pi0_expert_params / 1e6) == 300, "Prose: pi0_expert_params rounds to 300M")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_models_str = fmt_int(n_models)
@@ -1843,6 +1903,7 @@ class ActionChunkingLPDDR5:
     check(0.45 < combined_ratio < 0.55, f"Weights plus KV must claim about half the SoC memory: {combined_ratio}")
     # margin_kv_history_memory_ladder.svg fig-alt hand-types 68.7 GB, 21 GB, 14 GB, 419 MB, and 0.52 MB.
     check(round(soc_mem.to(GB).magnitude, 1) == 68.7 and round(kv_per_step.magnitude) == 419, "KV ladder margin labels drifted")
+    check(round(history_window.to(second).magnitude) == 5, "Prose: retention rounds to five seconds")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_str = fmt_params(params, precision=0)
@@ -2344,6 +2405,8 @@ class CalibrationRegimes:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(all(c > a for _, c, a in regimes.regimes), "Every regime must report more confidence than success")
     check(_in[1] - _in[2] < _near[1] - _near[2] < _sensor[1] - _sensor[2] < _far[1] - _far[2], "Gap ordering drifted")
+    check(len(regimes.regimes) == 4, "Prose: table covers four regimes")
+    check(min(c - a for _, c, a in (_near, _sensor, _far)) >= 0.10, "Prose: shifted gaps are at least ten percentage points")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     in_pair_math = fmt_math(rf"\text{{conf}}={_in[1]:.2f}, \, \text{{acc}}={_in[2]:.2f}")

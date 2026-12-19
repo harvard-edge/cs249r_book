@@ -234,6 +234,7 @@ class RollingShutterSkew:
     check(0.055 < lateral_share < 0.065, f"Prose says the lateral skew is about 6 percent of the side clearance: {lateral_share}")
     check(abs(skew_aisle.magnitude - 21.6) < 0.05, f"Unexpected skew at the aisle speed: {skew_aisle}")
     check(0.4 < skew_aisle_over_loc < 0.45, f"Notebook says the aisle speed still spends over two fifths of delta_loc: {skew_aisle_over_loc}")
+    check(round(delta_loc.to(millimeter).magnitude) == 50, "Prose: Row plot reference is 50 mm")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rows_str = fmt_int(rows)
@@ -574,6 +575,9 @@ class LidarSweep:
     check(abs(dx_sweep.magnitude - 75.0) < 1e-6, f"Unexpected travel per sweep: {dx_sweep}")
     check(abs(dtheta_sweep.magnitude - 25.0) < 1e-6, f"Unexpected yaw per sweep: {dtheta_sweep}")
     check(wavelength.to(nanometer).magnitude < 1000, "The OS1-64 emits in the near infrared that silicon detectors sense.")
+    check(precision_threshold_m == 1, "Prose: OS1 test condition for minimum range boundary in meters is 1")
+    check(precision_columns == 1024, "Prose: OS1 test condition for columns per revolution is 1024")
+    check(precision_hz == 10, "Prose: OS1 test condition for scan frequency in Hz is 10")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     wavelength_str = fmt(wavelength.to(nanometer).magnitude, precision=0)
@@ -1093,6 +1097,9 @@ class SensorInformationAge:
         t_backbone == max(t_exp_half, t_readout, t_transport, t_dma, t_isp, t_backbone, t_ipc),
         "Notebook says the backbone is the largest single stage",
     )
+    check(t_backbone > max(t_exp_half, t_readout, t_transport, t_dma, t_isp, t_ipc), "Prose: Backbone uniquely leads all seven stages")
+    check(t_backbone > t_transport + t_dma + t_isp, "Prose: Backbone outlasts the grouped host transfers and ISP")
+    check(t_lease > max(t_tick + t_bus, t_act), "Prose: Lease is the longest response segment")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_exp_str = fmt_latency(t_exp, unit=millisecond, precision=0)
@@ -1461,6 +1468,7 @@ class NaiveIngestionCopies:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(per_copy.magnitude - 1.493) < 0.01, f"Unexpected per-copy rate: {per_copy}")
     check(total > 4.0 * gigabyte / second, f"Unexpected total copy rate: {total}")
+    check(n_copies == 3, "Prose: Three payload transfers in the baseline")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     f_cam_str = fmt_frequency(f_cam, unit=hertz, precision=0)
@@ -1600,6 +1608,17 @@ class StereoDepthError:
     check(abs(z_star_side.magnitude - 6.93) < 0.005, f"Unexpected side-clearance crossover range: {z_star_side}")
     check(z_rack < z_star_loc < z_star_side < z_far, "Notebook says the rack end sits well inside both crossovers")
     check(abs(z_star_side_half_b.magnitude - 4.90) < 0.005, f"Checkpoint answer drifted: {z_star_side_half_b}")
+    check(c_ray == side_clearance, "Prose: One side allowance doubles the required ray clearance")
+    check(
+        Embodied.MobileManipulator.WarehouseMobileManipulator.lidar.range_precision_min
+        < sigma_z_near
+        < Embodied.MobileManipulator.WarehouseMobileManipulator.lidar.range_precision_max,
+        "Prose: Near stereo point lies within OS1 limits",
+    )
+    check(
+        sigma_z_far > Embodied.MobileManipulator.WarehouseMobileManipulator.lidar.range_precision_max,
+        "Prose: Far stereo error exceeds OS1 upper limit",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     b_str = fmt_length(b, unit=meter, precision=2)
@@ -2151,6 +2170,7 @@ class HandoffSensorAge:
     excess_top = _age.top_row_excess.to(millisecond)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(0 < (t_frame - age_mid) / t_frame < 0.05, "Prose: the middle row fits just within the allotment")
     check(abs(t_frame.magnitude - 16.7) < 0.05, f"Unexpected frame period: {t_frame}")
     check(abs(age_top.magnitude - 24.6) < 0.05, f"Unexpected top-row sensor age: {age_top}")
     check(abs(age_mid.magnitude - 16.3) < 0.05, f"Unexpected middle-row sensor age: {age_mid}")
@@ -2261,7 +2281,7 @@ class NavObservationRecord:
 
 The fields detailed in @tbl-08-observation-record-schema anchor each observation in physical time, geometric space, and software revision history. The capture timestamp $\CaptureTimestamp$ must refer to a strictly monotonic hardware timer rather than wall-clock time (such as nanoseconds since the UNIX epoch), which remains vulnerable to stepping backward during network time adjustments. Because rolling-shutter sensors read out scan lines sequentially, any spatial claim derived from a rolling-shutter imager must explicitly identify the image row or region corresponding to that capture instant. The transport-level `sequence_index` counter detects frame drops and out-of-order deliveries directly on the bus, independently of clock readings. When the safety MCU operates in a separate clock domain from the camera host, an active synchronization daemon provides a versioned affine mapping $\MicrocontrollerClockTime = \ClockConversionSlope \CaptureTimestamp + \ClockConversionIntercept$, an expiration window, and an empirical sync-error bound $\ClockConversionBound$, characterized as described in @sec-perception-qualifying-error.
 
-The handoff matrix and the perception latency waterfall evaluate sensor-side age under different row conventions, so the observation contract must explicitly state which convention governs the record. The handoff matrix allots $\SignalHandoff_1$ one frame period (`{python} HandoffSensorAge.t_frame_str` at `{python} HandoffSensorAge.f_frame_str`) and references the entire frame by its middle row. Because rolling-shutter rows stagger their exposures at the exact rate they read out, the middle row finishes its own exposure halfway through the frame's readout window and waits only the remaining $\FrameReadoutTime/2$ for the bottom half of the array to clock off the die. Measuring from that middle row's exposure midpoint to the completion of sensor readout yields a sensor-side latency of $\ExposureDuration/2 + \FrameReadoutTime/2 =$ `{python} HandoffSensorAge.age_mid_str`, which falls well within the handoff allotment. Conversely, the perception latency waterfall charges for the top row: $\ExposureDuration/2 + \FrameReadoutTime =$ `{python} HandoffSensorAge.age_top_str`. Because a physical hazard such as a warehouse rack upright can appear in the very first scan lines, a safety-certified stopping budget must charge for the oldest sensory evidence underpinning the spatial claim. Under this oldest-row convention, the navigation camera exceeds the handoff allotment by `{python} HandoffSensorAge.excess_top_str`.
+The handoff matrix and the perception latency waterfall evaluate sensor-side age under different row conventions, so the observation contract must explicitly state which convention governs the record. The handoff matrix allots $\SignalHandoff_1$ one frame period (`{python} HandoffSensorAge.t_frame_str` at `{python} HandoffSensorAge.f_frame_str`) and references the entire frame by its middle row. Because rolling-shutter rows stagger their exposures at the exact rate they read out, the middle row finishes its own exposure halfway through the frame's readout window and waits only the remaining $\FrameReadoutTime/2$ for the bottom half of the array to clock off the die. Measuring from that middle row's exposure midpoint to the completion of sensor readout yields a sensor-side latency of $\ExposureDuration/2 + \FrameReadoutTime/2 =$ `{python} HandoffSensorAge.age_mid_str`, which falls just within the handoff allotment. Conversely, the perception latency waterfall charges for the top row: $\ExposureDuration/2 + \FrameReadoutTime =$ `{python} HandoffSensorAge.age_top_str`. Because a physical hazard such as a warehouse rack upright can appear in the very first scan lines, a safety-certified stopping budget must charge for the oldest sensory evidence underpinning the spatial claim. Under this oldest-row convention, the navigation camera exceeds the handoff allotment by `{python} HandoffSensorAge.excess_top_str`.
 
 Those two numbers answer different questions, and the stopping budget governs. The $\SignalHandoff_1$ allotment is a design budget for the sensing handoff, stated in the middle-row convention, and the camera meets it. The safety charge is row five, which uses this chapter's oldest-row waterfall. The `{python} HandoffSensorAge.excess_top_str` is already inside the `{python} NavObservationRecord.t_age_str` that row five charges, so nothing is missing from the stopping budget. What the mismatch does require is a record that says which convention dated it. The capture metadata therefore stamps the reference row index, so that a consumer checking $\SignalHandoff_1$ and a consumer checking clearance each read the age they need from the same field.
 

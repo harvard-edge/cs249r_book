@@ -101,10 +101,27 @@ class DisengagementRecord:
     _r2021 = next(r for r in _drv if int(r["report_year"]) == 2021)
     drop = float(_r2020["miles_per_disengagement"]) / float(_r2021["miles_per_disengagement"])
     miles_growth = float(_r2021["autonomous_miles"]) / float(_r2020["autonomous_miles"])
+    first = next(r for r in _drv if r["report_year"] == 2015)
+    latest = next(r for r in _drv if r["report_year"] == 2025)
+    dl = next(r for r in _dls if r["report_year"] == 2025)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(drop > 3 and miles_growth > 3, "Prose: the rate fell over threefold while miles grew over threefold")
     check(dl["miles_per_disengagement"] > latest["miles_per_disengagement"], "Prose: driverless testing logs fewer disengagements per mile")
+    check([r["report_year"] for r in _drv] == list(range(2015, 2026)), "Alt: one safety-driver filing per year in the stated decade")
+    check(all(2015 <= r["report_year"] <= 2025 for r in _rows), "Alt: both permits stay inside the plotted years")
+    check(
+        [r["report_year"] for r in _dls if r["miles_per_disengagement"]] == [2023, 2024, 2025],
+        "Alt: driverless points begin in 2023 and continue annually",
+    )
+    check(sum(r["autonomous_miles"] for r in _drv + _dls if r["report_year"] == 2015) < 500_000, "Alt: 2015 stacked mileage < 500_000")
+    check(sum(r["autonomous_miles"] for r in _drv + _dls if r["report_year"] == 2025) > 7_000_000, "Alt: 2025 stacked mileage > 7_000_000")
+    check(round(first["miles_per_disengagement"], -2) == 1200, "Alt: first rate rounds to 1200")
+    check(round(_r2020["miles_per_disengagement"], -3) == 30000, "Alt: _r2020 rate rounds to 30000")
+    check(round(_r2021["miles_per_disengagement"], -3) == 8000, "Alt: _r2021 rate rounds to 8000")
+    check(round(latest["miles_per_disengagement"], -3) == 19000, "Alt: latest rate rounds to 19000")
+    check(round(dl["miles_per_disengagement"], -3) == 72000, "Alt: dl rate rounds to 72000")
+    check(all(r["disengagements"] > 0 for r in _drv), "Prose: safety-driver filings record takeovers every year")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     first_str = fmt_int(round(first["miles_per_disengagement"], -2))
@@ -603,6 +620,9 @@ class InterventionTakeoverBudget:
     )
     check(abs((stop - calc_scurve_stop_distance(v, a_brake, j_brake)).to(millimeter).magnitude) < 1e-9, "Resident stop matches MLSysIM.")
     check(abs(travel_over_spare - 16.15) < 0.01, f"in-loop travel over the complete spare: {travel_over_spare}")
+    check(round(t_sensory.to(millisecond).magnitude) == 200, "Alt: sensory stage rounds to 200 ms")
+    check(round(t_cognitive.to(millisecond).magnitude) == 170, "Alt: cognitive stage rounds to 170 ms")
+    check(round(t_motor.to(millisecond).magnitude) == 100, "Alt: motor stage rounds to 100 ms")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
@@ -683,7 +703,7 @@ In Mode 2 at the aisle speed, the machine would reach a static obstacle at the r
 
 Road regulation sizes that waiting interval generously for a vehicle that can keep driving while it waits. For an unanswered transition demand in the cited 2021 version of UN Regulation No. 157, an automated lane-keeping system begins its minimum risk manoeuvre no earlier than `{python} InterventionTakeoverBudget.t_r157_str` after it issues the demand [@unece2021r157], `{python} InterventionTakeoverBudget.r157_mult_str` the design takeover here. Severe system or vehicle failures permit an immediate minimum risk manoeuvre, and an obstacle can require an emergency response during the transition phase. The vehicle can afford that wait because it stays in its lane under automated control throughout. At the aisle speed the same wait would carry the mobile manipulator `{python} InterventionTakeoverBudget.travel_r157_str`, so the machine cannot borrow the road's interval, only its structure of a demand, a bounded wait, and an automatic fallback. @Sec-intervention-clearance-deadlines turns the two design values into the speeds at which the machine may request each kind of takeover.
 
-Even the much shorter in-loop interval fails at aisle speed; drawn to scale, the Mode 1 budget shows where the clearance goes (@fig-14-in-loop-takeover-strip). The `{python} InterventionTakeoverBudget.spare_da_str` spare of the complete budget corresponds to `{python} InterventionAdmissionAllocation.left_aisle_str` at the `{python} InterventionTakeoverBudget.v_str` aisle speed, so the machine has spent it long before the `{python} InterventionTakeoverBudget.t_video_str` video stage ends and before the operator has perceived anything. The perceptual, cognitive, and motor cycles and the handshake that follow are all travel the budget cannot absorb, `{python} InterventionTakeoverBudget.travel_in_str` in total.
+Even the much shorter in-loop interval fails at aisle speed; drawn to scale, the Mode 1 budget shows where the clearance goes (@fig-14-in-loop-takeover-strip). The `{python} InterventionTakeoverBudget.spare_da_str` spare of the complete budget corresponds to `{python} InterventionAdmissionAllocation.left_aisle_str` at the `{python} InterventionTakeoverBudget.v_str` aisle speed, so the machine has spent it long before the `{python} InterventionTakeoverBudget.t_video_str` video stage ends and before the operator has perceived anything. The video stage, the perceptual, cognitive, and motor cycles, and the handshake are all travel the budget cannot absorb, `{python} InterventionTakeoverBudget.travel_in_str` in total.
 
 ::: {#fig-14-in-loop-takeover-strip fig-env="figure" fig-pos="t" fig-cap="**Where an in-loop takeover spends its time**: The `{python} InterventionTakeoverBudget.t_in_str` in-loop takeover drawn to scale from scene capture through the operator's request and its confirmation. The stages are video transport to the console, the operator's perceptual, cognitive, and motor cycles at the slow end of the Model Human Processor, and the four-phase handshake through commit notification. Local commit starts the enforcer-owned blend before notification; the full exchange remains the conservative waiting allocation. The distance row converts the same axis into travel at the `{python} InterventionTakeoverBudget.v_str` aisle speed; the bracket at its left marks the `{python} InterventionTakeoverBudget.spare_da_str` spare of the complete budget, which the machine exhausts within the video stage." fig-alt="Timing strip with three lanes over 0 to about 630 milliseconds. The console lane starts at scene capture and holds a video interval from 0 to 104 milliseconds. The operator lane holds perceive 200, decide 170, and act 100 milliseconds end to end, ending with the operator's request at 574. The permission lane holds a 31 millisecond handshake ending at commit notification at 605 milliseconds. Local commit precedes notification. A bracket above spans the whole 605 millisecond takeover. A distance row below, labeled travel at 1.30 meters per second, carries a bracket of 786 millimeters across the whole interval and a short bracket of 49 millimeters of spare ending near 37 milliseconds."}
 

@@ -209,6 +209,20 @@ class PhysicalNumbersToKnow:
         (T.TauMotorStator / T.TauSiliconJunction).to("").magnitude > 1e4,
         "Thermal divergence: stator tau is over four orders of magnitude slower than the junction.",
     )
+    check((round(intent_lo.to(hertz).magnitude), round(intent_hi.to(hertz).magnitude)) == (1, 5), "Prose: deliberation spans 1 to 5 Hz")
+    check((round(chunk_lo.to(hertz).magnitude), round(chunk_hi.to(hertz).magnitude)) == (10, 50), "Prose: chunk production spans 10 to 50 Hz")
+    check(10 * kilohertz <= current_lo <= current_hi <= 100 * kilohertz, "Prose: current control runs in the tens of kHz")
+    check(
+        (round(switching_lo.to(kilohertz).magnitude), round(switching_hi.to(kilohertz).magnitude)) == (20, 100),
+        "Prose: bridge switching spans 20 to 100 kHz",
+    )
+    check(round(tau_50.to(millisecond).magnitude) == 50, "Prose: travel column assumes 50 ms")
+    check(round(tau_200.to(millisecond).magnitude) == 200, "Prose: travel column assumes 200 ms")
+    check(chunk_horizon == 16, "Prose: one pass emits sixteen waypoints")
+    check(round(vla_params_14b.to(param).magnitude / 1e9, 1) == 14.0, "Prose: larger INT8 row uses 14 billion parameters")
+    check(30 * second <= T.TauMotorStator <= 180 * second, "Prose: stator fits the 30 to 180 second band")
+    check(lambda_sil3 == 1e-7 / hour, "Prose: exposure assumes 1e-7 failures per hour")
+    check(lambda_robotaxi == 1e-6 / hour, "Prose: exposure assumes 1e-6 failures per hour")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     intent_freq_str = fmt_qty_range(intent_lo, intent_hi, hertz, precision=0)
@@ -705,6 +719,10 @@ class PdnTarget:
         0 < ripple < 1 and abs((step * target / rail).to("").magnitude - ripple) < 1e-12,
         "The target consumes the allowed ripple at the specified step",
     )
+    check(round(rail.to(volt).magnitude, 1) == 0.9, "Prose: nominal rail is 0.9 V")
+    check(round(step.to(ampere).magnitude) == 50, "Prose: load increases by 50 A")
+    check(round(100 * ripple) == 5, "Prose: ripple allowance is five percent")
+    check(round(excursion.to(millivolt).magnitude) == 45, "Prose: allowed excursion rounds to 45 mV")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     target_math = fmt_math(
@@ -1276,6 +1294,8 @@ class CanFdStuffing:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(small_inflation < full_inflation < 0.25, "Prose: the worst-case share grows with payload and stays under a quarter")
+    check(full_payload == 64, "Prose: full FD frame carries 64 payload bytes")
+    check((canfd_data_low_mbps, canfd_data_high_mbps) == (2, 8), "Prose: FD data phase spans 2 to 8 Mbps")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     small_payload_str = fmt_int(small_payload)
@@ -1344,6 +1364,9 @@ class FieldbusBudget:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(payload <= frame, "Process data fits the illustrative frame.")
     check(abs(subtotal.to(microsecond).magnitude - 90) < 1e-9, "Serialization plus forwarding alone takes ninety microseconds.")
+    check(ethernet_mtu_bytes == 1500, "Prose: standard Ethernet MTU is 1500 bytes")
+    check(ethernet_mtu_bytes - ethercat_overhead_bytes == 1486, "Prose: single EtherCAT datagram allows 1486 data bytes")
+    check(payload + ethercat_overhead_bytes * byte <= frame, "Prose: process data and EtherCAT headers fit the frame")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     axes_str = fmt_int(axes)
     command_str = fmt_memory(command, unit=byte, precision=0)
@@ -1583,11 +1606,27 @@ class MachineDataSheet:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_rows = len(rows)
     n_needs_source = sum(1 for r in rows if r.value is None)
+    v = {r.key: r.value for r in rows}
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_rows == 140, f"The data sheet table lists 140 rows; the registry sheet has {n_rows}.")
     check(n_needs_source == 4, f"Four inputs still need a source; the sheet has {n_needs_source}.")
     check(all(r.category in CATEGORIES for r in rows), "Every row carries one of the five categories.")
+    check(
+        v["i_drive"] == Embodied.MobileManipulator.WarehouseMobileManipulator.drive_unit.peak_current, "Prose: drive limit equals motor peak current"
+    )
+    check(v["wheel_count"] == 2, "Prose: two driven wheels")
+    check(v["servo_axes"] - v["wheel_count"] == 7, "Prose: seven servo axes belong to the arm")
+    check(round(v["intent_params"].to(param).magnitude / 1e9) == 7, "Prose: intent model has about seven billion parameters")
+    check(v["intent_bytes"] == 0.5 * (byte / param), "Prose: four bits per stored intent weight")
+    check(
+        v["v_aisle"]
+        < calc_scurve_max_permitted_velocity(
+            v["d_clear"], v["tau_delay"], v["a_brake"], v["j_brake"], v["delta_loc"] + v["eps_track"], v["delta_margin"]
+        ),
+        "Prose: aisle command stays below the dry stopping limit",
+    )
+    check(v["f_perm"] == 1000 * hertz, "Prose: authority transfer runs at one kilohertz")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     value_str = {r.key: MarkdownStr(r.value_str) for r in rows}
@@ -1854,6 +1893,7 @@ class ChunkWireSize:
     check(waypoint_bytes == 1152, f"Expected 1,152 waypoint bytes, got {waypoint_bytes}")
     check(minimal_bytes == 1240, f"Expected 1,240 minimal wire bytes, got {minimal_bytes}")
     check(minimal_bytes < slot_bytes, "Padded transfer slot must cover the minimal chunk record")
+    check(slot_bytes >= minimal_bytes + 32, "Prose: padded CHUNK has room for the trajectory sidecar digest")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     header_bytes_str = fmt_int(header_bytes)

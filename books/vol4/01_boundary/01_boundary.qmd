@@ -171,9 +171,51 @@ class ComputeByDomain:
     gap_vla = _lang_2024 / _vla_c
     gap_gr00t = _lang_2025 / _gr00t_c
     n_robotics = sum(1 for r in _rows if r["domain_group"] == "Robotics" and r["training_flop"] is not None)
+    _green = [r for r in _rows if r["domain_group"] == "Robotics" and str(r["publication_date"]) >= "2018" and r["training_flop"] is not None]
+    _keys = {(r["model"], str(r["publication_date"])) for r in _green}
+    _language = [r for r in _rows if r["domain_group"] == "Language" and str(r["publication_date"]) >= "2018" and r["training_flop"] is not None]
+    _gray = [r for r, keys in zip(_language, [_keys] * len(_language)) if (r["model"], str(r["publication_date"])) not in keys]
+    # Smallest same-year gap between the language peak and a robotics run, from 2022 on.
+    min_gap_since_2022 = (
+        lambda g=_green, lang=_language: min(
+            max(float(q["training_flop"]) for q in lang if str(q["publication_date"])[:4] == str(r["publication_date"])[:4])
+            / float(r["training_flop"])
+            for r in g
+            if str(r["publication_date"]) >= "2022"
+        )
+    )()
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(min_gap_since_2022 > 100, "Caption: since 2022 every robot model sits two orders of magnitude below that year's language peak")
     check(gap_vla > 100 and gap_gr00t > 1000, "Prose: hundreds of times in 2024, thousands of times in 2025")
+    check(gap_vla < 1000, "Prose: OpenVLA gap stays in hundreds")
+    check(gap_gr00t < 10000, "Prose: GR00T gap stays in thousands")
+    check(
+        str(next(r for r in _rows if r["model"] == "OpenVLA")["publication_date"]).startswith("2024-"), "Prose: OpenVLA uses its own publication year"
+    )
+    check(
+        str(next(r for r in _rows if r["model"] == "GR00T N1 2B")["publication_date"]).startswith("2025-"),
+        "Prose: GR00T N1 2B uses its own publication year",
+    )
+    check([float(r["training_flop"]) for r in _green if r["model"] == "OpenVLA"] == [_vla_c], "Plot: one matching robotics estimate for OpenVLA")
+    check(
+        _lang_2024 == max(float(r["training_flop"]) for r in _gray if str(r["publication_date"]).startswith("2024-")),
+        "Plot: 2024 numerator matches gray frontier",
+    )
+    check(
+        [float(r["training_flop"]) for r in _green if r["model"] == "GR00T N1 2B"] == [_gr00t_c],
+        "Plot: one matching robotics estimate for GR00T N1 2B",
+    )
+    check(
+        _lang_2025 == max(float(r["training_flop"]) for r in _gray if str(r["publication_date"]).startswith("2025-")),
+        "Plot: 2025 numerator matches gray frontier",
+    )
+    check(15 <= len(_green) < 25, "Alt: green count rounds to twenty to nearest ten")
+    check(2 * sum(1e19 <= float(r['training_flop']) <= 1e23 for r in _green) > len(_green), "Alt: majority of robotics estimates in stated FLOP band")
+    check(100 <= len(_gray) < 1000, "Alt: plotted language count in hundreds")
+    check(10**26.5 <= max(float(r['training_flop']) for r in _gray) < 10**27.5, "Alt: language peak rounds to exponent 27")
+    check(max(str(r['publication_date'])[:4] for r in _green + _gray) == '2026', "Alt: last plotted year is 2026")
+    check(min(str(r['publication_date'])[:4] for r in _green + _gray) == '2018', "Alt: first plotted year is 2018")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gap_vla_str = fmt_int(round(gap_vla, -1))
@@ -181,7 +223,7 @@ class ComputeByDomain:
     n_robotics_str = fmt_int(n_robotics)
 ```
 
-:::: {#fig-01-compute-by-domain fig-env="figure" fig-pos="htb" fig-cap="**Robot models train on a sliver of frontier compute**: Estimated training compute, on a logarithmic axis, of the models the Epoch AI database tags as language models (gray) and as robotics models (green), from 2018. Robotics models that generate video of the world rather than actions are drawn as open squares and labeled by family. The open robot action policies sit orders of magnitude below the largest language models of the same year; on this record, learned action has not yet received the compute scaling that drove language models. Compute values are Epoch's estimates [@epochai2026models]." fig-alt="Scatter plot of training compute from 10 to the 14 to 10 to the 28 FLOPs on a logarithmic axis against publication date from 2018 to 2026. Hundreds of small gray points for language models rise steadily to about 10 to the 27. About twenty green points for robotics models sit mostly between 10 to the 19 and 10 to the 23, with labeled action policies such as OpenVLA and GR00T N1, and a cluster of open green squares labeled as video world models near 10 to the 24 in early 2025."}
+:::: {#fig-01-compute-by-domain fig-env="figure" fig-pos="htb" fig-cap="**Robot models train on a sliver of frontier compute**: Estimated training compute, on a logarithmic axis, of the models the Epoch AI database tags as language models (gray) and as robotics models (green), from 2018. Robotics models that generate video of the world rather than actions are drawn as open squares and labeled by family. Since 2022 every robot model sits more than two orders of magnitude below the largest language model of the same year; on this record, learned action has not yet received the compute scaling that drove language models. Compute values are Epoch's estimates [@epochai2026models]." fig-alt="Scatter plot of training compute from 10 to the 14 to 10 to the 28 FLOPs on a logarithmic axis against publication date from 2018 to 2026. Hundreds of small gray points for language models rise steadily to about 10 to the 27. About twenty green points for robotics models sit mostly between 10 to the 19 and 10 to the 23, with labeled action policies such as OpenVLA and GR00T N1, and a cluster of open green squares labeled as video world models near 10 to the 24 in early 2025."}
 
 ```{python}
 #| echo: false
@@ -385,6 +427,11 @@ class MachineCard:
     check(abs(mu_all - 0.204) < 5e-4, f"Dry-floor premise is mu >= 0.204, got {mu_all}.")
     check(abs(mu_share - 0.250) < 5e-4, f"At the rated load share the premise is mu >= 0.250, got {mu_share}.")
     check(cg_unknown, "The tip-over check stays open until the loaded center of gravity is measured.")
+    check(
+        sheet["f_intent"].value.to("Hz").magnitude == int(1 / sheet["t_intent"].value.to("s").magnitude),
+        "Card: highest feasible integer intent frequency",
+    )
+    check(100 <= sheet["t_takeover_in"].value.to("ms").magnitude < 1000, "Pitfall: hundreds of cycles at one cycle per ms")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     value_str = {r.key: MarkdownStr(r.value_str) for r in card}
@@ -512,6 +559,16 @@ class StoppingBudget:
     check(abs((t_tick + t_bus).to(millisecond).magnitude - 2.0) < 1e-9, "fig-alt: tick plus bus is 2 ms.")
     check(abs(t_onset.to(millisecond).magnitude - 20.0) < 1e-9, "fig-alt: brake onset is 20 ms.")
     check(t_lease > t_age, "Margin caption says the lease costs more than the backbone; it is the largest term.")
+    check(
+        calc_scurve_stop_distance(v_aisle, a_brake, j_brake) + v_aisle * tau_delay + AISLE.delta_loc + AISLE.delta_margin + AISLE.eps_track < d_clear,
+        "Card: finished aisle stop leaves clearance",
+    )
+    check(abs(2 * blind_half - blind) < 1e-9 * millimeter, "Prose: half speed halves delay distance")
+    check(abs(4 * brake_half - d_brake) < 1e-9 * millimeter, "Prose: half speed quarters braking distance")
+    check(reaction_low_ms == 150, "Pitfall: low reaction endpoint in ms")
+    check(reaction_high_ms == 250, "Pitfall: high reaction endpoint in ms")
+    check(round(t_backbone.to(millisecond).magnitude) == 22, "Alt: backbone duration in ms")
+    check(round(t_lease.to(millisecond).magnitude) == 60, "Alt: lease duration in ms")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
@@ -926,6 +983,10 @@ class IncidentRecord:
     check(a_capable > a_cap, "The chosen cap must sit below the vehicle's capability.")
     check(abs((a_capable - g_capable * g0).to(meter / second**2).magnitude) < 1e-9, "The scenario brakes at the police-measured capability.")
     check(abs(d_suppress.magnitude - 18.7) < 0.05, f"Suppression travel is about 18.7 m, got {d_suppress}.")
+    check(round(t_detect.to(second).magnitude, 1) == 5.6, "Alt: first detection 5.6 s before impact")
+    check(round(t_recognize.to(second).magnitude, 1) == 1.2, "Alt: emergency starts 1.2 s before impact")
+    check(round(t_takeover.to(second).magnitude, 2) == 0.02, "Alt: takeover 20 ms before impact")
+    check(v_supp_end < v_recognize, "Prose: lower speed at suppression end")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_detect_str = fmt_latency(t_detect, unit=second, precision=1)
