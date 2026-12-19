@@ -927,7 +927,6 @@ class FrontierTrainingEnergy:
     h100_tdp = Hardware.Cloud.H100.tdp
     hyperscale_pue = float(Infrastructure.FacilityCooling.StateOfArt.pue)
     epoch_server_overhead = 1.82  # Cottier et al. (2024) App. C: peak server-chassis to GPU TDP ratio
-    _v100_rows = [r for r in rows if r["training_hardware"] == "NVIDIA V100"]
     plant_power = 1 * GW  # scenario assumption: 1 GW rated power-plant output
     plant_window = 1 * day  # scenario assumption: 24-hour continuous generation reference
     ci_level = 0.95  # two-sided confidence level for HC3 slope interval
@@ -986,11 +985,13 @@ class FrontierTrainingEnergy:
             and sum(1 for q in rs if q["training_hardware"] == r["training_hardware"] and q["hardware_quantity"] > 1) >= 2
         ]
     )()
-    v100_row_ratios = (
-        lambda rs=_v100_rows: [
-            r["training_power_draw_w"] / r["hardware_quantity"] / np.mean([q["training_power_draw_w"] for q in rs if q["hardware_quantity"] == 1])
+    # Per-chip draw of each multi-chip run over the mean single-chip draw of the same hardware, wherever the CSV has both.
+    chip_draw_vs_single = (
+        lambda rs=rows: [
+            (r["training_power_draw_w"] / r["hardware_quantity"])
+            / np.mean([q["training_power_draw_w"] for q in rs if q["training_hardware"] == r["training_hardware"] and q["hardware_quantity"] == 1])
             for r in rs
-            if r["hardware_quantity"] > 1
+            if r["hardware_quantity"] > 1 and any(q["training_hardware"] == r["training_hardware"] and q["hardware_quantity"] == 1 for q in rs)
         ]
     )()
 
@@ -1026,8 +1027,8 @@ class FrontierTrainingEnergy:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
-        len(v100_row_ratios) >= 10 and all(1.6 < x < 2.0 for x in v100_row_ratios),
-        "Prose: every multi-chip V100 run carries the server-chassis allowance; the single-chip run does not",
+        len(chip_draw_vs_single) >= 25 and all(1.6 < x < 2.0 for x in chip_draw_vs_single),
+        "Prose: multi-chip runs carry the server-chassis allowance that single-chip runs of the same hardware do not",
     )
     check(eff_fit_models == _flagged_frontier, "Prose: the FLOP-per-joule fit runs along the same frontier runs as the energy fit")
     check(energy_fit_models == _flagged_frontier, "Prose: the energy fit runs along the frontier runs")
