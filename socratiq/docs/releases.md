@@ -59,7 +59,8 @@ the same bytes is safe.
   `socratiq-browser-production` GitHub environment with required reviewers,
   no self-approval and only the protected `main` branch. The workflow names
   the environment. Repository administrators configure the protections.
-- Each site must already contain regular `reader.js` and `study.js` files
+- Each volume home must already load exactly one shared reader script with
+  the matching `data-volume`. Each site must already contain regular `reader.js` and `study.js` files
   under `vol1` through `vol4` at `shared/assets/scripts/socratiq/`.
   A missing volume or different deployment prefix stops publication.
   No model keys or Cloudflare secrets are needed in these browser workflows.
@@ -80,7 +81,9 @@ the same bytes is safe.
    `confirm` set to `PUBLISH` and `rollback` empty. Review the source SHA
    and approve the protected deployment only after checking the candidate.
 5. Check the job summary for the source and destination commits. Require the
-   final verification step to succeed. Check a fresh browser and an existing
+   Pages revision check to succeed. Then require **Verify active SocratiQ URLs
+   after cache purge** in the subsequent **Purge Cloudflare Cache** workflow
+   to pass for the intended version. Check a fresh browser and an existing
    profile after rollout. Already open tabs may retain the old reader until
    reload. A revision-specific HTTP check does not invalidate browser caches.
 
@@ -92,7 +95,8 @@ permitted changes are `reader.js`, `study.js` and `release.json` in each
 volume's component directory, plus the matching files in the immutable
 live archive at `/socratiq/releases/X.Y.Z/`. Preview has no permanent archive.
 The workflows share the corresponding taxonomy deployment locks and refuse
-non-fast-forward pushes. If another publisher wins the race, inspect the
+non-fast-forward pushes. A delayed run checks the current source branch
+against its dispatch SHA before deployment. If another publisher wins the race, inspect the
 new destination and dispatch again.
 
 ## Recovery
@@ -101,6 +105,22 @@ If verification fails after a push, the branch may already have changed.
 Inspect the branch commit, Pages build status and CDN before retrying.
 Verification requests a Pages build on live when necessary and compares each
 public file byte-for-byte against the staged release with a revision query.
+Preview also checks ordinary URLs. Live checks those URLs in the follow-up
+job because the purge runs only after the browser workflow succeeds. This
+job uses trusted default-branch code and read-only access to compare every
+active embed against the archive and against the URLs learners use. It
+checks the active release at checkout time. If another release intervened,
+confirm the version in its log. A skipped purge due to missing credentials
+still runs the URL checks. A failed or missing check leaves delivery unverified.
+
+To repeat the HTTP check after fixing a cache problem, rerun the failed
+follow-up job, or run the following from the repository root with a fresh
+copy of the published branch at `destination/`. This command only reads
+files and public URLs.
+
+```sh
+python3 socratiq/scripts/deploy_component.py verify-stable gh-pages
+```
 
 To restore a previously archived version, dispatch the same live workflow
 from `main` with `confirm` set to `ROLLBACK` and `rollback` set to the exact

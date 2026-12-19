@@ -11,8 +11,10 @@ import os
 import re
 import subprocess
 import time
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.error import URLError
+from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
 BUNDLES = ("reader.js", "study.js")
@@ -72,6 +74,32 @@ def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
 
+class ReaderScripts(HTMLParser):
+    """Collect reader includes without matching examples or commented markup."""
+
+    def __init__(self, home):
+        super().__init__()
+        self.home = home
+        self.scripts = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        src = attrs.get("src")
+        if tag == "script" and src and src.split("?")[0].endswith("socratiq/reader.js"):
+            self.scripts.append((urljoin(self.home, src).split("?")[0], attrs.get("data-volume")))
+
+
+def check_embed(root, branch, folder):
+    volume = folder.parts[0]
+    page = directory(root, Path(volume) / "index.html")
+    require(page.is_file(), f"Missing volume home at {page}")
+    parser = ReaderScripts(SITES[branch] + volume + "/")
+    parser.feed(page.read_text(encoding="utf-8"))
+    parser.close()
+    expected = SITES[branch] + (folder / "reader.js").as_posix()
+    require(parser.scripts == [(expected, volume)], f"Unexpected reader include on {page}")
+
+
 def stage(root, branch, package, rollback=""):
     require(not root.is_symlink() and git(root, "rev-parse", "--show-toplevel") == str(root.resolve()),
             "Expected a dedicated destination checkout")
@@ -94,6 +122,8 @@ def stage(root, branch, package, rollback=""):
     # Preflight every path before the first write. Do not silently create an
     # empty volume tree if a book is missing or deployment paths have changed.
     paths = {}
+    for folder in EMBEDS:
+        check_embed(root, branch, folder)
     for output in outputs:
         directory(root, output)
         for name in FILES:
@@ -114,7 +144,8 @@ def stage(root, branch, package, rollback=""):
     return version
 
 
-def matches_public(root, branch, revision):
+def matches_public(root, branch, revision=None):
+    query = "?revision=" + revision if revision else ""
     folders = list(EMBEDS)
     if branch == "gh-pages":
         version = json.loads((root / EMBEDS[0] / "release.json").read_bytes())["version"]
@@ -123,11 +154,11 @@ def matches_public(root, branch, revision):
         for name in FILES:
             path = folder / name
             data = (root / path).read_bytes()
-            request = Request(SITES[branch] + path.as_posix() + "?revision=" + revision,
+            request = Request(SITES[branch] + path.as_posix() + query,
                               headers={"User-Agent": "MLSysBook-SocratiQ-Publish/1.0"})
             with urlopen(request, timeout=10) as response:
                 if response.read(len(data) + 1) != data:
-                    print(f"Waiting for {path}")
+                    print(f"Waiting for {path}{query}")
                     return False
     return True
 
@@ -144,14 +175,22 @@ def verify(root, branch):
         latest = pages_api("builds/latest")
         if latest.get("commit") != revision or latest["status"] == "errored":
             pages_api("builds", "POST")
+    revision_verified = False
     deadline = time.monotonic() + 600
     while time.monotonic() < deadline:
         if live:
             latest = pages_api("builds/latest")
         if not live or (latest.get("commit") == revision and latest.get("status") == "built"):
             try:
-                if matches_public(root, branch, revision):
-                    print(f"Verified all SocratiQ assets at {revision}")
+                # First establish that the new deployment is reachable. Then
+                # verify the URLs read by browsers, which may still be cached.
+                if not revision_verified:
+                    revision_verified = matches_public(root, branch, revision)
+                # On live, the purge workflow starts only after this job
+                # succeeds. Its read-only follow-up checks the stable URLs.
+                if revision_verified and (live or matches_public(root, branch)):
+                    scope = "revision URLs (stable URLs pending purge)" if live else "revision and stable URLs"
+                    print(f"Verified SocratiQ {scope} at {revision}")
                     return
             except (URLError, TimeoutError) as exc:
                 print(f"Waiting for deployment ({exc})")
@@ -159,9 +198,30 @@ def verify(root, branch):
     raise SystemExit(f"Deployment not verified at {revision}. Inspect Pages and CDN status.")
 
 
+def verify_stable(root):
+    """Read-only check after Cloudflare purges the stable asset URLs."""
+    version, expected = read_release(directory(root, EMBEDS[0]), allow_extra=True)
+    for folder in EMBEDS:
+        check_embed(root, "gh-pages", folder)
+        require(read_release(directory(root, folder), allow_extra=True)[1] == expected,
+                f"Inconsistent active release at {folder}")
+    require(read_release(directory(root, archive(version)))[1] == expected,
+            "Active component differs from its archive")
+    deadline = time.monotonic() + 600
+    while time.monotonic() < deadline:
+        try:
+            if matches_public(root, "gh-pages"):
+                print(f"Verified active SocratiQ {version} at stable URLs, including the archive")
+                return
+        except (URLError, TimeoutError) as exc:
+            print(f"Waiting for stable URLs ({exc})")
+        time.sleep(15)
+    raise SystemExit(f"Stable URLs for SocratiQ {version} failed verification. Inspect the CDN.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("stage", "verify"))
+    parser.add_argument("command", choices=("stage", "verify", "verify-stable"))
     parser.add_argument("branch", choices=SITES)
     parser.add_argument("--rollback", default="")
     args = parser.parse_args()
@@ -171,5 +231,8 @@ if __name__ == "__main__":
         if "GITHUB_OUTPUT" in os.environ:
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 print(f"version={staged_version}", file=output)
+    elif args.command == "verify-stable":
+        require(args.branch == "gh-pages", "Stable follow-up is for the public site")
+        verify_stable(destination)
     else:
         verify(destination, args.branch)

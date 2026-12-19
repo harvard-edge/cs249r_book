@@ -84,7 +84,9 @@ permissions:
 concurrency:
   # Serialize purges so a burst of back-to-back deploys collapses into a
   # single trailing purge rather than racing the Cloudflare API.
-  group: cloudflare-purge
+  # Each browser release also carries its own post-purge URL check.
+  # Keep its run from being dropped by the pending-workflow limit.
+  group: ${{ github.event.workflow_run.name == 'SocratiQ browser publish (live)' && format('socratiq-purge-{0}', github.run_id) || 'cloudflare-purge' }}
   cancel-in-progress: false
 
 on:
@@ -204,3 +206,31 @@ jobs:
           # check the JSON body in case the API returns 200 with success=false
           # (rare but documented).
           echo "$response" | python3 -c "import sys, json; data = json.load(sys.stdin); sys.exit(0 if data.get('success') else 1)"
+
+  verify-socratiq:
+    name: Verify active SocratiQ URLs after cache purge
+    needs: purge
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.name == 'SocratiQ browser publish (live)' && github.event.workflow_run.head_branch == 'main'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # Execute only the trusted default-branch verifier. The published
+      # branch is data and never supplies a script, environment or action.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: socratiq/scripts
+      - uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: destination
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /vol[1-4]/index.html
+            /vol[1-4]/shared/assets/scripts/socratiq/
+            /socratiq/releases/
+      - run: python3 socratiq/scripts/deploy_component.py verify-stable gh-pages

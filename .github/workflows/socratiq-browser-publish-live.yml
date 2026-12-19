@@ -66,6 +66,15 @@ jobs:
       group: gh-pages-deploy
       cancel-in-progress: false
     steps:
+      - name: Refuse a superseded source revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "::error::main advanced during validation or approval. Dispatch again from the current revision."
+            exit 1
+          fi
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
@@ -94,7 +103,9 @@ jobs:
         env:
           VERSION: ${{ steps.stage.outputs.version }}
         run: bash socratiq/scripts/deploy_push.sh gh-pages
-      - name: Request a Pages build and verify all public assets
+      - name: Verify Pages revision URLs before the cache purge
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 socratiq/scripts/deploy_component.py verify gh-pages
+        run: |
+          python3 socratiq/scripts/deploy_component.py verify gh-pages
+          echo "Stable URLs require the subsequent Cloudflare purge workflow's SocratiQ verification job." >> "$GITHUB_STEP_SUMMARY"

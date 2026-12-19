@@ -32,6 +32,10 @@ class DeploymentTest(unittest.TestCase):
         for folder in deploy.EMBEDS:
             path = self.root / folder
             path.mkdir(parents=True)
+            volume = folder.parts[0]
+            (self.root / volume / "index.html").write_text(
+                f'<script src="./shared/assets/scripts/socratiq/reader.js" data-volume="{volume}" defer></script>'
+            )
             for name in (*deploy.BUNDLES, "unrelated.txt"):
                 (path / name).write_text("before")
         (self.root / "CNAME").write_text("example.org")
@@ -125,6 +129,76 @@ class DeploymentTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "contents"):
             deploy.stage(self.root, "gh-pages", self.source)
         self.assertFalse(self.git("status", "--porcelain"))
+
+    def test_reject_missing_and_miswired_last_volume_before_writes(self):
+        last = deploy.EMBEDS[-1]
+        home = self.root / last.parts[0] / "index.html"
+        embed = home.read_text()
+        for html in ("<!--" + embed + "-->", embed + embed, embed.replace("vol4", "vol3"),
+                     embed.replace("./shared", "/vol1/shared")):
+            with self.subTest(html=html):
+                home.write_text(html)
+                self.git("add", str(home))
+                self.git("commit", "-qm", "miswired volume")
+                with self.assertRaisesRegex(ValueError, "Unexpected reader include"):
+                    deploy.stage(self.root, "gh-pages", self.source)
+                self.assertFalse(self.git("status", "--porcelain"))
+        home.write_text(embed)
+        (self.root / last / "study.js").unlink()
+        self.git("commit", "-qam", "missing study")
+        with self.assertRaisesRegex(ValueError, "Invalid destination"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.assertFalse(self.git("status", "--porcelain"))
+
+    def test_post_purge_checks_only_stable_urls_and_immutable_archive(self):
+        deploy.stage(self.root, "gh-pages", self.source)
+        self.git("commit", "-qm", "live")
+        urls = []
+
+        def serve(request, timeout):
+            relative = request.full_url.removeprefix(deploy.SITES["gh-pages"])
+            urls.append(relative)
+            if len(urls) == 1:
+                return BytesIO(b"stale")
+            return BytesIO((self.root / relative).read_bytes())
+
+        with patch.object(deploy, "urlopen", side_effect=serve), patch.object(deploy.time, "sleep") as sleep:
+            deploy.verify_stable(self.root)
+            sleep.assert_called_once()
+        expected = {str(folder / name) for folder in (*deploy.EMBEDS, deploy.archive("1.2.3"))
+                    for name in deploy.FILES}
+        self.assertEqual(set(urls), expected)
+        self.package("1.2.3", "replaced archive")
+        for name in deploy.FILES:
+            (self.root / deploy.archive("1.2.3") / name).write_bytes((self.source / name).read_bytes())
+        with patch.object(deploy, "urlopen") as fetch:
+            with self.assertRaisesRegex(ValueError, "differs from its archive"):
+                deploy.verify_stable(self.root)
+            fetch.assert_not_called()
+
+    def test_dev_waits_for_stable_urls_after_query_succeeds(self):
+        self.git("branch", "-m", "main")
+        deploy.stage(self.root, "main", self.source)
+        self.git("commit", "-qm", "preview")
+        first_stale = True
+        urls = []
+
+        def serve(request, timeout):
+            nonlocal first_stale
+            relative = request.full_url.removeprefix(deploy.SITES["main"])
+            urls.append(relative)
+            if "?" not in relative and first_stale:
+                first_stale = False
+                return BytesIO(b"stale edge response")
+            return BytesIO((self.root / relative.split("?")[0]).read_bytes())
+
+        with patch.object(deploy, "urlopen", side_effect=serve), patch.object(deploy.time, "sleep") as sleep:
+            deploy.verify(self.root, "main")
+            sleep.assert_called_once()
+        for folder in deploy.EMBEDS:
+            for name in deploy.FILES:
+                self.assertIn(str(folder / name), urls)
+                self.assertIn(str(folder / name) + "?revision=" + self.git("rev-parse", "HEAD"), urls)
 
     def test_reject_link_in_last_volume_without_partial_writes(self):
         file = self.root / deploy.EMBEDS[-1] / "study.js"
