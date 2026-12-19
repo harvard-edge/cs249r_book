@@ -23,6 +23,9 @@ const READABLE_BOOK_EXCLUDE_SELECTOR = [
   'textarea.pseudocode',
   'mjx-assistive-mml',
   '[data-socratiq-ignore]',
+  '[data-sq-ui]',
+  '.quiz-reveal',
+  '.callout-quiz-answer',
   '[hidden]',
   '[inert]',
   '[aria-hidden="true"]',
@@ -80,6 +83,16 @@ function shouldExcludeElement(element) {
   }
 
   return false;
+}
+
+// Paragraph search starts below the book root, so check enclosing UI as
+// well as filtering individual descendants. Recheck when retrieving a match.
+export function readableParagraphText(paragraph) {
+  if (!paragraph?.isConnected || paragraph.closest('details:not([open]), [contenteditable]:not([contenteditable="false"])')) return '';
+  for (let node = paragraph.parentElement; node; node = node.parentElement) {
+    if (shouldExcludeElement(node)) return '';
+  }
+  return extractReadableBookText(paragraph);
 }
 
 /**
@@ -268,7 +281,7 @@ function extractTextContentWithSources(rootElement = document.body) {
         sourceId: `source-${index}`,
         label: elementId || `${elementTag}-${index}`,
         content: textContent,
-        pageUrl: window.location.href,
+        pageUrl: getCurrentPageUrl(),
         domain: window.location.hostname,
         level: 'page',
         position: index,
@@ -631,7 +644,9 @@ export function logTextExtraction(extractionResult) {
  * @returns {string} - Current page URL
  */
 export function getCurrentPageUrl() {
-  return window.location.href;
+  // Citations need the page identity only. Query strings and fragments may
+  // contain personal parameters or temporary authorization state.
+  return window.location.origin + window.location.pathname;
 }
 
 /**

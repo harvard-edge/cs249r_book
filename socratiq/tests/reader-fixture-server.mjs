@@ -6,8 +6,9 @@ const bundle = new URL('../../books/shared/assets/scripts/socratiq/reader.js', i
 // Source modules that specs import directly (context.js imports macros.js).
 const scripts = new Map([
   ['/reader.js', bundle],
-  ['/badge.js', new URL('../src_reader/badge.js', import.meta.url)],
-  ['/checkpoints.js', new URL('../src_reader/checkpoints.js', import.meta.url)],
+  ['/medals.js', new URL('../src_reader/progress/medals.js', import.meta.url)],
+  ['/badge.js', new URL('../src_reader/progress/badge.js', import.meta.url)],
+  ['/checkpoints.js', new URL('../src_reader/progress/checkpoints.js', import.meta.url)],
   ['/study.js', new URL('../../books/shared/assets/scripts/socratiq/study.js', import.meta.url)],
   ['/context.js', new URL('../src_reader/context.js', import.meta.url)],
   ['/macros.js', new URL('../src_reader/macros.js', import.meta.url)],

@@ -5,7 +5,7 @@
  * Based on the reference tooltip pattern for consistent context capture
  */
 
-import { extractReadableBookText } from './textExtractor.js';
+import { extractReadableBookText, getCurrentPageUrl } from './textExtractor.js';
 
 const VIEWPORT_EXCLUDED_SELECTOR = [
   '#socratiq-reader',
@@ -32,7 +32,7 @@ export class ViewportContextCapture {
     
     const context = {
       // Page information
-      url: window.location.href,
+      url: getCurrentPageUrl(),
       title: document.title || 'Untitled Page',
       domain: window.location.hostname,
       timestamp: new Date().toISOString(),
@@ -78,7 +78,7 @@ export class ViewportContextCapture {
           sourceId: `viewport-source-${index}`,
           label: elementId || `${elementTag}-${index}`,
           content: textContent,
-          pageUrl: window.location.href,
+          pageUrl: getCurrentPageUrl(),
           domain: window.location.hostname,
           level: 'viewport',
           position: index,

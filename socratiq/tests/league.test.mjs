@@ -14,7 +14,7 @@ test('local league requires opt-in, validates snapshots, ranks ties, and isolate
       '<style>body{font:16px system-ui} dialog{max-width:480px;width:calc(100% - 56px)}</style><dialog><main></main></dialog>'});
   });
   await page.goto('https://example.org/');
-  const src = await readFile(new URL('../src_reader/league.js', import.meta.url), 'utf8');
+  const src = await readFile(new URL('../src_reader/progress/league.js', import.meta.url), 'utf8');
   await page.addScriptTag({type: 'module', content: src + '\nwindow.mountLeague = mountLeague;'});
   await page.evaluate(() => document.querySelector('dialog').showModal());
   const mount = (volume = 'vol1', week = '2026-12-14') => page.evaluate(([volume, week]) =>

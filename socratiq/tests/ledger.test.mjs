@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createLedger} from '../src_reader/ledger.mjs';
+import {createLedger} from '../src_reader/progress/ledger.mjs';
 
 function fixture() {
   const data = new Map();
@@ -142,4 +142,68 @@ test('a repeated miss restarts the wait and a same-day solve closes the miss', (
   f.open().answer('s', 'a', 'practice');
   assert.equal(f.open().stats().xp, 5);
   assert.equal(f.open().stats().badges.find(b => b.name === 'Second look').earned, false);
+});
+
+function progress(ledger, name) {
+  const {current, target, earned} = ledger.stats().badges.find(b => b.name === name);
+  return [current, target, earned];
+}
+
+test('milestones count distinct questions, ignore reveals and retries, and cap displayed progress', () => {
+  const f = fixture();
+  const book = f.open();
+  const names = book.stats().badges.map(b => b.name);
+  assert.equal(new Set(names).size, names.length);
+  assert.deepEqual(names.slice(0, 5), ['First page', 'Curious', 'On a roll', 'In practice', 'Second look']);
+  for (const badge of book.stats().badges) assert.equal(badge.current, 0);
+  book.answer('s', 'reveal', 'reviewed');
+  for (let i = 0; i < 24; i++) {
+    book.answer('s', String(i), 'missed');
+    book.answer('s', String(i), 'correct');
+  }
+  assert.deepEqual(progress(book, 'In practice'), [10, 10, true]);
+  assert.deepEqual(progress(book, 'Deep practice'), [24, 25, false]);
+  book.answer('s', 'reveal', 'practice');
+  assert.deepEqual(progress(f.open(), 'Deep practice'), [25, 25, true]);
+  assert.deepEqual(progress(book, 'Comeback'), [0, 3, false]);
+});
+
+test('chapter breadth uses chapter paths, scoped by volume, and requires practice', () => {
+  const f = fixture();
+  const book = f.open();
+  book.mark('/vol1/a.html#sec-a', true);
+  book.answer('/vol1/b.html#sec-a', '1', 'reviewed');
+  assert.deepEqual(progress(book, 'Connections'), [0, 3, false]);
+  book.answer('/vol1/a.html#sec-a', '1', 'correct');
+  book.answer('/vol1/a.html#sec-b', '2', 'practice');
+  book.answer('/vol1/b.html#sec-a', '1', 'practice');
+  assert.deepEqual(progress(book, 'Connections'), [2, 3, false]);
+  book.answer('/vol1/c.html#sec-a', '1', 'practice');
+  assert.deepEqual(progress(f.open(), 'Connections'), [3, 3, true]);
+  assert.deepEqual(progress(f.open('vol2'), 'Connections'), [0, 3, false]);
+  book.reset();
+  assert.deepEqual(progress(book, 'Connections'), [0, 3, false]);
+});
+
+test('spaced practice survives gaps and counts first recoveries on distinct local days', () => {
+  const f = fixture();
+  const book = f.open();
+  for (const id of ['a', 'b', 'c', 'd']) book.answer('s', id, 'missed');
+  f.at(2026, 2, 8);
+  book.mark('s', true);
+  book.answer('s', 'e', 'reviewed');
+  assert.deepEqual(progress(book, 'Spaced out'), [1, 4, false]);
+  f.at(2026, 2, 14);
+  book.answer('s', 'a', 'correct');
+  book.answer('s', 'b', 'practice');
+  assert.deepEqual(progress(book, 'Comeback'), [1, 3, false]);
+  f.at(2026, 2, 21);
+  book.answer('s', 'c', 'correct');
+  assert.deepEqual(progress(book, 'Spaced out'), [3, 4, false]);
+  f.at(2026, 2, 28);
+  book.answer('s', 'd', 'practice');
+  assert.deepEqual(progress(f.open(), 'Spaced out'), [4, 4, true]);
+  assert.deepEqual(progress(f.open(), 'Comeback'), [3, 3, true]);
+  assert.deepEqual(progress(book, 'On a roll'), [2, 3, false]);
+  assert.equal(book.stats().xp, 4 * 5 + 10 + 4 * 5);
 });

@@ -60,6 +60,10 @@ jobs:
     # A fork PR can also have head_branch == 'dev', so check event and repo too.
     if: (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'dev' && github.event.workflow_run.head_repository.full_name == github.repository) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    # Serialize book replacement with independent SocratiQ promotion.
+    concurrency:
+      group: cs249r-book-dev-deploy
+      cancel-in-progress: false
     timeout-minutes: 60  # longest successful run 27.7 min over 14 runs (measured 2026-12-05)
     # Deploys dev branch to: https://harvard-edge.github.io/cs249r_book_dev/
     permissions:
@@ -330,6 +334,8 @@ jobs:
             .github/scripts/flatten-vol-urls.sh
             .github/scripts/write-redirect-stubs.py
             shared/config/cloudflare-redirects.json
+            socratiq/scripts/deploy_component.py
+            socratiq/scripts/preserve_component.py
           sparse-checkout-cone-mode: false
 
       - name: 🔧 Flatten volume URL structure
@@ -509,6 +515,7 @@ jobs:
 
             if [ -d "$src_dir" ] && [ -n "$(ls -A "$src_dir" 2>/dev/null)" ]; then
               echo "🚚 Deploying ${vol_id} to /${target_path}/..."
+              python3 ../repo-scripts/socratiq/scripts/preserve_component.py "$target_path" "$src_dir"
               rm -rf "$target_path"
               mkdir -p "$target_path"
               cp -r "$src_dir/." "$target_path/"
@@ -556,7 +563,8 @@ jobs:
               break
             fi
             echo "⚠️ Push failed (attempt $i/3), pulling with rebase..."
-            git pull --rebase origin main || true
+            if [ "$i" -eq 3 ]; then exit 1; fi
+            git pull --rebase origin main
           done
 
           # DEV_REPO contains org/repo format, extract just repo name for GitHub Pages URL

@@ -1,3 +1,5 @@
+import {achievements} from './achievements.mjs';
+
 // Personal, volume-local activity. Save section titles, dates and outcomes, never the
 // passage or the learner's answer. XP is a participation signal, not a grade.
 const outcomes = new Set(['correct', 'missed', 'practice', 'reviewed']);
@@ -44,7 +46,10 @@ function summarize(sections, today) {
   const monday = today - (new Date(today * DAY).getUTCDay() + 6) % 7;
   const week = new Date(monday * DAY).toISOString().slice(0, 10);
   const days = new Set();
-  let everRead = false, recovered = false;
+  const practiceDays = new Set();
+  const recoveryDays = new Set();
+  const chapters = new Set();
+  let everRead = false;
   let xp = 0, weeklyXP = 0, read = 0, attempted = 0;
   function credit(day, points) {
     if (day === null) return;
@@ -56,10 +61,18 @@ function summarize(sections, today) {
     if (section.read) read++;
     if (section.firstRead !== null) everRead = true;
     credit(section.firstRead, 10);
+    // One page can have several section anchors. Count the page only once.
+    const chapter = section.key.split('#', 1)[0];
     for (const item of section.items.values()) {
-      if (item.firstAttempt !== null) attempted++;
+      if (item.firstAttempt === null) continue;
+      attempted++;
+      if (chapter) chapters.add(chapter);
+      practiceDays.add(item.firstAttempt);
       credit(item.firstAttempt, 5);
-      if (item.recovery !== null) recovered = true;
+      if (item.recovery !== null) {
+        recoveryDays.add(item.recovery);
+        practiceDays.add(item.recovery);
+      }
       credit(item.recovery, 5);
     }
   }
@@ -72,13 +85,10 @@ function summarize(sections, today) {
   }
   if (previous < today - 1) streak = 0;
 
-  const badges = [
-    {name: 'First page', description: 'Mark a section as read', earned: everRead},
-    {name: 'Curious', description: 'Attempt a self-check question', earned: attempted > 0},
-    {name: 'On a roll', description: 'Earn XP on three consecutive days', earned: best >= 3},
-    {name: 'In practice', description: 'Attempt ten different questions', earned: attempted >= 10},
-    {name: 'Second look', description: 'Revisit a miss on a later day and solve it', earned: recovered},
-  ];
+  const badges = achievements({
+    everRead, attempted, best, practiceDays: practiceDays.size,
+    chapters: chapters.size, recoveryDays: recoveryDays.size,
+  });
   return {streak, best, xp, weeklyXP, week, badges, read, attempted};
 }
 

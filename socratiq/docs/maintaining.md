@@ -1,0 +1,39 @@
+# Maintaining SocratiQ
+
+Start with [a minimal book page](embedding.md). Use the same entry point for every volume. The existing Quarto configs include the reader, which loads Study tools only on demand so someone reading a chapter can use progress without paying the cost of the full workspace.
+
+## Follow a section through the system
+
+1. `src_reader/progress/index.js` discovers anchored chapter sections. A bookmark tracks position. An explicit mark records completion because a reader can scroll past material while looking for a reference.
+2. `checkpoints.js` adapts the book’s quiz markup. Keep the authored answer accessible and record an attempt separately from opening an explanation. For a section without a quiz, ask for unaided recall and a self-assessment.
+3. `ledger.mjs` records local activity and derives points, review links and streaks. `achievements.mjs` computes badge progress from those records. This keeps old downloads useful when we add milestones. A rule change can affect existing learners, so test previously earned awards before changing thresholds.
+4. `dashboard.js` presents the next task, awards, optional weekly comparison and recovery controls. `league.js` handles score codes. Anyone can edit local records. Keep these features out of grading and attendance.
+5. `backup.js` exports versioned activity and bookmarks. It validates the file, rebases chapter paths under the current book prefix and previews replacement before writing. Close other book tabs first. The stale-data check and attempted rollback reduce risk, but local storage cannot guarantee atomic writes across tabs. Keep the previous download until the restored records have been checked.
+
+The [learning design](learning-design.md) explains why practice, feedback and returning to a miss matter and which assumptions still need testing.
+
+## Data boundaries
+
+| Data | Scope and rationale |
+| --- | --- |
+| Ledger and resume | Local storage by origin and volume. Preserve chapter paths and section anchors across edits. Changing question text can change a question’s identity. Test migrations with old downloads. |
+| Weekly board | Local snapshots exchanged by choice. Excluded from backups to keep other people's aliases out of a learner's file. |
+| Guide state | Browser-wide for this origin so switching volumes does not repeat orientation. Loss of site data resets it. |
+| Study tools | Separate browser records including a shared flashcard library. Keep deck identity stable across chapters and export cards separately. |
+| Tutor | Passage discussions in the reader are temporary. AI actions send context and preferences to a service. Keep secrets, queries, hidden answers and progress controls out of passage capture. See [service boundaries](../README.md#data-and-service-boundaries). |
+
+Backups are plain text. Never ask for an unredacted learner file in a public report. Treat every imported field as untrusted. Support the old schema or reject the file before a write. A package version bump alone does not migrate stored data.
+
+## Ship a feature with help
+
+- Add a stable key in the `topics` registry in [guides.js](../src_reader/guides.js). Supply group, title, task instructions and an optional selector for a visible control in the current workspace. Describe what is saved or transmitted. A missing target leaves the instructions usable.
+- Keep the original baseline set unchanged. New keys automatically receive **New** inside Guides until opened or dismissed. Keep the same key for wording changes. Do not reset the tour flag or open a dialog on upgrade.
+- Check the learner page linked from the [README](../README.md). Exercise search, keyboard focus, Escape, a narrow viewport and reopening after reload in `tests/reader-guides.spec.mjs`. A highlight must never submit a request.
+- For a badge, add the rule, matching symbol in `medals.js` and public caption in `badge.js`. Test the threshold, repeated actions, missed days and restore. Inspect the dashboard icon and downloaded card at phone size. Keep private activity and identity off the image.
+- For a new volume, follow the embedding contract, add the volume to the book build and release target lists, and extend the production browser matrix. Check bookmarks, reset, isolation and return links. No fork of the reader is needed.
+
+## Check changes
+
+Run the [build and tests](../README.md#build-and-test) from a fresh install. During iteration use `npm run build:component` and `npm run test:progress`. Check the generated scripts match their sources. Keep source edits here and use the workflows in the [release guide](releases.md) to publish.
+
+Browser fixtures simulate learners. Review a rendered chapter with keyboard, touch, light and dark themes. Exercise the storage-disabled path and an export, clear and restore cycle in a disposable profile. Test native sharing on a device before relying on it. A local deployment rehearsal cannot establish GitHub permissions, live service availability or CDN behavior.

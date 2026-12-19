@@ -12,9 +12,11 @@ import {
   readClipActions,
   saveClipActions,
 } from './preferences.js';
+import {showGuide} from './guides.js';
 import {createReaderTour} from './onboarding.js';
 import {
   BYOK_PROVIDERS,
+  BYOK_PERSISTED_KEY,
   readActiveByokConfig,
   saveByokConfig,
   clearByokConfig,
@@ -180,6 +182,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       <div class="reader-tools" hidden>
         <button class="reader-study" type="button">Study tools</button>
         <button class="reader-tour-replay" type="button">Replay tour</button>
+        <button class="reader-tour-replay reader-guides" type="button" aria-haspopup="dialog">Guides</button>
         <span class="reader-study-status" role="status" aria-live="polite"></span>
       </div>
         <section class="reader-source" aria-label="Selected source" hidden>
@@ -364,6 +367,10 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   byokProviderSelect?.addEventListener('change', () => {
     const spec = BYOK_PROVIDERS[byokProviderSelect.value] || BYOK_PROVIDERS['google-gemini'];
+    // Credentials and permission to remember them are provider-specific.
+    byokKeyInput.value = '';
+    byokRememberInput.checked = false;
+    byokStatusNode.textContent = '';
     byokModelInput.value = spec.defaultModel;
     updateByokPortal(spec.id);
   });
@@ -397,9 +404,16 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       authMethod: 'manual',
     });
     refreshByokUI();
-    byokStatusNode.textContent = saved.saveLocally
-      ? `Connected to ${spec.shortLabel} (${saved.model}). Key remembered in this browser.`
-      : `Connected to ${spec.shortLabel} (${saved.model}) for this browser tab only.`;
+    const label = `Selected ${spec.shortLabel} (${saved.model}).`;
+    byokStatusNode.textContent = label;
+    if (saved.saveLocally && apiKey) {
+      let confirmed = false;
+      try {
+        const stored = JSON.parse(localStorage.getItem(BYOK_PERSISTED_KEY));
+        confirmed = stored?.provider === provider && stored.apiKey === apiKey && stored.saveLocally === true;
+      } catch { /* The current page can still use the configured model. */ }
+      byokStatusNode.textContent += confirmed ? ' Key remembered in this browser.' : ' Could not confirm key storage.';
+    }
   });
 
   byokDisconnectBtn?.addEventListener('click', () => {
@@ -498,6 +512,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     study: () => studyButton.hidden ? shell.querySelector('.reader-tour-replay') : studyButton,
   }});
   shell.querySelector('.reader-tour-replay').addEventListener('click', () => tour.start({replay: true}));
+
+  shell.querySelector('.reader-guides').addEventListener('click', event => {
+    tour.stop({restoreFocus: false});
+    showGuide('passages', event.currentTarget);
+  });
 
   let pendingSource = null;
   let activeSource = null;
@@ -772,7 +791,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   }
 
   function handleEscape(event) {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || document.querySelector('dialog[open].sq-guides')) return;
     if (!panel.hidden) {
       event.preventDefault();
       event.stopPropagation();
@@ -785,7 +804,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   }
 
   function handleSelectionShortcut(event) {
-    if (picker?.active || studyBusy || studyActive) return;
+    if (picker?.active || studyBusy || studyActive || document.querySelector('dialog[open].sq-guides')) return;
     if (event.key.toLowerCase() !== 'e' || !event.shiftKey || event.altKey || (event.ctrlKey === event.metaKey)) return;
     let source;
     try {

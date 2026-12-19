@@ -1,0 +1,54 @@
+name: SocratiQ browser preview (dev)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/dev'
+    uses: ./.github/workflows/socratiq-component-build.yml
+
+  preview:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: cs249r-book-dev-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: socratiq/scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: socratiq-browser-${{ github.sha }}
+          path: component
+      - name: Check mirror before using the deploy key
+        env:
+          MIRROR_URL: ${{ vars.DEV_REPO_URL }}
+        run: |
+          case "${MIRROR_URL%.git}" in
+            git@github.com:harvard-edge/cs249r_book_dev|ssh://git@github.com/harvard-edge/cs249r_book_dev|https://github.com/harvard-edge/cs249r_book_dev) ;;
+            *) echo "::error::Expected the harvard-edge/cs249r_book_dev mirror"; exit 1 ;;
+          esac
+      - uses: actions/checkout@v6
+        with:
+          repository: harvard-edge/cs249r_book_dev
+          ssh-key: ${{ secrets.SSH_DEPLOY_KEY }}
+          ref: main
+          path: destination
+      - name: Stage the four existing volume embeds
+        id: stage
+        run: python3 socratiq/scripts/deploy_component.py stage main
+      - name: Update the dev mirror
+        env:
+          VERSION: ${{ steps.stage.outputs.version }}
+        run: bash socratiq/scripts/deploy_push.sh main
+      - name: Verify the public dev assets
+        run: python3 socratiq/scripts/deploy_component.py verify main

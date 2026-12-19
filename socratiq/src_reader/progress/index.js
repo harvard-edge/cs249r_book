@@ -2,7 +2,7 @@ import {createLedger} from './ledger.mjs';
 import {mountChecks, syncChecks} from './checkpoints.js';
 import {showDashboard} from './dashboard.js';
 import {showBadge} from './badge.js';
-import {progressStyles} from './progressStyles.js';
+import {progressStyles} from './styles.js';
 
 function ui(tag, cls, label) {
   const el = document.createElement(tag);
@@ -36,8 +36,9 @@ function bookmark(volume) {
     save(entry) {
       try {
         if (!entry) localStorage.removeItem(key);
-        else localStorage.setItem(key, JSON.stringify({path: location.pathname, id: entry.section.id, title: entry.title}));
-      } catch { /* Storage is optional. */ }
+        else localStorage.setItem(key, JSON.stringify({path: location.pathname, id: entry.section.id, title: entry.title.slice(0, 160)}));
+      } catch { return false; }
+      return true;
     },
     load() {
       try {
@@ -96,6 +97,7 @@ function reviewLink(entry) {
 export function mountProgress(volume) {
   const main = document.querySelector('main#quarto-document-content');
   if (!main || !/^vol\d+$/.test(volume) || main.querySelector('.sq-track')) return;
+  if (/\/(?:frontmatter|backmatter|parts)\//.test(location.pathname)) return;
   const home = location.pathname.endsWith('/' + volume + '/') || location.pathname.endsWith('/' + volume + '/index.html');
   const sections = home ? [] : [...main.querySelectorAll('section.level2[id^="sec-"]')]
     .filter(section => section.querySelector(':scope > h2') && !section.matches('.unlisted,.unnumbered'));
@@ -215,7 +217,9 @@ export function mountProgress(volume) {
     summary.textContent = home ? count(stats.read, 'section') + ' read' : label;
     activity.textContent = stats.xp ? stats.xp + ' XP' : '';
     streak.textContent = stats.streak ? stats.streak + '-day streak' : '';
-    note.textContent = ledger.persistent ? 'Saved in this browser' : 'Storage unavailable. Progress lasts only on this page.';
+    // A long first section can hide the completion control several screens below.
+    const hint = !home && !stats.xp ? 'Choose “Mark as read” at the end of a section. ' : '';
+    note.textContent = ledger.persistent ? hint + 'Saved in this browser' : 'Storage unavailable. Progress lasts only on this page.';
     note.classList.toggle('sq-warning', !ledger.persistent);
     jumps.replaceChildren();
     updateResume();

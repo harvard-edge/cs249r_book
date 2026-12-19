@@ -1,6 +1,6 @@
 import {expandMacros, pageMacros} from './macros.js';
 // Capture only the reader's selection and its local section, never navigation or forms.
-const EXCLUDED = '[data-sq-ui], nav, aside, form, fieldset, script, style, button, input, textarea, select, [contenteditable]:not([contenteditable="false"]), #socratiq-reader';
+const EXCLUDED = '[data-sq-ui], [data-socratiq-ignore], nav, aside, form, fieldset, script, style, button, input, textarea, select, [contenteditable]:not([contenteditable="false"]), #socratiq-reader';
 const PARAGRAPH_INTERACTIVE = 'a, button, input, textarea, select, option, label, summary, iframe, object, embed, audio[controls], video[controls], [role="button"], [role="link"], [role="textbox"], [contenteditable]:not([contenteditable="false"])';
 const PARAGRAPH_CONTROLS = PARAGRAPH_INTERACTIVE.replace(/^a, /, '').replace(', [role="link"]', '');
 const elementOf = node => node?.nodeType === 1 ? node : node?.parentElement;
@@ -53,6 +53,10 @@ function itemTex(item) {
 
 function excludedElement(element, {mathLayer = false} = {}) {
   if (element.matches(`${EXCLUDED}, [hidden], [inert]`) || (!mathLayer && element.getAttribute('aria-hidden') === 'true')) return true;
+  return hiddenByStyle(element);
+}
+
+function hiddenByStyle(element) {
   // Read computed styles on the live page: detached clones lose stylesheet and
   // ancestor visibility, including classes used for private/collapsed content.
   const style = element.ownerDocument.defaultView?.getComputedStyle(element);
@@ -85,26 +89,17 @@ function extractExploreSummary(rootElement) {
   if (!panels.length) return '';
   const pairs = [];
   for (const panel of panels) {
-    if (panel.closest?.('form, fieldset, nav, aside, [hidden], [inert]')) continue;
+    if (excludedAncestor(panel)) continue;
     for (const ctrl of panel.querySelectorAll('input[type="range"], select')) {
-      if (ctrl.closest?.('form, fieldset, [hidden], [inert]')) continue;
+      if (excludedAncestor(ctrl.parentElement) || hiddenByStyle(ctrl)
+        || ctrl.matches('[hidden], [inert], [aria-hidden="true"], [data-sq-ui], [data-socratiq-ignore]')) continue;
       let label = (ctrl.getAttribute('aria-label') || '').trim();
-      if (!label && ctrl.id && ctrl.ownerDocument) {
-        const explicit = ctrl.ownerDocument.querySelector(`label[for="${ctrl.id.replace(/"/g, '\\"')}"]`);
-        if (explicit) label = explicit.textContent.trim();
-      }
-      if (!label) {
-        const parentLabel = ctrl.closest('label');
-        if (parentLabel) {
-          label = [...parentLabel.childNodes]
-            .filter(n => n !== ctrl && !(n.nodeType === 1 && n.contains(ctrl)))
-            .map(n => n.textContent || '')
-            .join(' ')
-            .trim();
-        }
-      }
-      if (!label && ctrl.previousElementSibling && /^(LABEL|SPAN)$/i.test(ctrl.previousElementSibling.tagName)) {
-        label = ctrl.previousElementSibling.textContent.trim();
+      // Native labels handle both for/id and wrapping labels. Read them using
+      // the same visibility rules as prose, without traversing another panel.
+      const labelText = node => readableText(node, {includeExplore: false});
+      if (!label) label = [...(ctrl.labels || [])].map(labelText).filter(Boolean).join(' ');
+      if (!label && ctrl.previousElementSibling?.matches('label, span')) {
+        label = labelText(ctrl.previousElementSibling);
       }
       label = label.replace(/[:\s]+$/, '').replace(/\s+/g, ' ').trim();
       const rawValue = ctrl.tagName === 'SELECT'
@@ -117,7 +112,7 @@ function extractExploreSummary(rootElement) {
   return pairs.length ? `[Interactive figure parameters: ${pairs.join(', ')}]` : '';
 }
 
-export function readableText(element, {mathItems = [], range = null} = {}) {
+export function readableText(element, {mathItems = [], range = null, includeExplore = true} = {}) {
   if (excludedAncestor(element)) return '';
   const registered = new Map(mathItems.map(item => [itemRoot(item), itemTex(item)]));
   const parts = [];
@@ -147,7 +142,7 @@ export function readableText(element, {mathItems = [], range = null} = {}) {
     }
   };
   visit(element);
-  if (!range) {
+  if (!range && includeExplore) {
     const exploreSummary = extractExploreSummary(element);
     if (exploreSummary) parts.push(` ${exploreSummary} `);
   }
@@ -161,12 +156,19 @@ export function captureSelection({document: doc = document, window: win = window
   return captureRange(range, {document: doc, window: win, volume, version});
 }
 
+// Keyboard navigation and pointer capture must agree on eligible book text.
+export function canPickParagraph(paragraph) {
+  return Boolean(paragraph?.closest('main, article, [role="main"]'))
+    && !excludedAncestor(paragraph) && !paragraph.closest(PARAGRAPH_INTERACTIVE)
+    && !paragraph.querySelector(`${EXCLUDED}, ${PARAGRAPH_CONTROLS}`);
+}
+
 // Capture a paragraph with a detached Range; the reader's native selection is untouched.
 export function captureParagraph(node, {document: doc = document, window: win = doc.defaultView, volume, version = ''} = {}) {
   const target = elementOf(node);
   if (!target?.isConnected || target.ownerDocument !== doc || excludedAncestor(target) || target.closest(PARAGRAPH_INTERACTIVE)) return null;
   const paragraph = target.closest('p') || target.closest('li, blockquote, figcaption, dd');
-  if (!paragraph?.closest('main, article, [role="main"]') || excludedAncestor(paragraph) || paragraph.closest(EXCLUDED) || paragraph.querySelector(`${EXCLUDED}, ${PARAGRAPH_CONTROLS}`)) return null;
+  if (!canPickParagraph(paragraph)) return null;
   const range = doc.createRange();
   range.selectNodeContents(paragraph);
   return captureRange(range, {document: doc, window: win, volume, version});

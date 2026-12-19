@@ -6,7 +6,10 @@ const undo = page => page.locator('#sec-inversion').getByRole('button', {name: '
 
 test('a section mark survives reload, is reversible and stays in its volume', async ({page}) => {
   await page.goto(chapter);
+  const note = page.locator('.sq-overview .sq-note');
+  await expect(note).toContainText('Mark as read');
   await read(page).click();
+  await expect(note).toHaveText('Saved in this browser');
   await expect(undo(page)).toBeVisible();
   await page.reload();
   await expect(undo(page)).toBeVisible();

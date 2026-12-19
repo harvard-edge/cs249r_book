@@ -1,15 +1,16 @@
-# SocratiQ bundle
+# SocratiQ compatibility bundle
 
-`bundle.js` is the production build of the SocratiQ reading widget. Its source
-lives in [`socratiq/`](../../../../socratiq/); `npm run build:vite` there
-regenerates this file.
+`bundle.js` is the legacy copy of the Study tools build. Its source lives in
+[`socratiq/src_shadow/`](../../../../socratiq/src_shadow/). Keep this directory
+for existing consumers. Make changes in the source tree and rebuild from
+`socratiq/` using `npm run build:vite`. The build also writes the same bytes to
+`books/shared/assets/scripts/socratiq/study.js`.
 
-The book site loads it from `/tools/scripts/socratiQ/bundle.js`, through the
-`<script>` tag in [`books/config/_quarto-html-vol1.yml`](../../../../books/config/_quarto-html-vol1.yml)
-and [`_quarto-html-vol2.yml`](../../../../books/config/_quarto-html-vol2.yml).
+All four book volumes load the smaller `reader.js` from the shared scripts
+directory. The reader loads its sibling `study.js` when a learner opens
+Study tools. Build the reader with `npm run build:reader`. The SocratiQ
+validation workflow checks both shared files and the compatibility copy
+against the source builds.
 
-The bundle is committed. The `socratiq-bundle-drift` workflow rebuilds it on any
-pull request that changes the SocratiQ sources, and fails if the committed file
-no longer matches.
-
-The widget itself is documented in [`socratiq/README.md`](../../../../socratiq/README.md).
+See the [component guide](../../../../socratiq/README.md) for local development,
+testing and release instructions.

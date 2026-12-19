@@ -98,7 +98,11 @@ export class SpacedRepetitionModal {
         let loadedData = await this.storageHandler.loadFromLocalStorage(true);
 
         console.log('[DEBUG] 7. Initial data loaded. Setting up first-time user...');
-        await this.setupInitialization();
+        // Existing libraries belong to the reader. A missing first-visit
+        // preference must never append a tutorial card to an active deck.
+        if (loadedData.emptyLibrary && !resolveChapterTaxonomy(window.location.href)) {
+          await this.setupInitialization();
+        }
 
         console.log('[DEBUG] 8. Re-loading data after setup...');
         loadedData = await this.storageHandler.loadFromLocalStorage(true);
@@ -108,7 +112,7 @@ export class SpacedRepetitionModal {
         this.flashcards = loadedData.flashcards;
 
         console.log('[DEBUG] 9. Data loaded into component state. Rendering UI...');
-        this.seedStarterChapterCardsIfNeeded();
+        if (loadedData.emptyLibrary) this.seedStarterChapterCardsIfNeeded();
         this.renderChapters(true);
         this.showAllCards();
         this.uiHandler.updateProgress();
@@ -1231,7 +1235,6 @@ export class SpacedRepetitionModal {
       Promise.resolve(this.readyPromise)
         .then(() => {
           if (this.storageHandler) {
-            this.seedStarterChapterCardsIfNeeded();
             this.renderChapters();
           }
         })
@@ -1252,25 +1255,20 @@ export class SpacedRepetitionModal {
     const currentUrl = typeof window !== "undefined" ? (window.location?.href || "") : "";
     const tax = resolveChapterTaxonomy(currentUrl);
     if (!tax) return;
-    const chapterKey = this.currentChapter.chapter;
-    const seedKey = `${tax.volume || "vol1"}:${String(chapterKey)}`;
+    // This runs only on an empty library. Starter material gets a named,
+    // volume-specific deck and is never injected into an existing selection.
+    if (this.chapterSets.size || this.currentChapter.chapter !== 0) return;
+    const source = /^(vol(\d+))\/(\d+)_/.exec(tax.slug);
+    if (!source) return;
+    const chapterKey = 10000 + Number(source[2]) * 100 + Number(source[3]);
+    const chapterTitle = tax.title || tax.slug;
+    const seedKey = tax.slug;
     let seededMap = {};
     try {
-      const rawSeeded = typeof localStorage !== "undefined" ? localStorage.getItem("socratiq_starter_cards_seeded_v1") : null;
-      if (rawSeeded) seededMap = JSON.parse(rawSeeded) || {};
+      seededMap = JSON.parse(localStorage.getItem("socratiq_starter_cards_seeded_v1") || "{}") || {};
     } catch {}
-
-    const existing = this.chapterSets.get(chapterKey) || [];
-    if (existing.length > 0) {
-      try {
-        seededMap[seedKey] = true;
-        localStorage.setItem("socratiq_starter_cards_seeded_v1", JSON.stringify(seededMap));
-      } catch {}
-      return;
-    }
-    if (seededMap[seedKey]) return;
-
-    const chapterTitle = this.currentChapter.title || tax.chapterTitle || "Chapter 1: Introduction";
+    if (seededMap[seedKey] || seededMap[tax.volume + ":0"]) return;
+    this.currentChapter = {chapter: chapterKey, title: "Vol. " + source[2] + " · " + chapterTitle};
     const subjectsList = Array.isArray(tax.subjects) && tax.subjects.length ? tax.subjects.join(", ") : tax.primaryGroup;
     const isVol1Intro = (tax.volume === "vol1" || !tax.volume) && (tax.slug === "01_introduction" || /\bIntroduction\b/i.test(chapterTitle));
 
@@ -1449,19 +1447,21 @@ export class SpacedRepetitionModal {
         }
 
         
-        // Now safely push the new card
-        this.chapterSets.get(this.currentChapter.chapter).push(newCard);
-        this.flashcards = this.chapterSets.get(this.currentChapter.chapter);
-
-        // Ensure storageHandler's inMemoryData is initialized
-        if (!this.storageHandler.inMemoryData.currentDeck) {
-            this.storageHandler.inMemoryData.currentDeck = [];
+        // The modal and storage may reference the very same array. Append
+        // once and roll back the pending card if the transaction fails.
+        const deck = this.chapterSets.get(this.currentChapter.chapter);
+        newCard.chapter = this.currentChapter.chapter;
+        deck.push(newCard);
+        this.flashcards = deck;
+        this.storageHandler.inMemoryData.currentChapter = this.currentChapter;
+        this.storageHandler.inMemoryData.currentDeck = deck;
+        try {
+            await this.storageHandler.saveToLocalStorage();
+        } catch (error) {
+            const pending = deck.indexOf(newCard);
+            if (pending >= 0) deck.splice(pending, 1);
+            throw error;
         }
-        
-        this.storageHandler.inMemoryData.currentDeck.push(newCard);
-
-        // Save to storage
-        await this.storageHandler.saveToLocalStorage();
 
         // Clear form
         await this.questionEditor.update("");
@@ -1485,7 +1485,7 @@ export class SpacedRepetitionModal {
         }
 
         if(questionInput || answerInput) {
-            return
+            return true;
         }
         // Show success notification
         this.storageHandler.notificationHandler.updateNotification(

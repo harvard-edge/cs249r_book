@@ -1,3 +1,7 @@
+import {mountBackup} from './backup.js';
+import {medalIcon} from './medals.js';
+import {showGuide} from '../guides.js';
+import {version} from '../version.js';
 import {showBadge} from './badge.js';
 import {mountLeague, clearLeague} from './league.js';
 
@@ -26,34 +30,38 @@ dialog.sq-panel {
 .sq-panel .sq-dash-more {font-size:14px;margin-top:10px}
 .sq-panel .sq-dash-more>summary {cursor:pointer;color:var(--ink)!important;font-weight:650;padding:8px 0}
 .sq-panel .sq-dash-more>p {color:var(--muted);margin-bottom:12px}
-.sq-panel .sq-dash-board {border:1px solid var(--line);border-radius:12px;padding:0 14px;margin:12px 0 18px}
+.sq-panel .sq-dash-board {border:1px solid var(--line);border-radius:12px;padding:0 14px;margin:12px 0 10px}
 .sq-panel .sq-dash-board>summary {padding:12px 0;font-size:15px}
 .sq-panel .sq-dash-board>summary span {float:right;color:var(--accent);font-size:13px;line-height:22px}
 .sq-panel .sq-dash-next {padding:12px 0 0;font-size:14px;color:var(--muted)}
 .sq-panel .sq-dash-next a {display:block;font-size:15px;line-height:1.4;margin:4px 0 0;text-decoration:underline;text-underline-offset:3px;color:var(--accent)!important;font-weight:650}
-.sq-panel .sq-award {display:grid;grid-template-columns:42px minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.sq-panel .sq-award {display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
 .sq-panel .sq-award small,.sq-panel .sq-dash-note {display:block;font-size:13px;color:var(--muted)}
-.sq-panel .sq-medal {display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:#f0f3f7;color:#616d80;border:1px solid #d5dce4;box-sizing:border-box}
+.sq-panel .sq-medal {display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:#f0f3f7;color:#616d80;border:1px solid #d5dce4;box-sizing:border-box}
 .sq-panel .sq-medal[data-earned] {background:#fff2cd;color:#844615;border:1px solid #c38b35;box-shadow:inset 0 0 0 3px #fff9ea,inset 0 0 0 4px #efca7d}
 .sq-panel .sq-dash-note {margin:16px 0 8px}
 .sq-panel .sq-dash-note.sq-dash-row {display:flex;flex-wrap:wrap;gap:4px 12px;margin:10px 0 0}
 .sq-panel .sq-dash-note>span {flex:1 1 220px}
 .sq-panel .sq-reset {border:0;padding:6px 0;color:var(--muted);text-decoration:underline;font-size:13px}
+.sq-panel .sq-dash-tools {display:flex;gap:6px;flex-wrap:wrap}
+.sq-panel .sq-dash-tools button:first-child {border-color:transparent}
+.sq-panel .sq-backup-host {margin:0 0 18px}
+.sq-panel .sq-award-count {white-space:nowrap;font-variant-numeric:tabular-nums}
+.sq-panel .sq-award progress {display:block;width:100%;height:7px;accent-color:var(--accent);margin-top:6px}
+.sq-panel .sq-badge-more {margin:2px 0 0}
+.sq-panel .sq-badge-more>summary {color:var(--accent)!important;min-height:36px}
+.sq-panel .sq-dash-version {color:var(--muted);font-size:12px;margin-top:6px}
 @media (max-width:400px) {
   .sq-panel .sq-dash-board>summary span {float:none;display:block;padding-left:16px}
   .sq-panel .sq-award {gap:8px}
+  .sq-panel .sq-dash-head {gap:4px}
+  .sq-panel .sq-dash-head strong {font-size:18px}
+  .sq-panel .sq-dash-head .sq-kicker {letter-spacing:.5px;font-size:10px}
+  .sq-panel .sq-dash-tools {gap:2px;flex-wrap:nowrap}
+  .sq-panel .sq-dash-btn {padding-inline:8px}
   .sq-panel .sq-hero {padding:14px}
 }
 `;
-
-// Only these local paths are interpolated into the SVG.
-const icons = {
-  'First page': 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14',
-  'Curious': 'M16 16l5 5M18 10.5a7.5 7.5 0 1 0-15 0 7.5 7.5 0 0 0 15 0M7 10a4 4 0 0 1 3-3',
-  'On a roll': 'M11 2Q12 8 7 11L6 8C-1 22 18 27 20 15Q21 8 11 2ZM12 13q-6 7 0 8 6-1 0-8Z',
-  'In practice': 'M20.7 10a9 9 0 1 1-7-7M16.5 11a5 5 0 1 1-4-4M12 12l6-6V4l3-2v2h2l-2 3h-4',
-  'Second look': 'M4 8a9 9 0 1 1-1 7M3 3v6h6M8 13l3 3 5-6'
-};
 
 function count(n, noun) {
   return n + ' ' + noun + (n === 1 ? '' : 's');
@@ -66,7 +74,15 @@ export function showDashboard({panel, open, volume, home, ledger, resume, refres
   const head = ui('div', 'sq-dash-head sq-dash-row');
   const title = ui('div', '');
   title.append(ui('div', 'sq-kicker', 'SocratiQ · Volume ' + volume.slice(3)), ui('strong', '', 'My progress'));
-  head.append(title, close);
+  const help = ui('button', 'sq-dash-btn', 'Guides');
+  help.setAttribute('aria-haspopup', 'dialog');
+  help.onclick = event => {
+    event.currentTarget.focus({preventScroll: true});
+    showGuide('progress', event.currentTarget);
+  };
+  const tools = ui('div', 'sq-dash-tools');
+  tools.append(help, close);
+  head.append(title, tools);
   panel.replaceChildren(ui('style', '', styles), head);
 
   const hero = ui('div', 'sq-hero');
@@ -106,49 +122,79 @@ export function showDashboard({panel, open, volume, home, ledger, resume, refres
   };
   panel.append(league);
 
-  const badges = ui('div', 'sq-dash-row');
-  const earned = stats.badges.filter(b => b.earned).length;
-  badges.append(ui('strong', '', 'Badges'), ui('span', 'sq-kicker', earned + ' of ' + stats.badges.length + ' earned'));
-  panel.append(badges);
-  for (const badge of stats.badges) {
-    const row = ui('div', 'sq-award');
-    const medal = ui('span', 'sq-medal');
-    medal.setAttribute('aria-hidden', 'true');
-    medal.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="' +
-      (icons[badge.name] || icons['First page']) + '"/></svg>';
-    const text = ui('div', '');
-    text.append(ui('strong', '', badge.name), ui('small', '', badge.description));
-    row.append(medal, text);
-    if (badge.earned) {
-      medal.dataset.earned = '';
-      const share = ui('button', 'sq-dash-btn', 'Share');
-      share.setAttribute('aria-label', 'Share ' + badge.name);
-      share.onclick = () => {
-        share.focus({preventScroll: true});
-        showBadge(badge, volume);
-      };
-      row.append(share);
-    } else row.append(ui('small', '', 'Locked'));
-    panel.append(row);
-  }
+  const backup = ui('div', 'sq-backup-host');
+  panel.append(backup);
+  mountBackup(backup, volume, ledger.persistent);
+  appendBadges(panel, stats.badges, volume, ui);
+
   const rules = ui('details', 'sq-dash-more');
   rules.append(ui('summary', '', 'How XP and streaks work'), ui('p', '',
     'Earn 10 XP for each new section marked read and 5 XP for each first attempt, including self-assessments. Earn 5 more once per question by resolving a mistake on a later day. Earn XP each day to keep your streak going.'));
   const clear = ui('button', 'sq-dash-btn sq-reset', 'Reset volume progress');
   clear.onclick = () => {
-    if (!confirm('Erase reading progress, badges, streak and friends board for this volume in this browser? Study tools history will stay.')) return;
+    if (!confirm('Erase reading progress, bookmarks, badges, streak and friends board for this volume in this browser? Study tools history will stay.')) return;
     const cleared = ledger.reset();
-    resume.save(null);
+    const bookmarkCleared = resume.save(null);
     const leagueCleared = clearLeague(volume);
-    if (!cleared || !leagueCleared) alert('Browser storage unavailable. Some saved progress may remain.');
+    if (!cleared || !leagueCleared || !bookmarkCleared) alert('Browser storage unavailable. Some saved progress may remain.');
     location.reload();
   };
   const note = ledger.persistent ? 'Saved in this browser.' : 'Storage unavailable. Progress lasts only on this page.';
   const footer = ui('div', 'sq-dash-note sq-dash-row');
   footer.append(ui('span', '', note + ' Study quizzes have a separate history.'), clear);
-  panel.append(rules, footer);
+  panel.append(rules, footer, ui('div', 'sq-dash-version', 'SocratiQ ' + version));
   // Give WebKit a focus target for keyboard users returning from the dialog.
   open.focus({preventScroll: true});
   panel.showModal();
   panel.scrollTop = 0;
+}
+
+// Earned cards stay directly shareable. Surface a few reachable goals before
+// the rest so a growing catalog never hides the controls behind a long list.
+function appendBadges(panel, badges, volume, ui) {
+  const earned = badges.filter(badge => badge.earned);
+  const pending = badges.filter(badge => !badge.earned);
+  pending.sort((a, b) => b.current / b.target - a.current / a.target);
+  const heading = ui('div', 'sq-dash-row');
+  heading.append(ui('strong', '', 'Badges'), ui('span', 'sq-kicker', earned.length + ' of ' + badges.length + ' earned'));
+  panel.append(heading);
+  for (const badge of earned) panel.append(awardRow(badge, volume, ui));
+  const featured = earned.length ? 2 : 3;
+  for (const badge of pending.slice(0, featured)) panel.append(awardRow(badge, volume, ui));
+  if (pending.length > featured) {
+    const more = ui('details', 'sq-dash-more sq-badge-more');
+    more.append(ui('summary', '', 'More badges to earn (' + (pending.length - featured) + ')'));
+    for (const badge of pending.slice(featured)) more.append(awardRow(badge, volume, ui));
+    panel.append(more);
+  }
+}
+
+function awardRow(badge, volume, ui) {
+  const row = ui('div', 'sq-award');
+  const medal = ui('span', 'sq-medal');
+  medal.setAttribute('aria-hidden', 'true');
+  medal.append(medalIcon(badge.name));
+  const text = ui('div', '');
+  text.append(ui('strong', '', badge.name), ui('small', '', badge.description));
+  row.append(medal, text);
+  if (badge.earned) {
+    medal.dataset.earned = '';
+    const share = ui('button', 'sq-dash-btn', 'Share');
+    share.setAttribute('aria-label', 'Share ' + badge.name);
+    share.onclick = () => {
+      share.focus({preventScroll: true});
+      showBadge(badge, volume);
+    };
+    row.append(share);
+  } else if (badge.current > 0 && badge.target > 1) {
+    const meter = ui('progress', '');
+    meter.max = badge.target;
+    meter.value = badge.current;
+    meter.setAttribute('aria-label', badge.name);
+    text.append(meter);
+    const counter = ui('small', 'sq-award-count', badge.current + ' / ' + badge.target);
+    counter.setAttribute('aria-hidden', 'true');
+    row.append(counter);
+  } else row.append(ui('small', '', 'Locked'));
+  return row;
 }

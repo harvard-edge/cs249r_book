@@ -1,3 +1,4 @@
+import { getCurrentPageUrl } from './utils/textExtractor.js';
 // index.js
 import { DEFAULT_PROVIDER } from "../configs/env_configs.js";
 import { htmlContent } from "../indexHtml.js";
@@ -306,7 +307,7 @@ async function initializeApplication(isReEntry) {
   try {
     if (isReEntry) showSocratiqLoader();
     await initializeDatabase();
-    currentUrl = window.location.href;
+    currentUrl = getCurrentPageUrl();
     
     // Extract TOC from the page asynchronously (non-blocking)
     // Use smart extraction that checks if TOC is needed
@@ -324,7 +325,7 @@ async function initializeApplication(isReEntry) {
         }
         
         
-        const currentUrl = window.location.href;
+        const currentUrl = getCurrentPageUrl();
         const shouldExtract = await shouldExtractTOC(currentUrl);
         
         if (shouldExtract) {
@@ -533,7 +534,7 @@ async function inject() {
             ".format-dialog-overlay",
             "#modal1",
             "#helpModalContainer",
-            "#helpModal",
+            "#helpModalOverlay",
             "#myModal",
             "#quizModal",
             "#conversationHistoryModal",
@@ -1085,7 +1086,7 @@ async function handleResearchAction(
   power_up = 3,
   getNew = false
 ) {
-  const newUrl = window.location.href;
+  const newUrl = getCurrentPageUrl();
   if (currentUrl !== newUrl) {
     currentUrl = newUrl;
     getNew = true;
@@ -1321,7 +1322,7 @@ async function handleQueryActionStream(
       const refId = `ref-${index + 1}`;
       // Extract the actual paragraph ID from the selector
       const paragraphId = match.selector.match(/data-fuzzy-id="([^"]+)"/)?.[1] || 'unknown-id';
-      return `[${refId}] (id=${paragraphId}:url=${currentUrl}) ${match.text}`;
+      return `[${refId}] (id=${paragraphId}:url=${getCurrentPageUrl()}) ${match.text}`;
     }).join('\n\n');
   } else {
     backgroundContext = "No relevant content found on current page.";
@@ -2529,7 +2530,7 @@ export function setListeners() {
       if (quizModal) quizModal.style.display = 'none';
       
       // Import text extraction functionality
-      const { extractPageTextWithSourcesForQuiz, logTextExtraction, getCurrentPageUrl, getCurrentPageTitle } = await import('./utils/textExtractor.js');
+      const { extractPageTextWithSourcesForQuiz, logTextExtraction, getCurrentPageTitle } = await import('./utils/textExtractor.js');
       
       // Extract and log page text content with source mapping
       console.log('🎯 Cumulative Quiz clicked - extracting page content with source mapping...');

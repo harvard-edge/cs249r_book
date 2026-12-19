@@ -1,5 +1,6 @@
 import {test, expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
+import {achievements} from '../src_reader/progress/achievements.mjs';
 
 test('badge preview and explicit PNG export omit the browsing URL and private data', async ({page}) => {
   await page.setViewportSize({width: 320, height: 640});
@@ -8,6 +9,8 @@ test('badge preview and explicit PNG export omit the browsing URL and private da
     const {showBadge} = await import('/badge.js');
     const badge = {name: 'First page', description: 'Mark a section as read', earned: true};
     showBadge({...badge, earned: false}, 'vol1');
+    showBadge({...badge, name: 'Private draft'}, 'vol1');
+    showBadge({...badge, name: '__proto__'}, 'vol1');
     showBadge(badge, 'vol1/?private=secret');
     showBadge(badge, 'vol1');
   });
@@ -51,10 +54,13 @@ test('native sharing requires a click, and denied actions leave manual options',
 test('each earned badge has a distinct medal and a complete phone caption', async ({page}) => {
   await page.setViewportSize({width: 320, height: 640});
   await page.goto('/vol1/chapter/');
-  const medals = await page.evaluate(async () => {
+  // Wire the entire catalog so an added badge must have matching artwork.
+  const names = achievements({everRead:false, attempted:0, best:0, practiceDays:0, chapters:0, recoveryDays:0})
+    .map(badge => badge.name);
+  const medals = await page.evaluate(async names => {
     const {showBadge} = await import('/badge.js');
     const designs = new Set();
-    for (const name of ['First page', 'Curious', 'On a roll', 'In practice', 'Second look']) {
+    for (const name of names) {
       showBadge({name, earned: true}, 'vol1');
       const dialog = document.querySelector('dialog.sq-badge[open]');
       const caption = dialog.querySelector('textarea');
@@ -68,6 +74,6 @@ test('each earned badge has a distinct medal and a complete phone caption', asyn
       dialog.close();
     }
     return designs.size;
-  });
-  expect(medals).toBe(5);
+  }, names);
+  expect(medals).toBe(names.length);
 });

@@ -1,3 +1,5 @@
+import {drawMedal} from './medals.js';
+
 // Only the public volume and earned badge leave the page. Never use location.href,
 // a stored profile, quiz answers, or an external image service to draw the card.
 const accents = {vol1: '#8e1537', vol2: '#1f407a', vol3: '#581c87', vol4: '#065f46'};
@@ -7,64 +9,12 @@ const milestones = {
   'Curious': 'Tried my first self-check',
   'On a roll': 'Earned XP three days in a row',
   'In practice': 'Practiced ten different questions',
-  'Second look': 'Came back and solved a question I missed',
+  'Second look': 'Returned to solve a missed question',
+  'Spaced out': 'Practiced on four different days',
+  'Connections': 'Practiced across three chapters',
+  'Comeback': 'Resolved mistakes on three different days',
+  'Deep practice': 'Practiced 25 different questions',
 };
-
-// Keep the same symbols in the progress panel and on downloaded cards.
-function drawSymbol(ctx, name, gold, ivory) {
-  const fill = (path, color) => {
-    ctx.fillStyle = color;
-    ctx.fill(new Path2D(path));
-  };
-  const stroke = (path, color, width) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.stroke(new Path2D(path));
-  };
-  const ring = (x, y, r, color, width) => {
-    const path = new Path2D();
-    path.arc(x, y, r, 0, 2 * Math.PI);
-    stroke(path, color, width);
-  };
-  const spark = 'M0 -36 Q4 -4 36 0 Q4 4 0 36 Q-4 4 -36 0 Q-4 -4 0 -36';
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  switch (name) {
-    case 'Curious':
-      stroke('M34 34 L81 81', gold, 24);
-      ring(-21, -21, 68, ivory, 16);
-      ctx.translate(-21, -21);
-      fill(spark, gold);
-      break;
-    case 'On a roll':
-      fill('M-21 -111 C35 -79 43 -39 38 -10 Q58 -22 61 -47 C123 22 79 101 0 101 C-70 101 -105 40 -69 -19 Q-61 5 -49 7 C-12 -30 -12 -67 -21 -111', gold);
-      fill('M0 91 C-45 88 -52 48 -17 12 Q-17 30 -9 37 Q9 19 7 -11 C58 48 38 89 0 91', ivory);
-      break;
-    case 'In practice':
-      ring(-8, 8, 84, ivory, 12);
-      ring(-8, 8, 49, ivory, 12);
-      stroke('M-8 8 L67 -67', '#191924', 29);
-      stroke('M-8 8 L67 -67', gold, 13);
-      ring(-8, 8, 8, gold, 14);
-      fill('M46 -46 L45 -77 L80 -112 L81 -81 L112 -80 L77 -45Z', gold);
-      break;
-    case 'Second look':
-      stroke('M-68 -50 A84 84 0 1 1 -82 20', ivory, 15);
-      fill('M-103 -93 L-103 -21 L-31 -21Z', ivory);
-      stroke('M-38 5 L-9 33 L44 -27', gold, 17);
-      break;
-    default:
-      for (const side of [-1, 1]) {
-        ctx.save();
-        ctx.scale(side, 1);
-        fill('M4 64 Q30 43 87 43 V-46 Q30 -46 4 -19 Z', ivory);
-        fill('M4 78 Q31 58 101 58 V-32 H94 V50 Q33 50 4 72 Z', gold);
-        ctx.restore();
-      }
-      ctx.translate(0, -68);
-      fill(spark, gold);
-  }
-}
 
 function drawCard(canvas, badge, volume, accent) {
   const ctx = canvas.getContext('2d');
@@ -97,23 +47,29 @@ function drawCard(canvas, badge, volume, accent) {
   disc(161, accent);
   disc(151, gold);
   disc(148, '#191924');
-  drawSymbol(ctx, badge.name, gold, ivory);
+  drawMedal(ctx, badge.name, gold, ivory);
   ctx.restore();
 
   function line(text, font, y, color = ivory) {
     ctx.fillStyle = color;
     ctx.font = font;
-    ctx.fillText(text, 90, y, 565);
+    // Scale type uniformly so a longer title never distorts the letterforms.
+    const scale = Math.min(1, 565 / ctx.measureText(text).width);
+    ctx.save();
+    ctx.translate(90, y);
+    ctx.scale(scale, scale);
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
   }
   line('MLSysBook   /   SocratiQ', 'bold 30px system-ui', 117);
   line('BADGE EARNED     ·     VOLUME ' + volume.slice(3), 'bold 22px system-ui', 235, gold);
   line(badge.name, 'bold 92px Georgia, serif', 340);
-  line(milestones[badge.name] || badge.description, '31px system-ui', 413);
+  line(milestones[badge.name], '31px system-ui', 413);
   line('mlsysbook.ai/' + volume + '/', '25px system-ui', 538, gold);
 }
 
 export function showBadge(badge, volume) {
-  if (badge?.earned !== true || !/^vol[1-9]\d*$/.test(volume)) return;
+  if (badge?.earned !== true || !Object.hasOwn(milestones, badge.name) || !/^vol[1-9]\d*$/.test(volume)) return;
   const dialog = document.createElement('dialog');
   dialog.className = 'sq-badge';
   dialog.setAttribute('data-sq-ui', '');
@@ -156,7 +112,7 @@ export function showBadge(badge, volume) {
   const status = dialog.querySelector('[role=status]');
   const canvas = dialog.querySelector('canvas');
   const title = badge.name + ' · MLSysBook Volume ' + volume.slice(3);
-  canvas.setAttribute('aria-label', title + '. ' + (milestones[badge.name] || badge.description));
+  canvas.setAttribute('aria-label', title + '. ' + (milestones[badge.name]));
   caption.value = `I earned the “${badge.name}” badge with SocratiQ in MLSysBook Volume ${volume.slice(3)}! https://mlsysbook.ai/${volume}/`;
   copy.onclick = async () => {
     try {

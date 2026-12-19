@@ -1,12 +1,4 @@
-import { extractTOCAsync, extractTOCWithDebug } from "../utils/tocExtractor.js";
-
-// Add this helper function to generate valid selectors
-// function generateValidSelector(element) {
-//     // Generate a unique data attribute for the element
-//     const uniqueId = `fuzzy-match-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-//     element.setAttribute('data-fuzzy-id', uniqueId);
-//     return `[data-fuzzy-id="${uniqueId}"]`;
-// }
+import {readableParagraphText} from '../../utils/textExtractor.js';
 
 // Improved function to compute a fast and accurate n-gram fingerprint for text
 function computeTextFingerprint(text, n = 3) {
@@ -82,33 +74,28 @@ function simpleHash(str) {
 
 // Modified precompute function - OPTIMIZED FOR SPEED
 export function precomputeParagraphFingerprints() {
-    const paragraphs = document.querySelectorAll('p');
+    const book = document.querySelector('main#quarto-document-content, main, article, [role="main"]') || document.body;
     const newEntries = [];
     const existingIds = new Set();
-    
-    // Performance optimization: limit processing on very large pages
-    const maxParagraphs = 1000;
-    const paragraphsToProcess = paragraphs.length > maxParagraphs ? 
-        Array.from(paragraphs).slice(0, maxParagraphs) : paragraphs;
+    const paragraphsToProcess = [];
+    for (const paragraph of book.querySelectorAll('p')) {
+        const text = readableParagraphText(paragraph);
+        if (text.length < 10) continue;
+        paragraphsToProcess.push({paragraph, text});
+        if (paragraphsToProcess.length >= 1000) break;
+    }
 
     // First pass: collect existing IDs to avoid conflicts (fast)
-    paragraphsToProcess.forEach(p => {
+    paragraphsToProcess.forEach(({paragraph: p}) => {
         if (p.hasAttribute('data-fuzzy-id')) {
             existingIds.add(p.getAttribute('data-fuzzy-id'));
         }
     });
 
     // Second pass: only process paragraphs without IDs (much faster)
-    paragraphsToProcess.forEach(p => {
+    paragraphsToProcess.forEach(({paragraph: p, text: textContent}) => {
         // Skip if already processed - this is the key optimization
         if (!p.hasAttribute('data-fuzzy-id')) {
-            const textContent = p.textContent;
-            
-            // Skip empty or very short paragraphs to avoid noise
-            if (textContent.trim().length < 10) {
-                return;
-            }
-            
             const stableId = generateStableId(textContent, existingIds);
             const fingerprint = computeTextFingerprint(textContent);
             
@@ -232,15 +219,16 @@ export async function findSimilarParagraphsNonBlocking(aiResponse, numMatches = 
     for (const match of roughMatches) {
         // Find element by ID when needed
         const element = document.querySelector(`[data-fuzzy-id="${match.id}"]`);
-        if (!element) continue;
+        const text = readableParagraphText(element);
+        if (!text) continue;
 
         // Use fast n-gram similarity instead of expensive Levenshtein distance
-        const similarity = computeNgramSimilarity(aiResponse, match.text);
+        const similarity = computeNgramSimilarity(aiResponse, text);
         
         similarities.push({
             selector: `[data-fuzzy-id="${match.id}"]`,
             element,
-            text: match.text,
+            text,
             similarity
         });
     }
