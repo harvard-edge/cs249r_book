@@ -2058,7 +2058,8 @@ from mlsysim.fmt import check, fmt_multiple, fmt_percent
 class GatewayWorkloadSpend:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenario inputs
-    use_cases = sorted(load_series("vol3/19_agent_economics/data/vercel_gateway_use_case_shares.csv").entries, key=lambda r: -r["token_share_pct"])
+    _uc_series = load_series("vol3/19_agent_economics/data/vercel_gateway_use_case_shares.csv")
+    use_cases = sorted(_uc_series.entries, key=lambda r: -r["token_share_pct"])
     _ow_rows = list(load_series("vol3/19_agent_economics/data/vercel_gateway_open_weight_share.csv").entries)
     _by_name = {r["use_case"]: r for r in use_cases}
 
@@ -2071,6 +2072,8 @@ class GatewayWorkloadSpend:
     back_office_tok = _by_name["Back Office"]["token_share_pct"] / 100.0
     back_office_cost = _by_name["Back Office"]["cost_share_pct"] / 100.0
     back_office_idx = _by_name["Back Office"]["cost_share_pct"] / _by_name["Back Office"]["token_share_pct"]
+    _tok_sum = sum(r["token_share_pct"] for r in use_cases)
+    _cost_sum = sum(r["cost_share_pct"] for r in use_cases)
     coding_idx = coding_cost / coding_tok
     recruit_idx = _by_name["Recruiting Outreach"]["cost_share_pct"] / _by_name["Recruiting Outreach"]["token_share_pct"]
     cheapest = min(use_cases, key=lambda r: r["cost_share_pct"] / r["token_share_pct"])["use_case"]
@@ -2083,6 +2086,14 @@ class GatewayWorkloadSpend:
     closed_vs_open = (closed_spend / closed_tok) / (open_spend / open_tok)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        "through May 2026" in _uc_series.provenance["locator"],
+        "Workload breakdown is the one reported through May 2026, as the prose and caption say",
+    )
+    # Eight shares rounded to tenths can drift at most 8 x 0.05 = 0.4 points from 100.
+    check(
+        abs(_tok_sum - 100.0) <= 0.4 + 1e-9 and abs(_cost_sum - 100.0) <= 0.4 + 1e-9, "Token and spend shares each sum to 100 percent within rounding"
+    )
     check(len(use_cases) == len(_by_name) == 8, "Eight distinct workload classes (the prose, caption and alt text say eight)")
     check(len(_ow_sep) == 1, "Exactly one September 2026 open-weight row (the prose names the month)")
     check(
