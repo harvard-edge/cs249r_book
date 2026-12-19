@@ -1076,3 +1076,20 @@ def test_pins_live_beside_their_content():
     stray = {"id": "X", "file": "books/vol1/13_model_serving/model_serving_quizzes.json",
              "_home": "books/vol1/01_introduction/introduction_pins.yml"}
     assert rp.misplaced([stray])
+
+
+# 2026-12-19: pins on gitignored study-sheet number files passed in a rendered
+# worktree and failed in a fresh checkout, because the path check required the
+# generated file to exist. The path check now validates the tracked generator.
+STUDYSHEET = "books/vol1/09_data_selection/data_selection_studysheet_numbers.tex"
+
+
+def test_absent_studysheet_numbers_file_checks_its_generator():
+    if (rp.REPO_ROOT / STUDYSHEET).exists():
+        pytest.skip("generated file present; the fresh-checkout case needs it absent")
+    assert rp._path_problem(STUDYSHEET) is None
+
+
+def test_studysheet_numbers_file_needs_an_exact_generator_path():
+    assert rp._path_problem(STUDYSHEET.replace("data_selection_studysheet", "Data_selection_studysheet")) is not None
+    assert rp._path_problem("books/vol1/09_data_selection/nosuch_studysheet_numbers.tex") is not None

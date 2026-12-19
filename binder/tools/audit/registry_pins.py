@@ -665,6 +665,13 @@ def _path_problem(rel: str) -> str | None:
     """
     if rel != os.path.normpath(rel) or os.path.isabs(rel) or rel.startswith(".."):
         return f"file must be a canonical repo-relative path ({os.path.normpath(rel)!r})"
+    # A study-sheet number file is gitignored build output, absent from a fresh
+    # checkout (and from CI); _source_text checks its tracked generator's output
+    # instead, so validate the generator's path, whose name fixes the file's
+    # (2026-12-19: pins passed in a rendered worktree and failed at pre-push).
+    if rel.endswith("_studysheet_numbers.tex") and not (REPO_ROOT / rel).exists():
+        problem = _path_problem(rel[: -len(".tex")] + ".py")
+        return f"generator of a generated file: {problem}" if problem else None
     here = REPO_ROOT
     for part in rel.split("/"):
         try:
