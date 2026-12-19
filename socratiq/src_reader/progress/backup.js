@@ -28,7 +28,8 @@ function title(text) {
 }
 
 function validateItem(item) {
-  fields(item, ['key', 'result', 'firstAttempt', 'lastMiss', 'recovery']);
+  fields(item, ['key', 'result', 'firstAttempt', 'lastMiss', 'recovery', 'inactive']);
+  if ('inactive' in item) requireValid(item.inactive === true && item.result === 'missed' && item.key !== 'recall');
   requireValid(typeof item.key === 'string' && itemID.test(item.key) && outcomes.includes(item.result));
   requireValid(item.result === 'reviewed' ? item.firstAttempt === null : day(item.firstAttempt));
   if (item.lastMiss != null) requireValid(item.result === 'missed' && day(item.lastMiss));
@@ -91,6 +92,7 @@ function validate(data, prefix) {
 
 function collect(prefix) {
   const volumes = [];
+  const skipped = [];
   const names = new Set();
   for (let i = 0; i < localStorage.length; i++) {
     const match = /^socratiq_(?:ledger|resume)_v1:(vol[1-9]\d{0,2})$/.exec(localStorage.key(i));
@@ -98,18 +100,26 @@ function collect(prefix) {
   }
   for (const key of [...names].sort()) {
     const [ledger, resume] = snapshot(key);
-    const sections = JSON.parse(ledger ?? '[]');
-    if (Array.isArray(sections) && !sections.length && !resume) continue;
-    const bookmark = JSON.parse(resume);
-    // Older bookmarks kept the full heading even when the UI shortened it.
-    if (typeof bookmark?.title === 'string') bookmark.title = bookmark.title.slice(0, 160);
-    volumes.push({key, sections, resume: bookmark});
+    try {
+      const sections = JSON.parse(ledger ?? '[]');
+      if (Array.isArray(sections) && !sections.length && !resume) continue;
+      const bookmark = JSON.parse(resume);
+      // Older bookmarks kept the full heading even when the UI shortened it.
+      if (typeof bookmark?.title === 'string') bookmark.title = bookmark.title.slice(0, 160);
+      const book = {key, sections, resume: bookmark};
+      validateVolume(book, prefix);
+      volumes.push(book);
+    } catch {
+      // A damaged volume must not prevent recovery of the other books.
+      skipped.push(key);
+    }
   }
-  if (!volumes.length) return null;
-  const data = validate({format: FORMAT, version: VERSION, savedAt: new Date().toISOString(), volumes}, prefix);
+  if (!volumes.length) return {blob: null, skipped};
+  requireValid(volumes.length <= 100);
+  const data = {format: FORMAT, version: VERSION, savedAt: new Date().toISOString(), volumes};
   const blob = new Blob([JSON.stringify(data)], {type: 'application/json'});
   requireValid(blob.size <= MAX_BYTES);
-  return blob;
+  return {blob, skipped};
 }
 
 function write(key, value) {
@@ -174,20 +184,32 @@ export function mountBackup(container, volume, persistent = true) {
   const preview = tools.querySelector('.sq-restore');
   const tell = text => { status.textContent = text; };
   if (!persistent) {
-    download.disabled = file.disabled = true;
-    tell('Browser storage is unavailable. Backup and restore require saved records.');
-    return;
+    // Failed writes (for example, quota exhaustion) can leave earlier
+    // progress readable. Offer a download of what is still saved.
+    try {
+      snapshot(volume);
+      tell('Unsaved changes on this page are excluded from backups.');
+    } catch {
+      download.disabled = file.disabled = true;
+      tell('Browser storage is unavailable. Backup and restore require saved records.');
+      return;
+    }
   }
   download.onclick = () => {
     try {
-      const blob = collect(prefix);
-      if (!blob) return tell('No saved progress yet.');
+      const {blob, skipped} = collect(prefix);
+      const warning = skipped.length ? ' Could not include ' + skipped.join(', ') + '.' : '';
+      if (!blob) return tell(skipped.length ? 'No readable progress.' + warning : 'No saved progress yet.');
+      if (skipped.length && !confirm('Incomplete backup.' + warning + ' Download only the remaining volumes?')) {
+        return tell('Download canceled.' + warning);
+      }
       const anchor = document.createElement('a');
       anchor.href = URL.createObjectURL(blob);
       anchor.download = 'socratiq-progress-' + new Date().toISOString().slice(0, 10) + '.json';
       setTimeout(() => URL.revokeObjectURL(anchor.href), 60000);
       anchor.click();
-      tell('Check your downloads for the backup file.');
+      tell('Check your downloads for the backup file.' + warning +
+        (persistent ? '' : ' Unsaved changes on this page are excluded.'));
     } catch { tell('Could not prepare a backup. Check browser storage and saved progress.'); }
   };
 

@@ -74,3 +74,18 @@ test('phone tour stays in viewport with dark mode and reduced motion', async ({p
   }
   await expect(tour).toBeHidden();
 });
+
+test('the guided tour keeps navigation visible at high magnification', async ({page}) => {
+  await page.setViewportSize({width:320, height:256});
+  await page.addInitScript(() => localStorage.removeItem('socratiq_reader_tour_v1'));
+  await page.goto('/vol1/chapter/');
+  await page.getByRole('button', {name:'Ask SocratiQ', exact:true}).click();
+  const tour = page.getByRole('dialog', {name:'SocratiQ guided tour'});
+  for (const action of ['Next', 'Next', 'Done']) {
+    const button = tour.getByRole('button', {name:action, exact:true});
+    await expect(button).toBeInViewport({ratio:1});
+    await expect(tour.getByRole('button', {name:'Skip tour'})).toBeInViewport({ratio:1});
+    await button.click();
+  }
+  await expect(tour).toBeHidden();
+});

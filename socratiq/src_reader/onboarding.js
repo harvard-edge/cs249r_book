@@ -9,16 +9,16 @@ export function createReaderTour({shell, targets}) {
   card.className = 'reader-tour';
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-label', 'SocratiQ guided tour');
-  card.innerHTML = `<p class="reader-tour-count" aria-live="polite"></p><h3 tabindex="-1"></h3><p class="reader-tour-description"></p><div class="reader-tour-actions"><button type="button" data-tour="skip">Skip tour</button><button type="button" data-tour="back">Back</button><button type="button" data-tour="next">Next</button></div>`;
+  card.innerHTML = `<div class="reader-tour-copy"><p class="reader-tour-count" aria-live="polite"></p><h3 tabindex="-1"></h3><p class="reader-tour-description"></p></div><div class="reader-tour-actions"><button type="button" data-tour="skip">Skip tour</button><button type="button" data-tour="back">Back</button><button type="button" data-tour="next">Next</button></div>`;
   card.hidden = spotlight.hidden = true;
   shell.append(spotlight, card);
   const heading = card.querySelector('h3');
   const back = card.querySelector('[data-tour="back"]');
   const next = card.querySelector('[data-tour="next"]');
   const steps = [
-    {target: targets.preferences, title: 'Make explanations work for you', text: 'Choose Beginner, Intermediate, or Advanced depth, customize selection bar actions, or connect your own Gemini, Claude, or OpenRouter model (free shared model by default; saved locally).'},
-    {target: targets.choose, title: 'Start with a passage', text: 'Highlight text for Explain this, Ask…, Check me, or Taxonomy (use ⚙ to customize), or use Choose a paragraph to preview before asking.'},
-    {target: targets.study, title: 'Keep learning', text: 'After an explanation, try Simplify, Show an example, Check my understanding, or Map to taxonomy. Study tools opens quizzes, flashcards, and local progress. Open Guides for help with any feature.'},
+    {target: targets.preferences, title: 'Make explanations work for you', text: 'Choose how much detail you want. Learning preferences also lets you change models and selection tools.'},
+    {target: targets.choose, title: 'Start with a passage', text: 'Highlight a passage and select Explain this. For a keyboard preview, use Choose a paragraph.'},
+    {target: targets.study, title: 'Keep learning', text: 'Open Study tools for quizzes and flashcards. Find reading marks and badges in My progress. Guides is always available.'},
   ];
   let index = 0;
   let previousFocus = null;
@@ -59,6 +59,7 @@ export function createReaderTour({shell, targets}) {
   }
   function render() {
     const step = steps[index];
+    card.querySelector('.reader-tour-copy').scrollTop = 0;
     heading.textContent = step.title;
     card.querySelector('.reader-tour-count').textContent = `Step ${index + 1} of ${steps.length}`;
     card.querySelector('.reader-tour-description').textContent = step.text;
@@ -76,7 +77,7 @@ export function createReaderTour({shell, targets}) {
     if (action === 'next') {if (index === steps.length - 1) finish(); else {index++; render();}}
   });
   function escape(event) {
-    if (event.key !== 'Escape' || card.hidden || document.querySelector('dialog.sq-guides[open]')) return;
+    if (event.key !== 'Escape' || card.hidden || document.querySelector('dialog[data-sq-ui][open]')) return;
     event.preventDefault(); event.stopImmediatePropagation(); finish();
   }
   // Clicking a reader control naturally ends the introduction without blocking it.
@@ -91,7 +92,7 @@ export function createReaderTour({shell, targets}) {
   window.visualViewport?.addEventListener('scroll', position, {passive: true});
   return {
     start({replay = false} = {}) {
-      if (!card.hidden || document.querySelector('dialog.sq-guides[open]') || (!replay && hasSeen())) return;
+      if (!card.hidden || document.querySelector('dialog[data-sq-ui][open]') || (!replay && hasSeen())) return;
       previousFocus = shell.getRootNode().activeElement;
       index = 0; card.hidden = false; render();
     },

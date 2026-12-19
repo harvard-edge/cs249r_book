@@ -5,7 +5,7 @@
  * Based on the reference tooltip pattern for consistent context capture
  */
 
-import { extractReadableBookText, getCurrentPageUrl } from './textExtractor.js';
+import { readableParagraphText, getCurrentPageUrl } from './textExtractor.js';
 
 const VIEWPORT_EXCLUDED_SELECTOR = [
   '#socratiq-reader',
@@ -19,7 +19,8 @@ const VIEWPORT_EXCLUDED_SELECTOR = [
   'nav',
   'header',
   'footer',
-  'aside:not(.column-margin)'
+  'aside', '.column-margin', '.quiz-reveal', '.callout-quiz-answer', '[data-sq-ui]',
+  '[hidden]', '[inert]', '[aria-hidden="true"]', 'details:not([open])'
 ].join(', ');
 
 export class ViewportContextCapture {
@@ -28,8 +29,6 @@ export class ViewportContextCapture {
    * @returns {Object} Context object with content, position, and URL
    */
   static captureCurrentContext() {
-    console.log('🔍 Capturing current viewport context for Section Quiz');
-    
     const context = {
       // Page information
       url: getCurrentPageUrl(),
@@ -52,7 +51,6 @@ export class ViewportContextCapture {
       position: this.getCurrentPosition()
     };
     
-    console.log('🔍 Captured context:', context);
     return context;
   }
 
@@ -61,93 +59,53 @@ export class ViewportContextCapture {
    * @returns {Object} Visible content with text and sources
    */
   static getVisibleContent() {
-    const visibleElements = this.getVisibleElements();
-    const contentSections = [];
+    // Leave room for the surrounding page summary in the provider quote.
+    const budget = 9000;
     const sources = [];
-    
-    visibleElements.forEach((element, index) => {
-      const textContent = this.extractTextFromElement(element);
-      
-      if (textContent.length > 50) { // Only include substantial content
-        const elementId = element.id || `element-${index}`;
-        const elementClass = element.className || '';
-        const elementTag = element.tagName.toLowerCase();
-        
-        // Create source mapping
-        const source = {
-          sourceId: `viewport-source-${index}`,
-          label: elementId || `${elementTag}-${index}`,
-          content: textContent,
-          pageUrl: getCurrentPageUrl(),
-          domain: window.location.hostname,
-          level: 'viewport',
-          position: index,
-          elementId: elementId,
-          elementClass: elementClass,
-          elementTag: elementTag,
-          boundingRect: element.getBoundingClientRect()
-        };
-        
-        sources.push(source);
-        contentSections.push(`## ${source.label}\n\n${source.content}`);
-      }
-    });
-    
-    // Combine all content sections
-    const combinedText = contentSections.join('\n\n---\n\n');
-    
-    return {
-      text: combinedText,
-      sources: sources,
-      totalLength: combinedText.length,
-      sourceCount: sources.length
-    };
+    let text = '';
+    for (const element of this.getVisibleElements()) {
+      const position = sources.length;
+      const label = element.id || `element-${position}`;
+      const prefix = (position ? '\n\n---\n\n' : '') + `## ${label}\n\n`;
+      const remaining = budget - text.length - prefix.length;
+      if (remaining < 1) break;
+      const content = this.extractTextFromElement(element).slice(0, remaining);
+      if (!content) continue;
+      sources.push({
+        sourceId: `viewport-source-${position}`, label, content,
+        pageUrl: getCurrentPageUrl(), domain: window.location.hostname,
+        level: 'viewport', position, elementId: label, elementClass: element.className,
+        elementTag: element.tagName.toLowerCase(), boundingRect: element.getBoundingClientRect()
+      });
+      text += prefix + content;
+    }
+    return {text, sources, totalLength: text.length, sourceCount: sources.length};
   }
 
-  /**
-   * Get elements that are currently visible in the viewport
-   * @returns {Array} Array of visible DOM elements
-   */
   static getVisibleElements() {
-    const viewportHeight = window.innerHeight;
-    const viewportWidth = window.innerWidth;
-    const scrollY = window.scrollY;
-    const scrollX = window.scrollX;
-    
-    // Select elements that are likely to contain meaningful content
-    const contentSelectors = [
-      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', // Headings
-      'p', 'div', 'section', 'article', 'main', // Content blocks
-      'li', 'td', 'th', // List items and table cells
-      'blockquote', 'pre', 'code' // Special content
-    ];
-    
-    const visibleElements = [];
-    
-    contentSelectors.forEach(selector => {
-      const elements = document.querySelectorAll(selector);
-      elements.forEach(element => {
-        if (
-          typeof element.closest === 'function' &&
-          element.closest(VIEWPORT_EXCLUDED_SELECTOR)
-        ) {
-          return;
-        }
-        if (this.isElementVisible(element, viewportHeight, viewportWidth, scrollY, scrollX)) {
-          visibleElements.push(element);
-        }
-      });
-    });
-
-    // Sort by position in document
-    visibleElements.sort((a, b) => {
-      const aRect = a.getBoundingClientRect();
-      const bRect = b.getBoundingClientRect();
-      return (aRect.top + scrollY) - (bRect.top + scrollY);
-    });
-    
-    console.log(`🔍 Found ${visibleElements.length} visible elements`);
-    return visibleElements;
+    const root = document.querySelector('main#quarto-document-content, main, article') || document.body;
+    // Walk document order once. An intersecting chapter wrapper can contain
+    // the entire book page, including sections far above the reading position.
+    const blocks = 'h1,h2,h3,h4,h5,h6,p,li,td,th,blockquote,pre,figcaption,dt,dd';
+    const visible = [];
+    for (const element of root.querySelectorAll(blocks)) {
+      if (!this.isElementVisible(element, window.innerHeight, window.innerWidth)) continue;
+      if (element.querySelector(blocks)) continue;
+      visible.push(element);
+    }
+    if (!visible.length) return [];
+    // Around a section boundary, favor the passage at the viewport center.
+    const middle = window.innerHeight / 2;
+    const distance = element => {
+      const rect = element.getBoundingClientRect();
+      return Math.max(0, rect.top - middle, middle - rect.bottom);
+    };
+    const anchor = visible.reduce((best, el) => distance(el) < distance(best) ? el : best);
+    const scope = anchor.closest('section.level2') || anchor.closest('section') || root;
+    const selected = visible.filter(el => scope.contains(el));
+    const heading = scope.querySelector(':scope > :is(h1,h2,h3,h4,h5,h6)');
+    if (heading && !selected.includes(heading)) selected.unshift(heading);
+    return selected;
   }
 
   /**
@@ -163,11 +121,9 @@ export class ViewportContextCapture {
    * @param {HTMLElement} element - Element to check
    * @param {number} viewportHeight - Viewport height
    * @param {number} viewportWidth - Viewport width
-   * @param {number} scrollY - Current scroll Y position
-   * @param {number} scrollX - Current scroll X position
    * @returns {boolean} True if element is visible
    */
-  static isElementVisible(element, viewportHeight, viewportWidth, scrollY, scrollX) {
+  static isElementVisible(element, viewportHeight, viewportWidth) {
     if (typeof element?.closest === 'function' && element.closest(VIEWPORT_EXCLUDED_SELECTOR)) {
       return false;
     }
@@ -182,7 +138,7 @@ export class ViewportContextCapture {
     );
     
     // Check if element has meaningful content
-    const hasContent = element.textContent && element.textContent.trim().length > 10;
+    const hasContent = element.textContent && element.textContent.trim().length > 0;
     
     // Check if element is not hidden
     const isNotHidden = (
@@ -205,12 +161,7 @@ export class ViewportContextCapture {
     if (typeof element.closest === 'function' && element.closest(VIEWPORT_EXCLUDED_SELECTOR)) {
       return '';
     }
-    let text = extractReadableBookText(element);
-    
-    // Remove common UI elements that aren't content
-    text = text.replace(/\b(Home|About|Contact|Login|Sign up|Menu|Navigation|Footer|Header)\b/gi, '');
-    
-    return text.replace(/\s+/g, ' ').trim();
+    return readableParagraphText(element).replace(/\s+/g, ' ').trim();
   }
 
   /**
@@ -266,25 +217,16 @@ ${content.text}`;
    */
   static validateContext(context) {
     const { content } = context;
-    const minContentLength = 200; // Minimum characters needed for a meaningful quiz
-    const minSources = 2; // Minimum sources needed
-    
-    const isValid = (
-      content.totalLength >= minContentLength &&
-      content.sourceCount >= minSources &&
-      content.text.trim().length > 0
-    );
-    
+    // A single visible paragraph is sufficient. Do not satisfy the
+    // minimum with headings, source labels, or duplicate ancestor text.
+    const minContentLength = 80;
+    const prose = content.sources.filter(source => !/^h[1-6]$/.test(source.elementTag));
+    const isValid = prose.reduce((n, source) => n + source.content.length, 0) >= minContentLength;
     return {
-      isValid,
-      contentLength: content.totalLength,
-      sourceCount: content.sourceCount,
-      hasContent: content.text.trim().length > 0,
-      minContentLength,
-      minSources,
-      message: isValid 
-        ? 'Context is sufficient for quiz generation'
-        : `Context insufficient: need ${minContentLength} chars and ${minSources} sources, got ${content.totalLength} chars and ${content.sourceCount} sources`
+      isValid, contentLength: content.totalLength, sourceCount: content.sourceCount,
+      hasContent: Boolean(prose.length), minContentLength, minSources: 1,
+      message: isValid ? 'Context is sufficient for quiz generation'
+        : 'Scroll to a paragraph in the section you want to practice, then try Section Quiz again.'
     };
   }
 }

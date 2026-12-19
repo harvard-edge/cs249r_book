@@ -413,10 +413,10 @@ export async function getQuizStats() {
     try {
         const dbManager = await initDB();
         const stats = await dbManager.getAll('quizStats');
-        const attempts = await dbManager.getAll('quizAttempts');
         
         return {
-            attempts: attempts.length,
+            // quizAttempts groups by day. quizStats stores each submitted quiz.
+            attempts: stats.length,
             totalCorrect: stats.reduce((sum, stat) => sum + stat.score.correct, 0),
             totalQuestions: stats.reduce((sum, stat) => sum + stat.score.total, 0),
             recentScores: stats.slice(-5),

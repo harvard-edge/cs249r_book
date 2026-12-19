@@ -1,6 +1,7 @@
 import {createLedger} from './ledger.mjs';
 import {mountChecks, syncChecks} from './checkpoints.js';
-import {showDashboard} from './dashboard.js';
+import {wireNavigation, reviewLink as reviewAnchor} from './navigation.js';
+import {showDashboard, watchCalendar} from './dashboard.js';
 import {showBadge} from './badge.js';
 import {progressStyles} from './styles.js';
 
@@ -76,23 +77,11 @@ function mountRecall(entry, ledger, onChange) {
   entry.syncRecall = result => {
     status.textContent = result === 'practice' ? 'Self-assessed as recalled.' : result === 'missed' ? 'Saved for review.' : '';
   };
-  entry.items = ['recall'];
+  entry.items.push('recall');
   entry.recall = card;
 }
 
-function reviewLink(entry) {
-  const target = entry.recall || entry.section.querySelector('[id^="quiz-question-"]') || entry.section;
-  const jump = link('Review ' + entry.title, '#' + target.id);
-  jump.addEventListener('click', () => {
-    jump.closest('dialog')?.close();
-    const details = entry.recall || target.querySelector('details.callout-quiz-question');
-    if (details) {
-      details.open = true;
-      requestAnimationFrame(() => details.querySelector('summary')?.focus({preventScroll: true}));
-    }
-  });
-  return jump;
-}
+const reviewLink = entry => reviewAnchor(entry, link);
 
 export function mountProgress(volume) {
   const main = document.querySelector('main#quarto-document-content');
@@ -185,6 +174,7 @@ export function mountProgress(volume) {
     }
   }
 
+  let lastMarked;
   function refresh() {
     const stats = ledger.stats();
     let read = 0, attempted = 0, total = 0;
@@ -192,6 +182,7 @@ export function mountProgress(volume) {
     for (const entry of entries) {
       const {answers, read: done} = ledger.get(entry.key);
       entry.syncRecall?.(answers.recall);
+      entry.reviewRecall = answers.recall === 'missed';
       if (done) read++;
       entry.read = done;
       entry.mark.textContent = done ? 'Mark as unread' : 'Mark as read';
@@ -212,7 +203,9 @@ export function mountProgress(volume) {
         missed ? missed + ' to review' : '', !ledger.persistent ? 'Session only' : ''].filter(Boolean).join(' · ');
     }
     meter.setAttribute('aria-valuenow', read);
-    const complete = read === sections.length;
+    const complete = !home && read === sections.length;
+    const continuation = complete && nextTitle && ['http:', 'https:'].includes(following.protocol)
+      ? link('Continue → ' + nextTitle, following.href) : null;
     const label = complete ? 'Chapter complete' : read + ' of ' + sections.length + ' sections read';
     summary.textContent = home ? count(stats.read, 'section') + ' read' : label;
     activity.textContent = stats.xp ? stats.xp + ' XP' : '';
@@ -232,6 +225,7 @@ export function mountProgress(volume) {
       url.hash = (pending.recall ? 'sq-recall-' : 'quiz-question-') + id;
       otherReviews.push(link('Review ' + pending.title, url.href));
     }
+    if (continuation) jumps.append(continuation.cloneNode(true));
     if (reviews.length) jumps.append(reviewLink(reviews[0]));
     else if (otherReviews.length) jumps.append(otherReviews[0].cloneNode(true));
     for (const [i, entry] of entries.entries()) {
@@ -239,15 +233,13 @@ export function mountProgress(volume) {
       if (entry.read) {
         const next = entries.slice(i + 1).find(e => !e.read) || entries.find(e => !e.read);
         if (next) entry.next.append(link('Continue → ' + next.title, '#' + next.section.id));
-        else if (i === entries.length - 1) {
+        else if (i === entries.length - 1 || entry === lastMarked) {
           entry.next.append('Chapter complete');
-          if (nextTitle && ['http:', 'https:'].includes(following.protocol)) {
-            entry.next.append(' ', link('Continue → ' + nextTitle, following.href));
-          }
+          if (continuation) entry.next.append(' ', continuation.cloneNode(true));
         }
       }
     }
-    return {stats, label, attempted, total, reviews, otherReviews};
+    return {stats, label, attempted, total, reviews, otherReviews, continuation};
   }
 
   let previous = ledger.stats();
@@ -269,26 +261,27 @@ export function mountProgress(volume) {
   }
   for (const entry of entries) {
     const onChange = () => {
-      resume.save(entry);
+      // Reviewing a finished section must not replace the next unread bookmark.
+      if (!entry.read) resume.save(entry);
       celebrate(entry);
     };
     entry.items = mountChecks(entry.section, entry.key, ledger, onChange);
-    if (!entry.items.length && !entry.section.querySelector('.callout-quiz-question')) mountRecall(entry, ledger, onChange);
+    ledger.reconcileQuestions(entry.key, entry.items);
+    // Legacy chapters have a question list and a separate answer link, but
+    // no machine-readable key. Offer recall without inferring a correct answer.
+    // Keep an existing recall task reachable after structured quizzes arrive.
+    if (!entry.items.length || ledger.get(entry.key).answers.recall) mountRecall(entry, ledger, onChange);
     entry.mark.onclick = () => {
       const done = !entry.read;
       ledger.mark(entry.key, done);
+      lastMarked = done ? entry : null;
       const next = entries.slice(entries.indexOf(entry) + 1).find(e => !ledger.get(e.key).read)
         || entries.find(e => !ledger.get(e.key).read);
       resume.save(done ? next : entry);
       celebrate(entry);
     };
   }
-  const arrival = entries.find(e => location.hash === '#quiz-question-' + e.section.id || location.hash === '#sq-recall-' + e.section.id);
-  if (arrival) {
-    const target = document.getElementById(location.hash.slice(1));
-    const details = arrival.recall || target?.querySelector('details.callout-quiz-question');
-    if (details) details.open = true;
-  }
+  wireNavigation(entries, panel);
   refresh();
   // Scrolling updates only the bookmark. Reading credit requires a deliberate mark.
   let timer;
@@ -325,4 +318,5 @@ export function mountProgress(volume) {
     showDashboard({panel, open: event.currentTarget, volume, home, ledger, resume, refresh, reviewLink, ui});
   }
   open.onclick = launch;
+  watchCalendar(panel, refresh);
 }

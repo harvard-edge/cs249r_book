@@ -213,4 +213,16 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
     return friend;
   }
   render();
+  return current => {
+    if (week === current.week && weeklyXP === current.weeklyXP) return;
+    const newWeek = week !== current.week;
+    week = current.week;
+    weeklyXP = current.weeklyXP;
+    if (!board) return; // Keep any draft alias.
+    if (newWeek) board = {alias: board.alias, week, friends: []};
+    const focused = panel.contains(document.activeElement);
+    const friend = render();
+    if (focused) friend.focus({preventScroll: true});
+    if (newWeek) tell('A new week has started. Exchange fresh codes with friends.');
+  };
 }

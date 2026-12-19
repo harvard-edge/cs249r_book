@@ -525,7 +525,8 @@ async function inject() {
       document.addEventListener(
         "keydown",
         (e) => {
-          if (e.key !== "Escape" || !embeddedMode || hostElement.hidden) return;
+          if (e.key !== "Escape" || !embeddedMode || hostElement.hidden ||
+              document.querySelector("dialog[data-sq-ui][open]")) return;
           const overlaySelectors = [
             "#cardReviewModal",
             "#deckCreationModal",
@@ -2409,36 +2410,8 @@ export function setListeners() {
       quizModal.style.display = 'flex';
     });
   } else if (quizButton) {
-    // No modal in template - fire quiz directly from page content
-    quizButton.addEventListener('click', async () => {
-      try {
-        const { ViewportContextCapture } = await import('./utils/viewportContextCapture.js');
-        const context = ViewportContextCapture.captureCurrentContext();
-        const validation = ViewportContextCapture.validateContext(context);
-        const contextSummary = validation.isValid
-          ? ViewportContextCapture.createContextSummary(context)
-          : document.body.innerText.slice(0, 3000);
-        window.dispatchEvent(new CustomEvent('aiActionCompleted', {
-          detail: {
-            type: 'quiz',
-            text: `Generate a quiz based on the following page content:\n\n${contextSummary}`,
-            title: document.title || 'Page Quiz',
-            sectionId: 'current-section',
-            context: validation.isValid ? context : null,
-          }
-        }));
-      } catch (error) {
-        console.error('Quiz button error:', error);
-        window.dispatchEvent(new CustomEvent('aiActionCompleted', {
-          detail: {
-            type: 'quiz',
-            text: document.body.innerText.slice(0, 3000),
-            title: document.title || 'Page Quiz',
-            sectionId: 'current-section',
-          }
-        }));
-      }
-    });
+    // Templates without a picker use the same filtered capture and checks.
+    quizButton.addEventListener('click', startSectionQuiz);
   }
 
   if (closeQuizModal && quizModal) {
@@ -2457,73 +2430,35 @@ export function setListeners() {
   }
 
   // Quiz option button handlers
-  if (sectionQuizBtn) {
-    sectionQuizBtn.addEventListener('click', async () => {
-      if (quizModal) quizModal.style.display = 'none';
-      
-      try {
-        // Import the context capture utility
-        const { ViewportContextCapture } = await import('./utils/viewportContextCapture.js');
-        
-        // Capture current viewport context
-        const context = ViewportContextCapture.captureCurrentContext();
-        
-        // Validate context
-        const validation = ViewportContextCapture.validateContext(context);
-        
-        if (!validation.isValid) {
-          // Show error message if context is insufficient
-          const errorEvent = new CustomEvent('aiActionCompleted', {
-            detail: {
-              type: 'error',
-              text: `Cannot generate quiz: ${validation.message}`,
-              title: 'Section Quiz Error',
-              sectionId: 'current-section'
-            }
-          });
-          window.dispatchEvent(errorEvent);
-          return;
+  async function startSectionQuiz() {
+    if (quizModal) quizModal.style.display = 'none';
+    const reportError = text => alert(shadowRoot, text, "error");
+    try {
+      const { ViewportContextCapture } = await import('./utils/viewportContextCapture.js');
+      const context = ViewportContextCapture.captureCurrentContext();
+      const validation = ViewportContextCapture.validateContext(context);
+      if (!validation.isValid) return reportError(validation.message);
+
+      const summary = ViewportContextCapture.createContextSummary(context);
+      window.dispatchEvent(new CustomEvent('aiActionCompleted', {
+        detail: {
+          type: 'quiz',
+          text: `Generate a section quiz based on the current page content. Here's the context:\n\n${summary}`,
+          title: 'Section Quiz',
+          sectionId: 'current-section',
+          context,
+          metadata: {
+            url: context.url, title: context.title, contentLength: context.content.totalLength,
+            sourceCount: context.content.sourceCount, scrollPosition: context.position.scrollPercentage.y
+          }
         }
-        
-        // Create context summary for the AI
-        const contextSummary = ViewportContextCapture.createContextSummary(context);
-        
-        // Trigger section quiz functionality with captured context
-        const aiActionEvent = new CustomEvent('aiActionCompleted', {
-          detail: {
-            type: 'quiz',
-            text: `Generate a section quiz based on the current page content. Here's the context:\n\n${contextSummary}`,
-            title: 'Section Quiz',
-            sectionId: 'current-section',
-            context: context,
-            metadata: {
-              url: context.url,
-              title: context.title,
-              contentLength: context.content.totalLength,
-              sourceCount: context.content.sourceCount,
-              scrollPosition: context.position.scrollPercentage.y
-            }
-          }
-        });
-        window.dispatchEvent(aiActionEvent);
-        
-      } catch (error) {
-        console.error('Error capturing viewport context:', error);
-        
-        // Fallback to basic quiz generation
-        const aiActionEvent = new CustomEvent('aiActionCompleted', {
-          detail: {
-            type: 'quiz',
-            text: 'Generate a section quiz based on the current page content',
-            title: 'Section Quiz',
-            sectionId: 'current-section'
-          }
-        });
-        window.dispatchEvent(aiActionEvent);
-      }
-    });
+      }));
+    } catch {
+      reportError('Could not read this section. Scroll to a paragraph and try Section Quiz again.');
+    }
   }
 
+  sectionQuizBtn?.addEventListener('click', startSectionQuiz);
 
   if (cumulativeQuizBtn) {
     cumulativeQuizBtn.addEventListener('click', async () => {

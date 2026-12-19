@@ -791,7 +791,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   }
 
   function handleEscape(event) {
-    if (event.key !== 'Escape' || document.querySelector('dialog[open].sq-guides')) return;
+    if (event.key !== 'Escape' || document.querySelector('dialog[data-sq-ui][open]')) return;
     if (!panel.hidden) {
       event.preventDefault();
       event.stopPropagation();
@@ -804,7 +804,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   }
 
   function handleSelectionShortcut(event) {
-    if (picker?.active || studyBusy || studyActive || document.querySelector('dialog[open].sq-guides')) return;
+    if (picker?.active || studyBusy || studyActive || document.querySelector('dialog[data-sq-ui][open]')) return;
     if (event.key.toLowerCase() !== 'e' || !event.shiftKey || event.altKey || (event.ctrlKey === event.metaKey)) return;
     let source;
     try {

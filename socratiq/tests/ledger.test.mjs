@@ -207,3 +207,33 @@ test('spaced practice survives gaps and counts first recoveries on distinct loca
   assert.deepEqual(progress(book, 'On a roll'), [2, 3, false]);
   assert.equal(book.stats().xp, 4 * 5 + 10 + 4 * 5);
 });
+
+test('damaged activity stays available for recovery after a new mark', () => {
+  const key = 'socratiq_ledger_v1:vol1';
+  const valid = {key: 'kept', read: true, firstRead: 10, items: []};
+  for (const raw of ['{', '{}', JSON.stringify([valid, null]), JSON.stringify([valid, valid]),
+    JSON.stringify([{...valid, items: [{key: 'q', result: 'unknown'}]}])]) {
+    const f = fixture();
+    f.data.set(key, raw);
+    const ledger = f.open();
+    ledger.mark('new', true);
+    assert.equal(f.data.get(key), raw);
+    assert.equal(ledger.persistent, false);
+    assert.equal(ledger.get('new').read, true);
+    if (raw.startsWith('[')) assert.equal(ledger.get('kept').read, true);
+  }
+});
+
+test('only mounted question sets can retire misses and recall remains separately available', () => {
+  const f = fixture();
+  const ledger = f.open();
+  ledger.answer('chapter#s', 'q-old', 'missed', 'Original');
+  ledger.reconcileQuestions('chapter#s', []);
+  assert.equal(f.open().pending().length, 1);
+  ledger.reconcileQuestions('chapter#s', ['q-current']);
+  assert.equal(f.open().pending().length, 0);
+  assert.equal(f.open().stats().xp, 5);
+  ledger.answer('chapter#s', 'recall', 'missed', 'Original');
+  ledger.reconcileQuestions('chapter#s', ['q-current']);
+  assert.equal(f.open().pending()[0].recall, true);
+});

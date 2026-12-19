@@ -1,3 +1,4 @@
+import {bookVolume} from '../../../../src_shared/volume.mjs';
 import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../src_reader/preferences.js';
 import { formatChapterTaxonomyPrompt } from '../../../../src_shared/taxonomy-map.js';
 import { BYOK_PROVIDERS, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, completeOpenRouterPKCE, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
@@ -262,7 +263,7 @@ export class SettingsManager {
     const answersDescription = '';
     // Prompt generation also runs during startup and sync; it has no UI side effects.
     
-    const volumeMatch = typeof window !== 'undefined' ? window.location?.pathname?.match(/(?:^|\/)(vol[1-4])(?:\/|$)/)?.[1] : '';
+    const volumeMatch = bookVolume();
     const volumeScope = {
       vol1: 'Ground explanations in Volume I (single-machine ML systems, the D·A·M Data-Algorithm-Machine taxonomy, and the iron law).',
       vol2: 'Ground explanations in Volume II (distributed fleet ML systems, the C³ Computation-Communication-Coordination taxonomy, and the fleet law).',

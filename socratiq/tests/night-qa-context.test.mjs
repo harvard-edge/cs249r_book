@@ -23,6 +23,11 @@ test('embedded context button and keyboard mentions select context before sendin
           response.end(await readFile(new URL('../src_reader/context.js', import.meta.url), 'utf8'));
           return;
         }
+        if (request.url === '/src_shared/volume.mjs') {
+          response.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+          response.end(await readFile(new URL('../src_shared/volume.mjs', import.meta.url), 'utf8'));
+          return;
+        }
         if (request.url === '/qa/macros.js') {
           // context.js imports ./macros.js relative to its served URL.
           response.setHeader('Content-Type', 'text/javascript; charset=utf-8');

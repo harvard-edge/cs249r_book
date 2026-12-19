@@ -406,32 +406,16 @@ async function* callCloudflareAgent(
  * @returns {Object} OpenAI-compatible request format
  */
 function translateLegacyQuizFormat(legacyParams) {
-  // Optimize the quote content to prevent token limit issues
+  // Preserve decimals, formulas and URLs verbatim. Prefer a whitespace
+  // boundary near the cap when the final token would otherwise be split.
   let optimizedQuote = legacyParams.quote;
-  
-  // If quote is too long, truncate it intelligently
-  if (optimizedQuote && optimizedQuote.length > 10000) {
-    
-    // Try to truncate at sentence boundaries
-    const sentences = optimizedQuote.split(/[.!?]+/);
-    let truncatedQuote = '';
-    
-    for (const sentence of sentences) {
-      const testQuote = truncatedQuote + sentence + '. ';
-      if (testQuote.length > 10000) {
-        break;
-      }
-      truncatedQuote = testQuote;
-    }
-    
-    if (truncatedQuote.trim()) {
-      optimizedQuote = truncatedQuote.trim() + '\n\n[Chapter section truncated due to size limits]';
-    } else {
-      // Fallback: hard truncate
-      optimizedQuote = optimizedQuote.substring(0, 10000) + '\n\n[Chapter section truncated due to size limits]';
-    }
+  if (optimizedQuote?.length > 10000) {
+    const prefix = optimizedQuote.slice(0, 10000);
+    const boundary = Math.max(prefix.lastIndexOf(' '), prefix.lastIndexOf('\n'));
+    optimizedQuote = (boundary > 9000 ? prefix.slice(0, boundary) : prefix)
+      + '\n\n[Chapter section truncated due to size limits]';
   }
-  
+
   // Combine prompt and optimized quote into a single content string
   const fullPrompt = `${legacyParams.prompt}\n\nCHAPTER SECTION: ${optimizedQuote}`;
   

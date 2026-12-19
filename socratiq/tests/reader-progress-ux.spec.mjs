@@ -107,3 +107,23 @@ test('on a narrow phone the tutor yields to the reading controls and returns aft
   await page.evaluate(() => scrollTo(0, 0));
   await expect(launcher).not.toHaveAttribute('data-over-player', '');
 });
+
+test('Escape dismisses only the foreground dialog and keeps the open reader intact', async ({page}) => {
+  await page.setViewportSize({width:1440, height:900});
+  await page.goto(chapter);
+  await mark(page).click();
+  await page.getByRole('button', {name:'Ask SocratiQ', exact:true}).click();
+  const reader = page.locator('.reader-panel');
+  await expect(reader).toBeVisible();
+  await progress(page).click();
+  const panel = page.getByRole('dialog', {name:'My progress'});
+  await panel.getByRole('button', {name:'Share First page'}).click();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeVisible();
+  await expect(reader).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await expect(reader).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(reader).toBeHidden();
+});

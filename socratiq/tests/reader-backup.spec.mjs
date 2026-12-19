@@ -136,3 +136,74 @@ test('legacy long bookmarks export with a bounded title and current counts appea
   await choose(page, data);
   await expect(page.locator('.sq-restore')).toContainText('Current · 1 read · 0 practiced');
 });
+
+test('a full browser still exports previously saved records and identifies unsaved changes', async ({page}) => {
+  await read(page, '/vol2/progress/');
+  await page.goto(chapter);
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  });
+  await page.getByRole('button', {name: 'Mark as read'}).first().click();
+  await openBackup(page);
+  await expect(page.getByRole('button', {name: 'Download backup'})).toBeEnabled();
+  const data = await save(page);
+  expect(data.volumes.map(book => book.key)).toEqual(['vol2']);
+  await expect(page.locator('.sq-backup [role=status]')).toContainText('Unsaved changes');
+});
+
+test('partial downloads need consent and list damaged volumes without changing them', async ({page}) => {
+  await read(page);
+  await page.evaluate(() => localStorage.setItem('socratiq_ledger_v1:vol2', '{'));
+  await openBackup(page);
+  const button = page.getByRole('button', {name: 'Download backup'});
+  const messages = [];
+  page.once('dialog', d => { messages.push(d.message()); return d.dismiss(); });
+  await button.click();
+  expect(messages[0]).toContain('vol2');
+  await expect(page.locator('.sq-backup [role=status]')).toContainText('canceled');
+  page.once('dialog', d => d.accept());
+  const data = await save(page);
+  expect(data.volumes.map(book => book.key)).toEqual(['vol1']);
+  await expect(page.locator('.sq-backup [role=status]')).toContainText('vol2');
+  expect((await snapshot(page))['socratiq_ledger_v1:vol2']).toBe('{');
+});
+
+test('a fresh browser profile at another origin restores the file independently', async ({page, browser}) => {
+  await read(page);
+  await openBackup(page);
+  const data = await save(page);
+  const source = new URL(page.url());
+  const other = await browser.newPage();
+  try {
+    // A distinct secure origin with the same book fixture. No DNS or network.
+    await other.route('https://reader.example/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      const response = await page.request.get(new URL(path, source).href);
+      await route.fulfill({response});
+    });
+    await other.goto('https://reader.example' + chapter);
+    await openBackup(other);
+    await choose(other, data);
+    other.once('dialog', d => d.accept());
+    await Promise.all([other.waitForEvent('load'), restore(other).click()]);
+    await expect(other.getByRole('button', {name: 'Mark as unread'})).toHaveCount(1);
+    await other.getByRole('button', {name: 'My progress', exact: true}).click();
+    other.once('dialog', d => d.accept());
+    await Promise.all([other.waitForEvent('load'), other.getByRole('button', {name: 'Reset volume progress'}).click()]);
+    expect((await snapshot(other))['socratiq_ledger_v1:vol1']).toBeUndefined();
+    expect((await snapshot(page))['socratiq_ledger_v1:vol1']).toBeTruthy();
+  } finally { await other.close(); }
+});
+
+test('blocked reads disable both backup actions and explain why', async ({page}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() { throw new DOMException('Storage disabled', 'SecurityError'); },
+    });
+  });
+  await read(page);
+  await openBackup(page);
+  await expect(page.getByRole('button', {name: 'Download backup'})).toBeDisabled();
+  await expect(page.getByLabel('Choose backup')).toBeDisabled();
+  await expect(page.locator('.sq-backup [role=status]')).toContainText('storage is unavailable');
+});

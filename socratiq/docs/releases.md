@@ -14,6 +14,9 @@ The [embedding guide](embedding.md) covers other static sites.
 | API gateway, provider credentials or rate limits | [Worker deployment](../cloudflare/README.md) | The gateway has its own permissions and service lifecycle. |
 
 A browser deployment cannot supply missing quiz markup to an older chapter.
+Those chapters keep their authored questions and answer links and offer a
+separate self-assessed recall exercise. Automatic grading requires the
+structured quiz items emitted by the current book filter.
 For a coordinated release, publish compatible book HTML first. Once a volume
 has an active release manifest, the dev and live book publishers preserve
 the deployed browser component across book rebuilds. This prevents a book

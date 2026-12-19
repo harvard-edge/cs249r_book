@@ -1,3 +1,4 @@
+import {themeVolume} from '../../../../src_shared/volume.mjs';
 /**
  * Theme Manager - Centralized theme detection and management
  * Provides dynamic theme detection and utilities for theme-aware styling
@@ -94,23 +95,7 @@ class ThemeManager {
     }
 
     detectVolume() {
-        const normalize = (v) => {
-            const s = String(v || "").trim().toLowerCase();
-            return /^vol[1-4]$/.test(s) ? s : "";
-        };
-        const explicit = (typeof window !== 'undefined' && normalize(window.SocratiqWidgetVolume)) ||
-            normalize(document.documentElement?.dataset?.socratiqVolume) ||
-            normalize(document.body?.dataset?.socratiqVolume) ||
-            normalize(document.querySelector('script[data-volume]')?.dataset?.volume);
-        if (explicit) return explicit;
-        const themeColor = document.querySelector('meta[name="theme-color"]')?.content?.trim().toLowerCase();
-        if (themeColor === '#1f407a') return 'vol2';
-        if (themeColor === '#581c87') return 'vol3';
-        if (themeColor === '#065f46') return 'vol4';
-        if (themeColor === '#a51c30' || themeColor === '#8e1537') return 'vol1';
-        const pathMatch = location.pathname.match(/\/(vol[1-4])(\/|$)/i);
-        if (pathMatch) return pathMatch[1].toLowerCase();
-        return 'vol1';
+        return themeVolume();
     }
 
     /**

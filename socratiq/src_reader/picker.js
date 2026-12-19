@@ -95,7 +95,7 @@ export function createParagraphPicker({shell, host, captureParagraph, onPick, on
   cancel.addEventListener('click', cancelPicking);
   const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
   function handleKey(event) {
-    if (banner.hidden) return;
+    if (banner.hidden || document.querySelector('dialog[data-sq-ui][open]')) return;
     const origin = event.composedPath()[0];
     if (event.key === 'Escape') {
       event.preventDefault();

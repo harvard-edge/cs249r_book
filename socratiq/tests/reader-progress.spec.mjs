@@ -51,6 +51,7 @@ test('a correct self-check survives navigation without marking the section read'
   await page.goto(chapter);
   await open.click();
   await expect(result).toHaveText('Correct.');
+  await expect(page.getByText(/Your choice was not saved/).first()).toBeVisible();
   await expect(read(page)).toBeVisible();
 });
 
@@ -108,7 +109,7 @@ test('a review opens the missed check after reload and a second tab sees the rec
   await other.goto(chapter);
   await other.getByRole('button', {name:'My progress'}).click();
   await other.getByRole('dialog').getByRole('link', {name:'Review The Serving Inversion'}).click();
-  await expect(other.locator('details.callout-quiz-question > summary')).toBeFocused();
+  await expect(other.locator('.quiz-item').first()).toBeFocused();
   await other.getByRole('button', {name:'Try again'}).click();
   await other.getByRole('radio', {name:'Headroom'}).check();
   await other.getByRole('button', {name:'Check answer', exact:true}).click();
@@ -154,4 +155,113 @@ test('the volume home page brings a returning learner back to practice and a sha
   await expect(page.getByRole('dialog', {name:'My progress'})).toContainText('10 XP · 2-day streak');
   await page.goto('/vol1/');
   await expect(page.getByRole('link',{name:/^Review /})).toHaveCount(0);
+});
+
+test('a phone review goes straight to the missed second prompt from the dashboard and home', async ({page}) => {
+  await page.setViewportSize({width: 375, height: 640});
+  await page.route('**/vol1/progress/', async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace('<li><div class="quiz-item">', '<li style="margin-top:160vh"><div class="quiz-item">');
+    await route.fulfill({response, body});
+  });
+  await page.goto(chapter);
+  const question = page.locator('.quiz-item').nth(1);
+  await page.locator('details.callout-quiz-question > summary').click();
+  await question.locator('summary').click();
+  await question.getByRole('button', {name: 'Review later'}).click();
+  await page.reload();
+  await page.getByRole('button', {name:'My progress'}).click();
+  for (const link of [page.getByRole('dialog').getByRole('link', {name:/^Review /}),
+    page.getByRole('main').getByRole('link', {name:/^Review /})]) {
+    await link.press('Enter');
+    await expect(question).toBeFocused();
+    await expect(question.locator('p').first()).toBeInViewport();
+    await expect(question.locator('details')).not.toHaveAttribute('open', '');
+    await page.goto('/vol1/');
+  }
+});
+
+test('reading links move keyboard focus and practice preserves the next unread bookmark', async ({page}) => {
+  await page.goto(chapter);
+  await read(page).click();
+  await page.locator('details.callout-quiz-question > summary').click();
+  await page.getByRole('radio', {name:'Headroom'}).check();
+  await page.getByRole('button', {name:'Check answer', exact:true}).click();
+  const next = page.locator('#sec-queuing > h2');
+  await page.getByRole('link', {name:/Continue .*Queuing Theory/}).press('Enter');
+  await expect(next).toBeFocused();
+  await page.goto('/vol1/');
+  await page.getByRole('link', {name:'Resume Queuing Theory'}).press('Enter');
+  await expect(next).toBeFocused();
+  await page.getByText('Section checklist').click();
+  await page.locator('.sq-map a').last().press('Enter');
+  await expect(page.locator('#sec-summary > h2')).toBeFocused();
+});
+
+test('finishing out of order offers the next chapter at the point of completion', async ({page}) => {
+  await page.route('**/vol1/progress/', async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace('</main>',
+      '</main><div class="nav-page-next"><a class="pagination-link" href="../next/"><span class="nav-page-text">Next chapter</span></a></div>');
+    await route.fulfill({response, body});
+  });
+  await page.goto(chapter);
+  for (const id of ['sec-queuing', 'sec-summary', 'sec-inversion']) {
+    await page.locator('#' + id).getByRole('button', {name:'Mark as read'}).click();
+  }
+  const selector = {name: 'Continue → Next chapter'};
+  await expect(page.locator('#sec-inversion').getByRole('link', selector)).toBeVisible();
+  await expect(page.locator('.sq-overview').getByRole('link', selector)).toBeVisible();
+  await page.getByRole('button', {name:'My progress'}).click();
+  await expect(page.getByRole('dialog').getByRole('link', selector)).toHaveAttribute('href', /vol1\/next\/$/);
+  await page.keyboard.press('Escape');
+  await undo(page).click();
+  await expect(page.getByRole('link', selector)).toHaveCount(0);
+});
+
+test('old book HTML offers recall and retains a pending review through a book upgrade', async ({page}) => {
+  await page.route('**/vol1/progress/', async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/<ol type="1">[\s\S]*?<\/ol>\s*<\/div><\/details><\/div><\/section>/,
+      '<ol><li>How much headroom?</li></ol><a href="#answer">See answers</a></div></details></div></section>');
+    await route.fulfill({response, body});
+  }, {times: 1});
+  await page.goto(chapter);
+  const section = page.locator('#sec-inversion');
+  await expect(section.locator('.quiz-item')).toHaveCount(0);
+  await section.locator('details.callout-quiz-question > summary').click();
+  await expect(section.getByRole('link', {name:'See answers'})).toBeVisible();
+  await section.getByText('Practice recall').click();
+  await section.getByRole('button', {name:'Review later'}).click();
+  await page.goto('/vol1/');
+  await page.getByRole('link', {name:/Review The Serving/}).click();
+  await expect(section.locator('.sq-recall summary')).toBeFocused();
+  await section.getByRole('button', {name:'I recalled it'}).click();
+  await section.locator('details.callout-quiz-question > summary').click();
+  await section.getByRole('radio', {name:'Largest batch size'}).check();
+  await section.getByRole('button', {name:'Check answer', exact:true}).click();
+  await page.getByRole('link', {name:/Review The Serving/}).click();
+  await expect(section.locator('.quiz-item').first()).toBeFocused();
+});
+
+test('a revised question retires an obsolete reminder without erasing participation', async ({page}) => {
+  await page.goto(chapter);
+  const quiz = page.locator('details.callout-quiz-question > summary');
+  await quiz.click();
+  await page.getByRole('radio', {name:'Largest batch size'}).check();
+  await page.getByRole('button', {name:'Check answer', exact:true}).click();
+  await page.route('**/vol1/progress/', async route => {
+    const response = await route.fetch();
+    await route.fulfill({response, body:(await response.text()).replace('What operating target', 'Which operating target')});
+  }, {times:1});
+  await page.reload();
+  await quiz.click();
+  await page.getByRole('radio', {name:'Headroom'}).check();
+  await page.getByRole('button', {name:'Check answer', exact:true}).click();
+  await page.goto('/vol1/');
+  await expect(page.locator('.sq-activity')).toHaveText('10 XP');
+  await expect(page.getByRole('link', {name:/^Review /})).toHaveCount(0);
+  await page.goto(chapter);
+  await expect(page.getByRole('link', {name:/^Review /})).toBeVisible();
+  await expect(page.locator('.sq-activity')).toHaveText('10 XP');
 });

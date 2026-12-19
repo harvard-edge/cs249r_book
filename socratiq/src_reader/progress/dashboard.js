@@ -21,7 +21,8 @@ dialog.sq-panel {
 .sq-panel .sq-dash-head strong {display:block;font-size:22px;line-height:1.2;letter-spacing:-.5px}
 .sq-panel .sq-kicker {color:var(--accent);font-size:11px;font-weight:750;letter-spacing:1.4px;text-transform:uppercase}
 .sq-panel .sq-dash-btn {color:var(--accent);background:white;font:600 14px system-ui;border-radius:9px;border:1px solid #b5bfcb;padding:8px 12px;min-height:40px;cursor:pointer}
-.sq-panel .sq-dash-btn:hover {background:#f4f6fa}
+.sq-panel .sq-dash-btn:enabled:hover {background:#f4f6fa}
+.sq-panel .sq-dash-btn:disabled {background:#eef1f5;color:#526074;border-color:#d5dce4;cursor:not-allowed}
 .sq-panel .sq-hero {color:white;padding:16px 18px;border-radius:12px;
   background:repeating-radial-gradient(circle at 110% -10%,transparent 0 11px,#ffffff0d 11px 12px),linear-gradient(105deg,#14243b 18%,var(--accent))}
 .sq-panel .sq-hero strong {display:block;font-size:clamp(19px,5vw,25px);line-height:1.3;letter-spacing:-.5px}
@@ -67,8 +68,35 @@ function count(n, noun) {
   return n + ' ' + noun + (n === 1 ? '' : 's');
 }
 
+// Foreground tabs roll over at local midnight, including on DST changes.
+// Suspended tabs may miss that timer, so also reconcile when they return.
+const updateDashboard = new WeakMap();
+
+export function watchCalendar(panel, refresh) {
+  let day = new Date().toDateString();
+  let timer;
+  function check() {
+    clearTimeout(timer);
+    const now = new Date();
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    timer = setTimeout(check, midnight - now);
+    if (day === now.toDateString()) return;
+    day = now.toDateString();
+    const {stats} = refresh();
+    if (panel.open) updateDashboard.get(panel)?.(stats);
+  }
+  window.addEventListener('focus', check);
+  window.addEventListener('pageshow', check);
+  document.addEventListener('visibilitychange', check);
+  check();
+}
+
+function streakLabel(stats) {
+  return stats.xp + ' XP · ' + (stats.streak ? stats.streak + '-day streak' : 'Start a streak');
+}
+
 export function showDashboard({panel, open, volume, home, ledger, resume, refresh, reviewLink, ui}) {
-  const {stats, label, attempted, total, reviews, otherReviews} = refresh();
+  const {stats, label, attempted, total, reviews, otherReviews, continuation} = refresh();
   const close = ui('button', 'sq-dash-btn', 'Close');
   close.onclick = () => panel.close();
   const head = ui('div', 'sq-dash-head sq-dash-row');
@@ -86,7 +114,8 @@ export function showDashboard({panel, open, volume, home, ledger, resume, refres
   panel.replaceChildren(ui('style', '', styles), head);
 
   const hero = ui('div', 'sq-hero');
-  hero.append(ui('strong', '', stats.xp + ' XP · ' + (stats.streak ? stats.streak + '-day streak' : 'Start a streak')),
+  const streak = ui('strong', '', streakLabel(stats));
+  hero.append(streak,
     ui('small', '', count(stats.read, 'section') + ' read · ' + count(stats.attempted, 'question') + ' practiced'));
   if (stats.best) hero.append(ui('span', 'sq-personal', 'Personal best · ' + count(stats.best, 'day')));
   panel.append(hero);
@@ -95,7 +124,10 @@ export function showDashboard({panel, open, volume, home, ledger, resume, refres
   if (!home) next.append(ui('div', '', label + (total ? ' · ' + attempted + ' of ' + total + ' questions practiced' : '')));
   const saved = resume.load();
   const links = [...reviews.map(entry => reviewLink(entry)), ...otherReviews];
-  if (saved && !links.length) links.push(saved);
+  if (continuation) {
+    continuation.addEventListener('click', () => panel.close());
+    next.append(continuation);
+  } else if (saved && !links.length) links.push(saved);
   if (links.length) {
     const more = ui('details', 'sq-dash-more');
     more.append(ui('summary', '', 'More to review (' + (links.length - 1) + ')'));
@@ -104,7 +136,7 @@ export function showDashboard({panel, open, volume, home, ledger, resume, refres
       (i ? more : next).append(link);
     }
     if (links.length > 1) next.append(more);
-  } else {
+  } else if (!continuation) {
     const back = ui('button', 'sq-dash-btn', home ? 'Choose a chapter' : 'Return to chapter');
     back.onclick = () => panel.close();
     back.style.marginTop = '6px';
@@ -115,11 +147,19 @@ export function showDashboard({panel, open, volume, home, ledger, resume, refres
   const league = ui('details', 'sq-dash-more sq-dash-board');
   const host = ui('div', '');
   const heading = ui('summary', '');
-  heading.append(ui('strong', '', 'Weekly leaderboard'), ui('span', '', stats.weeklyXP + ' XP this week'));
+  const weekly = ui('span', '', stats.weeklyXP + ' XP this week');
+  heading.append(ui('strong', '', 'Weekly leaderboard'), weekly);
   league.append(heading, host);
+  let updateLeague;
   league.ontoggle = () => {
-    if (league.open && !host.firstChild) mountLeague(host, volume, ledger.stats());
+    if (league.open && !updateLeague) updateLeague = mountLeague(host, volume, ledger.stats());
   };
+  // Leave open guides, backups and other controls undisturbed.
+  updateDashboard.set(panel, current => {
+    streak.textContent = streakLabel(current);
+    weekly.textContent = current.weeklyXP + ' XP this week';
+    updateLeague?.(current);
+  });
   panel.append(league);
 
   const backup = ui('div', 'sq-backup-host');

@@ -1,3 +1,4 @@
+import {guidePath} from '../../../../src_shared/volume.mjs';
 import { enableTooltip } from '../tooltip/tooltip.js';
 function createModal() {
     const modal = document.createElement('div');
@@ -22,12 +23,9 @@ function createModal() {
 
     const markdownContent = document.createElement('div');
     markdownContent.className = 'markdown-body space-y-4';
-    const pathname = typeof window !== 'undefined' ? (window.location?.pathname || '') : '';
-    const guideHref = /\/(vol[1-4])(\/|$)/.test(pathname)
-        ? pathname.replace(/\/(vol[1-4])\/.*$/, '/$1/shared/frontmatter/socratiq/socratiq.html').replace(/\/(vol[1-4])$/, '/$1/shared/frontmatter/socratiq/socratiq.html')
-        : '/vol1/shared/frontmatter/socratiq/socratiq.html';
-    markdownContent.innerHTML = `<p class="text-sm mb-3">Read the <a href="${guideHref}" target="_blank" rel="noopener noreferrer" class="text-blue-600 dark:text-blue-300 underline font-medium">SocratiQ User Guide</a> or our paper in the <a href="https://doi.org/10.1145/3743646.3750010" target="_blank" rel="noopener noreferrer" class="text-blue-600 dark:text-blue-300 underline font-medium">WCAE '25 proceedings</a> (<a href="https://arxiv.org/abs/2502.00341" target="_blank" rel="noopener noreferrer" class="text-blue-600 dark:text-blue-300 underline font-medium">arXiv:2502.00341</a>).</p><p class="text-sm"><a id="youtubeVideo" href="https://www.youtube.com/watch?v=mIT9nIsxCe0" target="_blank" rel="noopener noreferrer" class="text-blue-600 dark:text-blue-300 underline">Watch the introduction on YouTube</a></p>`;
+    markdownContent.innerHTML = `<p class="text-sm mb-3">Read the <a id="socratiq-user-guide" target="_blank" rel="noopener noreferrer" class="text-blue-600 dark:text-blue-300 underline font-medium">SocratiQ User Guide</a> or our paper in the <a href="https://doi.org/10.1145/3743646.3750010" target="_blank" rel="noopener noreferrer" class="text-blue-600 dark:text-blue-300 underline font-medium">WCAE '25 proceedings</a> (<a href="https://arxiv.org/abs/2502.00341" target="_blank" rel="noopener noreferrer" class="text-blue-600 dark:text-blue-300 underline font-medium">arXiv:2502.00341</a>).</p><p class="text-sm"><a id="youtubeVideo" href="https://www.youtube.com/watch?v=mIT9nIsxCe0" target="_blank" rel="noopener noreferrer" class="text-blue-600 dark:text-blue-300 underline">Watch the introduction on YouTube</a></p>`;
 
+    markdownContent.querySelector('#socratiq-user-guide').href = guidePath();
     content.appendChild(markdownContent);
     modalContainer.appendChild(content);
 

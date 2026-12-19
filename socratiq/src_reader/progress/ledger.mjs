@@ -18,20 +18,30 @@ function browserStorage() {
   try { return globalThis.localStorage; } catch { return null; }
 }
 
-function decode(raw) {
+// Keep readable activity available on this page. If anything could not be
+// decoded, a later write would discard the original records, so stop saving.
+function decode(raw, damaged) {
   const sections = new Map();
-  if (!raw) return sections;
+  if (raw === null) return sections;
   let entries;
-  try { entries = JSON.parse(raw); } catch { return sections; }
-  if (!Array.isArray(entries)) return sections;
+  try { entries = JSON.parse(raw); } catch { damaged(); return sections; }
+  if (!Array.isArray(entries)) { damaged(); return sections; }
   for (const entry of entries) {
-    if (typeof entry?.key !== 'string' || !Array.isArray(entry.items)) continue;
+    if (typeof entry?.key !== 'string' || !Array.isArray(entry.items) || sections.has(entry.key)) {
+      damaged();
+      continue;
+    }
     const firstRead = validDay(entry.firstRead) ? entry.firstRead : null;
+    if ((entry.firstRead != null && firstRead === null) || (entry.read && firstRead === null)) damaged();
     const items = new Map();
     for (const item of entry.items) {
-      if (typeof item?.key !== 'string' || !outcomes.has(item.result)) continue;
-      if (item.result !== 'reviewed' && !validDay(item.firstAttempt)) continue;
+      if (typeof item?.key !== 'string' || !outcomes.has(item.result) || items.has(item.key)
+          || (item.result !== 'reviewed' && !validDay(item.firstAttempt))) {
+        damaged();
+        continue;
+      }
       items.set(item.key, {key: item.key, result: item.result,
+        ...(item.inactive === true ? {inactive: true} : {}),
         firstAttempt: item.result === 'reviewed' ? null : item.firstAttempt,
         lastMiss: item.result === 'missed' && validDay(item.lastMiss) ? item.lastMiss : null,
         recovery: item.result !== 'reviewed' && validDay(item.recovery) && item.recovery > item.firstAttempt
@@ -105,7 +115,7 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
     try {
       const raw = storage.getItem(key);
       if (raw !== cached) {
-        sections = decode(raw);
+        sections = decode(raw, () => { persistent = false; });
         cached = raw;
       }
     } catch { persistent = false; }
@@ -141,9 +151,29 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
         return true;
       });
     },
+    // Wording changes create a new key. Retain historical credit, but only
+    // advertise reviews that can still be opened in this edition. Reversible
+    // if a previous version returns, and never infer retirement from a visit
+    // to another chapter or an older page with no structured questions.
+    reconcileQuestions(sectionKey, keys) {
+      if (!keys.length) return;
+      const active = new Set(keys);
+      update(sectionKey, section => {
+        let changed = false;
+        for (const item of section.items.values()) {
+          if (item.result !== 'missed' || item.key === 'recall') continue;
+          const inactive = !active.has(item.key);
+          if (inactive === Boolean(item.inactive)) continue;
+          if (inactive) item.inactive = true;
+          else delete item.inactive;
+          changed = true;
+        }
+        return changed;
+      });
+    },
     pending() {
       refresh();
-      return [...sections.values()].filter(s => [...s.items.values()].some(item => item.result === 'missed'))
+      return [...sections.values()].filter(s => [...s.items.values()].some(item => item.result === 'missed' && !item.inactive))
         .map(s => ({key: s.key, title: s.title, recall: s.items.get('recall')?.result === 'missed'}));
     },
     answer(sectionKey, itemKey, result, title = '') {

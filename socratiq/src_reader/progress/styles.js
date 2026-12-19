@@ -1,4 +1,6 @@
 export const progressStyles = `
+.quiz-item[tabindex="-1"],.sq-recall summary {scroll-margin-top:clamp(90px,25vh,200px)}
+.quiz-item[tabindex="-1"]:focus-visible {outline:2px solid currentColor;outline-offset:4px}
 .sq-track,.sq-recall {
   font:normal 15px/1.45 system-ui,sans-serif;overflow-wrap:anywhere;
   --sq-rule:color-mix(in srgb,currentColor 17%,transparent);

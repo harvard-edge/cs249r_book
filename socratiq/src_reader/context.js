@@ -1,3 +1,4 @@
+import {bookVolume, normalizeVolume} from '../src_shared/volume.mjs';
 import {expandMacros, pageMacros} from './macros.js';
 // Capture only the reader's selection and its local section, never navigation or forms.
 const EXCLUDED = '[data-sq-ui], [data-socratiq-ignore], nav, aside, form, fieldset, script, style, button, input, textarea, select, [contenteditable]:not([contenteditable="false"]), #socratiq-reader';
@@ -220,7 +221,7 @@ function captureRange(range, {document: doc, window: win, volume, version}) {
   const source = {
     quote, context, title: title ? readableText(title) || doc.title : doc.title,
     section: heading ? readableText(heading) : '', url: url.href,
-    volume: volume || win.location.pathname.match(/(?:^|\/)(vol[1-4])(?:\/|$)/)?.[1] || '',
+    volume: normalizeVolume(volume) || bookVolume(doc, win),
     version, rect: {
       top: firstRect.top,
       bottom: lastRect.bottom,

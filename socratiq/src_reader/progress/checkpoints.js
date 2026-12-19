@@ -138,7 +138,10 @@ function enhance(item, reveal, number, initial, save) {
   explanation.dataset.sqUi = '';
   explanation.dataset.socratiqIgnore = '';
   disclosure?.append(explanation);
-  controls.prepend(status);
+  // Store outcomes only. Restored radio groups have no selected answer.
+  const restored = document.createElement('span');
+  restored.textContent = 'Previous attempt · Your choice was not saved.';
+  controls.prepend(restored, status);
   if (radios.length) reveal.before(controls);
   else reveal.after(controls);
 
@@ -150,6 +153,7 @@ function enhance(item, reveal, number, initial, save) {
     gotIt.hidden = review.hidden = Boolean(radios.length || !reveal.open);
     controls.dataset.result = current || '';
     retry.hidden = !locked;
+    restored.hidden = !radios.length || !['correct', 'missed'].includes(current) || radios.some(radio => radio.checked);
     explanation.hidden = !radios.length || current !== 'missed';
     explanation.textContent = explanation.hidden ? '' : ' and explanation';
     status.textContent = ({

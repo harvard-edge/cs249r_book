@@ -3,13 +3,14 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 
 const bundle = new URL('../../books/shared/assets/scripts/socratiq/reader.js', import.meta.url);
-// Source modules that specs import directly (context.js imports macros.js).
+// Source modules that specs import directly (context.js imports macros.js and volume.mjs).
 const scripts = new Map([
   ['/reader.js', bundle],
   ['/medals.js', new URL('../src_reader/progress/medals.js', import.meta.url)],
   ['/badge.js', new URL('../src_reader/progress/badge.js', import.meta.url)],
   ['/checkpoints.js', new URL('../src_reader/progress/checkpoints.js', import.meta.url)],
   ['/study.js', new URL('../../books/shared/assets/scripts/socratiq/study.js', import.meta.url)],
+  ['/src_shared/volume.mjs', new URL('../src_shared/volume.mjs', import.meta.url)],
   ['/context.js', new URL('../src_reader/context.js', import.meta.url)],
   ['/macros.js', new URL('../src_reader/macros.js', import.meta.url)],
 ]);

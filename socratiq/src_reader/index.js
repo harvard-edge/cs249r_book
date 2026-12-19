@@ -1,3 +1,4 @@
+import {normalizeVolume} from '../src_shared/volume.mjs';
 import {version} from './version.js';
 export {version};
 import {mountProgress} from './progress/index.js';
@@ -8,17 +9,18 @@ import {createStudyTools} from './study.js';
 
 const script = document.currentScript;
 const config = script?.dataset || {};
+const volume = normalizeVolume(config.volume);
 const study = createStudyTools({scriptUrl: script?.src});
 let bookVersion = '';
 
 function start() {
   if (document.getElementById('socratiq-reader')) return;
   // Optional enhancements must never interrupt the tutor or static book.
-  try { mountProgress(config.volume); }
+  try { mountProgress(volume); }
   catch (error) { console.warn('Reading progress unavailable', error); }
   mountReader({
-    captureSelection: () => captureSelection({volume: config.volume, version: bookVersion}),
-    captureParagraph: element => captureParagraph(element, {volume: config.volume, version: bookVersion}),
+    captureSelection: () => captureSelection({volume, version: bookVersion}),
+    captureParagraph: element => captureParagraph(element, {volume, version: bookVersion}),
     onRevealSource: revealSource,
     requestExplanation: createExplanationRequest({endpoint: config.endpoint}),
     onOpenStudy: () => study.open(),
