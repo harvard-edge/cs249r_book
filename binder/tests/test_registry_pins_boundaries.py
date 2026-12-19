@@ -670,6 +670,26 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 38: the quantity phrase must end in a head noun, so a listed noun
+# used as a finite verb keeps the sign.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("under a 100 ms deadline reserved minus 70 ms of model execution", "70", False),
+    ("the 100 ms service targets minus 70 ms of model execution", "70", False),
+    ("the 100 ms service targets \u2212 70 ms of model execution", "70", False),
+    ("the 100 ms service targets minus 70 ms of model execution", "-70", True),
+    ("a 100 ms request totals minus 70 ms of model execution", "70", False),
+    ("with a 100 ms deadline average minus 70 ms of model execution", "70", False),
+    ("the designers of the 100 ms service allotted minus 70 ms", "70", False),
+    ("the 100 ms request target minus 70 ms of model execution", "70", True),
+    ("the 100 ms average latency minus 70 ms of model execution", "70", True),
+    ("the 100 ms set aside per request minus 70 ms of model execution", "70", True),
+    ("100 ms of total latency minus 70 ms of model execution", "70", True),
+    ("a budget of 100 ms end-to-end minus 70 ms of model execution", "70", True),
+])
+def test_sign_grammar_phrase_must_end_in_a_head(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
 # Codex gate 37 / D97: an unlisted word between the quantity and the minus keeps
 # the sign, so a verb nobody listed cannot turn a sign into subtraction.
 @pytest.mark.parametrize("quote,value,counted", [
@@ -679,7 +699,7 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     ("the 100 ms budget permits minus 70 ms of model execution", "70", False),
     ("the 100 ms budget minus 70 ms of model execution", "70", True),
     ("the 100 ms end-to-end latency budget minus 70 ms", "70", True),
-    ("the 100 ms reserved for inference minus 70 ms", "70", True),
+    ("the 100 ms reserved for inference minus 70 ms", "70", False),  # D97: fail-safe, unlisted participle
 ])
 def test_sign_grammar_unlisted_words_keep_the_sign(quote, value, counted):
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted

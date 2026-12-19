@@ -787,26 +787,34 @@ _UNIT = r"(?:" + _UNIT_SYMBOL + r"|" + _UNIT_WORDS + r")"
 # minus", "100 ms of total latency minus", "the 100 ms budget for inference
 # minus", "the 100 ms set aside per request minus"). This is an allow-list on
 # purpose (Codex gate 37 S2-2, D97): an unlisted word ("allows", "leaves",
-# "was", "represents") keeps the sign, so an unforeseen phrasing fails loudly
-# against a positive pin instead of passing a wrong sign. Nouns that are also
-# common verbs appear only in the singular ("cost", not "costs").
+# "was", "represents", "reserved") keeps the sign, so an unforeseen phrasing
+# fails loudly against a positive pin instead of passing a wrong sign.
 _QUANTITY_PHRASE_WORDS = frozenset("""
-    budget budgets target targets deadline deadlines limit cap ceiling ceilings floor floors allowance
-    allowances window windows envelope envelopes total totals objective objectives tail tails
+    budget budgets target deadline deadlines limit cap ceiling ceilings floor allowance
+    window windows envelope envelopes total objective objectives tail
     latency latencies delay delays interval intervals period periods lease leases timeout timeouts
     request response responses step round rounds batch batches run job jobs payload payloads capacity
     footprint draw load bill cost price margin margins gap gaps span spans baseline baselines
-    time duration overhead stage stages pass passes hop hops path paths loop loops cycle cycles
+    time duration durations overhead stage stages pass passes hop hops path paths loop loops cycle cycles
     end-to-end worst-case best-case round-trip nominal typical average median mean p50 p90 p95 p99 p999
     service model inference execution compute network serving decode prefill queue queueing
-    training iteration communication memory storage power energy thermal
-    set aside reserved allotted per of for in on
+    training iteration iterations communication memory storage power energy thermal
+    set aside per of for in on
     """.split())
-# A preposition or determiner right before the sign introduces the value: "a
-# margin of minus 30 ms" keeps its sign.
-_TRAILING_INTRODUCERS = frozenset("""
-    of at to by from as for into onto than with without via per near in on
-    the a an this that these those its their it which who whose where when
+# The phrase must also end in a head that names a quantity, so a listed noun
+# used as a finite verb or a modifier cannot end it: "the 100 ms service
+# targets minus 70 ms", "a 100 ms request totals minus 70 ms", "requests with a
+# 100 ms deadline average minus 70 ms" keep their signs (Codex gate 38 S2).
+# Nouns that are also verbs appear here only in the singular.
+_QUANTITY_PHRASE_HEADS = frozenset("""
+    budget budgets target deadline deadlines limit cap ceiling ceilings floor allowance
+    window windows envelope envelopes total objective objectives tail
+    latency latencies delay delays interval intervals period periods lease leases timeout timeouts
+    request response responses step round rounds batch batches run job jobs payload payloads capacity
+    footprint draw load bill cost price margin margins gap gaps span spans baseline baselines
+    time duration durations overhead stage stages pass passes hop hops path paths loop loops cycle cycles
+    end-to-end round-trip inference execution compute serving decode prefill training iteration
+    iterations communication aside
     """.split())
 # A parenthesized metric label reports the signed value that follows it: "(ROI
 # minus 9.1%)", "(ROI − 9.1%)". Other acronyms in parentheses are operands:
@@ -824,7 +832,7 @@ def _quantity_words(prefix: str) -> list[str] | None:
     if not m or (m.group(1) and _NUMBERED_LABEL.search(m.group(1))):
         return None
     words = [w.lower() for w in m.group(2).split()]
-    if any(w not in _QUANTITY_PHRASE_WORDS for w in words) or (words and words[-1] in _TRAILING_INTRODUCERS):
+    if any(w not in _QUANTITY_PHRASE_WORDS for w in words) or (words and words[-1] not in _QUANTITY_PHRASE_HEADS):
         return None
     return words
 
