@@ -945,28 +945,49 @@ class FrontierTrainingEnergy:
     gpt3_metered_system_power = float(patterson_gpt3["measured_w"]) * watt
 
     frontier = (lambda entries=rows: [r for r in entries if r["frontier"] == 1])()
-    fit_slope, fit_intercept, slope_ci_lo, slope_ci_hi, fit_r2 = (
-        lambda f=frontier, em=energies_by_model, mwh=MWh, cl=ci_level: _energy_hc3_fit(
-            [_energy_decimal_year(r["date"]) for r in f],
-            np.log10([em[r["model"]].to(mwh).magnitude for r in f]),
-            ci_level=cl,
+    fit_slope, fit_intercept, slope_ci_lo, slope_ci_hi, fit_r2, energy_fit_models = (
+        lambda f=frontier, em=energies_by_model, mwh=MWh, cl=ci_level: (
+            *_energy_hc3_fit(
+                [_energy_decimal_year(r["date"]) for r in f],
+                np.log10([em[r["model"]].to(mwh).magnitude for r in f]),
+                ci_level=cl,
+            ),
+            [r["model"] for r in f],
         )
     )()
     growth_per_year = 10.0**fit_slope
     growth_ci_lo = 10.0**slope_ci_lo
     growth_ci_hi = 10.0**slope_ci_hi
-    eff_fit_rows = frontier
-    eff_slope = (
-        lambda f=eff_fit_rows, em=energies_by_model, cm=compute_by_name, j=joule: float(
-            np.polyfit(
-                [_energy_decimal_year(r["date"]) for r in f],
-                np.log10([cm[r["model"]]["training_compute_flop"] / em[r["model"]].to(j).magnitude for r in f]),
-                1,
-            )[0]
+    eff_slope, eff_fit_models = (
+        lambda f=frontier, em=energies_by_model, cm=compute_by_name, j=joule: (
+            float(
+                np.polyfit(
+                    [_energy_decimal_year(r["date"]) for r in f],
+                    np.log10([cm[r["model"]]["training_compute_flop"] / em[r["model"]].to(j).magnitude for r in f]),
+                    1,
+                )[0]
+            ),
+            [r["model"] for r in f],
         )
     )()
+    _flagged_frontier = [r["model"] for r in rows if r["frontier"] == 1]
     efficiency_growth_per_year = 10.0**eff_slope
     # Per-chip draw of multi-chip over single-chip V100 rows: the allowance applies only to multi-chip runs.
+    chip_draw_vs_family = (
+        lambda rs=rows: [
+            (r["training_power_draw_w"] / r["hardware_quantity"])
+            / np.median(
+                [
+                    q["training_power_draw_w"] / q["hardware_quantity"]
+                    for q in rs
+                    if q["training_hardware"] == r["training_hardware"] and q["hardware_quantity"] > 1
+                ]
+            )
+            for r in rs
+            if r["hardware_quantity"] > 1
+            and sum(1 for q in rs if q["training_hardware"] == r["training_hardware"] and q["hardware_quantity"] > 1) >= 3
+        ]
+    )()
     v100_row_ratios = (
         lambda rs=_v100_rows: [
             r["training_power_draw_w"] / r["hardware_quantity"] / np.mean([q["training_power_draw_w"] for q in rs if q["hardware_quantity"] == 1])
@@ -1010,9 +1031,11 @@ class FrontierTrainingEnergy:
         len(v100_row_ratios) >= 10 and all(1.6 < x < 2.0 for x in v100_row_ratios),
         "Prose: every multi-chip V100 run carries the server-chassis allowance; the single-chip run does not",
     )
+    check(eff_fit_models == _flagged_frontier, "Prose: the FLOP-per-joule fit runs along the same frontier runs as the energy fit")
+    check(energy_fit_models == _flagged_frontier, "Prose: the energy fit runs along the frontier runs")
     check(
-        [r["model"] for r in eff_fit_rows] == [r["model"] for r in frontier] and all(r["frontier"] == 1 for r in eff_fit_rows),
-        "Prose: the FLOP-per-joule fit runs along the same frontier runs as the energy fit",
+        len(chip_draw_vs_family) >= 90 and all(0.9 < x < 1.1 for x in chip_draw_vs_family),
+        "Prose: every multi-accelerator run carries the same server-chassis allowance as its hardware family",
     )
     check(
         {"source", "verified", "epistemic", "generator", "upstream_sha256", "computation"} <= set(_energy_series.provenance),
