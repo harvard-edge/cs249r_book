@@ -444,3 +444,7 @@ scripts. Preview it on the dev mirror first. Book HTML changes and
 Local builds never publish. Removing the reader script includes from
 the Quarto HTML configurations disables the companion without deleting
 stored records.
+
+## Course design proposal
+
+[Reading assignments and signed receipts](docs/reading-assignments.md) describes a proposed course workflow, its privacy boundaries and pilot checks. The current reader does not issue verified homework receipts.
