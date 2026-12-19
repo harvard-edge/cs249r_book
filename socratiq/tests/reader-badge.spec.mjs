@@ -47,3 +47,27 @@ test('native sharing requires a click, and denied actions leave manual options',
   await dialog.getByText('Close').click();
   await expect(dialog).toHaveCount(0);
 });
+
+test('each earned badge has a distinct medal and a complete phone caption', async ({page}) => {
+  await page.setViewportSize({width: 320, height: 640});
+  await page.goto('/vol1/chapter/');
+  const medals = await page.evaluate(async () => {
+    const {showBadge} = await import('/badge.js');
+    const designs = new Set();
+    for (const name of ['First page', 'Curious', 'On a roll', 'In practice', 'Second look']) {
+      showBadge({name, earned: true}, 'vol1');
+      const dialog = document.querySelector('dialog.sq-badge[open]');
+      const caption = dialog.querySelector('textarea');
+      if (caption.scrollHeight > caption.clientHeight || dialog.scrollWidth > dialog.clientWidth) {
+        throw new Error('Clipped badge preview for ' + name);
+      }
+      const medal = document.createElement('canvas');
+      // Isolate the symbol from the badge name so text cannot mask duplicated icons.
+      medal.getContext('2d').drawImage(dialog.querySelector('canvas'), 790, 200, 220, 230, 0, 0, 100, 100);
+      designs.add(medal.toDataURL());
+      dialog.close();
+    }
+    return designs.size;
+  });
+  expect(medals).toBe(5);
+});

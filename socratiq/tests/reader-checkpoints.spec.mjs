@@ -84,3 +84,29 @@ test('external changes reconcile attempts and reset without interrupting an unch
   await expect(page.locator('#bandwidth details[open]')).toHaveCount(0);
   expect(await page.evaluate(() => window.historyLog)).toEqual([]);
 });
+
+test('a collapsed quiz reports attempts and pending review without exposing the answer', async ({page}) => {
+  await page.setViewportSize({width: 360, height: 740});
+  await page.evaluate(() => {
+    const section = document.querySelector('#bandwidth');
+    const box = document.createElement('details');
+    box.className = 'callout-quiz-question';
+    box.innerHTML = '<summary>Self-check</summary>';
+    box.append(...section.children);
+    section.append(box);
+    window.mount();
+  });
+  const summary = page.locator('.callout-quiz-question > summary');
+  await expect(summary).toContainText('2 questions');
+  await summary.click();
+  await page.getByRole('radio', {name:'Latency'}).check();
+  await page.getByRole('button', {name:'Check answer'}).click();
+  await expect(page.locator('details.quiz-reveal[open]')).toHaveCount(0);
+  await expect(page.getByText('Answer and explanation', {exact:true})).toBeVisible();
+  await summary.click();
+  await expect(summary).toContainText('1 to review');
+  await page.evaluate(() => window.sync({[window.keys[0]]: 'correct', [window.keys[1]]: 'reviewed'}));
+  await expect(summary).toContainText('1/2 practiced');
+  await page.evaluate(() => window.sync({}));
+  await expect(summary).toContainText('2 questions');
+});

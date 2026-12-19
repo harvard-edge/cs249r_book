@@ -49,12 +49,13 @@ export function createReaderEnvironment({ host, shell }) {
     }
   }
 
-  // Keep the launcher clear of the controls, marked readouts, narration, and figure caption.
+  // Yield the floating launcher when it would cover a reading or figure control.
   function watchPlayerContent() {
     playerObserver?.disconnect();
     playerObserver = null;
     if (!launcher || typeof IntersectionObserver !== 'function') return;
     const targets = document.querySelectorAll(
+      '.sq-track, .sq-recall, details.callout-quiz-question, ' +
       'figure[data-figure-view="explore"] > figcaption, ' +
       'figure[data-figure-view="explore"] .mlsys-explore-panel :is(.mlsys-original-controls, .mlsys-original-popover, .mlsys-original-view-controls, [data-mlsys-keep], .mlsys-original-narration, .mlsys-original-details-body, input, select, button, summary)'
     );

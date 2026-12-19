@@ -1,6 +1,6 @@
 import {createLedger} from './ledger.mjs';
 import {mountChecks, syncChecks} from './checkpoints.js';
-import {mountLeague, clearLeague} from './league.js';
+import {showDashboard} from './dashboard.js';
 import {showBadge} from './badge.js';
 import {progressStyles} from './progressStyles.js';
 
@@ -103,36 +103,72 @@ export function mountProgress(volume) {
 
   const ledger = createLedger(volume);
   const resume = bookmark(volume);
-  const bar = ui('div', 'sq-track');
+  const accent = {vol1: '#8e1537', vol2: '#1f407a', vol3: '#581c87', vol4: '#065f46'}[volume] || '#28516c';
+  document.documentElement.style.setProperty('--sq-accent', accent);
+  const bar = ui('div', 'sq-track sq-overview');
+  bar.setAttribute('role', 'region');
+  bar.setAttribute('aria-label', home ? 'Volume progress' : 'Chapter progress');
+  const headline = ui('div', 'sq-headline');
+  const summaryGroup = ui('div', 'sq-summary');
+  const activity = ui('span', 'sq-activity');
+  const streak = ui('span', 'sq-streak');
   const summary = ui('span', 'sq-count');
-  const meter = ui('progress', 'sq-meter');
+  const meter = ui('span', 'sq-meter');
+  meter.setAttribute('role', 'progressbar');
   meter.setAttribute('aria-label', 'Chapter sections read');
-  meter.max = sections.length || 1;
-  const open = ui('button', 'sq-action', 'My progress');
+  meter.setAttribute('aria-valuemax', sections.length);
+  const open = ui('button', 'sq-action sq-primary', 'My progress');
+  open.setAttribute('aria-haspopup', 'dialog');
   const note = ui('span', 'sq-note');
   const jumps = ui('div', 'sq-jumps');
-  bar.append(summary);
+  summaryGroup.append(summary, activity, streak);
+  headline.append(summaryGroup, open);
+  bar.append(headline);
+  const map = ui('details', 'sq-map');
+  const mapTitle = ui('summary', '', 'Section checklist');
+  const list = ui('ol', '');
+  map.append(mapTitle, list);
   if (!home) bar.append(meter);
-  bar.append(open, jumps, note);
+  bar.append(jumps);
+  if (!home) bar.append(map);
+  bar.append(note);
   document.head.append(ui('style', '', progressStyles));
-  (main.querySelector('h1') || main.querySelector('#title-block-header') || main.firstElementChild)?.after(bar);
+  (main.querySelector('section.level1 > h1') || main.querySelector('h1') || main.querySelector('#title-block-header') || main.firstElementChild)?.after(bar);
   const panel = ui('dialog', 'sq-panel');
   panel.setAttribute('aria-label', 'My progress');
   document.body.append(panel);
+  const following = document.querySelector('.nav-page-next a.pagination-link[href]');
+  const nextTitle = following?.querySelector('.nav-page-text')?.textContent.trim();
   const entries = sections.map(section => {
-    const title = section.querySelector('h2').textContent.trim();
+    const heading = section.querySelector('h2').cloneNode(true);
+    heading.querySelectorAll('.anchorjs-link, .header-section-number').forEach(node => node.remove());
+    const title = heading.textContent.trim();
+    const segment = ui('span', '');
+    segment.title = title;
+    meter.append(segment);
+    const row = ui('li', '');
+    const jump = link(title, '#' + section.id);
+    const indicator = ui('span', 'sq-state');
+    jump.append(indicator);
+    row.append(jump);
+    list.append(row);
     const key = location.pathname + '#' + section.id;
     const footer = ui('div', 'sq-track sq-end');
     const mark = ui('button', 'sq-action');
     const status = ui('span', 'sq-count');
     status.setAttribute('role', 'status');
     const next = ui('span', 'sq-next');
-    footer.append(mark, status, next);
+    const progress = ui('button', 'sq-view', 'View progress');
+    progress.setAttribute('aria-haspopup', 'dialog');
+    progress.onclick = launch;
+    const reward = ui('div', 'sq-reward');
+    reward.setAttribute('aria-live', 'polite');
+    footer.append(mark, status, progress, next, reward);
     section.append(footer);
     const toc = [...document.querySelectorAll('#TOC a')].find(a => a.hash === '#' + section.id);
     const icon = ui('span', 'sq-tick');
     toc?.append(icon);
-    return {section, title, key, mark, status, next, icon, items: []};
+    return {section, title, key, mark, status, next, icon, indicator, segment, progress, reward, items: []};
   });
 
   function updateResume() {
@@ -161,17 +197,26 @@ export function mountProgress(volume) {
       entry.icon.title = done ? 'Read' : '';
       const tried = entry.items.filter(k => answers[k] && answers[k] !== 'reviewed').length;
       const missed = entry.items.filter(k => answers[k] === 'missed').length;
+      entry.indicator.textContent = [done ? '✓ Read' : 'Unread', missed ? 'Review' : tried ? tried + '/' + entry.items.length + ' practiced' : ''].filter(Boolean).join(' · ');
+      entry.segment.dataset.read = String(done);
+      entry.indicator.dataset.read = String(done);
+      entry.progress.hidden = !done && !tried;
+      entry.mark.classList.toggle('sq-undo', done);
+
       if (missed) reviews.push(entry);
       attempted += tried;
       total += entry.items.length;
       entry.status.textContent = [done ? '✓ Read' : '', entry.items.length ? tried + '/' + entry.items.length + ' practiced' : '',
         missed ? missed + ' to review' : '', !ledger.persistent ? 'Session only' : ''].filter(Boolean).join(' · ');
     }
-    meter.value = read;
+    meter.setAttribute('aria-valuenow', read);
     const complete = read === sections.length;
     const label = complete ? 'Chapter complete' : read + ' of ' + sections.length + ' sections read';
-    summary.textContent = (home ? count(stats.read, 'section') + ' read' : label) + (stats.streak ? ' · ' + stats.streak + '-day streak' : '');
+    summary.textContent = home ? count(stats.read, 'section') + ' read' : label;
+    activity.textContent = stats.xp ? stats.xp + ' XP' : '';
+    streak.textContent = stats.streak ? stats.streak + '-day streak' : '';
     note.textContent = ledger.persistent ? 'Saved in this browser' : 'Storage unavailable. Progress lasts only on this page.';
+    note.classList.toggle('sq-warning', !ledger.persistent);
     jumps.replaceChildren();
     updateResume();
     const otherReviews = [];
@@ -187,10 +232,15 @@ export function mountProgress(volume) {
     else if (otherReviews.length) jumps.append(otherReviews[0].cloneNode(true));
     for (const [i, entry] of entries.entries()) {
       entry.next.replaceChildren();
-      if (ledger.get(entry.key).read) {
-        const next = entries.slice(i + 1).find(e => !ledger.get(e.key).read) || entries.find(e => !ledger.get(e.key).read);
-        if (next) entry.next.append(link('Continue →', '#' + next.section.id));
-        else if (i === entries.length - 1) entry.next.textContent = 'Chapter complete';
+      if (entry.read) {
+        const next = entries.slice(i + 1).find(e => !e.read) || entries.find(e => !e.read);
+        if (next) entry.next.append(link('Continue → ' + next.title, '#' + next.section.id));
+        else if (i === entries.length - 1) {
+          entry.next.append('Chapter complete');
+          if (nextTitle && ['http:', 'https:'].includes(following.protocol)) {
+            entry.next.append(' ', link('Continue → ' + nextTitle, following.href));
+          }
+        }
       }
     }
     return {stats, label, attempted, total, reviews, otherReviews};
@@ -200,12 +250,17 @@ export function mountProgress(volume) {
   function celebrate(entry) {
     const {stats} = refresh();
     if (stats.xp > previous.xp) entry.status.append(' · +' + (stats.xp - previous.xp) + ' XP');
-    const earned = stats.badges.find((b, i) => b.earned && !previous.badges[i]?.earned);
+    entry.reward.replaceChildren();
+    const unlocked = stats.badges.filter((b, i) => b.earned && !previous.badges[i]?.earned);
     previous = stats;
-    if (earned) {
-      const share = ui('button', 'sq-action', 'Share badge · ' + earned.name);
-      share.onclick = () => showBadge(earned, volume);
-      entry.status.append(' ', share);
+    for (const badge of unlocked) {
+      const award = ui('div', 'sq-unlocked');
+      const label = ui('strong', '', badge.name);
+      const share = ui('button', 'sq-action', 'Share badge');
+      share.setAttribute('aria-label', 'Share badge · ' + badge.name);
+      share.onclick = () => showBadge(badge, volume);
+      award.append(ui('span', '', 'Badge earned'), label, share);
+      entry.reward.append(award);
     }
   }
   for (const entry of entries) {
@@ -248,7 +303,10 @@ export function mountProgress(volume) {
     }, 350);
   }, {passive: true});
   function reconcile() {
-    for (const entry of entries) syncChecks(entry.section, ledger.get(entry.key).answers);
+    for (const entry of entries) {
+      entry.reward.replaceChildren();
+      syncChecks(entry.section, ledger.get(entry.key).answers);
+    }
     previous = refresh().stats;
   }
   window.addEventListener('pageshow', reconcile);
@@ -259,53 +317,8 @@ export function mountProgress(volume) {
       reconcile();
     }
   });
-  open.onclick = () => {
-    const {stats, label, attempted, total, reviews, otherReviews} = refresh();
-    const close = ui('button', 'sq-action', 'Close');
-    close.onclick = () => panel.close();
-    const head = ui('div', 'sq-heading');
-    head.append(ui('strong', '', 'My progress · Volume ' + volume.slice(3)), close);
-    panel.replaceChildren(head);
-    if (!home) panel.append(ui('p', '', label + (total ? ' · ' + attempted + ' of ' + total + ' questions practiced' : '')));
-    for (const entry of reviews) {
-      const review = reviewLink(entry);
-      panel.append(review);
-    }
-    panel.append(...otherReviews);
-    panel.append(ui('div', 'sq-score', stats.xp + ' XP · ' + (stats.streak ? stats.streak + '-day streak' : 'Start a streak')),
-      ui('p', '', 'Volume total · ' + count(stats.read, 'section') + ' read · ' + count(stats.attempted, 'question') + ' practiced · Best streak ' + count(stats.best, 'day')),
-      ui('p', '', 'Earn 10 XP for each new section marked read and 5 XP for each first attempt, including self-assessments. Earn 5 more once per question by resolving a mistake on a later day. Earning XP keeps your streak going.'),
-      ui('strong', '', 'Badges'));
-    for (const badge of stats.badges) {
-      const row = ui('div', 'sq-award');
-      const text = ui('div', '');
-      text.append(ui('strong', '', (badge.earned ? '✓ ' : '') + badge.name), ui('div', '', badge.description));
-      row.append(text);
-      if (badge.earned) {
-        const share = ui('button', 'sq-action', 'Share');
-        share.setAttribute('aria-label', 'Share ' + badge.name);
-        share.onclick = () => showBadge(badge, volume);
-        row.append(share);
-      } else row.append(ui('small', '', 'Locked'));
-      panel.append(row);
-    }
-    const league = ui('details', 'sq-board');
-    const host = ui('div', '');
-    league.append(ui('summary', '', 'Weekly leaderboard'), host);
-    league.ontoggle = () => { if (league.open) mountLeague(host, volume, ledger.stats()); };
-    const clear = ui('button', 'sq-action', 'Reset volume progress');
-    clear.onclick = () => {
-      if (!confirm('Erase reading progress, badges, streak and friends board for this volume in this browser? Study tools history will stay.')) return;
-      const cleared = ledger.reset();
-      resume.save(null);
-      const leagueCleared = clearLeague(volume);
-      if (!cleared || !leagueCleared) alert('Browser storage unavailable. Some saved progress may remain.');
-      location.reload();
-    };
-    panel.append(league, ui('p', '', note.textContent + '. Study tools quizzes keep their own history.'), clear);
-    // WebKit does not focus a button on pointer activation. Give the dialog a return target.
-    open.focus({preventScroll: true});
-    panel.showModal();
-    panel.scrollTop = 0;
-  };
+  function launch(event) {
+    showDashboard({panel, open: event.currentTarget, volume, home, ledger, resume, refresh, reviewLink, ui});
+  }
+  open.onclick = launch;
 }

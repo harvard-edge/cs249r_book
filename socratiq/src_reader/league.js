@@ -35,30 +35,46 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
   let board = load(volume, week);
   container.innerHTML = `
     <style>
-      .sq-league {font:inherit;color:inherit;overflow-wrap:anywhere;line-height:1.45}
-      .sq-league p {margin:.55rem 0}
-      .sq-league label {display:block;font-weight:600;margin:.75rem 0 .25rem}
-      .sq-league .sq-fields {display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
-      .sq-league input,.sq-league button {font:inherit;color:inherit;background:transparent;
-        border:1px solid #778692;border-radius:7px;padding:.45rem .65rem;min-height:42px;box-sizing:border-box}
-      .sq-league input {flex:1 1 13rem;min-width:0;width:100%}
-      .sq-league button {cursor:pointer;font-weight:600}
-      .sq-league button:hover {background:#7583941a}
-      .sq-league :focus-visible {outline:2px solid currentColor;outline-offset:2px}
-      .sq-league table {border-collapse:collapse;width:100%;margin:.6rem 0;color:inherit}
-      .sq-league th,.sq-league td {padding:.35rem;text-align:left;border-bottom:1px solid #8894a34d}
-      .sq-league th:last-child,.sq-league td:last-child {text-align:right;white-space:nowrap}
-      .sq-league tr.sq-me {background:#39847b1c;font-weight:650}
-      .sq-league details {margin-top:.75rem}
-      .sq-league summary {cursor:pointer}
+      .sq-league {--ink:#18283f;--muted:#4c5d72;--accent:var(--sq-accent,#8e1537);
+        font:14px/1.5 system-ui,sans-serif;color:var(--ink);overflow-wrap:anywhere;container-type:inline-size}
+      .sq-league p {margin:8px 0;color:var(--muted);font:inherit}
+      .sq-league .sq-league-intro {background:#f4f6f9;padding:12px 14px;border-radius:10px;margin-top:8px}
+      .sq-league .sq-league-intro strong {display:block;font-size:16px;margin-bottom:4px}
+      .sq-league label {display:block;font-weight:650;margin:14px 0 5px}
+      .sq-league .sq-fields {display:flex;align-items:stretch;gap:8px;flex-wrap:wrap}
+      .sq-league input,.sq-league button {font:inherit;color:inherit;background:#fff;
+        border:1px solid #798899;border-radius:8px;padding:8px 12px;min-height:44px;box-sizing:border-box}
+      .sq-league input {flex:1 1 140px;min-width:0;width:100%;font-size:16px}
+      .sq-league input[readonly] {font:13px ui-monospace,monospace;background:#f7f9fc;flex-basis:100%}
+      .sq-league button {cursor:pointer;font-weight:650;color:var(--accent);border-color:currentColor}
+      .sq-league input:not([readonly]) + button {background:var(--accent);color:white;border-color:var(--accent)}
+      .sq-league input[readonly] ~ button {flex:1 1 auto}
+      .sq-league button:hover {box-shadow:inset 0 0 0 100px #14223412}
+      .sq-league :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+      /* The book's phone stylesheet turns all tables into scrolling blocks. */
+      .sq-league table {display:table!important;border-collapse:separate;border-spacing:0;width:100%;margin:8px 0 12px;
+        color:inherit;table-layout:fixed;font:inherit;font-variant-numeric:tabular-nums}
+      .sq-league .sq-week {font-size:13px;color:var(--muted);margin:0 0 6px}
+      .sq-league th,.sq-league td {padding:9px 8px;text-align:left;border:0;border-bottom:1px solid #dce2eb;
+        background:none;box-shadow:none;color:inherit;vertical-align:middle;white-space:normal}
+      .sq-league th {font-size:13px;color:var(--muted);background:#f4f6f9}
+      .sq-league :is(th,td):first-child {width:3em;text-align:center}
+      .sq-league :is(th,td):last-child {width:24%;text-align:right;font-weight:650}
+      .sq-league td:nth-child(2) {unicode-bidi:plaintext}
+      .sq-league tr.sq-me td {background:color-mix(in srgb,var(--accent) 6%,white);font-weight:700;color:var(--accent)}
+      .sq-league tr.sq-me td:first-child {box-shadow:inset 3px 0 var(--accent)}
+      .sq-league details {margin-top:12px}
+      .sq-league summary {cursor:pointer;color:var(--muted);padding:8px 0;font-size:13px}
+      .sq-league [role=status]:not(:empty) {font-weight:600;color:var(--ink);margin-top:10px}
+      .sq-league .sq-league-note {font-size:13px;color:var(--muted);margin:12px 0 0}
+      @container (max-width:310px) {.sq-league input:not([readonly]) + button {flex:1 1 100%}}
     </style>
-    <div class="sq-league" data-sq-ui>
-      <p>Compare weekly XP with friends on this browser. Scores are self-reported.
-         Nothing is sent automatically.</p>
-      <div class="sq-board"></div>
+    <div class="sq-league" data-sq-ui data-socratiq-ignore>
+      <div class="sq-league-content"></div>
       <p role="status"></p>
+      <p class="sq-league-note">Scores are self-reported and saved in this browser. Nothing is shared automatically.</p>
     </div>`;
-  const panel = container.querySelector('.sq-board');
+  const panel = container.querySelector('.sq-league-content');
   const status = container.querySelector('[role=status]');
   const tell = text => { status.textContent = text; };
   function save() {
@@ -79,6 +95,8 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
     label.textContent = title;
     input.autocomplete = 'off';
     input.spellcheck = false;
+    input.autocapitalize = 'off';
+    input.setAttribute('autocorrect', 'off');
     input.maxLength = maxLength;
     button.type = 'button';
     button.textContent = action;
@@ -97,6 +115,11 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
   function render() {
     panel.replaceChildren();
     if (!board) {
+      panel.innerHTML = `<div class="sq-league-intro">
+        <strong>Study with friends</strong>
+        Choose a nickname and swap weekly XP codes with friends reading the same volume.
+        Each code includes your nickname, volume, week and score.
+      </div>`;
       return field('Choose an alias', 'Start leaderboard', 40, input => {
         const alias = input.value.trim().normalize();
         if (!validAlias(alias)) return tell('Use 1–20 letters, numbers, underscores or hyphens.');
@@ -106,13 +129,15 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
       });
     }
     panel.innerHTML = `
-      <table aria-label="Weekly leaderboard">
+      <p class="sq-week" id="sq-week"></p>
+      <table aria-label="Weekly leaderboard" aria-describedby="sq-week">
         <thead><tr><th>Rank</th><th>Learner</th><th>XP</th></tr></thead>
         <tbody></tbody>
       </table>
-      <p>Send your code to a friend. Exchange fresh codes to update scores. The board resets on Monday.</p>`;
-    const caption = panel.querySelector('table').createCaption();
-    caption.textContent = volume + ' · Week of ' + week;
+      <p>Swap codes to update scores. A new week starts on Monday.</p>`;
+    const caption = panel.querySelector('.sq-week');
+    caption.textContent = 'Volume ' + volume.slice(3) + ' · Week of ' + new Intl.DateTimeFormat('en-US',
+      {month:'short', day:'numeric', year:'numeric', timeZone:'UTC'}).format(new Date(week + 'T00:00:00Z'));
     const body = panel.querySelector('tbody');
     const me = {alias: board.alias, xp: weeklyXP};
     const rows = [me, ...board.friends].sort((a,b) => b.xp - a.xp || a.alias.localeCompare(b.alias));
@@ -137,6 +162,22 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
     });
     code.readOnly = true;
     code.value = ['SQ1', volume, week, board.alias, weeklyXP].join('/');
+    const snapshot = code.value;
+    if (typeof navigator.share === 'function') {
+      const share = document.createElement('button');
+      share.type = 'button';
+      share.textContent = 'Share code';
+      share.onclick = async () => {
+        if (share.disabled) return;
+        share.disabled = true;
+        try {
+          await navigator.share({text: snapshot});
+        } catch (error) {
+          if (error?.name !== 'AbortError') tell('Sharing unavailable. Use Copy code instead.');
+        } finally { share.disabled = false; }
+      };
+      code.parentElement.append(share);
+    }
     const friend = field('Paste a friend’s code', 'Add score', 128, input => {
       const parts = input.value.trim().split('/');
       const [tag, book, date, alias, points] = parts;
@@ -157,6 +198,7 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
       tell('Score saved for ' + alias + '.' + save());
       render().focus();
     });
+    friend.placeholder = 'SQ1/…';
     const clear = document.createElement('details');
     clear.innerHTML = `<summary>Leave leaderboard</summary>
       <p>Remove your alias and friends’ scores for this volume from this browser. Your learning progress stays.</p>

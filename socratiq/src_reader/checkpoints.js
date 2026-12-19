@@ -8,16 +8,39 @@ function installStyles() {
   const style = document.createElement('style');
   style.id = 'sq-check-styles';
   style.textContent = `
-    .quiz-item .sq-choice {display:block; cursor:pointer; padding:.25rem; margin:0; color:inherit; font:inherit}
-    .quiz-item .sq-choice input {margin:0 .55rem 0 0; width:1rem; height:1rem; vertical-align:middle; accent-color:var(--bs-link-color,currentColor)}
-    .quiz-item .sq-choice:has(input:checked) {background:color-mix(in srgb,currentColor 9%,transparent); border-radius:.4rem}
-    .sq-check {display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin:.5rem 0; font:normal .9rem/1.45 system-ui,sans-serif}
-    .sq-check button {font:inherit; font-weight:600; color:inherit; background:transparent; border:1px solid currentColor; border-radius:.5rem; padding:.45rem .75rem; cursor:pointer}
-    .sq-check button:hover {background:color-mix(in srgb,currentColor 10%,transparent)}
-    .sq-check button:focus-visible, .sq-choice input:focus-visible {outline:2px solid currentColor; outline-offset:3px}
-    .sq-check [hidden] {display:none}
-    .sq-check [role=status]:empty {display:none}
-    @media print {.sq-check,.sq-choice input {display:none}}
+    .quiz-item {--sq-ink:var(--sq-accent,#8e1537); --sq-positive:#146450; --sq-review:#874800}
+    .quiz-item .sq-choice {display:grid;grid-template-columns:1.1rem minmax(0,1fr);align-items:baseline;
+      gap:.65rem;cursor:pointer;padding:.6rem .75rem;margin:0;color:inherit;font:inherit;
+      border:1px solid color-mix(in srgb,currentColor 24%,transparent);border-radius:.6rem;min-height:44px;box-sizing:border-box}
+    .quiz-item .sq-choice input {width:1.05rem;height:1.05rem;align-self:start;margin:.22em 0 0;accent-color:var(--sq-ink)}
+    .quiz-item .sq-choice:has(input:disabled) {cursor:default}
+    .quiz-item .sq-choice:has(input:enabled):hover {border-color:currentColor}
+    .quiz-item .sq-choice:has(input:checked) {background:color-mix(in srgb,var(--sq-ink) 7%,transparent);border-color:var(--sq-ink)}
+    .quiz-item:has(.sq-check[data-result=correct]) .sq-choice:has(input:checked) {border-color:var(--sq-positive);background:color-mix(in srgb,var(--sq-positive) 8%,transparent)}
+    .quiz-item > ol[role=radiogroup] {padding-inline-start:1.25em}
+    .quiz-item > ol[role=radiogroup] > li {margin:.4rem 0}
+    .sq-check {display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.7rem 0;font:normal .9rem/1.45 system-ui,sans-serif}
+    .sq-check button {font:inherit;font-weight:600;color:inherit;background:transparent;border:1px solid currentColor;
+      border-radius:.55rem;padding:.5rem .85rem;cursor:pointer;min-height:44px}
+    .sq-check button:hover {background:color-mix(in srgb,currentColor 8%,transparent)}
+    .sq-check button[data-primary] {background:var(--sq-ink);border-color:transparent;color:white}
+    .sq-check button[data-primary]:hover {filter:brightness(1.12)}
+    .sq-check button:focus-visible,.sq-choice:has(input:focus-visible) {outline:2px solid currentColor;outline-offset:3px}
+    .quiz-reveal summary > [data-sq-ui][hidden],.sq-check [hidden],.sq-check [role=status]:empty {display:none}
+    .sq-check [role=status] {flex-basis:100%}
+    .sq-check:is([data-result=practice],[data-result=correct]) [role=status] {font-weight:650;color:var(--sq-positive)}
+    .sq-check[data-result=missed] [role=status] {font-weight:650;color:var(--sq-review)}
+    .sq-check-progress {display:inline-block;border-radius:1rem;padding:.15rem .55rem;margin-inline-start:.45rem;
+      background:color-mix(in srgb,currentColor 8%,transparent);font:600 .78rem/1.5 system-ui,sans-serif}
+    .callout-quiz-question > summary:has(.sq-check-progress) {flex-wrap:wrap;row-gap:.3rem}
+    @media (prefers-color-scheme:dark) {
+      body:not(.quarto-light) .quiz-item {--sq-ink:#b6d8ff;--sq-positive:#9be7ca;--sq-review:#ffcf91}
+      body:not(.quarto-light) .sq-check button[data-primary] {color:#14212d}
+    }
+    :is(.quarto-dark,[data-bs-theme=dark]) .quiz-item {--sq-ink:#b6d8ff;--sq-positive:#9be7ca;--sq-review:#ffcf91}
+    :is(.quarto-dark,[data-bs-theme=dark]) .sq-check button[data-primary] {color:#14212d}
+    @media print {.sq-check,.sq-choice input,.sq-check-progress {display:none}
+      .quiz-item .sq-choice {display:block;padding:0;border:none;min-height:0}}
   `;
   document.head.append(style);
 }
@@ -52,7 +75,12 @@ function addChoices(item, number) {
     radio.value = String(index + 1);
     radio.dataset.sqUi = '';
     radio.dataset.socratiqIgnore = '';
-    label.append(radio, ...choice.childNodes);
+    const text = document.createElement('span');
+    text.append(...choice.childNodes);
+    label.append(radio, text);
+    radio.addEventListener('change', () => {
+      item.querySelector('.sq-check [role=status]').textContent = '';
+    });
     choice.append(label);
     choice.setAttribute('role', 'none');
     return radio;
@@ -103,7 +131,14 @@ function enhance(item, reveal, number, initial, save) {
     render();
     (radios[0] || reveal.querySelector('summary'))?.focus();
   });
-  controls.append(status);
+  check.dataset.primary = '';
+  gotIt.dataset.primary = '';
+  const disclosure = reveal.querySelector('summary');
+  const explanation = document.createElement('span');
+  explanation.dataset.sqUi = '';
+  explanation.dataset.socratiqIgnore = '';
+  disclosure?.append(explanation);
+  controls.prepend(status);
   if (radios.length) reveal.before(controls);
   else reveal.after(controls);
 
@@ -113,7 +148,10 @@ function enhance(item, reveal, number, initial, save) {
     radios.forEach(input => { input.disabled = locked; });
     check.hidden = !radios.length || locked;
     gotIt.hidden = review.hidden = Boolean(radios.length || !reveal.open);
+    controls.dataset.result = current || '';
     retry.hidden = !locked;
+    explanation.hidden = !radios.length || current !== 'missed';
+    explanation.textContent = explanation.hidden ? '' : ' and explanation';
     status.textContent = ({
       correct: 'Correct.',
       missed: 'Saved for review.',
@@ -142,7 +180,32 @@ function enhance(item, reveal, number, initial, save) {
   };
 }
 
+// Keep a collapsed self-check useful on return. Never infer practice from
+// opening the answer, and keep a missed item visible until it is resolved.
+function updateSummary(section, answers) {
+  for (const box of section.querySelectorAll('details.callout-quiz-question')) {
+    const heading = box.querySelector(':scope > summary');
+    const items = [...box.querySelectorAll('.quiz-item')].filter(item => mounted.has(item));
+    if (!heading || !items.length) continue;
+    let progress = heading.querySelector('.sq-check-progress');
+    if (!progress) {
+      progress = document.createElement('span');
+      progress.className = 'sq-check-progress';
+      progress.dataset.sqUi = '';
+      progress.dataset.socratiqIgnore = '';
+      heading.append(progress);
+    }
+    const results = items.map(item => answers[mounted.get(item).key]);
+    const missed = results.filter(result => result === 'missed').length;
+    const attempts = results.filter(result => result && result !== 'reviewed').length;
+    progress.textContent = missed ? missed + ' to review'
+      : attempts ? attempts + '/' + items.length + ' practiced'
+      : items.length + (items.length === 1 ? ' question' : ' questions');
+  }
+}
+
 export function syncChecks(sectionElement, answers) {
+  updateSummary(sectionElement, answers);
   for (const item of sectionElement.querySelectorAll('.quiz-item')) {
     const view = mounted.get(item);
     if (view) view.sync(answers[view.key]);
@@ -160,10 +223,14 @@ export function mountChecks(sectionElement, sectionKey, ledger, onChange) {
     if (mounted.has(item)) continue;
     const sync = enhance(item, reveal, keys.length, answers[key], result => {
       ledger.answer(sectionKey, key, result, sectionElement.querySelector('h2')?.textContent.trim());
+      updateSummary(sectionElement, ledger.get(sectionKey).answers);
       onChange();
     });
     mounted.set(item, {key, sync});
   }
-  if (keys.length) installStyles();
+  if (keys.length) {
+    installStyles();
+    updateSummary(sectionElement, answers);
+  }
   return keys;
 }

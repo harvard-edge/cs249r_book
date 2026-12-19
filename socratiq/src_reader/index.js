@@ -11,6 +11,9 @@ let version = '';
 
 function start() {
   if (document.getElementById('socratiq-reader')) return;
+  // Optional enhancements must never interrupt the tutor or static book.
+  try { mountProgress(config.volume); }
+  catch (error) { console.warn('Reading progress unavailable', error); }
   mountReader({
     captureSelection: () => captureSelection({volume: config.volume, version}),
     captureParagraph: element => captureParagraph(element, {volume: config.volume, version}),
@@ -18,9 +21,6 @@ function start() {
     requestExplanation: createExplanationRequest({endpoint: config.endpoint}),
     onOpenStudy: () => study.open(),
   });
-  // Optional enhancements must never interrupt the tutor or static book.
-  try { mountProgress(config.volume); }
-  catch (error) { console.warn('Reading progress unavailable', error); }
   // Release identity is best effort and must never block reading assistance.
   const manifest = document.querySelector('meta[name="release-manifest"]')?.content;
   if (manifest) {

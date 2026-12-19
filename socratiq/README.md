@@ -207,6 +207,13 @@ anchor for reading marks. Scrolling saves a section bookmark. Only **Mark
 as read** changes reading completion. **Mark as unread** makes a section
 unfinished again without awarding another first-read bonus.
 
+Each segment in the chapter bar represents one section in reading order.
+Open **Section checklist** to jump to a section and see reading, practice
+and review status together. After marking a section, **Continue** links
+to the next unread section and **View progress** opens the dashboard in
+place. The dashboard displays the weekly standings only when requested.
+Use **Share badge** to preview an award before sharing it.
+
 The book's HTML filter supplies `.quiz-item` elements. Multiple-choice
 checks use the published `data-key`. For open questions the reader compares
 their reasoning with the answer and chooses **I recalled it** or **Review
@@ -228,6 +235,7 @@ personal best and earned badges survive a gap.
 
 The optional **Weekly leaderboard** compares self-reported snapshots.
 Choose an alias and exchange codes with friends in the same volume.
+Copy the code or use the device share sheet if available.
 Each code contains the volume, local Monday date, alias and weekly XP.
 New codes update scores manually. No account or ranking service is involved.
 Scores can be edited by the sender, so avoid using them for credit or prizes.

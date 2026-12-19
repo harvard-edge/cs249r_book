@@ -31,10 +31,21 @@ test('local league requires opt-in, validates snapshots, ranks ties, and isolate
   await alias.fill('<img>');
   await alias.press('Enter');
   assert.equal(await page.evaluate(() => localStorage.length), 0);
+  await page.evaluate(() => {
+    window.shares = [];
+    Object.defineProperty(navigator, 'share', {configurable:true, value: async data => {
+      window.shares.push(data);
+      throw new DOMException('Simulated denial', 'NotAllowedError');
+    }});
+  });
   await alias.fill('Robin');
   await alias.press('Enter');
   const code = await page.getByLabel('Your weekly code').inputValue();
   assert.equal(code, 'SQ1/vol1/2026-12-14/Robin/35');
+  assert.deepEqual(await page.evaluate(() => window.shares), []);
+  await page.getByRole('button', {name:'Share code'}).click();
+  assert.deepEqual(await page.evaluate(() => window.shares), [{text:code}]);
+  assert.match(await page.getByRole('status').textContent(), /Use Copy code/);
   for (const bad of [code, code.replace('Robin','robin'), code.replace('Robin','<img>'),
     'SQ1/vol1/2026-12-14/Max/-1', 'SQ1/vol1/2026-12-14/Max/Infinity',
     'SQ1/vol1/2026-12-07/Max/15', 'SQ1/vol2/2026-12-14/Max/15']) {
@@ -45,13 +56,20 @@ test('local league requires opt-in, validates snapshots, ranks ties, and isolate
   await submit('SQ1/vol1/2026-12-14/Max/15');
   assert.deepEqual(await scores(), ['1', 'Ada', '35', '1', 'Robin (you)', '35', '3', 'Max', '15']);
   assert.ok(await page.evaluate(() => document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth));
-  if (process.env.SQ_LEAGUE_SCREEN) await page.screenshot({path: process.env.SQ_LEAGUE_SCREEN});
+  if (process.env.SQ_LEAGUE_SCREEN) {
+    await page.screenshot({path: process.env.SQ_LEAGUE_SCREEN});
+    await page.setViewportSize({width:1024, height:880});
+    await page.screenshot({path:process.env.SQ_LEAGUE_SCREEN.replace(/\.png$/, '-desktop.png')});
+  }
   await submit('SQ1/vol1/2026-12-14/Max/40');
   await submit('SQ1/vol1/2026-12-14/max/20');
   await mount('vol2');
   assert.ok(await alias.isVisible());
   await mount();
   assert.deepEqual(await scores(), ['1', 'Max', '40', '2', 'Ada', '35', '2', 'Robin (you)', '35']);
+  await page.setViewportSize({width:320, height:800});
+  await submit('SQ1/vol1/2026-12-14/Max/9007199254740991');
+  assert.ok(await page.evaluate(() => document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth));
   await mount('vol1', '2026-12-21');
   assert.deepEqual(await scores(), ['1', 'Robin (you)', '35']);
   await page.getByText('Leave leaderboard').click();
