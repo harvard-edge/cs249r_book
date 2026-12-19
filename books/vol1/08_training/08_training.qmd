@@ -77,8 +77,7 @@ Inference computes a forward pass as data flows through the network and a predic
 # │          (@sec-model-training-training-systems-fundamentals-05d2), §Iron
 # │          Law, §3AM Gradient Explosion; also
 # │          @sec-model-training-optimization-algorithm-system-implications-f9f2,
-# │          @sec-model-training-staged-pipeline, and
-# │          @tbl-training-key-equations in @sec-model-training-summary-2d06.
+# │          @sec-model-training-staged-pipeline.
 # │ Goal:    Provide cost, scale, FLOP, and model-spec constants for the opening
 # │          sections of the chapter (Fundamentals through Iron Law).
 # │ Show:    Training cost asymmetry, GPT-2/3 specs, failure scenario numbers.
@@ -1504,7 +1503,7 @@ Capacity is only one of two physical constraints imposed by memory; the other is
 
 GPT-2 XL's static state alone, `{python} GPT2Optimizer.total_static_fp32_gb_str` of the H100's `{python} GPT2Optimizer.h100_mem_capacity_gb_str`, leaves most of the accelerator for activations. One size class up, the memory constraint changes the training recipe itself. Llama 3 8B\index{Llama 3 8B!fine-tuning memory} [@dubey2024llama], the larger member of the book's bandwidth-bound language-model family, is usually fine-tuned rather than trained from scratch. Fine-tuning is a form of transfer learning that continues training from pretrained weights on a new task, and whether it fits on one accelerator depends on which parameters it trains.
 
-Training scope changes which terms of the memory budget are populated. Let $\Parameters$ count all resident model parameters, including any added head or adapters. Inference retains their weights but has $\GradientMemory = \OptimizerStateMemory = 0$, because it neither computes parameter gradients nor updates weights. Full fine-tuning allocates gradients and optimizer state for all $\Parameters$ parameters, following the chosen precision recipe. Head-only adaptation keeps the frozen backbone resident but allocates gradients, master weights when used, and optimizer moments only for the trainable head. Adapters, small trainable modules inserted into a frozen network, similarly restrict these update buffers to the added parameters. Their weight-memory term still includes both the frozen base and the adapters; storing fewer trainable parameters does not remove the base weights.
+Training scope changes which terms of the memory budget in @eq-total-training-memory are populated. Let $\Parameters$ count all resident model parameters, including any added head or adapters. Inference retains their weights but has $\GradientMemory = \OptimizerStateMemory = 0$, because it neither computes parameter gradients nor updates weights. Full fine-tuning allocates gradients and optimizer state for all $\Parameters$ parameters, following the chosen precision recipe. Head-only adaptation keeps the frozen backbone resident but allocates gradients, master weights when used, and optimizer moments only for the trainable head. Adapters, small trainable modules inserted into a frozen network, similarly restrict these update buffers to the added parameters. Their weight-memory term still includes both the frozen base and the adapters; storing fewer trainable parameters does not remove the base weights.
 
 Saved activation memory follows the backward path rather than the trainable parameter count. When a frozen feature extractor runs without gradient recording and supplies its output as a constant to a trainable head, the head retains that boundary input and its own required backward values. The backbone itself stores no backward activations. Inference also avoids saved backward state, although live forward intermediates and workspaces still consume memory.
 
@@ -5598,6 +5597,67 @@ Eight worker processes, page-locked (pinned) host memory for asynchronous DMA tr
 
 Training optimization is therefore a sequential diagnostic discipline rather than an arbitrary collection of techniques. Each intervention addresses a constraint established by the memory calculation or the profile. In this example, mixed precision halves the estimated activation storage, FlashAttention removes the quadratic attention term, and accumulation brings the batch within capacity without extra arithmetic, a `{python} GPT2WalkthroughCalc.memory_reduction_mult_str` modeled memory reduction in all. Prefetching then addresses exposed input waits once execution begins. The result is a run of about `{python} GPT2WalkthroughCalc.run_days_str` on one accelerator.
 
+```{python}
+#| echo: false
+#| label: training-memory-compute-table-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MEMORY AND COMPUTE PER STEP FOR THE CHAPTER'S WORKLOADS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-training-memory-compute, after the single-accelerator
+# │          optimization walkthrough.
+# │
+# │ Goal:    Put FLOPs and bytes per step side by side for the three training
+# │          workloads, against one H100.
+# │ Show:    Step FLOPs, static state, activations, and the configuration that
+# │          fits one accelerator.
+# │ How:     Reads the chapter's earlier cells; ResNet-50 static state at
+# │          16 B/param and its batch-32 FP32 activation scenario.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Models, BYTES_ADAM_STATE, BYTES_FP16, BYTES_FP32
+from mlsysim.core.units import GB, GFLOPs, TFLOPs, flop, param
+from mlsysim.fmt import check, fmt_flops, fmt_memory
+
+class TrainingMemoryCompute:
+    """FLOPs and bytes per step: GPT-2 XL, ResNet-50, and Llama 3 8B fine-tuning."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    resnet = Models.Vision.ResNet50
+    llama = Models.Language.Llama3_8B
+    resnet_batch = ResNetMemoryScaling.resnet_batch_32
+    state_bytes = 2 * BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    gpt2_step = StepToRunScale.gpt2_step
+    resnet_step = ReferenceMachine.resnet_train_flops * resnet_batch
+    llama_step = (6 * llama.parameters.to(param).magnitude * LlamaFinetuneMemory.batch * LlamaFinetuneMemory.seq) * flop
+    resnet_static = resnet.size_in_bytes(state_bytes)
+    resnet_act = ResNetMemoryScaling.act_b32
+    resnet_workspace = ResNetMemoryScaling.grad_b32
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(resnet_static.to(GB).magnitude < 1, "ResNet-50 static state should be well under 1 GB.")
+    check(resnet_batch == 32, "The ResNet-50 row compares compute and memory at a batch of 32 images.")
+    check(llama_step > gpt2_step, "The Llama 3 8B fine-tuning step should cost more than the GPT-2 XL step.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    gpt2_step_str = fmt_flops(round(gpt2_step.to(TFLOPs).magnitude) * TFLOPs, unit=TFLOPs, precision=0, commas=False)
+    resnet_step_str = fmt_flops(round(resnet_step.to(GFLOPs).magnitude) * GFLOPs, unit=GFLOPs, precision=0, commas=False)
+    llama_step_str = fmt_flops(round(llama_step.to(TFLOPs).magnitude) * TFLOPs, unit=TFLOPs, precision=0, commas=False)
+    resnet_static_gb_str = fmt_memory(resnet_static, unit=GB, precision=1, commas=False)
+    resnet_act_gb_str = fmt_memory(resnet_act, unit=GB, precision=0, commas=False)
+    resnet_workspace_gb_str = fmt_memory(resnet_workspace, unit=GB, precision=0, commas=False)
+```
+
+Compute and memory deserve equal weight in any estimate of a training step, because the step that fits is not always the step that is cheapest to compute (@tbl-training-memory-compute).
+
+| **Workload (step)**                                     |                **FLOPs per step**                |                     **Static state**                     | **Activations**                                                                                                                                            | **Fits one H100**                                                     |
+|:--------------------------------------------------------|:------------------------------------------------:|:--------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------|
+| **GPT-2 XL, 32 sequences of 1,024 tokens**              |  `{python} TrainingMemoryCompute.gpt2_step_str`  |       `{python} StepToRunScale.gpt2_state_gb_str`        | `{python} GPT2FlashAttentionMemory.act_stored_gb_str` stored; `{python} GPT2FlashAttentionMemory.act_flash_gb_str` with FlashAttention                     | With FlashAttention and two micro-batches of 16                       |
+| **ResNet-50, 32 images**                                | `{python} TrainingMemoryCompute.resnet_step_str` |  `{python} TrainingMemoryCompute.resnet_static_gb_str`   | `{python} TrainingMemoryCompute.resnet_act_gb_str` saved in FP32, plus `{python} TrainingMemoryCompute.resnet_workspace_gb_str` for workspaces and buffers | Yes; the limiting term is the input feed                              |
+| **Llama 3 8B fine-tuning, 4 sequences of 2,048 tokens** | `{python} TrainingMemoryCompute.llama_step_str`  | `{python} LlamaFinetuneMemory.full_static_gb_str` (full) | `{python} LlamaFinetuneMemory.activations_gb_str`                                                                                                          | Only with adapters (`{python} LlamaFinetuneMemory.lora_total_gb_str`) |
+
+: **Memory and Compute per Training Step**: Step FLOPs follow from six FLOPs per parameter per token or three forward passes per image; static state is 16 bytes per trained parameter in the mixed-precision Adam recipe; activations come from the chapter's per-layer estimates or, for ResNet-50, its stated FP32 scenario. {#tbl-training-memory-compute tbl-colwidths="[24,14,16,28,18]"}
+
 ::: {#chk-training-optimization-evidence .callout-checkpoint title="From a feasible configuration to a validated run"}
 
 The walkthrough combines memory calculations with a modeled execution profile. Use the distinction to decide what an actual run must verify.
@@ -6758,89 +6818,11 @@ Kernel-level tuning is attractive because accelerator utilization is easy to ins
 
 ## Summary {#sec-model-training-summary-2d06}
 
-Training cost is governed by three quantities that this chapter first kept separate and then joined. The training-time law, $\TrainingTime= \Operations/(\PeakRate \times \EfficiencyHw)$, sets the time a run takes, and device power multiplied by that time sets its energy. The four-term memory budget decides what fits, and in a standard mixed-precision Adam recipe the static state alone reaches `{python} TrainingScenarios.adam_training_memory_mult_str` the FP16 weights before a single activation is stored. The min-of-three pipeline model decides whether the accelerator is fed at all. Throughout the chapter, GPT-2 XL tied the three together as its $6\Parameters\DatasetSize$ operation count set a run of about `{python} GPT2RunTimeEnergy.run_days_str` on one H100, its weights, optimizer state, and activations overflowed that accelerator at batch 32 before any arithmetic began, and its single-threaded data loader could starve the device once the step fit.
+A training run can cost orders of magnitude more than one inference because it repeats a heavier step across an entire training corpus. Each step adds a backward pass and an optimizer update to the forward pass, and it holds gradients, optimizer state, and saved activations that inference never keeps. The training-time law, $\TrainingTime= \Operations/(\PeakRate \times \EfficiencyHw)$, sets the time a run takes, and average device power multiplied by that time sets its energy. Memory does not appear in the law, yet a configuration whose state does not fit runs at no speed. GPT-2 XL made both limits concrete, as its $6\Parameters\DatasetSize$ operation count set a run of about `{python} GPT2RunTimeEnergy.run_days_str` on one H100, while its weights, optimizer state, and activations overflowed that accelerator at batch 32 before any arithmetic began.
 
-Every intervention in the chapter relieves one term and burdens another, which is the conservation of complexity at work. Mixed precision raises $\PeakRate$ and shrinks activation memory and traffic, but it leaves the static state unchanged and requires loss scaling or a wider-exponent format. Checkpointing trades extra forward arithmetic for activation memory, accumulation trades update frequency for batch size, prefetching hides input time at the cost of host memory, and FlashAttention removes quadratic HBM traffic by recomputing tiles. Scaling to more devices adds aggregate memory and compute but turns gradient synchronization into a new term on the critical path. The profile, not the menu of techniques, decides which trade is worth making.
+With the min-of-three pipeline model, the law and the four-term memory budget estimate a run before any profiler starts, and they also fix the order of work. A configuration that does not fit produces no profile, so memory feasibility comes first. Once the step fits, the pipeline model determines whether data arrives fast enough to keep the accelerator busy, and GPT-2 XL's single-threaded data loader could starve the device even then, a stall that no faster kernel removes.
 
-The same pressures shaped the hardware. Dense matrix patterns drove Tensor Cores, frameworks exposed them through mixed-precision APIs, and reduced-precision training pushed later accelerators toward BF16 and FP8. The bitter lesson explains why this matters, because if capability grows with the computation a general method can absorb, every point of utilization lost to stalls is capability forgone at a fixed budget.
-
-The counting rules developed across the chapter fit on one page (@tbl-training-key-equations). Together they estimate, before any profiler runs, how long a run takes, what it costs in energy, whether its step fits in memory, and which stage of its pipeline is the bottleneck.
-
-| **Quantity**                 | **Formula**                                                                                                                                                                                                            | **Where derived**                                      |
-|:-----------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------|
-| **Training time**            | $\TrainingTime= \frac{\Operations}{\PeakRate \times \EfficiencyHw}$                                                                                                                                                    | @eq-training-iron-law                                  |
-| **Training work**            | $\Operations \approx 6\Parameters\DatasetSize$ FLOPs (2 forward, 4 backward per parameter per token)                                                                                                                   | @sec-model-training-iron-law-training-performance-a53f |
-| **Training energy**          | $\TotalEnergy = \DevicePower \times \TrainingTime$ at constant power                                                                                                                                                   | @sec-model-training-iron-law-training-performance-a53f |
-| **Training memory**          | $\TotalMemoryFootprint = \WeightMemory + \GradientMemory + \OptimizerStateMemory + \ActivationMemory$; 16 bytes per parameter of static state in mixed-precision Adam                                                  | @eq-total-training-memory                              |
-| **Activation memory**        | $\ActivationMemory = \BatchSize \times \sum_{\LayerIndex=1}^{\LayerCount} \left(\LayerIntermediateStateMemory + \ActivationMemory^{(\LayerIndex)}\right)$                                                              | @eq-activation-memory-per-batch                        |
-| **Pipeline throughput**      | $\TrainingThroughput=\min\left(\PreprocessingThroughput, \frac{\HostTransferBandwidth}{\BatchDataVolume}, \frac{\SustainedComputeRate}{\BatchOperations}\right)$                                                       | @eq-training-bottleneck                                |
-| **Model FLOPs utilization**  | $\ModelFlopsUtilization = \ModelStepOperations/ (\PeakRate \cdot \TrainingStepTime)$                                                                                                                                   | @sec-model-training-identifying-bottlenecks-f57f       |
-| **Checkpointed activations** | $\ActivationCheckpointCount\times \ActivationMemory^{(\LayerIndex)} + (\LayerCount/\ActivationCheckpointCount)\times \ActivationMemory^{(\LayerIndex)}$, minimized at $\ActivationCheckpointCount= \sqrt{\LayerCount}$ | @tbl-checkpoint-tradeoffs                              |
-| **Effective batch**          | $\BatchSize= \AccumulationStepCount\times \MicrobatchSize$ per device                                                                                                                                                  | @eq-gradient-accumulation-equivalence                  |
-| **Ring AllReduce time**      | $\CommunicationTime \approx \frac{2(\AcceleratorCount-1)}{\AcceleratorCount} \cdot \frac{\DataVolume}{\Bandwidth}$                                                                                                     | @eq-training-ring-allreduce                            |
-
-: **Key Equations**: The chapter's counting rules in the notation of the sections that derive them, so that a training run can be estimated before it is profiled. The activation rule sums per-example saved state over layers; the transformer estimates in the chapter specialize it to batch, sequence length, and hidden width. {#tbl-training-key-equations tbl-colwidths="[22,56,22]"}
-
-```{python}
-#| echo: false
-#| label: training-memory-compute-table-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ MEMORY AND COMPUTE PER STEP FOR THE CHAPTER'S WORKLOADS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-training-memory-compute in
-# │          @sec-model-training-summary-2d06.
-# │
-# │ Goal:    Put FLOPs and bytes per step side by side for the three training
-# │          workloads, against one H100.
-# │ Show:    Step FLOPs, static state, activations, and the configuration that
-# │          fits one accelerator.
-# │ How:     Reads the chapter's earlier cells; ResNet-50 static state at
-# │          16 B/param and its batch-32 FP32 activation scenario.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Models, BYTES_ADAM_STATE, BYTES_FP16, BYTES_FP32
-from mlsysim.core.units import GB, GFLOPs, TFLOPs, flop, param
-from mlsysim.fmt import check, fmt_flops, fmt_memory
-
-class TrainingMemoryCompute:
-    """FLOPs and bytes per step: GPT-2 XL, ResNet-50, and Llama 3 8B fine-tuning."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    resnet = Models.Vision.ResNet50
-    llama = Models.Language.Llama3_8B
-    resnet_batch = ResNetMemoryScaling.resnet_batch_32
-    state_bytes = 2 * BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    gpt2_step = StepToRunScale.gpt2_step
-    resnet_step = ReferenceMachine.resnet_train_flops * resnet_batch
-    llama_step = (6 * llama.parameters.to(param).magnitude * LlamaFinetuneMemory.batch * LlamaFinetuneMemory.seq) * flop
-    resnet_static = resnet.size_in_bytes(state_bytes)
-    resnet_act = ResNetMemoryScaling.act_b32
-    resnet_workspace = ResNetMemoryScaling.grad_b32
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(resnet_static.to(GB).magnitude < 1, "ResNet-50 static state should be well under 1 GB.")
-    check(resnet_batch == 32, "The ResNet-50 row compares compute and memory at a batch of 32 images.")
-    check(llama_step > gpt2_step, "The Llama 3 8B fine-tuning step should cost more than the GPT-2 XL step.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    gpt2_step_str = fmt_flops(round(gpt2_step.to(TFLOPs).magnitude) * TFLOPs, unit=TFLOPs, precision=0, commas=False)
-    resnet_step_str = fmt_flops(round(resnet_step.to(GFLOPs).magnitude) * GFLOPs, unit=GFLOPs, precision=0, commas=False)
-    llama_step_str = fmt_flops(round(llama_step.to(TFLOPs).magnitude) * TFLOPs, unit=TFLOPs, precision=0, commas=False)
-    resnet_static_gb_str = fmt_memory(resnet_static, unit=GB, precision=1, commas=False)
-    resnet_act_gb_str = fmt_memory(resnet_act, unit=GB, precision=0, commas=False)
-    resnet_workspace_gb_str = fmt_memory(resnet_workspace, unit=GB, precision=0, commas=False)
-```
-
-Compute and memory deserve equal weight in that estimate, because the step that fits is not always the step that is cheapest to compute (@tbl-training-memory-compute).
-
-| **Workload (step)**                                     |                **FLOPs per step**                |                     **Static state**                     | **Activations**                                                                                                                                            | **Fits one H100**                                                     |
-|:--------------------------------------------------------|:------------------------------------------------:|:--------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------|
-| **GPT-2 XL, 32 sequences of 1,024 tokens**              |  `{python} TrainingMemoryCompute.gpt2_step_str`  |       `{python} StepToRunScale.gpt2_state_gb_str`        | `{python} GPT2FlashAttentionMemory.act_stored_gb_str` stored; `{python} GPT2FlashAttentionMemory.act_flash_gb_str` with FlashAttention                     | With FlashAttention and two micro-batches of 16                       |
-| **ResNet-50, 32 images**                                | `{python} TrainingMemoryCompute.resnet_step_str` |  `{python} TrainingMemoryCompute.resnet_static_gb_str`   | `{python} TrainingMemoryCompute.resnet_act_gb_str` saved in FP32, plus `{python} TrainingMemoryCompute.resnet_workspace_gb_str` for workspaces and buffers | Yes; the limiting term is the input feed                              |
-| **Llama 3 8B fine-tuning, 4 sequences of 2,048 tokens** | `{python} TrainingMemoryCompute.llama_step_str`  | `{python} LlamaFinetuneMemory.full_static_gb_str` (full) | `{python} LlamaFinetuneMemory.activations_gb_str`                                                                                                          | Only with adapters (`{python} LlamaFinetuneMemory.lora_total_gb_str`) |
-
-: **Memory and Compute per Training Step**: Step FLOPs follow from six FLOPs per parameter per token or three forward passes per image; static state is 16 bytes per trained parameter in the mixed-precision Adam recipe; activations come from the chapter's per-layer estimates or, for ResNet-50, its stated FP32 scenario. {#tbl-training-memory-compute tbl-colwidths="[24,14,16,28,18]"}
+Every intervention in the chapter relieves one term and burdens another, which is the conservation of complexity at work. GPT-2 XL illustrates the trade. FlashAttention reduces HBM traffic by recomputing attention tiles during backpropagation, yet the batch still exceeds memory capacity, and gradient accumulation closes the gap by processing smaller micro-batches, which can lower accelerator utilization. Scaling to more devices adds aggregate memory and compute, but communication that cannot overlap with computation extends the step.
 
 ::: {.callout-takeaways title="Why training costs millions"}
 
@@ -6854,7 +6836,7 @@ Compute and memory deserve equal weight in that estimate, because the step that 
 
 :::
 
-Training is where the iron law becomes a daily instrument. A profile read against the law names the dominant term, and the engineering task is to apply the least costly intervention that changes it before reaching for more hardware. The analysis took the model and training corpus as given, while changing how the system executed their work, including the extra arithmetic needed for recomputation. A further lever is which examples enter that workload in the first place.
+Training is where the iron law (principle \ref{pri-iron-law}) becomes a daily instrument. A profile read against the law names the dominant term, and the engineering task is to apply the least costly intervention that changes it before reaching for more hardware. The bitter lesson gives that discipline its stakes, because if capability grows with the computation a general method can absorb, every point of utilization lost to stalls is capability forgone at a fixed budget.
 
 ::: {.callout-chapter-connection title="From building to optimizing"}
 
