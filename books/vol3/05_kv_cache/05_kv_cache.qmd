@@ -279,6 +279,24 @@ class KvFootprintByArchitecture:
     check(gqa_tok.to("byte").magnitude == 327_680, "Must agree with KvGeometry's reference GQA per-token payload")
     check(mha_over_mla > 50 and 3 < gqa_over_mla < 6, "Prose ratios changed")
     check(mla.parameters > mha.parameters > gqa.parameters, "Caption says the latent-attention model is the largest of the three")
+    check(sorted(_r.design.values()) == ["GQA"] * 4 + ["MHA", "MLA"], "Figure: design mix across six geometries")
+    check(round(_r.per_token["GPT-3 (175B)"].to(KB).magnitude, 0) == 4719, "Alt: GPT-3 (175B) rounded payload in KB")
+    check(round(_r.per_token["Llama-3.1-405B"].to(KB).magnitude, 0) == 516, "Alt: Llama-3.1-405B rounded payload in KB")
+    check(round(_r.per_token["Llama-2-70B"].to(KB).magnitude, 0) == 328, "Alt: Llama-2-70B rounded payload in KB")
+    check(round(_r.per_token["Mixtral-8x7B"].to(KB).magnitude, 0) == 131, "Alt: Mixtral-8x7B rounded payload in KB")
+    check(round(_r.per_token["DeepSeek-V3"].to(KB).magnitude, 1) == 70.3, "Alt: DeepSeek-V3 rounded payload in KB")
+    check(
+        _r.per_token["GPT-3 (175B)"]
+        >= _r.per_token["Llama-3.1-405B"]
+        >= _r.per_token["Llama-3.1-70B"]
+        >= _r.per_token["Llama-2-70B"]
+        >= _r.per_token["Mixtral-8x7B"]
+        >= _r.per_token["DeepSeek-V3"],
+        "Alt: payload order permits the tied 70B models",
+    )
+    check(mha.context_length == 2048, "Alt: GPT-3 extrapolation starts at 2K")
+    check(gqa.name == Scenarios.Llama3_70BAgentContextAdmissionDgxH100.workload.name, "Prose: GQA example uses the worked model")
+    check(session_tokens == Scenarios.Llama3_70BLongContextAdmissionDgxH100.context_tokens, "Prose: session uses long admission row")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mha_name_str, gqa_name_str, mla_name_str = mha.name, gqa.name, mla.name
@@ -444,6 +462,8 @@ class StaticReservation:
     check(mean_doubled <= s_max, "The checkpoint variation must respect the cap")
     check(reservations * reservation <= pool < (reservations + 1) * reservation, "The count must be the whole-reservation fit bound")
     check(0 < mean_final_tokens <= s_max, "Final lengths must respect the cap")
+    check(reservation == Scenarios.Llama3_70BAgentContextAdmissionDgxH100.result.kv_per_request, "Prose: full reservation equals agent row payload")
+    check(reservations == Scenarios.Llama3_70BAgentContextAdmissionDgxH100.result.max_requests, "Prose and margin: static count matches agent fit")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     s_max_str = fmt_int(s_max)
@@ -550,6 +570,8 @@ class PhysicalBlockSizing:
     check(large_tail_share < 0.005, "Prose claims the worst tail is a fraction of a percent at agent length")
     check(_scenario.cap == ctx_agent, "The tail share is taken over the agent context")
     check(ctx_agent % large_tokens == 0, "At the context limit the last large block is full")
+    check(large_tokens == 64, "Prose: larger worked block size")
+    check(small_tokens == 16, "Prose: smaller worked block size")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bytes_per_token_str = fmt_memory(bytes_per_token, unit=byte, precision=0)
@@ -668,6 +690,7 @@ class ForkCopy:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(branches == 4, "Prose spells out four candidates")
     check(10 < copied.to(GB).magnitude < 11, "Prose prints copied_str twice as the ten-gigabyte copy")
+    check(branches * prefix_tokens == Scenarios.Llama3_70BAgentContextAdmissionDgxH100.context_tokens, "Prose: copies span one agent context")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     prefix_str = fmt_int(prefix_tokens)
@@ -922,6 +945,9 @@ class ChunkedIteration:
     check(t_iter > t_weights, "A 544-token iteration must be arithmetic-bound")
     check(t_mono < t_chunked_done < 1.1 * t_mono, "Chunking must delay prompt completion only modestly")
     check(6 < gap_ratio < 9, "Prose claims roughly an eightfold smaller worst gap")
+    check(0.9 * PrefixHit.t_rebuild < t_mono < PrefixHit.t_rebuild, "Prose: weight pass slightly below rebuild (within 10%)")
+    check(prompt_tokens == 4096, "Alt: monolithic prompt length")
+    check(n_chunks == 8, "Alt: timeline shows eight chunks")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     decodes_str = fmt_int(decodes)
@@ -1051,6 +1077,10 @@ class PausedStateChoice:
     check(transfer_work < wait / 1000, "The round trip must be under a tenth of a percent of the wait")
     check(abs(held_occupancy.to(GB * second).magnitude - 483.1838208) < 1e-6, "Occupancy is capacity times time, not a monetary cost")
     check(released_prefetch < released_on_demand < wait, "Prefetch reserves the destination earlier than on-demand reload")
+    check(round(copy_in.to(ms).magnitude) == 21, "Alt: rounded reload milliseconds")
+    check(round(reconstruct.to(second).magnitude, 1) == 1.3, "Alt: rounded reconstruction seconds")
+    check(round(ratio) == 62, "Alt: rounded reload advantage")
+    check(quarter == 0.25, "Prose: contention leaves one fourth of bandwidth")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     context_str = fmt_int(context_tokens)
@@ -1142,6 +1172,7 @@ class ReturnBurst:
     check(link < host_bw, "The host links, not host memory bandwidth, must bind at the aggregate rate")
     check(burst < PausedStateChoice.pool, "The returning states must fit the accelerator pool")
     check(abs(slowdown - returns) < 1e-9, "Serialized reloads scale with the number of returns")
+    check(returns > 1, "Prose: queued tail slower than isolated reload")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     returns_str = fmt_int(returns)
@@ -1259,6 +1290,12 @@ class AgentCapacity:
     check(abs((released_rate / retained_rate).to("").magnitude - residency_factor) < 1e-9, "Rate ratio must equal the residency factor")
     check(abs(share_gain - share_bound) < 0.1, "Prose claims the sharing gain approaches 1/(1 - f)")
     check(common_half % block_tokens == 0, "Checkpoint variation must stay block-aligned")
+    check(round(100 * f_shared, 1) == 70.6, "Alt: sharing curve marker percentage")
+    check(retained_rate.to("1/second").magnitude < 1, "Prose: kept slots sustain sub-Hz throughput")
+    check(round(retained_time.to(second).magnitude) == 50, "Alt: full cycle duration")
+    check(round(generation.to(second).magnitude) == 5, "Alt: generating segment duration")
+    check(round(wait.to(second).magnitude) == 45, "Alt: idle segment duration")
+    check(round(residency_factor, 1) == 10, "Alt: rounded throughput divisor")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     precision_bits_str = fmt_int(BYTES_FP16.to(bit).magnitude)

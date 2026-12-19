@@ -129,6 +129,9 @@ class GatewayTokenGrowth:
     spend_growth = _idx_rows[-1]["spend_index"] / _idx_rows[0]["spend_index"]
     usage_end = _idx_rows[-1]["usage_index"]
     spend_end = _idx_rows[-1]["spend_index"]
+    _idx_source = load_series("vol3/01_introduction/data/vercel_gateway_usage_spend_price_index.csv").provenance["source"]
+    _tool_source = load_series("vol3/01_introduction/data/vercel_gateway_tool_call_share.csv").provenance["source"]
+    _may_price = next(r["price_per_token_index"] for r in _idx_rows if r["month"] == "2026-05")
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(req_start - 0.114) < 1e-4 and abs(req_end - 0.222) < 1e-4, "Tool request share rose from 11.4% to 22.2%")
@@ -137,6 +140,27 @@ class GatewayTokenGrowth:
         abs(price_drop - 0.567) < 1e-3 and abs(usage_growth - 7.908) < 1e-2 and abs(spend_growth - 3.427) < 1e-2,
         "57% price drop, 7.9x usage, 3.4x spend",
     )
+    check((_tool_rows[0]["month"], _tool_rows[-1]["month"]) == ("2025-10", "2026-04"), "Prose: tool-share comparison months")
+    check("October 2026 edition" in _idx_source, "Caption: October gateway release")
+    check("May 2026 edition" in _tool_source, "Caption: May telemetry release")
+    check([r["month"] for r in _idx_rows] == [f"2026-{m:02d}" for m in range(4, 10)], "Alt: monthly axis matches April through September")
+    check(
+        all(v == 100 for v in (_idx_rows[0]["usage_index"], _idx_rows[0]["spend_index"], _idx_rows[0]["price_per_token_index"])),
+        "Caption: April index bases",
+    )
+    check(round(_may_price) == 119, "Alt: rounded May price index")
+    check(round(spend_end) == 343, "Alt: rounded final spending index")
+    check(all(a["spend_index"] < b["spend_index"] for a, b in zip(_idx_rows, _idx_rows[1:])), "Alt: spending increases every month")
+    check(round(usage_end) == 791, "Alt: rounded final volume index")
+    check(
+        all(
+            abs(r["price_per_token_index"] * r["usage_index"] - 100 * r["spend_index"])
+            <= 0.05 * (r["price_per_token_index"] + r["usage_index"] + 100) + 0.05**2
+            for r in _idx_rows
+        ),
+        "Caption: price follows spend per token within source rounding",
+    )
+    check(_may_price > max(r["price_per_token_index"] for r in _idx_rows if r["month"] != "2026-05"), "Prose: May alone has the highest unit price")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     teams_str = fmt_int(teams)
@@ -623,6 +647,10 @@ class HorizonCompounding:
     check(p_long < 0.5 < target <= p_short, "Long horizon must fail most tasks; short must meet target")
     check(eps_needed < eps and eps_ratio > 5, "Holding the target must need a much lower step error")
     check(abs(eps_h_needed + math.log(target)) < 0.01, "eps*H must match -ln(target) in the small-eps limit")
+    check(h_short == 10, "Alt: short horizon is ten turns")
+    check(h_long == 100, "Alt: long horizon is one hundred turns")
+    check(round(100 * p_short, 1) == 90.4, "Alt: short-run success rounds to 90.4 percent")
+    check(round(100 * p_long, 1) == 36.6, "Alt: long-run success rounds to 36.6 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     step_ok_pct_str = fmt_percent(step_ok, style="prose")
@@ -702,10 +730,22 @@ class MeasuredHorizon:
         _day = when.toordinal() + (when.hour * 3600 + when.minute * 60 + when.second) / 86400
         return 2 ** (cls.recent_intercept + cls.recent_slope_per_day * _day)
 
+    _source = load_series("vol3/01_introduction/data/metr_time_horizon_v1_1.csv").provenance["source"]
+    _interval_info = load_series("vol3/01_introduction/data/metr_time_horizon_v1_1.csv").provenance["epistemic"]
+    _dates = [r["release_date"] for r in _rows]
+
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(recent_days - published_recent_days) < 1, f"Refit must reproduce the source's doubling time, got {recent_days:.1f} d")
     check(recent_days < all_days, "Prose says the recent trend is faster than the whole-period trend")
     check(first_s < 10 and last_h > _cap.to("hour").magnitude, "The final point must exceed the fit cutoff")
+    check("Time Horizon v1.1 " in _source, "Caption: METR release 1.1")
+    check(_recent_from == "2023-01-01", "Caption: recent fit starts at beginning of 2023")
+    check((min(_dates)[:4], max(_dates)[:4]) == ("2019", "2026"), "Alt: plotted release years span 2019 through 2026")
+    check(_frontier[0]["release_date"][:4] == "2019", "Alt: first filled point dates to 2019")
+    check("95 percent confidence intervals" in _interval_info, "Caption: bootstrap confidence level is 95 percent")
+    check(first_s >= 2, "Alt: initial expert time is multiple seconds")
+    check(_frontier[-1]["release_date"] == max(_dates), "Prose: latest release supplies the growth endpoint")
+    check(_frontier[0]["release_date"] == min(r["release_date"] for r in _frontier), "Prose: growth begins at earliest frontier release")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     all_months_str = fmt(_doubling_all.to("month").magnitude, precision=1)
@@ -921,6 +961,12 @@ class CostPerAccepted:
     check(p_acc < p_breakeven < p_acc_better, "Break-even acceptance must lie between the two rates")
     check(abs(p_breakeven - c_attempt / c_eff_cheap) < 1e-9, "Break-even forms must agree")
     check(abs(c_eff_ck_other - c_eff_ck_acc) / c_eff < 0.05, "Checkpoint options must be a close call")
+    check(token_cut == 0.5, "Problem: token tariff cut is one half")
+    check((c_eff_cheap - c_eff_better) / c_eff < 0.05, "Prose: main options differ by less than five percent of baseline")
+    check(round(c_eff, 2) == 5.25, "Alt: baseline rounds to USD 5.25")
+    check(round(c_eff_cheap, 2) == 3.63, "Alt: cheaper tokens round to USD 3.63")
+    check(round(c_eff_better, 2) == 3.50, "Alt: improved acceptance rounds to USD 3.50")
+    check(other_cut == 0.5, "Checkpoint: nonmodel costs are cut in half")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     c_model_usd_str = fmt_usd(c_model, precision=2)
@@ -1041,11 +1087,21 @@ class RepairTrajectoryContext:
     cum_sent = int(_rows[-1]["cum_sent_chars"])
     cum_new = int(_rows[-1]["cum_new_chars"])
     reread_mult = cum_sent / cum_new
+    _source = load_series("vol3/01_introduction/data/swe_bench_verified_mini_v1_sonnet4_django_12050_calls.csv").provenance["source"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(calls == 22, "Recorded trajectory has 22 model calls")
     check(ctx_growth > 5.0 and reread_mult > 13.0, "Context grows >5x and cumulative input is >13x distinct text")
     check(last_chars == cum_new, "Append-only trajectory final context equals cumulative distinct characters")
+    check("django__django-12050" in _source, "Caption: selected Django issue")
+    check("202507" in _source, "Caption: submission month is July 2025")
+    check([r["call"] for r in _rows] == list(range(1, calls + 1)), "Alt: consecutive calls starting at one")
+    check(all(r["context_chars"] == r["cum_new_chars"] for r in _rows), "Caption: each context contains all distinct text so far")
+    check(all(b["context_chars"] > a["context_chars"] for a, b in zip(_rows, _rows[1:])), "Alt: every turn adds text")
+    check(cum_sent == sum(r["context_chars"] for r in _rows), "Alt: transmitted total sums all bars")
+    check(round(first_chars / 1000, 1) == 5.5, "Alt: initial context rounds to 5.5k")
+    check(round(last_chars / 1000, 1) == 29.6, "Alt: final and distinct sizes round to 29.6k")
+    check(round(cum_sent / 1000, 1) == 397.0, "Alt: transmitted total rounds to 397.0k")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     calls_str = fmt_int(calls)

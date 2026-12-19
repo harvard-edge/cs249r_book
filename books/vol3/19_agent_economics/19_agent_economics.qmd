@@ -110,10 +110,41 @@ class PriceAtCapability:
     _rates = sorted(series.values())
     rate_lo, rate_med, rate_hi = _rates[0], float(np.median(_rates)), _rates[-1]
     last_date = max(r["release_date"] for r in rows)
+    _gray, _violet, _blue = (
+        sorted(group, key=lambda r: r["release_date"])
+        for group in (_grouped["MMLU", "GPT-3"], _grouped["GPQA Diamond", "GPT-4-0314"], _grouped["MMLU", "GPT-4-0314"])
+    )
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(rate_lo > 5 and rate_hi > 500, "Prose says every series fell at least ~10x per year, the fastest by hundreds")
     check(last_date < "2025-06-01", "Caption says the series end in early 2025")
+    check(59.5 <= _gray[0]["usd_per_mtok"] <= 60.5, "Prose: gray starting dollar price")
+    check("2021-09" <= _gray[0]["release_date"] < "2022", "Prose: gray start window")
+    check(abs(100 * _gray[-1]["usd_per_mtok"] - 7) <= 0.5, "Prose: gray endpoint in cents (inclusive half-cent tolerance)")
+    check("2024-09" <= _gray[-1]["release_date"] < "2025", "Prose: gray final release window")
+    check(36.5 <= _violet[0]["usd_per_mtok"] <= 37.5, "Prose: violet starting dollar price")
+    check(_violet[0]["release_date"].startswith("2023-"), "Prose: violet start window")
+    check(abs(100 * _violet[-1]["usd_per_mtok"] - 12) <= 0.5, "Prose: violet endpoint in cents (inclusive half-cent tolerance)")
+    check("2024-09" <= _violet[-1]["release_date"] < "2025", "Prose: violet final release window")
+    check(abs(100 * _blue[-1]["usd_per_mtok"] - 17) <= 0.5, "Prose: blue endpoint in cents (inclusive half-cent tolerance)")
+    check("2025-01" <= _blue[-1]["release_date"] < "2025-06", "Prose: blue final release window")
+    check(
+        (_blue[0]["release_date"], _blue[0]["usd_per_mtok"]) == (_violet[0]["release_date"], _violet[0]["usd_per_mtok"]),
+        "Prose: blue and violet share an origin",
+    )
+    check(series["MMLU / GPT-4-0314"] < series["GPQA Diamond / GPT-4-0314"], "Prose: blue fitted annual decline slower than violet")
+    check(
+        all(x["usd_per_mtok"] > y["usd_per_mtok"] for group in (_gray, _violet, _blue) for x, y in zip(group, group[1:])),
+        "Prose: every plotted step sets a new minimum",
+    )
+    check(
+        all(r["score"] >= group[0]["score"] for group in (_gray, _violet, _blue) for r in group),
+        "Prose: each plotted model clears its initial threshold",
+    )
+    check(
+        "3:1 input-to-output" in load_series("vol3/19_agent_economics/data/epoch_lowest_price_at_capability.csv").provenance["epistemic"],
+        "Prose: source weighting of three input tokens per output",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_series_str = fmt_int(len(series))
@@ -337,6 +368,12 @@ class TokenPriceFallacy:
     check(abs(a_total_h - a_total - a_rejected * c_human) < 1e-9, "Triage cost must be included exactly once")
     check(attempt_cut < needed_cut < model_cut, "Token cut exceeds the tie point; the all-in cut falls short")
     check(abs(eff_ratio - (1 - attempt_cut) / (1 - needed_cut)) < 1e-9, "Ratio of attempt costs over ratio of acceptances")
+    check(_a.environment_per_turn == _b.environment_per_turn, "Prose: same environment rate")
+    check(_a.assessment_per_attempt == _b.assessment_per_attempt, "Prose: same assessment fee")
+    check(_a.triage_per_rejected == _b.triage_per_rejected, "Prose: same rejection fee")
+    check(b_turns > a_turns, "Prose: alternative runs more turns")
+    check(round(b_fail_per_acc) == 3, "Prose: low acceptance rejection marker")
+    check(round(a_fail_per_acc, 2) == 0.33, "Prose: high acceptance rejection marker")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tickets_str = fmt_int(tickets)
@@ -498,6 +535,7 @@ class PrefixCacheCost:
     check(breakeven_turns == 12 and comp_total < keep_cost, "Scenario crossing")
     check(breakeven_half > rest >= breakeven_turns, "Halving the cached rate pushes payback past the horizon")
     check(0.3 < miss_pct < 0.6, "A ten-point hit-rate loss is a large share of the cached bill")
+    check(compaction_half.bill.cached_fraction == cached_share / 2, "Prose: discounted scenario uses the rate printed at L523")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     turns_str, s0_str, delta_str = fmt_int(turns), fmt_int(s0), fmt_int(delta)
@@ -929,10 +967,27 @@ class CostVsScore:
     h_lo = min(r["hours_per_trial"] for r in rows)
     h_hi = max(r["hours_per_trial"] for r in rows)
     spread = float(np.median([r["best5"] - r["worst5"] for r in rows]))
+    _near = [100 * r["mean5"] for r in rows if abs(r["usd_per_trial"] - 110) <= 11]
+    _right = sorted(rows, key=lambda r: -r["usd_per_trial"])
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(cost_ratio > 5 and score_gap < 5, "Prose says the top score costs many times the runner-up for a few points")
     check(100 * spread > score_gap, "Prose says the run-to-run spread exceeds the gap between the top two")
+    check(
+        (trials == 5) and ("5 trials" in load_series("vol3/19_agent_economics/data/frontier_swe_v2_trials.csv").provenance["epistemic"]),
+        "Prose: benchmark protocol five times",
+    )
+    check(
+        (budget_h == 20) and ("20-hour" in load_series("vol3/19_agent_economics/data/frontier_swe_v2_trials.csv").provenance["epistemic"]),
+        "Prose: benchmark protocol 20-hour budget",
+    )
+    check(_top["mean5"] > _runner_up["mean5"], "Prose: unique best mean")
+    check(_runner_up["mean5"] > _sorted[2]["mean5"], "Prose: unique second mean")
+    check(bool(_near) and round(min(_near)) == 26, "Prose: minimum mean percent within ten percent of $110")
+    check(bool(_near) and round(max(_near)) == 62, "Prose: maximum mean percent within ten percent of $110")
+    check(usd_hi > _right[1]["usd_per_trial"], "Prose: single most expensive trial")
+    check(900 <= usd_hi <= 1100, "Prose: rightmost cost within ten percent of $1000")
+    check(round(100 * _right[0]["mean5"]) == 66, "Prose: rightmost score in whole percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_configs_str = fmt_int(len(rows))
@@ -1089,6 +1144,21 @@ class CascadeCost:
     check(math.isclose(per_initiated, expected_cost), "cost accounting matches expectation")
     check(per_accepted < direct_per_accepted, "stipulated cost comparison")
     check(all_tiers_seconds > direct_seconds and lower_tier_toll < calls[-1], "escalation costs time more than money")
+    check(tasks == 100000, "Prose: diagram count for tasks")
+    check(reached[1] == 40000, "Prose: diagram count for reached[1]")
+    check(reached[2] == 12000, "Prose: diagram count for reached[2]")
+    check(accepted == 99400, "Prose: diagram count for accepted")
+    check(unresolved == 600, "Prose: diagram count for unresolved")
+    check(accepted > direct_accepted, "Prose: cascade resolves more tickets")
+    check(mean_seconds < direct_seconds, "Prose: cascade is faster on average")
+    check(sum(call_seconds[:2]) + 2 * gate_seconds <= direct_seconds, "Prose: second exit no slower than direct")
+    check(calls[0] + gate_cost < 0.1 * calls[-1], "Prose: first gated exit under a tenth of frontier call cost")
+    check(calls[0] + gate_cost < 0.01, "Prose: first exit below one cent")
+    check(direct_ratio > 2, "Prose: cascade bar less than half the direct bar")
+    check(
+        (direct_spend / tasks - per_initiated) / accepted * tasks >= 0.9 * (direct_per_accepted - per_accepted),
+        "Prose: at least nine tenths of gap from spending at fixed cascade yield",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tasks_str = fmt_int(tasks)
@@ -1260,6 +1330,7 @@ class TrajectoryCapacity:
     )
     check(calls > 0 and tokens_per_call > 0 and quota > 0 / minute, "Positive demand inputs")
     check(0 < quota_share < 1, "This scenario fits the mean token quota only")
+    check((call_rate * minute).to(dimensionless).magnitude == 60, "Prose: opening call rate per minute")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     arrival_str = fmt((arrival * minute).to(dimensionless).magnitude, precision=0)
@@ -1342,6 +1413,11 @@ class QueuePrice:
     check(0 < rho_low < rho_high < 1, "Both modeled queues are stable")
     check(holding_dollars_per_second >= 0 and wait_high > wait_low, "Nonnegative holding cost")
     check(wait_ratio > 1 + 5 * throughput_gain, "Wait grows much faster than throughput near saturation")
+    check(round(100 * rho_low) == 70, "Prose: low utilization marker")
+    check(round(wait_low.to(second).magnitude) == 7, "Prose: low wait marker in seconds")
+    check(round(100 * rho_high) == 90, "Prose: high utilization marker")
+    check(round(wait_high.to(second).magnitude) == 27, "Prose: high wait marker in seconds")
+    check(round(holding_high, 3) > round(holding_low, 3), "Prose: displayed holding charge increases")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     service_str = fmt_time(service, second, precision=0, style="word")
@@ -1419,6 +1495,9 @@ class TailCompounding:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < p_tail < 1 and n_calls >= 1, "Valid tail probability and call count")
     check(p_tail < p_hit < n_calls * p_tail, "Compounding exceeds one call and stays below the union bound")
+    check(n_calls == 30, "Prose: marked serial horizon")
+    check(round(p_hit, 2) == 0.26, "Prose: marked probability to hundredths")
+    check(p_tail == 0.01, "Prose: per-call upper one percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_calls_str = fmt_int(n_calls)
@@ -1857,6 +1936,7 @@ class ArchitectureChoice:
     check(0 * USD < per_loop < per_call < per_rules, "Loop is cheapest per combined resolution in this scenario")
     check(auto_per_rules < auto_per_loop < auto_per_call, "Automation-only cost ranking differs from combined-policy ranking")
     check(point_value > 5 * max(auto_rules, auto_call, auto_loop), "Fallback dominates automated spend")
+    check(point == 0.01, "Prose: avoided spend quoted per percentage point")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tickets_str = fmt_int(tickets)
@@ -1990,6 +2070,7 @@ class WeightBreakEven:
     check(0.5 < input_saving_share < 1, "Prose says input tokens carry most of the saving")
     check(eval_share > 0.5 > train_share, "Prose says evaluation, not training, dominates the investment")
     check(payback_low_months > 10, "Prose says quarter volume pushes payback beyond ten months")
+    check(4 * volume_low == volume_month, "Prose: sensitivity uses quarter volume")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     base_in_str, base_out_str = fmt_int(base_in), fmt_int(base_out)
@@ -2084,6 +2165,7 @@ class GatewayWorkloadSpend:
     closed_tok = 1.0 - open_tok
     closed_spend = 1.0 - open_spend
     closed_vs_open = (closed_spend / closed_tok) / (open_spend / open_tok)
+    _indices = [r["cost_share_pct"] / r["token_share_pct"] for r in use_cases]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
@@ -2107,6 +2189,9 @@ class GatewayWorkloadSpend:
     )
     check(cheapest == "AI Coding Agents", "Coding agents spend least per token of the eight classes")
     check(open_tok > 0.7 and closed_spend > 0.75, "Open-weight models serve >70% of tokens while closed-weight models take >75% of spend")
+    check(round(min(_indices), 2) == 0.59, "Prose: minimum printed spend multiplier")
+    check(round(max(_indices), 2) == 2.31, "Prose: maximum printed spend multiplier")
+    check(_indices.count(min(_indices)) == 1, "Prose: unique cheapest workload")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     assistant_tok_pct_str = fmt_percent(assistant_tok, precision=1, style="prose")
@@ -2304,6 +2389,8 @@ class LighthouseEconomics:
     check(save_tok[2] < 0.01 and save_big[2] > 0.4, "Remediation: approval dominates")
     check(save_acc[3] > save_big[3] > save_tok[3], "Support: acceptance also removes handoffs")
     check(ceff[3] < 1 < ceff[1] < ceff[0] < ceff[2], "Scenario ordering of C_eff")
+    check(env[0] > max(model[0], assess[0], human[0]), "Prose: repair unique leading cost")
+    check(model[1] > max(env[1], assess[1], human[1]), "Prose: research unique leading cost")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     repair_turns_str, research_turns_str = fmt_int(repair_turns), fmt_int(research_turns)
