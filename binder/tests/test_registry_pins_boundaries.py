@@ -670,6 +670,25 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 47: spacing inside or after a braced TeX minus, and a sign word
+# before a quote that opens with its own sign.
+@pytest.mark.parametrize("head,signed", [
+    ("stage-3 ${-} ", True), ("stage-3 ${-}\\,", True), ("stage-3 ${ - }", True), ("stage-3 $- {}", True),
+    ("stage-3 $-{} ", True), ("$5 {-} ", False), ("$5{-}", False),
+])
+def test_sign_grammar_spaced_braced_minus(head, signed):
+    assert (rp._sign_start(head) is not None) == signed
+
+
+@pytest.mark.parametrize("before,extends", [
+    ("| INT8 | minus ", True), ("| INT8 | negative ", True), ("| INT8 | Minus ", True),
+    ("| INT8 | \u2212 ", True), ("the 10 dB minus ", False), ("10 \u2212 ", False), ("| INT8 | ", False),
+    ("| INT8 |" + " " * 45 + "- ", True), ("\n- ", False),
+])
+def test_word_sign_before_a_signed_quote(before, extends):
+    assert rp._extends_a_number("-128 to 127", before, " |") == extends
+
+
 # Codex gate 46: spaced doubled signs, a closed emphasis pair before a space,
 # invisible joiners and braced TeX minus signs.
 @pytest.mark.parametrize("quote,before,extends", [

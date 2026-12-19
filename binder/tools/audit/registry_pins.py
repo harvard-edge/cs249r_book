@@ -413,6 +413,9 @@ def _extends_a_number(quote: str, before: str, after: str) -> bool:
     it ("Twenty-Two", "Twenty Two") (Codex second re-audit F2; third N1;
     fourth G1, G2, G4).
     """
+    # The doubled-sign test reads a longer stretch: a padded table cell can hold
+    # 40 spaces between the delimiter and a pasted sign (sweep after gate 47).
+    clause_before = before[-400:]
     before, after = before[-40:], after[:40]
     if quote[0].isdigit():
         if re.search(r"(\d|\.|[\-\u2212])$", before):
@@ -429,13 +432,13 @@ def _extends_a_number(quote: str, before: str, after: str) -> bool:
     # "−−5" or "−-128", so the shown number is no longer the pinned one (Codex
     # gate 45 S2-1). A spaced binary minus before a negative operand stays.
     if re.match(r"[-\u2212\u2011]\d", quote):
-        signs = _sign_context(before)
-        if re.search(r"[-\u2212\u2011]$", signs):
+        if re.search(r"[-\u2212\u2011]$", _sign_context(before)):
             return True
-        # Spaced too ("− -128", "−\u2009−5"), unless an operand stands before
-        # the first sign, which makes it subtraction: "10 − −5" (Codex gate 46 S2-1).
-        m = re.search(r"[-\u2212\u2011][^\S\n]+$", signs)
-        if m and not re.search(r"[\w)\]}%]$", signs[:m.start()].rstrip()):
+        # Any sign the grammar reads as unary, spaced or spelled ("− -128",
+        # "minus -128", "negative -128"), or as possibly unary, doubles the
+        # quote's own sign; after an operand it subtracts: "10 − −5" (Codex
+        # gates 46 S2-1, 47 S2-2).
+        if _sign_start(clause_before) is not None or _sign_ambiguous(clause_before):
             return True
     if quote[-1].isdigit():
         if re.match(r"(\d|[.,]\d|\{,\}\d|\\,\d|\s?(?:[%\u2030]|\\%|percent\b))", after):
@@ -940,8 +943,16 @@ def _sign_context(head: str) -> str:
     if m:
         return head[:m.start()] + " " * (m.start(2) - m.start()) + m.group(2) + m.group(3)
     head = _strip_value_prefix(head)
-    head = re.sub(r"\{([-\u2212])\}$", lambda m: "  " + m.group(1), head)
-    return re.sub(r"([-\u2212])\{\}$", lambda m: m.group(1), head)
+    # Spacing inside or after the group changes nothing in TeX: "{-} 3",
+    # "{ - }", "- {}" (Codex gate 47 S2-1). The sign keeps its offset and any
+    # space after it stays, so the plain grammar still sees a spaced sign.
+    m = re.search(r"\{[^\S\n]*([-\u2212])[^\S\n]*\}([^\S\n]*)$", head)
+    if m:
+        return head[:m.start()] + " " * (m.start(1) - m.start()) + m.group(1) + " " * (m.end() - m.end(1) - 1)
+    m = re.search(r"([-\u2212])([^\S\n]*)\{[^\S\n]*\}([^\S\n]*)$", head)
+    if m:
+        return head[:m.start()] + m.group(1) + (" " if m.group(2) or m.group(3) else "")
+    return head
 
 
 # A currency prefix, an opening math delimiter, emphasis or the approximation
