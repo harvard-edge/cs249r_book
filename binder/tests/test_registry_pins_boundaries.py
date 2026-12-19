@@ -670,6 +670,56 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Edge mutation sweep after gate 43: a sign inserted before every pin whose
+# quote opens with its value. Sentence ends, possessives, operators and range
+# dashes, emphasis and the approximation tilde, and encoded or math-span signs
+# at the quote edge all keep the sign.
+@pytest.mark.parametrize("head,signed", [
+    ("answer: 6.35. \u2212", True), ("answer: 6.35. \u2212 ", True), ("10 days. \u2212", True),
+    ("before 2010; \u2212", True), ("Added data's \u2212", True), ("Added data's minus ", True),
+    ("0.25 - \u2212", True), ("10^{-5}$--\u2212", True), ("| \u2212~", True), ("| \u2212**$", True),
+    ("the 124 ms \u2212", False), ("124 ms minus ", False), ("4--", False), ("4 - ", False),
+    ("t minus ", False), ("PUE minus ", False), ("7 per \\$10,000. Added data's ", False),
+])
+def test_sign_grammar_edge_mutation_classes(head, signed):
+    assert (rp._sign_start(head) is not None) == signed
+
+
+@pytest.mark.parametrize("before", ["answer: 10 days. &minus;", "answer: 10 days. &#8722;", "answer: 10 days. $-$"])
+def test_encoded_sign_at_quote_edge_extends_the_number(before):
+    assert rp._extends_a_number("1,000 examples at 100 per day", before, " x")
+
+
+def test_plain_text_at_quote_edge_does_not_extend():
+    assert not rp._extends_a_number("1,000 examples at 100 per day", "answer: 10 days. ", " x")
+
+
+# Codex gate 43: a currency prefix or an opening math delimiter between a sign
+# and its digits does not hide the sign, inside a quote or at its start.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("| NVMe SSD | \\$100\u2013300 |", "100", True),
+    ("| NVMe SSD | \u2212\\$100\u2013300 |", "100", False),
+    ("| NVMe SSD | \u2212\\$100\u2013300 |", "-100", True),
+    ("| NVMe SSD | -\\$100\u2013300 |", "100", False),
+    ("| NVMe SSD | &minus;\\$100\u2013300 |", "100", False),
+    ("together occupy $2\\times$ the parameter footprint", "2", True),
+    ("together occupy \u2212$2\\times$ the parameter footprint", "2", False),
+    ("together occupy \u2212$2\\times$ the parameter footprint", "-2", True),
+    ("| \\$10K--\\$100K |", "100", True), ("~\\$30,000-\\$44,000 at", "44,000", True),
+    ("latency ($10$--$30$ ms)", "30", True), ("a 5\u2212\\$100 range", "100", True),
+    ("an initial performance $-$100", "-100", True),
+])
+def test_sign_grammar_currency_and_math_prefixes(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
+@pytest.mark.parametrize("before,ok", [("| NVMe SSD | ", True), ("| NVMe SSD | \u2212", False),
+                                       ("| NVMe SSD | -", False), ("| NVMe SSD | &minus;", False)])
+def test_sign_grammar_currency_prefix_at_quote_start(before, ok):
+    pin = {"quote": "\\$100\u2013300", "value": "100", "_before": before, "_clause_before": before}
+    assert bool(rp._value_spans(pin)) == ok
+
+
 # Codex gate 42: more allocation verbs, and a parenthetical deadline after a
 # recipient is not a grouped operand.
 @pytest.mark.parametrize("quote", [

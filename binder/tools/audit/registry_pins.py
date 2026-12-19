@@ -417,6 +417,12 @@ def _extends_a_number(quote: str, before: str, after: str) -> bool:
     if quote[0].isdigit():
         if re.search(r"(\d|\.|[\-\u2212])$", before):
             return True
+        # An encoded or math-span minus directly before the digits is the same
+        # sign: "&minus;1,000", "&#8722;70", "$-$1,000" (Codex gate 41; edge
+        # mutation sweep).
+        signs = re.sub(r"\$\s*[-\u2212]\s*\$$", "\u2212", _decode_spacing(before))
+        if re.search(r"\u2212$", signs):
+            return True
         if re.match(r"\d{3}(?!\d)", quote) and re.search(rf"(?<![\w.])\d{{1,3}}{_GROUP_SEP}$", before):
             return True
     if quote[-1].isdigit():
@@ -891,6 +897,18 @@ def _strip_emphasis(head: str) -> str:
     return re.sub(r"(?:\*{1,2}|_{1,2})$", lambda m: " " * len(m.group(0)), head)
 
 
+# A currency prefix, an opening math delimiter, emphasis or the approximation
+# tilde between a sign and its digits does not separate them: "−\\$100",
+# "−$2\\times$", "−**$0.05", "−~20 pJ/bit" (Codex gate 43 S2-1, S2-2; edge
+# mutation sweep).
+# Only trailing characters go, so offsets into the head stay valid.
+_VALUE_PREFIX = re.compile(r"(?:\\?\$|\\\(|[\u20ac\u00a3\u00a5~]|\*{1,3}|_{1,2})+$")
+
+
+def _strip_value_prefix(head: str) -> str:
+    return _VALUE_PREFIX.sub("", head)
+
+
 def _sign_ambiguous(head: str, after: str = "") -> bool:
     """Whether a minus before the number after ``head`` could be either sign or
     subtraction: the word "minus", or a minus spaced on both sides, after a
@@ -902,6 +920,7 @@ def _sign_ambiguous(head: str, after: str = "") -> bool:
     minus 62 ms" subtracts; an attached "−62" after the words is the sign."""
     head = _strip_emphasis(_decode_spacing(head))
     head = re.sub(r"\$\s*[-\u2212]\s*\$", lambda m: " " * (len(m.group(0)) - 1) + "\u2212", head)
+    head = _strip_value_prefix(head)
     m = _SIGN_WORD.search(head)
     if m:
         if m.group(0).lower().startswith("negative"):
@@ -914,7 +933,7 @@ def _sign_ambiguous(head: str, after: str = "") -> bool:
     m = _SIGN_SYMBOL.search(head)
     if m:
         prefix = re.sub(r"[^\S\n]+$", "", head[:m.start()])
-        if m.start() <= len(prefix) or _METRIC_LABEL.search(prefix):
+        if m.start() <= len(prefix) or _METRIC_LABEL.search(prefix) or re.search(r"[.;:!?]$", prefix):
             return False
         # After a bare recipient quantity an attached sign is ambiguous too:
         # "gives each of 32 requests &minus;70 ms", "$-$70" (Codex gate 41 S2-2).
@@ -930,7 +949,7 @@ def _sign_start(head: str) -> int | None:
     # minus entities read as their characters (Codex gate 27 S2-3).
     head = _strip_emphasis(_decode_spacing(head))
     head = re.sub(r"\$\s*[-\u2212]\s*\$", lambda m: " " * (len(m.group(0)) - 1) + "\u2212", head)
-    return _sign_start_plain(head)
+    return _sign_start_plain(_strip_value_prefix(head))
 
 
 def _sign_start_plain(head: str) -> int | None:
@@ -959,7 +978,8 @@ def _sign_start_plain(head: str) -> int | None:
         # A variable or an acronym before the word is the left operand: "PUE
         # minus 1", "t minus 2" (Codex gate 31, book text at vol2 15:1532 and
         # vol3 12:860). The articles "a", "A" and the pronoun "I" are not.
-        if re.search(r"(?<![\w.])(?:[A-Z]{2,6}|[b-zB-HJ-Z])$", prefix):
+        # A possessive "s" is not a variable: "data's minus 2 points".
+        if re.search(r"(?<![\w.'\u2019])(?:[A-Z]{2,6}|[b-zB-HJ-Z])$", prefix):
             return None
         return m.start()
     m = _SIGN_SYMBOL.search(head)
@@ -972,6 +992,18 @@ def _sign_start_plain(head: str) -> int | None:
                 or re.search(r"(?:\\begin\{[^{}]*\}|&|\\\\)$", prefix)):
             return m.start()
         if not prefix or not re.search(r"[\w)\]}.\-\u2010-\u2015]$", prefix):
+            return m.start()
+        spaced_before = m.start() > len(prefix)
+        attached_after = m.end() - m.start() == 1
+        # After the end of a sentence or clause the dash opens a new number:
+        # "6.35. −$12.7 Wh", "10 days. −1,000 examples" (edge mutation sweep).
+        if spaced_before and re.search(r"[.;:!?]$", prefix):
+            return m.start()
+        # A true minus attached to the number right after a lone operator or a
+        # range dash is the number's sign: "0.25 - −0.12", "10^{-5}$--−6.55";
+        # "4--6" and "4 - 6" are untouched.
+        if attached_after and (head[m.start()] == "\u2212" or spaced_before) and re.search(
+                r"(?:(?:^|\s)[-\u2212+]|--|[\u2013\u2014])$", prefix):
             return m.start()
         # After a word, an attached hyphen joins ("plus-3"). A true minus
         # sign or a spaced dash after a plain prose word signs the number
@@ -998,11 +1030,10 @@ def _sign_start_plain(head: str) -> int | None:
                             or q_words[-1] in _SIGN_INTRODUCERS):
                 return m.start()
             return None
-        word = bool(last and re.fullmatch(r"[a-z]{2,}|a|[A-Z][a-z]+", last.group(0)))  # "of", "Wait"; not x, T, TB/s
-        spaced_before = m.start() > len(prefix)
-        attached_after = m.end() - m.start() == 1
+        # A possessive is a prose word too: "Added data's −2 points".
+        word = bool(last and re.fullmatch(r"(?:[a-z]{2,}|a|[A-Z][a-z]+)(?:['\u2019]s)?", last.group(0)))  # "of", "Wait"; not x, T, TB/s
         # A label before a spaced, attached sign: "(ROI −9.1%)", "a −6 shift".
-        label = bool(last and re.fullmatch(r"\(?(?:[a-z]{2,}|a|[A-Z][A-Za-z]+)", last.group(0)))
+        label = bool(last and re.fullmatch(r"\(?(?:[a-z]{2,}|a|[A-Z][A-Za-z]+)(?:['\u2019]s)?", last.group(0)))
         if label and spaced_before and attached_after:
             return m.start()
         # After a prose word ("of", "is", "populated") a true minus or a
