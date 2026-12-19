@@ -1,5 +1,7 @@
 """Assertion guards and LaTeX math-mode formatting helpers."""
 
+import re
+
 from ..core.units import ureg
 from .core import (
     MarkdownStr,
@@ -48,11 +50,63 @@ def fmt_math(expression):
     return out
 
 
-def fmt_display_math(expression):
-    """
+# Units the fmt_* quantity helpers print after a number, each mapped to its
+# upright math-mode spelling. Matched longest first, so "m/s²" wins over "m/s"
+# and "m".
+_MATH_UNITS = {
+    "m/s²": r"\text{m/s}^2",
+    "TFLOP/s": r"\text{TFLOP/s}",
+    "FLOP/byte": r"\text{FLOP/byte}",
+    "GB/s": r"\text{GB/s}",
+    "m/s": r"\text{m/s}",
+    "kWh": r"\text{kWh}",
+    "Wh": r"\text{Wh}",
+    "kHz": r"\text{kHz}",
+    "Hz": r"\text{Hz}",
+    "GB": r"\text{GB}",
+    "MB": r"\text{MB}",
+    "kg": r"\text{kg}",
+    "mm": r"\text{mm}",
+    "ms": r"\text{ms}",
+    "kW": r"\text{kW}",
+    "kJ": r"\text{kJ}",
+    "Ω": r"\Omega",
+    "V": r"\text{V}",
+    "A": r"\text{A}",
+    "W": r"\text{W}",
+    "J": r"\text{J}",
+    "N": r"\text{N}",
+    "m": r"\text{m}",
+    "s": r"\text{s}",
+}
+_MATH_QUANTITY = re.compile(
+    r"(?<![\w\\.])(\d[\d,]*(?:\.\d+)?) ("
+    + "|".join(re.escape(u) for u in sorted(_MATH_UNITS, key=len, reverse=True))
+    + r")(?![\w/²])"
+)
+
+
+def _upright_units(expression):
+    """Reset each "number unit" pair a fmt_* helper printed as number, thin space, upright unit."""
+
+    def _swap(match):
+        number = match.group(1).replace(",", "{,}")
+        return number + r"\," + _MATH_UNITS[match.group(2)]
+
+    return _MATH_QUANTITY.sub(_swap, str(expression))
+
+
+def fmt_display_math(expression, *, upright_units=False):
+    r"""
     Wrap a LaTeX math expression in `$$...$$` for display math output.
+
+    With ``upright_units=True``, the plain "562.5 mm" strings the fmt_*
+    quantity helpers return are reset as ``562.5\,\text{mm}``, so math mode
+    neither italicizes the unit nor drops the space before it.
     Returns a MarkdownStr.
     """
+    if upright_units:
+        expression = _upright_units(expression)
     out = MarkdownStr(f"$${expression}$$")
     assert isinstance(out, MarkdownStr), "fmt_display_math() must return MarkdownStr"
     return out
