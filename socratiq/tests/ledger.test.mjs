@@ -268,6 +268,92 @@ const first = path + '#sec-first';
 const last = path + '#sec-last';
 const entries = [{key: first, items: ['q-a', 'q-b']}, {key: last, items: ['recall']}];
 
+test('deferrals are pending reminders, never attempts, rechecks or study days', () => {
+  for (const id of ['q-a', 'recall']) {
+    const f = fixture(), ledger = f.open();
+    if (id !== 'recall') ledger.answer(first, id, 'reviewed');
+    ledger.answer(first, id, 'deferred', 'Capacity');
+    f.at(2026, 2, 9);
+    ledger.answer(first, id, 'deferred');
+    ledger.answer(first, id, 'reviewed');
+    const restored = f.open();
+    assert.equal(restored.persistent, true);
+    assert.equal(restored.get(first).answers[id], 'deferred');
+    assert.equal(restored.attempted(first, id), false);
+    assert.deepEqual(restored.startedChapters(), []);
+    assert.deepEqual(restored.pending(), [{key: first, title: 'Capacity', recall: id === 'recall'}]);
+    assert.deepEqual(restored.rechecks(), []);
+    assert.deepEqual(restored.stats(), f.open('vol2').stats());
+    restored.mark(first, true);
+    restored.recordChapter([{key: first, items: [id]}]);
+    assert.deepEqual(ledger.chapterAwards(), [{path, practiced: false, revisited: false}]);
+    assert.deepEqual(ledger.startedChapters(), [path]);
+    f.at(2026, 2, 10);
+    restored.answer(first, id, 'practice');
+    restored.recordChapter([{key: first, items: [id]}]);
+    assert.deepEqual(ledger.pending(), []);
+    assert.equal(ledger.attempted(first, id), true);
+    assert.equal(ledger.stats().xp, 10 + 5);
+    assert.deepEqual(progress(ledger, 'Curious'), [1, 1, true]);
+    assert.deepEqual(progress(ledger, 'Second look'), [0, 1, false]);
+    assert.deepEqual(ledger.chapterAwards(), [{path, practiced: true, revisited: false}]);
+  }
+});
+
+test('deferring again preserves old misses, practice dates and later credit', () => {
+  const f = fixture(), ledger = f.open();
+  ledger.answer(first, 'q-a', 'missed', 'Capacity');
+  ledger.answer(last, 'recall', 'practice', 'Queues');
+  f.at(2026, 2, 8);
+  const before = ledger.stats();
+  ledger.answer(first, 'q-a', 'deferred');
+  ledger.answer(last, 'recall', 'deferred');
+  const restored = f.open();
+  assert.deepEqual(restored.stats(), before);
+  assert.equal(restored.get(first).answers['q-a'], 'missed');
+  assert.equal(restored.attempted(last, 'recall'), true);
+  assert.equal(restored.pending().length, 2);
+  assert.deepEqual(restored.rechecks(), []);
+  assert.deepEqual(restored.startedChapters(), [path]);
+  restored.answer(last, 'recall', 'practice');
+  assert.equal(ledger.stats().xp, before.xp + 5);
+  const after = ledger.stats();
+  ledger.answer(last, 'recall', 'deferred');
+  assert.deepEqual(f.open().stats(), after);
+  assert.equal(f.open().pending().length, 2);
+  assert.equal(f.open().habits().debugged, false);
+  ledger.answer(first, 'q-a', 'correct');
+  ledger.answer(first, 'q-a', 'deferred');
+  assert.equal(f.open().persistent, true);
+  assert.equal(f.open().habits().debugged, true);
+  assert.equal(f.open().get(first).answers['q-a'], 'correct');
+});
+
+test('deferred prompts survive deployment aliases and retire with revised wording', () => {
+  for (const reverse of [true, false]) {
+    const f = fixture();
+    const row = {key: first, firstRead: null, read: false,
+      items: [{key: 'q-a', result: 'deferred', firstAttempt: null}]};
+    const alias = {...row, key: '/preview' + first, items: [{key: 'q-a', result: 'practice', firstAttempt: 1}]};
+    f.data.set('socratiq_ledger_v1:vol1', JSON.stringify(reverse ? [alias, row] : [row, alias]));
+    const ledger = f.open();
+    assert.equal(ledger.pending().length, 1);
+    assert.equal(ledger.stats().attempted, 1);
+    ledger.reconcileQuestions(first, ['q-b']);
+    assert.deepEqual(f.open().pending(), []);
+    ledger.reconcileQuestions(first, ['q-a']);
+    assert.equal(f.open().pending().length, 1);
+    assert.equal(f.open().stats().attempted, 1);
+
+    // An ungraded alias must never attach its state to a graded correction.
+    alias.items = [{key: 'q-a', result: 'correct', firstAttempt: 1, recovery: 5, corrected: true}];
+    f.data.set('socratiq_ledger_v1:vol1', JSON.stringify(reverse ? [alias, row] : [row, alias]));
+    assert.equal(f.open().persistent, true);
+    assert.equal(f.open().habits().debugged, true);
+    assert.equal(f.open().get(first).answers['q-a'], 'correct');
+  }
+});
+
 test('only an entire marked chapter earns a badge, even when practice happens first', () => {
   const f = fixture();
   const ledger = f.open();
@@ -347,6 +433,30 @@ test('rebase combines chapter upgrades from mirrors, preserves habits and reject
     const ledger = f.open();
     assert.equal(ledger.persistent, false);
     assert.deepEqual(ledger.chapterAwards(), []);
+  }
+});
+
+test('an undated alias miss cannot invalidate a graded correction in either order', () => {
+  const key = 'socratiq_ledger_v1:vol1';
+  const corrected = {key: first, firstRead: null, read: false, items: [
+    {key: 'q-a', result: 'correct', firstAttempt: 1, recovery: 5, corrected: true},
+  ]};
+  for (const lastMiss of [null, undefined, 6]) {
+    const alias = {...corrected, key: '/preview' + first, items: [
+      {key: 'q-a', result: 'missed', firstAttempt: 3, lastMiss},
+    ]};
+    for (const rows of [[corrected, alias], [alias, corrected]]) {
+      const f = fixture();
+      f.data.set(key, JSON.stringify(rows));
+      const ledger = f.open();
+      assert.equal(ledger.persistent, true);
+      ledger.mark(last, true);
+      const restored = f.open();
+      assert.equal(restored.persistent, true);
+      assert.equal(restored.habits().debugged, true);
+      assert.equal(restored.get(first).answers['q-a'], lastMiss == null ? 'correct' : 'missed');
+      assert.equal(restored.pending().length, lastMiss == null ? 0 : 1);
+    }
   }
 });
 
@@ -449,4 +559,16 @@ test('a legacy reading mark after a correction does not remove the habit', () =>
   row.firstRead = row.items[0].recovery;
   f.data.set(key, JSON.stringify([row]));
   assert.equal(f.open().habits().debugged, true);
+});
+
+test('older readers see familiar outcomes for reminders before and after practice', () => {
+  const f = fixture(), ledger = f.open();
+  for (const expected of ['reviewed', 'practice']) {
+    if (expected === 'practice') ledger.answer(first, 'recall', 'practice');
+    ledger.answer(first, 'recall', 'deferred');
+    const [row] = JSON.parse(f.data.get('socratiq_ledger_v1:vol1'));
+    assert.equal(row.items[0].result, expected);
+    assert.equal(f.open().get(first).answers.recall, 'deferred');
+    assert.equal(f.open().persistent, true);
+  }
 });

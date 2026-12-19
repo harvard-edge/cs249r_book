@@ -382,6 +382,6 @@ test('a first-try success earns the same optional return as an immediate correct
   await page.getByRole('button', {name: 'My progress'}).click();
   await page.getByRole('button', {name: 'Share Second look'}).click();
   const card = page.getByRole('dialog', {name: 'Share badge'});
-  await expect(card.locator('canvas')).toHaveAttribute('aria-label', /successful recheck/);
+  await expect(card.locator('canvas')).toHaveAttribute('aria-label', /Practiced again on a later day/);
   await expect(card.getByLabel('Caption')).toHaveValue(/Second look/);
 });

@@ -223,10 +223,18 @@ to the next unread section and **View progress** opens the dashboard in
 place. The dashboard displays the weekly standings only when requested.
 Use **Share badge** to preview an award before sharing it.
 
+**My progress → All volumes** shows counts of chapter badges, sections read
+and questions practiced in each volume. Review links prioritize pending work over
+optional rechecks. Reading links resume a saved place or suggest an
+unfinished chapter. In the sidebar, a dotted ring marks a chapter in
+progress and a circled check marks a chapter badge. Under **Chapter badges**,
+follow an unearned badge to its chapter or the next unread section.
+
 The book's HTML filter supplies `.quiz-item` elements. Multiple-choice
 checks use the published `data-key`. For open questions the reader compares
 their reasoning with the answer and chooses **I recalled it** or **Review
-later**. Where there is no quiz callout, **Practice recall** offers an
+later**. A reminder alone earns no practice credit.
+Where there is no quiz callout, **Practice recall** offers an
 ungraded prompt. The volume home page links back to pending reviews.
 Study tools retains its own quiz history and flashcard scheduling.
 
@@ -235,7 +243,7 @@ Study tools retains its own quiz history and flashcard scheduling.
 | First reading mark for a section | 10 |
 | First attempt on a question, including a self-assessment | 5 |
 | First correct answer or successful recall on a later local day | 5 |
-| Viewing an answer, scrolling or repeating a completed action | 0 |
+| Viewing an answer, choosing Review later, scrolling or repeating a completed action | 0 |
 
 XP records participation. It cannot establish mastery or identity. Earning
 XP on consecutive local calendar days extends the streak. The current
@@ -245,7 +253,8 @@ personal best and earned badges survive a gap.
 In **My progress**, circular badges recognize study habits. Hexagonal
 badges identify individual chapters. Mark every tracked section read to
 earn the chapter badge. Attempt all built-in questions to add a check mark,
-or use each section's recall prompt if the chapter has no built-in questions.
+or record **I recalled it** for each section if the chapter has no built-in
+questions.
 One successful later-day recheck adds a star independently, including
 self-assessed recall. A shield requires all the chapter badges in a part,
 volume or series. Neither upgrade is required. Reopen a previously completed
@@ -272,17 +281,28 @@ Reading marks, chapter completions, outcomes, section titles, dates, bookmarks a
 leaderboard snapshots use browser local storage. They do not sync between
 devices or appear in Study tools exports. Clearing site data erases them.
 Clearing only cached web files normally leaves local storage intact. Before
-switching browsers or clearing site data, open **My progress → Back up or
-restore progress** and download a private JSON file. Preview it in the new
-browser, select volumes and confirm replacement. Each selected volume is
+switching browsers or clearing site data, choose **My progress → Download backup**.
+**Last requested** can include a canceled download. Check that the file
+exists. To restore it in the new browser, open **Back up or restore
+progress → Choose backup**, preview the file, select volumes and confirm
+replacement. Each selected volume is
 replaced in full. The file excludes friends, model settings and Study tools.
 Export flashcards separately. Without an earlier copy, erased progress
 cannot be recovered.
 
+For optional automatic backup on supported chapter pages, select **Choose
+private folder** in **Back up or restore progress**. Grant access only to a
+private folder. The reader creates a new file for all saved volumes and
+updates it after reading marks or practice. Check save status before
+leaving the chapter. Reloading, navigation or a ledger change from another
+tab ends the session. Keep a separate manual backup before replacing data.
+
 **Reset volume progress** erases these records for the current volume only.
 If storage is unavailable, the current page can still show progress.
 Changing chapter paths, anchors or question wording can start new records.
-Reading updates and restores use Web Locks where available. Older browsers
+The dashboard reflects reading and award changes in other tabs on the same
+site and preserves in-progress leaderboard entries. Reading updates and
+restores use Web Locks where available. Older browsers
 without this capability may lose simultaneous updates. Close other tabs
 before replacing progress. A same-origin mirror of a volume shares the
 canonical section history and earns no separate credit.

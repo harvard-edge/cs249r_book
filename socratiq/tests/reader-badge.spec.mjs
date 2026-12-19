@@ -41,9 +41,9 @@ test('native sharing requires a click, and denied actions leave manual options',
     showBadge({name: 'On a roll', description: 'Earn XP on three consecutive days', earned: true}, 'vol4');
   });
   const dialog = page.getByRole('dialog', {name: 'Share badge'});
-  await expect(dialog.getByText('Share', {exact: true})).toBeVisible();
+  await expect(dialog.getByText('Share image…', {exact: true})).toBeVisible();
   expect(await page.evaluate(() => window.shares)).toEqual([]);
-  await dialog.getByText('Share', {exact: true}).click();
+  await dialog.getByText('Share image…', {exact: true}).click();
   await expect(dialog.getByRole('status')).toContainText('Could not share');
   expect(await page.evaluate(() => window.shares)).toEqual([{
     title: 'On a roll · Machine Learning Systems, Volume IV',
@@ -68,6 +68,11 @@ test('each earned badge has a distinct medal and a complete phone caption', asyn
     for (const name of names) {
       showBadge({name, earned: true}, 'vol1');
       const dialog = document.querySelector('dialog.sq-badge[open]');
+      const details = dialog.querySelector('details');
+      if (details.open) throw new Error('Caption should start collapsed');
+      const toggled = new Promise(resolve => details.addEventListener('toggle', resolve, {once:true}));
+      details.open = true;
+      await toggled;
       const caption = dialog.querySelector('textarea');
       const target = name === 'Beyond the chapter'
         ? 'Machine Learning Systems\nhttps://mlsysbook.ai/'
@@ -110,7 +115,8 @@ test('content shares use the public catalog even on another page with a private 
     'Model Serving · Machine Learning Systems, Volume I\nhttps://mlsysbook.ai/vol1/13_model_serving/13_model_serving.html');
   await expect(modal.locator('canvas')).toHaveAttribute('aria-label', /^Request Router\. Model Serving/);
   await expect(modal.getByText('Download PNG')).toBeEnabled();
-  expect(await modal.evaluate(el => {
+  await modal.getByText('Preview caption').click();
+  await expect.poll(() => modal.evaluate(el => {
     const field = el.querySelector('textarea');
     return el.scrollWidth <= el.clientWidth && field.scrollHeight <= field.clientHeight;
   })).toBeTruthy();
@@ -173,4 +179,67 @@ test('chapter illustrations are distinct and both upgrade pins fit at shelf and 
     return [...new Set(issues)];
   });
   expect(issues).toEqual([]);
+});
+
+test('social drafts open only on request with public data, even without a PNG', async ({page, context}) => {
+  const requests = [];
+  await context.route(/^https:\/\/(x\.com|www\.linkedin\.com)\//, async route => {
+    requests.push(route.request().headers().referer);
+    await route.fulfill({contentType: 'text/html', body: '<title>Draft</title>'});
+  });
+  await page.setViewportSize({width:320, height:568});
+  await page.goto('/vol1/chapter/?PRIVATE#private');
+  await page.evaluate(async () => {
+    HTMLCanvasElement.prototype.toBlob = callback => callback(null);
+    const {showBadge} = await import('/badge.js');
+    showBadge({kind:'chapter', id:'13_model_serving', earned:true, title:'PRIVATE', path:'/PRIVATE'}, 'vol1');
+  });
+  const modal = page.getByRole('dialog', {name:'Share badge'});
+  await expect(modal.getByRole('status')).toContainText('Image unavailable');
+  const link = 'https://mlsysbook.ai/vol1/13_model_serving/13_model_serving.html';
+  const caption = await modal.getByLabel('Caption').inputValue();
+  expect(requests).toEqual([]);
+  for (const [name, destination, fields] of [
+    [/Share on X/, 'https://x.com/intent/tweet', {text: caption.slice(0, -link.length - 1), url:link}],
+    [/Share on LinkedIn/, 'https://www.linkedin.com/sharing/share-offsite/', {url:link}],
+  ]) {
+    const [popup] = await Promise.all([context.waitForEvent('page'), modal.getByRole('link', {name}).click()]);
+    await popup.waitForLoadState();
+    const url = new URL(popup.url());
+    expect(url.origin + url.pathname).toBe(destination);
+    expect(Object.fromEntries(url.searchParams)).toEqual(fields);
+    expect(url.href).not.toContain('PRIVATE');
+    expect(await popup.evaluate(() => window.opener === null)).toBe(true);
+    await popup.close();
+    await expect(modal).toBeVisible();
+  }
+  expect(requests).toEqual([undefined, undefined]);
+});
+
+test('Copy link uses only the canonical URL and caption preview stays optional', async ({page}) => {
+  await page.setViewportSize({width:320, height:568});
+  await page.goto('/vol1/chapter/?PRIVATE#private');
+  await page.evaluate(async () => {
+    Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{
+      writeText: async text => { window.copied = text; },
+    }});
+    const {showBadge} = await import('/badge.js');
+    showBadge({kind:'chapter', id:'13_model_serving', earned:true}, 'vol1');
+  });
+  const modal = page.getByRole('dialog', {name:'Share badge'});
+  const url = 'https://mlsysbook.ai/vol1/13_model_serving/13_model_serving.html';
+  const caption = modal.getByLabel('Caption', {exact:true});
+  await expect(caption).toBeHidden();
+  await modal.getByText('Copy link').click();
+  expect(await page.evaluate(() => window.copied)).toBe(url);
+  await modal.getByText('Copy caption').click();
+  expect(await page.evaluate(() => window.copied)).toBe(await caption.inputValue());
+  await expect(caption).toBeHidden();
+  await modal.getByText('Preview caption').click();
+  await expect(caption).toBeVisible();
+  await expect.poll(() => caption.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
+  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(); });
+  await modal.getByText('Copy link').click();
+  await expect(modal.getByLabel('Public link')).toHaveValue(url);
+  await expect(modal.getByLabel('Public link')).toBeFocused();
 });

@@ -8,7 +8,10 @@ export function chapterAt(volume, path) {
 function completion(kind, meta, members, description) {
   const current = members.filter(item => item.earned).length;
   const target = members.length;
-  return {...meta, kind, current, target, description, earned: target > 0 && current === target};
+  const pending = members.find(item => !item.earned);
+  // A series milestone points to the first unfinished chapter, not just a volume.
+  const nextChapter = pending?.nextChapter ?? pending;
+  return {...meta, kind, current, target, description, nextChapter, earned: target > 0 && current === target};
 }
 
 // Use the current reader's ledger (including session-only changes) and read the
@@ -18,7 +21,7 @@ export function collection(volume, ledger, open = createLedger) {
   for (const key of volumes.keys()) if (key !== volume) readers.set(key, open(key));
   return (stats = ledger.stats()) => {
     const books = [];
-    let chapters = [], active = 0;
+    let chapters = [], active = 0, untriedBook;
     for (const [key, reader] of readers) {
       const marks = new Map();
       for (const stamp of reader.chapterAwards()) {
@@ -31,8 +34,10 @@ export function collection(volume, ledger, open = createLedger) {
           description: 'Mark every section as read', practiced: !!stamp?.practiced, revisited: !!stamp?.revisited};
       });
       if (key === volume) chapters = entries;
-      if (volumes.has(key) && (key === volume ? stats : reader.stats()).attempted > 0) active++;
-      if (volumes.has(key)) books.push(completion('volume', {
+      if (!volumes.has(key)) continue;
+      if ((key === volume ? stats : reader.stats()).attempted > 0) active++;
+      else untriedBook ??= entries[0];
+      books.push(completion('volume', {
         id: key, name: 'Volume ' + volumes.get(key).numeral + ' complete', path: '/' + key + '/',
       }, entries, 'Read every chapter in this volume'));
     }
@@ -52,6 +57,8 @@ export function collection(volume, ledger, open = createLedger) {
       habit('Debugged it', 'Correct a missed graded question on a later day', stats.debugged),
       ...(volumes.has(volume) ? [habit('Beyond the chapter', 'Practice in two volumes', active, 2)] : []),
     ];
+    const across = habits.find(item => item.name === 'Beyond the chapter');
+    if (across && !across.earned) across.nextChapter = untriedBook;
     return {habits, chapters, milestones};
   };
 }

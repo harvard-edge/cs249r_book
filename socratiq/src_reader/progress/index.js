@@ -1,4 +1,6 @@
-import {createLedger, withProgressLock} from './ledger.mjs';
+import {createLedger, needsReview, withProgressLock} from './ledger.mjs';
+import {progressChanged} from './backup.js';
+import {mountSidebar} from './sidebar.js';
 import {mountChecks, syncChecks} from './checkpoints.js';
 import {wireNavigation, reviewLink as reviewAnchor} from './navigation.js';
 import {collection, chapterAt, newlyEarned} from './collection.mjs';
@@ -102,13 +104,13 @@ function mountRecall(entry, ledger, onChange) {
   function save(result) {
     withProgressLock(() => {
       ledger.answer(entry.key, 'recall', result, entry.title);
-      onChange();
+      onChange(null, result);
     });
   }
   got.onclick = () => save('practice');
-  missed.onclick = () => save('missed');
+  missed.onclick = () => save('deferred');
   entry.syncRecall = result => {
-    status.textContent = result === 'practice' ? 'Self-assessed as recalled.' : result === 'missed' ? 'Saved for review.' : '';
+    status.textContent = result === 'practice' ? 'Self-assessed as recalled.' : needsReview(result) ? 'Saved for review.' : '';
   };
   entry.items.push('recall');
   entry.recall = card;
@@ -119,13 +121,21 @@ const reviewLink = entry => reviewAnchor(entry, link);
 export function mountProgress(volume) {
   const main = document.querySelector('main#quarto-document-content');
   if (!main || !/^vol\d+$/.test(volume) || main.querySelector('.sq-track')) return;
-  if (/\/(?:frontmatter|backmatter|parts)\//.test(location.pathname)) return;
-  const home = location.pathname.endsWith('/' + volume + '/') || location.pathname.endsWith('/' + volume + '/index.html');
-  const sections = home ? [] : [...main.querySelectorAll('section.level2[id^="sec-"]')]
-    .filter(section => section.querySelector(':scope > h2') && !section.matches('.unlisted,.unnumbered'));
-  if (!home && !sections.length) return;
-
   const ledger = createLedger(volume);
+  const refreshSidebar = mountSidebar(volume, ledger);
+  const home = location.pathname.endsWith('/' + volume + '/') || location.pathname.endsWith('/' + volume + '/index.html');
+  const untracked = /\/(?:frontmatter|backmatter|parts)\//.test(location.pathname);
+  const sections = home || untracked ? [] : [...main.querySelectorAll('section.level2[id^="sec-"]')]
+    .filter(section => section.querySelector(':scope > h2') && !section.matches('.unlisted,.unnumbered'));
+  if (!home && !sections.length) {
+    refreshSidebar();
+    window.addEventListener('pageshow', refreshSidebar);
+    window.addEventListener('storage', ({key}) => {
+      if (key === null || key === 'socratiq_ledger_v1:' + volume || key === 'socratiq_awards_v1:' + volume) refreshSidebar();
+    });
+    return;
+  }
+
   const chapters = chapterLinks(volume);
   const resume = bookmark(volume, chapters);
   const chapter = chapterAt(volume, location.pathname);
@@ -225,31 +235,37 @@ export function mountProgress(volume) {
   let lastMarked;
   function refresh() {
     const stats = ledger.stats();
+    refreshSidebar();
     let read = 0, attempted = 0, total = 0, recalls = 0, recalled = 0;
     const reviews = [];
     let untried;
     for (const entry of entries) {
       const {answers, read: done} = ledger.get(entry.key);
       entry.syncRecall?.(answers.recall);
-      entry.reviewRecall = answers.recall === 'missed';
+      entry.reviewRecall = needsReview(answers.recall);
       if (done) read++;
       entry.read = done;
       entry.mark.textContent = done ? 'Mark as unread' : 'Mark as read';
       entry.icon.textContent = done ? ' ✓' : '';
       entry.icon.title = done ? 'Read' : '';
-      const tried = entry.items.filter(k => answers[k] && answers[k] !== 'reviewed').length;
-      const missed = entry.items.filter(k => answers[k] === 'missed').length;
+      const attemptedItem = k => answers[k] === 'deferred' ? ledger.attempted(entry.key, k)
+        : answers[k] && answers[k] !== 'reviewed';
+      const tried = entry.items.filter(attemptedItem).length;
+      const missed = entry.items.filter(k => needsReview(answers[k])).length;
       entry.indicator.textContent = [done ? '✓ Read' : 'Unread', missed ? 'Review' : tried ? tried + '/' + entry.items.length + ' practiced' : ''].filter(Boolean).join(' · ');
       entry.segment.dataset.read = String(done);
       entry.indicator.dataset.read = String(done);
+      entry.indicator.dataset.newCheck = String(entry.items.some(k => k !== 'recall' && (!answers[k] || answers[k] === 'reviewed')));
       entry.progress.hidden = !done && !tried;
       entry.mark.classList.toggle('sq-undo', done);
 
       if (missed) reviews.push(entry);
       if (tried < entry.items.length) untried ??= entry;
-      if (entry.items.includes('recall')) {
+      if (entry.recall) {
         recalls++;
-        if (answers.recall && answers.recall !== 'reviewed') recalled++;
+        const triedRecall = Boolean(attemptedItem('recall'));
+        entry.recall.dataset.attempted = String(triedRecall);
+        if (triedRecall) recalled++;
       }
       attempted += tried;
       total += entry.items.length;
@@ -317,7 +333,7 @@ export function mountProgress(volume) {
 
   let previous = awards();
   let lastXP = ledger.stats().xp;
-  function celebrate(entry, question) {
+  function celebrate(entry, question, result) {
     if (chapter) ledger.recordChapter(entries);
     const {stats} = refresh();
     if (stats.xp > lastXP) entry.status.append(' · +' + (stats.xp - lastXP) + ' XP');
@@ -325,7 +341,10 @@ export function mountProgress(volume) {
     const current = awards(stats);
     const unlocked = newlyEarned(previous, current);
     previous = current;
-    if (!unlocked.length) return;
+    if (unlocked.length) announce(entry, question, unlocked);
+    if (result !== 'reviewed') progressChanged(entry.reward, volume, ledger, unlocked);
+  }
+  function announce(entry, question, unlocked) {
     for (const other of entries) other.reward.replaceChildren();
     // Place the announcement beside the triggering question, even on a phone
     // where the next prompt can be several screens away from the footer.
@@ -350,10 +369,10 @@ export function mountProgress(volume) {
     entry.reward.append(award);
   }
   for (const entry of entries) {
-    const onChange = question => {
+    const onChange = (question, result) => {
       // Reviewing a finished section must not replace the next unread bookmark.
       if (!entry.read) resume.save(entry);
-      celebrate(entry, question);
+      celebrate(entry, question, result);
     };
     entry.items = mountChecks(entry.section, entry.key, ledger, onChange);
     // Legacy chapters have a question list and a separate answer link, but
@@ -401,25 +420,36 @@ export function mountProgress(volume) {
       }
     }, 350);
   }, {passive: true});
+  let dashboard;
+  function refreshProgress() {
+    const data = refresh();
+    lastXP = data.stats.xp;
+    previous = awards(data.stats);
+    if (panel.open) dashboard.update(data, previous);
+  }
   function reconcile() {
     for (const entry of entries) {
       entry.reward.replaceChildren();
       syncChecks(entry.section, ledger.get(entry.key).answers);
     }
-    lastXP = refresh().stats.xp;
-    previous = awards();
+    refreshProgress();
   }
   window.addEventListener('pageshow', reconcile);
   window.addEventListener('storage', event => {
-    if (event.key === 'socratiq_resume_v1:' + volume) updateResume();
-    if (!event.key || /^socratiq_(ledger|awards)_v1:/.test(event.key)) {
-      if (panel.open) panel.close();
-      reconcile();
+    if (event.key?.startsWith('socratiq_resume_v1:')) {
+      const local = event.key === 'socratiq_resume_v1:' + volume;
+      if (local) updateResume();
+      if (panel.open) dashboard.updateBookmark(local);
+      return;
     }
+    if (event.key === null) return reconcile();
+    const changed = /^socratiq_(?:ledger|awards)_v1:(vol\d+)$/.exec(event.key);
+    if (changed?.[1] === volume) reconcile();
+    else if (changed) refreshProgress(); // Shared milestones can change in another volume.
   });
   function launch(event) {
-    showDashboard({panel, awards, open: event.currentTarget, volume, home, chapters, ledger, resume, refresh, reviewLink, ui});
+    dashboard = showDashboard({panel, awards, open: event.currentTarget, volume, home, chapters, ledger, resume, refresh, reviewLink, ui});
   }
   open.onclick = launch;
-  watchCalendar(panel, refresh);
+  watchCalendar(refreshProgress);
 }

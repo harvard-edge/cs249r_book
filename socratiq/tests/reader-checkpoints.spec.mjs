@@ -59,7 +59,7 @@ test('revealing only records review, and free response requires explicit self-as
   await expect.poll(() => page.evaluate(() => window.historyLog)).toEqual([
     {[keys[0]]: 'reviewed'},
     {[keys[0]]: 'reviewed', [keys[1]]: 'reviewed'},
-    {[keys[0]]: 'reviewed', [keys[1]]: 'missed'},
+    {[keys[0]]: 'reviewed', [keys[1]]: 'deferred'},
     {[keys[0]]: 'reviewed', [keys[1]]: 'practice'},
   ]);
 });

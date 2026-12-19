@@ -15,6 +15,8 @@ test('feature guides are opt-in, searchable and replayable without restarting on
   await panel.getByLabel('Search guides').fill('backup');
   await panel.getByText('Back up and restore progress').click();
   await expect(panel.getByText(/Without a backup/)).toBeVisible();
+  await panel.getByText('Save progress to a private folder').click();
+  await expect(panel.getByText(/Reloading, leaving the page/)).toBeVisible();
   await panel.getByRole('button',{name:'Mark all seen'}).click();
   await page.keyboard.press('Escape');
   await expect(opener(page)).toBeFocused();

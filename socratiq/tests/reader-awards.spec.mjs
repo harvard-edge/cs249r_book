@@ -182,15 +182,19 @@ test('a chapter without quizzes can be practiced through recall without earning 
     await read(page, section);
     const card = page.locator('#sec-' + section + ' .sq-recall');
     await card.locator('summary').click();
-    const missed = section === 'queuing';
-    await button(card, missed ? 'Review later' : 'I recalled it').click();
-    await expect(card).toContainText(missed ? 'Saved for review.' : 'Self-assessed as recalled.');
+    const deferred = section === 'queuing';
+    await button(card, deferred ? 'Review later' : 'I recalled it').click();
+    await expect(card).toContainText(deferred ? 'Saved for review.' : 'Self-assessed as recalled.');
   }
   const badge = await openShelf(page);
-  await expect(badge).toContainText('Practiced');
+  await expect(badge).not.toContainText(/Practiced|Revisited/);
   await page.clock.setFixedTime(new Date(2026, 11, 9, 12));
   await page.reload();
   await page.getByRole('link', {name: 'Review Queuing Theory'}).click();
+  await button(page.locator('#sec-queuing'), 'I recalled it').click();
+  await expect(page.locator('#sec-queuing .sq-unlocked')).toContainText('Practiced');
+  await expect(page.locator('#sec-queuing .sq-unlocked')).not.toContainText('Revisited');
+  await page.clock.setFixedTime(new Date(2026, 11, 10, 12));
   await button(page.locator('#sec-queuing'), 'I recalled it').click();
   await expect(page.locator('#sec-queuing .sq-unlocked')).toContainText('Revisited');
   await openShelf(page);

@@ -86,6 +86,7 @@ export const readerStyles = `
   .selection-action { pointer-events: auto; }
 
   .reader-launcher {
+    visibility: var(--sq-launcher-visibility, inherit);
     position: fixed;
     right: calc(var(--reader-right-clearance) + var(--reader-edge));
     bottom: calc(var(--reader-bottom-clearance) + max(16px, env(safe-area-inset-bottom)));

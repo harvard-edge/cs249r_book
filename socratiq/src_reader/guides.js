@@ -22,17 +22,21 @@ const topics = {
   progress: ['Reading progress', 'Mark a section and resume reading',
     'Use Mark as read at the end of a section. Continue takes you to the next unread section. The chapter checklist shows reading and practice separately. Scrolling saves a place without marking anything read. Return to the volume home page and choose Resume to continue.'],
   practice: ['Reading progress', 'Self-checks and practice recall',
-    'Open a self-check in the chapter, choose an answer and select Check answer. Try again or read the explanation. For open questions, compare your answer with the book before choosing I recalled it or Review later. Sections without questions may offer Practice recall. My progress links back to missed material.', '.sq-dash-next a'],
+    'Open a self-check in the chapter, choose an answer and select Check answer. Try again or read the explanation. For open questions, compare your answer with the book before choosing I recalled it or Review later. Review later saves a reminder without earning points. Sections without questions may offer Practice recall. My progress links back to missed material.', '.sq-dash-next a'],
   recheck: ['Reading progress', 'Practice again on a later day',
     'Review a miss now. After a correct answer or self-assessment, look for Practice again on a later local day. Try without the book first. A successful recheck earns a bonus once per question, even if you got it right the first time.', '.sq-dash-next a[href*="#sq-practice-"]'],
   rewards: ['Reading progress', 'XP, streaks and badges',
-    'Earn XP for a first reading mark or first attempt. Answer correctly or recall it on a later day for a one-time bonus. Earning XP on consecutive local days builds your streak. Badges recognize participation. Choose Share on an earned badge to preview the card, download it or copy its caption. Nothing posts automatically.', '.sq-award button'],
+    'Earn XP for a first reading mark or first attempt. Answer correctly or recall it on a later day for a one-time bonus. Earning XP on consecutive local days builds your streak. Badges recognize participation. Choose Share on an earned badge to preview the card. Use Copy link for the public address or Preview caption to check the wording. X opens with a caption and link. LinkedIn gets the link only. Download the PNG to attach it, or use Share image if available. Nothing posts automatically.', '.sq-award button'],
   chapterAwards: ['Reading progress', 'Collect chapter badges',
     'Mark every tracked section as read to collect the chapter badge. Try all chapter questions to add a practice check. If there are no questions, try recall in each section. A successful retry on a later day adds a star, including self-assessed recall. These marks describe study activity. Open My progress to see chapter badges and collection milestones.', '.sq-chapters > summary'],
+  allVolumes: ['Reading progress', 'Find your next chapter across volumes',
+    'In My progress, open All volumes to resume a chapter or return to practice. A dotted ring in the book sidebar marks a chapter in progress. A check means you earned its badge. Under Chapter badges, follow a locked badge to the chapter or its next unread section. These links never mark anything read.', '.sq-series-overview > summary'],
   league: ['Reading progress', 'Weekly leaderboard with friends',
     'Open Weekly leaderboard and choose an alias. Exchange score codes with friends studying the same volume. Paste an updated code to refresh a score. Scores are self-reported and restart each Monday. Leave leaderboard removes the local board without erasing reading progress.', '.sq-dash-board > summary'],
   backup: ['Reading progress', 'Back up and restore progress',
-    'In My progress, open Back up or restore progress. Download a backup before changing browsers or clearing site data. Keep the file private. Choose the file to preview it, check which volumes will be replaced and confirm only when ready. Study tools records and friends’ scores are separate. Without a backup, cleared local progress cannot be recovered.', '.sq-backup > summary'],
+    'In My progress, choose Download backup before changing browsers or clearing site data. Confirm the file is in your downloads and keep it private. Use Restore backup to preview a file, check which volumes will be replaced and confirm only when ready. Study tools records and friends’ scores are separate. Without a backup, cleared local progress cannot be recovered.', '.sq-backup > summary'],
+  autoBackup: ['Reading progress', 'Save progress to a private folder',
+    'In supported browsers, open Back up or restore progress and choose a private folder. This page creates a file for all saved volumes and updates it as you study. Wait for the saved message before leaving. Reloading, leaving the page or changing progress in another tab stops updates. You can always use Download backup instead.', '.sq-backup > summary'],
   study: ['Study tools', 'Ask with chapter context',
     'Open Study tools from the reader. Use @ to add a section to your question. Check the attached context before sending. Study conversations and reader discussions have separate histories.', '.reader-study'],
   quizzes: ['Study tools', 'Quizzes and progress reports',
@@ -123,7 +127,8 @@ export function showGuide(start, trigger) {
       const point = element('button', 'Show me');
       point.onclick = () => {
         dialog.close();
-        if (!target.isConnected || !target.getClientRects().length) return;
+        const target = workspace?.querySelector(selector);
+        if (!target?.getClientRects().length) return;
         target.scrollIntoView({block:'center', behavior:'instant'});
         target.focus({preventScroll:true});
         target.animate?.([{outline:'3px solid #ce7e15'}, {outline:'3px solid #ce7e15'}], 2400);

@@ -1,4 +1,4 @@
-import {withProgressLock} from './ledger.mjs';
+import {needsReview, withProgressLock} from './ledger.mjs';
 
 // Enhance inject_quizzes.lua's HTML in place so print and no-script readers
 // keep the same ordered choices, answer disclosures and deep links.
@@ -31,7 +31,7 @@ function installStyles() {
     .quiz-reveal summary > [data-sq-ui][hidden],.sq-check [hidden],.sq-check [role=status]:empty {display:none}
     .sq-check [role=status] {flex-basis:100%}
     .sq-check:is([data-result=practice],[data-result=correct]) [role=status] {font-weight:650;color:var(--sq-positive)}
-    .sq-check[data-result=missed] [role=status] {font-weight:650;color:var(--sq-review)}
+    .sq-check:is([data-result=missed],[data-result=deferred]) [role=status] {font-weight:650;color:var(--sq-review)}
     .sq-check-progress {display:inline-block;border-radius:1rem;padding:.15rem .55rem;margin-inline-start:.45rem;
       background:color-mix(in srgb,currentColor 8%,transparent);font:600 .78rem/1.5 system-ui,sans-serif}
     .callout-quiz-question > summary:has(.sq-check-progress) {flex-wrap:wrap;row-gap:.3rem}
@@ -130,7 +130,7 @@ function enhance(item, reveal, number, initial, save) {
     record(selected.value === item.dataset.key ? 'correct' : 'missed');
   });
   const gotIt = button('I recalled it', () => record('practice'));
-  const review = button('Review later', () => record('missed'));
+  const review = button('Review later', () => record('deferred'));
   function beginRetry() {
     if (retrying && !reveal.open) return;
     retrying = true;
@@ -170,6 +170,7 @@ function enhance(item, reveal, number, initial, save) {
     status.textContent = ({
       correct: 'Correct.',
       missed: 'Saved for review.',
+      deferred: 'Saved for review.',
       practice: 'You marked this as recalled.',
       reviewed: 'Answer viewed.',
     })[current] || (radios.length ? '' : 'Recall your answer before opening the explanation.');
@@ -204,7 +205,7 @@ export function prepareQuestion(section, mode, key) {
     const view = mounted.get(item);
     if (mode === 'practice') return key ? key === view.key : ['correct', 'practice'].includes(view.result);
     if (mode === 'start') return !view.result || view.result === 'reviewed';
-    return view.result === 'missed';
+    return needsReview(view.result);
   });
   if (item) mounted.get(item).beginRetry();
   return item;
@@ -226,9 +227,9 @@ function updateSummary(section, answers) {
       heading.append(progress);
     }
     const results = items.map(item => answers[mounted.get(item).key]);
-    const missed = results.filter(result => result === 'missed').length;
-    const attempts = results.filter(result => result && result !== 'reviewed').length;
-    progress.textContent = missed ? missed + ' to review'
+    const pending = results.filter(needsReview).length;
+    const attempts = results.filter(result => result && result !== 'reviewed' && result !== 'deferred').length;
+    progress.textContent = pending ? pending + ' to review'
       : attempts ? attempts + '/' + items.length + ' practiced'
       : items.length + (items.length === 1 ? ' question' : ' questions');
   }
@@ -254,7 +255,7 @@ export function mountChecks(sectionElement, sectionKey, ledger, onChange) {
     const view = enhance(item, reveal, keys.length, answers[key], result => {
       ledger.answer(sectionKey, key, result, sectionElement.querySelector('h2')?.textContent.trim());
       updateSummary(sectionElement, ledger.get(sectionKey).answers);
-      onChange(item);
+      onChange(item, result);
     });
     view.key = key;
     mounted.set(item, view);

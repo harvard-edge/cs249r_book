@@ -2,8 +2,37 @@ import {achievements} from './achievements.mjs';
 
 // Personal, volume-local activity. Save section titles, dates and outcomes, never the
 // passage or the learner's answer. XP is a participation signal, not a grade.
-const outcomes = new Set(['correct', 'missed', 'practice', 'reviewed']);
+// In a merge, a reminder wins over a self-assessment. Only ungraded
+// prompts can be deferred, so a graded result always takes precedence.
+const outcomes = ['reviewed', 'practice', 'deferred', 'correct', 'missed'];
+export const needsReview = result => result === 'missed' || result === 'deferred';
 const DAY = 86400000;
+
+// Older tabs reject unfamiliar outcomes and stop saving the entire volume.
+// Let them see the underlying activity. If they rewrite the record they may
+// drop the reminder, but the original practice credit stays unchanged.
+export function serializeLedger(rows) {
+  return JSON.stringify(rows.map(row => ({...row, items: row.items.map(item =>
+    item.result === 'deferred'
+      ? {...item, result: item.firstAttempt === null ? 'reviewed' : 'practice', reviewLater: true}
+      : item)})));
+}
+
+export function parseLedger(raw) {
+  const rows = JSON.parse(raw);
+  if (Array.isArray(rows)) for (const row of rows) {
+    if (!Array.isArray(row?.items)) continue;
+    for (const item of row.items) {
+      if (item?.reviewLater !== true) continue;
+      if (item.result === 'reviewed' && item.firstAttempt === null ||
+          item.result === 'practice' && validDay(item.firstAttempt)) {
+        item.result = 'deferred';
+        delete item.reviewLater;
+      }
+    }
+  }
+  return rows;
+}
 
 // Assign consecutive integers to local calendar dates regardless of DST.
 function localDay(date) {
@@ -190,9 +219,14 @@ export function rebaseSections(rows, volume, prefix) {
       else {
         // Keep unresolved work if histories disagree. A reveal should never
         // override an attempt, and each first attempt or recovery counts once.
-        const chosen = old.result === 'missed' || item.result === 'reviewed' ? old : item;
+        if (!outcomes.includes(old.result) || !outcomes.includes(item.result)) return rows;
+        let chosen = outcomes.indexOf(old.result) > outcomes.indexOf(item.result) ? old : item;
+        // A correction can coexist with a dated miss. An undated legacy
+        // miss cannot support that combination, so retain the correction.
+        const correction = old.corrected ? old : item.corrected ? item : null;
+        if (correction && chosen.result === 'missed' && chosen.lastMiss == null) chosen = correction;
         items.set(item.key, {...chosen,
-          ...(old.corrected || item.corrected ? {corrected: true} : {}),
+          ...(correction ? {corrected: true} : {}),
           firstAttempt: earlier(old.firstAttempt, item.firstAttempt),
           recovery: earlier(old.recovery, item.recovery) ?? null,
           lastMiss: chosen.result === 'missed' && (old.lastMiss != null || item.lastMiss != null)
@@ -210,7 +244,7 @@ function decode(raw, damaged, volume, prefix, mirror) {
   const sections = new Map();
   if (raw === null) return sections;
   let entries;
-  try { entries = JSON.parse(raw); } catch { damaged(); return sections; }
+  try { entries = parseLedger(raw); } catch { damaged(); return sections; }
   if (!Array.isArray(entries)) { damaged(); return sections; }
   entries = rebaseSections(entries, volume, prefix);
   recoverAwards(entries, volume, mirror);
@@ -225,8 +259,9 @@ function decode(raw, damaged, volume, prefix, mirror) {
     if (entry.chapter !== undefined && !completed) damaged();
     const items = new Map();
     for (const item of entry.items) {
-      if (typeof item?.key !== 'string' || !outcomes.has(item.result) || items.has(item.key)
-          || (item.result !== 'reviewed' && !validDay(item.firstAttempt))) {
+      const untried = item?.result === 'reviewed' || (item?.result === 'deferred' && item.firstAttempt === null);
+      if (typeof item?.key !== 'string' || !outcomes.includes(item.result) || items.has(item.key)
+          || (!untried && !validDay(item.firstAttempt))) {
         damaged();
         continue;
       }
@@ -236,9 +271,9 @@ function decode(raw, damaged, volume, prefix, mirror) {
         ...(validDay(item.recheckAfter) ? {recheckAfter: item.recheckAfter} : {}),
         ...(corrected ? {corrected: true} : {}),
         ...(item.inactive === true ? {inactive: true} : {}),
-        firstAttempt: item.result === 'reviewed' ? null : item.firstAttempt,
+        firstAttempt: untried ? null : item.firstAttempt,
         lastMiss: item.result === 'missed' && validDay(item.lastMiss) ? item.lastMiss : null,
-        recovery: item.result !== 'reviewed' && validDay(item.recovery) && item.recovery > item.firstAttempt
+        recovery: !untried && validDay(item.recovery) && item.recovery > item.firstAttempt
           ? item.recovery : null});
     }
     sections.set(entry.key, {key: entry.key,
@@ -342,7 +377,7 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
     if (!persistent) return;
     try {
       const rows = [...sections.values()].map(s => ({...s, items: [...s.items.values()]}));
-      cached = JSON.stringify(rows);
+      cached = serializeLedger(rows);
       try { storage.setItem(key, cached); }
       catch (error) {
         // Give primary activity priority when the optional mirror fills storage.
@@ -370,6 +405,20 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
       const section = sections.get(sectionKey);
       const answers = section ? Object.fromEntries([...section.items].map(([k, item]) => [k, item.result])) : {};
       return {read: section?.read ?? false, answers};
+    },
+    attempted(sectionKey, itemKey) {
+      refresh();
+      return sections.get(sectionKey)?.items.get(itemKey)?.firstAttempt != null;
+    },
+    startedChapters() {
+      refresh();
+      const started = new Set();
+      for (const section of sections.values()) {
+        if (section.read || [...section.items.values()].some(item => item.firstAttempt != null)) {
+          started.add(section.key.split('#', 1)[0]);
+        }
+      }
+      return [...started];
     },
     // Call after the marks and checks for the page are reconciled. Preserve
     // milestones across later edits, section reordering and manual unmarks.
@@ -460,16 +509,24 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
     },
     pending() {
       refresh();
-      return [...sections.values()].filter(s => [...s.items.values()].some(item => item.result === 'missed' && !item.inactive))
-        .map(s => ({key: s.key, title: s.title, recall: s.items.get('recall')?.result === 'missed'}));
+      return [...sections.values()].filter(s => [...s.items.values()].some(item => needsReview(item.result) && !item.inactive))
+        .map(s => ({key: s.key, title: s.title, recall: needsReview(s.items.get('recall')?.result)}));
     },
     answer(sectionKey, itemKey, result, title = '') {
-      if (!outcomes.has(result)) return;
+      if (!outcomes.includes(result)) return;
       return update(sectionKey, section => {
         if (title) section.title = title.slice(0, 160);
         const previous = section.items.get(itemKey);
         // Looking at the answer later cannot erase a past attempt.
         if (previous && result === 'reviewed') return false;
+        // A reminder has no date of its own. Keep any prior practice credit
+        // and leave a pending miss (including older recall records) intact.
+        if (result === 'deferred') {
+          if (needsReview(previous?.result) || previous?.result === 'correct') return false;
+          section.items.set(itemKey, {key: itemKey, firstAttempt: null, lastMiss: null, recovery: null,
+            ...previous, result});
+          return true;
+        }
         const today = localDay(now());
         const lastMiss = result === 'missed' ? today : null;
         const firstAttempt = result === 'reviewed' ? null : previous?.firstAttempt ?? today;

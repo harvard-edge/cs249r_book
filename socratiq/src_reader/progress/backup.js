@@ -1,4 +1,5 @@
-import {awardMirror, awardsKey, recoverAwards, rebaseSections, unsupportedUpgrades, validChapter, validCorrection, withProgressLock} from './ledger.mjs';
+import {automaticBackup} from './auto-backup.js';
+import {parseLedger, serializeLedger, awardMirror, awardsKey, recoverAwards, rebaseSections, unsupportedUpgrades, validChapter, validCorrection, withProgressLock} from './ledger.mjs';
 
 // The file represents activity, never computed XP or badge claims. Replaying
 // the ledger after reload applies the same rules as opening a chapter normally.
@@ -8,7 +9,7 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const volumeID = /^vol[1-9]\d{0,2}$/;
 const sectionID = /^sec-[\w.-]{1,256}$/;
 const itemID = /^(recall|q-[a-z0-9]{1,16})$/;
-const outcomes = ['reviewed', 'correct', 'missed', 'practice'];
+const outcomes = ['reviewed', 'correct', 'missed', 'practice', 'deferred'];
 const keys = volume => ['socratiq_ledger_v1:' + volume, 'socratiq_resume_v1:' + volume, awardsKey(volume)];
 const snapshot = volume => keys(volume).map(key => localStorage.getItem(key));
 
@@ -35,7 +36,8 @@ function validateItem(item) {
   if ('recheckAfter' in item) requireValid(day(item.recheckAfter) && day(item.firstAttempt));
   if ('inactive' in item) requireValid(item.inactive === true && item.result !== 'reviewed' && item.key !== 'recall');
   requireValid(typeof item.key === 'string' && itemID.test(item.key) && outcomes.includes(item.result));
-  requireValid(item.result === 'reviewed' ? item.firstAttempt === null : day(item.firstAttempt));
+  requireValid(item.result === 'reviewed' ? item.firstAttempt === null
+    : day(item.firstAttempt) || (item.result === 'deferred' && item.firstAttempt === null));
   if (item.lastMiss != null) requireValid(item.result === 'missed' && day(item.lastMiss));
   if (item.recovery != null) {
     requireValid(day(item.recovery) && day(item.firstAttempt) && item.recovery > item.firstAttempt);
@@ -111,7 +113,7 @@ function collect(prefix) {
   for (const key of [...names].sort()) {
     const [ledger, resume, mirror] = snapshot(key);
     try {
-      const sections = JSON.parse(ledger ?? '[]');
+      const sections = parseLedger(ledger ?? '[]');
       if (Array.isArray(sections) && !sections.length && !resume) continue;
       const bookmark = JSON.parse(resume);
       // Older bookmarks kept the full heading even when the UI shortened it.
@@ -150,7 +152,7 @@ function write(key, value) {
 function replace(selected) {
   const changes = [];
   for (const {book, before} of selected) {
-    const after = [JSON.stringify(book.sections), book.resume ? JSON.stringify(book.resume) : null,
+    const after = [serializeLedger(book.sections), book.resume ? JSON.stringify(book.resume) : null,
       awardMirror(book.sections, book.key)];
     for (const [i, key] of keys(book.key).entries()) {
       if (localStorage.getItem(key) !== before[i]) return 'Progress changed. Choose the file again to refresh the preview.';
@@ -178,59 +180,196 @@ function replace(selected) {
 
 function counts(sections) {
   const read = sections.filter(entry => entry.read).length;
-  const attempts = sections.reduce((n, entry) => n + entry.items.filter(item => item.result !== 'reviewed').length, 0);
+  const attempts = sections.reduce((n, entry) => n + entry.items.filter(item => item.firstAttempt != null).length, 0);
   return read + ' read · ' + attempts + ' practiced';
+}
+
+const requestKey = 'socratiq_backup_request_v1';
+const reminderKey = 'socratiq_backup_reminder_v1';
+
+function lastRequest() {
+  try {
+    const request = JSON.parse(localStorage.getItem(requestKey));
+    if (Number.isSafeInteger(request?.at) && request.at > 0 && request.at <= Date.now()) return request;
+  } catch { /* Request history is optional. */ }
+}
+
+function requestLabel(request) {
+  if (!request) return 'Private JSON · all saved volumes';
+  const date = new Date(request.at).toLocaleDateString(undefined, {dateStyle: 'medium'});
+  return 'Last requested ' + date + (request.partial ? ' · partial' : '');
+}
+
+function downloadBackup(volume, persistent, tell) {
+  try {
+    const prefix = location.pathname.split('/' + volume + '/')[0];
+    const {blob, skipped} = collect(prefix);
+    const warning = skipped.length ? ' Could not include ' + skipped.join(', ') + '.' : '';
+    if (!blob) return tell(skipped.length ? 'No readable progress.' + warning : 'No saved progress yet.');
+    if (skipped.length && !confirm('Incomplete backup.' + warning + ' Download only the remaining volumes?')) {
+      return tell('Download canceled.' + warning);
+    }
+    const anchor = document.createElement('a');
+    if (!('download' in anchor)) return tell('This browser does not support downloads.');
+    anchor.href = URL.createObjectURL(blob);
+    anchor.download = 'socratiq-progress-' + new Date().toISOString().slice(0, 10) + '.json';
+    setTimeout(() => URL.revokeObjectURL(anchor.href), 60000);
+    let click;
+    anchor.onclick = event => { click = event; };
+    anchor.hidden = true;
+    document.body.append(anchor);
+    try { anchor.click(); } finally { anchor.remove(); }
+    if (!click || click.defaultPrevented) return tell('Download blocked. Allow downloads and try again.');
+    // The browser never confirms a completed download to a page.
+    const request = {at: Date.now(), partial: Boolean(!persistent || skipped.length)};
+    try { localStorage.setItem(requestKey, JSON.stringify(request)); } catch { /* Storage may be full. */ }
+    tell('Check your downloads for the backup file.' + warning +
+      (persistent ? '' : ' Unsaved changes on this page are excluded.'));
+    return request;
+  } catch { tell('Could not prepare a backup. Check browser storage and saved progress.'); }
+}
+
+// Closing My progress leaves the opt-in in place until this document exits.
+let automatic;
+let automaticMessage = '';
+let inlineStatus;
+function reportAutomatic(message) {
+  automaticMessage = message;
+  if (inlineStatus) inlineStatus.textContent = message;
+  const notice = document.querySelector('.sq-auto-notice');
+  if (!notice) return;
+  notice.querySelector('span').textContent = message;
+  notice.querySelector('button').hidden = !automatic.active;
+  document.querySelector('.sq-auto-start').hidden = automatic.active;
+}
+
+export function progressChanged(reward, volume, ledger, unlocked) {
+  if (automatic?.active) {
+    inlineStatus?.remove();
+    inlineStatus = document.createElement('div');
+    inlineStatus.className = 'sq-auto-inline';
+    reward.append(inlineStatus);
+    if (ledger.persistent) automatic.changed();
+    else automatic.stop('Automatic backup stopped. Changes on this page are unsaved.');
+    return;
+  }
+  if (!ledger.persistent || !unlocked.some(badge => badge.kind === 'chapter')) return;
+  const previous = lastRequest();
+  const today = new Date().toDateString();
+  if (previous && !previous.partial && new Date(previous.at).toDateString() === today) return;
+  try { if (sessionStorage.getItem(reminderKey) === today) return; } catch { /* Optional. */ }
+  const reminder = document.createElement('div');
+  reminder.className = 'sq-new-award sq-backup-reminder';
+  reminder.innerHTML = `
+    <div style="flex-basis:200px">Keep a private copy of your progress across volumes.</div>
+    <button type="button" class="sq-action">Back up now</button>
+    <button type="button" class="sq-view">Not now</button>`;
+  const [save, dismiss] = reminder.querySelectorAll('button');
+  save.onclick = () => {
+    const request = downloadBackup(volume, ledger.persistent, text => { reminder.firstElementChild.textContent = text; });
+    if (request) {
+      dismiss.textContent = 'Dismiss';
+      dismiss.focus({preventScroll: true});
+      save.remove();
+    }
+  };
+  dismiss.onclick = () => {
+    try { sessionStorage.setItem(reminderKey, today); } catch { /* The reminder can still be closed. */ }
+    reward.querySelector('.sq-unlocked button')?.focus({preventScroll: true});
+    reminder.remove();
+  };
+  reward.append(reminder);
 }
 
 export function mountBackup(container, volume, persistent = true) {
   const prefix = location.pathname.split('/' + volume + '/')[0];
-  const tools = document.createElement('details');
-  tools.className = 'sq-dash-more sq-backup';
-  tools.innerHTML = `
-    <summary>Back up or restore progress</summary>
-    <p>Clearing site data erases progress. Save this private file outside the browser before clearing data or switching devices.</p>
-    <p>Includes reading marks, practice results, dates and bookmarks for all saved volumes. XP and badges are recalculated. Friends, settings and Study tools records are excluded.</p>
-    <button class="sq-dash-btn" type="button">Download backup</button>
-    <label style="display:block;margin:12px 0 6px">Choose backup
-      <input type="file" accept=".json,application/json" style="display:block;max-width:100%;margin-top:6px;font:inherit">
-    </label>
-    <div role="status"></div>
-    <div class="sq-restore"></div>`;
-  container.append(tools);
-  const download = tools.querySelector('button');
+  const stopAutomatic = () => automatic?.stop();
+  container.innerHTML = `
+    <div class="sq-dash-note sq-dash-row" style="justify-content:flex-start;gap:4px 12px">
+      <button class="sq-dash-btn" type="button">Download backup</button>
+      <button class="sq-dash-btn" type="button" style="padding-inline:0;border:0;text-decoration:underline;text-underline-offset:3px">Restore backup</button>
+      <span></span>
+    </div>
+    <div role="status" style="font-size:14px"></div>
+    <details class="sq-dash-more sq-backup">
+      <summary>Back up or restore progress</summary>
+      <p>Clearing site data erases progress. Save this private file outside the browser before clearing data or switching devices.</p>
+      <p>Includes reading marks, practice results, dates and bookmarks for all saved volumes. XP and badges are recalculated. Friends, settings and Study tools records are excluded.</p>
+      <label style="display:block;margin:12px 0 6px">Choose backup
+        <input type="file" accept=".json,application/json" style="display:block;max-width:100%;margin-top:6px;font:inherit">
+      </label>
+      <div class="sq-restore"></div>
+    </details>`;
+  const tools = container.querySelector('details');
+  const [download, restore] = container.querySelectorAll('button');
+  const history = container.querySelector('span');
   const file = tools.querySelector('input');
-  const status = tools.querySelector('[role=status]');
+  const status = container.querySelector('[role=status]');
   const preview = tools.querySelector('.sq-restore');
   const tell = text => { status.textContent = text; };
+  tools.ontoggle = () => {
+    if (tools.open) preview.before(status);
+    else tools.before(status);
+  };
+  history.textContent = requestLabel(lastRequest());
+  let records;
+  try {
+    [records] = snapshot(volume);
+  } catch {
+    download.disabled = restore.disabled = file.disabled = true;
+    history.textContent = '';
+    tell('Browser storage is unavailable. Backup and restore require saved records.');
+    stopAutomatic();
+    return stopAutomatic;
+  }
+  restore.onclick = () => {
+    tools.open = true;
+    file.click();
+  };
   if (!persistent) {
-    // Failed writes (for example, quota exhaustion) can leave earlier
-    // progress readable. Offer a download of what is still saved.
-    try {
-      snapshot(volume);
-      tell('Unsaved changes on this page are excluded from backups.');
-    } catch {
-      download.disabled = file.disabled = true;
-      tell('Browser storage is unavailable. Backup and restore require saved records.');
-      return;
-    }
+    stopAutomatic();
+    tell('Unsaved changes on this page are excluded from backups.');
   }
   download.onclick = () => {
-    try {
-      const {blob, skipped} = collect(prefix);
-      const warning = skipped.length ? ' Could not include ' + skipped.join(', ') + '.' : '';
-      if (!blob) return tell(skipped.length ? 'No readable progress.' + warning : 'No saved progress yet.');
-      if (skipped.length && !confirm('Incomplete backup.' + warning + ' Download only the remaining volumes?')) {
-        return tell('Download canceled.' + warning);
-      }
-      const anchor = document.createElement('a');
-      anchor.href = URL.createObjectURL(blob);
-      anchor.download = 'socratiq-progress-' + new Date().toISOString().slice(0, 10) + '.json';
-      setTimeout(() => URL.revokeObjectURL(anchor.href), 60000);
-      anchor.click();
-      tell('Check your downloads for the backup file.' + warning +
-        (persistent ? '' : ' Unsaved changes on this page are excluded.'));
-    } catch { tell('Could not prepare a backup. Check browser storage and saved progress.'); }
+    const request = downloadBackup(volume, persistent, tell);
+    if (request) {
+      history.textContent = requestLabel(request);
+      document.querySelector('.sq-backup-reminder')?.remove();
+    }
+    status.scrollIntoView({block: 'nearest'});
   };
+
+  if (persistent && records && records !== '[]' && document.querySelector('.sq-end') &&
+      window.isSecureContext && window.top === window && typeof window.showDirectoryPicker === 'function' &&
+      typeof crypto.randomUUID === 'function') {
+    automatic ??= automaticBackup(() => withProgressLock(() => collect(prefix)), reportAutomatic);
+    tools.insertAdjacentHTML('beforebegin', `
+      <div class="sq-dash-note sq-dash-row sq-auto-notice" style="margin:0">
+        <span aria-live="polite"></span>
+        <button class="sq-dash-btn" type="button">Stop automatic backup</button>
+      </div>`);
+    tools.insertAdjacentHTML('beforeend', `
+      <div class="sq-auto-start" style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
+        <strong>Automatic backup for this page</strong>
+        <p style="font:inherit;margin:4px 0 10px;color:var(--muted)">Allow read and write access to a private folder. This page creates one new file for all saved volumes and updates it after reading marks and practice. Wait for the save before leaving. Leaving or reloading stops updates.</p>
+        <button class="sq-dash-btn" type="button">Choose private folder</button>
+      </div>`);
+    const notice = container.querySelector('.sq-auto-notice');
+    const stop = notice.querySelector('button');
+    stop.onclick = () => {
+      stopAutomatic();
+      tools.querySelector('summary').focus({preventScroll: true});
+    };
+    tools.querySelector('.sq-auto-start button').onclick = async () => {
+      await automatic.start();
+      if (automatic.active) {
+        document.querySelector('.sq-backup-reminder')?.remove();
+        stop.focus({preventScroll: true});
+      }
+      container.scrollIntoView({block: 'start'});
+    };
+    reportAutomatic(automaticMessage);
+  }
 
   let request = 0;
   file.onchange = async () => {
@@ -238,6 +377,7 @@ export function mountBackup(container, volume, persistent = true) {
     preview.replaceChildren();
     const chosen = file.files[0];
     if (!chosen) return tell('');
+    file.scrollIntoView({block: 'start'});
     if (chosen.size > MAX_BYTES) {
       file.value = '';
       return tell('Backup exceeds the 8 MiB limit.');
@@ -281,6 +421,7 @@ export function mountBackup(container, volume, persistent = true) {
           ')? This overwrites newer work and reloads this page. Download a backup first if you need to keep current progress.')) return;
         try {
           button.disabled = true;
+          stopAutomatic();
           const error = await withProgressLock(() => current === request ? replace(selected) : 'Backup selection changed.');
           button.disabled = false;
           if (error) return tell(error);
@@ -296,4 +437,5 @@ export function mountBackup(container, volume, persistent = true) {
       tell('Cannot read this file. Choose a supported SocratiQ progress backup and check browser storage.');
     }
   };
+  return stopAutomatic;
 }

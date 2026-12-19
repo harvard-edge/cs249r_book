@@ -3,17 +3,17 @@ import {catalog, parts, volumes} from './catalog.mjs';
 
 const milestones = {
   'First page': 'Marked my first section as read',
-  'Curious': 'Tried my first self-check',
+  'Curious': 'Tried my first practice prompt',
   'On a roll': 'Kept a three-day study streak',
-  'In practice': 'Practiced ten different questions',
-  'Second look': 'Came back for a successful recheck',
+  'In practice': 'Tried ten different practice prompts',
+  'Second look': 'Practiced again on a later day',
   'Spaced out': 'Practiced on four different days',
   'Connections': 'Practiced across three chapters',
   'Comeback': 'Completed rechecks on three different days',
   'Welcome back': 'Returned to study after a week or more',
   'Debugged it': 'Corrected a missed check on a later day',
   'Beyond the chapter': 'Practiced in two volumes',
-  'Deep practice': 'Practiced 25 different questions',
+  'Deep practice': 'Tried 25 different practice prompts',
 };
 
 const bookTitle = 'Machine Learning Systems';
@@ -99,16 +99,26 @@ export function showBadge(input, volume) {
       .sq-badge::backdrop {background:#14122088}
       .sq-badge canvas {display:block;width:100%;height:auto;border-radius:8px;margin:12px 0}
       .sq-badge div {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-      .sq-badge .sq-badge-actions button {flex:1 1 auto}
+      .sq-badge .sq-badge-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+      .sq-badge .sq-badge-actions button:last-child {grid-column:1/-1}
+      .sq-badge .sq-destinations {justify-content:center;gap:clamp(6px,4vw,32px);margin:18px 0 10px}
+      .sq-badge .sq-destinations :is(a,button) {display:flex;flex-direction:column;gap:5px;align-items:center;
+        min-width:74px;padding:2px;border:none;border-radius:8px;background:white;color:#19243a!important;
+        font:600 13px system-ui;text-decoration:none!important}
+      .sq-badge .sq-destinations svg {display:block;width:44px;height:44px}
+      .sq-badge .sq-destinations :is(a,button):hover {text-decoration:underline!important;background:white}
+      .sq-badge details {margin:0;padding:0;border:0;background:white}
+      .sq-badge summary {width:fit-content;cursor:pointer;padding:12px 0 6px;color:var(--badge-accent);font:600 14px/1.5 system-ui}
+      .sq-badge .sq-link-field {width:100%;padding:8px;box-sizing:border-box;margin-bottom:10px}
       .sq-badge button[hidden] {display:none}
-      .sq-badge .sq-badge-note {display:block;color:#4e5a6d;font:14px/1.45 system-ui;margin-bottom:14px}
+      .sq-badge .sq-badge-note {display:block;color:#4e5a6d;font:14px/1.45 system-ui;margin:0 auto 14px;text-align:center}
       .sq-badge strong {font-size:20px;margin-right:auto}
       .sq-badge label {display:block;font:600 14px system-ui}
       .sq-badge textarea {display:block;box-sizing:border-box;width:100%;margin:6px 0 16px;padding:10px;
         color:#19243a;background:#f8f8fa;border:1px solid #bebcc6;border-radius:8px;font:16px/1.45 system-ui}
       .sq-badge button {cursor:pointer;border:1px solid #b4b2bb;background:white;color:#19243a;
         padding:8px 14px;border-radius:8px;min-height:44px;font:600 15px system-ui}
-      .sq-badge button:focus-visible,.sq-badge textarea:focus-visible {outline:3px solid var(--badge-accent);outline-offset:2px}
+      .sq-badge summary:focus-visible,.sq-badge a:focus-visible,.sq-badge button:focus-visible,.sq-badge textarea:focus-visible {outline:3px solid var(--badge-accent);outline-offset:2px}
       .sq-badge button:enabled:hover {background:#f4f4fa}
       .sq-badge button[data-primary]:enabled {background:var(--badge-accent);color:white;border-color:transparent}
       .sq-badge button:disabled {opacity:.6;cursor:default}
@@ -121,13 +131,29 @@ export function showBadge(input, volume) {
     </style>
     <div><strong>Share badge</strong><button type="button" autofocus>Close</button></div>
     <canvas width="1200" height="630" role="img"></canvas>
-    <span class="sq-badge-note">Your name, scores and answers stay private.</span>
-    <label>Caption<textarea readonly rows="3"></textarea></label>
+    <div class="sq-destinations">
+      <a target="_blank" rel="noopener noreferrer" aria-label="Share on X (Twitter), opens in a new tab">
+        <svg aria-hidden="true" viewBox="0 0 44 44"><circle cx="22" cy="22" r="22" fill="#111"/>
+          <path fill="white" fill-rule="evenodd" d="M11 11h7.4L24 18.6 30.5 11h2.6L25.2 20.3 33.9 33h-7.3l-6.1-8.5-7.3 8.5h-2.6l8.7-10.2zM14.5 12.9l13.1 18.2h2.8L17.5 12.9z"/>
+        </svg>X (Twitter)</a>
+      <a target="_blank" rel="noopener noreferrer" aria-label="Share on LinkedIn, opens in a new tab">
+        <svg aria-hidden="true" viewBox="0 0 44 44"><circle cx="22" cy="22" r="22" fill="#0a66c2"/>
+          <circle cx="13.8" cy="13.6" r="2.7" fill="white"/>
+          <path fill="white" d="M11.5 18h4.6v14h-4.6zm7.6 0h4.4v1.9c1-1.6 2.5-2.3 4.6-2.3 4 0 5.4 2.6 5.4 6.7V32H29v-7.3c0-2.1-.6-3.3-2.5-3.3-2 0-2.8 1.5-2.8 3.5V32h-4.6z"/>
+        </svg>LinkedIn</a>
+      <button type="button">
+        <svg aria-hidden="true" viewBox="0 0 44 44"><circle cx="22" cy="22" r="22" fill="#edf0f5"/>
+          <path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M18 26l8-8m-5 10-3 3a5.7 5.7 0 0 1-8-8l5-5a5.7 5.7 0 0 1 6-1.3M23 16l3-3a5.7 5.7 0 0 1 8 8l-5 5a5.7 5.7 0 0 1-6 1.3"/>
+        </svg>Copy link</button>
+    </div>
+    <input class="sq-link-field" readonly aria-label="Public link" hidden>
+    <span class="sq-badge-note">X includes your caption. LinkedIn shares the link only. Attach the PNG to show your badge.</span>
     <div class="sq-badge-actions"><button type="button" data-primary disabled>Download PNG</button>
     <button type="button">Copy caption</button>
-    <button type="button" hidden>Share</button></div>
+    <button type="button" hidden>Share image…</button></div>
+    <details><summary>Preview caption</summary><textarea aria-label="Caption" readonly rows="3"></textarea></details>
     <span role="status"></span>`;
-  const [close, download, copy, share] = dialog.querySelectorAll('button');
+  const [close, copyLink, download, copy, share] = dialog.querySelectorAll('button');
   const caption = dialog.querySelector('textarea');
   const status = dialog.querySelector('[role=status]');
   const canvas = dialog.querySelector('canvas');
@@ -140,12 +166,38 @@ export function showBadge(input, volume) {
   const message = badge.kind === 'chapter'
     ? `I earned the “${badge.name}” badge! I ${detail}.`
     : `I ${detail} and earned the “${badge.name}” badge!`;
-  caption.value = `${message}\n${subject}\nhttps://mlsysbook.ai${badge.path}`;
+  // No social SDKs or page URLs. Handoff only the canonical public award.
+  const url = 'https://mlsysbook.ai' + badge.path;
+  const text = `${message}\n${subject}`;
+  caption.value = `${text}\n${url}`;
+  const [x, linkedIn] = dialog.querySelectorAll('a');
+  x.href = 'https://x.com/intent/tweet?' + new URLSearchParams({text, url});
+  linkedIn.href = 'https://www.linkedin.com/sharing/share-offsite/?' + new URLSearchParams({url});
+  const preview = dialog.querySelector('details');
+  preview.ontoggle = () => {
+    if (!preview.open) return;
+    caption.style.height = 'auto';
+    caption.style.height = (caption.scrollHeight + caption.offsetHeight - caption.clientHeight) + 'px';
+  };
+  copyLink.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      status.textContent = 'Link copied.';
+    } catch {
+      const field = dialog.querySelector('.sq-link-field');
+      field.value = url;
+      field.hidden = false;
+      field.focus();
+      field.select();
+      status.textContent = 'Copy the selected link manually.';
+    }
+  };
   copy.onclick = async () => {
     try {
       await navigator.clipboard.writeText(caption.value);
       status.textContent = 'Caption copied.';
     } catch {
+      preview.open = true;
       caption.focus();
       caption.select();
       status.textContent = 'Copy the selected caption manually.';
@@ -159,13 +211,11 @@ export function showBadge(input, volume) {
   };
   document.body.append(dialog);
   dialog.showModal();
-  // Size to the actual wrapped caption, including the public link on phones.
-  caption.style.height = 'auto';
-  caption.style.height = (caption.scrollHeight + caption.offsetHeight - caption.clientHeight) + 'px';
 
   function unavailable() {
     canvas.hidden = true;
     canvas.style.display = 'none';
+    dialog.querySelector('.sq-badge-note').textContent = 'X opens with your caption and link. LinkedIn opens with the link only.';
     status.textContent = 'Image unavailable. You can still copy the caption.';
   }
   try {

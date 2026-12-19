@@ -6,7 +6,7 @@ const bundle = new URL('../../books/shared/assets/scripts/socratiq/reader.js', i
 // Source modules that specs import directly (context.js imports macros.js and volume.mjs).
 const scripts = new Map([
   ['/reader.js', bundle],
-  ...['enamel.js', 'catalog.mjs', 'motifs1.js', 'motifs2.js', 'motifs3.js', 'motifs4.js']
+  ...['auto-backup.js', 'enamel.js', 'catalog.mjs', 'motifs1.js', 'motifs2.js', 'motifs3.js', 'motifs4.js']
     .map(file => ['/' + file, new URL('../src_reader/progress/' + file, import.meta.url)]),
   ['/badge.js', new URL('../src_reader/progress/badge.js', import.meta.url)],
   ['/ledger.mjs', new URL('../src_reader/progress/ledger.mjs', import.meta.url)],
