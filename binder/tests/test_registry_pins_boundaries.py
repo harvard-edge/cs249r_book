@@ -670,6 +670,31 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 42: more allocation verbs, and a parenthetical deadline after a
+# recipient is not a grouped operand.
+@pytest.mark.parametrize("quote", [
+    "In the illustrative example the scheduler guarantees each request due in 100 ms minus 70 ms of model execution",
+    "In the illustrative example the scheduler guarantees each request due in 100 ms \u2212 70 ms of model execution",
+    "In the illustrative example the scheduler guarantees each request due in 100 ms &minus;70 ms of model execution",
+    "In the illustrative example the scheduler promises each request due in 100 ms minus 70 ms of model execution",
+    "the scheduler gives each request (due in 100 ms) minus 70 ms of model execution",
+    "the scheduler gives each interactive request (deadline 100 ms) \u2212 70 ms of model execution",
+    "the scheduler gives each request (due in 100 ms) &minus;70 ms of model execution",
+    "the scheduler gives each request (due in 100 ms) $-$70 ms of model execution",
+])
+def test_sign_grammar_more_allocation_verbs_and_asides(quote):
+    assert not rp._value_spans({"quote": quote, "value": "70"})
+    assert not rp._value_spans({"quote": quote, "value": "-70"})
+
+
+@pytest.mark.parametrize("quote,value", [
+    ("the 124 ms minus 62 ms gap", "62"), ("the total (124 ms) minus 62 ms", "62"),
+    ("the non-IT term (PUE minus 1) scales", "1"),
+])
+def test_sign_grammar_grouped_operands_still_subtract(quote, value):
+    assert rp._value_spans({"quote": quote, "value": value})
+
+
 # Codex gate 41: the allocation verb is found across the whole clause, and an
 # encoded attached sign after a recipient quantity is ambiguous too.
 @pytest.mark.parametrize("quote", [

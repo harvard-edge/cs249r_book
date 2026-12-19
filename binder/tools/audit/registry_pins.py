@@ -845,7 +845,10 @@ def _words_leave_sign_ambiguous(prefix: str) -> bool:
 _ALLOCATION_VERBS = re.compile(
     r"\b(?:gives?|gave|given|allows?|allowed|grants?|granted|assigns?|assigned|allots?|allotted|allocates?|allocated|"
     r"budgets?|budgeted|reserves?|reserved|offers?|offered|hands?|handed|awards?|awarded|leaves?|left|provides?|"
-    r"provided|credits?|credited|charges?|charged|debits?|debited)\b", re.I)
+    r"provided|credits?|credited|charges?|charged|debits?|debited|guarantees?|guaranteed|promises?|promised|"
+    r"ensures?|ensured|affords?|afforded|pays?|paid|lends?|lent|earmarks?|earmarked|sets? aside|"
+    r"receives?|received|gets?|got|grants?|commits?|committed|schedules?|scheduled|apportions?|apportioned|"
+    r"distributes?|distributed|splits?|divides?|divided|spends?|spent|devotes?|devoted|dedicates?|dedicated)\b", re.I)
 
 
 def _unit_key(unit: str) -> str:
@@ -867,6 +870,17 @@ def _bare_quantity_ambiguous(prefix: str, after: str) -> bool:
     nxt = re.match(r"[\d,.]*\s*(" + _UNIT + r"(?:/" + _UNIT + r")*)(?![A-Za-z])", after, re.I)
     if nxt and _unit_key(nxt.group(1)) != _unit_key(m.group(1)):
         return True
+    clause = re.split(r"[.;:!?\n]\s", prefix[:m.start()])[-1]
+    return bool(_ALLOCATION_VERBS.search(clause))
+
+
+def _recipient_aside_ambiguous(prefix: str) -> bool:
+    """A quantity set off in parentheses after a recipient, in a clause with an
+    allocation verb, is not a grouped left operand: "the scheduler gives each
+    request (due in 100 ms) minus 70 ms" (Codex gate 42 S2-2)."""
+    m = re.search(r"\(([^()]*\d[^()]*)\)$", prefix)
+    if not m:
+        return False
     clause = re.split(r"[.;:!?\n]\s", prefix[:m.start()])[-1]
     return bool(_ALLOCATION_VERBS.search(clause))
 
@@ -895,7 +909,8 @@ def _sign_ambiguous(head: str, after: str = "") -> bool:
         prefix = head[:m.start()].rstrip()
         if _METRIC_LABEL.search(prefix):
             return False
-        return _words_leave_sign_ambiguous(prefix) or _bare_quantity_ambiguous(prefix, after)
+        return (_words_leave_sign_ambiguous(prefix) or _bare_quantity_ambiguous(prefix, after)
+                or _recipient_aside_ambiguous(prefix))
     m = _SIGN_SYMBOL.search(head)
     if m:
         prefix = re.sub(r"[^\S\n]+$", "", head[:m.start()])
@@ -905,7 +920,8 @@ def _sign_ambiguous(head: str, after: str = "") -> bool:
         # "gives each of 32 requests &minus;70 ms", "$-$70" (Codex gate 41 S2-2).
         # After words, only a doubly spaced minus is.
         spaced_after = m.end() - m.start() > 1
-        return (spaced_after and _words_leave_sign_ambiguous(prefix)) or _bare_quantity_ambiguous(prefix, after)
+        return ((spaced_after and _words_leave_sign_ambiguous(prefix)) or _bare_quantity_ambiguous(prefix, after)
+                or _recipient_aside_ambiguous(prefix))
     return False
 
 
