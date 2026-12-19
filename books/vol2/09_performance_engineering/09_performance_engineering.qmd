@@ -145,6 +145,8 @@ class FleetCapacityOpening:
         example_gpus < reference.fleet.total_accelerators,
         "Running example is not the reference job: it runs on fewer GPUs than the reference cluster",
     )
+    check(example_nodes == 16, "Prose: 16-node gang")
+    check(round(held_to_progress, 2) == round(effective_time * mfu_16k, 2), "Prose: printed product follows the quoted inputs")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     llama3_gpus_str = fmt_count(llama3_gpus, label="H100 GPU", plural_label="H100 GPUs")
@@ -282,6 +284,8 @@ class GoodputLossShares:
         "Notebook's rounded R x P must reproduce the rounded useful share",
     )
     check(llama_gpus == 16384, f"Llama 3 405B anchor is 16,384 GPUs, got {llama_gpus}")
+    check(runtime_share <= 0.10, "Prose: at most a tenth lost to runtime")
+    check(program_share > 0.50, "Prose: more than half unused")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     llama_gpus_str = fmt_count(llama_gpus, label="GPU")
@@ -391,6 +395,11 @@ class MfuProgression:
     check(palm_mfu > 2 * gpt3_mfu, "Prose says MFU more than doubled from GPT-3 to PaLM")
     check(llama3_16k_mfu < llama3_8k_mfu, "Llama 3 MFU should fall from 8K to 16K GPUs")
     check(llama3_16k_gpus == 2 * llama3_8k_gpus, "Llama 3 scaling points are 8K and 16K GPUs")
+    check(max(gpt3_mfu, mtnlg_mfu, gopher_mfu, palm_mfu, llama3_8k_mfu, llama3_16k_mfu) < 0.5, "Prose: all reported MFUs below half")
+    check(round(100 * gpt3_mfu) == 21, "Prose: gpt3_mfu rounds to 21 percent")
+    check(round(100 * palm_mfu) == 46, "Prose: palm_mfu rounds to 46 percent")
+    check(round(100 * llama3_8k_mfu) == 43, "Prose: llama3_8k_mfu rounds to 43 percent")
+    check(round(100 * llama3_16k_mfu) == 41, "Prose: llama3_16k_mfu rounds to 41 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_mfu_pct_str = fmt_percent(round(gpt3_mfu * 100) / 100, precision=0, commas=False, style='prose')
@@ -574,6 +583,8 @@ class FleetEfficiencyCalc:
         "Rounded node MFU x scaling efficiency must reproduce rounded fleet MFU in prose",
     )
     check(0.45 <= global_mfu <= 0.50, f"Prose says the job keeps about half its retained step time, got P = {global_mfu:.3f}")
+    check(round(100 * local_mfu) == 65, "Prose: local_mfu fills 65 percent")
+    check(round(100 * global_mfu) == 48, "Prose: global_mfu fills 48 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fleet_params_b_str = MarkdownStr("70B")
@@ -843,6 +854,7 @@ class SoftwareGains:
     sdxl_gain = rows_for["stable-diffusion-xl"][-1]["value"] / rows_for["stable-diffusion-xl"][0]["value"]
     resnet_gain = rows_for["resnet50"][-1]["value"] / rows_for["resnet50"][0]["value"]
     bert_gain = rows_for["bert-99"][-1]["value"] / rows_for["bert-99"][0]["value"]
+    source = load_series("vol2/09_performance_engineering/data/mlperf_inference_dgx_h100.csv").provenance["source"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(2.4 <= gptj_gain <= 3.0, f"Prose says GPT-J rose ~2.7x, got {gptj_gain:.2f}.")
@@ -851,6 +863,62 @@ class SoftwareGains:
     # 2026-10-15 number pass: the header once said SDXL 1.25x while prose printed 1.2x.
     # Prose and the figure's end label both print one decimal; keep the header at that precision.
     check(f"{sdxl_gain:.1f}" == f"{round(sdxl_gain, 1):.1f}" == "1.2", f"Header, prose, and figure quote SDXL 1.2x, got {sdxl_gain:.3f}")
+    check('DGX-H100_H100-SXM-80GBx8_' in source, "Prose: fixed DGX H100 hardware in CSV provenance")
+    check(source.partition('results ')[2].partition(' (')[0] == 'v3.1, v4.0, v4.1, v5.0', "Prose: four editions in CSV Source")
+    check({r['round'] for rs in rows_for.values() for r in rs} == {'v3.1', 'v4.0', 'v4.1', 'v5.0'}, "Prose: four named MLPerf rounds")
+    check(
+        {(r['round'], r['pub_month']) for rs in rows_for.values() for r in rs}
+        == {('v3.1', '2023-09'), ('v4.0', '2024-03'), ('v4.1', '2024-08'), ('v5.0', '2025-04')},
+        "Prose: publication months by round",
+    )
+    check(
+        all(r['software'].startswith('TensorRT 9.0') for rs in rows_for.values() for r in rs if r['round'] == 'v3.1'), "Prose: v3.1 uses TensorRT 9.0"
+    )
+    check(
+        all(r['software'].startswith('TensorRT 10.8') for rs in rows_for.values() for r in rs if r['round'] == 'v5.0'),
+        "Prose: v5.0 uses TensorRT 10.8",
+    )
+    check([r['round'] for r in rows_for['gptj-99']] == ['v3.1', 'v4.0', 'v4.1'], "Prose: gptj-99 named rounds once in order")
+    check([r['round'] for r in rows_for['llama2-70b-99.9']] == ['v4.0', 'v4.1', 'v5.0'], "Prose: llama2-70b-99.9 named rounds once in order")
+    check([r['round'] for r in rows_for['stable-diffusion-xl']] == ['v4.0', 'v4.1'], "Prose: stable-diffusion-xl named rounds once in order")
+    check([r['round'] for r in rows_for['bert-99']] == ['v3.1', 'v4.0'], "Prose: bert-99 named rounds once in order")
+    check([r['round'] for r in rows_for['resnet50']] == ['v3.1', 'v4.0'], "Prose: resnet50 named rounds once in order")
+    check(
+        round(
+            next(r['value'] for r in rows_for['gptj-99'] if r['round'] == 'v4.0')
+            / next(r['value'] for r in rows_for['gptj-99'] if r['round'] == 'v3.1'),
+            1,
+        )
+        == 2.3,
+        "Prose: gptj-99 v4.0 gain 2.3",
+    )
+    check(
+        round(
+            next(r['value'] for r in rows_for['gptj-99'] if r['round'] == 'v4.1')
+            / next(r['value'] for r in rows_for['gptj-99'] if r['round'] == 'v3.1'),
+            1,
+        )
+        == 2.7,
+        "Prose: gptj-99 v4.1 gain 2.7",
+    )
+    check(
+        round(
+            next(r['value'] for r in rows_for['llama2-70b-99.9'] if r['round'] == 'v4.1')
+            / next(r['value'] for r in rows_for['llama2-70b-99.9'] if r['round'] == 'v4.0'),
+            1,
+        )
+        == 1.1,
+        "Prose: llama2-70b-99.9 v4.1 gain 1.1",
+    )
+    check(
+        round(
+            next(r['value'] for r in rows_for['llama2-70b-99.9'] if r['round'] == 'v5.0')
+            / next(r['value'] for r in rows_for['llama2-70b-99.9'] if r['round'] == 'v4.0'),
+            1,
+        )
+        == 1.4,
+        "Prose: llama2-70b-99.9 v5.0 gain 1.4",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gptj_gain_mult_str = fmt_multiple(round(gptj_gain, 1))
@@ -1222,6 +1290,7 @@ class SchedulingGoodputSnapshot:
     check(0.90 <= 1 - input_wait_of_held <= 0.94, f"Runtime section quotes ~0.92 from input waits, got {1 - input_wait_of_held:.3f}")
     check(s_loss_vs_llama3 >= 3, f"Notebook says more than three times, got {s_loss_vs_llama3:.2f}")
     check(partial_hold_ceiling > scheduling_goodput, "Removing partial holds can only raise S")
+    check(round(scheduling_loss, 2) > 3 * round(llama3_runtime_loss, 2), "Prose: more than three times at notebook precision")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     allocated_str = fmt(allocated_share, precision=2)
@@ -1484,6 +1553,16 @@ class RuntimeGoodputComposition:
     check(5.5 < replica_ready.magnitude < 6.0, f"Prose and quiz quote ~5.7 min to ready, got {replica_ready.magnitude:.2f}")
     check(llama_scale > 100, "Prose: more than a hundred times as many devices")
     check(input_vs_failure > 10, "Prose: input lever worth an order of magnitude more")
+    check(window.to('day').magnitude == 7, "Prose: for a week")
+    check(short_job.to('hour').magnitude == 1, "Prose: only an hour")
+    check(replica_life_long.to('day').magnitude == 1, "Prose: once a day")
+    check(replica_life_short.to('hour').magnitude == 1, "Prose: a single burst hour")
+    check(round(100 * runtime_loss, 1) == 9.6, "Prose: reaching about 9.6")
+    check(round(100 * input_wait, 1) == 7.7, "Prose: input waits 7.7 percent")
+    check(round(100 * preempt_term, 1) == 1.4, "Prose: preemption 1.4 percent")
+    check(round(100 * startup_term, 2) == 0.05, "Prose: startup 0.05 percent")
+    check(round(100 * ckpt_waste, 1) == 0.4, "Prose: checkpoints 0.4 percent")
+    check(round(100 * failure_term, 2) == 0.03, "Prose: recovery 0.03 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mtbf_h_str = fmt_time(round(mtbf.magnitude), hour, precision=0, commas=False, style='word')
@@ -1549,7 +1628,7 @@ With those non-overlapping terms defined, evaluating the sum across scales shows
 
 **Result**: The five terms add to a runtime loss of about `{python} RuntimeGoodputComposition.runtime_loss_pct_str`, a runtime goodput of about `{python} RuntimeGoodputComposition.runtime_goodput_str`. Input waits and preemption account for `{python} RuntimeGoodputComposition.input_preempt_pct_str` of held time, and checkpoint waste and recovery together for under half a percent.
 
-**Systems insight**: On a mid-sized job that shares its fleet, the terms that grow with device count are the smallest, so the lever that reaches the most held time belongs to the input pipeline and the preemption budget rather than to the reliability layer.
+**Systems insight**: On a mid-sized job that shares its fleet, the terms that grow with device count are small, so the lever that reaches the most held time belongs to the input pipeline and the preemption budget rather than to the reliability layer.
 
 :::
 
@@ -1623,6 +1702,12 @@ class RuntimeLossScaling:
     check(sizes[-2] < crossover_gpus < sizes[-1], "Crossover lies between the last two sizes")
     check(max(failure_side) < 0.15, "First-order sum still small enough to add at the largest size")
     check(loss_max > llama_loss_bound, "Held inputs lose more than the Llama 3 bound at its scale")
+    check(round(100 * input_wait[0], 1) == 7.7, "Prose: input_wait 7.7 percent")
+    check(round(100 * preempt_term[0], 1) == 1.4, "Prose: preempt_term 1.4 percent")
+    check(round(100 * ckpt_waste[-1], 1) == 4.8, "Prose: ckpt_waste 4.8 percent")
+    check(round(100 * failure_term[-1], 1) == 4.3, "Prose: failure_term 4.3 percent")
+    check([round(100 * x) for x in runtime_loss] == [10, 10, 10, 11, 11, 13, 15, 18], "Prose: eight bar labels")
+    check(round(100 * llama_loss_bound) == 10, "Prose: Llama loss bar at 10 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_min_str = fmt(n_min, precision=0, commas=True)
@@ -2322,6 +2407,7 @@ class LayerNormRoofline:
     check(1.7 < arithmetic_intensity_q.magnitude < 1.9, f"AI: expected ~1.8, got {arithmetic_intensity_q}")
     check(0.8 < bandwidth_utilization < 0.9, f"BW util: expected ~84%, got {bandwidth_utilization}")
     check(arithmetic_intensity_q < ridge / 100, "Prose says the kernel sits far below the ridge")
+    check(1 - bandwidth_utilization <= 1 / 6, "Prose: at most one sixth of peak bandwidth remains")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     achieved_tflop_per_s_str = fmt_flop_rate(achieved_flops, unit=TFLOPs / second, precision=0, commas=False)
@@ -2675,7 +2761,7 @@ class NvlinkH100:
     tp_degree_str = fmt_int(tensor_parallel_degree, commas=False)
 ```
 
-Our 8-GPU serving replica, partitioned purely along the `model` axis within a single node, illustrates the opposite regime.\index{AllReduce!tensor-parallel decode} At batch size one, each per-layer AllReduce acts on a single `{python} NvlinkH100.b1_tensor_kb_str` FP16 activation vector and transfers roughly `{python} NvlinkH100.b1_vol_kb_str` per GPU across the `{python} NvlinkH100.tp_degree_str` GPUs under the large-$\DeviceCount$ $2\CollectivePayloadSize$ ring approximation (the exact $2(\DeviceCount - 1)/\DeviceCount$ factor used for the training step above yields `{python} NvlinkH100.b1_ring_vol_kb_str`)—orders of magnitude below the message size required to exit the latency-bound regime of @sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e. At this scale, collective launch overhead alone (roughly `{python} NvlinkH100.launch_to_b1_transfer_mult_str` the wire transfer time itself) dominates the exchange, so a faster link would shorten only the small transfer portion. Stream overlap cannot hide the exchange either, because the immediately following layer operator awaits the reduced activation. Shortening this term requires either reducing the number of exchanges through the partitioning layout or cutting per-launch overhead via CUDA Graph replay. How larger decode batches alter this balance is analyzed in @sec-inference-scale-tensor-parallelism-b29f.
+Our 8-GPU serving replica, partitioned purely along the `model` axis within a single node, illustrates the opposite regime.\index{AllReduce!tensor-parallel decode} At batch size one, each per-layer AllReduce acts on a single `{python} NvlinkH100.b1_tensor_kb_str` FP16 activation vector and transfers roughly `{python} NvlinkH100.b1_vol_kb_str` per GPU across the `{python} NvlinkH100.tp_degree_str` GPUs under the large-$\DeviceCount$ $2\CollectivePayloadSize$ ring approximation (the exact $2(\DeviceCount - 1)/\DeviceCount$ factor used for the training step above yields `{python} NvlinkH100.b1_ring_vol_kb_str`)—nearly two orders of magnitude below the message size required to exit the latency-bound regime of @sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e. At this scale, collective launch overhead alone (roughly `{python} NvlinkH100.launch_to_b1_transfer_mult_str` the wire transfer time itself) dominates the exchange, so a faster link would shorten only the small transfer portion. Stream overlap cannot hide the exchange either, because the immediately following layer operator awaits the reduced activation. Shortening this term requires either reducing the number of exchanges through the partitioning layout or cutting per-launch overhead via CUDA Graph replay. How larger decode batches alter this balance is analyzed in @sec-inference-scale-tensor-parallelism-b29f.
 
 ### Kernel-level levers {#sec-performance-engineering-kernel-levers}
 
@@ -2889,6 +2975,11 @@ class GoodputDecomposition:
     check(program_full < program, "Full-step P must fall below the per-microbatch P")
     check(round(program_full, 3) == 0.456, f"Captions: full-step P about 0.456, got {program_full:.4f}")
     check(round(mpg, 3) == 0.282 and round(mpg_full, 3) == 0.268, f"Captions: MPG about 0.282 -> 0.268, got {mpg:.4f} -> {mpg_full:.4f}")
+    check(round(100 * after_r) == 59, "Prose: after_r bar label 59")
+    check(round(100 * r_share) == 6, "Prose: r_share bar label 6")
+    check(round(100 * p_share) == 31, "Prose: p_share bar label 31")
+    check(round(100 * llama_runtime) == 90, "Prose: llama_runtime bar label 90")
+    check(round(100 * llama_rp) == 37, "Prose: llama_rp bar label 37")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sched_str = fmt(sched, precision=2)
@@ -2976,7 +3067,7 @@ The pool product also rests on an assumption that the job product does not requi
 | **Pool product** (MPG)                                     |                                                                                                                                                                                                                                   `{python} GoodputDecomposition.mpg_str` | `{python} GoodputDecomposition.mpg_table_pct_str` useful | about `{python} GoodputDecomposition.llama_shared_str` on the same pool |                                                                               |
 | **Serving replica** (separate row)                         | Runtime from `{python} GoodputDecomposition.replica_runtime_day_str` (released daily) to about `{python} GoodputDecomposition.replica_runtime_hour_str` (one burst hour); program goodput as MBU against a floor of `{python} RooflineDiagnostic.decode_ms_str` per token |                                    Not added to training |                                                          Not applicable | @sec-inference-scale                                                          |
 
-: **Goodput Decomposition of the Running Example**: The three factors of the Llama 2 70B job and the share of fleet capacity each boundary loses, computed by @eq-perf-goodput-loss-shares in the order a job meets the losses. The scheduling layer comes from a constructed snapshot and the program layer from the example's constructed microbatch-scale step times, so both are illustrative. Program goodput is the per-microbatch value; the data-axis gradient reduction, amortized over the accumulated microbatches, lowers it to about `{python} GoodputDecomposition.program_full_str` over a full optimizer step and MPG from about `{python} GoodputDecomposition.mpg_precise_str` to about `{python} GoodputDecomposition.mpg_full_str`. The Llama 3 column multiplies factors reported over different measurement windows and is an estimate [@dubey2024llama]. The pool product assumes every job in the pool runs like the running example, so it is an upper bound. The serving replica's program goodput divides by a bandwidth ideal rather than peak arithmetic, so a fleet report carries it as its own row and never averages it with the training job's. {#tbl-performance-engineering-goodput-decomposition tbl-colwidths="[24,22,16,16,22]"}
+: **Goodput Decomposition of the Running Example**: The three factors of the Llama 2 70B job and the share of fleet capacity each boundary loses, computed by @eq-perf-goodput-loss-shares in the order a job meets the losses. The scheduling layer comes from a constructed snapshot and the program layer from the example's constructed microbatch-scale step times, so both are illustrative. Program goodput is the per-microbatch value; the data-axis gradient reduction, amortized over the accumulated microbatches, lowers it to about `{python} GoodputDecomposition.program_full_str` over a full optimizer step and MPG from about `{python} GoodputDecomposition.mpg_precise_str` to about `{python} GoodputDecomposition.mpg_full_str`. The Llama 3 column multiplies factors reported over different measurement windows and is an estimate [@dubey2024llama]. The pool product assumes every job in the pool runs like the running example; a pool of less efficient jobs scores lower. The serving replica's program goodput divides by a bandwidth ideal rather than peak arithmetic, so a fleet report carries it as its own row and never averages it with the training job's. {#tbl-performance-engineering-goodput-decomposition tbl-colwidths="[24,22,16,16,22]"}
 
 Read as a map of where the fleet's capacity went, @tbl-performance-engineering-goodput-decomposition shows that two boundaries carry almost all of the loss. The capacity lost before allocation and the capacity lost inside slow steps are each several times larger than the capacity lost to startup, input waits, checkpoints, failures, and preemptions combined (@fig-performance-engineering-goodput-waterfall). Those runtime interruptions are nevertheless the losses that operators see most directly in job logs and restart alerts.
 
@@ -3292,6 +3383,14 @@ class TradeProductRule:
     )
     check(0.2 < runtime_affordable < 0.3, f"Prose: about a quarter of runtime goodput, got {runtime_affordable:.3f}")
     check(runtime_headroom < runtime_affordable / 2, "Prose: R's remaining relative gain is far smaller than what a P lever can afford")
+    check(round(runtime * program, 2) == 0.43, "Prose: 0.43, the running example")
+    check(round(runtime, 2) == 0.9, "Prose: eta_runtime 0.90")
+    check(round(program, 2) == 0.48, "Prose: eta_program 0.48")
+    check(round(program_ceiling, 2) == 0.65, "Prose: eta_program 0.65")
+    check(round(q_program - 1, 2) == 0.35, "Prose: plus 35 percent")
+    check(round(runtime_floor, 2) == 0.67, "Prose: eta_runtime about 0.67")
+    check(round(runtime_affordable, 2) == 0.26, "Prose: up to 26 percent")
+    check(round(runtime_headroom, 2) == 0.11, "Prose: plus 11 percent at most")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     runtime_affordable_pct_str = fmt_percent(round(runtime_affordable, 2), precision=0, style='prose')
@@ -3526,6 +3625,9 @@ class ElasticTradeReading:
     check(abs(rescale_break_even_h - 8.9) < 0.05, f"Must reproduce ch08: ~8.9 h break-even, got {rescale_break_even_h:.2f}")
     check(eff_256 > eff_512, "Prose: the smaller allocation runs at the higher scaling efficiency")
     check(freed_gpus == gpus_mid, "Prose: Strategy 3 leaves half of the full allocation to the pool")
+    check(gpus_small == 128, "Prose: 128 GPUs")
+    check(gpus_mid == 256, "Prose: step-up 128 to 256")
+    check(gpus_full == 512, "Prose: wait for 512")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpus_small_str = fmt_count(gpus_small, commas=False, label="GPU")
@@ -3622,6 +3724,12 @@ class CompilationDividend:
     check(abs(new_time_ms - _tpt * step_fraction) < 1e-9, "Notebook: compiled step = eager step x step fraction")
     check(round(1000.0 / base_tps, 2) == _tpt, "The eager step is the token rate's inverse at two decimals")
     check(1.5 < speedup < 1.7, f"Speedup should be ~1.58, got {speedup:.2f}")
+    check(payback.removed.get('matmul', 0) == 0, "Prose: unchanged matrix multiplies")
+    check(
+        round(round(gemm_share, 2) + round(elementwise_share, 2) * round(elem_keep, 2) + round(launch_share, 2) * round(launch_keep, 2), 3)
+        == round(step_fraction, 3),
+        "Prose: displayed weighted sum equals compiled fraction",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     base_tps_str = fmt_rate(base_tps, "tokens/s", commas=False)
@@ -3693,6 +3801,7 @@ class CompilationBreakEven:
     check(10 * minute < minutes_autotune < 60 * minute, "Autotune build should repay within an hour of single-stream generation")
     check(shared_repay < 1 * minute, "Prose: a shared artifact repays within a minute of pool time")
     check(0.2 < build_share_hour < 0.3, f"Prose: about a quarter of a burst-hour replica, got {build_share_hour:.3f}")
+    check(gpus_per_replica == 1, "Prose: one accelerator per replica")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     saved_per_token_str = fmt_time(saved_per_token, ms, precision=1, commas=False)
@@ -3862,6 +3971,28 @@ class EfficiencyFrontierPoints:
                 _fleet_dominated += 1
     check(_fleet_dominated == 0, "Prose: none of the three elastic strategies dominates another at one price")
     check(len(frontier) >= 3, "Figure: at least three non-dominated points")
+    check(target == 64, "Prose: 64 epochs")
+    check(frontier == {('spot', s) for s in strategies}.union({('fleet', 'wait')}), "Prose: all spot points and only fleet wait on frontier")
+    check(
+        points['fleet', 'wait'][0] < min(t for (tier, s), (t, c, g) in points.items() if tier == 'fleet' and s != 'wait'),
+        "Prose: fleet wait uniquely fastest at fleet price",
+    )
+    check(round(round(points['fleet', 'wait'][0], 9)) == 24, "Prose: fleet wait hours 24")
+    check(round(points['fleet', 'wait'][1], 2) == 1.25, "Prose: fleet wait cost 1.25")
+    check(round(points['fleet', 'wait'][2], 2) == 0.8, "Prose: fleet wait goodput 0.8")
+    check(round(round(points['fleet', 'step_up'][0], 9)) == 38, "Prose: fleet step_up hours 38")
+    check(round(points['fleet', 'step_up'][1], 2) == 1.11, "Prose: fleet step_up cost 1.11")
+    check(round(points['fleet', 'step_up'][2], 2) == 0.9, "Prose: fleet step_up goodput 0.9")
+    check(round(round(points['fleet', 'immediate'][0], 9)) == 64, "Prose: fleet immediate hours 64")
+    check(round(round(points['spot', 'wait'][0], 9)) == 32, "Prose: spot wait hours 32")
+    check(round(points['spot', 'wait'][1], 2) == 0.6, "Prose: spot wait cost 0.6")
+    check(round(points['spot', 'wait'][2], 2) == 0.58, "Prose: spot wait goodput 0.58")
+    check(round(round(points['spot', 'step_up'][0], 9)) == 51, "Prose: spot step_up hours 51")
+    check(round(points['spot', 'step_up'][1], 2) == 0.53, "Prose: spot step_up cost 0.53")
+    check(round(points['spot', 'step_up'][2], 2) == 0.66, "Prose: spot step_up goodput 0.66")
+    check(round(round(points['spot', 'immediate'][0], 9)) == 88, "Prose: spot immediate hours 88")
+    check(round(points['spot', 'immediate'][1], 2) == 0.48, "Prose: spot immediate cost 0.48")
+    check(round(points['spot', 'immediate'][2], 2) == 0.73, "Prose: spot immediate goodput 0.73")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     target_str = fmt_count(round(target), commas=False, label="epoch", plural_label="epochs")

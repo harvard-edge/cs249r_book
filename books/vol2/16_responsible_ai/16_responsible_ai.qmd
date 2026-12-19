@@ -500,6 +500,8 @@ class FairnessWorkedExample:
         abs(parity_gap - 0.30) < 0.005 and abs(tpr_gap - 0.29) < 0.005,
         f"Callout states a 0.30 parity gap and a 0.29 TPR gap favoring Group A; got {parity_gap:.3f} and {tpr_gap:.3f}",
     )
+    check((_S.groups["A"]["fn"], _S.groups["A"]["tn"]) == (5, 25), "Prose: group A rejected repayment and default counts")
+    check((_S.groups["B"]["fn"], _S.groups["B"]["tn"]) == (20, 40), "Prose: group B rejected repayment and default counts")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     parity_gap_str = fmt(parity_gap, precision=2, commas=False)
@@ -982,6 +984,12 @@ class FairnessZTest:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(z > z_critical, "z must exceed the critical value to reject H0")
     check(z_small < z_critical, "the same gap on the small sample must not reach the critical value")
+    check(n_a == n_b == 100, "Prose: 100 per group")
+    check(p_a == 0.70, "Prose: First group approval 0.70")
+    check(p_b == 0.40, "Prose: Second group approval 0.40")
+    check(round(z_critical, 2) == 1.96, "Prose: 95 percent critical value 1.96")
+    check(math.erfc(abs(z) / math.sqrt(2)) < 0.001, "Prose: two-sided p below 0.001")
+    check(2 * n_small == 20, "Prose: 20 applications in the small example")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     z_str = fmt(z, precision=2, commas=False)
@@ -996,7 +1004,7 @@ class FairnessZTest:
 
 With `{python} FairnessZTest.z_math` (far exceeding critical value $\ConfidenceCriticalQuantile = 1.96$, the value the statistic exceeds in magnitude only 5 percent of the time when the null hypothesis holds), the test rejects $\StatisticalHypothesis_0$ and concludes the demographic parity violation is statistically significant at $\ObservedSignificanceLevel < 0.001$, where the p-value $\ObservedSignificanceLevel$ is the probability of a gap at least this large under $\StatisticalHypothesis_0$. A confidence interval reports the same evidence as a range of plausible gaps, the observed gap plus or minus the critical value times the gap's standard error, and it narrows only with the square root of the group sample sizes. For the loan example, the 95 percent interval on the `{python} FairnessZTest.gap_str` gap runs from `{python} FairnessZTest.ci_low_str` to `{python} FairnessZTest.ci_high_str`, whereas the same rates on `{python} FairnessZTest.n_small_str` applicants per group give only `{python} FairnessZTest.z_small_math`, below the critical value. A test of equal opportunity compares true positive rates across groups among applicants with $\TrueOutcome=1$. Equalized odds also requires comparing false positive rates among applicants with $\TrueOutcome=0$.
 
-Statistical significance does not establish the severity or acceptability of a disparity. Even a small rate difference can affect many people at fleet scale; the decision depends on the consequences and approved criteria as well as magnitude. Conversely, as the `{python} FairnessZTest.n_small_str`-applicant case shows, large disparities in small samples may not reach statistical significance but still warrant investigation or intervention. A significant gap also says nothing about its cause, the question that @sec-responsible-ai-causal-fairness addresses.
+Statistical significance does not establish the severity or acceptability of a disparity. Even a small rate difference can affect many people at fleet scale; the decision depends on the consequences and approved criteria as well as magnitude. Conversely, as the case with `{python} FairnessZTest.n_small_str` applicants per group shows, large disparities in small samples may not reach statistical significance but still warrant investigation or intervention. A significant gap also says nothing about its cause, the question that @sec-responsible-ai-causal-fairness addresses.
 
 #### Intersectional fairness {#sec-responsible-ai-intersectional-fairness-af99}
 
@@ -1025,6 +1033,8 @@ class GenderShadesIntersection:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(30 < gap_pp < 40, f"Gender Shades IBM light-male vs dark-female gap should be about 34 points, got {gap_pp:.1f}")
+    check(round(light_male_pct, 1) == 99.7, "Prose: light_male_pct 99.7")
+    check(round(dark_female_pct, 1) == 65.3, "Prose: dark_female_pct 65.3")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     light_male_pct_str = fmt_percent(light_male_pct / 100, precision=1, commas=False, style='prose')
@@ -1077,12 +1087,45 @@ class GenderShadesReaudit:
     facepp_before, facepp_after = _df(rows, "Face++", "may2017"), _df(rows, "Face++", "aug2018")
     msft_before, msft_after = _df(rows, "Microsoft", "may2017"), _df(rows, "Microsoft", "aug2018")
     amazon_after, kairos_after = _df(rows, "Amazon", "aug2018"), _df(rows, "Kairos", "aug2018")
+    _audit = {(r["company"], r["subgroup"]): r for r in rows}
+    _paired = [r for r in rows if r["target"]]
+    _controls = [r for r in rows if not r["target"]]
+    _drops = {(r["company"], r["subgroup"]): r["error_may2017_pct"] - r["error_aug2018_pct"] for r in rows if r["error_may2017_pct"] is not None}
+    _others = [r["error_aug2018_pct"] for r in _controls if r["subgroup"] != "darker female"]
+    _source = viz.load_series("vol2/16_responsible_ai/data/gender_shades_audit.csv").provenance["source"]
+    _by_company = [
+        (_drops[c, "darker female"], _drops[c, "darker male"], _drops[c, "lighter female"], _drops[c, "lighter male"])
+        for c, _drops in zip(("IBM", "Face++", "Microsoft"), [_drops] * 3)
+    ]
+    _other_pairs = [r for r in _paired if r["subgroup"] != "darker female"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs((100 - ibm_df_acc_ref) - ibm_before) < 0.05, "Series IBM darker-female error must match the registry accuracy.")
     check(abs(facepp_df_err_ref - facepp_before) < 0.05, "Series Face++ darker-female error must match the registry.")
     check(ibm_after < ibm_before and facepp_after < facepp_before and msft_after < msft_before, "Prose says every named company improved.")
     check(min(amazon_after, kairos_after) > max(facepp_after, msft_after), "Prose says unnamed companies trailed the improved ones.")
+    check("April-May 2017" in _source, "Prose: original spring 2017 audit")
+    check("August 2018" in _source, "Prose: August 2018 re-audit")
+    check(
+        len(rows) == len(_audit) == 5 * 4 == len({r["company"] for r in rows}) * 4 == len({r["subgroup"] for r in rows}) * 5,
+        "Prose: five companies by four subgroups",
+    )
+    check({r["company"] for r in _paired} == {"IBM", "Microsoft", "Face++"}, "Prose: three original companies")
+    check(all(r["error_may2017_pct"] is None for r in _controls), "Prose: controls first measured in 2018")
+    check(all(d > max(rest) for d, *rest in _by_company), "Prose: largest reduction within each company for darker women")
+    check(round(ibm_after, 1) == 17.0, "Prose: ibm_after 17.0")
+    check(round(facepp_after, 1) == 4.1, "Prose: facepp_after 4.1")
+    check(round(msft_before, 1) == 20.8, "Prose: msft_before 20.8")
+    check(round(msft_after, 1) == 1.5, "Prose: msft_after 1.5")
+    check(round(amazon_after, 1) == 31.4, "Prose: amazon_after 31.4")
+    check(round(kairos_after, 1) == 22.5, "Prose: kairos_after 22.5")
+    check(round(_err(rows, "Face++", "darker male", "may2017"), 1) == 0.7, "Prose: Face++ darker men may2017 0.7")
+    check(round(_err(rows, "Face++", "darker male", "aug2018"), 1) == 1.3, "Prose: Face++ darker men aug2018 1.3")
+    check(round(max(_others)) == 7, "Prose: control subgroup maximum about seven")
+    check(
+        sum(r["error_aug2018_pct"] < 1 and r["error_aug2018_pct"] < r["error_may2017_pct"] for r in _other_pairs) > len(_other_pairs) / 2,
+        "Prose: majority of other paired errors fall to less than one percent",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ibm_before_str, ibm_after_str = fmt(ibm_before, precision=1), fmt(ibm_after, precision=1)
@@ -1283,6 +1326,7 @@ class FairnessGapCalc:
     check(tpr_gap == 30, f"TPR gap: {tpr_gap}")
     check(fpr_gap == 0, f"FPR gap: {fpr_gap}")
     check(ppv_gap == 7, f"PPV gap: {ppv_gap}")
+    check(a_fpr_frac == b_fpr_frac == 0.20, "Prose: both false positive rates exactly 20 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     approval_gap_pp_str = fmt_pp(approval_gap, precision=0, style="symbol")
@@ -1403,6 +1447,10 @@ class FairnessTaxAnalysis:
     )
     check(abs(acc_constrained - _S.constrained_accuracy) < 1e-9, "Derived parity accuracy must match scenario")
     check(abs(fairness_tax - 4.0) < 0.01, f"Expected 4.0 pp fairness tax, got {fairness_tax}")
+    check(round(group_a_approval_pct) == 80, "Prose: group_a_approval_pct 80 percent")
+    check(round(group_b_approval_unconstrained_pct) == 60, "Prose: group_b_approval_unconstrained_pct 60 percent")
+    check(round(acc_baseline) == 85, "Prose: acc_baseline 85 percent")
+    check(round(acc_constrained) == 81, "Prose: acc_constrained 81 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     acc_unconstrained_pct_str = fmt_percent(round(acc_baseline) / 100, precision=0, commas=False, style='prose')
@@ -2257,6 +2305,9 @@ class UnlearningCostAnalysis:
     check(20 < full_time_days < 60, f"Full retrain should take about a month, got {full_time_days:.1f} days")
     check(abs(single_fp16_weights.to(GB).magnitude - 350.0) < 1.0, "Unexpected FP16 checkpoint size")
     check(abs(sisa_fp16_weights.to(TB).magnitude - 35.0) < 0.1, "Unexpected 100-shard FP16 weight footprint")
+    check(round(full_cost_m, 1) == 4.6, "Prose: full run 4.6 million dollars")
+    check(round(sisa_cost_m * 1000) == 46, "Prose: shard cost 46 thousand dollars")
+    check(1 - (1 - 1 / n_shards) ** deletion_requests_per_day >= 0.95, "Prose: nearly all shards touched (at least 95 percent expected coverage)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     from mlsysim.fmt import (
@@ -3268,11 +3319,44 @@ class DriverlessExposure:
     injury = _bench(rates, "Any-injury-reported")
     fatal = _bench(rates, "Any Fatal (Dynamic)")
     implied_injury_count = injury["waymo_ipmm"] * last["cumulative_ro_miles_millions"]
+    _month = {r["data_through"]: r for r in miles}
+    first, last = _month["2024-06"], _month["2026-06"]
+    _distance = [r["cumulative_ro_miles_millions"] for r in miles]
+    _series = viz.load_series("vol2/16_responsible_ai/data/waymo_vs_human_benchmark.csv")
+    _locator = _series.provenance["locator"]
+    _shown = [_bench(rs, b) for (b, label), rs in zip(outcomes, [rates] * len(outcomes))]
+    _mile_source = viz.load_series("vol2/16_responsible_ai/data/waymo_rider_only_miles.csv").provenance["source"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(implied_injury_count - injury["waymo_count"]) / injury["waymo_count"] < 0.02, "Rate times final miles must reproduce the injury count.")
     check(injury["waymo_hi"] < injury["bench_lo"], "Prose says the injury rate is below the benchmark beyond the confidence intervals.")
     check(10 <= growth <= 14, f"Prose says about twelvefold in two years, got {growth:.1f}.")
+    check("June 2024 to June 2026" in _mile_source, "Prose: mileage release window June 2024 to June 2026")
+    check(
+        last["cumulative_ro_miles_millions"] + first["cumulative_ro_miles_millions"] > 2 * _month["2025-06"]["cumulative_ro_miles_millions"],
+        "Prose: second year adds more miles than first",
+    )
+    check(all(r["waymo_ipmm"] < r["bench_ipmm"] for r in _shown), "Prose: all plotted rates below benchmark")
+    check(
+        [r["data_through"] for r in miles] == sorted(_month) and (min(_month), max(_month)) == ("2024-06", "2026-06"),
+        "Prose: unique chronological June 2024 to June 2026 window",
+    )
+    check("-202606-" in _locator, "Prose: benchmark through June 2026")
+    check(all(a < b for a, b in zip(_distance, _distance[1:])), "Prose: cumulative mileage rises")
+    check(round(first["cumulative_ro_miles_millions"]) == 22, "Prose: first about 22 million")
+    check(round(last["cumulative_ro_miles_millions"]) == 271, "Prose: last about 271 million")
+    check(len(outcomes) == len({b for b, label in outcomes}) == 5, "Prose: five distinct plotted outcomes")
+    check(round(_bench(rates, "Police-reported")["waymo_ipmm"], 1) == 1.4, "Prose: Police-reported crash waymo_ipmm about 1.4")
+    check(round(_bench(rates, "Police-reported")["bench_ipmm"], 1) == 5.6, "Prose: Police-reported crash bench_ipmm about 5.6")
+    check(round(_bench(rates, "Any-injury-reported")["waymo_ipmm"], 2) == 0.67, "Prose: Any injury waymo_ipmm about 0.67")
+    check(round(_bench(rates, "Any-injury-reported")["bench_ipmm"], 1) == 3.8, "Prose: Any injury bench_ipmm about 3.8")
+    check(round(_bench(rates, "Any Airbag Deployment")["waymo_ipmm"], 2) == 0.29, "Prose: Airbag deployment waymo_ipmm about 0.29")
+    check(round(_bench(rates, "Any Airbag Deployment")["bench_ipmm"], 1) == 1.6, "Prose: Airbag deployment bench_ipmm about 1.6")
+    check(round(_bench(rates, "Suspected Serious Injury+")["waymo_ipmm"], 3) == 0.011, "Prose: Serious injury or worse waymo_ipmm about 0.011")
+    check(round(_bench(rates, "Suspected Serious Injury+")["bench_ipmm"], 2) == 0.21, "Prose: Serious injury or worse bench_ipmm about 0.21")
+    check(round(_bench(rates, "Any Fatal (Dynamic)")["waymo_ipmm"], 3) == 0.007, "Prose: Fatal waymo_ipmm about 0.007")
+    check(round(_bench(rates, "Any Fatal (Dynamic)")["bench_ipmm"], 3) == 0.037, "Prose: Fatal bench_ipmm about 0.037")
+    check(round(fatal["waymo_ipmm"] * last["cumulative_ro_miles_millions"]) == fatal["waymo_count"], "Prose: fatal count at that exposure")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     first_miles_str = fmt_int(round(first["cumulative_ro_miles_millions"]))
@@ -3675,6 +3759,9 @@ class AutomationBias:
     check(0 < fail_prob < 1, "Accepted-error failure probability must be a fraction")
     check(sensitivity < 1, "Rubber-stamped AI errors keep sensitivity below 100 percent")
     check(alpha_low < alpha < alpha_high, "Representative automation-bias rate should sit inside the range.")
+    check(s_human > 0.5, "Prose: unaided sensitivity exceeds half")
+    check(alpha > 0.5, "Prose: most misses accepted")
+    check(0 < sensitivity - s_ai <= 0.05, "Prose: positive gain of at most five percentage points")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     _fail_prob = fmt(fail_prob, precision=3, commas=False)
@@ -3989,6 +4076,11 @@ class RepresentationTax:
     from mlsysim.fmt import fmt_usd, check
 
     check(acquisition_total_m == 125, "Expected $125M acquisition total")
+    check(round(subgroup_acc) < round(overall_acc), "Prose: lower displayed subgroup accuracy")
+    check(round(100 * overhead_low) == 30, "Prose: low overhead 30 percent")
+    check(round(harmonized_low_m, 1) == 162.5, "Prose: low total 162.5 million")
+    check(round(100 * overhead_high) == 50, "Prose: high overhead 50 percent")
+    check(round(harmonized_high_m, 1) == 187.5, "Prose: high total 187.5 million")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     from mlsysim.fmt import fmt, fmt_count, fmt_percent, fmt_usd

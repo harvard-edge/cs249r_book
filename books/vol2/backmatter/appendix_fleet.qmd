@@ -82,6 +82,7 @@ class FleetStateRule:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ckpt_bpp == weight_bpp + optim_bpp, "Checkpoint = BF16 weights + FP32 optimizer state")
+    check(state_bpp > ckpt_bpp, "Training includes gradient storage absent from the checkpoint")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     state_bpp_str = fmt(state_bpp, precision=0, commas=False)
@@ -158,6 +159,8 @@ class FleetNumbersHighlights:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the appendix reports these reference values directly.
+    check(nvlink_to_ib > 1, "Displayed NVLink speedup exceeds parity")
+    check(n_ref_gpus == 1024, "Cluster size matches the 1024 GPU efficiency profile")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_to_ib_ratio_mult_str = fmt_multiple(nvlink_to_ib, precision=0, commas=False)
@@ -220,6 +223,8 @@ class FleetQuickRef:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the table reports these reference values directly.
+    check(round(Systems.Clusters.Frontier_8K.total_accelerators / 1000) == 8, "First MTBF cluster rounds to 8K")
+    check(round(Systems.Clusters.Mega_100K.total_accelerators / 1000) == 100, "Second MTBF cluster rounds to 100K")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_b_str = fmt_params(Models.Language.GPT3.parameters, scale="B", precision=0, commas=False)
@@ -282,6 +287,7 @@ class FleetInvariantNumbers:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the appendix reports these reference values directly.
+    check(8 <= nvlink_to_ib_ratio.to('').magnitude < 10, "NVLink gap approaches a decade from below")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_to_ib_ratio_mult_str = fmt_multiple(nvlink_to_ib_ratio.to("").magnitude, precision=0, commas=False)
@@ -316,7 +322,7 @@ The bandwidth-optimal Ring AllReduce algorithm transfers $2(\AcceleratorCount-1)
 
 ### Communication numbers {.unnumbered}
 
-Whether a parallelism strategy can exchange activations on every layer or must amortize gradient updates across microbatches depends on which tier of the network hierarchy its traffic crosses. Each step down the hierarchy trades lower per-link bandwidth and higher one-way latency for larger physical reach across racks and data centers.
+Whether a parallelism strategy can exchange activations on every layer or must amortize gradient updates across microbatches depends on which tier of the network hierarchy its traffic crosses. Leaving the node for links across racks and data centers trades lower per-link bandwidth and higher one-way latency for larger physical reach.
 
 ```{python}
 #| echo: false
@@ -353,6 +359,23 @@ class FleetCommNumbers:
         Hardware.Cloud.H100.nvlink.bandwidth_per_direction < Hardware.Cloud.H100.nvlink.bandwidth
         and Hardware.Cloud.TPUv5p.nvlink.bandwidth_per_direction < Hardware.Cloud.TPUv5p.nvlink.bandwidth,
         "All rows in @tbl-fleet-bandwidth-hierarchy must report per-direction bandwidth",
+    )
+    check(nvlink_to_ib > 1, "Displayed ratio shows a drop at the NDR boundary")
+    check(
+        Systems.Fabrics.InfiniBand_NDR.latency
+        < Systems.Fabrics.InfiniBand_HDR.latency
+        < Systems.Fabrics.RoCE_100G.latency
+        < Systems.Fabrics.Ethernet_100G.latency
+        < cross_dc_latency,
+        "Transit latency increases down the latency table",
+    )
+    check(
+        round((Systems.Fabrics.Ethernet_100G.latency / Systems.Fabrics.InfiniBand_NDR.latency).to('').magnitude) > 1,
+        "TCP transit is slower than NDR after rounding",
+    )
+    check(
+        round((Systems.Fabrics.Ethernet_100G.latency / Systems.SwitchFabric.AlphaNdr).to('').magnitude) > 1,
+        "TCP exceeds the NDR launch time after rounding",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -442,6 +465,15 @@ class FleetComputationNumbers:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the table reports these reference values directly.
+    check(
+        round(100 * ReferenceStats.TrainingScaleProfiles.Eff32Gpu)
+        > round(100 * ReferenceStats.TrainingScaleProfiles.Eff256Gpu)
+        > round(100 * ReferenceStats.TrainingScaleProfiles.Eff1024Gpu)
+        > round(100 * ReferenceStats.TrainingScaleProfiles.Eff8192Gpu),
+        "Displayed scaling efficiency declines at every step",
+    )
+    check(ReferenceStats.TrainingScaleProfiles.Eff32Gpu >= 0.90, "Small job retains at least nine tenths of ideal scaling")
+    check(Literature.Training.MfuLow < Literature.Training.MfuHigh, "MFU range has an upper endpoint above its lower endpoint")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mfu_range_str = fmt_percent_range(Literature.Training.MfuLow, Literature.Training.MfuHigh, precision=0, commas=False, style='prose')
@@ -514,6 +546,10 @@ class FleetMtbfTable:
     check(
         0 < no_failure_100k_24h < 1 - failure_display_floor, "The failure probability must exceed the displayed bound while survival remains possible"
     )
+    check(Systems.Reliability.Gpu.mttf_hours >= 2 * HOURS_PER_YEAR, "Individual GPU lifetime spans years")
+    check(1 * hour <= mtbf_8192_h < 24 * hour, "Thousands of GPUs bring the interval into hours")
+    check(mtbf_256_h >= 2 * HOURS_PER_DAY * hour, "Hundreds of GPUs allow multiple days between failures")
+    check(1 * minute <= mtbf_100k_h < 1 * hour, "Large fleet failure interval falls below an hour")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mtbf_256_hours_str = fmt_time(mtbf_256_h.to(hour).magnitude, 'hour', precision=1, commas=False)
@@ -650,6 +686,29 @@ class FleetOverheadBudget:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the table reports these reference values directly.
+    check(
+        round(100 * Ops.TrainingRunOverheads.FailureRecovery)
+        > max(
+            round(100 * Ops.TrainingRunOverheads.Checkpoint),
+            round(100 * Ops.TrainingRunOverheads.Maintenance),
+            round(100 * Ops.TrainingRunOverheads.PipelineBubble),
+        ),
+        "Recovery leads all other displayed overheads without a tie",
+    )
+    check(
+        sum(
+            round(100 * float(fmt(x, precision=2, commas=False)))
+            for x in (
+                Ops.TrainingRunOverheads.PipelineBubble,
+                Ops.TrainingRunOverheads.Checkpoint,
+                Ops.TrainingRunOverheads.FailureRecovery,
+                Ops.TrainingRunOverheads.Maintenance,
+                retained_share,
+            )
+        )
+        == 100,
+        "Displayed overhead subtraction balances at caption precision",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pipeline_pct_str = fmt_percent(Ops.TrainingRunOverheads.PipelineBubble, precision=0, commas=False, style='symbol')
@@ -706,6 +765,13 @@ class FleetPowerNumbers:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the tables report these reference values directly.
+    check(
+        Infrastructure.FacilityCooling.LiquidCooled.pue < min(Infrastructure.FacilityCooling.BestAir.pue, Infrastructure.FacilityCooling.Typical.pue),
+        "Liquid cooling uniquely minimizes PUE",
+    )
+    check(1 <= Infrastructure.FacilityCooling.LiquidCooled.pue <= 1.10, "Liquid facility load within ten percent of IT load")
+    check(tenk_it_power.to(MW).magnitude == round(tenk_it_power.to(MW).magnitude), "Whole MW result preserves the table equality")
+    check(Infrastructure.FacilityCooling.Typical.metadata.provenance.id.endswith('-2022'), "Typical profile cites the 2022 survey")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rack_trad_kw_str = fmt_power(Infrastructure.Racks.Traditional.power_kw * kilowatt, unit=kilowatt, precision=0, commas=False)
@@ -885,6 +951,9 @@ class FleetScalingCalloutRecap:
         abs(implied - (observed * baseline * baseline_eff) / target) < 1e-12,
         "Overall scaling efficiency must equal baseline efficiency times relative step-up",
     )
+    check(baseline == 1024, "Baseline size matches the 1024 GPU efficiency profile")
+    check(target > baseline, "Target fleet is larger")
+    check(0 < relative_eff < 1, "Scale up loses efficiency")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     scaling_callout_baseline_gpus_str = fmt(baseline, precision=0)
@@ -982,6 +1051,18 @@ class FleetAmdahlOverheadRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the callout reports these reference values directly.
+    check(
+        2
+        <= 1
+        / (
+            Ops.TrainingRunOverheads.PipelineBubble
+            + Ops.TrainingRunOverheads.Checkpoint
+            + Ops.TrainingRunOverheads.FailureRecovery
+            + Ops.TrainingRunOverheads.Maintenance
+        )
+        <= 5,
+        "Treating all four overheads as serial gives a fewfold ceiling",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pipeline_pct_str = fmt_percent(Ops.TrainingRunOverheads.PipelineBubble, precision=0, commas=False, style='prose')
@@ -1068,6 +1149,10 @@ class FleetCommCompRatio:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(rho_7b > 0.1, "7B comm ratio must be nontrivial")
     check(rho_350m > 0.01, "350M comm ratio must be nontrivial")
+    check(Systems.Clusters.Research_256.total_accelerators == 256, "Worked ring uses 256 ranks")
+    check(round(Models.Language.BERT_Large.parameters.to(param).magnitude / 1e6) == 340, "Small model rounds to 340 million parameters")
+    check(round(rho_350m) == 3, "Small model AllReduce rounds to triple compute time")
+    check(rho_7b < 1, "Compute takes longer in the large model comparison")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dp_gpu_count_str = fmt(Systems.Clusters.Research_256.total_accelerators, precision=0, commas=False)
@@ -1144,6 +1229,7 @@ class FleetEffectiveFlops:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the callout reports these reference values directly.
+    check(n_gpus == 1024, "Fleet matches the 1024 GPU scaling factor")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     _peak_tflop_per_s_str = fmt_qty_int(peak_1024_qty, TFLOP / second, commas=True)
@@ -1225,6 +1311,15 @@ class FleetThermalRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(pue_savings_annual_usd > 1e6, "Prose: the PUE gap at the reference IT load is worth millions of dollars per year")
+    check(Infrastructure.Racks.Traditional.power_kw <= Infrastructure.AIR_COOLING_LIMIT_KW, "Traditional rack fits the air cooling budget")
+    check(rack_ratio > 1, "Current AI racks draw more than traditional racks")
+    check(
+        max(Infrastructure.FacilityCooling.BestAir.pue, Infrastructure.FacilityCooling.LiquidCooled.pue)
+        < min(pue_industry_avg, Infrastructure.FacilityCooling.Legacy.pue),
+        "Both cooling examples beat both survey averages",
+    )
+    check(Infrastructure.FacilityCooling.Typical.metadata.provenance.id.endswith('-2022'), "Industry profile cites the 2022 survey")
+    check(Infrastructure.FacilityCooling.Legacy.metadata.provenance.id.endswith('-2023'), "Industry profile cites the 2023 survey")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rack_trad_kw_str = fmt_power(Infrastructure.Racks.Traditional.power_kw * kilowatt, unit=kilowatt, precision=0, commas=False)
@@ -1342,6 +1437,8 @@ class FleetSummaryRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the summary restates reference values directly.
+    check(round(nvlink_to_ib_ratio.to('').magnitude) > 1, "Rounded NVLink advantage exceeds parity")
+    check(n_ref_gpus == 1024, "Summary cluster matches the 1024 GPU efficiency profile")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_to_ib_ratio_mult_str = fmt_multiple(nvlink_to_ib_ratio.to("").magnitude, precision=0, commas=False)

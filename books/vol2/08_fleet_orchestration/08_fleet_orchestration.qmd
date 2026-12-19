@@ -142,6 +142,16 @@ class JobSizeMix:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.8 <= single_job_share <= 0.9 and single_time_share < 0.005, "Prose: most jobs are single-GPU and use almost no GPU time.")
     check(large_job_share < 0.06 and large_time_share > 0.9, "Prose: a few percent of jobs hold over 90 percent of GPU time.")
+    check(
+        'March-August 2023' in load_series("vol2/08_fleet_orchestration/data/acme_kalos_job_sizes.csv").provenance["locator"],
+        "Prose: Kalos window March to August 2023",
+    )
+    check(large_threshold == 256, "Prose: shading starts at 256 GPUs")
+    check(round(100 * single_job_share) == 86, "Prose: 86 percent at one GPU")
+    check(sum(r["jobs"] for r in rows if r["gpu_num"] <= 128) / job_count > 0.95, "Prose: over 95 percent by 128 GPUs")
+    check(sum(r["gpu_seconds"] for r in rows if r["gpu_num"] <= 128) / _gpu_s < 0.05, "Prose: below 5 percent through 128 GPUs")
+    check({256, 504, 512, 1024} <= {r["gpu_num"] for r in rows if r["gpu_seconds"] > 0}, "Prose: GPU time rises at each named step")
+    check(max(r["gpu_num"] for r in rows if r["gpu_seconds"] > 0) == 1024, "Prose: last GPU-time step at 1024")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     job_count_str = fmt_int(job_count)
@@ -267,6 +277,10 @@ class ClusterEconomicsContext:
     check(abs(annual_waste_m - 52.56) < 0.01, f"Expected $52.56M annual waste, got {annual_waste_m}")
     check(abs(deadlock_hours_per_daily_gain - 7.2) < 0.01, f"Expected ~7 h of deadlock per day of gain, got {deadlock_hours_per_daily_gain}")
     check(0 < gang_missing_gpus < gang_held_gpus, "partial gang must hold most but not all of its GPUs")
+    check(abs(util_high - util_low - idle_fraction) < 1e-9, "Prose: idle share equals utilization gap")
+    check(a100_mem == h100_mem, "Prose: A100 and H100 have equal HBM")
+    check(gang_held_gpus + gang_missing_gpus == gang_job_gpus, "Prose: held plus missing fills reference gang")
+    check(abs(gang_idle_burn - gang_held_gpus * gpu_hour_cost_usd) < 1e-8, "Prose: one hour of held GPUs at chapter rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cluster_size_str = fmt(cluster_size, precision=0)
@@ -501,6 +515,15 @@ class DrfAllocation:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(dom_a - dom_b) < 1e-9, "Prose: both tenants reach the same dominant share")
     check(shares_b["cpu_cores"] < dom_b and shares_b["memory_gb"] < dom_b, "Prose: B's CPU and memory shares sit below its dominant share")
+    check(alloc_a["accelerators"] + alloc_b["accelerators"] == cap["accelerators"], "Prose: GPUs saturated")
+    check(alloc_a["network_gbps"] + alloc_b["network_gbps"] == cap["network_gbps"], "Prose: network saturated")
+    check(bundle_a["accelerators"] == 1, "Prose: one GPU per A replica")
+    check(bundle_b["accelerators"] == 2, "Prose: two GPUs per B worker")
+    check(alloc_a["cpu_cores"] != alloc_b["cpu_cores"], "Prose: CPU allocations differ")
+    check(alloc_a["memory_gb"] != alloc_b["memory_gb"], "Prose: memory allocations differ")
+    check(abs(shares_a["accelerators"] - dom_a) < 1e-9, "Prose: GPU fraction gives A dominant step")
+    check(abs(shares_b["accelerators"] - dom_b) < 1e-9, "Prose: GPU fraction gives B dominant step")
+    check(1.5 < count_a / count_b < 2.5, "Prose: roughly two A replicas per B worker")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cap_gpu_str = fmt(cap["accelerators"], precision=0)
     cap_cpu_str = fmt(cap["cpu_cores"], precision=0)
@@ -610,6 +633,11 @@ class FleetFragmentation:
         n_nodes == 64 and gpus_per_node == 8 and job_request == 6 and wasted_per_node == 2,
         "Prose states 64 nodes of 8 GPUs, 6-GPU jobs, and 2 stranded GPUs per node",
     )
+    check(_snapshot.nodes == 8, "Prose: eight snapshot nodes")
+    check(_snapshot.gpus_per_node == 8, "Prose: eight slots per row")
+    check(_snapshot.job_gpus == 8, "Prose: pending job needs eight GPUs")
+    check(_snapshot.free_slots == 19, "Prose: 19 free slots in drawn grid")
+    check(ib_ndr.bandwidth < h_h100.nvlink.bandwidth_per_direction, "Prose: external fabric is slower")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_gpus_str = fmt_count(total_gpus, label="GPU")
     effective_capacity_pct_str = fmt_percent(round(100 - frag_pct) / 100, precision=0, commas=False, style='prose')
@@ -1003,6 +1031,7 @@ class ReferenceCheckpoint:
     check(abs(ckpt_bpp.magnitude - (BYTES_FP16 + BYTES_FP32 + 2 * BYTES_FP32).magnitude) < 1e-9, "14 B/param = BF16 + FP32 master + two FP32 moments")
     check(abs(ckpt_bytes.to(TB).magnitude - 2.45) < 0.01, f"Expected 2.45 TB checkpoint, got {ckpt_bytes.to(TB)}")
     check(ref_system.count * ref_system.node.accelerators_per_node == ref_system.total_accelerators, "pods x GPUs/pod must equal the job size")
+    check(round(params.magnitude / 1e9) == 175, "Prose: 175B model")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ckpt_tb_str = fmt_memory(ckpt_bytes, unit=TB, precision=2, commas=False)
     job_gpus_str = fmt(ref_system.total_accelerators, precision=0)
@@ -1120,6 +1149,10 @@ class FleetTopologyInterconnect:
     check(round(xfer_slowdown) == 9, f"Prose shows a 9x NVLink-to-NDR transfer slowdown, got {xfer_slowdown:.2f}x")
     check(xfer_slowdown > 1, f"Expected IB slowdown > 1, got {xfer_slowdown}")
     check(oversub_lo_bw < oversub_hi_bw < ib_ndr.bandwidth, "oversubscribed share must fall below the port rate")
+    check(round(h_h100.nvlink.bandwidth_per_direction.to(GB / second).magnitude) == 450, "Prose: NVLink 450 GB/s")
+    check(round(ib_ndr.bandwidth.to(GB / second).magnitude) == 50, "Prose: NDR port 50 GB/s")
+    check(round(oversub_lo_bw.to(GB / second).magnitude, 1) == 12.5, "Prose: low endpoint 12.5 GB/s")
+    check(round(oversub_hi_bw.to(GB / second).magnitude) == 25, "Prose: high endpoint 25 GB/s")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_h100_perdir_gb_per_s_str = fmt_bandwidth(
         h_h100.nvlink.bandwidth_per_direction, unit=GB / second, precision=0
@@ -1230,6 +1263,11 @@ class TopologyPlacement:
     check(speedup == 4.8, f"Expected 4.8, got {speedup}")
     # 2026-09-28: constructed times must respect the stated ring payload and port.
     check(lat_optimal >= ring_lower_bound, "Illustrative AllReduce cannot exceed the endpoint bandwidth bound")
+    check(n_gpus == 64, "Prose: 64 GPUs")
+    check(round((ring_bytes * n_gpus / (2 * (n_gpus - 1))).to(GB).magnitude, 1) == 0.5, "Prose: 0.5 GB gradient")
+    check(round(lat_rack.to(ms).magnitude) == 85, "Prose: rack-aware 85 ms")
+    check(round(lat_rail.to(ms).magnitude) == 40, "Prose: rail-optimized 40 ms")
+    check(lat_random > lat_rack > lat_rail > lat_optimal, "Prose: each successive placement cuts latency")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     random_placement_latency_ms_str = fmt_time(lat_random, ms, precision=0, commas=False)
     rack_aware_latency_ms_str = fmt_time(lat_rack, ms, precision=0, commas=False)
@@ -1653,6 +1691,8 @@ class ElasticNodeRange:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(min_sys.node.accelerators_per_node == tp_degree, "both tiers must use the same node size")
     check(min_sys.count < max_sys.count, "minimum scale must be below maximum scale")
+    check(min_sys.total_accelerators == 256, "Prose: policy starts at 256 GPUs")
+    check(max_sys.total_accelerators == 1024, "Prose: policy ends at 1024 GPUs")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tp_degree_str = fmt(tp_degree, precision=0)
     max_nodes_str = fmt(max_sys.count, precision=0)
@@ -1743,6 +1783,14 @@ class ElasticScalingCurve:
     check(rows[-1]["bub"] > rows[-1]["tp"], "pipeline bubble should dominate losses at the top of the sweep")
     for _a, _b in zip(rows, rows[1:]):
         check(_a["tp"] >= _b["tp"], "prose says the tensor-parallel share never rises above its small-scale value")
+    check(round(model.parameters.magnitude / 1e9) == 175, "Prose: 175B reference job")
+    check(gpu_counts[-1] == 4096, "Prose: sweep ends at 4096 GPUs")
+    check(win_min == 256, "Prose: shading starts at 256 GPUs")
+    check(win_max == 1024, "Prose: shading ends at 1024 GPUs")
+    check(gpu_counts[-1] == 4 * win_max, "Prose: quadrupling from upper policy bound")
+    check(
+        rows[-1]["bub"] - rows[0]["bub"] > max(rows[-1]["tp"] - rows[0]["tp"], rows[-1]["dp"] - rows[0]["dp"]), "Prose: pipeline bubble grows fastest"
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tp_str = fmt(tp, precision=0, commas=False)
     pp_str = fmt(pp, precision=0, commas=False)
@@ -1971,6 +2019,13 @@ class ElasticScaling:
     check(abs(s3_phase2 - 35.7) < 0.2, f"S3 phase 2: expected ~35.7, got {s3_phase2}")
     check(abs(s3_work - 39.7) < 0.2, f"S3 total: expected ~39.7, got {s3_work}")
     check(elastic_trails_wait_pct_r == 38, f"trail: expected 38%, got {elastic_trails_wait_pct_r}")
+    check(s2_gpus == 512, "Prose: full request 512 GPUs")
+    check(s1_gpus == 128, "Prose: start with 128 GPUs")
+    check(s2_gpus == 2 * s3_gpus, "Prose: twice the step-up allocation")
+    check(
+        s3_work / (s1_gpus * wait_h + s3_gpus * (window_h - wait_h)) > s2_work / (s2_gpus * s2_run_h),
+        "Prose: elastic beats waiting per GPU-hour including resize",
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     es_s3p1_str = fmt(s3_phase1, precision=0, commas=False)
     es_s3p2_str = fmt(s3_phase2, precision=1, commas=False)
@@ -2061,6 +2116,7 @@ class IdleCostAnchors:
     check(abs(waste_low / MILLION - 87.6) < 0.05, "caption quotes $87.6M at 10K GPUs, 50% utilization")
     check(recovered > recovered_floor, "prose says 'recovers over' the floored value")
     check(abs(recovered - ClusterEconomicsContext.productive_gpu_gain * gpu_hour_usd * HOURS_PER_YEAR) < 1, "must match the opening 50 -> 80 gain")
+    check(round(100 * philly_util) == 52, "Prose: Philly mean 52 percent")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(n_gpus, precision=0)
     gpu_hour_usd_str = fmt_usd(gpu_hour_usd, precision=0, commas=False)
@@ -2267,6 +2323,7 @@ class PreemptionTax:
     check(20 < recovery_minutes < 21, f"Expected ~20 minutes, got {recovery_minutes:.2f}")
     check(40 < cost_per_event < 50, f"Expected ~$44 per event, got {cost_per_event:.1f}")
     check(250 < wasted_gpu_hours_per_day < 275, f"Expected ~261 GPU-hours a day, got {wasted_gpu_hours_per_day:.1f}")
+    check(gpus == 64, "Prose: 64-GPU fine-tuning run")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     recovery_duration_min_attr_str = fmt_time(recovery_duration, minute, precision=1, commas=False, style="word", attributive=True)
     gpu_hour_rate_usd_str = fmt_usd(gpu_hour_rate, precision=0, commas=False, per="GPU-hour")
@@ -2384,6 +2441,9 @@ class SpotTrainingEconomics:
     check(on_demand_cost == 344064, f"Expected on-demand cost 344064, got {on_demand_cost}")
     check(abs(spot_total_hours - 450.8) < 1e-9, f"Expected 450.8 hours, got {spot_total_hours}")
     check(abs(spot_total_cost - 161566.72) < 1e-2, f"Expected spot cost 161566.72, got {spot_total_cost}")
+    check(on_demand_rate == Infrastructure.Pricing.Fleet.GpuHourRef.rate.to(USD / hour).magnitude, "Prose: worked on-demand rate matches quoted rate")
+    check(spot_rate == Infrastructure.Pricing.Fleet.SpotGpuHourRef.rate.to(USD / hour).magnitude, "Prose: worked spot price matches quoted rate")
+    check(scenario.workload.parameters.magnitude < 175e9, "Prose: smaller than 175B")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     on_demand_rate_usd_str = fmt_usd(on_demand_rate, precision=0, commas=False, per="GPU-hour")
     spot_rate_usd_str = fmt_usd(spot_rate, precision=2, commas=False, per="GPU-hour")
@@ -2650,6 +2710,10 @@ class ClusterEconomicsMigRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the outputs restate registry specifications.
+    check(round(_mig["1g.10gb"].gpu_memory.to(GiB).magnitude) == 10, "Prose: 1g.10gb memory")
+    check(round(_mig["2g.20gb"].gpu_memory.to(GiB).magnitude) == 20, "Prose: 2g.20gb memory")
+    check(round(_mig["3g.40gb"].gpu_memory.to(GiB).magnitude) == 40, "Prose: 3g.40gb memory")
+    check(round(_mig["7g.80gb"].gpu_memory.to(GiB).magnitude) == 80, "Prose: 7g.80gb memory")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_mem_gb_str = fmt_memory_capacity(Hardware.Cloud.A100.memory.capacity, unit=GiB, precision=0, commas=False)
@@ -2771,6 +2835,12 @@ class GpuSharingDensity:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(mig_dark_ratio - shared_dark_ratio) < 0.01, "prose says MIG and MPS both leave ~35 percent dark")
     check(min_gpus_large == 5, "prose says 'at least five GPUs' for 175B FP16 weights")
+    check(round(a100_mem.to(GB).magnitude) == 80, "Prose: 80 GB admission budget")
+    check(round(small_footprint.to(GB).magnitude) == 26, "Prose: 26 GB exclusive footprint")
+    check(round(shared_mem.to(GB).magnitude) == 52, "Prose: 52 GB shared footprint")
+    check(tenants == 2, "Prose: two tenants")
+    check(round(scenario.large_model.parameters.magnitude / 1e9) == 175, "Prose: 175B large model")
+    check(small_weights < small_footprint, "Prose: weights leave room for cache and activations")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_mem_gb_str = fmt_memory_capacity(a100_mem, unit=GB, precision=0, commas=False)
     small_model_b_str = fmt_params(small_model.parameters, precision=0, commas=False)
@@ -2934,6 +3004,10 @@ class DiurnalGpuShift:
     check(serving_reclaimable - safety_buffer == reclaimed, f"Reclaimed mismatch: {serving_reclaimable - safety_buffer}")
     check(serving_avg < peak_demand < serving_peak, "peak demand must sit between the average and the reservation")
     check(serving_peak + training_fixed <= fleet, "serving reservation plus training base must fit in the fleet")
+    check(fleet == 1024, "Prose: 1024 GPU fleet")
+    check(serving_peak == 400, "Prose: 400 GPU reservation")
+    check(training_fixed == 618, "Prose: 618 GPU training base")
+    check(ds_unallocated == 6, "Prose: six GPUs of headroom")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ds_static_active_str = fmt(static_active, precision=0)
     ds_static_util_pct_str = fmt_percent(round(static_util_pct) / 100, precision=0, style='prose')
@@ -3513,6 +3587,14 @@ class DebugValueCalc:
     check(medium_job_total_gpus == 256, "Medium-job demand should match scenario")
     check(idle_a100_40_count == 153, f"Idle A100-40 count should follow allocation state, got {idle_a100_40_count}")
     check(a100_80_nodes == 50 and a100_40_nodes == 53 and v100_nodes == 50, "Inventory should map to node pools totaling 1,024 GPUs")
+    check(round(a100_80_memory.to(GiB).magnitude) == 80, "Prose: A100-80 capacity")
+    check(round(a100_40_memory.to(GiB).magnitude) == 40, "Prose: A100-40 capacity")
+    check(round(v100_memory.to(GiB).magnitude) == 32, "Prose: V100-32 capacity")
+    check(a100_40_alloc_after > a100_40_alloc_before, "Prose: positive A100-40 allocation change")
+    check(v100_alloc_after > v100_alloc_before, "Prose: positive V100 allocation change")
+    check(large_job_peak_memory <= a100_40_memory, "Prose: job fits smaller A100 pool")
+    check(len({p["active_before"] for p in _pools.values()}) == 1, "Prose: same activity before policy")
+    check(len({p["active_after"] for p in _pools.values()}) == 1, "Prose: same activity after policy")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     debug_productive_gain_str = fmt_int(debug_productive_gain, commas=False)

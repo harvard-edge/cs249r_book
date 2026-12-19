@@ -91,6 +91,26 @@ class FleetQuickCalc:
     check(fail_per_day > 1, "Should see multiple failures per day")
     check(allreduce_time > 1 * second, "AllReduce should take multiple seconds")
     check(carbon_ratio > 30, "Poland/Quebec ratio should be large")
+    check(n_gpus_large == 100_000, "Prose: Mega tier is 100,000 GPUs")
+    check(fail_large_per_day / HOURS_PER_DAY >= 2, "Prose: Mega averages at least two GPU failures hourly")
+    check(
+        round(model_params_b) * round(bf16_bytes) == round(grad_q.to(GB).magnitude), "Prose: Displayed billions times byte width equals displayed GB"
+    )
+    check(
+        round(n_gpus_carbon * round(tdp.to(watt).magnitude) * round(pue, 2) / 10**6, 2) == round(facility_power_q.to(MW).magnitude, 2),
+        "Prose: Printed TDP and PUE reproduce MW",
+    )
+    check(
+        round(
+            (round(facility_power_q.to(MW).magnitude, 2) * MW * hours_per_month * round(carbon_quebec.to(gram / kWh).magnitude) * (gram / kWh))
+            .to(metric_ton)
+            .magnitude,
+            1,
+        )
+        == round(co2_quebec.magnitude, 1),
+        "Prose: Printed grid factor reproduces Quebec tons",
+    )
+    check(n_gpus_carbon == 10_000, "Prose: Facility run uses the ten thousand GPU baseline of line 814")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_small_str = fmt_count(n_gpus_small, label="GPU")
@@ -202,6 +222,7 @@ class H100Recap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the outputs restate registry values.
+    check(round(Hardware.Cloud.H100.memory.capacity.to(GiB).magnitude) == 80, "Prose: H100 nameplate reads 80 GB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp16_tflop_per_s_str = fmt_flop_rate(Hardware.Cloud.H100.compute.peak_flops, unit=TFLOP / second, precision=0, commas=False)
@@ -264,6 +285,9 @@ class ArchetypeARecap:
     )
     check(ckpt_bpp == (BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE).to(byte).magnitude, "Resumable checkpoint must omit gradients")
     check(num_gpus == gpus_per_node * num_nodes, "Reference cluster must be nodes x accelerators per node")
+    check(round(params_q.to(param).magnitude / BILLION) == 175, "Prose: Reference model rounds to 175 billion parameters")
+    check(num_gpus == 1024, "Prose: Reference allocation has 1024 GPUs")
+    check(scenario.system.node.accelerator == Hardware.Cloud.H100, "Prose: Reference nodes use H100 accelerators")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(params_q, scale="B", precision=0, commas=False)
@@ -327,6 +351,27 @@ class ClusterConstants:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the outputs restate registry values.
+    check(Systems.Clusters.Research_256.total_accelerators == 256, "Prose: Research_256 matches the printed GPU tier")
+    check(Systems.Clusters.Production_2K.total_accelerators == 2048, "Prose: Production_2K matches the printed GPU tier")
+    check(Systems.Clusters.Frontier_8K.total_accelerators == 8192, "Prose: Frontier_8K matches the printed GPU tier")
+    check(Systems.Clusters.Mega_100K.total_accelerators == 100000, "Prose: Mega_100K matches the printed GPU tier")
+    check(Systems.Nodes.DGX_H100.accelerators_per_node == 8, "Prose: DGX has eight accelerators")
+    check(
+        Systems.Reliability.Gpu.mttf_hours / Systems.Clusters.Research_256.total_accelerators >= 2 * HOURS_PER_DAY,
+        "Prose: Research GPU interval spans multiple days",
+    )
+    check(
+        all(
+            count % Systems.Nodes.DGX_H100.accelerators_per_node == 0
+            for count in (
+                Systems.Clusters.Research_256.total_accelerators,
+                Systems.Clusters.Production_2K.total_accelerators,
+                Systems.Clusters.Frontier_8K.total_accelerators,
+                Systems.Clusters.Mega_100K.total_accelerators,
+            )
+        ),
+        "Prose: All four allocations fill whole DGX nodes without truncation",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     research_256_total_gpus_str, research_256_total_gpus_unit_str = _fmt_plain(Systems.Clusters.Research_256.total_accelerators, "GPUs")
@@ -425,6 +470,21 @@ class NetworkConstants:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
         1 < ib_over_pcie_latency < ib_over_nvlink_latency < roce_over_nvlink_latency, "Prose orders the latency cliff PCIe < NVLink < RoCE multiples"
+    )
+    check(
+        all(
+            100 <= bw.to(GB / second).magnitude < 1000
+            for bw in (Hardware.Cloud.V100.nvlink.bandwidth, Hardware.Cloud.A100.nvlink.bandwidth, Hardware.Cloud.H100.nvlink.bandwidth)
+        ),
+        "Prose: Aggregate NVLink rates are in the hundreds of GB/s",
+    )
+    check(5 <= nvlink_h100_ndr_ratio.to("").magnitude <= 20, "Prose: H100 one-way rate is within a factor of two of ten NDR ports")
+    check(Systems.Fabrics.Ethernet_400G.bandwidth.to(Gbps).magnitude == 400, "Prose: Nominal 400 GbE line rate")
+    check(Systems.Fabrics.Ethernet_800G.bandwidth.to(Gbps).magnitude == 800, "Prose: Nominal 800 GbE line rate")
+    check(Systems.Fabrics.RoCE_100G.bandwidth.to(Gbps).magnitude == 100, "Prose: Nominal 100 GbE line rate")
+    check(
+        wan_latency >= 100 * max(Systems.Fabrics.InfiniBand_NDR.latency, Systems.Fabrics.RoCE_400G.latency, Systems.Fabrics.Ethernet_100G.latency),
+        "Prose: WAN floor exceeds data center paths by at least two decades",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -570,6 +630,22 @@ class ReliabilityConstants:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the outputs restate registry values.
+    check(10_000 <= Systems.Reliability.Gpu.mttf_hours < 100_000, "Prose: GPU lifetime is in the ten-thousands of hours")
+    check(Systems.Nodes.DGX_H100.accelerators_per_node == 8, "Prose: Eight GPUs per server")
+    check(Systems.Nodes.DGX_H100.nics_per_node == 8, "Prose: Eight NICs per server")
+    check(
+        min(Systems.Reliability.Gpu.mttf_hours, Systems.Reliability.Nic.mttf_hours) >= 2 * 365 * HOURS_PER_DAY,
+        "Prose: GPU and NIC mean lifetimes span at least two years",
+    )
+    check(2 <= node_mttf_hours / 1000 < 10, "Prose: Thousand-node interruption interval is several single-digit hours")
+    check(
+        Systems.Clusters.Training_10K.count * Systems.Nodes.DGX_H100.accelerators_per_node == 10_000,
+        "Prose: Rail calculation spans ten thousand GPUs",
+    )
+    check(Scenarios.FullSystemFailures10K.n_devices == 10_000, "Prose: Shared-path comparison uses the same ten thousand GPUs")
+    check(len(Scenarios.FullSystemFailures10K.component_mttf) == 4, "Prose: Comparison has four subsystem classes")
+    check(Systems.Nodes.DGX_H100.nics_per_node == Systems.Nodes.DGX_H100.accelerators_per_node, "Prose: Each rail GPU has its own NIC")
+    check(Systems.Nodes.DGX_H100.series_psus == 0, "Prose: No power supply contributes a series failure term")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpu_mttf_hours_str, gpu_mttf_hours_unit_str = _fmt_plain(Systems.Reliability.Gpu.mttf_hours, "hours")
@@ -682,6 +758,14 @@ class CommModelConstants:
         Systems.SwitchFabric.AlphaNdr < Systems.Fabrics.InfiniBand_NDR.latency,
         "Single-hop collective launch α must remain below multi-hop end-to-end cluster transit",
     )
+    check(Systems.Fabrics.InfiniBand_NDR.bandwidth.to(Gbps).magnitude == 400, "Prose: NDR nominal rate is 400 gigabits per second")
+    check(hdr_alpha_lo_us < hdr_alpha_hi_us, "Prose: Displayed HDR endpoints form an ascending interval")
+    check(roce_alpha_lo_us < roce_alpha_hi_us, "Prose: Displayed RoCE endpoints form an ascending interval")
+    check(
+        Systems.Fabrics.Ethernet_100G.latency_us > max(ib_ndr_alpha_us, hdr_alpha_hi_us, roce_alpha_hi_us, Systems.Fabrics.InfiniBand_NDR.latency_us),
+        "Prose: TCP is slower than the listed RDMA paths",
+    )
+    check(Literature.Communication.RingAllreduceFactor == 2, "Prose: Ring traffic tends to twice the payload")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     IB_NDR_LATENCY_US_str, IB_NDR_LATENCY_US_unit_str = _fmt_plain(ib_ndr_alpha_us, "μs")
@@ -773,6 +857,35 @@ class SustainabilityConstants:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(wue_air_cooled == Infrastructure.WUE_AIR_COOLED, "Air-cooled WUE must match Infrastructure.WUE_AIR_COOLED (0.5 L/kWh)")
     check(wue_liquid < wue_air_cooled < wue_evaporative, "WUE tiers must strictly increase: liquid < air-cooled < evaporative")
+    check(Systems.Clusters.Training_10K.total_accelerators == 10_000, "Prose: Facility example uses ten thousand accelerators")
+    check(tenk_h100_it_power * (Infrastructure.FacilityCooling.Legacy.pue - 1) >= 2 * MW, "Prose: 2023 industry-average example adds multiple MW")
+    check(
+        Infrastructure.FacilityCooling.LiquidCooled.pue
+        < min(Infrastructure.FacilityCooling.BestAir.pue, Infrastructure.FacilityCooling.Typical.pue, Infrastructure.FacilityCooling.Legacy.pue),
+        "Prose: Liquid PUE is the unique minimum",
+    )
+    check(
+        Infrastructure.FacilityCooling.Legacy.pue > Infrastructure.FacilityCooling.LiquidCooled.pue,
+        "Prose: 2023 facility draws more than liquid cooling",
+    )
+    check(
+        Infrastructure.Grids.Norway.carbon_intensity_g_kwh
+        < Infrastructure.Grids.Quebec.carbon_intensity_g_kwh
+        < Infrastructure.Grids.France.carbon_intensity_g_kwh
+        < Infrastructure.Grids.EU_Avg.carbon_intensity_g_kwh
+        < Infrastructure.Grids.US_Avg.carbon_intensity_g_kwh
+        < Infrastructure.Grids.Poland.carbon_intensity_g_kwh,
+        "Prose: All six grid rows rise from Norway through Poland",
+    )
+    check(
+        min(Infrastructure.Racks.AI_Standard.power_kw, Infrastructure.Racks.AI_High.power_kw) >= 2 * Infrastructure.Racks.Traditional.power_kw,
+        "Prose: Both AI racks draw at least twice conventional power",
+    )
+    check(
+        min(Infrastructure.Racks.AI_Standard.power_kw, Infrastructure.Racks.AI_High.power_kw) > Infrastructure.AIR_COOLING_LIMIT_KW,
+        "Prose: Both AI examples exceed air capacity",
+    )
+    check(Infrastructure.Racks.AI_Standard.power_kw < Infrastructure.Racks.AI_High.power_kw, "Prose: High density exceeds typical AI rack power")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pue_liquid_cooled_str, pue_liquid_cooled_unit_str = _fmt_plain(Infrastructure.FacilityCooling.LiquidCooled.pue, "(ratio)")
@@ -976,6 +1089,17 @@ class CapacityConstants:
     check(abs(_shared_5_sum - 0.40) < 1e-9, "Shared-fleet 5-term overhead budget must sum to 40 percent")
     check(abs(_dedicated_goodput - 0.82) < 1e-9, "Dedicated-cluster out-of-step runtime goodput must equal 82 percent")
     check(abs(_shared_goodput - 0.65) < 1e-9, "Shared-fleet out-of-step runtime goodput must equal 65 percent")
+    check(0 < Literature.Training.MfuLow < Literature.Training.MfuHigh < 1, "Prose: Training utilization rises from low to high below peak")
+    check(
+        0
+        < ReferenceStats.TrainingScaleProfiles.Eff8192Gpu
+        <= min(ReferenceStats.TrainingScaleProfiles.Eff256Gpu, ReferenceStats.TrainingScaleProfiles.Eff1024Gpu)
+        <= max(ReferenceStats.TrainingScaleProfiles.Eff256Gpu, ReferenceStats.TrainingScaleProfiles.Eff1024Gpu)
+        <= ReferenceStats.TrainingScaleProfiles.Eff32Gpu
+        < 1,
+        "Prose: Scaling losses span all rows with extrema at 8192 and 32 GPUs",
+    )
+    check(Systems.Clusters.Frontier_8K.total_accelerators == 8192, "Prose: Effective count uses the 8192 GPU efficiency tier")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mfu_training_low_str, mfu_training_low_unit_str = _fmt_plain(Literature.Training.MfuLow, "(fraction)")
@@ -1105,6 +1229,15 @@ class UnitConstants:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the factors are pint unit definitions.
+    check(
+        tuple((1 * u).to(byte).magnitude for u in (KB, MB, GB, TB, PB)) == tuple(1000**i for i in range(1, 6)),
+        "Prose: All data aliases use powers of one thousand",
+    )
+    check(
+        round(Systems.Fabrics.InfiniBand_NDR.bandwidth.to(Gbps).magnitude)
+        == 8 * round(Systems.Fabrics.InfiniBand_NDR.bandwidth.to(GB / second).magnitude),
+        "Prose: Whole-number NDR displays preserve the eightfold conversion",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     byte_factor_str, byte_base_str = _fmt_unit_identity("byte")
@@ -1201,6 +1334,16 @@ class AssumptionsSummaryRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the outputs restate registry values.
+    check(
+        Systems.Clusters.Frontier_8K.total_accelerators * HOURS_PER_DAY / Systems.Reliability.Gpu.mttf_hours > 1,
+        "Prose: Frontier averages more than one GPU failure per day",
+    )
+    check(round(Systems.Fabrics.Ethernet_100G.latency_us / ib_ndr_alpha_us) > 1, "Prose: Rounded TCP multiple shows an NDR advantage")
+    check(
+        round(Infrastructure.Grids.Poland.carbon_intensity_g_kwh / Infrastructure.Grids.Norway.carbon_intensity_g_kwh) > 1,
+        "Prose: Rounded Poland to Norway multiple shows a difference",
+    )
+    check(Systems.Clusters.Frontier_8K.total_accelerators == 8192, "Prose: Recap fleet matches the 8192 GPU scaling profile")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_8k_gpus_str = fmt_count(Systems.Clusters.Frontier_8K.total_accelerators)

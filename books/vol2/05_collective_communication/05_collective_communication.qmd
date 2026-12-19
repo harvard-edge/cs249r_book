@@ -115,6 +115,7 @@ class GradSyncSignificance:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(gradient.to(GB).magnitude - 140) < 1, "70B BF16 gradient should be ~140 GB")
     check(abs(ring_time.to(second).magnitude - 5.6) < 0.1, "Ring AllReduce time should be ~5.6 s")
+    check((cluster_size - 1) / cluster_size >= 0.95, "Prose: ring sends nearly twice its buffer (within 5%)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gradient_gb_str = fmt_memory(gradient, unit=GB, precision=0, commas=False)
@@ -452,6 +453,9 @@ class AllReduceCost:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ring_total > 5000 * ms, f"AllReduce ({ring_total.to(ms).magnitude:.0f}ms) should be significant (>5s) for 70B BF16 model.")
     check(4000 < halved_saving_gpu_hours < 6000, f"Halved-AllReduce saving = {halved_saving_gpu_hours:.0f} GPU-hours, expected ~5,000")
+    check(gradient_qty == m.size_in_bytes(BYTES_FP16), "Prose: complete BF16 gradient")
+    check(scenario.bandwidth == ib_bw.bandwidth, "Prose: substitution uses the NDR port rate")
+    check(scenario.time_saved_fraction == 0.5, "Prose: halving exposed time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gradient_size_gb_str = fmt_memory(gradient_qty, unit=GB, precision=0, commas=False)
@@ -996,6 +1000,17 @@ class InterconnectAlphaBeta:
     check(nvlink_nstar > 500 * KB, "NVLink crossover should be several hundred KB — intra-node stays latency-bound up to large messages")
     check(ndr_alpha_lo <= ndr_alpha_anchor <= ndr_alpha_hi, "Registry NDR alpha must fall inside the tabulated NDR range")
     check(max(ndr_nstar, hdr_nstar, roce_nstar) < 100 * KB, "Prose: inter-node fabrics cross over below roughly 100 KB")
+    check(round(ndr_bw.to("Gbps").magnitude) == 400, "Prose: NDR row says 400 Gbps")
+    check(round(hdr_bw.to("Gbps").magnitude) == 200, "Prose: HDR row says 200 Gbps")
+    check(round(roce_bw.to("Gbps").magnitude) == 100, "Prose: ROCE row says 100 Gbps")
+    check(nvlink_nstar < 1000 * KB, "Prose: NVLink knee still in hundreds of KB")
+    check(ndr_alpha_hi < 5 * microsecond, "Prose: 5 μs slower than NDR range")
+    check(2 * nvlink_bw == Hardware.Cloud.H100.nvlink.bandwidth, "Prose: NVLink row uses half the bidirectional total")
+    check(scenario.alphas["NVLink"] == (nvlink_alpha_lo + nvlink_alpha_hi) / 2, "Prose: NVLink crossover uses the range midpoint")
+    check(scenario.alphas["HDR"] == (hdr_alpha_lo + hdr_alpha_hi) / 2, "Prose: HDR crossover uses the range midpoint")
+    check(scenario.alphas["PCIe Gen5"] == (pcie_alpha_lo + pcie_alpha_hi) / 2, "Prose: PCIe Gen5 crossover uses the range midpoint")
+    check(scenario.alphas["RoCE"] == (roce_alpha_lo + roce_alpha_hi) / 2, "Prose: RoCE crossover uses the range midpoint")
+    check(round((nvlink_bw / ndr_bw).to("").magnitude) == 9, "Prose: roughly ninefold one-way bandwidth gap")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_alpha_range_str = fmt_qty_range(nvlink_alpha_lo, nvlink_alpha_hi, microsecond, precision=0, commas=False)
@@ -1115,6 +1130,9 @@ class ChunkRegime:
     check(chunk_large < n_star, "1,024-rank chunk should sit below n*")
     check(ring_large > 3 * ring_small, "Large-group ring should be several times slower for the same bucket")
     check(abs((bytes_large / bytes_small).to_base_units().magnitude - 1) < 0.05, "Byte term should barely change with N")
+    check(n_large == 1024, "Prose: reference cluster has 1,024 GPUs")
+    check(alpha * beta == n_star, "Prose: worked knee equals the problem link product")
+    check(200 * n_star <= bucket < 1000 * n_star, "Prose: hundreds of single-transfer knees")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bucket_mb_str = fmt_memory(bucket, unit=MB, precision=0, commas=False)
     n_small_str = fmt(n_small, precision=0, commas=False)
@@ -1524,6 +1542,7 @@ class RingTrace:
     check(sorted(val for _, val in owned) == sorted(totals), "each GPU should own one fully reduced chunk")
     check(len(sr_cells) + len(ag_cells) == total_steps, "trace rows should cover all 2(N-1) steps")
     check(ag_held == [set(range(N))] * N, "AllGather should leave every GPU holding every chunk")
+    check(vectors == [[1, 5, 3, 7], [2, 6, 4, 8], [3, 7, 5, 9], [4, 8, 6, 10]], "Prose: four local vectors in rank order")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sr1_g0_str, sr1_g1_str, sr1_g2_str, sr1_g3_str = [MarkdownStr(c) for c in sr_cells[0]]
     sr2_g0_str, sr2_g1_str, sr2_g2_str, sr2_g3_str = [MarkdownStr(c) for c in sr_cells[1]]
@@ -1589,6 +1608,7 @@ class RingRoundScale:
     steps = calc_ring_allreduce_latency_steps(n_ranks)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(steps == 2 * (n_ranks - 1), f"Ring rounds = {steps}, expected 2(N-1)")
+    check((n_ranks - 1) / n_ranks >= 0.95, "Prose: nearly two payloads sent per rank (within 5%)")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ranks_str = fmt(n_ranks, precision=0, commas=True)
     steps_str = fmt(steps, precision=0, commas=True)
@@ -1692,6 +1712,7 @@ class TreeRoundCounts:
         check(2 ** int(math.log2(_n)) == _n, f"Tree model assumes a power-of-two group, got {_n}")
     check(round_ratio > 50, f"Tree should save well over an order of magnitude in rounds, got {round_ratio:.1f}")
     check(byte_ratio_small > 1, "Tree's full-message byte term should exceed ring's")
+    check(n_small == 8, "Prose: eight-GPU group")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_large_str = fmt(n_large, precision=0, commas=True)
     ring_rounds_large_str = fmt(ring_rounds_large, precision=0, commas=True)
@@ -1790,6 +1811,9 @@ class AllReduceCrossover256:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.5 < crossover.to(MB).magnitude < 1.5, f"Prose and caption place the Ring/Tree crossover near 1 MB, got {crossover}")
+    check(n_gpus == 256, "Prose: 256-GPU plot")
+    check(round(bandwidth.to("Gbps").magnitude) == 200, "Prose: 200 Gbps plot")
+    check(alpha == 1 * microsecond, "Prose: plot uses 1 μs startup")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     crossover_mb_str = fmt_memory(round(crossover.to(MB).magnitude) * MB, unit=MB, precision=0, commas=False)  # "near"/"about"
@@ -2088,6 +2112,8 @@ class RingVsTree:
     check(abs(ring_bw.to(microsecond).magnitude - 200) < 5, f"Ring bw = {ring_bw.to(microsecond).magnitude}")
     check(abs(tree_bw.to(microsecond).magnitude - 1200) < 1, f"Tree bw = {tree_bw.to(microsecond).magnitude}")
     check(abs(crossover.to(MB).magnitude - 1.1) < 0.05, f"Crossover = {crossover.to(MB).magnitude}")
+    check(ring_lat + ring_bw * (ddp_bucket / M) < tree_lat + tree_bw * (ddp_bucket / M), "Prose: Ring wins at the DDP bucket")
+    check(ddp_bucket < fused_bucket_low <= fused_bucket_high, "Prose: entire fused range above DDP for a larger Ring advantage")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_us_str = fmt_time(alpha, microsecond, precision=0, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
@@ -2476,6 +2502,7 @@ class HierarchicalAllreduceCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup > 1.0, "Hierarchical should be faster than Flat AllReduce")
     check(abs(inter_time.to(ms).magnitude - 4.4) < 0.1, f"Inter-node time = {inter_time.to(ms).magnitude:.1f} ms, expected ~4.4")
+    check(n_nodes_har == 8, "Prose: eight-node worked budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     flat_time_ms_str = fmt_time(flat_time, ms, precision=0, commas=False)
@@ -2621,6 +2648,7 @@ class ThreeTierHierarchy:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_gpus == n_racks * nodes_per_rack * gpus_per_node, "Tier product mismatch")
     check(gpus_per_rack > gpus_per_node, "Rack tier should span more than one node")
+    check(n_racks >= 2, "Prose: cross-rack phase spans multiple racks")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_racks_str = fmt(n_racks, precision=0, commas=False)
     nodes_per_rack_str = fmt(nodes_per_rack, precision=0, commas=False)
@@ -3455,6 +3483,7 @@ class ErrorFeedbackTrace:
     check(abs(final_error - (-0.4)) < 1e-9, f"Final error = {final_error}, expected -0.4")
     check(abs(true_cumulative - 1.6) < 1e-9, f"True cum = {true_cumulative}, expected 1.6")
     check(abs(conservation - true_cumulative) < 1e-9, "Conservation violated")
+    check(all(abs(g) < 0.5 for g in gradients), "Prose: each naive update rounds to zero")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cum_str = fmt(cum_transmitted, precision=0, commas=False)
     error_str = MarkdownStr(_ef_dec(final_error))
@@ -4022,6 +4051,8 @@ class OverlapBudgetCalc:
     check(no_overlap > with_overlap, "No overlap should take longer than with overlap")
     check(abs(gradient_per_layer.to(MB).magnitude - 875) < 1e-6, "Header comment and prose assume 875 MB per layer")
     check(3.5 < bucket_vs_pytorch_default < 4.5, "Exercise says the buckets are about four times the PyTorch default cap")
+    check(allreduce_per_layer > backward_per_layer, "Prose: reduction outlasts backward compute")
+    check(round(pytorch_bucket_cap.to(MB).magnitude) == 26, "Prose: default cap near 26 MB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_backward_ms_str = fmt_time(total_backward, ms, precision=0, commas=False)
@@ -4074,6 +4105,12 @@ class OverlapIdealBucket:
     check(n_nodes == 8, "64 GPUs should be 8 DGX H100 nodes")
     check(per_bucket < OverlapBudgetCalc.allreduce_per_bucket, "Ideal bucket time should be below the notebook's assumed charge")
     check(per_layer < OverlapBudgetCalc.backward_per_layer, "At the ideal rate each layer's reduction should fit its backward window")
+    check(bucket == OverlapBudgetCalc.bucket_size, "Prose: ideal and assumed bucket sizes match")
+    check(n_nodes * gpus_per_node == OverlapBudgetCalc.n_gpus_overlap, "Prose: same GPU group on these eight nodes")
+    check(
+        abs((per_layer - OverlapBudgetCalc.buckets_per_layer * per_bucket).to(ms).magnitude) < 1e-9,
+        "Prose: ideal layer uses the quoted bucket charge",
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     per_bucket_ms_str = fmt_time(per_bucket, ms, precision=2, commas=False)
     per_layer_ms_str = fmt_time(per_layer, ms, precision=1, commas=False)
@@ -4174,12 +4211,38 @@ class MeasuredAllReduce:
     knee_b = floor_us * 1e-6 * bw_gbps * 1e9
     _mid = (lambda rows=rows, lo=_mid_lo, hi=_mid_hi: [r for r in rows if lo <= r["size_bytes"] <= hi])()
     mid_ratio = (lambda mid=_mid, fl=floor_us, bw=bw_gbps: max(r["oop_time_us"] / (fl + r["size_bytes"] / (bw * 1e9) * 1e6) for r in mid))()
+    _window_ratios = (
+        lambda rs, fl, bw: [r["oop_time_us"] / (fl + r["size_bytes"] / (bw * 1000)) for r in rs if 2**20 <= r["size_bytes"] <= 2**30]
+    )(rows, floor_us, bw_gbps)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(largest == 16 * 2**30 * byte, "The final tick represents 16 GiB")
     check(12 <= floor_us <= 20, f"Prose quotes the measured floor (about 17 microseconds), got {floor_us:.1f}.")
     check(2e6 <= knee_b <= 6e6, f"Prose says the model knee sits at a few MB, got {knee_b / 1e6:.1f} MB.")
     check(1.5 <= mid_ratio <= 2.2, f"Prose says measured time runs up to about twice the model mid-range, got {mid_ratio:.2f}.")
+    check(min(r["size_bytes"] for r in rows) == 8, "Prose: sweep starts at 8 bytes")
+    check(max(r["size_bytes"] for r in rows) * byte == largest, "Prose: fit endpoint is the largest size")
+    check(round(floor_us) == 17, "Prose: floor rounds to 17 μs")
+    check(
+        (lambda rs, cut, fl: sum(r["oop_time_us"] > 2 * fl for r in rs if r["size_bytes"] <= cut))(rows, _cut, floor_us) == 1,
+        "Prose: one early outlier above twice the floor",
+    )
+    check(round(knee_b / 1e6) == 5, "Prose: knee rounds to 5 MB")
+    check(min(_window_ratios) > 1, "Prose: all midrange points above model")
+    check(round(max(_window_ratios), 1) == 1.7, "Prose: full-window maximum rounds to 1.7")
+    check(round(max(_window_ratios), 1) == round(mid_ratio, 1), "Prose: printed maximum covers the whole stated interval")
+    check(
+        all(abs(r["oop_busbw_GBps"] - 1.75 * r["oop_algbw_GBps"]) <= (1 + 1.75) * 0.005 for r in rows),
+        "Prose: bus bandwidth uses 1.75 times algorithm bandwidth within source rounding",
+    )
+    check(peak_busbw_gbps * GB / second > nvlink_h100_perdir, "Prose: normalized peak exceeds one-way NVLink")
+    check(round(max(r["oop_time_us"] for r in rows), -4) == 60000, "Prose: slowest point near 60,000 μs")
+    check(round(min(r["oop_time_us"] for r in rows), -1) == 10, "Prose: shortest time near 10 μs")
+    check(
+        abs(rows[-1]["oop_time_us"] / (floor_us + largest.to(byte).magnitude / (1000 * bw_gbps)) - 1) < 0.05,
+        "Prose: largest measured time within 5% of fitted line",
+    )
+    check(round(peak_busbw_gbps) == round(1.75 * bw_gbps), "Prose: reported peak matches normalized endpoint at printed precision")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     largest_str = fmt_memory(largest, unit=GB, precision=2, commas=False)
@@ -4289,6 +4352,8 @@ class CommInfraRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup > 4, "Hierarchical recap speedup should remain material")
+    check(n_nodes_har == 8, "Prose: recap assumes eight nodes")
+    check(gpus_per_node == 8, "Prose: eight shard groups per node")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_bw_beta_gb_per_s_str = fmt_bandwidth(nvlink_bw_beta, unit=GB / second, precision=0, commas=False)
@@ -4433,6 +4498,7 @@ class FiberDelay:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(meters_per_us - round(meters_per_us)) < 1e-9, "Meters per microsecond should be a whole number")
+    check(round((1 * km / v_fiber).to(microsecond).magnitude) == 5, "Prose: roughly 5 μs per kilometer")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_fiber_km_s_str = fmt_qty(v_fiber, unit=km / second, precision=0, commas=True)

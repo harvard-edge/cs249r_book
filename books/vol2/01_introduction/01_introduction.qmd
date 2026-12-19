@@ -139,6 +139,7 @@ class TrainingComputeLandmarks:
     span_orders_raw = log10(gpt4_class_flops / alexnet_flops)
     span_orders_low = floor(span_orders_raw)
     span_orders_high = span_orders_low + 1
+    _years = {r["model"]: r["year"] for r in load_series("vol1/01_introduction/data/compute_trend.csv").entries}
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(alexnet_exp == 18, f"AlexNet should be ~10^18 FLOPs, got 10^{alexnet_exp}")
@@ -147,6 +148,10 @@ class TrainingComputeLandmarks:
     check(gpt4_class_exp == 25, f"GPT-4-class estimate should be ~10^25 FLOPs, got 10^{gpt4_class_exp}")
     check(span_orders == 7, f"Prose says 'roughly seven orders of magnitude', got {span_orders}")
     check(span_orders_low == 7, f"Prose says 'seven to eight orders of magnitude', got {span_orders_raw:.2f}")
+    check(_years["AlexNet"] == 2012, "Table: AlexNet in 2012")
+    check(_years["BERT-Large"] == 2018, "Table: BERT-Large in 2018")
+    check(_years["PaLM"] == 2022, "Table: PaLM in 2022")
+    check(_years["GPT-4-class"] == 2023, "Table: GPT-4-class in 2023")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alexnet_flops_oom_math = fmt_math(f"10^{{{alexnet_exp}}}")
@@ -187,6 +192,7 @@ class Gpt4TrainingScenario:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(num_gpus == 25000, f"Expected 25,000 GPUs in GPT-4 scenario, got {num_gpus}")
+    check(1 < Systems.Reliability.Gpu.mttf_hours / num_gpus < 6, "Prose: interruptions every few hours")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt4_gpus_approx_str = fmt_count(num_gpus, label="GPU", approx=True)
@@ -245,6 +251,7 @@ class LandmarkTrainingRuns:
         abs((palm_phase1_hours + palm_phase2_hours).to(day).magnitude - palm_days_q.to(day).magnitude) < 0.01,
         "PaLM phases sum to its training duration",
     )
+    check(palm_phase2_chips <= palm_chips, "Table: first PaLM chip count is the peak")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alexnet_gpus_str = fmt_count(alexnet_gpus, label="GPU")
@@ -345,6 +352,7 @@ class Gpt3TrainingScenario:
     check(training_accelerators == 10000, f"GPT-3 training reference should be 10,000 accelerators, got {training_accelerators}")
     check(24 < achieved_rate_q.magnitude < 25.5, f"must reproduce Patterson's measured 24.6 TFLOP/s per GPU, got {achieved_rate_q.magnitude:.1f}")
     check(mfu < 1, f"reference run cannot exceed V100 peak, got MFU {mfu:.2f}")
+    check("V100" in hw_label, "Prose: V100 GPUs trained GPT-3")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_b_str = fmt_params(params_q, scale="B", precision=0, commas=False)
@@ -469,6 +477,15 @@ class TrainingComputeGrowth:
     check(9 <= span_orders < 10, f"Caption says about nine orders from AlexNet (as @sec-sustainable-ai), got {span_orders:.1f}.")
     check(run_count == 132, f"Decomposition rests on 132 standalone runs, 2012 through the snapshot, got {run_count}.")
     check(_largest["model"] == "GPT-6 Astra" and run_count == 132, "fig-alt names GPT-6 Astra and 132 runs; update it with the data.")
+    check(round(compute_g, 1) == 4.0, "Alt: Training compute grows about 4.0 times per year")
+    check(round(count_g, 1) == 1.7, "Alt: accelerator count about 1.7 times")
+    check(round(duration_g, 1) == 1.4, "Alt: training duration about 1.4 times")
+    check(round(rate_g, 1) == 1.7, "Alt: delivered rate per accelerator about 1.7 times")
+    check(round(span_orders) == 9, "Caption: about nine orders of magnitude")
+    check([r["training_compute_flop"] for r in all_rows].count(_largest["training_compute_flop"]) == 1, "Alt: a unique largest run")
+    check((min(r["date"] for r in all_rows)[:4], str(_last_date.year)) == ("2012", "2026"), "Alt: publication years 2012 to 2026")
+    check(round(math.log10(min(r["training_compute_flop"] for r in all_rows))) == 14, "Alt: minimum near 10^14 FLOPs")
+    check(round(math.log10(max(r["training_compute_flop"] for r in all_rows))) == 27, "Alt: maximum near 10^27 FLOPs")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     run_count_str = fmt_int(run_count)
@@ -611,10 +628,19 @@ class ClusterSizeLandmarks:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     growth_orders = log10(last_gpus / first_gpus)
+    _by_model = {r[0]: r for r in rows}
+    _verified = [(y, g) for _, y, g, est in rows if not est]
+    _annual = 10 ** np.polyfit([y for y, g in _verified], [log10(g) for y, g in _verified], 1)[0]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(first_gpus == 2, "Prose spells out 'two GPUs for AlexNet'")
     check(3.5 < growth_orders < 4.5, f"Prose says roughly four orders of magnitude, got {growth_orders:.2f}")
+    check(_by_model["AlexNet"][1:3] == (2012, first_gpus), "Alt: bracket starts at AlexNet in 2012")
+    check(_by_model["Llama 3"][1:3] == (2024, last_gpus), "Alt: bracket ends at Llama 3 in 2024")
+    check(_by_model["Llama 3"][2] == 16384, "Alt: Llama 3 used 16384 accelerators")
+    check([r[0] for r in rows if r[3]] == ["GPT-3"], "Prose: GPT-3 alone is estimated")
+    check(round(_annual) == 2, "Alt: about 2 times per year")
+    check(_annual > TrainingComputeGrowth.count_g, "Prose: faster than the average run")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     llama3_gpus_str = fmt_count(last_gpus, label="H100 GPU", plural_label="H100 GPUs")
@@ -833,6 +859,7 @@ class Llama3PretrainingRecord:
     check(gpus == 16384, f"Llama 3 405B ran on 16,384 GPUs, got {gpus}")
     check(hw_label.startswith("H100"), f"Prose names H100 GPUs, got {hw_label}")
     check(2.5 < hours_per_interruption < 3.5, f"Prose says about one interruption every 3 hours, got {hours_per_interruption:.1f} h")
+    check(round(effective_time_fraction * 100) <= effective_time_fraction * 100 < 100, "Prose: more than the displayed lower bound")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     llama3_gpus_str = fmt_count(gpus, label="H100 GPU", plural_label="H100 GPUs")
@@ -875,6 +902,8 @@ class InfiniBandScenario:
     from mlsysim.fmt import check, fmt_bandwidth
 
     check(ndr_gbps > hdr_gbps, "NDR bandwidth must be greater than HDR bandwidth")
+    check(200 <= hdr_gbps < 600, "Prose: HDR is a few hundred gigabits per second")
+    check(200 <= ndr_gbps < 600, "Prose: NDR is a few hundred gigabits per second")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ib_hdr_gbit_per_s_str = fmt_bandwidth(hdr, unit=Gbps, precision=0, commas=False)
@@ -1291,6 +1320,11 @@ class ReferenceJobCiRatio:
     check(small_to_balance < 0.1, f"Prose says the 1,024-GPU job sits far below balance, got {small_to_balance:.3f}")
     check(0.4 < large_to_balance < 0.7, f"Prose says the 8,192-GPU job sits near half of balance, got {large_to_balance:.3f}")
     check(gpu_growth == 8 and abs(small_flops / large_flops - 8) < 1e-9, "Prose says local work falls by the same 8x as the GPU count")
+    check(round(params / BILLION) == 175, "Prose: 175B reference job")
+    check(flops_per_param_token == 6, "Prose: six FLOPs per parameter per token")
+    check(large.fleet.node.accelerator.compute.peak_flops == peak, "Prose: same peak for the same balance")
+    check(small.global_batch_sequences == large.global_batch_sequences, "Prose: fixed sequence batch")
+    check(small_bytes < large_bytes < 1.1 * small_bytes, "Prose: ring bytes rise by less than a tenth")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     small_gpus_str = fmt_count(small.fleet.total_accelerators, label="H100 GPU", plural_label="H100 GPUs")
@@ -1450,6 +1484,15 @@ class ComputeTrendEras:
     check(1.3 < early_g < 1.7, f"Prose says about 1.5x per year before 2010, got {early_g:.2f}")
     check(1.2 < early_doubling_years < 2.5, f"Prose says close to Moore's law, got a doubling every {early_doubling_years:.1f} years")
     check(3.5 < deep_g < 5, f"Prose says about 4x per year after 2010, got {deep_g:.2f}")
+    check((min(r["date"] for r in rows)[:4], max(r["date"] for r in rows)[:4]) == ("1950", "2025"), "Caption: 1950 through 2025")
+    check(break_year == "2010", "Caption: era break in 2010")
+    check(round(moore_doubling_years) == 2, "Caption: Moore reference doubles about every two years")
+    check(round(early_g, 1) == 1.5, "Alt: early rate 1.5")
+    check(round(deep_g, 1) == 4.3, "Alt: deep rate 4.3")
+    check(deep_g > TrainingComputeGrowth.compute_g, "Prose: standalone rate is lower")
+    check("Perceptron Mark I" in [r["model"] for r in rows], "Alt: Perceptron Mark I labeled")
+    check("AlexNet" in [r["model"] for r in rows], "Alt: AlexNet labeled")
+    check(max(rows, key=lambda r: r["training_compute_flop"])["model"] == "Grok 4", "Alt: automatic maximum label is Grok 4")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     early_mult_str = fmt_multiple(round(early_g, 1))
@@ -1667,6 +1710,11 @@ class KaplanFits:
     check(env_ok.all(), "The frontier must cover every model's compute range.")
     check(max(touch_fraction) < 0.5, f"Every model reaches the envelope well before the end of training, got {touch_fraction}")
     check(abs(pf_day - 8.64e19) < 1e15, f"One PF-day must equal 8.64e19 FLOPs, got {pf_day:.3e}")
+    check(len(params_grid) == 7, "Alt: seven curves")
+    check((params_grid.min(), params_grid.max()) == (1e3, 1e9), "Caption: parameter range")
+    check(min_steps == 1e3, "Caption: start at 1000 steps")
+    check(round(np.log10(tokens[-1])) == 11, "Alt: upper token count near 10^11")
+    check(np.all(np.diff(losses, axis=0) < 0), "Alt: larger sizes sit lower throughout")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # @fig-kaplan-scaling plots params_grid, tokens, losses, compute_pf_days,
@@ -1821,6 +1869,16 @@ class ChinchillaFits:
     check(5e23 < projection_flops < 6e23, f"Prose says a little over 5 x 10^23 FLOPs, got {projection_flops:.2e}")
     check(0.5 < projection_tokens_per_param / tokens_per_param_ref < 1.5, "Prose says the projection sits near 20 tokens per parameter")
     check(iso_best.min() > 0 and iso_best.max() < len(params) - 1, "Each IsoFLOP curve has an interior minimum")
+    check(len(budgets) == 9, "Caption: nine budgets")
+    check(float(format(budget_lo, ".0e")) == 6e18, "Alt: 6 times 10 to the 18")
+    check(float(format(budget_hi, ".0e")) == 3e21, "Alt: 3 times 10 to the 21")
+    check(round(gopher_tokens / 1e12, 1) == 1.4, "Alt: 1.4T tokens")
+    check(round(gopher_params / 1e9) == 63, "Alt: 63B parameters")
+    check(np.all(np.diff(params[iso_best]) > 0), "Caption: each valley moves right")
+    check(np.all(np.diff(iso_loss.min(axis=1)) < 0), "Alt: valley loss decreases")
+    check(np.all(opt_tokens > opt_params), "Alt: tokens above parameters at all budgets")
+    check((flops_axis.min(), flops_axis.max()) == (1e18, 1e25), "Alt: compute range 10^18 to 10^25")
+    check(flops_per_param_token == 6, "Prose: six FLOPs per parameter per token")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gopher_params_str = fmt_count(gopher_params, scale="B", precision=0)
@@ -2515,6 +2573,14 @@ class ReliabilityGap:
     check(52.55 < four_nines_downtime.magnitude < 52.57, "Four-nines downtime must be about 52.56 minutes per 365-day year")
     check(a_all_large < 1.0, f"All-required-node availability ({a_all_large:.2f}%) should be near zero.")
     check(abs(a_all_small - a_all_large_four_nines) < 0.1, "Caption says both highlighted points sit at the same all-node availability")
+    check(n_small == 1000, "Alt: n_small is 1000")
+    check(n_large == 10000, "Alt: n_large is 10000")
+    check(_four_nines.n_components == 10000, "Alt: _four_nines.n_components is 10000")
+    check(float(format(100 * a_node, "g")) == 99.9, "Alt: blue label is 99.9 percent")
+    check(_large.availability == a_node, "Alt: same per-node availability on blue curve")
+    check(round(a_all_small, 1) == 36.8, "Alt: a_all_small rounds to 36.8 percent")
+    check(round(a_all_large, 4) == 0.0045, "Alt: a_all_large rounds to 0.0045 percent")
+    check(round(a_all_large_four_nines, 1) == 36.8, "Alt: a_all_large_four_nines rounds to 36.8 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     four_nines_downtime_str = fmt_time(four_nines_downtime, minute, precision=2, style='word')
@@ -2989,6 +3055,10 @@ class ReferenceStepAtScale:
     )
     check(gpu_growth == 8 and round(step_speedup, 1) == 5.0, f"Prose states a 5.0x speedup for 8x the GPUs, got {step_speedup:.2f}")
     check(1.59 < large_gpu_seconds / small_gpu_seconds < 1.61, "Prose says GPU-seconds per update rise by about 60 percent")
+    check(round(large_bubble_share * 100) == 33, "Alt: bubble fills 33 percent")
+    check(large_tp < small_tp, "Prose: tensor-parallel time falls")
+    check(large_dp >= small_dp, "Prose: gradient exchange does not shrink")
+    check(large_comm_share > small_comm_share, "Prose: exposed communication share grows")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     small_gpus_str = fmt_count(small.fleet.total_accelerators)
@@ -3144,6 +3214,7 @@ class ArchetypeAReference:
     check(abs(state_per_gpu_q.magnitude - 43.75) < 0.01, f"Prose states 43.8 GB per GPU, got {state_per_gpu_q}")
     check(state_per_gpu_q < hbm_capacity, "Prose says the unsharded state fits one H100's memory")
     check(round(step_time_q.magnitude, 1) == 8.9, f"Prose states a modeled step of about 8.9 s, got {step_time_q}")
+    check(train_state_q > gpus_per_node * hbm_capacity, "Prose: full state exceeds one server")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(params_q, scale="B", precision=0, commas=False)
@@ -3200,6 +3271,10 @@ class ArchetypeBReference:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1e6 <= qps < 1e8, f"Prose describes millions of queries per second, got {qps:.3g}")
     check(embedding_table.to(TB).magnitude >= 1, "Prose says the tables exceed any single accelerator's memory")
+    check(
+        embedding_table > 4 * max(h.memory.capacity for h in Hardware.Cloud.list() if (h.accelerator_count or 1) == 1),
+        "Prose: far exceeds single-device memory by several multiples",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     embedding_table_tb_str = fmt_memory(embedding_table, unit=TB, precision=0)
@@ -3245,6 +3320,7 @@ class ArchetypeCReference:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(sustained_high.to(watt).magnitude <= 5, "Prose says a few watts sustained")
     check(burst_headroom > 2, "Prose frames bursts as well above the sustained budget")
+    check(1 * watt <= sustained_low <= sustained_high, "Prose: watt-scale lower endpoint within sustained budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sustained_low_w_str = fmt_power(sustained_low, unit=watt, precision=0)
@@ -3352,6 +3428,7 @@ class FasterAcceleratorFallacy:
     )
     check(1.75 < step_speedup < 1.85, f"Prose states about a 1.8x speedup, got {step_speedup:.3f}")
     check(round(step_after.to(second).magnitude, 1) == 5.1, f"Prose states about 5.1 s, got {step_after}")
+    check(accel_speedup == 2, "Prose: twice as fast halves arithmetic time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_compute_str = fmt_time(t_compute, second, precision=2)
@@ -3417,6 +3494,7 @@ class EdgeLatencyDistance:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(distance_m - 3.3333) < 0.01, f"Expected about 3.33 m, got {distance_m}")
+    check(throttled_latency_ms > cloud_latency_ms, "Prose: throttling increases latency")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     speed_kmh_str = fmt_rate(speed_kmh, "km/h", precision=0, commas=False)

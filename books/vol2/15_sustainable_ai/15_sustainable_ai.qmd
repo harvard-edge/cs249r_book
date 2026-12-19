@@ -235,6 +235,7 @@ class CarbonCostGPT3:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_carbon.to(kilogram).magnitude > 500_000, f"Expected >500k kg CO2, got {total_carbon.to(kilogram).magnitude:.0f}")
     check(low_carbon_emissions < 0.1 * total_carbon, "Prose says a hydro-heavy grid emits a small fraction as much")
+    check(100 <= flight_ratio < 1000, "Prose: hundreds of trans-Atlantic passenger round trips")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     training_mwh_str = fmt_energy(energy, unit=MWh, precision=0, commas=True)
@@ -295,6 +296,9 @@ class CarbonFrontier:
     ratio = (poland_carbon / quebec_carbon).to("").magnitude
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(40 < ratio < 42, f"Quebec-vs-Poland ratio {ratio:.1f} unexpected (prose and margin figure say 41x)")
+    check(round(poland_carbon.to(metric_ton).magnitude) == 8200, "Prose: 8,200 tonnes")
+    check(round(quebec_carbon.to(metric_ton).magnitude) == 200, "Prose: 200 tonnes")
+    check(round(ratio) == 41, "Prose: 41 times")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cf_energy_mwh_str = fmt_energy(energy, unit=MWh, precision=0, commas=True)
     energy_kwh_str = fmt_energy(energy_kwh, unit=kWh, precision=0, commas=True)
@@ -407,7 +411,7 @@ class GlobalDatacenterElectricity2030:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     global_2030 = 945.0 * TWh  # IEA (2025), Energy and AI
-    share_2030 = 0.03  # IEA (2025), Energy and AI
+    share_2030 = 0.03  # IEA (2025), Energy and AI: the stated ceiling ("just under 3%")
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # No derived values: the outputs format the loaded values directly.
@@ -567,6 +571,15 @@ class ComputeGrowthTrend:
     check(fit_r2 > 0.95, f"Expected frontier compute R^2 > 0.95, got {fit_r2:.3f}")
     check(4e7 < growth_factor < 5e7, f"Expected roughly 45 million times, got {growth_factor:.3g}")
     check(9.0 <= peak_span_orders < 10.0, f"Prose says more than nine orders across the series, got {peak_span_orders:.2f}")
+    check("2012-01-01" in _series.provenance["computation"] and "snapshot 2026-" in _series.provenance["source"], "Prose: 2012 through 2026")
+    check((min(r["date"][:4] for r in entries), max(r["date"][:4] for r in entries)) == ("2012", "2026"), "Prose: 2012 through 2026")
+    check(round(growth_per_year, 1) == 4.6, "Prose: 4.6 times per year")
+    check(round(doubling_months, 1) == 5.5, "Prose: 5.5-month doubling")
+    check(round(np.log10(max(r["training_compute_flop"] for r in frontier))) == 27, "Prose: frontier points reaching 10 to the 27 FLOPs")
+    check(
+        {"AlexNet", "GPT-3 175B (davinci)", "PaLM (540B)", "GPT-4 (Mar 2023)", "Llama 3.1-405B", "Grok 3"} <= {r["model"] for r in frontier},
+        "Prose: AlexNet, GPT-3, PaLM, GPT-4, Llama 3.1-405B, and Grok 3 are labeled",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     notable_count_str = fmt_int(len(entries), commas=True)
@@ -914,6 +927,7 @@ class FrontierTrainingEnergy:
     h100_tdp = Hardware.Cloud.H100.tdp
     hyperscale_pue = float(Infrastructure.FacilityCooling.StateOfArt.pue)
     epoch_server_overhead = 1.82  # Cottier et al. (2024) App. C: peak server-chassis to GPU TDP ratio
+    _v100_rows = [r for r in rows if r["training_hardware"] == "NVIDIA V100"]
     plant_power = 1 * GW  # scenario assumption: 1 GW rated power-plant output
     plant_window = 1 * day  # scenario assumption: 24-hour continuous generation reference
     ci_level = 0.95  # two-sided confidence level for HC3 slope interval
@@ -951,6 +965,11 @@ class FrontierTrainingEnergy:
         )
     )()
     efficiency_growth_per_year = 10.0**eff_slope
+    # Per-chip draw of multi-chip over single-chip V100 rows: the allowance applies only to multi-chip runs.
+    v100_multi_over_single = (
+        lambda rs=_v100_rows: np.mean([r["training_power_draw_w"] / r["hardware_quantity"] for r in rs if r["hardware_quantity"] > 1])
+        / np.mean([r["training_power_draw_w"] for r in rs if r["hardware_quantity"] == 1])
+    )()
 
     plant_day_energy = (plant_power * plant_window).to(MWh)
     llama31_implied_accel_energy = (llama31_gpu_hours * h100_tdp).to(MWh)
@@ -980,8 +999,10 @@ class FrontierTrainingEnergy:
     llama31_30m_round_energy = _round_sig_mwh(llama31_30m_epoch_energy, sig=2)
     llama31_with_pue_round_energy = _round_sig_mwh(llama31_with_pue_energy, sig=2)
     grok3_epoch_round_energy = _round_sig_mwh(grok3_epoch_energy, sig=2)
+    frontier_energies = list(map(energies_by_model.__getitem__, (r["model"] for r in frontier)))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(1.6 < v100_multi_over_single < 2.0, "Prose: the server-chassis allowance applies to multi-accelerator runs only")
     check(
         {"source", "verified", "epistemic", "generator", "upstream_sha256", "computation"} <= set(_energy_series.provenance),
         "Missing structured provenance fields on notable_model_training_energy.csv",
@@ -999,6 +1020,23 @@ class FrontierTrainingEnergy:
     check(1.3 <= gpt3_upper_ratio <= 1.5, f"GPT-3 upper-to-reported ratio drifted: {gpt3_upper_ratio:.2f}")
     check(2.1 <= llama31_upper_ratio <= 2.4, f"Llama 3.1 upper-to-implied ratio drifted: {llama31_upper_ratio:.2f}")
     check(abs(llama31_power_boundary_ratio * llama31_gpu_hour_ratio - llama31_upper_ratio) < 1e-6, "Llama 3.1 ratio decomposition mismatch")
+    check(max(frontier_energies) > plant_day_energy, "Prose: Frontier runs crossed one rated plant-day")
+    check(f"* {epoch_server_overhead:g} * PUE" in _energy_series.provenance["computation"], "Prose: server-chassis allowance")
+    check("2016-01-01" in _energy_series.provenance["computation"] and "snapshot 2026-" in _energy_series.provenance["source"], "Prose: 2016 to 2026")
+    check((min(r["date"][:4] for r in rows), max(r["date"][:4] for r in rows)) == ("2016", "2026"), "Prose: 2016 to 2026")
+    check(gpt3_epoch_round_energy.to(MWh).magnitude == 1800, "Prose: 1,800 MWh")
+    check(llama31_epoch_round_energy.to(MWh).magnitude == 48000, "Prose: 48,000 MWh")
+    check(gpt4_epoch_round_energy.to(MWh).magnitude == 45000, "Prose: 45,000 MWh")
+    check(gemini_epoch_round_energy.to(MWh).magnitude == 92000, "Prose: 92,000 MWh")
+    check(grok3_epoch_round_energy.to(MWh).magnitude == 240000, "Prose: 240,000 MWh")
+    check(round(gpt3_reported_energy.to(MWh).magnitude) == 1287, "Prose: 1,287 MWh")
+    check(round(llama31_implied_accel_energy.to(MWh).magnitude) == 21588, "Prose: 21,588 MWh")
+    check(round(growth_per_year, 1) == 3.0, "Prose: 3.0 times per year")
+    check({"GPT-3 175B (davinci)", "Llama 3.1-405B"} <= {r["model"] for r in frontier}, "Prose: Both builder anchors have red frontier points")
+    check(llama31_gpu_hour_ratio > 1, "Prose: lifts that figure to the Epoch bound")
+    check(llama31_power_boundary_ratio > 1, "Prose: lifts the accelerator-TDP product")
+    check(0.9 * plant_day_energy <= llama31_with_pue_energy <= 1.1 * plant_day_energy, "Prose: roughly a rated gigawatt-day")
+    check((60 * day) <= llama31_row["training_time_hours"] * hour < (180 * day), "Prose: a few months of continuous operation")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     notable_count_str = fmt_int(len(rows), commas=False)
@@ -1032,7 +1070,7 @@ class FrontierTrainingEnergy:
     grok3_epoch_mwh_str = fmt_energy(grok3_epoch_round_energy, unit=MWh, precision=0, commas=True)
 ```
 
-Over the decade after 2016, those successive generations pushed single-run pretraining energy\index{Training energy!frontier runs} past the daily output of a utility-scale power plant (@fig-frontier-training-energy). Across `{python} FrontierTrainingEnergy.notable_count_str` standalone runs that document both cluster hardware and training duration, Epoch AI models peak facility power from accelerator count, chip thermal design power (TDP), a `{python} FrontierTrainingEnergy.epoch_server_mult_str` server-chassis allowance (the ratio of peak server power to accelerator TDP), and facility PUE, then integrates that draw over wall-clock runtime [@epochai2026notable; @cottier2024rising]. Along the `{python} FrontierTrainingEnergy.frontier_count_str` frontier pretraining runs in that set, upper-bound energy grew about `{python} FrontierTrainingEnergy.growth_mult_str` per year, slower than the `{python} ComputeGrowthTrend.growth_mult_str` compute trend for the broader frontier sample. Across the runs with energy data, modeled FLOPs per joule rose by roughly `{python} FrontierTrainingEnergy.efficiency_growth_mult_str` per year. Even with those efficiency gains, frontier runs crossed `{python} FrontierTrainingEnergy.plant_day_mwh_str`, one full day of continuous output from a `{python} FrontierTrainingEnergy.plant_power_gw_str` power plant at rated capacity, and reached roughly `{python} FrontierTrainingEnergy.grok3_epoch_mwh_str` for Grok 3 before commercial nondisclosure began withholding duration data on later releases.
+Over the decade after 2016, those successive generations pushed single-run pretraining energy\index{Training energy!frontier runs} past the daily output of a utility-scale power plant (@fig-frontier-training-energy). Across `{python} FrontierTrainingEnergy.notable_count_str` standalone runs that document both cluster hardware and training duration, Epoch AI models peak facility power from accelerator count, chip thermal design power (TDP), a `{python} FrontierTrainingEnergy.epoch_server_mult_str` server-chassis allowance for multi-accelerator runs (the ratio of peak server power to accelerator TDP), and facility PUE, then integrates that draw over wall-clock runtime [@epochai2026notable; @cottier2024rising]. Along the `{python} FrontierTrainingEnergy.frontier_count_str` frontier pretraining runs in that set, upper-bound energy grew about `{python} FrontierTrainingEnergy.growth_mult_str` per year, slower than the `{python} ComputeGrowthTrend.growth_mult_str` compute trend for the broader frontier sample. Along the same frontier runs, modeled FLOPs per joule rose by roughly `{python} FrontierTrainingEnergy.efficiency_growth_mult_str` per year. Even with those efficiency gains, frontier runs crossed `{python} FrontierTrainingEnergy.plant_day_mwh_str`, one full day of continuous output from a `{python} FrontierTrainingEnergy.plant_power_gw_str` power plant at rated capacity, and reached roughly `{python} FrontierTrainingEnergy.grok3_epoch_mwh_str` for Grok 3 before commercial nondisclosure began withholding duration data on later releases.
 
 ::: {#fig-frontier-training-energy fig-env="figure" fig-pos="htb" fig-cap="**Training Energy of Notable Models**: Single-run pretraining energy across `{python} FrontierTrainingEnergy.notable_count_str` standalone runs since 2016, on a logarithmic axis. Gray dots and red circles plot peak-capacity facility upper bounds; the `{python} FrontierTrainingEnergy.frontier_count_str` frontier runs in red grow about `{python} FrontierTrainingEnergy.growth_mult_str` per year along the dashed least-squares fit (`{python} FrontierTrainingEnergy.ci_level_pct_str` confidence interval `{python} FrontierTrainingEnergy.growth_ci_lo_mult_str` to `{python} FrontierTrainingEnergy.growth_ci_hi_mult_str`), before commercial nondisclosure withholds duration data on most releases after early 2025. The green dotted line marks `{python} FrontierTrainingEnergy.plant_day_mwh_str`, one full day of continuous output from a `{python} FrontierTrainingEnergy.plant_power_gw_str` power plant at rated capacity. Dark diamonds place builder figures below their paired facility upper bounds at each source's stated boundary: estimated facility energy for GPT-3 (`{python} FrontierTrainingEnergy.gpt3_reported_mwh_str` at `{python} FrontierTrainingEnergy.gpt3_reported_pue_str` PUE) and accelerator-TDP energy implied by reported GPU-hours before host and cooling overhead for Llama 3.1-405B (`{python} FrontierTrainingEnergy.llama31_implied_mwh_str`). Upper-bound series from @epochai2026notable, licensed under CC BY 4.0, using the facility-power model of @cottier2024rising; builder figures from @patterson2021carbon, @meta2024llama31card, and @dubey2024llama." fig-alt="Log-scale scatter plot of single-run pretraining energy in megawatt-hours against publication date from 2016 to 2026, spanning from below 0.001 MWh to 10,000,000 MWh. Gray dots mark other standalone runs and red circles mark frontier runs under Epoch upper bounds, with a dashed red fitted line rising through the frontier runs and labeled 3.0 times per year. A horizontal green dotted line at 24,000 MWh is labeled one day of a 1 GW plant. Two dark diamonds mark builder anchors below their paired red upper bounds: GPT-3 facility estimate at 1,287 MWh vs. roughly 1,800 MWh, and Llama 3.1-405B GPU TDP at 21,588 MWh vs. roughly 48,000 MWh. BERT-Large, GPT-4 at roughly 45,000 MWh, Gemini 1.0 Ultra at roughly 92,000 MWh, and Grok 3 at roughly 240,000 MWh are also labeled."}
 
@@ -1373,6 +1411,8 @@ class PueEfficiency:
     annual_savings_usd = retrofit.result.saved_cost.to(USD)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(8000 < annual_savings.to(MWh).magnitude < 9000, f"Savings {annual_savings.to(MWh).magnitude:.0f} MWh unexpected")
+    check(round(pue_old, 2) == 1.58, "Prose: PUE 1.58")
+    check(round(pue_new, 2) == 1.1, "Prose: PUE 1.10")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pue_it_mw_str = fmt_power(p_it, unit=MW, precision=0, commas=False)
     pue_old_str = fmt(pue_old, precision=2, commas=False)
@@ -1658,6 +1698,8 @@ class MemoryHierarchyEnergy:
     check(abs(operand_over_flop - 64) < 0.5, f"Operand-to-FLOP energy ratio drifted: {operand_over_flop}")
     check(net_over_fabric > 10, f"Whole-system network row should exceed the fabric-path figure by more than 10x: {net_over_fabric}")
     check(fp16_mac_energy < (e_compute * flop).to(pJ), f"Bare FP16 MAC should sit below the effective GPU coefficient: {fp16_mac_energy}")
+    check(round(operand_energy.to(pJ).magnitude) == 640, "Prose: 640 pJ")
+    check(round((e_compute * flop).to(pJ).magnitude) == 10, "Prose: 10 pJ")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     reg_pj_per_byte_str = fmt_energy_per_byte(reg, precision=1, commas=False)
@@ -1776,6 +1818,11 @@ class MatMulEnergyAnalysis:
     check(abs(ai_small - crossover_ai) < 1e-9, "small matrix must sit at the energy crossover")
     check(abs(comp_small_pj - mem_small_pj) < 1.0, "compute and memory energy must balance at the crossover")
     check(ai_large > crossover_ai > ai_vec, "large case compute-bound; vector case memory-bound")
+    check(round(crossover_ai) == 16, "Prose: 16 FLOP per byte")
+    check(round(e_move) == 160, "Prose: 160 pJ per byte")
+    check(round(e_compute) == 10, "Prose: 10 pJ per FLOP")
+    check(round(n_large) == 1000, "Prose: Large matrix ($\\SquareGemmDimension = 1000$)")
+    check(round(n_vec) == 1000, "Prose: Vector addition ($\\VectorElementCount= 1000$)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     e_compute_str = fmt_energy_per_flop(Hardware.Tech.EffectiveCompute.Gpu.energy_per_flop, unit=pJ / flop, precision=0, commas=False)
@@ -2005,6 +2052,7 @@ class OptimizerStateFootprint:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(moments.magnitude - 560) < 15, f"Moment bytes drifted: {moments}")
+    check(round(params / 1e9) == 70, "Prose: 70B model")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     moments_str = fmt_memory(moments, unit=GB, precision=0, commas=False)
@@ -2201,6 +2249,13 @@ class RegionalGridCarbon:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(lowest == "Norway" and highest == "Poland", "Prose names Norway and Poland as the extremes")
     check(50 < spread < 100, f"Prose says nearly two orders of magnitude, got {spread:.0f}x")
+    check(len(tonnes) == 9, "Prose: nine regions")
+    check(round(energy.to(MWh).magnitude) == 10000, "Prose: 10,000 MWh")
+    check(round(tonnes["Norway"]) == 100, "Prose: 100 tonnes in Norway")
+    check(round(tonnes["Poland"]) == 8200, "Prose: 8,200 tonnes in Poland")
+    check(round(tonnes["Quebec"]) == 200, "Prose: 200 in Quebec")
+    check(list(tonnes.values()).count(tonnes["Norway"]) == 1, "Prose: Unique Norway minimum")
+    check(list(tonnes.values()).count(tonnes["Poland"]) == 1, "Prose: Unique Poland maximum")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     energy_mwh_str = fmt_energy(energy, unit=MWh, precision=0, commas=True)
@@ -2394,6 +2449,10 @@ class TrainingEmissions:
     check(91 < embodied_training_value < 93, f"Unexpected embodied training kg: {embodied_training_value:.1f}")
     check(embodied_lifetime_years > standard_lifetime_years, "Extended service life must exceed the standard life")
     check(abs(upfront_burden.to(metric_ton).magnitude - 9.6) < 0.05, f"Upfront burden drifted: {upfront_burden.to(metric_ton)}")
+    check(abs((total_carbon / quebec_carbon).to("").magnitude - emissions_ratio) < 1e-9, "Prose: Emissions differ by the grid factor alone")
+    check(total_carbon > 10 * quebec_carbon, "Prose: more than an order of magnitude")
+    check(n_gpus == 64, "Prose: 64-A100")
+    check(abs(pue - Infrastructure.FacilityCooling.BestAir.pue) < 1e-9, "Prose: reproduces the 64-A100 run")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     training_hours_str = fmt_time(training_duration, hour, precision=0, commas=True, style='word')
@@ -2571,6 +2630,9 @@ class EmbodiedCarbonAmort:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(embodied_carbon_job.to(kilogram).magnitude < 1.0, f"Expected small amortized cost, got {embodied_carbon_job.to(kilogram).magnitude:.2f}")
+    check(op_carbon_dirty > embodied_carbon_job, "Prose: electricity dominates")
+    check(op_carbon_clean < op_carbon_dirty, "Prose: operational drops")
+    check(share_clean_pct >= 10, "Prose: a significant fraction")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h_h100_tdp_kw_str = fmt_power(h100_tdp, unit=kilowatt, precision=1, commas=False)
@@ -2693,6 +2755,11 @@ class LifecycleCarbonEstimate:
     check(
         abs(total_facility_energy_kwh - facility_power_kw_mag * hours_per_day * training_days) < 1.0,
         "Facility energy must match power × hours × days",
+    )
+    check(
+        abs(embodied_tonnes - (n_gpus * embodied_kg_per_gpu * kilogram * amortization_window_months / amortization_months).to(metric_ton).magnitude)
+        < 1e-9,
+        "Prose: Allocation follows the stated occupancy window",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -2884,7 +2951,7 @@ class IeaDatacenterEmissions:
     share_2024 = 0.015  # IEA (2025), Energy and AI
     today_mt = 180.0 * Mt  # IEA (2025), Energy and AI
     base_2035_mt = 300.0 * Mt  # IEA (2025), Energy and AI
-    sector_share = 0.015  # IEA (2025), Energy and AI
+    sector_share = 0.015  # IEA (2025), Energy and AI: the stated ceiling ("below 1.5%")
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # No derived values: the outputs format the loaded values directly.
@@ -2951,6 +3018,11 @@ class UsDatacenterElectricity:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3.0 < growth_2014_2024 < 3.6, "Prose says consumption more than tripled from 2014 to 2024")
     check(us_2030_low < us_2030_ref < us_2030_high, "Reference case must sit inside the 2030 range")
+    check(round(us_2014) == 58, "Prose: 58 TWh")
+    check(round(us_2024) == 192, "Prose: 192 TWh")
+    check(round(us_2030_low) == 521, "Prose: 521 TWh")
+    check(round(us_2030_high) == 843, "Prose: 843 TWh")
+    check(round(us_2030_ref) == 649, "Prose: 649 TWh")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     us_2014_twh_str = fmt_energy(us_2014 * TWh, unit=TWh, precision=0, commas=False)
@@ -3176,6 +3248,9 @@ class GridQueue:
             goal_line=6,  # Target turnaround for logic layer
         )
 
+    check(round(gpu_lead_time_months) == 6, "Prose: 6-month")
+    check(round(substation_lead_time_months) == 24, "Prose: 24-month")
+
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ratio_mult_str = fmt_multiple(lead_time_ratio, precision=0, commas=False)
     gpu_lead_time_months_str = fmt_time(gpu_lead_time_months, 'month', precision=0, commas=False, style='word')
@@ -3290,6 +3365,7 @@ class DistributionEfficiencySavings:
     check(abs(per_rack_saved.to(kW).magnitude - 0.99) < 0.01, "Per-rack saving drifted")
     check(abs(facility_saved.to(kW).magnitude - 297) < 1, "Facility saving drifted")
     check(540000 < savings < 550000, f"Lifecycle savings drifted: {savings}")
+    check(nodes_per_rack == 4, "Prose: four-node racks")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     low_eff_pct_str = fmt_percent(low_eff, precision=0, commas=False, style="prose")
@@ -3523,6 +3599,7 @@ class MegaClusterFacilityPower:
     check(abs(accelerator_power.magnitude - 70) < 0.5, f"Accelerator power drifted: {accelerator_power.magnitude} MW")
     check(it_power.magnitude > 90, f"IT power should include non-GPU support load: {it_power.magnitude} MW")
     check(facility_power.magnitude > it_power.magnitude, "Facility power must exceed IT power")
+    check(90 <= cluster_gpus / Systems.Clusters.Training_1K.total_accelerators <= 110, "Prose: roughly a hundred times")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cluster_gpus_str = fmt(cluster_gpus, precision=0, commas=True)
@@ -3569,6 +3646,7 @@ class WindFarmEquivalent:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(facility_energy.magnitude - 876) < 1, "Facility annual energy drifted")
     check(abs(wind_equiv - (1 / capacity_factor)) < 0.01, "Wind-farm equivalent drifted")
+    check(wind_energy < facility_energy, "Prose: cannot match that figure")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     facility_power_mw_str = fmt_power(facility_power, unit=MW, precision=0, commas=False)
@@ -3626,6 +3704,7 @@ class H100TdpCoolingRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the worked example displays every quantity directly.
+    check(pue_air > pue_liquid, "Prose: Moving to liquid cooling removes overhead")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tdp_w_str = fmt_power(gpu_tdp, unit=watt, precision=0, commas=False)
@@ -4098,12 +4177,27 @@ class PromptEnergyBoundary:
     host_share = _component(rows, "Active host")["comprehensive_wh"] / full_wh
     idle_overhead_share = (_component(rows, "Idle")["comprehensive_wh"] + _component(rows, "Data center")["comprehensive_wh"]) / full_wh
     vs_worked_example = full_wh / worked_example_wh
+    prompt_source = viz.load_series("vol2/15_sustainable_ai/data/gemini_prompt_energy.csv").provenance["locator"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(full_wh - 0.24) < 1e-9 and abs(narrow_wh - 0.10) < 1e-9, "Table 1 totals are 0.24 and 0.10 Wh.")
     check(2.3 <= boundary_ratio <= 2.5, f"Prose says the full boundary is 2.4x the narrow one, got {boundary_ratio:.2f}.")
     check(year_reduction == 33, "Prose quotes the paper's 33-fold one-year reduction.")
     check(0.2 <= vs_worked_example <= 0.3, "Prose says the measured prompt is about a quarter of the worked example's figure.")
+    check(abs(accel_share + host_share + idle_overhead_share - 1) < 1e-9, "Prose: across every component of the serving stack")
+    check(round(_component(rows, "Active host")["existing_wh"], 2) == 0.04, "Prose: host CPU and memory 0.04")
+    check(round(_component(rows, "Idle")["existing_wh"], 2) == 0.02, "Prose: idle machines 0.02, and overhead 0.01")
+    check(round(_component(rows, "Data center")["existing_wh"], 2) == 0.01, "Prose: overhead 0.01")
+    check(round(_component(rows, "Active AI")["comprehensive_wh"], 2) == 0.14, "Prose: active accelerators 0.14")
+    check(round(_component(rows, "Active host")["comprehensive_wh"], 2) == 0.06, "Prose: host CPU and memory 0.06")
+    check(round(_component(rows, "Idle")["comprehensive_wh"], 2) == 0.02, "Prose: idle machines 0.02, and data-center overhead 0.02")
+    check(round(_component(rows, "Data center")["comprehensive_wh"], 2) == 0.02, "Prose: data-center overhead 0.02")
+    check("May 2025" in prompt_source, "Prose: May 2025")
+    check(
+        [r["component"] for r in rows if r["existing_counted"]] == ["Active AI accelerators"],
+        "Prose: accelerator-only boundary counts active accelerators",
+    )
+    check(all(r["comprehensive_counted"] == 1 for r in rows), "Prose: Full stack counts every component")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     full_energy_str = fmt_energy(full_wh * Wh, unit=Wh, precision=2)
@@ -4324,6 +4418,7 @@ class EdgePowerTierAnchors:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(orin_nx.tdp_min < orin_nx.tdp_max <= agx_orin.tdp_max, "Jetson power ranges should be ordered")
     check(phone_low < phone_high, "Phone envelope should be ordered")
+    check(agx_orin.tdp_max.to(watt).magnitude <= 75, "Prose: AGX fits the 75 W edge peak")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     orin_nx_range_str = fmt_qty_range(orin_nx.tdp_min, orin_nx.tdp_max, watt, precision=0, commas=False)
@@ -4387,6 +4482,7 @@ class EdgeFleetDutyCycleAccounting:
     check(abs(p_avg.to(mW).magnitude - 0.2198) < 1e-6, f"Expected 0.2198 mW avg, got {p_avg}")
     check(90 < reduction_mult < 92, f"Expected ~91x reduction below active power, got {reduction_mult:.2f}")
     check(1.90 < annual_device.to(Wh).magnitude < 1.95, f"Expected ~1.93 Wh/yr, got {annual_device}")
+    check(fleet_size == 1_000_000, "Prose: one million deployed sensors")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     p_active_str = fmt_power(p_active, unit=mW, precision=0, commas=False)
@@ -4505,6 +4601,8 @@ class OnDeviceLearningEnergy:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(forward_per_param.to("nJ").magnitude - 0.34) < 1e-6, f"Unexpected forward energy per param: {forward_per_param}")
     check(2_500 <= token_capacity <= 2_800, f"Unexpected phone fine-tuning capacity: {token_capacity:.0f}")
+    check(1.8 * forward_per_param <= backward_per_param <= 2.2 * forward_per_param, "Prose: roughly twice the forward pass")
+    check(model_params == 10**9, "Prose: Per-token formula assumes one billion parameters")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     phone_battery_wh_str = fmt_energy(phone_battery, unit=Wh, precision=0, commas=False)
@@ -4574,6 +4672,14 @@ class EdgeEnergyHierarchy:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(int32_add < fp32_mult, "INT32 add should cost less than an FP32 multiply")
     check(radio_bit_low < radio_bit_high, "radio range must be ordered")
+    check(round(int32_add.to(pJ / flop).magnitude, 1) == 0.1, "Prose: 0.1 pJ")
+    check(round(fp32_mult.to(pJ / flop).magnitude, 1) == 3.7, "Prose: 3.7 pJ")
+    check(round(radio_bit_low.to(pJ / bit).magnitude, 0) == 100000, "Prose: Radio lower bound 100,000 pJ per bit")
+    check(round(radio_bit_high.to(pJ / bit).magnitude, 0) == 500000, "Prose: 500,000 pJ")
+    check(
+        10**1.5 <= (radio_bit_low / Hardware.Tech.Movement.Network.energy_per_byte).to('').magnitude <= 10**2.5,
+        "Prose: about two orders of magnitude",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     int32_add_pj_value_str = fmt_magnitude(int32_add, unit=pJ / flop, precision=1, commas=False)
@@ -4790,12 +4896,21 @@ class PublicTrainingFootprints:
     intensities = (t5_intensity, meena_intensity, gshard_intensity, switch_intensity, gpt3_intensity)
     factor_spread = max(intensities) / min(intensities)
     gshard_over_t5 = (gshard_carbon / t5_carbon).to("").magnitude
+    footprint_rows = viz.load_series("vol2/15_sustainable_ai/data/patterson_training_footprints.csv").entries
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gshard_over_t5 < 0.1, "Prose says GShard-600B emitted under a tenth of T5")
     check(gshard_params > 50 * t5_params, "Prose contrasts a 600B model with an 11B model")
     check(2.5 < factor_spread < 3.5, f"Prose says emissions per MWh vary about threefold, got {factor_spread:.2f}")
     check(540 < gpt3_carbon.magnitude < 560, "GPT-3 row should match the opening notebook")
+    check(
+        sorted(r["model"] for r in footprint_rows) == sorted(["T5", "Meena", "GShard-600B", "Switch Transformer", "GPT-3"]),
+        "Prose: five large training runs",
+    )
+    check(round(t5_params / 1e9) == 11, "Prose: 11-billion-parameter")
+    check(round(switch_params / 1e12, 1) == 1.5, "Prose: 1.5-trillion-parameter")
+    check(gshard_energy < t5_energy, "Prose: lower energy use")
+    check(gshard_intensity < t5_intensity, "Prose: lower emissions per megawatt-hour")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t5_params_str = fmt_params(t5_params)
@@ -5017,6 +5132,7 @@ class ReplacementBreakEven:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(5 < us_weeks < 8, f"US break-even drifted: {us_weeks:.1f} weeks")
     check(2 < quebec_years < 3, f"Quebec break-even drifted: {quebec_years:.2f} years")
+    check(0.8 <= quebec_years / Infrastructure.Pricing.Capital.AcceleratorServiceLifeYears.rate < 1, "Prose: nearly the whole")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     saved_pct_str = fmt_percent(saved_fraction, precision=0, commas=False, style="prose")
@@ -5341,6 +5457,7 @@ class AutoPlacement:
     check(abs(no_tax_us_gap_usd - no_tax_coal_ref_gap_usd) < 1e-6, "Equal-PUE sites must have the same untaxed gap")
     check(0 < no_tax_us_gap_usd < us_gap_usd < coal_ref_gap_usd, "Prose orders the no-tax, US-average, and coal-heavy gaps")
     check(carbon_share_of_us_gap > 0.5 and carbon_share_of_coal_ref_gap > 0.5, "Prose says most of each taxed gap is the carbon charge")
+    check(set(objective_by_region) == {"Quebec", "US_Avg", "Iowa"}, "Prose: three candidate sites")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     best_region_str = MarkdownStr(best_region)
@@ -5441,11 +5558,29 @@ class EuropeGridWeek:
     _peaks = _full.groupby(_full["time_cet"].dt.date)["load"].max()
     load_peak_low = _whole_gw(_peaks.min())
     load_peak_high = _whole_gw(_peaks.max())
+    grid_source = viz.load_series("vol2/15_sustainable_ai/data/europe_generation_2023w47.csv").provenance["source"]
+    wind_daily = _full.groupby(_full["time_cet"].dt.day_name())["wind"].max()
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(_peaks.size == 7, f"Expected seven complete days, got {_peaks.size}")
     check(wind_max > 3 * wind_min, "Prose says wind swings severalfold across days")
     check(_full["nuclear"].std() < 0.05 * _full["nuclear"].mean(), "Prose says nuclear stays nearly flat")
+    check("20 to 26 November 2023" in grid_source, "Prose: week 47 of 2023 (20 to 26 November)")
+    check(
+        pd.DatetimeIndex(_full["time_cet"]).equals(pd.date_range("2023-11-20", periods=7 * 24, freq="h")),
+        "Prose: hourly European Union electricity generation",
+    )
+    check(wind_min == 27 * GW, "Prose: 27 GW")
+    check(wind_max == 111 * GW, "Prose: 111 GW")
+    check(nuclear_mean == 73 * GW, "Prose: 73 GW")
+    check(load_peak_low == 326 * GW, "Prose: Lowest daily peak is 326 GW")
+    check(load_peak_high == 367 * GW, "Prose: Highest daily peak is 367 GW")
+    check(wind_min_day == "Sunday", "Prose: 27 GW on Sunday")
+    check(wind_max_day == "Thursday", "Prose: 111 GW on Thursday")
+    check(wind_daily.loc[["Thursday", "Friday"]].min() > wind_daily.drop(["Thursday", "Friday"]).max(), "Prose: widest on Thursday and Friday")
+    check(
+        _full.loc[_full.groupby(_full["time_cet"].dt.date)["solar"].idxmax(), "time_cet"].dt.hour.between(10, 14).all(), "Prose: small midday bumps"
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     wind_min_gw_str = fmt_power(wind_min, unit=GW, precision=0, commas=False)
@@ -5778,6 +5913,7 @@ class ReboundScenario:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(net_growth > 1, "Rebound scenario must raise total energy")
+    check(price_new < price_old, "Prose: reducing token cost")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     price_old_usd_str = fmt_usd(price_old, precision=2, commas=False)

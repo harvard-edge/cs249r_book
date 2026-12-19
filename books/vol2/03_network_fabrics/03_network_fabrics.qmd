@@ -104,6 +104,7 @@ class NetworkRunningExampleCluster:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Guard the 175B FP16 gradient volume (350 GB) used in the running example.
     check(abs(grad_bytes.to(GB).magnitude - 350) < 1e-6, "Running example assumes a 350 GB FP16 gradient")
+    check(200 <= (grad_bytes / n_gpus).to(MB).magnitude < 600, "Prose: a few hundred megabytes")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_str = fmt_params(params)
@@ -470,6 +471,7 @@ class IbNdrWireRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariants: the output restates a registry value without a derived claim.
+    check(round(Systems.Fabrics.InfiniBand_NDR.bandwidth.to(Gbps).magnitude) == 4 * 100, "Prose: NDR is four 100 Gb/s lanes")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ib_ndr_gbit_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=Gbps, precision=0, commas=False)
@@ -595,6 +597,12 @@ class SpineOpticsCost:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_power.to(kW).magnitude == 400, "20,000 selected spine-side modules at registry power should draw 400 kW")
+    check(dac_min_m == 1, "Prose: DAC minimum 1 meter")
+    check(dac_max_m == 3, "Prose: DAC maximum 3 meters")
+    check(aoc_max_m == 30, "Prose: AOC maximum 30 meters")
+    check(dac_cost < min(aoc_cost, link_cost), "Prose: Lowest cost")
+    check(n_links == 2 * cluster_gpus, "Prose: two spine-layer optical links per accelerator")
+    check(rack_power_low < rack_power_high, "Prose: ascending rack power range")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cluster_gpus_str = fmt_count(cluster_gpus, label="GPU", commas=True)
@@ -668,6 +676,7 @@ class SerDesPowerBudget:
     check(abs(gradient.to(GB).magnitude - 350) < 1e-6, "175B FP16 AllReduce should be 350 GB")
     check(interconnect_power.to(kW).magnitude == 75, "3,000 selected switch-side ports at 25 W should draw 75 kW")
     check(0.10 < power_fraction < 0.11, f"Interconnect should be ~10 percent of GPU power, got {power_fraction:.3f}")
+    check(port_power > Scenarios.SpineOpticsTraining10K.power_per_link, "Prose: port draws more than module")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     grad_gb_str = fmt_memory(gradient, unit=GB, precision=0, commas=False)
@@ -923,6 +932,25 @@ class NetworkAlphaBeta:
     check(small_bw_term_pct < 10, f"Small msg should be latency-bound, got {small_bw_term_pct:.1f}% BW share")
     check(3.0 < small_speedup < 4.0, "Small-message speedup should be about 3.4× for IB vs Ethernet")
     check(3.5 < large_speedup < 4.5, "Large-message speedup should be about 4× for IB vs 100G Ethernet")
+    check(2 <= n_small.to(KB).magnitude < 10, "Prose: few-kilobyte pipeline control handoff")
+    check(
+        abs(
+            (
+                n_large
+                * Scenarios.DenseLLMPretrainingReference.system.total_accelerators
+                / Scenarios.DenseLLMPretrainingReference.workload.size_in_bytes(BYTES_FP16)
+            )
+            .to_base_units()
+            .magnitude
+            - 1
+        )
+        <= 0.05,
+        "Prose: rounded shard within 5% of one share",
+    )
+    check(eth_alpha > alpha_ib, "Prose: higher-latency stack")
+    check(eth_beta < beta_ib, "Prose: slower Ethernet")
+    check((alpha_ib + n_large / (2 * beta_ib)) <= 0.55 * t_large_ib, "Prose: approximately halves the transfer time")
+    check(round(eth_beta.to(Gbps).magnitude) == 100, "Prose: 100 Gb/s RoCE baseline")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_cross_ib_kb_str = fmt_memory(n_cross_ib, unit=KB, precision=0, commas=False)
@@ -992,6 +1020,8 @@ class AlphaBetaSameRate:
     check(beta == NetworkAlphaBeta.beta_ib, "Same-rate path must match the NDR line rate")
     check(small_ratio > 2, "Same-rate RoCE should stay several times slower for small messages")
     check(large_ratio < 1.01, "Same-rate RoCE should match NDR within 1 percent for large messages")
+    check(alpha == NetworkAlphaBeta.eth_alpha, "Prose: same RoCE startup as slower RoCE")
+    check(1 * microsecond < alpha - NetworkAlphaBeta.alpha_ib < 10 * microsecond, "Prose: a few microseconds")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     beta_gbit_per_s_str = fmt_bandwidth(beta, unit=Gbps, precision=0, commas=False)
@@ -1283,6 +1313,7 @@ class NetworkTopologyRadixRecap:
     # The ToR paragraph hard-codes 4 DGX nodes × 8 GPUs = 32 GPUs per rack; the
     # downlink count doubles as that rack GPU count and as the rack divisor.
     check(downlinks == 4 * Systems.Nodes.DGX_H100.accelerators_per_node, "Leaf downlinks must equal the 32-GPU rack the ToR paragraph describes")
+    check(n_leaf_groups * downlinks >= n_gpus, "Prose: counted leaf switches cover the reference allocation")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt_count(n_gpus, commas=True, label="GPU")
@@ -1497,6 +1528,8 @@ class FatTreeScaling:
     check(fat_tree_pod_hosts_val == 1024, f"k=64 three-tier pod should hold 1,024 hosts, got {fat_tree_pod_hosts_val}")
     check(fat_tree_two_tier_hosts_val == NetworkTopologyRadixRecap.two_tier_hosts, "Radix recap and fat-tree cell must agree")
     check(scale_out_pods_val == 4, "Prose spells the scale-out pod count as 'four'")
+    check(scale_out_hosts_val == scale_out_pods_val * fat_tree_pod_hosts_val, "Prose: deployment fills the stated pods")
+    check(switch_cost_low < switch_cost_high, "Prose: ascending switch price range")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fat_tree_hosts_str = fmt_int(fat_tree_hosts_val, commas=True)
@@ -1532,6 +1565,10 @@ class NetworkFatTreeRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariants: the output restates a registry value without a derived claim.
+    check(
+        Systems.Clusters.Training_1K.total_accelerators <= Scenarios.FatTreeNdrSwitch.two_tier_hosts,
+        "Prose: fits within a standalone two-tier design",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(Systems.Clusters.Training_1K.total_accelerators, precision=0, commas=True)
@@ -1722,6 +1759,7 @@ class RailLatency:
     speedup = (lat_std / lat_rail).to_base_units().magnitude
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup == 3.0, f"Speedup {speedup:.1f}x unexpected")
+    check(n_nodes > Scenarios.FatTreeNdrSwitch.radix, "Prose: one rail needs more ports than the reference switch")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rol_hop_lat_us_str = fmt_time(t_hop, microsecond, precision=1, commas=False)
     rol_std_hops_str = fmt(n_hops_std, precision=0, commas=False)
@@ -1776,6 +1814,8 @@ class NetworkRailRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariants: the outputs restate registry counts without a derived claim.
+    check(_cluster.node.accelerators_per_node == 8, "Prose: eight parallel networks")
+    check(_cluster.count > Scenarios.FatTreeNdrSwitch.radix, "Prose: cannot realize this rail alone")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt_count(_cluster.total_accelerators, commas=True, label="GPU")
@@ -1925,6 +1965,12 @@ class TopologyScenario:
     check(torus_dims[0] * torus_dims[1] * torus_dims[2] == n_gpus, "Torus shape must hold the whole cluster")
     check(abs(bisect_tb["fat_tree"] - 25.6) < 1e-9, "Non-blocking 1,024-GPU cut should be 25.6 TB/s")
     check(bisect_tb["torus"] < bisect_tb["rail"] < bisect_tb["dragonfly"] < bisect_tb["fat_tree"], "Scenario ordering the caption describes")
+    check(dragonfly_min_terminals == 16000, "Prose: at least 16,000 terminals")
+    check(cost_per_gbps["torus"] < min(v for k, v in cost_per_gbps.items() if k != "torus"), "Prose: torus uniquely cheapest")
+    check(cost_per_gbps["dragonfly"] > max(v for k, v in cost_per_gbps.items() if k != "dragonfly"), "Prose: dragonfly uniquely most expensive")
+    check(cost_per_gbps["rail"] < cost_per_gbps["fat_tree"], "Prose: price rises from rail to fat-tree")
+    check(rail_spine_taper == 1 / 2, "Prose: 2:1 bridging spine")
+    check(len(cost_per_gbps) == 4, "Prose: four topology configurations")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(n_gpus, precision=0, commas=True)
@@ -2250,6 +2296,7 @@ class TransceiverDegradationRisk:
     check(n_total_links == 12288, f"Total links {n_total_links} outside expected range")
     check(n_total_transceivers == 24576, f"Total transceivers {n_total_transceivers} outside expected range")
     check(0.2 < p_any_degradation < 0.23, f"Degradation probability {p_any_degradation:.2f} outside expected range")
+    check(n_gpus > Systems.Clusters.Training_1K.total_accelerators, "Prose: larger than the reference cluster")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt_int(n_gpus, commas=True)
     p_degrade_pct_str = fmt_percent(
@@ -2355,6 +2402,12 @@ class IncastCascadeFigure:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # fig-alt (literal) says "GPU 1, 2, 3, and 256, with 252 more implied".
     check(n_senders == 256, "fig-alt text assumes 256 senders")
+    check(round(sender_bw.to(GB / second).magnitude) == 50, "Prose: each send at 50 GB/s")
+    check(round(buffer.to(MB).magnitude) == 32, "Prose: 32 MB buffer")
+    check(round(egress_port.to(Gbps).magnitude) == 400, "Prose: 400 Gb/s arrow")
+    check(round(offered.to(TB / second).magnitude, 1) == 12.8, "Prose: alt text offered 12.8 TB/s")
+    check(round(oversub) == 256, "Prose: 256 times oversubscribed")
+    check(round(egress_port.to(GB / second).magnitude) == 50, "Prose: egress, 50 GB/s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_senders_str = fmt_count(n_senders, commas=False)
@@ -2426,6 +2479,8 @@ class IncastBurst:
     # SuperPOD prose spells these counts as words; fail loudly if the registry moves them.
     check(int(gpus_per_node) == 8, "SuperPOD prose says eight H100 GPUs per node")
     check(su_per_ref_cluster == 4, "SuperPOD prose says four scalable units")
+    check(sender_bw == egress_port, "Prose: senders and egress run at same rate")
+    check(overflow < feedback_rtt, "Prose: buffer fills before feedback")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_senders_str = fmt_count(n_senders, commas=False)
@@ -2515,6 +2570,7 @@ class NetworkFabricsClusterRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariants: the outputs restate registry bandwidths and their rounded ratio.
+    check(nvlink_perdir > ib_ndr, "Prose: NVLink exceeds external port")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Per-direction-vs-per-port cliff (honest 9x; 900-vs-50 would double-count to 18x)
@@ -2606,6 +2662,7 @@ class VirtualizationIdleCost:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_vfs == 8, "Prose spells the VF count as 'eight'")
     check(abs(ckpt_time.to(second).magnitude - 2) < 1e-9, "100 GB at 50 GB/s should take 2 s")
+    check(0 < training_share < 1, "Prose: positive shares for both training and other traffic")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     training_share_pct_str = fmt_percent(training_share, precision=0, commas=False, style="prose")
@@ -2708,6 +2765,7 @@ class SilentWaste:
     check(n_links == SerDesPowerBudget.n_links, "Degraded-link exposure uses the SerDes estimate's link count")
     check(waste_lo < waste_hi, "Low waste estimate must be below the high estimate")
     check(cost_hi < 100_000, "Silent waste should be tens of thousands of dollars, not millions")
+    check(slowdown_hi < bw_loss, "Prose: step slowdown smaller than bandwidth loss")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt_count(n_gpus, commas=True, label="GPU")
@@ -2784,6 +2842,7 @@ class IbNdrMonitoringRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariants: the outputs restate a registry value without a derived claim.
+    check(Systems.Fabrics.InfiniBand_NDR.bandwidth == 2 * Systems.Fabrics.InfiniBand_HDR.bandwidth, "Prose: half the expected bandwidth")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ib_ndr_gbit_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=Gbps, precision=0, commas=False)
@@ -2851,6 +2910,8 @@ class DebugSlowdownScenario:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.14 < slowdown < 0.15, "4.2 s to 4.8 s should be a ~14 percent slowdown")
+    check(util_after < util_before, "Prose: GPU utilization dropped")
+    check(round(100 * (1 - (degraded_bw / expected_bw).to_base_units().magnitude)) == 50, "Prose: 50 percent bandwidth drop")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     run_days_str = fmt(run_days, precision=0, commas=False)
@@ -2915,6 +2976,7 @@ class NextGenLinkDensity:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(port_ratio_val) == 4, "1.6T should equal four 400G ports")
     check(equivalent_1_6t_ports_val == 64, "102.4 Tb/s should equal 64 * 1.6T ports")
+    check(round(ETHERNET_400G_BW.to(Gbps).magnitude) == 400, "Prose: 400G port")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     xdr_port_gbit_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_XDR.bandwidth, unit=Gbps, precision=0, commas=False)
@@ -3110,6 +3172,8 @@ class BandwidthFallacy:
     from mlsysim.fmt import check
 
     check(speedup_pct < 25, f"Speedup ({speedup_pct:.1f}%) too high; fallacy argument weakened.")
+    check(t_ndr < t_hdr, "Prose: NDR reduces latency")
+    check(scenario.bandwidths["NDR"] == 2 * scenario.bandwidths["HDR"], "Prose: doubling the link rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     from mlsysim.fmt import fmt, fmt_bandwidth, fmt_time
@@ -3156,6 +3220,7 @@ class BisectionWasteRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(waste_val == BisectionScaling.waste, "Fallacy recap must match the bisection-bottleneck notebook")
+    check(waste_val.to(USD).magnitude / MILLION > round(waste_val.to(USD).magnitude / MILLION, 1), "Prose: estimate exceeds displayed millions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     oversub_ratio_b_value_str = fmt(oversub_ratio_b, precision=0, commas=False)

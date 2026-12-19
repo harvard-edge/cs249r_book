@@ -208,6 +208,15 @@ class EdgeAdaptationTierProfile:
         keyboard_background_budget_low < keyboard_background_budget_example <= keyboard_background_budget_high,
         "Keyboard background-budget example should sit inside its memory range.",
     )
+    check(round(keyboard_background_budget_example.to(MB).magnitude) == 300, "Prose: 300 MB allowance")
+    check(round(keyboard_gradient_example.to(MB).magnitude) == 75, "Prose: 75 MB update")
+    check(round(100 * keyboard_memory_share) == 25, "Prose: one quarter of the allowance")
+    check(keyboard_background_budget_high < 360 * MB, "Prose: 360 MB stack exceeds the maximum allowance")
+    check(360 * MB <= wearable_memory < 2 * (360 * MB), "Prose: 360 MB fits and consumes most watch memory")
+    check(1 <= budget_phone_ram.to(GiB).magnitude < smartphone_ram.to(GiB).magnitude, "Prose: installed budget RAM in Tier 2")
+    check(budget_device_memory_limit.to(GiB).magnitude <= 1, "Prose: under this limit stays below the Tier 3 cutoff")
+    check(smartphone_ram.to("GB").magnitude < 13, "Prose: phone RAM below the guarded FP16 footprint range")
+    check(fleet_devices >= 2_000_000, "Prose: fleet numbers in the millions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     wearable_system_memory_mb_str = fmt_memory_capacity(wearable_memory, unit=MiB, precision=0, commas=False)
@@ -335,6 +344,10 @@ class EdgeDeadlines:
     camera = (1 / camera_frame_rate * second).to(millisecond)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(camera.magnitude < rtt_low, "The camera deadline must fall below the fastest round trip.")
+    check(round(voice.to(millisecond).magnitude) == 500, "Prose: under 500 ms")
+    check(round(camera.to(millisecond).magnitude) == 33, "Prose: 33 ms frame interval")
+    check(round(control.to(millisecond).magnitude) == 10, "Prose: sub-10 ms control loop")
+    check(rtt_low < rtt_high, "Prose: network RTT range ordered")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     camera_str = fmt_time(round(camera.magnitude) * millisecond, millisecond, precision=0, commas=False)
     voice_str = fmt_time(voice, millisecond, precision=0, commas=False)
@@ -787,6 +800,7 @@ class EdgeMobilenetSizing:
     check(imagenet_width_px == 224 and imagenet_height_px == 224 and imagenet_channels == 3, "ImageNet RGB input shape should remain 224x224x3.")
     check(0.58 < imagenet_rgb_sram_pct < 0.59, f"ImageNet RGB SRAM share drifted: {imagenet_rgb_sram_pct:.2f}.")
     check(20.5 < stm32_hidden_sram_pct < 21, f"STM32 hidden-layer SRAM share drifted: {stm32_hidden_sram_pct:.1f}%")
+    check(alpha10 >= 2 * EdgeDeviceSpectrum.arduino_flash, "Prose: MobileNetV2 far exceeds Arduino flash")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mobilenetv2_alpha10_mb_str = fmt_qty_int(alpha10, MB, commas=False)
@@ -1076,6 +1090,9 @@ class EdgeInferenceSpan:
     min_energy_uj = min(row["energy_uj"] for row in rows)
     max_energy_uj = max(row["energy_uj"] for row in rows)
     energy_ratio = max_energy_uj / min_energy_uj
+    _low_names = (lambda bound=min_energy_uj, data=rows: [r["name"] for r in data if r["energy_uj"] == bound])()
+    _high_names = (lambda bound=max_energy_uj, data=rows: [r["name"] for r in data if r["energy_uj"] == bound])()
+    _kws = [r["energy_uj"] for r in rows if "KWS" in r["name"]]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(13.5 <= energy_ratio < 14.5, f"Prose and caption say the plotted energy spans about 14x; got {energy_ratio:.1f}x")
@@ -1084,6 +1101,11 @@ class EdgeInferenceSpan:
         "Prose says the span runs from Syntiant keyword spotting to STM32N6 visual wake word detection",
     )
     check(max_energy_uj > min_energy_uj, "Energy span requires distinct extrema")
+    check(round(min(_kws), -1) == 30, "Prose: KWS min about 30 microjoules")
+    check(round(max(_kws), -1) == 160, "Prose: KWS max about 160 microjoules")
+    check(all("Syntiant" in name and "KWS" in name for name in _low_names), "Prose: min belongs to Syntiant KWS")
+    check(all("STM32N6" in name and "VWW" in name for name in _high_names), "Prose: max belongs to STM32N6 VWW")
+    check(24 <= 0.01 * 1e6 / max(_kws) < 100 <= 0.01 * 1e6 / min(_kws) < 1000, "Prose: 10 mW buys dozens to hundreds of KWS evaluations per second")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     energy_span_mult_str = fmt_multiple(round(energy_ratio), precision=0)
@@ -1270,6 +1292,8 @@ class EdgeH100BwRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(a17_mem_bw < sd8g3_mem_bw < h100_mem_bw, "Mobile DRAM bandwidth should sit below HBM.")
     check(30 < ratio_vs_sd8g3 < ratio_vs_a17 < 80, f"HBM-to-mobile ratio drifted: {ratio_vs_sd8g3:.0f}-{ratio_vs_a17:.0f}x")
+    check(round(h100_mem_bw.to("GB/s").magnitude) == 3350, "Prose: 3,350 GB/s")
+    check(round(sd8g3_mem_bw.to("GB/s").magnitude) == 77, "Prose: 77 GB/s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_mem_bw_gb_per_s_str = fmt_qty_int(h100_mem_bw, GB / second)
@@ -1403,6 +1427,8 @@ class EdgeBattery:
     drain_pct = job.budget_ratio * 100
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(14 < drain_pct < 16, f"Drain {drain_pct:.1f}% unexpected")
+    check(round(t_train_min) == 30, "Prose: 30 minutes of training")
+    check(p_train > ReferenceStats.MobilePower.MobileMlSustainedHigh, "Prose: job above sustained ceiling")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     battery_power_w_str = fmt_power(p_train, unit=watt, precision=1, commas=False)
     battery_duration_min_str = fmt_time(round(t_train_min), 'minute', precision=0, commas=False, style='word')
@@ -1732,6 +1758,7 @@ class EdgeAdapterRamRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(params_per_adapter == 25_360, f"Adapter parameter count {params_per_adapter} unexpected")
     check(0.5 < bytes_total.magnitude < 0.7, f"Adapter stack size {bytes_total} unexpected")
+    check(params_total == 12 * params_per_adapter, "Prose: 12 adapter sites")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     smartphone_ram_gb_str = fmt_memory_capacity(smartphone_ram, unit=GiB, precision=0, commas=False)
@@ -1774,6 +1801,8 @@ class StorageWall:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(per_context_savings == 200, f"Ratio {per_context_savings} unexpected")
     check(9 < total_storage_savings < 10, f"Total savings {total_storage_savings:.1f} unexpected")
+    check(round(size_full.to("MB").magnitude, 0) == 40, "Prose: 40 MB full model copy")
+    check(round(size_adapter.to("MB").magnitude, 1) == 0.2, "Prose: 0.2 MB adapter")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ls_contexts_str = fmt_int(n_contexts, commas=False)
     ls_full_mb_str = fmt_qty_int(size_full, MB, commas=False)
@@ -2063,6 +2092,11 @@ class EdgeMfccWindowBytes:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(samples * 1000 == sample_rate_hz * window_ms, "Window must hold a whole number of samples")
     check(coeffs_low * coeff_bytes <= feature_bytes_mid <= coeffs_high * coeff_bytes, "Feature midpoint lies inside the 12-13 coefficient range")
+    check(window_ms == 20, "Prose: 20 ms")
+    check(sample_rate_hz == 16000, "Prose: 16 kHz")
+    check(sample_bytes * 8 == 16, "Prose: 16-bit samples")
+    check((coeffs_low, coeffs_high) == (12, 13), "Prose: 12--13 coefficients")
+    check(coeff_bytes * 8 == 32, "Prose: 32 bits each")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     samples_str = fmt(samples, precision=0, commas=False)
@@ -2431,6 +2465,7 @@ class OverSelection:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariants: the factor is a cited literal and the outputs restate it.
+    check(round(100 * factor) == 130, "Prose: 130 percent of target")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pool_pct_str = fmt_percent(factor, precision=0, commas=False, style="prose")
@@ -2499,6 +2534,12 @@ class FederatedSavings:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(break_even == round(break_even) and break_even * update == raw_data, "The stated whole number of updates must equal the weekly raw upload.")
     check(daily < break_even < hourly, "Only the daily schedule saves uplink traffic.")
+    check(round(raw_data.to("MB").magnitude, 0) == 200, "Prose: 200 MB raw-image upload")
+    check(round(update.to("MB").magnitude, 1) == 2.5, "Prose: 2.5 MB federated update")
+    check(round(reduction, 0) == 80, "Prose: 80× span")
+    check(2 * daily * update < raw_data, "Prose: daily saves most traffic")
+    check(daily == 7, "Prose: one round per day")
+    check(hourly == 168, "Prose: a round every hour")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fs_raw_data_mb_str = fmt_qty_int(raw_data, MB, commas=False)
     fs_params_str = fmt_int(uplink.update_params, commas=True)
@@ -2686,6 +2727,7 @@ class EdgeFedNpuRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1000 < compute_ratio < 2000, f"Flagship-to-IoT compute ratio unexpected: {compute_ratio:.0f}x")
+    check(round(mobile_npu_tops) == 35, "Prose: A17 Pro near 35 TOPS")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mobile_npu_tops_str = fmt_ops_rate(mobile_npu_rate, unit=TOPS, precision=0, commas=False)
@@ -2778,11 +2820,40 @@ class MobileAISpread:
     gen_hi = max(_gen_rows, key=lambda r: r["ai_score"])
     gen_lo = min(_gen_rows, key=lambda r: r["ai_score"])
     gen_spread = gen_hi["ai_score"] / gen_lo["ai_score"]
+    _source = load_series("vol2/11_edge_intelligence/data/ai_benchmark_socs.csv").provenance["source"]
+    _scores = [r["ai_score"] for r in rows]
+    _years = [r["year"] for r in rows]
+    _flagships = (lambda data=_gen_rows: [[r for r in data if r["processor"].startswith(prefix)] for prefix in ("Snapdragon 8", "Dimensity 9")])()
+    _leaders = sorted(_gen_rows, key=lambda r: r["ai_score"], reverse=True)[:2]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(300 <= fleet_spread <= 500, f"Prose says roughly 400x across the fleet window, got {fleet_spread:.0f}.")
     check(10 <= gen_spread <= 18, f"Prose says ~14x within one generation, got {gen_spread:.1f}.")
     check("Tensor" in gen_lo["processor"], "Caption alt text names Google Tensor as the low same-generation flagship.")
+    check("snapshot 2026-10-" in _source, "Prose: October 2026 snapshot")
+    check(all(_scores), "Prose: every counted row has a plotted score")
+    check((min(_years), max(_years)) == (2010, 2026), "Prose: release years 2010 to 2026")
+    check((fleet_first, last) == (2020, 2026), "Prose: shaded years 2020 to 2026")
+    check((_gen_first, _gen_last) == (2024, 2025), "Prose: 2024 to 2025 comparison")
+    check(round(min(_scores)) == 1, "Prose: score floor about 1")
+    check(round(max(_scores), -3) == 23000, "Prose: score ceiling about 23000")
+    check(max(_scores) > 10**4 * min(_scores), "Prose: more than four orders of magnitude")
+    check(round(fleet_lo["ai_score"]) == 55, "Prose: fleet low about 55")
+    check(round(fleet_hi["ai_score"], -2) == 22600, "Prose: fleet high about 22600")
+    check(round(fleet_spread, -2) == 400, "Prose: bracket reads roughly 400 times")
+    check((gen_lo["processor"], gen_lo["year"]) == ("Google Tensor G4", 2024), "Prose: low endpoint is Google Tensor G4 in 2024")
+    check(gen_lo["lib"] == "nn", "Prose: Tensor G4 uses generic NN interface")
+    check(
+        all(
+            (r["processor"].startswith("Dimensity") and r["lib"] == "mm") or (r["processor"].startswith("Snapdragon") and r["lib"].startswith("qh"))
+            for r in _leaders
+        ),
+        "Prose: leading pair uses vendor runtimes",
+    )
+    check(
+        min(max((r["ai_score"] for r in group), default=0) for group in _flagships) > 2 * gen_lo["ai_score"],
+        "Prose: G4 well below both flagship families",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     row_count_str = fmt_int(len(rows))
