@@ -2,11 +2,61 @@
 
 from __future__ import annotations
 
+import ast
+import functools
 import importlib.util
+import json
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+try:
+    from ..core.qmd import iter_qmd_files
+    from ..core.project_config import resolve_baseline_path
+except ImportError:  # pragma: no cover - alternate import layouts
+    try:
+        from core.qmd import iter_qmd_files
+        from core.project_config import resolve_baseline_path
+    except ImportError:
+        from binder.cli.core.qmd import iter_qmd_files
+        from binder.cli.core.project_config import resolve_baseline_path
+
+_FROM_CONSTANTS_RE = re.compile(
+    r"^\s*from\s+mlsysim\.core\.constants\s+import\s+(.+)$"
+)
+_VOL_DIRS = frozenset({"vol1", "vol2", "vol3", "vol4"})
+_REGISTRY_ROOTS = (
+    "Models",
+    "Hardware",
+    "Systems",
+    "Infrastructure",
+    "Platforms",
+    "Datasets",
+    "Literature",
+    "Scenarios",
+    "ReferenceStats",
+    "Ops",
+    "Sensors",
+    "Actuators",
+    "Embodied",
+    "Agents",
+)
+_REGISTRY_PATH_RE = re.compile(
+    r"\b(" + "|".join(_REGISTRY_ROOTS) + r")(?:\.[A-Za-z_]\w*)+"
+)
+_METHOD_TAILS = frozenset({
+    "format_benchmark_table",
+    "items",
+    "keys",
+    "m",
+    "m_as",
+    "magnitude",
+    "to",
+    "values",
+})
+_SHORTHAND_SUFFIXES = frozenset({"{", "*"})
 
 
 @dataclass(frozen=True)
@@ -26,30 +76,11 @@ def repo_root_from_here() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-def yaml_dir(root: Path) -> Path:
-    """Return the directory expected to hold the MLSysIM constants audit YAML files."""
-    return root / "binder" / "tools" / "audits" / "mlsysim_constants"
-
-
-def count_should_change(root: Path) -> int:
-    """Count constants marked ``should_change: true`` across the audit YAML files.
-
-    Returns 0 when the YAML directory is missing or holds no ``*.yaml`` files.
-    """
-    import yaml
-
-    total = 0
-    for path in yaml_dir(root).glob("*.yaml"):
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        for cell in data.get("python_cells") or []:
-            for entry in cell.get("constants") or []:
-                if entry.get("should_change") is True:
-                    total += 1
-    return total
-
-
 def _load_script_module(name: str, script: Path):
     """Import the Python file *script* as module *name* and register it in ``sys.modules``."""
+    existing = sys.modules.get(name)
+    if existing is not None and getattr(existing, "__file__", None) == str(script):
+        return existing
     spec = importlib.util.spec_from_file_location(name, script)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
@@ -57,33 +88,233 @@ def _load_script_module(name: str, script: Path):
     return mod
 
 
-def check_registry_sources(root: Path, paths: list[Path] | None = None) -> list[RegistryIssue]:
-    """Scan QMD LEGO cells for banned legacy constant/registry patterns."""
-    mod = _load_script_module("book_check_registry_sources", root / "binder" / "tools" / "audit" / "book_check_registry_sources.py")
+def _rel_str(path: Path, root: Path) -> str:
+    """Return *path* relative to *root* when inside it, else stringified path."""
+    return str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
+
+
+def _read_cached_text(path: Path, text_cache: dict[Path, str] | None) -> str:
+    """Read UTF-8 text from *path*, consulting and populating *text_cache* if given."""
+    if text_cache is not None:
+        try:
+            key = path.resolve()
+        except OSError:
+            key = path
+        cached = text_cache.get(key)
+        if cached is not None:
+            return cached
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        text_cache[key] = text
+        return text
+    return path.read_text(encoding="utf-8", errors="ignore")
+
+
+@functools.lru_cache(maxsize=8)
+def _load_legacy_symbols_cached(
+    manifest_str: str, manifest_mtime_ns: int, constants_str: str, constants_mtime_ns: int
+) -> frozenset[str]:
+    del manifest_mtime_ns, constants_mtime_ns
+    manifest_path = Path(manifest_str)
+    if not manifest_path.is_file():
+        return frozenset()
+    defined: set[str] = set()
+    constants_path = Path(constants_str)
+    if constants_path.is_file():
+        source = constants_path.read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        defined.add(target.id)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    legacy: set[str] = set()
+    for entry in manifest.get("symbols", []):
+        if entry.get("action") not in ("migrate", "delete_dead"):
+            continue
+        if not entry.get("replacement"):
+            continue
+        name = entry.get("name")
+        if name and name not in defined:
+            legacy.add(name)
+    return frozenset(legacy)
+
+
+def _legacy_symbols(root: Path) -> frozenset[str]:
+    manifest_path = resolve_baseline_path(root, "registry_migration_manifest.json")
+    if not manifest_path.is_file():
+        fallback_root = repo_root_from_here()
+        if fallback_root != root:
+            manifest_path = resolve_baseline_path(fallback_root, "registry_migration_manifest.json")
+    if not manifest_path.is_file():
+        return frozenset()
+    constants_path = root / "mlsysim" / "mlsysim" / "core" / "constants.py"
+    constants_mtime = constants_path.stat().st_mtime_ns if constants_path.is_file() else 0
+    return _load_legacy_symbols_cached(
+        str(manifest_path.resolve()),
+        manifest_path.stat().st_mtime_ns,
+        str(constants_path),
+        constants_mtime,
+    )
+
+
+def _parse_imported_names(import_clause: str) -> set[str]:
+    names: set[str] = set()
+    for part in import_clause.split(","):
+        part = part.strip()
+        if not part or part == "*":
+            continue
+        if " as " in part:
+            part = part.split(" as ", 1)[0].strip()
+        names.add(part)
+    return names
+
+
+def _import_check_module(name: str):
+    """Import ``binder.cli.checks.<name>`` cleanly across all 3 sys.path layouts."""
+    import importlib
+
+    for prefix in ("..checks", "checks", "cli.checks", "binder.cli.checks"):
+        try:
+            if prefix.startswith("."):
+                return importlib.import_module(f"{prefix}.{name}", package=__package__)
+            return importlib.import_module(f"{prefix}.{name}")
+        except ImportError:
+            continue
+    raise ImportError(f"Cannot import check module: {name}")
+
+
+def _mlsysim_package_present(root: Path) -> bool:
+    """Return True if an ``mlsysim/mlsysim`` package tree exists under *root* or repo root."""
+    return any(
+        (candidate / "mlsysim").is_dir()
+        for candidate in (root / "mlsysim", repo_root_from_here() / "mlsysim")
+    )
+
+
+def _import_mlsysim(root: Path) -> tuple[object | None, str | None]:
+    """Import ``mlsysim``, returning ``(module, None)`` or ``(None, error_detail)``."""
+    for candidate in (root / "mlsysim", repo_root_from_here() / "mlsysim"):
+        if candidate.is_dir() and str(candidate) not in sys.path:
+            sys.path.insert(0, str(candidate))
+    try:
+        import mlsysim
+        return mlsysim, None
+    except Exception as exc:
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+def _resolve_registry_ref(mlsysim_mod, ref: str) -> object:
+    obj: object = mlsysim_mod
+    for part in ref.split("."):
+        if part in _METHOD_TAILS:
+            break
+        obj = getattr(obj, part)
+    return obj
+
+
+def _is_vol14_qmd(path: Path) -> bool:
+    parts = path.parts
+    return any(part in _VOL_DIRS for part in parts)
+
+
+def check_registry_sources(
+    root: Path,
+    paths: list[Path] | None = None,
+    *,
+    text_cache: dict[Path, str] | None = None,
+) -> list[RegistryIssue]:
+    """Scan QMD files for banned legacy constant imports and unresolved registry paths."""
+    script_path = root / "binder" / "tools" / "audit" / "book_check_registry_sources.py"
+    if not script_path.is_file():
+        script_path = repo_root_from_here() / "binder" / "tools" / "audit" / "book_check_registry_sources.py"
+    mod = _load_script_module("book_check_registry_sources", script_path)
 
     if paths is None:
-        paths = sorted((root  / "books").rglob("*.qmd"))
+        paths = iter_qmd_files(root / "books")
+
+    legacy = _legacy_symbols(root)
+    mlsysim_mod = None
+    mlsysim_err: str | None = None
+    mlsysim_loaded = False
+    mlsysim_error_reported = False
 
     issues: list[RegistryIssue] = []
     for path in paths:
         p = path if path.is_absolute() else root / path
         if not p.exists() or p.suffix != ".qmd":
             continue
+        rel = _rel_str(p, root)
         for msg in mod.check_file(p):
             issues.append(RegistryIssue(
                 code="registry_source",
                 message=msg,
-                file=str(p.relative_to(root)),
+                file=rel,
             ))
+
+        text = _read_cached_text(p, text_cache)
+
+        # In-process QMD check mirrored from binder/tests/test_no_legacy_constant_refs.py
+        if legacy and "mlsysim.core.constants" in text:
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                m = _FROM_CONSTANTS_RE.match(line)
+                if not m or "*" in m.group(1):
+                    continue
+                imported = _parse_imported_names(m.group(1))
+                bad = sorted(imported & legacy)
+                if bad:
+                    issues.append(RegistryIssue(
+                        code="legacy_constant_import",
+                        message=f"Legacy constant import(s): {', '.join(bad)} — use mlsysim registry paths instead",
+                        file=rel,
+                        line=lineno,
+                    ))
+
+        # In-process QMD check mirrored from binder/tests/test_mlsysim_registry_coverage.py
+        if _is_vol14_qmd(p):
+            matches = list(_REGISTRY_PATH_RE.finditer(text))
+            if matches:
+                if not mlsysim_loaded:
+                    mlsysim_mod, mlsysim_err = _import_mlsysim(root)
+                    mlsysim_loaded = True
+                if mlsysim_mod is None:
+                    if not mlsysim_error_reported and (
+                        _mlsysim_package_present(root) or mlsysim_err
+                    ):
+                        mlsysim_error_reported = True
+                        issues.append(RegistryIssue(
+                            code="mlsysim_import_error",
+                            message=(
+                                "Cannot import mlsysim to verify registry paths "
+                                f"({mlsysim_err or 'unknown error'}) — unresolved_registry_path checks cannot run"
+                            ),
+                            file=rel,
+                            line=text.count("\n", 0, matches[0].start()) + 1,
+                            suggestion="Ensure mlsysim and its dependencies are installed in the active Python environment.",
+                        ))
+                else:
+                    for match in matches:
+                        if text[match.end():match.end() + 1] in _SHORTHAND_SUFFIXES:
+                            continue
+                        ref = match.group(0)
+                        try:
+                            _resolve_registry_ref(mlsysim_mod, ref)
+                        except AttributeError as exc:
+                            lineno = text.count("\n", 0, match.start()) + 1
+                            issues.append(RegistryIssue(
+                                code="unresolved_registry_path",
+                                message=f"Unresolved mlsysim registry path '{ref}': {exc}",
+                                file=rel,
+                                line=lineno,
+                            ))
     return issues
 
 
 def check_lego_prose_literals(root: Path, paths: list[Path] | None = None) -> list[RegistryIssue]:
     """Flag hardcoded numeric literals in LEGO walkthrough prose."""
-    from cli.checks import lego_prose_literals
+    lego_prose_literals = _import_check_module("lego_prose_literals")
 
     if paths is None:
-        paths = sorted((root  / "books").rglob("*.qmd"))
+        paths = iter_qmd_files(root / "books")
 
     issues: list[RegistryIssue] = []
     for path in paths:
@@ -95,7 +326,7 @@ def check_lego_prose_literals(root: Path, paths: list[Path] | None = None) -> li
             issues.append(RegistryIssue(
                 code="lego_prose_literal",
                 message=f"{uniq} — {snippet}",
-                file=str(p.relative_to(root)),
+                file=_rel_str(p, root),
                 line=lineno,
             ))
     return issues
@@ -108,10 +339,10 @@ def _load_check_module(name: str, root: Path):
 
 def check_lego_prose_units(root: Path, paths: list[Path] | None = None) -> list[RegistryIssue]:
     """Flag unit/currency tokens immediately after {python} *_str refs."""
-    from cli.checks import lego_prose_units
+    lego_prose_units = _import_check_module("lego_prose_units")
 
     if paths is None:
-        paths = sorted((root  / "books").rglob("*.qmd"))
+        paths = iter_qmd_files(root / "books")
     issues: list[RegistryIssue] = []
     for path in paths:
         p = path if path.is_absolute() else root / path
@@ -122,7 +353,7 @@ def check_lego_prose_units(root: Path, paths: list[Path] | None = None) -> list[
             issues.append(RegistryIssue(
                 code="lego_prose_unit",
                 message=f"{uniq} — {snippet}",
-                file=str(p.relative_to(root)),
+                file=_rel_str(p, root),
                 line=lineno,
             ))
     return issues
@@ -138,10 +369,10 @@ def check_rendered_doubled_words(
     label duplication (``1,024 GPUs GPUs``). Executes LEGO cells, so it is
     slower than a source scan; no Quarto build is required.
     """
-    from cli.checks import rendered_doubled_words
+    rendered_doubled_words = _import_check_module("rendered_doubled_words")
 
     if paths is None:
-        paths = sorted((root  / "books").rglob("*.qmd"))
+        paths = iter_qmd_files(root / "books")
     issues: list[RegistryIssue] = []
     for path in paths:
         p = path if path.is_absolute() else root / path
@@ -153,7 +384,7 @@ def check_rendered_doubled_words(
             issues.append(RegistryIssue(
                 code="rendered_doubled_word",
                 message=f"doubled '{token}' after substitution — {context}",
-                file=str(p.relative_to(root)),
+                file=_rel_str(p, root),
                 line=lineno,
             ))
     return issues
@@ -163,7 +394,7 @@ def check_lego_load_pint(root: Path, paths: list[Path] | None = None) -> list[Re
     """Static lint: physical *_value must use ureg/registry."""
     mod = _load_check_module("book_check_lego_load_pint", root)
     if paths is None:
-        paths = sorted((root  / "books").rglob("*.qmd"))
+        paths = iter_qmd_files(root / "books")
     issues: list[RegistryIssue] = []
     for path in paths:
         p = path if path.is_absolute() else root / path
@@ -174,7 +405,7 @@ def check_lego_load_pint(root: Path, paths: list[Path] | None = None) -> list[Re
             issues.append(RegistryIssue(
                 code="lego_load_pint",
                 message=f"{uniq} — {snippet}",
-                file=str(p.relative_to(root)),
+                file=_rel_str(p, root),
                 line=lineno,
             ))
     return issues
@@ -184,7 +415,7 @@ def check_lego_equations(root: Path, paths: list[Path] | None = None) -> list[Re
     """Verify A/B=C prose lines numerically."""
     mod = _load_check_module("book_check_lego_equations", root)
     if paths is None:
-        paths = sorted((root  / "books").rglob("*.qmd"))
+        paths = iter_qmd_files(root / "books")
     issues: list[RegistryIssue] = []
     for path in paths:
         p = path if path.is_absolute() else root / path
@@ -195,7 +426,7 @@ def check_lego_equations(root: Path, paths: list[Path] | None = None) -> list[Re
             issues.append(RegistryIssue(
                 code="lego_equation",
                 message=f"{uniq} — {snippet}",
-                file=str(p.relative_to(root) if p.is_relative_to(root) else p),
+                file=_rel_str(p, root),
                 line=lineno,
             ))
     return issues
@@ -287,32 +518,12 @@ def verify_paper_anchors(root: Path) -> list[RegistryIssue]:
     )]
 
 
-def check_yaml_pending(root: Path) -> list[RegistryIssue]:
-    """Fail when audit YAML still has should_change=true entries, or when there is no YAML to read."""
-    if not any(yaml_dir(root).glob("*.yaml")):
-        return [RegistryIssue(
-            code="yaml_missing",
-            message=f"No audit YAML found in {yaml_dir(root).relative_to(root)}; nothing was checked.",
-            suggestion="Regenerate it: python3 binder/tools/audit/refresh_mlsysim_constants_yamls.py",
-        )]
-    pending = count_should_change(root)
-    if pending == 0:
-        return []
-    return [RegistryIssue(
-        code="yaml_should_change",
-        message=(
-            f"{pending} audit YAML constant(s) still marked should_change=true."
-        ),
-        suggestion="python3 binder/tools/audit/refresh_mlsysim_constants_yamls.py --finalize",
-    )]
-
-
 def check_lego_cell_architecture(root: Path, paths: list[Path] | None = None) -> list[RegistryIssue]:
     """Check single-class and class-first placement invariants on LEGO cells."""
-    from cli.checks import lego_cell_architecture
+    lego_cell_architecture = _import_check_module("lego_cell_architecture")
 
     if paths is None:
-        paths = sorted((root / "books").rglob("*.qmd"))
+        paths = iter_qmd_files(root / "books")
     issues: list[RegistryIssue] = []
     for path in paths:
         p = path if path.is_absolute() else root / path
@@ -322,7 +533,7 @@ def check_lego_cell_architecture(root: Path, paths: list[Path] | None = None) ->
             issues.append(RegistryIssue(
                 code=v.code,
                 message=v.message,
-                file=str(p.relative_to(root)),
+                file=_rel_str(p, root),
                 line=v.line,
             ))
     return issues
@@ -330,10 +541,10 @@ def check_lego_cell_architecture(root: Path, paths: list[Path] | None = None) ->
 
 def check_lego_stage4_purity(root: Path, paths: list[Path] | None = None) -> list[RegistryIssue]:
     """Check Stage 4 (OUTPUT) purity and suffix invariants."""
-    from cli.checks import lego_stage4_purity
+    lego_stage4_purity = _import_check_module("lego_stage4_purity")
 
     if paths is None:
-        paths = sorted((root / "books").rglob("*.qmd"))
+        paths = iter_qmd_files(root / "books")
     issues: list[RegistryIssue] = []
     for path in paths:
         p = path if path.is_absolute() else root / path
@@ -343,7 +554,7 @@ def check_lego_stage4_purity(root: Path, paths: list[Path] | None = None) -> lis
             issues.append(RegistryIssue(
                 code=v.code,
                 message=v.message,
-                file=str(p.relative_to(root)),
+                file=_rel_str(p, root),
                 line=v.line,
             ))
     return issues

@@ -6,8 +6,9 @@ Handles Quarto configuration files, the generated _quarto.yml, and format-specif
 
 import yaml
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List, Optional, Sequence
 from rich.console import Console
+from .discovery import VOLUME_DIRS, discover_volumes
 from .volume_index import volume_index_bytes, write_volume_index
 
 console = Console()
@@ -127,20 +128,55 @@ class ConfigManager:
             self.root_dir = self.book_dir.parent
 
         # Configuration file paths (default to vol1 configs since combined configs don't exist)
-        self.html_config = self.book_dir / "config" / "_quarto-html-vol1.yml"
-        self.pdf_config = self.book_dir / "config" / "_quarto-pdf-vol1.yml"
-        self.epub_config = self.book_dir / "config" / "_quarto-epub-vol1.yml"
+        self.html_config = self.get_volume_config("vol1", "html")
+        self.pdf_config = self.get_volume_config("vol1", "pdf")
+        self.epub_config = self.get_volume_config("vol1", "epub")
 
-        # Volume I and II configs, which `binder reset` restores when no volume is given.
-        self.html_vol1_config = self.book_dir / "config" / "_quarto-html-vol1.yml"
-        self.html_vol2_config = self.book_dir / "config" / "_quarto-html-vol2.yml"
-        self.pdf_vol1_config = self.book_dir / "config" / "_quarto-pdf-vol1.yml"
-        self.pdf_vol2_config = self.book_dir / "config" / "_quarto-pdf-vol2.yml"
-        self.epub_vol1_config = self.book_dir / "config" / "_quarto-epub-vol1.yml"
-        self.epub_vol2_config = self.book_dir / "config" / "_quarto-epub-vol2.yml"
+        # Backward-compatible volume config aliases; prefer get_volume_config() / iter_volume_configs().
+        self.html_vol1_config = self.get_volume_config("vol1", "html")
+        self.html_vol2_config = self.get_volume_config("vol2", "html")
+        self.pdf_vol1_config = self.get_volume_config("vol1", "pdf")
+        self.pdf_vol2_config = self.get_volume_config("vol2", "pdf")
+        self.epub_vol1_config = self.get_volume_config("vol1", "epub")
+        self.epub_vol2_config = self.get_volume_config("vol2", "epub")
 
         self.active_config = self.book_dir / "_quarto.yml"
         self.active_index = self.book_dir / "index.qmd"
+
+    def get_volume_config(self, volume: str, format_type: str) -> Path:
+        """Return the Quarto config path for ``volume`` and ``format_type`` without fallback.
+
+        Args:
+            volume: Volume identifier (e.g. ``'vol1'``..``'vol4'``, ``'tinytorch'``)
+            format_type: Format type (``'html'``, ``'pdf'``, ``'epub'``)
+
+        Raises:
+            ValueError: If *format_type* is not supported.
+        """
+        if format_type not in ("html", "pdf", "epub"):
+            raise ValueError(f"Unsupported format type: {format_type}")
+        return self.book_dir / "config" / f"_quarto-{format_type}-{volume}.yml"
+
+    def iter_volume_configs(
+        self,
+        format_type: str,
+        volumes: Optional[Sequence[str]] = None,
+    ) -> List[Path]:
+        """Return ordered Quarto config paths for all book volumes for *format_type*.
+
+        Args:
+            format_type: Format type (``'html'``, ``'pdf'``, ``'epub'``)
+            volumes: Optional explicit volume list; defaults to discovered numeric
+                volumes (or canonical ``VOLUME_DIRS``).
+        """
+        if format_type not in ("html", "pdf", "epub"):
+            raise ValueError(f"Unsupported format type: {format_type}")
+        if volumes is not None:
+            target_vols = list(volumes)
+        else:
+            discovered = [v for v in discover_volumes(self.book_dir) if v.startswith("vol")]
+            target_vols = discovered or list(VOLUME_DIRS)
+        return [self.get_volume_config(vol, format_type) for vol in target_vols]
 
     def get_config_file(self, format_type: str, volume: Optional[str] = None) -> Path:
         """Get the configuration file for a specific format and optional volume.
@@ -159,12 +195,12 @@ class ConfigManager:
             raise ValueError(f"Unsupported format type: {format_type}")
 
         if volume:
-            config_file = self.book_dir / "config" / f"_quarto-{format_type}-{volume}.yml"
+            config_file = self.get_volume_config(volume, format_type)
             if config_file.exists():
                 return config_file
             console.print(f"[yellow]⚠️ Volume config not found: {config_file}, falling back to default config[/yellow]")
 
-        default_config = self.book_dir / "config" / f"_quarto-{format_type}-vol1.yml"
+        default_config = self.get_volume_config("vol1", format_type)
         if default_config.exists():
             return default_config
         return self.book_dir / "config" / f"_quarto-{format_type}.yml"

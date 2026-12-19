@@ -23,6 +23,14 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from ..core.cli_args import (
+    add_volume_flags,
+    parse_exit_ok,
+    selected_volume,
+    selected_volumes,
+)
+from ..core.qmd import iter_qmd_files
+
 console = Console()
 
 # ---------------------------------------------------------------------------
@@ -133,10 +141,7 @@ class RenderCommand:
         )
         parser.add_argument("chapters", nargs="?", default=None,
                             help="Chapter name(s), comma-separated")
-        parser.add_argument("--vol1", action="store_true", help="Volume I only")
-        parser.add_argument("--vol2", action="store_true", help="Volume II only")
-        parser.add_argument("--vol3", action="store_true", help="Volume III only")
-        parser.add_argument("--vol4", action="store_true", help="Volume IV only")
+        add_volume_flags(parser, book_dir=self.book_dir)
         parser.add_argument("--chapter", type=str, default="", help="Filter chapter slug(s)")
         parser.add_argument("--type", type=str, default="all", choices=["all", "tikz", "margin", "images", "cover"], help="Filter figure type")
         parser.add_argument("--limit", type=int, default=0, help="Limit number of figures (0 = all)")
@@ -148,8 +153,8 @@ class RenderCommand:
 
         try:
             ns, unknown = parser.parse_known_args(args)
-        except SystemExit:
-            return ("-h" in args) or ("--help" in args)
+        except SystemExit as exc:
+            return parse_exit_ok(exc)
 
         if not ns.subcommand:
             self._print_help()
@@ -200,9 +205,13 @@ class RenderCommand:
             )
             return False
 
-        vol = "vol2" if ns.vol2 else ("vol1" if ns.vol1 else ("vol3" if ns.vol3 else ("vol4" if ns.vol4 else None)))
+        try:
+            vol = selected_volume(ns, book_dir=self.book_dir)
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
+            return False
         if not vol:
-            console.print("[red]Please specify a volume: --vol1, --vol2, --vol3, or --vol4[/red]")
+            console.print("[red]Please specify a volume: --vol1..--vol4 or --volume VOL[/red]")
             return False
 
         # Parse chapter filter
@@ -267,20 +276,19 @@ class RenderCommand:
             return files
 
         # Volume filter
-        if ns.vol1:
-            root = contents_dir / "vol1"
-        elif ns.vol2:
-            root = contents_dir / "vol2"
-        else:
-            root = contents_dir
+        vols = selected_volumes(ns, book_dir=contents_dir)
+        roots = [contents_dir / v for v in vols] if vols else [contents_dir]
 
-        if not root.exists():
-            console.print(f"[red]Path not found: {root}[/red]")
-            return []
+        files: List[Path] = []
+        for root in roots:
+            if not root.exists():
+                console.print(f"[red]Path not found: {root}[/red]")
+                return []
+            files.extend(iter_qmd_files(root))
 
         # All QMD files, excluding parts/ and frontmatter/
         return sorted(
-            f for f in root.rglob("*.qmd")
+            f for f in set(files)
             if "/parts/" not in str(f) and "/frontmatter/" not in str(f)
         )
 

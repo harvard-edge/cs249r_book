@@ -9,11 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence, TextIO
 
-BOOK_DIR = Path(__file__).resolve().parents[2]
-if str(BOOK_DIR) not in sys.path:
-    sys.path.insert(0, str(BOOK_DIR))
-
-from cli.checks.bib_lint import (  # noqa: E402
+from .bib_parser import (
     JOURNAL_ABBREV_PATTERNS,
     Field,
     format_entry,

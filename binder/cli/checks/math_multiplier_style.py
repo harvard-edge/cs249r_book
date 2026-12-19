@@ -52,6 +52,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        try:
+            from binder.cli.core.qmd import iter_qmd_files
+        except ImportError:
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in sys.path:
+                sys.path.insert(0, _cli_dir)
+            from core.qmd import iter_qmd_files
+
 CELL_START = re.compile(r"^```\{[^}]*\}|^```python\b|^```")
 CELL_END = re.compile(r"^```\s*$")
 PYTHON_CELL_START = re.compile(r"^```\{python\}|^```python\b")
@@ -81,7 +95,7 @@ def _qmd_files(paths: Iterable[Path]) -> list[Path]:
     files: list[Path] = []
     for path in paths:
         if path.is_dir():
-            files.extend(sorted(path.rglob("*.qmd")))
+            files.extend(iter_qmd_files(path))
         elif path.suffix == ".qmd" and path.exists():
             files.append(path)
     return sorted(dict.fromkeys(files))

@@ -46,6 +46,20 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        try:
+            from binder.cli.core.qmd import iter_qmd_files
+        except ImportError:
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in sys.path:
+                sys.path.insert(0, _cli_dir)
+            from core.qmd import iter_qmd_files
+
 REPO_HINT = Path(__file__).resolve().parents[3]
 TOOLS = REPO_HINT / "binder" / "tools" / "notation"
 RULE_DOC = "mlsysim/mlsysim/notation/data/README.md"
@@ -1215,17 +1229,17 @@ def concordance(repo: Path, macro: str, registry: Registry, width: int = 220) ->
     names = {name} | {a for a, c in registry.aliases.items() if c == name}
     pat = re.compile(r"\\(%s)(?![A-Za-z])" % "|".join(map(re.escape, sorted(names))))
     out: List[Dict] = []
-    for path in sorted((repo / "books").glob("vol*/**/*.qmd")):
-        if "_build" in path.parts:
-            continue
-        text = path.read_text(encoding="utf-8", errors="replace")
-        for span in extract_math(text):
-            if not pat.search(span.text):
-                continue
-            line = text.split("\n")[span.line - 1]
-            pos = max(0, span.col - 1 - width // 2)
-            out.append({"file": str(path.relative_to(repo)), "line": span.line,
-                        "context": line[pos:pos + width].strip(), "math": span.text.strip()[:160]})
+    books_dir = repo / "books"
+    for vol_dir in sorted(d for d in books_dir.glob("vol*") if d.is_dir()):
+        for path in iter_qmd_files(vol_dir):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for span in extract_math(text):
+                if not pat.search(span.text):
+                    continue
+                line = text.split("\n")[span.line - 1]
+                pos = max(0, span.col - 1 - width // 2)
+                out.append({"file": str(path.relative_to(repo)), "line": span.line,
+                            "context": line[pos:pos + width].strip(), "math": span.text.strip()[:160]})
     return out
 
 

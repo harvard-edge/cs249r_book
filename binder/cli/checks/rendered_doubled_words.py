@@ -34,6 +34,20 @@ import re
 import sys
 from pathlib import Path
 
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        try:
+            from binder.cli.core.qmd import iter_qmd_files
+        except ImportError:
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in sys.path:
+                sys.path.insert(0, _cli_dir)
+            from core.qmd import iter_qmd_files
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CONTENTS = REPO_ROOT  / "books"
 
@@ -93,12 +107,12 @@ def main() -> int:
             if not p.is_absolute():
                 p = REPO_ROOT / p
             if p.is_dir():
-                expanded.extend(sorted(p.rglob("*.qmd")))
+                expanded.extend(iter_qmd_files(p))
             elif p.suffix == ".qmd":
                 expanded.append(p)
         paths = expanded
     else:
-        paths = sorted(CONTENTS.rglob("*.qmd"))
+        paths = iter_qmd_files(CONTENTS)
 
     failures = 0
     total = 0

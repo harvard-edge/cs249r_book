@@ -40,6 +40,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, Tuple
 
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        try:
+            from binder.cli.core.qmd import iter_qmd_files
+        except ImportError:
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in sys.path:
+                sys.path.insert(0, _cli_dir)
+            from core.qmd import iter_qmd_files
+
 # A pipe-table data/header row and the alignment separator row that marks the
 # table header. Identical to validate.py's _PIPE_ROW_RE / _PIPE_SEP_RE.
 PIPE_ROW_RE = re.compile(r"^\s*\|.+\|\s*$")
@@ -161,7 +175,7 @@ def iter_target_files(paths: Iterable[Path]) -> List[Path]:
     for raw_path in paths:
         path = Path(raw_path)
         if path.is_dir():
-            files.extend(p for p in path.rglob("*.qmd") if p.is_file())
+            files.extend(iter_qmd_files(path))
         elif path.is_file() and path.suffix == ".qmd":
             files.append(path)
     return sorted(dict.fromkeys(files))

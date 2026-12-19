@@ -80,7 +80,9 @@ RULE_TEXT_OVER = "Do not repeat a full expansion after the chapter introduced it
 
 import yaml
 
-DATA_FILE = Path(__file__).resolve().parents[3] / "cli" / "data" / "abbreviations.yaml"
+from audit._project_config import REPO_ROOT, resolve_rule_path
+
+DATA_FILE = resolve_rule_path(REPO_ROOT, "abbreviations.yaml")
 if not DATA_FILE.is_file():
     raise FileNotFoundError(f"Authoritative abbreviations data file missing: {DATA_FILE}")
 

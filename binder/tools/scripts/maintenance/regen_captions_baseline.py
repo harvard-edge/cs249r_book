@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate binder/tools/audit/baselines/captions_baseline.json.
+"""Regenerate books/config/binder/baselines/captions_baseline.json.
 
 Snapshots the current per-file counts of captionless-float violations
 flagged by the `tables.caption-required`, `figures.label-required`, and
@@ -29,7 +29,7 @@ from cli.commands.validate import (  # noqa: E402
 class _Config:
     """Minimal stand-in for the binder config manager; provides only ``book_dir``."""
 
-    book_dir = BOOK_DIR  / "books"
+    book_dir = REPO_ROOT / "books"
 
 
 def main() -> int:
@@ -67,6 +67,7 @@ def main() -> int:
         "generated": _dt.date.today().isoformat(),
         "counts": counts,
     }
+    CAPTIONS_BASELINE_PATH.parent.mkdir(parents=True, exist_ok=True)
     CAPTIONS_BASELINE_PATH.write_text(
         json.dumps(baseline, indent=2) + "\n", encoding="utf-8"
     )

@@ -12,6 +12,20 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        try:
+            from binder.cli.core.qmd import iter_qmd_files
+        except ImportError:
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in sys.path:
+                sys.path.insert(0, _cli_dir)
+            from core.qmd import iter_qmd_files
+
 
 @dataclass(frozen=True)
 class LintIssue:
@@ -295,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
         for p in args.paths:
             path = (root / p).resolve() if not Path(p).is_absolute() else Path(p).resolve()
             if path.is_dir():
-                qmd_paths.extend(sorted(path.rglob("*.qmd")))
+                qmd_paths.extend(iter_qmd_files(path))
             elif path.suffix == ".qmd" and path.exists():
                 qmd_paths.append(path)
     elif staged_only:
@@ -303,8 +317,8 @@ def main(argv: list[str] | None = None) -> int:
         if not qmd_paths:
             return 0
     else:
-        contents = root  / "books"
-        qmd_paths = sorted(contents.rglob("*.qmd"))
+        contents = root / "books"
+        qmd_paths = iter_qmd_files(contents)
 
     staged_rels: set[str] = set()
     if staged_only:

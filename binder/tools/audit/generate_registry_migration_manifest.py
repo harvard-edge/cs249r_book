@@ -21,10 +21,16 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from binder.cli.core.project_config import resolve_baseline_path  # noqa: E402
+
 CONSTANTS_PATH = REPO_ROOT / "mlsysim" / "mlsysim" / "core" / "constants.py"
 MAP_CONSTANTS_PATH = REPO_ROOT / "scripts" / "map_constants.py"
-OUT_DIR = REPO_ROOT / "binder" / "tools" / "audit" / "artifacts"
-MANIFEST_OUT = OUT_DIR / "registry_migration_manifest.json"
+MANIFEST_OUT = resolve_baseline_path(
+    REPO_ROOT, "registry_migration_manifest.json", for_write=True
+)
 
 # Physics / units symbols that stay in constants.py (Phase 5 allowlist seed).
 PHYSICS_KEEP = {
@@ -332,13 +338,13 @@ def build_records(
     return records
 
 def main() -> int:
-    """Write the migration manifest to ``binder/tools/audit/artifacts``.
+    """Write the migration manifest to ``books/config/binder/baselines/registry_migration_manifest.json``.
 
     Prints the output path and lists on stderr (up to 20) the ``migrate``
     symbols that still lack a mapping. Returns 0; a missing constants file
     raises instead.
     """
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    MANIFEST_OUT.parent.mkdir(parents=True, exist_ok=True)
     symbols = parse_constants_symbols()
     mapping = load_map_constants()
     files = git_tracked_files()

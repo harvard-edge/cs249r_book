@@ -36,6 +36,20 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        try:
+            from binder.cli.core.qmd import iter_qmd_files
+        except ImportError:
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in sys.path:
+                sys.path.insert(0, _cli_dir)
+            from core.qmd import iter_qmd_files
+
 CALLOUT = "callout-case-study"
 REPO = Path(__file__).resolve().parents[3]
 
@@ -205,7 +219,7 @@ def collect(paths: list[Path] | None = None, repo: Path = REPO) -> tuple[int, li
             continue
 
         selected = [p for p in (paths or []) if root in p.resolve().parents]
-        for f in selected or sorted(root.rglob("*.qmd")):
+        for f in selected or iter_qmd_files(root):
             if not f.exists():
                 continue
             rel = _rel(f, repo)

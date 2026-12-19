@@ -7,6 +7,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:  # pragma: no cover - alternate import layouts
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        from binder.cli.core.qmd import iter_qmd_files
+
 INDEX_RE = re.compile(r"\\index\{([^{}]*(?:\{[^{}]*\}[^{}]*)?)\}")
 SEEREF_RE = re.compile(r"^([^|]+)\|see(?:also)?\{([^}]+)\}$")
 
@@ -27,7 +35,7 @@ LOWERCASE_ALLOWLIST = {
 PARENTHETICAL_ALLOWLIST = {"Precision (Metric)"}
 
 _SKIP_PATH_PARTS = (
-    "frontmatter/", "backmatter/", "/parts/", "/glossary/", "/appendix", "_shelved", "_build/",
+    "/frontmatter/", "/backmatter/", "/parts/", "/glossary/", "/appendix", "_shelved", "/_build/",
 )
 
 
@@ -52,7 +60,8 @@ def _skip_file(path: Path, root: Path) -> bool:
     Returns:
         True if the file should be skipped from index scanning, False otherwise.
     """
-    s = str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
+    rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else path.as_posix()
+    s = "/" + rel.lstrip("/")
     return any(part in s for part in _SKIP_PATH_PARTS)
 
 
@@ -93,13 +102,46 @@ def _iter_qmd_files(root: Path) -> list[Path]:
         contents = root
     else:
         return []
-    return sorted(
-        p for p in contents.rglob("*.qmd")
+    return [
+        p for p in iter_qmd_files(contents)
         if not _skip_file(p, root)
+    ]
+
+
+def _read_text(path: Path, text_cache: dict[Path, str] | None = None) -> str:
+    """Read UTF-8 text from *path*, using *text_cache* when provided."""
+    if text_cache is not None:
+        try:
+            key = path.resolve()
+        except OSError:
+            key = path
+        cached = text_cache.get(key)
+        if cached is not None:
+            return cached
+        text = path.read_text(encoding="utf-8", errors="replace")
+        text_cache[key] = text
+        return text
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def _resolve_target_files(root: Path, files: list[Path] | None) -> list[Path]:
+    """Return explicit testable QMD files when provided, else discover under *root*."""
+    if files is None:
+        return _iter_qmd_files(root)
+    return sorted(
+        dict.fromkeys(
+            p for p in files
+            if p.is_file() and p.suffix == ".qmd" and not _skip_file(p, root)
+        )
     )
 
 
-def check_anti_patterns(root: Path) -> list[IndexIssue]:
+def check_anti_patterns(
+    root: Path,
+    *,
+    files: list[Path] | None = None,
+    text_cache: dict[Path, str] | None = None,
+) -> list[IndexIssue]:
     """Check corpus-level \\index{} anti-patterns from index.md §9.
 
     Scans for sub-subentries (A!B!C), author-year subentries, generic-bare entries,
@@ -108,6 +150,8 @@ def check_anti_patterns(root: Path) -> list[IndexIssue]:
 
     Args:
         root: Target directory or file path to check.
+        files: Optional explicit list of QMD files to inspect.
+        text_cache: Optional shared mapping of resolved path -> file text.
 
     Returns:
         List of discovered IndexIssue instances.
@@ -115,9 +159,9 @@ def check_anti_patterns(root: Path) -> list[IndexIssue]:
     # First (file, line) where each key and each headword appears, so a
     # corpus-level finding can say where to start fixing.
     keys: dict[str, tuple[str, int]] = {}
-    for f in _iter_qmd_files(root):
+    for f in _resolve_target_files(root, files):
         rel = _rel_path(f, root)
-        text = f.read_text(encoding="utf-8", errors="replace")
+        text = _read_text(f, text_cache)
         for m in INDEX_RE.finditer(text):
             k = m.group(1)
             if "|" not in k and k not in keys:
@@ -197,19 +241,26 @@ def check_anti_patterns(root: Path) -> list[IndexIssue]:
     return issues
 
 
-def check_tag_placement(root: Path) -> list[IndexIssue]:
+def check_tag_placement(
+    root: Path,
+    *,
+    files: list[Path] | None = None,
+    text_cache: dict[Path, str] | None = None,
+) -> list[IndexIssue]:
     """Check for forbidden ``\\index{}`` tag placement inside bold spans, inline code, or headings.
 
     Args:
         root: Target directory or file path to check.
+        files: Optional explicit list of QMD files to inspect.
+        text_cache: Optional shared mapping of resolved path -> file text.
 
     Returns:
         List of discovered IndexIssue instances.
     """
     issues: list[IndexIssue] = []
-    for f in _iter_qmd_files(root):
+    for f in _resolve_target_files(root, files):
         rel = _rel_path(f, root)
-        text = f.read_text(encoding="utf-8", errors="replace")
+        text = _read_text(f, text_cache)
         in_code_block = False
         for i, line in enumerate(text.splitlines(), 1):
             stripped = line.lstrip()
@@ -268,7 +319,12 @@ def _find_volume_root(path: Path) -> Optional[Path]:
     return None
 
 
-def check_xref_resolves(root: Path) -> list[IndexIssue]:
+def check_xref_resolves(
+    root: Path,
+    *,
+    files: list[Path] | None = None,
+    text_cache: dict[Path, str] | None = None,
+) -> list[IndexIssue]:
     """Verify that every |see and |seealso target resolves to an existing index headword.
 
     When scanning a single chapter file, target headwords are collected from the
@@ -277,6 +333,8 @@ def check_xref_resolves(root: Path) -> list[IndexIssue]:
 
     Args:
         root: Target directory or file path to check.
+        files: Optional explicit list of QMD files whose |see references are checked.
+        text_cache: Optional shared mapping of resolved path -> file text.
 
     Returns:
         List of discovered IndexIssue instances with code "xref_unresolved".
@@ -288,7 +346,7 @@ def check_xref_resolves(root: Path) -> list[IndexIssue]:
 
     # Build target set across containing volume (or requested root)
     for f in _iter_qmd_files(target_root):
-        text = f.read_text(encoding="utf-8", errors="replace")
+        text = _read_text(f, text_cache)
         for m in INDEX_RE.finditer(text):
             k = m.group(1)
             if not SEEREF_RE.match(k):
@@ -297,10 +355,10 @@ def check_xref_resolves(root: Path) -> list[IndexIssue]:
                     h = h.split("@", 1)[1]
                 main_heads.add(h)
 
-    # Inspect see / seealso references within requested root
-    for f in _iter_qmd_files(root):
+    # Inspect see / seealso references within requested files (or root)
+    for f in _resolve_target_files(root, files):
         rel = _rel_path(f, root)
-        text = f.read_text(encoding="utf-8", errors="replace")
+        text = _read_text(f, text_cache)
         for m in INDEX_RE.finditer(text):
             k = m.group(1)
             sm = SEEREF_RE.match(k)
@@ -318,7 +376,12 @@ def check_xref_resolves(root: Path) -> list[IndexIssue]:
     return issues
 
 
-def check_makeindex_encap_conflicts(root: Path) -> list[IndexIssue]:
+def check_makeindex_encap_conflicts(
+    root: Path,
+    *,
+    files: list[Path] | None = None,
+    text_cache: dict[Path, str] | None = None,
+) -> list[IndexIssue]:
     """Check for terms with both direct \\index{X} and \\index{X|see{Y}} in the same file.
 
     MakeIndex fails during index collation when a headword receives both page-number
@@ -326,14 +389,16 @@ def check_makeindex_encap_conflicts(root: Path) -> list[IndexIssue]:
 
     Args:
         root: Target directory or file path to check.
+        files: Optional explicit list of QMD files to inspect.
+        text_cache: Optional shared mapping of resolved path -> file text.
 
     Returns:
         List of discovered IndexIssue instances with code "makeindex_encap_conflict".
     """
     issues: list[IndexIssue] = []
-    for f in _iter_qmd_files(root):
+    for f in _resolve_target_files(root, files):
         rel = _rel_path(f, root)
-        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = _read_text(f, text_cache).splitlines()
         terms: dict[str, int] = {}
         see_terms: dict[str, tuple[int, str]] = {}
         for idx, line in enumerate(lines, 1):
@@ -357,7 +422,11 @@ def check_makeindex_encap_conflicts(root: Path) -> list[IndexIssue]:
     return issues
 
 
-def check_bold_definitions(root: Path) -> list[IndexIssue]:
+def check_bold_definitions(
+    root: Path,
+    *,
+    text_cache: dict[Path, str] | None = None,
+) -> list[IndexIssue]:
     """Enforce the Iron Law of Bolding from emphasis-bold.md:
 
     1. Any \\index{Term!definition} in body prose must be immediately preceded
@@ -368,6 +437,7 @@ def check_bold_definitions(root: Path) -> list[IndexIssue]:
 
     Args:
         root: Target directory or file path to check.
+        text_cache: Optional shared mapping of resolved path -> file text.
 
     Returns:
         List of discovered IndexIssue instances.
@@ -377,7 +447,7 @@ def check_bold_definitions(root: Path) -> list[IndexIssue]:
 
     # Pass 1: Collect volume-wide definition sites for uniqueness check
     for f in _iter_qmd_files(target_root):
-        text = f.read_text(encoding="utf-8", errors="replace")
+        text = _read_text(f, text_cache)
         in_code = False
         for idx, line in enumerate(text.splitlines(), 1):
             if line.strip().startswith("```"):
@@ -397,7 +467,7 @@ def check_bold_definitions(root: Path) -> list[IndexIssue]:
     # Pass 2: Inspect requested files for bold-definition invariants
     for f in _iter_qmd_files(root):
         rel = _rel_path(f, root)
-        text = f.read_text(encoding="utf-8", errors="replace")
+        text = _read_text(f, text_cache)
         in_code = False
         for idx, line in enumerate(text.splitlines(), 1):
             stripped = line.strip()

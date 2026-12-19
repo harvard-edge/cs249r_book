@@ -26,49 +26,34 @@ from importlib.util import find_spec
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from typing import Optional
-
-class _PdfVolumeMap(dict):
-    """Dictionary that dynamically resolves PDF artifact filenames for arbitrary volumes."""
-
-    def __getitem__(self, volume: str) -> str:
-        """Resolve PDF artifact filename for volume key.
-
-        Returns explicit dictionary mapping if present; otherwise dynamically formats
-        numeric volumes (e.g. 'vol5' -> 'Machine-Learning-Systems-Vol5.pdf') or capitalized
-        fallbacks.
-
-        Args:
-            volume: Volume identifier string.
-
-        Returns:
-            PDF filename string.
-        """
-        if volume in self:
-            return super().__getitem__(volume)
-        if volume.startswith("vol") and volume[3:].isdigit():
-            return f"Machine-Learning-Systems-Vol{volume[3:]}.pdf"
-        return f"{volume.capitalize()}.pdf"
-
-    def get(self, volume: str, default: Optional[str] = None) -> str:
-        """Resolve PDF artifact filename for volume key with dynamic fallback.
-
-        Args:
-            volume: Volume identifier string.
-            default: Optional default (unused; falls back dynamically).
-
-        Returns:
-            PDF filename string.
-        """
-        return self[volume]
-
-PDF_BY_VOLUME = _PdfVolumeMap({
-    "vol1": "Machine-Learning-Systems-Vol1.pdf",
-    "vol2": "Machine-Learning-Systems-Vol2.pdf",
-    "vol3": "Machine-Learning-Systems-Vol3.pdf",
-    "vol4": "Machine-Learning-Systems-Vol4.pdf",
-    "tinytorch": "TinyTorch.pdf",
-})
+try:
+    from ..core.pdf import (
+        LOG_STALENESS_TOLERANCE_S,  # noqa: F401 - compatibility re-export
+        PDF_BY_VOLUME,  # noqa: F401 - compatibility re-export
+        _PdfVolumeMap,  # noqa: F401 - compatibility re-export
+        default_log_path,
+        default_pdf_path,
+        load_pdf_chapter_map,
+    )
+except ImportError:
+    try:
+        from core.pdf import (
+            LOG_STALENESS_TOLERANCE_S,  # noqa: F401 - compatibility re-export
+            PDF_BY_VOLUME,  # noqa: F401 - compatibility re-export
+            _PdfVolumeMap,  # noqa: F401 - compatibility re-export
+            default_log_path,
+            default_pdf_path,
+            load_pdf_chapter_map,
+        )
+    except ImportError:
+        from binder.cli.core.pdf import (
+            LOG_STALENESS_TOLERANCE_S,  # noqa: F401 - compatibility re-export
+            PDF_BY_VOLUME,  # noqa: F401 - compatibility re-export
+            _PdfVolumeMap,  # noqa: F401 - compatibility re-export
+            default_log_path,
+            default_pdf_path,
+            load_pdf_chapter_map,
+        )
 
 XREF_KINDS = r"(?:sec|fig|tbl|eq|lst|algo?)"
 RESIDUAL_XREF = re.compile(rf"\?@({XREF_KINDS}-[\w.-]+)")
@@ -144,11 +129,6 @@ MISSING_CHARACTER = re.compile(
 # silent pass — the one failure mode a gate must never have.
 MISSING_CHARACTER_MARKER = "Missing character: There is no "
 
-# A log written well before the PDF it would vouch for is describing a
-# different render. Allow a small window because LuaLaTeX writes the log moments
-# before the PDF is finalized and copied into _build.
-LOG_STALENESS_TOLERANCE_S = 300.0
-
 
 @dataclass(frozen=True)
 class PdfIssue:
@@ -191,42 +171,6 @@ class PdfValidationResult:
         no_errors = not any(i.severity == "error" for i in self.issues)
         checks_ok = all(c.passed or c.skipped or c.is_warning for c in self.checks)
         return no_errors and checks_ok
-
-
-def default_pdf_path(quarto_dir: Path, volume: str) -> Path:
-    """Return the expected built PDF path, ``<quarto_dir>/_build/pdf-<volume>/<filename>``."""
-    return quarto_dir / "_build" / f"pdf-{volume}" / PDF_BY_VOLUME[volume]
-
-
-def default_log_path(quarto_dir: Path, volume: str) -> Path | None:
-    """Locate the LuaLaTeX log for ``volume``, or None when it cannot be trusted.
-
-    The post-render hook saves the current log beside the volume PDF as
-    ``latex-build.log``. Older builds may retain a named sibling log in the
-    Quarto directory. Auto-discovering either means the log-based gates (crossref
-    warnings, overfull boxes, missing glyphs) run on a normal
-    ``binder check pdf`` without the caller remembering ``--log``.
-
-    Because ``latex-clean: false`` also means a log *outlives* the run that
-    produced it, a stale one could vouch for a PDF it never described — a clean
-    old log silently passing a bad new build. So the log is only returned when
-    it is at least as new as the PDF; otherwise the caller sees ``None`` and the
-    log-based checks report as skipped, which is honest rather than wrong. An
-    explicit ``--log`` bypasses this and is always trusted.
-    """
-    pdf_path = default_pdf_path(quarto_dir, volume)
-    candidates = (
-        pdf_path.parent / "latex-build.log",
-        quarto_dir / Path(PDF_BY_VOLUME[volume]).with_suffix(".log").name,
-    )
-    candidate = max((path for path in candidates if path.is_file()),
-                    key=lambda path: path.stat().st_mtime_ns, default=None)
-    if candidate is None:
-        return None
-    if pdf_path.is_file():
-        if candidate.stat().st_mtime < pdf_path.stat().st_mtime - LOG_STALENESS_TOLERANCE_S:
-            return None
-    return candidate
 
 
 def _pdftotext(pdf_path: Path) -> str:
@@ -902,7 +846,12 @@ def _purpose_chapter_paths(repo_root: Path, volume: str) -> list[Path]:
 
 
 def scan_purpose_overflow(
-    pdf_path: Path, volume: str, repo_root: Path, *, chapter: str | None = None,
+    pdf_path: Path,
+    volume: str,
+    repo_root: Path,
+    *,
+    chapter: str | None = None,
+    chapter_map_loader=None,
 ) -> list[PdfIssue]:
     """Require every expected opener's hook and prose to end on its title page.
 
@@ -915,8 +864,13 @@ def scan_purpose_overflow(
     if shutil.which("pdftotext") is None:
         return [PdfIssue(code="pdftotext-missing", message="pdftotext not installed; install poppler")]
     try:
-        from ..core.discovery import ChapterDiscovery
-        from .layout import LayoutCommand
+        try:
+            from ..core.discovery import ChapterDiscovery
+        except ImportError:
+            try:
+                from core.discovery import ChapterDiscovery
+            except ImportError:
+                from binder.cli.core.discovery import ChapterDiscovery
 
         discovery = ChapterDiscovery(repo_root / "books")
         expected = _purpose_chapter_paths(repo_root, volume)
@@ -932,7 +886,8 @@ def scan_purpose_overflow(
             raise ValueError(f"No main chapters configured for {volume}")
         out = subprocess.run(["pdftotext", str(pdf_path), "-"], capture_output=True, text=True, check=True).stdout
         pages = [_purpose_normalize(page) for page in out.split("\f")]
-        starts, _ = LayoutCommand._load_chapter_map(pdf_path)
+        loader = chapter_map_loader or load_pdf_chapter_map
+        starts, _ = loader(pdf_path)
         if not starts:
             raise ValueError("PDF chapter bookmarks could not be read; opener pages cannot be verified")
     except Exception as error:
@@ -993,9 +948,12 @@ def scan_margin_geometry_summary(pdf_path: Path):
     if find_spec("pymupdf") is None and find_spec("fitz") is None:
         return None
     try:
-        from cli.checks.margin_geometry import scan_pdf
+        from ..checks.margin_geometry import scan_pdf
     except ImportError:
-        from binder.cli.checks.margin_geometry import scan_pdf
+        try:
+            from checks.margin_geometry import scan_pdf
+        except ImportError:
+            from binder.cli.checks.margin_geometry import scan_pdf
     try:
         return scan_pdf(pdf_path)
     except Exception as exc:

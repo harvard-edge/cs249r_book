@@ -34,6 +34,20 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        try:
+            from binder.cli.core.qmd import iter_qmd_files
+        except ImportError:
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in sys.path:
+                sys.path.insert(0, _cli_dir)
+            from core.qmd import iter_qmd_files
+
 INLINE_PY = re.compile(r"`\{python\}\s+([A-Za-z_][\w.]*)(?:\[[^\]`]+\])*`")
 CELL_START = re.compile(r"^```\{python\}")
 CELL_END = re.compile(r"^```\s*$")
@@ -398,7 +412,7 @@ def main() -> int:
 
     files: list[Path] = [Path(p) for p in args.qmd]
     if args.root:
-        files += sorted(Path(args.root).rglob("*.qmd"))
+        files += iter_qmd_files(Path(args.root))
     if not files:
         ap.error("pass .qmd file(s) or --root")
 

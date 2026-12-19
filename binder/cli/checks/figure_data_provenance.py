@@ -128,9 +128,17 @@ CITEKEY_RE = re.compile(r"(?<![A-Za-z0-9._+-])@([A-Za-z][A-Za-z0-9_:+.-]*[A-Za-z
 NOT_A_CITEKEY_RE = re.compile(
     r"^(fig|sec|tbl|eq|lst|thm|def|dfn|pri|nbk|exm|exmp|cs|ws|chk|psp|lhs)-", re.IGNORECASE
 )
+try:
+    from ..core.project_config import resolve_manifest_path
+except ImportError:
+    try:
+        from core.project_config import resolve_manifest_path
+    except ImportError:
+        from binder.cli.core.project_config import resolve_manifest_path
+
 REPO_SCRIPT_PREFIXES = ("binder/", "shared/", "mlsysim/", "books/", "slides/", "scripts/")
 DATAPACKAGE_REL_PATH = Path("books/datapackage.json")
-EPOCH_RECEIPT_REL_PATH = Path("binder/tools/audits/epoch_sustainability_manifest.json")
+EPOCH_RECEIPT_REL_PATH = Path("books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json")
 
 
 @dataclass(frozen=True)
@@ -1622,7 +1630,7 @@ def check_datapackage(
             )
 
     # Cross-verify upstream extraction receipt manifests when present
-    epoch_receipt_path = repo_root / EPOCH_RECEIPT_REL_PATH
+    epoch_receipt_path = resolve_manifest_path(repo_root, "epoch_sustainability_manifest")
     if check_orphans and epoch_receipt_path.is_file():
         try:
             receipt = json.loads(epoch_receipt_path.read_text(encoding="utf-8"))

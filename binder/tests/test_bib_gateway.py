@@ -214,7 +214,7 @@ def test_reseal_rerecords_hash_when_source_agrees(tmp_path: Path):
     assert ok, msg
     manifest = json.loads((repo / "bibs" / "manifest.json").read_text(encoding="utf-8"))
     rec = manifest["doe2024paper"]
-    entry = bib_gateway.bib_lint.parse_bib(_RESEAL_BIB)[0][0]
+    entry = bib_gateway.bib_parser.parse_bib(_RESEAL_BIB)[0][0]
     assert rec["entry_hash"] == bib_gateway.compute_entry_hash(entry.raw)
     assert rec["entry_type"] == "inproceedings"
     assert rec["year"] == "2024"

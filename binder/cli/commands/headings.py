@@ -27,7 +27,6 @@ script. Invoked from:
 from __future__ import annotations
 
 import argparse
-import glob
 import os
 import re
 import sys
@@ -39,14 +38,32 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+try:
+    from ..core.cli_args import add_volume_flags, parse_exit_ok, selected_volumes
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.cli_args import add_volume_flags, parse_exit_ok, selected_volumes
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        from binder.cli.core.cli_args import add_volume_flags, parse_exit_ok, selected_volumes
+        from binder.cli.core.qmd import iter_qmd_files
+
 console = Console()
 
 
 # ─── Rule data ───────────────────────────────────────────────────────────────
 
 def _load_rules() -> Tuple[set[str], set[Tuple[str, str]], set[str], set[str], set[str], set[str], set[str]]:
-    """Load heading and callout title case rules from data/heading_rules.yaml with static fallback."""
-    yaml_path = Path(__file__).resolve().parent.parent / "data" / "heading_rules.yaml"
+    """Load heading and callout title case rules from books/config/binder/rules/heading_rules.yaml with static fallback."""
+    try:
+        from ..core.project_config import default_repo_root, resolve_rule_path
+    except ImportError:
+        try:
+            from core.project_config import default_repo_root, resolve_rule_path
+        except ImportError:
+            from binder.cli.core.project_config import default_repo_root, resolve_rule_path
+    yaml_path = resolve_rule_path(default_repo_root(), "heading_rules.yaml")
     if yaml_path.exists():
         try:
             import yaml
@@ -542,13 +559,13 @@ class HeadingsCommand:
             help="Subcommand to run",
         )
         parser.add_argument("--path", default=None, help="File or directory")
-        parser.add_argument("--vol1", action="store_true", help="Volume I only")
-        parser.add_argument("--vol2", action="store_true", help="Volume II only")
+        book_dir = getattr(self.config_manager, "book_dir", None)
+        add_volume_flags(parser, book_dir=book_dir, include_all=True)
 
         try:
             ns = parser.parse_args(args)
-        except SystemExit:
-            return ("-h" in args) or ("--help" in args)
+        except SystemExit as exc:
+            return parse_exit_ok(exc)
 
         if not ns.subcommand:
             self._print_help()
@@ -559,7 +576,8 @@ class HeadingsCommand:
             # `headings apply --path` rewrite every chapter.
             console.print(f"[red]❌ --path not found: {ns.path}[/red]")
             return False
-        files = self._resolve_files(ns.path, ns.vol1, ns.vol2)
+        vols = selected_volumes(ns, default_all=False, book_dir=book_dir)
+        files = self._resolve_files(ns.path, ns.vol1, ns.vol2, volumes=vols)
 
         if ns.subcommand == "check":
             return self._run_check(files)
@@ -594,25 +612,41 @@ class HeadingsCommand:
     # File resolution
     # ------------------------------------------------------------------
 
-    def _resolve_files(self, path: Optional[str], vol1: bool, vol2: bool) -> List[str]:
-        """Return the sorted ``.qmd`` files to process.
+    def _resolve_files(
+        self,
+        path: Optional[str],
+        vol1: bool = False,
+        vol2: bool = False,
+        *,
+        volumes: Optional[Iterable[str]] = None,
+    ) -> List[str]:
+        """Return the sorted ``.qmd`` files to process, skipping generated trees.
 
         An existing ``--path`` file or directory wins (``run`` rejects one
-        that does not exist). Otherwise globs ``vol1`` and/or ``vol2`` (or the
-        whole book) under the book directory.
+        that does not exist). Otherwise collects ``.qmd`` files for the
+        selected volume(s) (or the whole book) under the book directory via
+        ``iter_qmd_files``.
         """
         if path:
             p = Path(path)
             if p.is_file():
                 return [str(p)]
             if p.is_dir():
-                return sorted(str(f) for f in p.rglob("*.qmd"))
+                return [str(f) for f in iter_qmd_files(p)]
         book_dir = self.config_manager.book_dir
-        roots = [book_dir / vol for vol, chosen in (("vol1", vol1), ("vol2", vol2)) if chosen] or [book_dir]
-        out: List[str] = []
+        if volumes is not None:
+            chosen = list(volumes)
+        else:
+            chosen = [vol for vol, flag in (("vol1", vol1), ("vol2", vol2)) if flag]
+        roots = [book_dir / vol for vol in chosen] if chosen else [book_dir]
+        out: List[Path] = []
+        seen: set[Path] = set()
         for root in roots:
-            out.extend(glob.glob(str(root / "**" / "*.qmd"), recursive=True))
-        return sorted(out)
+            for f in iter_qmd_files(root):
+                if f not in seen:
+                    seen.add(f)
+                    out.append(f)
+        return sorted(str(f) for f in out)
 
     # ------------------------------------------------------------------
     # Subcommand runners

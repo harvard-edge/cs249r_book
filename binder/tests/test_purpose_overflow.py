@@ -43,7 +43,7 @@ def fixture_proof(tmp_path, monkeypatch, pages, *, labeled=False, extra_callout=
     pdf.write_bytes(b'mocked PDF')
     monkeypatch.setattr(checks.shutil, 'which', lambda name: '/mock/pdftotext')
     monkeypatch.setattr(checks.subprocess, 'run', lambda *a, **k: SimpleNamespace(stdout='\f'.join(pages)))
-    monkeypatch.setattr(LayoutCommand, '_load_chapter_map', staticmethod(lambda path: ([(1, 'The Causal Boundary')], [])))
+    monkeypatch.setattr(checks, 'load_pdf_chapter_map', lambda path: ([(1, 'The Causal Boundary')], []))
     return pdf, first, second
 
 
@@ -88,7 +88,7 @@ def test_stale_or_unmatched_source_is_not_silently_accepted(tmp_path, monkeypatc
 
 def test_missing_bookmarks_prevent_false_pass(tmp_path, monkeypatch):
     pdf, _, _ = fixture_proof(tmp_path, monkeypatch, [HOOK + '\n' + PARAGRAPH])
-    monkeypatch.setattr(LayoutCommand, '_load_chapter_map', staticmethod(lambda path: ([], [])))
+    monkeypatch.setattr(checks, 'load_pdf_chapter_map', lambda path: ([], []))
     issues = checks.scan_purpose_overflow(pdf, 'vol4', tmp_path, chapter='01_boundary')
     assert [i.code for i in issues] == ['purpose-unverified']
 

@@ -18,12 +18,10 @@ import csv
 import json
 import math
 import re
-import shutil
 import subprocess
 import sys
-import unicodedata
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -32,7 +30,26 @@ from rich.panel import Panel
 from rich.rule import Rule
 from rich.table import Table
 
+from ..core.cli_args import (
+    add_volume_flags,
+    canonical_volumes,
+    parse_exit_ok,
+    selected_volume,
+)
 from ..core.discovery import format_volume_display_name
+from ..core.pdf import (
+    chapter_for_sheet,
+    default_pdf_path,
+    load_pdf_chapter_map,
+)
+from ..layout import (
+    PDF_BODY_WIDTH_PT,
+    TABLE_MARKER_RE,
+    CalloutBlock,
+    TableAuditEntry,
+    source_map,
+    table_audit,
+)
 
 console = Console()
 
@@ -75,9 +92,6 @@ LEFT_MARGIN_RIGHT_FRAC = 0.22
 RIGHT_MARGIN_LEFT_FRAC = 0.78
 # Margin material alternates sides in the bound PDF: verso pages use the left
 # band and recto pages use the right band.
-
-PDF_BODY_WIDTH_PT = 8.0 * 72.0 - (0.875 + 1.75) * 72.0
-TABLE_MARKER_RE = re.compile(r"\b(?P<idx>\d{3})\s+(?P<label>tbl-[A-Za-z0-9_-]+)\b")
 
 
 @dataclass
@@ -139,58 +153,6 @@ class CollisionFinding:
     snippet: str                  # colliding line text
 
 
-@dataclass(frozen=True)
-class CalloutBlock:
-    """A source callout block and its likely manual page-break controls."""
-    start_line: int
-    end_line: int
-    fence: str
-    title: str
-    kind: str
-    existing_breaks: List[int]
-
-
-@dataclass
-class TableAuditEntry:
-    """One source table included in a table-only PDF audit."""
-    index: int
-    label: str
-    caption: str
-    source_file: str
-    source_line: int
-    qmd_path: Path
-    table_markdown: str
-    caption_markdown: str
-    columns: int
-    rows: int
-    max_cell_chars: int
-    has_colwidths: bool
-    colwidths: str = ""
-    rendered_sheet: int = 0
-    rendered_width_pt: float = 0.0
-    rendered_width_frac: float = 0.0
-    warnings: List[str] = field(default_factory=list)
-
-    def to_report_dict(self) -> Dict[str, Any]:
-        """Return this table's JSON/CSV report row with rendered widths rounded."""
-        return {
-            "index": self.index,
-            "label": self.label,
-            "source_file": self.source_file,
-            "source_line": self.source_line,
-            "caption": self.caption,
-            "columns": self.columns,
-            "rows": self.rows,
-            "max_cell_chars": self.max_cell_chars,
-            "has_colwidths": self.has_colwidths,
-            "colwidths": self.colwidths,
-            "rendered_sheet": self.rendered_sheet,
-            "rendered_width_pt": round(self.rendered_width_pt, 1),
-            "rendered_width_frac": round(self.rendered_width_frac, 3),
-            "warnings": self.warnings,
-        }
-
-
 class LayoutCommand:
     """Diagnose PDF page-break whitespace issues."""
 
@@ -243,20 +205,13 @@ class LayoutCommand:
             formatter_class=_LayoutHelpFormatter,
             add_help=True,
         )
-        vol_group = parser.add_mutually_exclusive_group()
-        vol_group.add_argument(
-            "--vol1",
-            dest="volume",
-            action="store_const",
-            const="vol1",
-            help="Run the high-level auto-layout planner for Volume I.",
-        )
-        vol_group.add_argument(
-            "--vol2",
-            dest="volume",
-            action="store_const",
-            const="vol2",
-            help="Run the high-level auto-layout planner for Volume II.",
+        book_dir = getattr(self.config_manager, "book_dir", None)
+        add_volume_flags(
+            parser,
+            book_dir=book_dir,
+            mutually_exclusive=True,
+            required=False,
+            help_template="Run the high-level auto-layout planner for {label}.",
         )
         parser.add_argument(
             "--no-build",
@@ -286,14 +241,14 @@ class LayoutCommand:
             "--json",
             dest="plan_json",
             default="",
-            help="Write the high-level layout plan as JSON.",
+            help="Write the high-level layout plan as JSON (use '-' for stdout).",
         )
         sub = parser.add_subparsers(
             dest="subcommand",
             title="low-level diagnostic subcommands",
             description=(
-                "Optional. Omit the subcommand when using --vol1/--vol2 for "
-                "the high-level auto-layout planner."
+                "Optional. Omit the subcommand when using --vol1..--vol4 or "
+                "--volume VOL for the high-level auto-layout planner."
             ),
             metavar="{chapter,collisions,check,margins,overlaps,release,purpose,tables,figures}",
         )
@@ -321,9 +276,13 @@ class LayoutCommand:
             "chapter",
             help="Configured PDF QMD stem or path relative to books/.",
         )
-        cvol = chapter.add_mutually_exclusive_group(required=True)
-        cvol.add_argument("--vol1", dest="volume", action="store_const", const="vol1")
-        cvol.add_argument("--vol2", dest="volume", action="store_const", const="vol2")
+        add_volume_flags(
+            chapter,
+            book_dir=book_dir,
+            mutually_exclusive=True,
+            required=True,
+            help_template="Render mapped chapter for {label}.",
+        )
         chapter.add_argument(
             "--aux",
             type=Path,
@@ -555,20 +514,12 @@ class LayoutCommand:
             help="Render a table-only PDF audit for a volume or chapter.",
             formatter_class=_LayoutHelpFormatter,
         )
-        vol_group = tables.add_mutually_exclusive_group(required=True)
-        vol_group.add_argument(
-            "--vol1",
-            dest="volume",
-            action="store_const",
-            const="vol1",
-            help="Audit Volume I tables.",
-        )
-        vol_group.add_argument(
-            "--vol2",
-            dest="volume",
-            action="store_const",
-            const="vol2",
-            help="Audit Volume II tables.",
+        add_volume_flags(
+            tables,
+            book_dir=book_dir,
+            mutually_exclusive=True,
+            required=True,
+            help_template="Audit {label} tables.",
         )
         tables.add_argument(
             "--chapter",
@@ -631,11 +582,13 @@ class LayoutCommand:
             help="Render a figure-only PDF audit/contact sheet for a volume or chapter.",
             formatter_class=_LayoutHelpFormatter,
         )
-        fvol = figures.add_mutually_exclusive_group(required=True)
-        fvol.add_argument("--vol1", dest="volume", action="store_const", const="vol1", help="Audit Volume I figures.")
-        fvol.add_argument("--vol2", dest="volume", action="store_const", const="vol2", help="Audit Volume II figures.")
-        fvol.add_argument("--vol3", dest="volume", action="store_const", const="vol3", help="Audit Volume III figures.")
-        fvol.add_argument("--vol4", dest="volume", action="store_const", const="vol4", help="Audit Volume IV figures.")
+        add_volume_flags(
+            figures,
+            book_dir=book_dir,
+            mutually_exclusive=True,
+            required=True,
+            help_template="Audit {label} figures.",
+        )
         figures.add_argument("--chapter", type=str, default="", help="Only include these comma-separated chapter stems/slugs.")
         figures.add_argument("--type", type=str, default="all", choices=["all", "tikz", "margin", "images", "cover"], help="Filter by figure type (default: all).")
         figures.add_argument("--limit", type=int, default=0, help="Only include the first N extracted figures (0 = all).")
@@ -652,30 +605,36 @@ class LayoutCommand:
             formatter_class=_LayoutHelpFormatter,
         )
         purpose.add_argument("pdf", help="Path to the built volume PDF to scan.")
-        pvol = purpose.add_mutually_exclusive_group(required=True)
-        pvol.add_argument(
-            "--vol1", dest="volume", action="store_const", const="vol1",
-            help="Check Volume I.",
+        add_volume_flags(
+            purpose,
+            book_dir=book_dir,
+            mutually_exclusive=True,
+            required=True,
+            help_template="Check {label}.",
         )
-        pvol.add_argument(
-            "--vol2", dest="volume", action="store_const", const="vol2",
-            help="Check Volume II.",
-        )
-        pvol.add_argument("--vol3", dest="volume", action="store_const", const="vol3", help="Check Volume III.")
-        pvol.add_argument("--vol4", dest="volume", action="store_const", const="vol4", help="Check Volume IV.")
         purpose.add_argument("--chapter", help="Check only this configured chapter (filename or fuzzy title); required for a selective proof.")
 
         if not args:
             parser.print_help()
+            return True
+
+        try:
+            opts = parser.parse_args(args)
+        except SystemExit as exc:
+            return parse_exit_ok(exc)
+
+        try:
+            volume = selected_volume(opts, book_dir=book_dir)
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
             return False
 
-        opts = parser.parse_args(args)
         if opts.subcommand is None:
-            if not opts.volume:
+            if not volume:
                 parser.print_help()
                 return False
             return self._auto_layout(
-                opts.volume,
+                volume,
                 build_first=not opts.no_build,
                 threshold=opts.threshold,
                 limit=opts.limit,
@@ -688,7 +647,7 @@ class LayoutCommand:
             try:
                 result = render_mapped_chapter(
                     self.config_manager,
-                    volume=opts.volume,
+                    volume=volume,
                     chapter=opts.chapter,
                     aux_path=opts.aux,
                 )
@@ -747,7 +706,7 @@ class LayoutCommand:
             )
         if opts.subcommand == "tables":
             return self._tables(
-                opts.volume,
+                volume,
                 chapter_filter=self._parse_chapter_filter(opts.chapter),
                 limit=opts.limit,
                 min_width=opts.min_width,
@@ -759,7 +718,6 @@ class LayoutCommand:
                 dpi=max(36, opts.dpi),
             )
         if opts.subcommand == "figures":
-            import sys
             root_str = str(self._repo_root())
             if root_str not in sys.path:
                 sys.path.insert(0, root_str)
@@ -776,7 +734,7 @@ class LayoutCommand:
                 return False
             chapter_filter = self._parse_chapter_filter(opts.chapter)
             builder = FigureContactSheetBuilder(
-                volume=opts.volume,
+                volume=volume,
                 chapter_filter=chapter_filter,
                 figure_type=opts.type,
                 limit=opts.limit,
@@ -786,7 +744,7 @@ class LayoutCommand:
             )
             entries = builder.extract_figures()
             if not entries:
-                console.print(f"[yellow]No matching figures found for {opts.volume}.[/yellow]")
+                console.print(f"[yellow]No matching figures found for {volume}.[/yellow]")
                 return False
             builder.export_metadata(entries)
             qmd_path = builder.generate_qmd(entries)
@@ -802,7 +760,7 @@ class LayoutCommand:
                             console.print(f"  {sheet}")
             return True
         if opts.subcommand == "purpose":
-            return self._purpose(Path(opts.pdf), opts.volume, chapter=opts.chapter)
+            return self._purpose(Path(opts.pdf), volume, chapter=opts.chapter)
 
         parser.print_help()
         return False
@@ -824,7 +782,7 @@ class LayoutCommand:
         return True
 
     # ------------------------------------------------------------------
-    # tables
+    # tables (thin delegates to binder.cli.layout.table_audit)
     # ------------------------------------------------------------------
 
     def _tables(
@@ -841,108 +799,29 @@ class LayoutCommand:
         dpi: int = 110,
     ) -> bool:
         """Build a table-only PDF audit using the production PDF geometry."""
-        repo_root = self._repo_root()
-        out_dir = repo_root / "binder" / ".layout" / "tables" / volume
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        qmd_files = self._table_source_files(volume, chapter_filter)
-        if not qmd_files:
-            console.print(
-                f"[red]No QMD files found for {volume}"
-                f"{' / ' + ','.join(chapter_filter or []) if chapter_filter else ''}.[/red]"
-            )
-            return False
-
-        entries: List[TableAuditEntry] = []
-        for qmd in qmd_files:
-            entries.extend(self._extract_pipe_tables(qmd))
-
-        if limit > 0:
-            entries = entries[:limit]
-        for i, entry in enumerate(entries, start=1):
-            entry.index = i
-
-        if not entries:
-            console.print("[yellow]No captioned pipe tables found.[/yellow]")
-            return False
-
-        qmd_path = out_dir / "tables.qmd"
-        pdf_path = qmd_path.with_suffix(".pdf")
-        json_path = out_dir / "tables.json"
-        csv_path = out_dir / "tables.csv"
-        render_log = out_dir / "quarto-render.log"
-
-        self._write_table_audit_qmd(qmd_path, entries, volume)
-        console.print(
-            f"[bold blue]Extracted[/bold blue] {len(entries)} table"
-            f"{'s' if len(entries) != 1 else ''} from {len(qmd_files)} file"
-            f"{'s' if len(qmd_files) != 1 else ''}."
-        )
-        console.print(f"[dim]Audit source:[/dim] {qmd_path}")
-
-        render_ok = True
-        overfull_count = 0
-        if render:
-            render_ok = self._render_table_audit_pdf(qmd_path, render_log)
-            if not render_ok:
-                console.print(f"[red]Render failed.[/red] See {render_log}")
-                return False
-            overfull_count = self._count_overfull_hboxes(qmd_path.with_suffix(".log"))
-            if pdf_path.exists():
-                self._measure_table_pdf(pdf_path, entries, min_width=min_width)
-                if contact_sheets:
-                    sheets = self._make_table_contact_sheets(
-                        pdf_path,
-                        out_dir / "contact-sheets",
-                        cols=contact_cols,
-                        rows=contact_rows,
-                        dpi=dpi,
-                    )
-                    if sheets:
-                        console.print("[dim]Contact sheets:[/dim]")
-                        for sheet in sheets:
-                            console.print(f"  {sheet}")
-            else:
-                console.print(f"[red]Expected PDF not found:[/red] {pdf_path}")
-                return False
-        else:
-            console.print("[yellow]Skipped render (--no-render).[/yellow]")
-
-        self._write_table_reports(entries, json_path, csv_path)
-        self._render_table_summary(
-            entries,
-            pdf_path if pdf_path.exists() else None,
-            json_path,
-            csv_path,
+        return table_audit.run_table_audit(
+            self.config_manager,
+            self.chapter_discovery,
+            self._repo_root(),
+            volume,
+            chapter_filter=chapter_filter,
+            limit=limit,
             min_width=min_width,
-            overfull_count=overfull_count,
-            rendered=render,
+            fail_under=fail_under,
+            render=render,
+            contact_sheets=contact_sheets,
+            contact_cols=contact_cols,
+            contact_rows=contact_rows,
+            dpi=dpi,
+            console=console,
         )
-
-        if fail_under > 0:
-            offenders = [
-                e for e in entries
-                if e.rendered_width_frac and e.rendered_width_frac < fail_under
-            ]
-            if offenders:
-                console.print(
-                    f"[red]✗ {len(offenders)} table"
-                    f"{'s' if len(offenders) != 1 else ''} rendered below "
-                    f"--fail-under {fail_under:.2f}[/red]"
-                )
-                return False
-        return render_ok
 
     def _repo_root(self) -> Path:
-        """Return the resolved ``config_manager.root_dir`` as the repository root.
-
-        Both checks test the same ``books/`` path, so the ``root.parent`` branch is never taken and
-        every path returns the resolved root directory.
-        """
+        """Return the resolved repository root containing ``books/``."""
         root = Path(self.config_manager.root_dir).resolve()
-        if (root  / "books").is_dir():
+        if (root / "books").is_dir():
             return root
-        if (root  / "books").is_dir():
+        if (root.parent / "books").is_dir():
             return root.parent
         return root
 
@@ -951,245 +830,35 @@ class LayoutCommand:
         volume: str,
         chapter_filter: Optional[List[str]] = None,
     ) -> List[Path]:
-        """Return the QMD files to include in a table audit, deduplicated in order.
-
-        With a chapter filter, each entry is resolved fuzzily through chapter discovery, prefixed
-        with the volume unless it already starts with ``vol1/`` or ``vol2/``; unresolved entries are
-        reported and skipped. Without a filter, the chapters and appendices listed in
-        ``config/_quarto-pdf-<volume>.yml`` come first (excluding ``index.qmd`` and
-        ``references.qmd``), followed by every other ``.qmd`` under the volume directory so moved
-        chapters stay covered. A config that fails to parse is reported and skipped.
-        """
-        if chapter_filter:
-            out = []
-            for raw in chapter_filter:
-                spec = raw if raw.startswith(("vol1/", "vol2/")) else f"{volume}/{raw}"
-                qmd = self.chapter_discovery.find_chapter_file(
-                    spec,
-                    allow_fuzzy=True,
-                )
-                if qmd is None:
-                    console.print(f"[yellow]Could not resolve chapter:[/yellow] {raw}")
-                    continue
-                out.append(qmd)
-            return self._dedupe_paths(out)
-
-        config_path = (
-            self.config_manager.book_dir
-            / "config"
-            / f"_quarto-pdf-{volume}.yml"
+        """Return the QMD files to include in a table audit, deduplicated in order."""
+        return table_audit.table_source_files(
+            self.config_manager,
+            self.chapter_discovery,
+            volume,
+            chapter_filter=chapter_filter,
+            console=console,
         )
-        ordered: List[Path] = []
-        if config_path.exists():
-            try:
-                import yaml  # type: ignore
 
-                raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-                book = raw.get("book", {})
-                for section in ("chapters", "appendices"):
-                    for entry in book.get(section, []) or []:
-                        path_str = entry.get("file", "") if isinstance(entry, dict) else entry
-                        if not isinstance(path_str, str) or not path_str.endswith(".qmd"):
-                            continue
-                        path = (self.config_manager.book_dir / path_str).resolve()
-                        if path.name in {"index.qmd", "references.qmd"}:
-                            continue
-                        if path.exists():
-                            ordered.append(path)
-            except Exception as exc:
-                console.print(
-                    f"[yellow]Could not parse {config_path.name}: {exc}[/yellow]"
-                )
-
-        # Include any source file under the volume that is not listed in the
-        # PDF config, so audit coverage remains complete during chapter moves.
-        volume_dir = self.config_manager.book_dir / volume
-        if volume_dir.exists():
-            ordered.extend(sorted(volume_dir.rglob("*.qmd")))
-        return self._dedupe_paths(ordered)
-
-    @staticmethod
-    def _dedupe_paths(paths: List[Path]) -> List[Path]:
-        """Resolve paths and drop duplicates, keeping first-seen order."""
-        seen = set()
-        out = []
-        for path in paths:
-            resolved = path.resolve()
-            if resolved in seen:
-                continue
-            seen.add(resolved)
-            out.append(resolved)
-        return out
+    _dedupe_paths = staticmethod(table_audit.dedupe_paths)
 
     def _extract_pipe_tables(self, qmd_path: Path) -> List[TableAuditEntry]:
-        """Extract captioned pipe tables from one QMD file as audit entries.
-
-        A table is a run of ``|`` lines whose second line is a separator row, followed (after
-        optional blank lines) by a ``:`` caption whose attribute block carries a ``#tbl-`` label.
-        Tables without such a caption are skipped. Entries get index 0 (the caller numbers them)
-        plus static size and colwidths warnings. Returns an empty list when the file cannot be read.
-        """
-        try:
-            lines = qmd_path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return []
-
-        entries: List[TableAuditEntry] = []
-        rel = self._source_rel(qmd_path)
-        i = 0
-        while i < len(lines) - 1:
-            if not self._is_pipe_table_start(lines, i):
-                i += 1
-                continue
-
-            start = i
-            end = i
-            while end < len(lines) and lines[end].lstrip().startswith("|"):
-                end += 1
-
-            caption_idx = end
-            while caption_idx < len(lines) and not lines[caption_idx].strip():
-                caption_idx += 1
-            if caption_idx >= len(lines):
-                i = end
-                continue
-
-            caption_line = lines[caption_idx].strip()
-            if not caption_line.startswith(":") or "#tbl-" not in caption_line:
-                i = end
-                continue
-
-            table_lines = lines[start:end]
-            label = self._table_label_from_caption(caption_line)
-            if not label:
-                i = caption_idx + 1
-                continue
-
-            columns = self._pipe_column_count(table_lines[1])
-            rows = max(0, len(table_lines) - 2)
-            cells = self._pipe_table_cells(table_lines)
-            max_cell_chars = max((len(c) for c in cells), default=0)
-            colwidths = self._table_colwidths_from_caption(caption_line)
-            caption_text = self._caption_text(caption_line)
-
-            entries.append(TableAuditEntry(
-                index=0,
-                label=label,
-                caption=caption_text,
-                source_file=rel,
-                source_line=caption_idx + 1,
-                qmd_path=qmd_path,
-                table_markdown="\n".join(table_lines),
-                caption_markdown=caption_line,
-                columns=columns,
-                rows=rows,
-                max_cell_chars=max_cell_chars,
-                has_colwidths=bool(colwidths),
-                colwidths=colwidths,
-                warnings=self._static_table_warnings(
-                    columns,
-                    rows,
-                    max_cell_chars,
-                    bool(colwidths),
-                ),
-            ))
-            i = caption_idx + 1
-        return entries
+        """Extract captioned pipe tables from one QMD file as audit entries."""
+        book_dir = getattr(self.config_manager, "book_dir", None)
+        return table_audit.extract_pipe_tables(qmd_path, self._repo_root(), book_dir=book_dir)
 
     def _source_rel(self, qmd_path: Path) -> str:
-        """Return a forward-slash path relative to the book directory, else the repo root, else as given."""
-        try:
-            return qmd_path.relative_to(self.config_manager.book_dir).as_posix()
-        except ValueError:
-            try:
-                return qmd_path.relative_to(self._repo_root()).as_posix()
-            except ValueError:
-                return qmd_path.as_posix()
+        """Return a forward-slash path relative to the book directory, else the repo root."""
+        book_dir = getattr(self.config_manager, "book_dir", None)
+        return table_audit.source_rel(qmd_path, self._repo_root(), book_dir=book_dir)
 
-    @classmethod
-    def _is_pipe_table_start(cls, lines: List[str], idx: int) -> bool:
-        """True when ``lines[idx]`` is a pipe row and the next line is a separator row."""
-        return (
-            idx + 1 < len(lines)
-            and lines[idx].lstrip().startswith("|")
-            and cls._is_pipe_separator(lines[idx + 1])
-        )
-
-    @staticmethod
-    def _is_pipe_separator(line: str) -> bool:
-        """True when a line is a pipe-table separator made only of dashes, colons, and spaces."""
-        stripped = line.strip()
-        if "|" not in stripped or "-" not in stripped:
-            return False
-        stripped = stripped.strip("|").strip()
-        if not stripped:
-            return False
-        cells = [cell.strip() for cell in stripped.split("|")]
-        return all(cell and set(cell) <= {"-", ":", " "} for cell in cells)
-
-    @staticmethod
-    def _pipe_column_count(separator_line: str) -> int:
-        """Return the column count implied by a pipe-table separator row."""
-        return len(separator_line.strip().strip("|").split("|"))
-
-    @staticmethod
-    def _pipe_table_cells(table_lines: List[str]) -> List[str]:
-        """Return non-empty cell texts with whitespace collapsed and markup characters removed.
-
-        Separator rows are skipped. The result feeds the longest-cell measurement.
-        """
-        cells: List[str] = []
-        for line in table_lines:
-            if LayoutCommand._is_pipe_separator(line):
-                continue
-            for cell in line.strip().strip("|").split("|"):
-                text = re.sub(r"\s+", " ", cell).strip()
-                text = re.sub(r"[*_`$\\{}[\]()<>&#]", "", text)
-                if text:
-                    cells.append(text)
-        return cells
-
-    @staticmethod
-    def _table_label_from_caption(caption_line: str) -> str:
-        """Return the ``tbl-`` label from a caption's attribute block, or an empty string."""
-        match = re.search(r"\{[^}]*#(tbl-[A-Za-z0-9_-]+)[^}]*\}", caption_line)
-        return match.group(1) if match else ""
-
-    @staticmethod
-    def _table_colwidths_from_caption(caption_line: str) -> str:
-        """Return the quoted ``tbl-colwidths`` value in a caption line, or an empty string."""
-        match = re.search(r'tbl-colwidths=(["\'])(.*?)\1', caption_line)
-        return match.group(2) if match else ""
-
-    @staticmethod
-    def _caption_text(caption_line: str) -> str:
-        """Return caption prose without the leading colon or trailing ``{#tbl-...}`` block."""
-        text = caption_line.lstrip(":").strip()
-        text = re.sub(r"\s*\{[^}]*#tbl-[^}]*\}\s*$", "", text).strip()
-        text = re.sub(r"\s+", " ", text)
-        return text
-
-    @staticmethod
-    def _static_table_warnings(
-        columns: int,
-        rows: int,
-        max_cell_chars: int,
-        has_colwidths: bool,
-    ) -> List[str]:
-        """Return source-only warnings about table density and ``tbl-colwidths`` use.
-
-        Flags wide, dense tables (at least 4 columns, 4 rows, and a 36-character cell) and tables
-        with 5 or more columns that lack explicit column widths, plus small tables (at most 2
-        columns and 5 rows) that set them anyway.
-        """
-        warnings: List[str] = []
-        if columns >= 4 and rows >= 4 and max_cell_chars >= 36 and not has_colwidths:
-            warnings.append("wide-dense-table-without-colwidths")
-        if columns <= 2 and rows <= 5 and has_colwidths:
-            warnings.append("simple-table-has-colwidths-review-necessity")
-        if columns >= 5 and not has_colwidths:
-            warnings.append("many-columns-without-colwidths")
-        return warnings
+    _is_pipe_table_start = staticmethod(table_audit.is_pipe_table_start)
+    _is_pipe_separator = staticmethod(table_audit.is_pipe_separator)
+    _pipe_column_count = staticmethod(table_audit.pipe_column_count)
+    _pipe_table_cells = staticmethod(table_audit.pipe_table_cells)
+    _table_label_from_caption = staticmethod(table_audit.table_label_from_caption)
+    _table_colwidths_from_caption = staticmethod(table_audit.table_colwidths_from_caption)
+    _caption_text = staticmethod(table_audit.caption_text)
+    _static_table_warnings = staticmethod(table_audit.static_table_warnings)
 
     def _write_table_audit_qmd(
         self,
@@ -1197,106 +866,16 @@ class LayoutCommand:
         entries: List[TableAuditEntry],
         volume: str,
     ) -> None:
-        """Write the standalone table-only QMD that Quarto renders for the audit.
-
-        The front matter targets a two-sided ``scrbook`` LuaLaTeX PDF with the volume theme colors
-        and shared header includes, code execution disabled, and the shared bibliography attached
-        when it exists. Each table starts on a new page with a ``NNN tbl-label`` marker line (read
-        back by ``_measure_table_pdf``) and its source location, followed by the original table and
-        caption Markdown. Overwrites ``qmd_path``.
-        """
-        theme = (self.config_manager.book_dir / volume / "tex" / "theme-colors.tex").resolve()
-        if not theme.exists():
-            theme = (self.config_manager.book_dir / "tex" / f"theme-colors-{volume}.tex").resolve()
-        header = (self.config_manager.book_dir / "shared" / "tex" / "header-includes.tex").resolve()
-        if not header.exists():
-            header = (self.config_manager.book_dir / "tex" / "header-includes.tex").resolve()
-        bib = (
-            self.config_manager.book_dir
-            / "references.bib"
-        ).resolve()
-
-        lines = [
-            "---",
-            "format:",
-            "  pdf:",
-            "    documentclass: scrbook",
-            "    classoption:",
-            "      - twoside",
-            "    pdf-engine: lualatex",
-            "    keep-tex: true",
-            "    number-sections: false",
-            "    include-in-header:",
-            f'      - file: "{theme}"',
-            f'      - file: "{header}"',
-            "execute:",
-            "  enabled: false",
-            "citation: true",
-            "suppress-bibliography: true",
-        ]
-        if bib.exists():
-            lines.extend(["bibliography:", f'  - "{bib}"'])
-        lines.extend([
-            "---",
-            "",
-            "\\pagestyle{empty}",
-            "",
-            f"`MLSysBook {volume.upper()} Table Layout Audit`",
-            "",
-        ])
-
-        for entry in entries:
-            if entry.index > 1:
-                lines.extend(["\\clearpage", ""])
-            lines.extend([
-                f"`{entry.index:03d} {entry.label}`",
-                "",
-                f"`{entry.source_file}:{entry.source_line}`",
-                "",
-                entry.table_markdown,
-                "",
-                entry.caption_markdown,
-                "",
-            ])
-
-        qmd_path.write_text("\n".join(lines), encoding="utf-8")
+        """Write the standalone table-only QMD that Quarto renders for the audit."""
+        table_audit.write_table_audit_qmd(self.config_manager.book_dir, qmd_path, entries, volume)
 
     def _render_table_audit_pdf(self, qmd_path: Path, render_log: Path) -> bool:
-        """Render the audit QMD to PDF with ``quarto render`` from the repository root.
-
-        Returns False when Quarto is not on PATH. Otherwise the combined stdout and stderr are
-        written to ``render_log``; on a non-zero exit the last 20 log lines are printed and False is
-        returned.
-        """
-        if shutil.which("quarto") is None:
-            console.print("[red]quarto not found on PATH.[/red]")
-            return False
-        console.print("[bold blue]Rendering table-only PDF[/bold blue] ...")
-        proc = subprocess.run(
-            ["quarto", "render", str(qmd_path), "--to", "pdf"],
-            cwd=str(self._repo_root()),
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+        """Render the audit QMD to PDF with ``quarto render`` from the repository root."""
+        return table_audit.render_table_audit_pdf(
+            qmd_path, render_log, self._repo_root(), console=console
         )
-        render_log.write_text(proc.stdout or "", encoding="utf-8")
-        if proc.returncode != 0:
-            tail = "\n".join((proc.stdout or "").splitlines()[-20:])
-            if tail:
-                console.print(tail)
-            return False
-        return True
 
-    @staticmethod
-    def _count_overfull_hboxes(log_path: Path) -> int:
-        """Count LaTeX overfull hbox warnings in a log; 0 when it is missing or unreadable."""
-        if not log_path.exists():
-            return 0
-        try:
-            text = log_path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            return 0
-        return len(re.findall(r"Overfull \\hbox", text))
+    _count_overfull_hboxes = staticmethod(table_audit.count_overfull_hboxes)
 
     def _measure_table_pdf(
         self,
@@ -1304,84 +883,11 @@ class LayoutCommand:
         entries: List[TableAuditEntry],
         min_width: float,
     ) -> None:
-        """Measure each table's rendered width in the audit PDF and refresh its warnings.
+        """Measure each table's rendered width in the audit PDF and refresh its warnings."""
+        table_audit.measure_table_pdf(pdf_path, entries, min_width, console=console)
 
-        Pages are matched to entries by the ``NNN tbl-label`` marker in the first 600 characters of
-        page text. For each matched entry the static warnings are dropped except the
-        colwidths-necessity note, the width comes from the widest horizontal rule or else the text
-        extent, and ``narrow-render`` and ``colwidths-may-be-unnecessary`` warnings are added.
-        Entries are updated in place; the step is skipped with a notice when pdfplumber is
-        unavailable.
-        """
-        try:
-            import pdfplumber  # type: ignore
-        except ImportError:
-            console.print("[yellow]pdfplumber unavailable; skipping width metrics.[/yellow]")
-            return
-
-        by_index = {entry.index: entry for entry in entries}
-        with pdfplumber.open(str(pdf_path)) as pdf:
-            for page_idx, page in enumerate(pdf.pages, start=1):
-                text = page.extract_text(x_tolerance=1, y_tolerance=3) or ""
-                marker = TABLE_MARKER_RE.search(text[:600])
-                if not marker:
-                    continue
-                entry = by_index.get(int(marker.group("idx")))
-                if entry is None:
-                    continue
-                entry.warnings = [
-                    warning for warning in entry.warnings
-                    if warning == "simple-table-has-colwidths-review-necessity"
-                ]
-                width = self._page_table_rule_width(page)
-                if width <= 0:
-                    width = self._page_table_text_width(page)
-                entry.rendered_sheet = page_idx
-                entry.rendered_width_pt = width
-                if width > 0:
-                    entry.rendered_width_frac = width / PDF_BODY_WIDTH_PT
-                    if entry.rendered_width_frac < min_width:
-                        entry.warnings.append(
-                            f"narrow-render:{entry.rendered_width_frac:.2f}"
-                        )
-                    if (
-                        entry.has_colwidths
-                        and (
-                            (entry.columns <= 2 and entry.rows <= 5)
-                            or (entry.columns <= 3 and entry.rows <= 3)
-                        )
-                    ):
-                        entry.warnings.append("colwidths-may-be-unnecessary")
-
-    @staticmethod
-    def _page_table_rule_width(page) -> float:
-        """Return the widest horizontal rule of at least 30pt below the top 95pt of a page.
-
-        Returns 0.0 when the page has no such rule.
-        """
-        widths = []
-        for line in list(getattr(page, "lines", []) or []):
-            x0, x1 = line.get("x0", 0.0), line.get("x1", 0.0)
-            y0, y1 = line.get("y0", 0.0), line.get("y1", 0.0)
-            top = line.get("top", 0.0)
-            width = x1 - x0
-            if abs(y1 - y0) <= 0.5 and width >= 30 and top >= 95:
-                widths.append(width)
-        return max(widths, default=0.0)
-
-    @staticmethod
-    def _page_table_text_width(page) -> float:
-        """Return the horizontal span of characters between 115pt and 94% of page height.
-
-        Returns 0.0 when no characters fall in that band.
-        """
-        chars = [
-            c for c in getattr(page, "chars", []) or []
-            if c.get("top", 0) >= 115 and c.get("bottom", 0) <= page.height * 0.94
-        ]
-        if not chars:
-            return 0.0
-        return max(c["x1"] for c in chars) - min(c["x0"] for c in chars)
+    _page_table_rule_width = staticmethod(table_audit.page_table_rule_width)
+    _page_table_text_width = staticmethod(table_audit.page_table_text_width)
 
     def _make_table_contact_sheets(
         self,
@@ -1391,98 +897,12 @@ class LayoutCommand:
         rows: int = 4,
         dpi: int = 110,
     ) -> List[Path]:
-        """Rasterize the audit PDF into PNG contact sheets of labeled page thumbnails.
+        """Rasterize the audit PDF into PNG contact sheets of labeled page thumbnails."""
+        return table_audit.make_table_contact_sheets(
+            pdf_path, out_dir, cols=cols, rows=rows, dpi=dpi, console=console
+        )
 
-        Existing ``sheet-*.png`` files in ``out_dir`` are deleted first. Each sheet holds up to
-        ``cols`` by ``rows`` thumbnails rendered at ``dpi``. Returns the written paths, or an empty
-        list with a notice when pypdfium2 or Pillow is not installed.
-        """
-        try:
-            import pypdfium2 as pdfium  # type: ignore
-            from PIL import Image, ImageDraw  # type: ignore
-        except ImportError:
-            console.print(
-                "[yellow]pypdfium2/Pillow unavailable; skipping contact sheets.[/yellow]"
-            )
-            return []
-
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for old in out_dir.glob("sheet-*.png"):
-            old.unlink()
-
-        pdf = pdfium.PdfDocument(str(pdf_path))
-        per_sheet = cols * rows
-        cell_w, cell_h = 360, 470
-        pad = 16
-        label_h = 18
-        sheet_w = cols * cell_w + (cols + 1) * pad
-        sheet_h = rows * (cell_h + label_h) + (rows + 1) * pad
-        sheets: List[Path] = []
-        sheet_img = None
-        draw = None
-
-        for page_idx in range(len(pdf)):
-            slot = page_idx % per_sheet
-            if slot == 0:
-                sheet_img = Image.new("RGB", (sheet_w, sheet_h), "white")
-                draw = ImageDraw.Draw(sheet_img)
-
-            assert sheet_img is not None and draw is not None
-            page = pdf[page_idx]
-            bitmap = page.render(scale=dpi / 72.0)
-            thumb = bitmap.to_pil().convert("RGB")
-            thumb.thumbnail((cell_w, cell_h), Image.Resampling.LANCZOS)
-
-            col = slot % cols
-            row = slot // cols
-            x = pad + col * (cell_w + pad)
-            y = pad + row * (cell_h + label_h + pad)
-            draw.text((x, y), f"sheet {page_idx + 1}", fill=(80, 80, 80))
-            sheet_img.paste(thumb, (x, y + label_h))
-            page.close()
-
-            if slot == per_sheet - 1 or page_idx == len(pdf) - 1:
-                out = out_dir / f"sheet-{len(sheets) + 1:02d}.png"
-                sheet_img.save(out)
-                sheets.append(out)
-
-        pdf.close()
-        return sheets
-
-    def _write_table_reports(
-        self,
-        entries: List[TableAuditEntry],
-        json_path: Path,
-        csv_path: Path,
-    ) -> None:
-        """Write the table audit rows to JSON and to CSV, joining warnings with semicolons."""
-        rows = [entry.to_report_dict() for entry in entries]
-        json_path.write_text(json.dumps(rows, indent=2), encoding="utf-8")
-        with csv_path.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(
-                f,
-                fieldnames=[
-                    "index",
-                    "label",
-                    "source_file",
-                    "source_line",
-                    "columns",
-                    "rows",
-                    "max_cell_chars",
-                    "has_colwidths",
-                    "colwidths",
-                    "rendered_sheet",
-                    "rendered_width_pt",
-                    "rendered_width_frac",
-                    "warnings",
-                    "caption",
-                ],
-            )
-            writer.writeheader()
-            for row in rows:
-                row = dict(row)
-                row["warnings"] = ";".join(row["warnings"])
-                writer.writerow(row)
+    _write_table_reports = staticmethod(table_audit.write_table_reports)
 
     def _render_table_summary(
         self,
@@ -1494,45 +914,17 @@ class LayoutCommand:
         overfull_count: int,
         rendered: bool,
     ) -> None:
-        """Print the table audit summary panel, output paths, and up to 20 warned tables.
-
-        The overfull hbox count is shown only when the audit PDF was rendered.
-        """
-        warned = [e for e in entries if e.warnings]
-        narrow = [e for e in entries if any(w.startswith("narrow-render") for w in e.warnings)]
-        explicit = [e for e in entries if e.has_colwidths]
-
-        table = Table(show_header=True, header_style="bold")
-        table.add_column("metric")
-        table.add_column("value", justify="right")
-        table.add_row("tables", str(len(entries)))
-        table.add_row("explicit tbl-colwidths", str(len(explicit)))
-        table.add_row(f"below min-width {min_width:.2f}", str(len(narrow)))
-        table.add_row("tables with warnings", str(len(warned)))
-        if rendered:
-            table.add_row("overfull hbox warnings", str(overfull_count))
-        console.print(Panel(table, title="Table Layout Audit", border_style="cyan"))
-        if pdf_path is not None:
-            console.print(f"[dim]PDF:[/dim] {pdf_path}")
-        console.print(f"[dim]JSON:[/dim] {json_path}")
-        console.print(f"[dim]CSV:[/dim] {csv_path}")
-
-        if warned:
-            console.print("[bold yellow]Top warning candidates:[/bold yellow]")
-            for entry in warned[:20]:
-                width = (
-                    f"{entry.rendered_width_frac:.2f}"
-                    if entry.rendered_width_frac
-                    else "?"
-                )
-                console.print(
-                    f"  {entry.index:03d} {entry.label} "
-                    f"[dim]{entry.source_file}:{entry.source_line} "
-                    f"width={width}[/dim] "
-                    f"{', '.join(entry.warnings)}"
-                )
-            if len(warned) > 20:
-                console.print(f"  [dim]...and {len(warned) - 20} more[/dim]")
+        """Print the table audit summary panel, output paths, and up to 20 warned tables."""
+        table_audit.render_table_summary(
+            entries,
+            pdf_path,
+            json_path,
+            csv_path,
+            min_width=min_width,
+            overfull_count=overfull_count,
+            rendered=rendered,
+            console=console,
+        )
 
     # ------------------------------------------------------------------
     # check
@@ -1555,8 +947,10 @@ class LayoutCommand:
         edits stay out of the default path so an apply loop can rebuild and
         re-measure after each batch.
         """
-        if volume not in {"vol1", "vol2"}:
-            console.print("[red]Use --vol1 or --vol2.[/red]")
+        valid_vols = set(canonical_volumes(getattr(self.config_manager, "book_dir", None)))
+        if volume not in valid_vols:
+            choices = ", ".join(f"--{v}" for v in sorted(valid_vols))
+            console.print(f"[red]Unknown volume {volume!r}. Use {choices} or --volume VOL.[/red]")
             return False
 
         volume_label = format_volume_display_name(volume)
@@ -1604,10 +998,13 @@ class LayoutCommand:
         self._render_layout_plan(plan)
 
         if json_out:
-            out = Path(json_out)
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(json.dumps(plan, indent=2), encoding="utf-8")
-            console.print(f"[dim]wrote {out}[/dim]")
+            if json_out == "-":
+                print(json.dumps(plan, indent=2))
+            else:
+                out = Path(json_out)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+                console.print(f"[dim]wrote {out}[/dim]")
 
         # Purpose-overflow gate: every chapter Purpose must fit its opener page.
         console.print("\n[bold]Purpose-overflow check[/bold]")
@@ -1632,10 +1029,6 @@ class LayoutCommand:
 
     def _default_volume_pdf(self, volume: str) -> Path:
         """Return the expected built PDF path for a volume under the book ``_build`` directory."""
-        try:
-            from cli.commands._pdf_checks import default_pdf_path
-        except ImportError:
-            from binder.cli.commands._pdf_checks import default_pdf_path
         return default_pdf_path(self.config_manager.book_dir, volume)
 
     def _layout_plan_payload(
@@ -2136,9 +1529,7 @@ class LayoutCommand:
         self, findings: List[CollisionFinding]
     ) -> None:
         """Write header and footer collision findings to stdout as CSV."""
-        import csv as _csv
-        import sys
-        writer = _csv.writer(sys.stdout)
+        writer = csv.writer(sys.stdout)
         writer.writerow(["chapter", "sheet", "label", "band", "y", "snippet"])
         for f in findings:
             writer.writerow([
@@ -2464,10 +1855,8 @@ class LayoutCommand:
 
         Source paths become terminal hyperlinks when stdout is a TTY.
         """
-        import csv as _csv
-
         repo_root = self._repo_root()
-        writer = _csv.writer(sys.stdout)
+        writer = csv.writer(sys.stdout)
         writer.writerow([
             "chapter", "sheet", "label", "issue", "side", "detail",
             "source_file", "source_line", "section", "snippet",
@@ -3062,9 +2451,8 @@ class LayoutCommand:
 
     def _render_margins_csv(self, findings: List[MarginFinding]) -> None:
         """Write legacy margin findings to stdout as CSV with a suggested fix per row."""
-        import csv as _csv
         repo_root = self._repo_root()
-        writer = _csv.writer(sys.stdout)
+        writer = csv.writer(sys.stdout)
         writer.writerow([
             "chapter", "sheet", "label", "issue", "severity", "signal",
             "over_pts", "off_page", "source_file", "source_line", "section",
@@ -3163,9 +2551,8 @@ class LayoutCommand:
 
         Source paths become terminal hyperlinks when stdout is a TTY.
         """
-        import csv as _csv
         repo_root = self._repo_root()
-        writer = _csv.writer(sys.stdout)
+        writer = csv.writer(sys.stdout)
         writer.writerow([
             "chapter", "sheet", "label", "gap_pct", "pts",
             "culprit", "detail", "size_hint", "fix_hint", "is_frontmatter",
@@ -3197,375 +2584,35 @@ class LayoutCommand:
             ])
 
     # ------------------------------------------------------------------
-    # outline + page labels
+    # outline + page labels (delegates to binder.cli.core.pdf)
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _load_chapter_map(
-        pdf_path: Path
-    ) -> Tuple[List[Tuple[int, str]], List[str]]:
-        """Return (chapter_starts, labels).
-
-        chapter_starts: [(start_sheet_1indexed, title)] for top-level outline
-            entries only. Sorted ascending by start sheet.
-        labels: list of printed page labels indexed by 0-based page index,
-            same length as pdf.pages. Falls back to the 1-based sheet number
-            when PageLabels are missing.
-        """
-        try:
-            import pypdf  # type: ignore
-        except ImportError:
-            print("binder layout: pypdf is not installed, so findings will not name their chapter "
-                  "or printed page label (pip install pypdf)", file=sys.stderr)
-            return [], []
-
-        try:
-            r = pypdf.PdfReader(str(pdf_path))
-        except Exception as exc:
-            print(f"binder layout: could not read the outline of {pdf_path} ({type(exc).__name__}: {exc}), "
-                  "so findings will not name their chapter", file=sys.stderr)
-            return [], []
-
-        n = len(r.pages)
-
-        # Printed page labels (PDF /PageLabels). Pad to len(pages).
-        try:
-            labels = list(r.page_labels or [])
-        except Exception:
-            labels = []
-        if len(labels) < n:
-            labels.extend(str(i + 1) for i in range(len(labels), n))
-
-        # Top-level outline entries only — these are chapters in this book.
-        chapter_starts: List[Tuple[int, str]] = []
-        try:
-            outline = r.outline or []
-        except Exception:
-            outline = []
-        for item in outline:
-            if isinstance(item, list):
-                continue  # skip nested sub-entries
-            try:
-                page0 = r.get_destination_page_number(item)
-                title = getattr(item, "title", None) or "(untitled)"
-                chapter_starts.append((page0 + 1, title))
-            except Exception:
-                continue
-        chapter_starts.sort(key=lambda x: x[0])
-        return chapter_starts, labels
+    _load_chapter_map = staticmethod(load_pdf_chapter_map)
 
     def _chapter_for(
         self, sheet_1indexed: int, chapter_starts: List[Tuple[int, str]]
     ) -> str:
         """Return the title of the chapter whose range contains this sheet."""
-        if not chapter_starts:
-            return "(no outline)"
-        current = "Frontmatter"
-        for start, title in chapter_starts:
-            if start <= sheet_1indexed:
-                current = title
-            else:
-                break
-        return current
+        return chapter_for_sheet(sheet_1indexed, chapter_starts)
 
     # ------------------------------------------------------------------
-    # source map: chapter title → QMD file
+    # source map: chapter title → QMD file (delegates to binder.cli.layout.source_map)
     # ------------------------------------------------------------------
 
     def _build_source_map(self, pdf_path: Path) -> Dict[str, Path]:
-        """Return {chapter_title → QMD path}, scoped to the PDF volume when known.
+        """Return ``{chapter_title -> QMD path}``, scoped to the PDF volume when known."""
+        return source_map.build_source_map(pdf_path)
 
-        Vol I and Vol II intentionally share chapter titles such as
-        "Introduction". Source localization must therefore scan only the
-        matching ``volN`` tree when the PDF path/name identifies a
-        volume.
-        """
-        # Find repo root by walking up from pdf_path until we hit a dir
-        # containing books.
-        repo_root = self._repo_root_for(pdf_path)
-        if repo_root is None:
-            return {}
-
-        contents = repo_root  / "books"
-        volume = self._volume_from_pdf_path(pdf_path)
-        if volume and (contents / volume).is_dir():
-            vol_dirs = [contents / volume]
-        else:
-            # Generated proofs such as vol4-preface-check.tex also match
-            # vol*. Only actual volume directories belong in this scan.
-            vol_dirs = [path for path in sorted(contents.glob("vol[1-4]")) if path.is_dir()]
-        out: Dict[str, Path] = {}
-        for vol_dir in vol_dirs:
-            for chapter_dir in sorted(vol_dir.iterdir()):
-                if not chapter_dir.is_dir():
-                    continue
-                qmd = chapter_dir / f"{chapter_dir.name}.qmd"
-                if not qmd.exists():
-                    continue
-                # Read first H1 from the file.
-                try:
-                    with qmd.open() as f:
-                        for line in f:
-                            line = line.rstrip("\n")
-                            if line.startswith("# ") and not line.startswith("##"):
-                                # Strip "{#sec-…}" attribute suffix.
-                                title = line[2:].strip()
-                                hash_idx = title.find("{#")
-                                if hash_idx != -1:
-                                    title = title[:hash_idx].rstrip()
-                                out[title] = qmd.relative_to(repo_root)
-                                break
-                except OSError:
-                    continue
-        return out
-
-    @staticmethod
-    def _repo_root_for(pdf_path: Path) -> Optional[Path]:
-        """Return the nearest of up to eight PDF ancestors that contains ``books/``, or None."""
-        cur = Path(pdf_path).resolve().parent
-        for _ in range(8):
-            if (cur  / "books").is_dir():
-                return cur
-            if cur.parent == cur:
-                break
-            cur = cur.parent
-        return None
-
-    @staticmethod
-    def _volume_from_pdf_path(pdf_path: Path) -> Optional[str]:
-        """Infer ``vol1`` to ``vol4`` from the deepest path component naming a volume.
-
-        Returns None when no component names a volume.
-        """
-        # Prefer the artifact/nearest output directory over a worktree name
-        # that may mention a different volume (2026-09-11).
-        for component in reversed(Path(pdf_path).parts):
-            match = re.search(r"(?:^|[^a-z0-9])vol([1-4])(?:$|[^a-z0-9])", component.lower())
-            if match:
-                return f"vol{match.group(1)}"
-        return None
-
-    @staticmethod
-    def _parse_chapter_filter(raw: str) -> List[str]:
-        """Split a comma-separated chapter filter into trimmed, non-empty entries."""
-        return [part.strip() for part in (raw or "").split(",") if part.strip()]
-
-    @staticmethod
-    def _chapter_key(text: str) -> str:
-        """Normalize text to lowercase alphanumeric words separated by single spaces."""
-        return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
-
-    @classmethod
-    def _matches_chapter(
-        cls,
-        chapter: str,
-        chapter_filter: Optional[List[str]],
-    ) -> bool:
-        """True when a chapter title passes the filter; an empty filter matches everything.
-
-        An entry matches the normalized title, its hyphenated slug, or a substring of the normalized
-        title.
-        """
-        if not chapter_filter:
-            return True
-        chapter_key = cls._chapter_key(chapter)
-        chapter_slug = chapter_key.replace(" ", "-")
-        for raw in chapter_filter:
-            wanted_key = cls._chapter_key(raw)
-            wanted_slug = wanted_key.replace(" ", "-")
-            if not wanted_key:
-                continue
-            if wanted_key == chapter_key or wanted_slug == chapter_slug:
-                return True
-            if wanted_key in chapter_key:
-                return True
-        return False
-
-    @staticmethod
-    def _find_source_line(
-        qmd_path: Path,
-        detail: str,
-        allow_short: bool = True,
-    ) -> int:
-        """Find a line in the QMD file matching the detail text.
-
-        PDF extraction often removes spaces, injects line-wrap hyphens, or
-        normalizes mathematical glyphs differently from the source. Compare an
-        alphanumeric-only key so rendered snippets such as
-        ``Ware-house-Scale Com-puter`` still resolve to
-        ``Warehouse-Scale Computer`` in QMD. Returns a 1-indexed line number or
-        0.
-        """
-        if not detail or not qmd_path.exists():
-            return 0
-        raw_needle = LayoutCommand._source_key(detail)
-        if len(raw_needle) < 12:
-            return 0  # too short to match reliably
-        title_key = ""
-        title_raw = detail.split(":", 1)[0] if ":" in detail else ""
-        if title_raw:
-            title_key = LayoutCommand._source_key(re.sub(r"^\s*\d+\s+", "", title_raw))
-        # Compare leading chars to avoid spurious matches. Rendered sidenotes
-        # often begin with the visible note number ("15 HIPAA..."), which is
-        # not present in the QMD definition key, so try a no-leading-digits
-        # variant as well.
-        needles = []
-        had_leading_digits = bool(re.match(r"^\d+", raw_needle))
-        bases = [raw_needle]
-        stripped = re.sub(r"^\d+", "", raw_needle)
-        if stripped and stripped != raw_needle:
-            bases.append(stripped)
-        for base in bases:
-            if allow_short:
-                lengths = (48, 32, 24, 16, 12)
-                for n in lengths:
-                    if len(base) >= n:
-                        needles.append(base[:n])
-            else:
-                needles.append(base[: min(48, len(base))])
-        needles = list(dict.fromkeys(needles))
-        try:
-            lines = qmd_path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return 0
-        if had_leading_digits:
-            if len(title_key) >= 12:
-                for i, raw in enumerate(lines, start=1):
-                    if not raw.lstrip().startswith("[^"):
-                        continue
-                    bold_titles = re.findall(r"\*\*(.*?)\*\*", raw)
-                    for bold in bold_titles:
-                        bold_key = LayoutCommand._source_key(bold)
-                        if len(bold_key) >= 12 and (
-                            title_key in bold_key or bold_key in title_key
-                        ):
-                            return i
-            for i, raw in enumerate(lines, start=1):
-                if not raw.lstrip().startswith("[^"):
-                    continue
-                haystack = LayoutCommand._source_key(raw)
-                if any(needle and needle in haystack for needle in needles):
-                    return i
-        for i, raw in enumerate(lines, start=1):
-            haystack = LayoutCommand._source_key(raw)
-            if any(needle and needle in haystack for needle in needles):
-                return i
-        # Some captions/footnotes are wrapped in source but extracted as one
-        # line in the PDF. Search two-line windows and report the first line.
-        for i in range(len(lines) - 1):
-            haystack = LayoutCommand._source_key(lines[i] + " " + lines[i + 1])
-            if any(needle and needle in haystack for needle in needles):
-                return i + 1
-        return 0
-
-    @staticmethod
-    def _source_key(text: str) -> str:
-        """Normalize source/rendered text for fuzzy line localization."""
-        text = unicodedata.normalize("NFKC", text)
-        return re.sub(r"[^0-9a-z]+", "", text.lower())
-
-    @staticmethod
-    def _find_callout_blocks(qmd_path: Path) -> List[CalloutBlock]:
-        """Return source callout divs with balanced fence bounds.
-
-        Quarto callouts in this repo are fenced divs such as
-        ``:::: {#id .callout-notebook title="..."}``. We only need enough
-        structure for layout repair: block bounds, title/class, and existing
-        explicit ``\\tcbbreak`` controls.
-        """
-        if not qmd_path.exists():
-            return []
-        try:
-            lines = qmd_path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return []
-
-        open_re = re.compile(r"^(?P<fence>:{3,})\s*\{(?P<attrs>[^}]*)\}\s*$")
-        close_re = re.compile(r"^(?P<fence>:{3,})\s*$")
-        stack: List[Tuple[str, int, str]] = []
-        blocks: List[CalloutBlock] = []
-
-        for i, line in enumerate(lines, start=1):
-            opened = open_re.match(line.strip())
-            if opened:
-                attrs = opened.group("attrs")
-                if "callout-" in attrs:
-                    stack.append((opened.group("fence"), i, attrs))
-                continue
-
-            closed = close_re.match(line.strip())
-            if not closed or not stack:
-                continue
-            fence = closed.group("fence")
-            if fence != stack[-1][0]:
-                continue
-            open_fence, start, attrs = stack.pop()
-            body = lines[start:i]
-            title_m = re.search(r'title="([^"]+)"', attrs)
-            title = title_m.group(1) if title_m else ""
-            kind_m = re.search(r"\.([A-Za-z0-9_-]*callout-[A-Za-z0-9_-]+)", attrs)
-            kind = kind_m.group(1) if kind_m else "callout"
-            breaks = [
-                line_no
-                for line_no, raw in enumerate(body, start=start + 1)
-                if r"\tcbbreak" in raw
-            ]
-            blocks.append(CalloutBlock(
-                start_line=start,
-                end_line=i,
-                fence=open_fence,
-                title=title,
-                kind=kind,
-                existing_breaks=breaks,
-            ))
-
-        return blocks
-
-    @staticmethod
-    def _callout_block_for_line(
-        qmd_path: Path,
-        line_num: int,
-    ) -> Optional[CalloutBlock]:
-        """Return the innermost callout block in a QMD file that contains a line, or None."""
-        if line_num <= 0:
-            return None
-        containing = [
-            block for block in LayoutCommand._find_callout_blocks(qmd_path)
-            if block.start_line <= line_num <= block.end_line
-        ]
-        if not containing:
-            return None
-        return min(containing, key=lambda b: b.end_line - b.start_line)
-
-    @staticmethod
-    def _semantic_callout_break_line(
-        qmd_path: Path,
-        block: CalloutBlock,
-        target_line: int,
-    ) -> int:
-        """Choose the nearest stable semantic boundary before target_line."""
-        try:
-            lines = qmd_path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return target_line
-
-        start = max(block.start_line + 1, 1)
-        end = min(target_line, len(lines))
-        for line_no in range(end, start - 1, -1):
-            raw = lines[line_no - 1].strip()
-            if not raw:
-                continue
-            if raw.startswith("```"):
-                continue
-            if raw.startswith("**") or raw.startswith("***"):
-                return line_no
-            if re.match(r"^[-*]\s+\*\*", raw):
-                return line_no
-            if re.match(r"^\d+\.\s+\*\*", raw):
-                return line_no
-            if raw.startswith("| **"):
-                return line_no
-        return target_line
+    _repo_root_for = staticmethod(source_map.repo_root_for)
+    _volume_from_pdf_path = staticmethod(source_map.volume_from_pdf_path)
+    _parse_chapter_filter = staticmethod(source_map.parse_chapter_filter)
+    _chapter_key = staticmethod(source_map.chapter_key)
+    _matches_chapter = staticmethod(source_map.matches_chapter)
+    _find_source_line = staticmethod(source_map.find_source_line)
+    _source_key = staticmethod(source_map.source_key)
+    _find_callout_blocks = staticmethod(source_map.find_callout_blocks)
+    _callout_block_for_line = staticmethod(source_map.callout_block_for_line)
+    _semantic_callout_break_line = staticmethod(source_map.semantic_callout_break_line)
 
     def _suggest_callout_break_fix(
         self,
@@ -3574,56 +2621,8 @@ class LayoutCommand:
         detail: str,
     ) -> str:
         """Return a rendered-PDF callout split recipe for a gap finding."""
-        if not source_file or source_line <= 0:
-            return (
-                "callout gap: locate the next-page callout source, then insert "
-                "\\tcbbreak at the first semantic label that appears on the "
-                "next page"
-            )
-        qmd_path = self._repo_root() / source_file
-        block = self._callout_block_for_line(qmd_path, source_line)
-        if block is None:
-            return (
-                f"callout gap near {source_file}:{source_line}: source line is "
-                "not inside a callout block; inspect adjacent block movement"
-            )
-
-        candidate = self._semantic_callout_break_line(
-            qmd_path,
-            block,
-            source_line,
-        )
-        title_suffix = f' "{block.title}"' if block.title else ""
-        block_ref = (
-            f"{block.kind}"
-            f"{title_suffix}"
-            f" ({source_file}:{block.start_line}-{block.end_line})"
-        )
-
-        first_content = block.start_line + 1
-        if candidate <= first_content + 1:
-            return (
-                f"callout gap: {block_ref} starts too late for the remaining "
-                "page; move the whole callout or its lead-in earlier before "
-                "adding micro-spacing"
-            )
-
-        later_breaks = [line for line in block.existing_breaks if line > candidate]
-        earlier_breaks = [line for line in block.existing_breaks if line <= candidate]
-        if later_breaks:
-            return (
-                f"callout gap: move existing \\tcbbreak from line "
-                f"{later_breaks[0]} to before line {candidate} in {block_ref}"
-            )
-        if earlier_breaks:
-            return (
-                f"callout gap: existing \\tcbbreak at line {earlier_breaks[-1]} "
-                f"is before the next-page start; add another \\tcbbreak before "
-                f"line {candidate} in {block_ref}"
-            )
-        return (
-            f"callout gap: insert \\tcbbreak before line {candidate} in "
-            f"{block_ref}"
+        return source_map.suggest_callout_break_fix(
+            self._repo_root(), source_file, source_line, detail
         )
 
     def _layout_strategy(self, report: PageReport) -> str:
@@ -3660,34 +2659,7 @@ class LayoutCommand:
         qmd_path = self._repo_root() / report.source_file
         return self._callout_block_for_line(qmd_path, report.source_line) is not None
 
-    @staticmethod
-    def _find_section(qmd_path: Path, line_num: int) -> str:
-        """Walk backwards from line_num to find the nearest H2/H3.
-
-        Returns the header text without the markdown ## / ### prefix,
-        with any trailing `{#sec-…}` attribute stripped.
-        """
-        if not qmd_path.exists() or line_num <= 0:
-            return ""
-        try:
-            with qmd_path.open() as f:
-                lines = f.readlines()
-        except OSError:
-            return ""
-        start = min(line_num, len(lines)) - 1
-        for i in range(start, -1, -1):
-            line = lines[i].rstrip("\n")
-            m = None
-            if line.startswith("### "):
-                m = line[4:]
-            elif line.startswith("## "):
-                m = line[3:]
-            if m is not None:
-                hash_idx = m.find("{#")
-                if hash_idx != -1:
-                    m = m[:hash_idx]
-                return m.strip()
-        return ""
+    _find_section = staticmethod(source_map.find_section)
 
     @staticmethod
     def _classify(report: "PageReport") -> Tuple[str, str]:

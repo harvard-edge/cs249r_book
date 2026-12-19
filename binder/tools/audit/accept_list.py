@@ -66,15 +66,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from audit._project_config import REPO_ROOT, resolve_baseline_path
 from audit.ledger import Issue, Ledger, STATUS_ACCEPTED
 
 SCHEMA_VERSION = 1
 
-# Default accept-list path — next to scan.py in binder/tools/audit/.
-DEFAULT_ACCEPT_LIST = Path(__file__).resolve().parent / "accepted_fps.json"
+# Default accept-list path under books/config/binder/baselines/.
+DEFAULT_ACCEPT_LIST = resolve_baseline_path(REPO_ROOT, "accepted_fps.json")
 # Notation-specific accept-list (kept separate to avoid mixing categories).
-DEFAULT_NOTATION_ACCEPT_LIST = (
-    Path(__file__).resolve().parent / "accepted_fps_notation.json"
+DEFAULT_NOTATION_ACCEPT_LIST = resolve_baseline_path(
+    REPO_ROOT, "accepted_fps_notation.json"
 )
 
 
@@ -303,7 +304,7 @@ def format_stale_warnings(result: ApplyResult, max_show: int = 10) -> list[str]:
     if len(result.stale) > max_show:
         lines.append(f"  ... and {len(result.stale) - max_show} more")
     lines.append(
-        "Remove stale entries from binder/tools/audit/accepted_fps.json "
+        "Remove stale entries from books/config/binder/baselines/accepted_fps.json "
         "if the corresponding source lines have been intentionally edited."
     )
     return lines

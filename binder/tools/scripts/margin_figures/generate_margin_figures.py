@@ -3,7 +3,8 @@
 
 Volume IV uses two kinds of margin figures in books/vol4/<chapter>/images/svg.
 Generated figures must match the SVG rendered from the chapter's LEGO cells.
-Illustrations redrawn for print have reviewed SHA-256 digests in reviewed_art.json.
+Illustrations redrawn for print have reviewed SHA-256 digests in
+books/config/binder/baselines/reviewed_art.json.
 Ordinary regeneration preserves these files. To revise one, compare the new art
 with its chapter and accessible description before updating that digest.
 
@@ -53,6 +54,7 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "mlsysim"))
 
+from binder.cli.core.project_config import resolve_baseline_path  # noqa: E402
 from binder.tools.figures.margin.devices import (  # noqa: E402
     MEM, COMP, DATA, NET, RED, REDFILL, GRID, INK, TIME, MECHANICAL,
     new_fig, ladder, sparkline, budget_envelope, sequence_strip, save, _clean,
@@ -125,7 +127,9 @@ class MarginFigure:
 
 
 REGISTRY: dict[str, MarginFigure] = {}
-REVIEWED_ART = json.loads(Path(__file__).with_name("reviewed_art.json").read_text())
+REVIEWED_ART = json.loads(
+    resolve_baseline_path(ROOT, "reviewed_art.json").read_text(encoding="utf-8")
+)
 
 
 def margin(chap: str, name: str, device: str, status: str = "placed", sources=()):

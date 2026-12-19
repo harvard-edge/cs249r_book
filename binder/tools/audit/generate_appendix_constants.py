@@ -8,7 +8,6 @@ source hardware/model/fabric values from typed registries (``Hardware.*``,
 Usage:
     python3 generate_appendix_constants.py --verify
     python3 generate_appendix_constants.py --write interconnect
-    python3 generate_appendix_constants.py --refresh-yaml
 """
 
 from __future__ import annotations
@@ -296,23 +295,6 @@ def verify_interconnect_spec() -> list[str]:
             errors.append(f"{name}: {source} -> {exc}")
     return errors
 
-def refresh_yaml() -> int:
-    """Load ``refresh_mlsysim_constants_yamls.py`` from this directory and run its ``main()``.
-
-    Returns that script's exit code. The script rewrites the audit YAML
-    inventory files in place.
-    """
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "refresh_mlsysim_constants_yamls",
-        Path(__file__).parent / "refresh_mlsysim_constants_yamls.py",
-    )
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.main()
-
 def _check_ast_no_legacy_imports(cell: PythonCell) -> list[str]:
     """Flag ``from mlsysim.core.units import H100_*`` style imports in table cells."""
     issues: list[str] = []
@@ -330,15 +312,14 @@ def _check_ast_no_legacy_imports(cell: PythonCell) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point; returns the process exit code.
 
-    At least one of ``--verify``, ``--write interconnect`` or ``--refresh-yaml``
-    is required; with none, help is printed and 2 is returned.
+    At least one of ``--verify`` or ``--write interconnect`` is required;
+    with none, help is printed and 2 is returned.
     ``--write interconnect`` first checks that every spec field resolves, then
     rewrites the vol1 cell, returning 1 on a spec error, a missing cell, or a
     cell that was already up to date. ``--verify`` reports spec errors, executes
     every appendix class cell, and warns on stderr about uppercase imports from
     ``mlsysim.core.units`` in ``*Constants`` cells (warnings do not affect the
-    exit code); any spec error or failed cell yields 1. ``--refresh-yaml`` runs
-    the YAML refresh and ignores its return code.
+    exit code); any spec error or failed cell yields 1.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -351,14 +332,9 @@ def main(argv: list[str] | None = None) -> int:
         choices=["interconnect"],
         help="Regenerate a spec-driven appendix cell",
     )
-    parser.add_argument(
-        "--refresh-yaml",
-        action="store_true",
-        help="Refresh binder/tools/audits/mlsysim_constants/*.yaml target_source fields",
-    )
     args = parser.parse_args(argv)
 
-    if not any([args.verify, args.write, args.refresh_yaml]):
+    if not any([args.verify, args.write]):
         parser.print_help()
         return 2
 
@@ -407,9 +383,6 @@ def main(argv: list[str] | None = None) -> int:
 
         if failed:
             exit_code = 1
-
-    if args.refresh_yaml:
-        refresh_yaml()
 
     return exit_code
 

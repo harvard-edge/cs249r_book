@@ -69,13 +69,25 @@ class Violation:
 # 2026-11-13: books/datapackage.json is a machine-readable Frictionless Tabular
 # Data Package manifest (not reader-facing quiz JSON) where ISO 4217 USD is the
 # canonical unit token in column schemas.
+# 2026-12-19: books/config/ (Binder rules/baselines) and
+# epoch_sustainability_manifest.json are machine-readable metadata/receipts,
+# not reader-facing quiz JSON.
 GENERATED_DIRS = frozenset({".quarto", "_build", "__pycache__", ".venv", "venv", "node_modules"})
-NON_READER_JSON_FILES = frozenset({"datapackage.json"})
+NON_READER_DIRS = frozenset({"config"})
+NON_READER_JSON_FILES = frozenset({"datapackage.json", "epoch_sustainability_manifest.json"})
 
 
 def _is_generated(rel: Path) -> bool:
-    """True when *rel* sits inside a render cache or other generated tree."""
-    return any(part in GENERATED_DIRS or part.endswith("_files") for part in rel.parts[:-1])
+    """True when *rel* sits inside a render cache, config tree, or other non-reader tree."""
+    parts = rel.parts[:-1]
+    if any(part in GENERATED_DIRS or part.endswith("_files") for part in parts):
+        return True
+    if parts and parts[0] in NON_READER_DIRS:
+        return True
+    for idx, part in enumerate(parts[:-1]):
+        if part == "books" and parts[idx + 1] in NON_READER_DIRS:
+            return True
+    return False
 
 
 def iter_target_files(paths: Iterable[Path]) -> list[Path]:
@@ -96,6 +108,7 @@ def iter_target_files(paths: Iterable[Path]) -> list[Path]:
             path.is_file()
             and path.suffix.lower() in TARGET_SUFFIXES
             and path.name not in NON_READER_JSON_FILES
+            and not _is_generated(path)
         ):
             files.append(path)
     return sorted(dict.fromkeys(files))

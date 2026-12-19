@@ -100,7 +100,9 @@ RULE_TEXT = "§10.3 concept terms must be lowercase in body prose"
 
 import yaml
 
-DATA_FILE = Path(__file__).resolve().parents[3] / "cli" / "data" / "concept_terms.yaml"
+from audit._project_config import REPO_ROOT, resolve_rule_path
+
+DATA_FILE = resolve_rule_path(REPO_ROOT, "concept_terms.yaml")
 if not DATA_FILE.is_file():
     raise FileNotFoundError(f"Authoritative concept terms data file missing: {DATA_FILE}")
 

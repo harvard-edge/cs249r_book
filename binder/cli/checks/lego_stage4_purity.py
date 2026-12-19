@@ -26,6 +26,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        try:
+            from binder.cli.core.qmd import iter_qmd_files
+        except ImportError:
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in sys.path:
+                sys.path.insert(0, _cli_dir)
+            from core.qmd import iter_qmd_files
+
 CELL_START = re.compile(r"^```\{python\}")
 CELL_END = re.compile(r"^```\s*$")
 STAGE4_COMMENT = re.compile(r"^\s*#.*?\b4\.\s*(OUTPUT|EXPORT)\b", re.M | re.I)
@@ -179,7 +193,7 @@ def audit_paths(paths: Iterable[Path]) -> list[Violation]:
         if p.is_file() and p.suffix == ".qmd":
             violations.extend(audit_file(p))
         elif p.is_dir():
-            for qmd in sorted(p.rglob("*.qmd")):
+            for qmd in iter_qmd_files(p):
                 violations.extend(audit_file(qmd))
     return violations
 
@@ -190,7 +204,7 @@ def qmd_files(paths: Iterable[Path]) -> list[Path]:
         if p.is_file() and p.suffix == ".qmd":
             result.append(p)
         elif p.is_dir():
-            result.extend(sorted(p.rglob("*.qmd")))
+            result.extend(iter_qmd_files(p))
     return result
 
 

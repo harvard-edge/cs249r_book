@@ -181,7 +181,14 @@ class BuildCommand:
 
         # --- Epubcheck (W3C, needs Java) -------------------------------
         # Use the same baseline file CI uses so local behaviour matches.
-        baseline_path = repo_root / "binder" / "tools" / "audit" / "epubcheck-baseline.json"
+        try:
+            from ..core.project_config import resolve_baseline_path
+        except ImportError:
+            try:
+                from core.project_config import resolve_baseline_path
+            except ImportError:
+                from binder.cli.core.project_config import resolve_baseline_path
+        baseline_path = resolve_baseline_path(repo_root, "epubcheck-baseline.json")
         baseline_counts: Dict[str, Dict[str, int]] = {}
         if baseline_path.exists():
             try:
@@ -238,7 +245,7 @@ class BuildCommand:
             console.print(
                 "    [dim]If this is an accepted increase, rerun with "
                 "`./binder/binder check epub --scope epubcheck --baseline "
-                "binder/tools/audit/epubcheck-baseline.json --update-baseline` "
+                "books/config/binder/baselines/epubcheck-baseline.json --update-baseline` "
                 "and commit the updated JSON.[/dim]"
             )
             overall_ok = False
@@ -888,7 +895,7 @@ class BuildCommand:
 
         Args:
             format_type: Format to reset ('html', 'pdf', 'epub')
-            volume: Optional specific volume ('vol1' or 'vol2'). If omitted, reset both volumes.
+            volume: Optional specific volume ('vol1'..'vol4'). If omitted, reset all book volumes.
 
         Returns:
             True if at least one config was reset successfully.
@@ -898,20 +905,14 @@ class BuildCommand:
             console.print(f"[red]❌ Unsupported format for reset: {format_type}[/red]")
             return False
 
-        def _candidate_configs() -> List[Path]:
-            """Return the config for ``volume``, or the Volume I and II configs when unset."""
-            if volume:
-                return [self.config_manager.get_config_file(format_type, volume)]
+        if volume:
+            targets = [self.config_manager.get_volume_config(volume, format_type)]
+        else:
+            targets = self.config_manager.iter_volume_configs(format_type)
 
-            # Reset all known volume configs for the selected format.
-            if format_type == "html":
-                return [self.config_manager.html_vol1_config, self.config_manager.html_vol2_config]
-            if format_type == "pdf":
-                return [self.config_manager.pdf_vol1_config, self.config_manager.pdf_vol2_config]
-            return [self.config_manager.epub_vol1_config, self.config_manager.epub_vol2_config]
-
-        targets = _candidate_configs()
         reset_count = 0
+        reset_volumes: List[str] = []
+        stem_prefix = f"_quarto-{format_type}-"
 
         for cfg in targets:
             if not cfg.exists():
@@ -935,6 +936,8 @@ class BuildCommand:
                     backup_file.unlink()
 
                 reset_count += 1
+                if cfg.stem.startswith(stem_prefix):
+                    reset_volumes.append(cfg.stem[len(stem_prefix):])
                 try:
                     rel = cfg.relative_to(self.config_manager.book_dir)
                 except ValueError:
@@ -947,6 +950,6 @@ class BuildCommand:
             console.print("[red]❌ No configs were reset.[/red]")
             return False
 
-        scope = volume if volume else "vol1 and vol2"
+        scope = volume if volume else (", ".join(reset_volumes) or "all volumes")
         console.print(f"[green]✅ Reset {format_type.upper()} build config for {scope}[/green]")
         return True

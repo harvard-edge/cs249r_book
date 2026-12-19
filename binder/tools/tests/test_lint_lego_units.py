@@ -186,7 +186,9 @@ w_str = fmt_qty(w, radian / second, precision=1)
 
 def test_full_book_lint_with_baseline():
     """Production corpus: warnings allowed only via baseline (Phase 8½-A)."""
-    baseline = ROOT / "binder/tools/audit/lego_units_baseline.json"
+    from binder.cli.core.project_config import resolve_baseline_path
+
+    baseline = resolve_baseline_path(ROOT, "lego_units_baseline.json")
     assert baseline.exists(), "lego_units_baseline.json required after 8½-A3"
     rc = main(["--fail-on", "warning", "--baseline", str(baseline)])
     assert rc == 0

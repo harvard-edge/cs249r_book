@@ -32,6 +32,20 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        try:
+            from binder.cli.core.qmd import iter_qmd_files
+        except ImportError:
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in sys.path:
+                sys.path.insert(0, _cli_dir)
+            from core.qmd import iter_qmd_files
+
 FENCE_OPEN = re.compile(r"^([ \t]*)```+\s*\{python\}\s*$")
 FENCE_CLOSE = re.compile(r"^([ \t]*)```+\s*$")
 
@@ -202,7 +216,7 @@ def audit(paths: list[Path]) -> list[Violation]:
     """Audit each file path, or every ``.qmd`` under each directory path."""
     all_v: list[Violation] = []
     for p in paths:
-        files = [p] if p.is_file() else sorted(p.rglob("*.qmd"))
+        files = [p] if p.is_file() else iter_qmd_files(p)
         for f in files:
             all_v.extend(_audit_file(f))
     return all_v

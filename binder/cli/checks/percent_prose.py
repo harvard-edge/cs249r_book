@@ -2,7 +2,7 @@
 """Percent-in-prose: detect the `%` symbol where body prose should spell out 'percent'.
 
 This is the symmetric inverse of ``percent_tables.py``. House style (MIT Press
-``AU_QUERY_RESPONSES.md`` Category H, aligned with Chicago Manual of Style
+``books/shared/scripts/mit_press/AU_QUERY_RESPONSES.md`` Category H, aligned with Chicago Manual of Style
 §9.18) splits on *sentence vs. data*, not on context type:
 
   - Running prose — body text, caption sentences, alt text — spells out the
@@ -43,7 +43,28 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List
 
-from cli.checks.percent_tables import _table_row_indices
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        try:
+            from binder.cli.core.qmd import iter_qmd_files
+        except ImportError:
+            import sys as _sys
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in _sys.path:
+                _sys.path.insert(0, _cli_dir)
+            from core.qmd import iter_qmd_files
+
+try:
+    from .percent_tables import _table_row_indices
+except ImportError:
+    try:
+        from checks.percent_tables import _table_row_indices
+    except ImportError:
+        from binder.cli.checks.percent_tables import _table_row_indices
 
 # A number immediately before % in (masked) prose.
 PCT_PROSE_PAT = re.compile(r"\d[\d.,]*\s*%")
@@ -139,7 +160,7 @@ def audit(paths) -> List[tuple]:
     out: List[tuple] = []
     for raw in paths:
         p = Path(raw)
-        files = p.rglob("*.qmd") if p.is_dir() else ([p] if p.suffix == ".qmd" else [])
+        files = iter_qmd_files(p)
         for f in files:
             for hit in find_prose_percent(f.read_text(encoding="utf-8", errors="replace")):
                 out.append((str(f), hit.line, hit.match))

@@ -8,6 +8,8 @@ from pathlib import Path
 
 from rich.console import Console
 
+from ..core.cli_args import parse_exit_ok
+
 console = Console()
 
 
@@ -70,6 +72,8 @@ class AuditCommand:
         try:
             sys.argv = [str(script), *args]
             return mod.main() == 0
+        except SystemExit as exc:
+            return parse_exit_ok(exc)
         finally:
             sys.argv = old_argv
 

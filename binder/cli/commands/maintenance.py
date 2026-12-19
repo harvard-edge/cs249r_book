@@ -20,6 +20,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from ..core.cli_args import parse_exit_ok
 from ..core.discovery import discover_volumes, format_volume_display_name
 
 console = Console()
@@ -337,8 +338,8 @@ class MaintenanceCommand:
 
         try:
             ns = parser.parse_args(args)
-        except SystemExit:
-            return ("-h" in args) or ("--help" in args)
+        except SystemExit as exc:
+            return parse_exit_ok(exc)
 
         if not ns.topic:
             self._print_fix_help()

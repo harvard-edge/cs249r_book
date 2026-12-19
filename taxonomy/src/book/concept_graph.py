@@ -77,11 +77,16 @@ def companion_resources(root: Path, chapter: dict, name: str) -> list[dict]:
     return result
 
 
-def load_graph(root: Path, volumes: tuple[str, ...] = ()) -> dict:
+def load_graph(
+    root: Path,
+    volumes: tuple[str, ...] = (),
+    *,
+    validate_taxonomy: bool = True,
+) -> dict:
     """Resolve all nodes before relationships, allowing cross-chapter reuse."""
     from .field_examples import FieldIndex
 
-    field = FieldIndex(root)
+    field = FieldIndex(root, validate_taxonomy=validate_taxonomy)
     chapters, nodes, edges, maps = {}, {}, {}, {}
     for number in range(1, 5):
         volume = f"vol{number}"

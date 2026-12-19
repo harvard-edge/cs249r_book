@@ -25,8 +25,14 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from cli.core.bib_mechanical import run_mechanical_fixes
-from cli.core.discovery import display_path, qmd_files_under
+from ..core.bib_mechanical import run_mechanical_fixes
+from ..core.cli_args import (
+    add_volume_flags,
+    canonical_volumes,
+    parse_exit_ok,
+    selected_volumes,
+)
+from ..core.discovery import display_path, qmd_files_under
 
 console = Console()
 
@@ -68,8 +74,13 @@ class BibCommand:
         )
         parser.add_argument("files", nargs="*", help=".bib file(s) for mechanical fixes")
         parser.add_argument("--path", default=None, help="File or directory")
-        parser.add_argument("--vol1", action="store_true", help="Legacy alias for the shared book bibliography")
-        parser.add_argument("--vol2", action="store_true", help="Legacy alias for the shared book bibliography")
+        book_dir = getattr(self.config_manager, "book_dir", None)
+        add_volume_flags(
+            parser,
+            book_dir=book_dir,
+            include_all=True,
+            help_template="Legacy alias for shared book bibliography ({label})",
+        )
         parser.add_argument(
             "--dry-run",
             action="store_true",
@@ -99,8 +110,8 @@ class BibCommand:
             # form when a `nargs="*"` positional follows the subcommand.
             parse = getattr(parser, "parse_intermixed_args", parser.parse_args)
             ns = parse(args)
-        except SystemExit:
-            return ("-h" in args) or ("--help" in args)
+        except SystemExit as exc:
+            return parse_exit_ok(exc)
 
         if not ns.subcommand:
             self._print_help()
@@ -143,10 +154,12 @@ class BibCommand:
                 dry_run=ns.dry_run,
             )
 
-        root = self._resolve_path(ns.path, ns.vol1, ns.vol2)
+        vols = selected_volumes(ns, book_dir=book_dir)
+        root = self._resolve_path(ns.path, ns.vol1, ns.vol2, volumes=vols)
         if ns.subcommand == "normalize":
             # Full-repo normalize uses git ls-files inside the script; no path needed.
-            if not ns.path and not ns.vol1 and not ns.vol2:
+            scoped = bool(ns.path or vols)
+            if not scoped:
                 return self._run_normalize(scoped=False, root=root)
             if not root.exists():
                 console.print(f"[red]Path not found: {root}[/red]")
@@ -215,12 +228,21 @@ class BibCommand:
     # Path resolution
     # ------------------------------------------------------------------
 
-    def _resolve_path(self, path_arg: Optional[str], vol1: bool, vol2: bool) -> Path:
+    def _resolve_path(
+        self,
+        path_arg: Optional[str],
+        vol1: bool = False,
+        vol2: bool = False,
+        *,
+        volumes: Optional[List[str]] = None,
+    ) -> Path:
         """Return ``--path`` (relative paths resolve against the cwd) or the book directory.
 
-        ``--vol1``/``--vol2`` are legacy aliases that also resolve to the book
-        directory, which holds the shared bibliography.
+        Volume flags (``--vol1``..``--vol4``, ``--volume``, ``--all``) are
+        legacy aliases that resolve to the book directory holding the shared
+        bibliography.
         """
+        del vol1, vol2, volumes
         if path_arg:
             p = Path(path_arg)
             return p if p.is_absolute() else Path.cwd() / p
@@ -360,7 +382,7 @@ class BibCommand:
         # won't be visible, which could cause false positives.
         contents_dir = self.config_manager.book_dir
         is_narrow = root != contents_dir and not any(
-            root == contents_dir / v for v in ("vol1", "vol2")
+            root == contents_dir / v for v in canonical_volumes(contents_dir)
         )
         if is_narrow:
             console.print(
@@ -706,7 +728,7 @@ class BibCommand:
 
         entry_fields: Dict[str, str] = {}
         bib_text = (repo / "bibs" / "references.bib").read_text(encoding="utf-8")
-        for entry in bib_gateway.bib_lint.parse_bib(bib_text)[0]:
+        for entry in bib_gateway.bib_parser.parse_bib(bib_text)[0]:
             if entry.key == key:
                 entry_fields = {n: (entry.get(n).value if entry.get(n) else "") for n in ("doi", "url")}
                 break

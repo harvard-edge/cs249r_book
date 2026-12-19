@@ -76,7 +76,7 @@ CASES: tuple[ContractCase, ...] = (
             "check <group>",
             "release",
             "reset <fmt|all>",
-            "[--vol1|--vol2]",
+            "[--vol1|--vol2|--vol3|--vol4]",
         ),
     ),
     ContractCase(
@@ -129,7 +129,7 @@ CASES: tuple[ContractCase, ...] = (
         argv=("reset",),
         expected_exit=0,
         must_include=(
-            "binder reset <html|pdf|epub|all> [--vol1|--vol2]",
+            "binder reset <html|pdf|epub|all> [--vol1|--vol2|--vol3|--vol4|--all]",
             "./binder/binder reset pdf --vol1",
         ),
     ),
@@ -155,7 +155,7 @@ CASES: tuple[ContractCase, ...] = (
         expected_exit=1,
         must_include=(
             "`binder build reset` was removed.",
-            "./binder/binder reset <html|pdf|epub|all> [--vol1|--vol2]",
+            "./binder/binder reset <html|pdf|epub|all> [--vol1|--vol2|--vol3|--vol4]",
         ),
     ),
     ContractCase(
@@ -165,7 +165,7 @@ CASES: tuple[ContractCase, ...] = (
         must_include=(
             "Top-level 'pdf' commands were removed.",
             "Build with: ./binder/binder build pdf",
-            "Reset YAML with: ./binder/binder reset pdf [--vol1|--vol2]",
+            "Reset YAML with: ./binder/binder reset pdf [--vol1|--vol2|--vol3|--vol4]",
         ),
     ),
     ContractCase(
@@ -252,10 +252,43 @@ CASES: tuple[ContractCase, ...] = (
             '"status": "planned"',
             '"stages"',
             '"labels-vol1"',
+            '"labels-vol4"',
             '"build-vol1-pdf"',
+            '"build-vol4-pdf"',
             '"pdf-vol2-verify"',
+            '"pdf-vol4-verify"',
             '"final-check-all"',
         ),
+    ),
+    ContractCase(
+        name="bare layout prints help and exits zero",
+        argv=("layout",),
+        expected_exit=0,
+        must_include=("binder layout", "--vol3", "--vol4"),
+    ),
+    ContractCase(
+        name="list rejects unknown flag",
+        argv=("list", "--bogus"),
+        expected_exit=1,
+        must_include=("Usage: ./binder/binder list",),
+    ),
+    ContractCase(
+        name="info help exposes 4-volume selectors",
+        argv=("info", "--help"),
+        expected_exit=0,
+        must_include=("--vol3", "--vol4", "--volume"),
+    ),
+    ContractCase(
+        name="headings help exposes 4-volume selectors",
+        argv=("headings", "--help"),
+        expected_exit=0,
+        must_include=("--vol3", "--vol4", "--volume"),
+    ),
+    ContractCase(
+        name="audit chapter-pdf help exits zero and lists 4 volumes",
+        argv=("audit", "chapter-pdf", "--help"),
+        expected_exit=0,
+        must_include=("--vol3", "--vol4"),
     ),
 )
 

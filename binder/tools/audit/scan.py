@@ -197,19 +197,22 @@ def scan(
     verbose: bool = False,
     accept_list_path: Path | None = None,
     use_accept_list: bool = True,
+    *,
+    files: list[Path] | None = None,
+    text_cache: dict[Path, str] | None = None,
 ) -> Ledger:
     """Run all checks against the scope and return the ledger.
 
     If `use_accept_list` is True (the default), after all checks run the
     persistent accept-list at `accept_list_path` (default:
-    binder/tools/audit/accepted_fps.json) is applied: any issue whose
+    books/config/binder/baselines/accepted_fps.json) is applied: any issue whose
     (category, repo-relative-file, raw-line) triple matches an entry is
     flipped from `open` to `accepted` and tagged with the reviewed rule or
     layout exception that justifies it. See binder/tools/audit/accept_list.py.
     """
-    files = resolve_scope(scope)
+    files_to_scan = list(files) if files is not None else resolve_scope(scope)
     if verbose:
-        print(f"Scanning {len(files)} files in scope={scope}...", file=sys.stderr)
+        print(f"Scanning {len(files_to_scan)} files in scope={scope}...", file=sys.stderr)
 
     checks = load_checks(categories)
     if not checks:
@@ -232,14 +235,28 @@ def scan(
         allowed_exts = getattr(
             module, "FILE_EXTENSIONS", DEFAULT_CHECK_EXTENSIONS
         )
-        for file_path in files:
+        for file_path in files_to_scan:
             if file_path.suffix not in allowed_exts:
                 continue
-            try:
-                text = file_path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as e:
-                print(f"  SKIP {file_path}: {e}", file=sys.stderr)
-                continue
+            text: str | None = None
+            if text_cache is not None:
+                try:
+                    cache_key = file_path.resolve()
+                except OSError:
+                    cache_key = file_path
+                text = text_cache.get(cache_key)
+            if text is None:
+                try:
+                    text = file_path.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError) as e:
+                    print(f"  SKIP {file_path}: {e}", file=sys.stderr)
+                    continue
+                if text_cache is not None:
+                    try:
+                        cache_key = file_path.resolve()
+                    except OSError:
+                        cache_key = file_path
+                    text_cache[cache_key] = text
 
             try:
                 issues, counter = module.check(
@@ -266,7 +283,7 @@ def scan(
     if verbose:
         total_elapsed = time.time() - start
         print(
-            f"\nTotal: {len(ledger.issues)} issues across {len(files)} "
+            f"\nTotal: {len(ledger.issues)} issues across {len(files_to_scan)} "
             f"files ({total_elapsed:.1f}s)",
             file=sys.stderr,
         )
@@ -290,7 +307,7 @@ def scan(
         # Build the scope-aware file set so stale detection does not flag
         # out-of-scope accept-list entries (e.g. vol2 entries in a vol1 scan).
         scanned_files: set[str] = set()
-        for f in files:
+        for f in files_to_scan:
             try:
                 scanned_files.add(
                     f.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
@@ -372,7 +389,7 @@ def main() -> int:
         default=None,
         help=(
             "Path to the persistent accept-list JSON (default: "
-            "binder/tools/audit/accepted_fps.json). Accept-list entries "
+            "books/config/binder/baselines/accepted_fps.json). Accept-list entries "
             "flip matching issues from `open` to `accepted`."
         ),
     )

@@ -29,6 +29,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Tuple
 
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        try:
+            from binder.cli.core.qmd import iter_qmd_files
+        except ImportError:
+            import sys as _sys
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in _sys.path:
+                _sys.path.insert(0, _cli_dir)
+            from core.qmd import iter_qmd_files
+
 CODE_FENCE_RE = re.compile(r"^\s*```")
 
 # Glossary entries follow their own lowercase-key convention (§10.14 +
@@ -187,7 +202,7 @@ def audit(paths) -> List[tuple]:
     out: List[tuple] = []
     for rawp in paths:
         p = Path(rawp)
-        files = p.rglob("*.qmd") if p.is_dir() else ([p] if p.suffix == ".qmd" else [])
+        files = iter_qmd_files(p)
         for f in files:
             if should_skip_file(f):
                 continue

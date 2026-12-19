@@ -48,7 +48,32 @@ from ._validation_targets import (
     is_chapter_qmd,
 )
 
-from core.discovery import VOLUME_DIRS
+try:
+    from ..core.discovery import VOLUME_DIRS
+except ImportError:  # pragma: no cover - alternate import layouts
+    try:
+        from core.discovery import VOLUME_DIRS
+    except ImportError:
+        from binder.cli.core.discovery import VOLUME_DIRS
+try:
+    from ..core.project_config import (
+        default_repo_root,
+        resolve_baseline_path,
+        resolve_rule_path,
+    )
+except ImportError:
+    try:
+        from core.project_config import (
+            default_repo_root,
+            resolve_baseline_path,
+            resolve_rule_path,
+        )
+    except ImportError:
+        from binder.cli.core.project_config import (
+            default_repo_root,
+            resolve_baseline_path,
+            resolve_rule_path,
+        )
 
 console = Console()
 
@@ -361,16 +386,14 @@ EXCLUDED_CITATION_PREFIXES = (
 # A commit that increases any per-file count fails the check; a commit that
 # *decreases* a count is fine (debt going down). Regenerate with:
 #   ./binder/binder check tables --scope caption-required --update-baseline
-CAPTIONS_BASELINE_PATH = (
-    Path(__file__).resolve().parent.parent.parent
-    / "tools" / "audit" / "baselines" / "captions_baseline.json"
+CAPTIONS_BASELINE_PATH = resolve_baseline_path(
+    default_repo_root(), "captions_baseline.json"
 )
 
 # Existing bibliography citations inside scaffolding blocks. New citations in
 # Purpose, learning objectives, or takeaways fail `refs.scaffold-citations`.
-SCAFFOLD_CITATION_BASELINE_PATH = (
-    Path(__file__).resolve().parent.parent.parent
-    / "tools" / "audit" / "baselines" / "scaffold_citation_baseline.json"
+SCAFFOLD_CITATION_BASELINE_PATH = resolve_baseline_path(
+    default_repo_root(), "scaffold_citation_baseline.json"
 )
 
 
@@ -947,7 +970,7 @@ class ValidateCommand:
             Scope("forms", "_run_notation_forms",
                   note="banned notation forms inside math (\\mathrm subscripts, P(.) probability, bare O(.) big-O, per-volume transpose, raw thousands commas); default since 2026-10-01, when vol1-4 reached zero"),
             Scope("strict", "_run_notation_strict",
-                  note="every symbol in math is a registered macro; ratchet: no new raw symbol beyond the baseline (binder/tools/audit/data/notation_strict_baseline.json)"),
+                  note="every symbol in math is a registered macro; ratchet: no new raw symbol beyond the baseline (books/config/binder/baselines/notation_strict_baseline.json)"),
             Scope("collisions", "_run_notation_collisions",
                   note="no top-level section of a chapter in COLLISION_CHECKED_VOLUMES uses two different symbols that render alike"),
             Scope("conventions", "_run_notation_conventions",
@@ -1006,8 +1029,6 @@ class ValidateCommand:
                   note="appendix LEGO cells exec against live registry"),
             Scope("anchors", "_run_registry_anchors",
                   note="paper anchor validation"),
-            Scope("yaml-pending", "_run_registry_yaml_pending",
-                  note="audit YAML should_change=true count must be zero"),
         ],
         "sources": [
             Scope("citations", "_run_sources"),
@@ -1039,6 +1060,9 @@ class ValidateCommand:
         self._bib_lint_cache: Optional[Dict[Path, Tuple[Optional[List[Tuple[Any, List[Any]]]], Optional[str]]]] = None
         self._bib_scopes_cache: Optional[List[ValidateCommand._BibScope]] = None
         self._batch_qmd_files: Optional[List[Path]] = None
+        self._target_files: Optional[List[Path]] = None
+        self._corpus_cache: Optional[Any] = None
+        self._concept_maps_validate_taxonomy: bool = True
 
     def _reset_run_caches(self, *, active: bool) -> None:
         """Clear and toggle per-run memoization caches."""
@@ -1048,12 +1072,17 @@ class ValidateCommand:
             self._bib_lint_cache = {}
             self._bib_scopes_cache = None
             self._batch_qmd_files = None
+            self._target_files = None
+            self._concept_maps_validate_taxonomy = True
         else:
             self._qmd_files_cache = None
             self._text_cache = None
             self._bib_lint_cache = None
             self._bib_scopes_cache = None
             self._batch_qmd_files = None
+            self._target_files = None
+            self._corpus_cache = None
+            self._concept_maps_validate_taxonomy = True
 
     def run(self, args: List[str]) -> bool:
         """Parse ``binder check`` arguments, run the selected checks, and report results.
@@ -1080,7 +1109,7 @@ class ValidateCommand:
                 self._print_group_help(group)
                 return True
 
-        all_group_names = list(self.GROUPS.keys()) + ["all"]
+        all_group_names = list(self.GROUPS.keys()) + ["all", "pre-commit"]
         parser = argparse.ArgumentParser(
             prog="binder check",
             description="Run quality checks on book content",
@@ -1098,6 +1127,18 @@ class ValidateCommand:
             help="Optional file(s) or directories to check; used by pre-commit",
         )
         parser.add_argument("--scope", action="append", default=None, help="Narrow to specific check(s) within a group (repeatable)")
+        parser.add_argument(
+            "--group",
+            action="append",
+            default=None,
+            help="pre-commit: restrict execution to specific check group(s) (repeatable)",
+        )
+        parser.add_argument(
+            "--all-files",
+            action="store_true",
+            default=False,
+            help="pre-commit: force full-corpus scan across all consolidated scopes",
+        )
         parser.add_argument(
             "--all-scopes", action="store_true", default=False,
             help="Include scopes marked default=False (heavy / not-yet-clean / opt-in). "
@@ -1201,24 +1242,65 @@ class ValidateCommand:
             return False
 
         runs: List[ValidationRunResult] = []
-        groups = self.GROUPS if ns.subcommand == "all" else (ns.subcommand,)
-        self._reset_run_caches(active=True)
-        try:
-            if len(roots) > 1 and ns.subcommand in BATCH_GROUPS:
-                self._batch_qmd_files = expand_qmd_roots(roots)
-                batch_root = self.config_manager.book_dir
+        if ns.subcommand == "pre-commit":
+            try:
+                from ._precommit_runner import PreCommitRunner
+            except ImportError:  # pragma: no cover - alternate import layouts
                 try:
-                    for group in groups:
-                        runs.extend(self._run_group(group, ns.scope, batch_root, ns))
-                finally:
-                    self._batch_qmd_files = None
+                    from commands._precommit_runner import PreCommitRunner
+                except ImportError:
+                    try:
+                        from cli.commands._precommit_runner import PreCommitRunner
+                    except ImportError:
+                        from binder.cli.commands._precommit_runner import PreCommitRunner
+
+            volumes_selected = [flag for flag in VOLUME_FLAGS if getattr(ns, flag, False)]
+            if getattr(ns, "all_files", False):
+                raw_inputs: List[Union[str, Path]] = []
+                force_full = True
+            elif ns.files:
+                raw_inputs = list(ns.files)
+                force_full = False
+            elif ns.path:
+                raw_inputs = [ns.path]
+                force_full = False
+            elif volumes_selected:
+                raw_inputs = [self.config_manager.book_dir / volumes_selected[0]]
+                force_full = False
             else:
-                for root in roots:
-                    for group in groups:
-                        runs.extend(self._run_group(group, ns.scope, root, ns))
-        finally:
-            self._reset_run_caches(active=False)
-        if not runs:
+                raw_inputs = []
+                force_full = True
+
+            try:
+                runs = PreCommitRunner(self).run(
+                    ns,
+                    raw_inputs,
+                    force_full=force_full,
+                    selected_groups=getattr(ns, "group", None),
+                    selected_scopes=ns.scope,
+                )
+            except ValueError as exc:
+                self._emit(ns.json, {"status": "error", "message": str(exc)}, failed=True)
+                return False
+        else:
+            groups = self.GROUPS if ns.subcommand == "all" else (ns.subcommand,)
+            self._reset_run_caches(active=True)
+            try:
+                if len(roots) > 1 and ns.subcommand in BATCH_GROUPS:
+                    self._batch_qmd_files = expand_qmd_roots(roots)
+                    batch_root = self.config_manager.book_dir
+                    try:
+                        for group in groups:
+                            runs.extend(self._run_group(group, ns.scope, batch_root, ns))
+                    finally:
+                        self._batch_qmd_files = None
+                else:
+                    for root in roots:
+                        for group in groups:
+                            runs.extend(self._run_group(group, ns.scope, root, ns))
+            finally:
+                self._reset_run_caches(active=False)
+        if not runs and ns.subcommand != "pre-commit":
             options = ", ".join(sc.name for sc in self.GROUPS.get(ns.subcommand, []))
             message = (f"Nothing ran. Group '{ns.subcommand}' has no default scopes. "
                        f"Use --all-scopes or --scope <name> (scopes: {options}).")
@@ -1434,6 +1516,7 @@ class ValidateCommand:
                 parts.append(sc.name if sc.default else f"{sc.name}*")
             table.add_row(group_name, ", ".join(parts), descriptions.get(group_name, ""))
         table.add_row("all", "(every group)", "Run every group's curated set; add --all-scopes for opt-in too")
+        table.add_row("pre-commit", "(batched hooks)", "Single-process pre-commit runner with file-local scoping")
 
         console.print(Panel(table, title="binder check <group> [--scope <name>]", border_style="cyan"))
         console.print("[dim]Examples:[/dim]")
@@ -1560,11 +1643,23 @@ class ValidateCommand:
         if ns.scope:
             if ns.subcommand == "all":
                 raise ValueError("Select a check group when using --scope")
-            valid = [entry.name for entry in self.GROUPS[ns.subcommand]]
-            requested = [ns.scope] if isinstance(ns.scope, str) else list(ns.scope)
-            for scope_name in requested:
-                if scope_name not in valid:
-                    raise ValueError(f"Unknown scope '{scope_name}' for '{ns.subcommand}'. Valid scopes: {', '.join(valid)}")
+            if ns.subcommand == "pre-commit":
+                selected_groups = getattr(ns, "group", None) or list(self.GROUPS.keys())
+                valid_set = {
+                    entry.name
+                    for g in selected_groups
+                    for entry in self.GROUPS.get(g, [])
+                }
+                requested = [ns.scope] if isinstance(ns.scope, str) else list(ns.scope)
+                for scope_name in requested:
+                    if scope_name not in valid_set:
+                        raise ValueError(f"Unknown scope '{scope_name}' for 'pre-commit'")
+            else:
+                valid = [entry.name for entry in self.GROUPS[ns.subcommand]]
+                requested = [ns.scope] if isinstance(ns.scope, str) else list(ns.scope)
+                for scope_name in requested:
+                    if scope_name not in valid:
+                        raise ValueError(f"Unknown scope '{scope_name}' for '{ns.subcommand}'. Valid scopes: {', '.join(valid)}")
 
         return check_roots(self.config_manager.book_dir, ns)
 
@@ -2169,6 +2264,7 @@ class ValidateCommand:
         issues: List[ValidationIssue] = []
 
         bib_key_pattern = re.compile(r"@\w+\{([^,\s]+)")
+        corpus_cache = getattr(self, "_corpus_cache", None)
         bib_keys_by_file: Dict[Path, Optional[Set[str]]] = {}
 
         for file in files:
@@ -2176,8 +2272,14 @@ class ValidateCommand:
             if bib_file is None:
                 continue
             if bib_file not in bib_keys_by_file:
-                if bib_file.is_file():
-                    bib_keys_by_file[bib_file] = set(bib_key_pattern.findall(self._read_text(bib_file)))
+                resolved_bib = bib_file.resolve() if bib_file.exists() else bib_file
+                if corpus_cache is not None and resolved_bib in corpus_cache.bib_keys_by_path:
+                    bib_keys_by_file[bib_file] = corpus_cache.bib_keys_by_path[resolved_bib]
+                elif bib_file.is_file():
+                    parsed_keys = set(bib_key_pattern.findall(self._read_text(bib_file)))
+                    bib_keys_by_file[bib_file] = parsed_keys
+                    if corpus_cache is not None:
+                        corpus_cache.bib_keys_by_path[resolved_bib] = parsed_keys
                 else:
                     bib_keys_by_file[bib_file] = None
                     issues.append(ValidationIssue(
@@ -4073,8 +4175,14 @@ class ValidateCommand:
         from tools.scripts.compile_figure_explore import check_bindings
 
         start = time.time()
+        explicit_targets = getattr(self, "_target_files", None)
+        files_arg = list(explicit_targets) if explicit_targets is not None else None
         try:
-            count, problems = check_bindings(root.resolve())
+            count, problems = check_bindings(
+                root.resolve(),
+                files=files_arg,
+                text_cache=self._text_cache,
+            )
         except (OSError, KeyError, TypeError, ValueError) as exc:
             count = 0
             problems = [("books/_extensions/mlsysbook-ext/figure-explore/figure-registry.json", str(exc))]
@@ -4183,7 +4291,7 @@ class ValidateCommand:
     # ------------------------------------------------------------------
     # Captionless floats: pipe tables, markdown-image figures, and #lst-
     # listings that lack the required caption/label/lst-cap. Baseline
-    # at binder/tools/audit/baselines/captions_baseline.json grandfathers
+    # at books/config/binder/baselines/captions_baseline.json grandfathers
     # pre-existing violations; new ones block the commit.
     # ------------------------------------------------------------------
 
@@ -5734,8 +5842,29 @@ class ValidateCommand:
             from binder.cli.checks.concept_maps import check_concept_maps
 
         repo_root = self.config_manager.root_dir
-        contents_dir = root if "contents" in str(root) else repo_root  / "books"
-        findings = check_concept_maps(contents_dir, repo_root, include_order=include_order)
+        book_dir = self.config_manager.book_dir.resolve()
+        resolved_root = root.resolve()
+        if resolved_root == book_dir:
+            contents_dir = book_dir
+        elif book_dir in resolved_root.parents:
+            # Always scope concept-map validation to the full volume directory
+            # (never a single chapter) so cross-chapter ownership checks resolve.
+            rel_parts = resolved_root.relative_to(book_dir).parts
+            vol_candidate = book_dir / rel_parts[0]
+            contents_dir = (
+                vol_candidate
+                if rel_parts and re.fullmatch(r"vol[1-4]", rel_parts[0]) and vol_candidate.is_dir()
+                else book_dir
+            )
+        else:
+            contents_dir = book_dir
+        validate_taxonomy = getattr(self, "_concept_maps_validate_taxonomy", True)
+        findings = check_concept_maps(
+            contents_dir,
+            repo_root,
+            include_order=include_order,
+            validate_taxonomy=validate_taxonomy,
+        )
         for finding in findings:
             issues.append(
                 ValidationIssue(
@@ -5872,7 +6001,10 @@ class ValidateCommand:
         start = time.time()
         # _qmd_files drops index-volN.qmd and volN/index.qmd as scaffolding,
         # which are exactly the entry files this check exists for.
-        if root.is_dir():
+        explicit_targets = getattr(self, "_target_files", None)
+        if explicit_targets is not None:
+            files = [p for p in explicit_targets if p.suffix == ".qmd" and p.exists()]
+        elif root.is_dir():
             files = sorted(
                 p for p in root.rglob("*.qmd")
                 if not any(part.startswith("_") for part in p.relative_to(root).parts)
@@ -6712,7 +6844,7 @@ class ValidateCommand:
         """Flag the % symbol where body prose should spell out 'percent'.
 
         Symmetric inverse of ``_run_mitpress_percent_in_tables``. Per MIT Press
-        ``AU_QUERY_RESPONSES.md`` Category H (aligned with Chicago §9.18),
+        ``books/shared/scripts/mit_press/AU_QUERY_RESPONSES.md`` Category H (aligned with Chicago §9.18),
         running prose spells out 'percent'; the % symbol is reserved for
         tables, equations, code, and labels inside figures.
 
@@ -6794,7 +6926,7 @@ class ValidateCommand:
     def _unit_token_allowlist(cls) -> frozenset:
         """Tokens whose digit-letter run is a proper noun, not a missing space."""
         if cls._UNIT_TOKEN_ALLOWLIST is None:
-            path = Path(__file__).resolve().parent.parent / "data" / "unit_token_allowlist.txt"
+            path = resolve_rule_path(default_repo_root(), "unit_token_allowlist.txt")
             entries = set()
             if path.exists():
                 for raw in path.read_text(encoding="utf-8").splitlines():
@@ -6919,8 +7051,10 @@ class ValidateCommand:
         from cli.checks.currency_style import audit, iter_target_files
 
         start = time.time()
-        target_files = iter_target_files([root])
-        violations = audit([root])
+        explicit_targets = getattr(self, "_target_files", None)
+        scan_inputs = list(explicit_targets) if explicit_targets is not None else [root]
+        target_files = iter_target_files(scan_inputs) if scan_inputs else []
+        violations = audit(target_files) if target_files else []
 
         issues: List[ValidationIssue] = []
         for violation in violations:
@@ -9810,7 +9944,7 @@ class ValidateCommand:
     # check catches regressions. Intentional lowercase prefixes
     # (brand names like cuDNN/gRPC/vLLM, math variables like k-Center,
     # SI units like pJ/MAC) are declared in
-    # binder/tools/scripts/mit_press/footnote_caps_allowlist.txt.
+    # books/config/binder/rules/footnote_caps_allowlist.txt.
     # The standalone script (with a --fix flag) remains the single
     # source of truth; this method imports and reuses its core
     # logic so the check and the fixer cannot drift apart.
@@ -9837,7 +9971,7 @@ class ValidateCommand:
                 code = "footnote_lowercase_first_letter"
                 message = (
                     f"Footnote opens with lowercase {v.first_char!r}; "
-                    f"capitalize, or add the id to footnote_caps_allowlist.txt "
+                    f"capitalize, or add the id to books/config/binder/rules/footnote_caps_allowlist.txt "
                     f"if the lowercase is canonical (brand/math/SI)"
                 )
                 issues.append(
@@ -10947,14 +11081,41 @@ class ValidateCommand:
     def _run_registry_file_check(self, root: Path, check: str, name: str,
                                  description: str) -> ValidationRunResult:
         """Run one ``_registry_checks.<check>(repo, paths=...)`` over the QMD files under ``root``."""
-        from cli.commands import _registry_checks
+        try:
+            from . import _registry_checks
+        except ImportError:  # pragma: no cover - alternate import layouts
+            try:
+                from commands import _registry_checks
+            except ImportError:
+                try:
+                    from cli.commands import _registry_checks
+                except ImportError:
+                    from binder.cli.commands import _registry_checks
 
         t0 = time.time()
-        qmd_files = self._qmd_files(root)
+        explicit_targets = getattr(self, "_target_files", None)
+        if check == "check_registry_sources":
+            if explicit_targets is not None:
+                qmd_files = [p for p in explicit_targets if p.suffix == ".qmd"]
+            elif getattr(self, "_batch_qmd_files", None) is not None:
+                qmd_files = list(self._batch_qmd_files)
+            elif root.is_file():
+                qmd_files = [root] if root.suffix == ".qmd" else []
+            else:
+                qmd_files = _registry_checks.iter_qmd_files(root)
+        else:
+            qmd_files = self._qmd_files(root)
         repo = _registry_checks.repo_root_from_here()
-        raw = getattr(_registry_checks, check)(repo, paths=qmd_files)
+        fn = getattr(_registry_checks, check)
+        if check == "check_registry_sources":
+            raw = fn(repo, paths=qmd_files, text_cache=self._text_cache)
+        else:
+            raw = fn(repo, paths=qmd_files)
         # The module reports repo-relative paths; show them book-relative like every other scope.
-        issues = self._issues_from_records(raw, file_map=lambda f: self._relative_file(repo / f))
+        issues = self._issues_from_records(
+            raw,
+            file_map=lambda f: self._relative_file(Path(f) if Path(f).is_absolute() else repo / f),
+        )
         return self._result(name, f"{description} ({len(qmd_files)} files)",
                             len(qmd_files), issues, t0)
 
@@ -10991,15 +11152,6 @@ class ValidateCommand:
         """registry --scope anchors: validate paper anchor consistency."""
         return self._run_registry_repo_check(
             "verify_paper_anchors", "registry-anchors", "Paper anchor validation")
-
-    def _run_registry_yaml_pending(self, root: Path) -> ValidationRunResult:
-        """registry --scope yaml-pending: fail while audit YAML has pending changes.
-
-        Pending changes are entries still marked ``should_change=true``.
-        """
-        return self._run_registry_repo_check(
-            "check_yaml_pending", "registry-yaml-pending",
-            "Audit YAML should_change=true count")
 
     # ------------------------------------------------------------------
     # Content tree: require the canonical two-volume frontmatter shape.
@@ -12036,7 +12188,7 @@ class ValidateCommand:
 
         Native import of cli.checks.bib_lint — no subprocess. Mirrors the
         original `bib_lint --check` semantics:
-        only NEW errors (not in binder/tools/bib_lint_baseline.json) block;
+        only NEW errors (not in books/config/binder/baselines/bib_lint_baseline.json) block;
         baseline-grandfathered errors are silenced. The compatibility script
         remains callable as a standalone CLI for its --fix / --baseline
         modes.
@@ -12158,7 +12310,7 @@ class ValidateCommand:
                         message=(
                             f"New bibliography style issue: @{entry.entry_type}{{{v.entry_key}}} "
                             f"— {v.message}. Current debt is grandfathered in "
-                            "binder/tools/bib_lint_style_baseline.json; new issues must be fixed "
+                            "books/config/binder/baselines/bib_lint_style_baseline.json; new issues must be fixed "
                             "or explicitly accepted by updating that baseline after review."
                         ),
                         severity="error",
@@ -13000,7 +13152,7 @@ class ValidateCommand:
         """Expand abbreviations on first use per §10.5.
 
         Enforces the authoritative abbreviation registry in
-        `binder/cli/data/abbreviations.yaml`. Terms under
+        `books/config/binder/rules/abbreviations.yaml`. Terms under
         `canonical_expansions` reset by chapter; terms listed only under
         `exempt_baselines` may remain bare. Formal model names and recurring
         lighthouse labels are governed by the lighthouse roster rules, not
@@ -13012,22 +13164,48 @@ class ValidateCommand:
 
         contents_root = self.config_manager.book_dir
         resolved_root = root.resolve()
-        if resolved_root == (contents_root / "vol1").resolve():
+        repo_books = getattr(scan_mod, "CONTENTS_ROOT", contents_root).resolve()
+        if resolved_root == (repo_books / "vol1").resolve():
             scope = "vol1"
-        elif resolved_root == (contents_root / "vol2").resolve():
+        elif resolved_root == (repo_books / "vol2").resolve():
             scope = "vol2"
-        elif resolved_root == contents_root.resolve():
+        elif resolved_root == repo_books:
             scope = "both"
         else:
             scope = str(resolved_root)
 
         t0 = time.time()
-        ledger = scan_mod.scan(
-            scope=scope,
-            categories=["abbreviation-first-use"],
-            verbose=False,
-            use_accept_list=True,
-        )
+        explicit_targets = getattr(self, "_target_files", None)
+        if explicit_targets is not None:
+            target_qmds = [p for p in explicit_targets if p.suffix == ".qmd" and p.exists()]
+            if not target_qmds:
+                return ValidationRunResult(
+                    name="abbreviation-first-use",
+                    description="expand abbreviations on first use (§10.5)",
+                    files_checked=0,
+                    issues=[],
+                    elapsed_ms=0,
+                )
+            ledger = scan_mod.scan(
+                scope="both",
+                categories=["abbreviation-first-use"],
+                verbose=False,
+                use_accept_list=True,
+                files=target_qmds,
+                text_cache=self._text_cache,
+            )
+            files_checked = len(target_qmds)
+        else:
+            ledger = scan_mod.scan(
+                scope=scope,
+                categories=["abbreviation-first-use"],
+                verbose=False,
+                use_accept_list=True,
+                text_cache=self._text_cache,
+            )
+            files_checked = sum(
+                1 for path in scan_mod.resolve_scope(scope) if path.suffix == ".qmd"
+            )
 
         issues: List[ValidationIssue] = []
         for issue in ledger.issues:
@@ -13052,9 +13230,7 @@ class ValidateCommand:
         return ValidationRunResult(
             name="abbreviation-first-use",
             description="expand abbreviations on first use (§10.5)",
-            files_checked=sum(
-                1 for path in scan_mod.resolve_scope(scope) if path.suffix == ".qmd"
-            ),
+            files_checked=files_checked,
             issues=issues,
             elapsed_ms=int((time.time() - t0) * 1000),
         )
@@ -13063,7 +13239,7 @@ class ValidateCommand:
         """Notation conventions vs the Notations chapter (BW, R_peak, L_lat, D_vol).
 
         Routes through audit.scan.scan() so the persistent notation
-        accept-list at binder/tools/audit/accepted_fps_notation.json is
+        accept-list at books/config/binder/baselines/accepted_fps_notation.json is
         applied (covers Little's Law L=concurrency, LogP model L=network
         latency, subscripted L_{net}/L_{queue}, P=probability function,
         etc.). The detection rules live in audit.checks.notation_consistency;
@@ -13073,15 +13249,38 @@ class ValidateCommand:
         scan_mod = _import_audit_module("audit.scan")
 
         t0 = time.time()
-        # scope="both" is mandatory: the notation accept-list spans both
-        # volumes, and a single-volume binder scan would mark cross-volume
-        # entries as stale on every run.
-        ledger = scan_mod.scan(
-            scope="both",
-            categories=["notation-consistency"],
-            verbose=False,
-            use_accept_list=True,
-        )
+        explicit_targets = getattr(self, "_target_files", None)
+        if explicit_targets is not None:
+            target_qmds = [p for p in explicit_targets if p.suffix == ".qmd" and p.exists()]
+            if not target_qmds:
+                return ValidationRunResult(
+                    name="notation-consistency",
+                    description="Notation conventions: BW, R_peak, L_lat, D_vol (Notations chapter)",
+                    files_checked=0,
+                    issues=[],
+                    elapsed_ms=0,
+                )
+            ledger = scan_mod.scan(
+                scope="both",
+                categories=["notation-consistency"],
+                verbose=False,
+                use_accept_list=True,
+                files=target_qmds,
+                text_cache=self._text_cache,
+            )
+            explicit_count: Optional[int] = len(target_qmds)
+        else:
+            # scope="both" is mandatory: the notation accept-list spans both
+            # volumes, and a single-volume binder scan would mark cross-volume
+            # entries as stale on every run.
+            ledger = scan_mod.scan(
+                scope="both",
+                categories=["notation-consistency"],
+                verbose=False,
+                use_accept_list=True,
+                text_cache=self._text_cache,
+            )
+            explicit_count = None
 
         issues: List[ValidationIssue] = []
         seen_files: set[str] = set()
@@ -13107,7 +13306,7 @@ class ValidateCommand:
         return ValidationRunResult(
             name="notation-consistency",
             description="Notation conventions: BW, R_peak, L_lat, D_vol (Notations chapter)",
-            files_checked=len(seen_files),
+            files_checked=explicit_count if explicit_count is not None else len(seen_files),
             issues=issues,
             elapsed_ms=int((time.time() - t0) * 1000),
         )
@@ -13693,10 +13892,32 @@ class ValidateCommand:
             elapsed_ms=int((time.time() - t0) * 1000),
         )
 
+    def _load_notation_registry(self, repo: Path, ns_mod: Any):
+        """Load ``notation_strict.Registry`` once per run when ``CorpusCache`` is active."""
+        corpus_cache = getattr(self, "_corpus_cache", None)
+        if corpus_cache is not None and corpus_cache.notation_registry is not None:
+            return corpus_cache.notation_registry
+        reg = ns_mod.Registry.load(repo)
+        if corpus_cache is not None:
+            corpus_cache.notation_registry = reg
+            corpus_cache.mlsysim_notation_loaded = True
+        return reg
+
     def _notation_strict_inputs(self, root: Path):
         books = next((p for p in [root, *root.parents] if p.name == "books" and (p / "vol1").is_dir()), root / "books")
         repo = books.parent
         from cli.checks import notation_strict as ns
+        explicit_targets = getattr(self, "_target_files", None)
+        if explicit_targets is not None:
+            files: List[Path] = []
+            for f in explicit_targets:
+                if "_build" in f.parts or not f.is_file():
+                    continue
+                if f.suffix == ".qmd" and f.parent.name not in VOLUME_DIRS:
+                    files.append(f)
+                elif f.name.endswith("_quizzes.json"):
+                    files.append(f)
+            return repo, ns, sorted(dict.fromkeys(files))
         qmds = [f for f in sorted(books.glob("vol*/**/*.qmd")) if f.parent.name not in VOLUME_DIRS]
         files = qmds + sorted(books.glob("vol*/**/*_quizzes.json"))
         files = [f for f in files if "_build" not in f.parts]
@@ -13712,12 +13933,12 @@ class ValidateCommand:
         """
         t0 = time.time()
         repo, ns, files = self._notation_strict_inputs(root)
-        reg = ns.Registry.load(repo)
+        reg = self._load_notation_registry(repo, ns)
         violations = []
         for f in files:
             violations += ns.scan_path(f, repo, reg)
         current = ns.baseline_of(violations)
-        base_path = repo / "binder" / "tools" / "audit" / "data" / "notation_strict_baseline.json"
+        base_path = resolve_baseline_path(repo, "notation_strict_baseline.json")
         baseline = json.loads(base_path.read_text(encoding="utf-8")) if base_path.exists() else {}
         worse = ns.ratchet(current, baseline)
         issues: List[ValidationIssue] = []
@@ -13747,7 +13968,7 @@ class ValidateCommand:
         """One letter, one meaning per chapter (added 2026-10-08)."""
         t0 = time.time()
         repo, ns, files = self._notation_strict_inputs(root)
-        reg = ns.Registry.load(repo)
+        reg = self._load_notation_registry(repo, ns)
         issues: List[ValidationIssue] = []
         checked = 0
         for f in files:
@@ -13849,9 +14070,16 @@ class ValidateCommand:
         ]
         issues: List[ValidationIssue] = []
         files = 0
-        for qmd in sorted(books.glob("vol*/**/*.qmd")):
-            if not is_chapter_qmd(qmd):
-                continue
+        explicit_targets = getattr(self, "_target_files", None)
+        if explicit_targets is not None:
+            qmd_candidates = [
+                q for q in explicit_targets
+                if q.is_file() and q.suffix == ".qmd" and is_chapter_qmd(q)
+                and any(re.fullmatch(r"vol\d+", part) for part in q.parts)
+            ]
+        else:
+            qmd_candidates = [q for q in sorted(books.glob("vol*/**/*.qmd")) if is_chapter_qmd(q)]
+        for qmd in qmd_candidates:
             files += 1
             text = self._read_text_cached(qmd)
             masked = re.sub(r"^```.*?^```", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S | re.M)
@@ -13867,8 +14095,12 @@ class ValidateCommand:
                     if code == "transpose-T" and "/vol4/" not in str(qmd):
                         continue
                     if pat.search(span):
+                        try:
+                            rel_str = str(qmd.resolve().relative_to(books.parent.resolve()))
+                        except ValueError:
+                            rel_str = self._relative_file(qmd)
                         issues.append(ValidationIssue(
-                            file=str(qmd.relative_to(books.parent)), line=line,
+                            file=rel_str, line=line,
                             code=f"notation-{code}", message=msg, severity="error",
                             context=span.strip()[:160],
                         ))
@@ -14068,14 +14300,22 @@ class ValidateCommand:
             from binder.cli.checks.generated_paths import is_generated
 
         t0 = time.time()
-        image_files: List[Path] = []
-        for ext in ("*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp"):
-            # 2026-09-12: stale _build copies of covers failed the push hook;
-            # only tracked-content trees are checked.
-            image_files.extend([
-                f for f in sorted(root.rglob(ext))
-                if not is_generated(f, root)
-            ])
+        explicit_targets = getattr(self, "_target_files", None)
+        if explicit_targets is not None:
+            valid_exts = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+            image_files: List[Path] = sorted(
+                f for f in explicit_targets
+                if f.is_file() and f.suffix.lower() in valid_exts and not is_generated(f, root)
+            )
+        else:
+            image_files = []
+            for ext in ("*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp"):
+                # 2026-09-12: stale _build copies of covers failed the push hook;
+                # only tracked-content trees are checked.
+                image_files.extend([
+                    f for f in sorted(root.rglob(ext))
+                    if not is_generated(f, root)
+                ])
 
         issues: List[ValidationIssue] = []
         for img in image_files:
@@ -14115,8 +14355,16 @@ class ValidateCommand:
 
         t0 = time.time()
         downloader = ImageDownloader(str(root))
+        explicit_targets = getattr(self, "_target_files", None)
+        files_arg = (
+            [f for f in explicit_targets if f.is_file() and f.suffix == ".qmd"]
+            if explicit_targets is not None
+            else None
+        )
         try:
-            files_processed, external_images = downloader.validate_external_images(False)
+            files_processed, external_images = downloader.validate_external_images(
+                False, files=files_arg, text_cache=self._text_cache
+            )
         except Exception as e:
             elapsed = int((time.time() - t0) * 1000)
             return ValidationRunResult(
@@ -14157,10 +14405,17 @@ class ValidateCommand:
     def _run_svg_wellformedness(self, root: Path) -> ValidationRunResult:
         """Validate SVG files are well-formed XML."""
         start = time.time()
-        svg_files = [
-            f for f in sorted(root.rglob("*.svg"))
-            if "_files/mediabag/" not in str(f)
-        ]
+        explicit_targets = getattr(self, "_target_files", None)
+        if explicit_targets is not None:
+            svg_files = sorted(
+                f for f in explicit_targets
+                if f.is_file() and f.suffix.lower() == ".svg" and "_files/mediabag/" not in str(f)
+            )
+        else:
+            svg_files = [
+                f for f in sorted(root.rglob("*.svg"))
+                if "_files/mediabag/" not in str(f)
+            ]
         issues: List[ValidationIssue] = []
 
         try:
@@ -14326,11 +14581,18 @@ class ValidateCommand:
         from cli.commands import _index_checks
 
         t0 = time.time()
-        raw = getattr(_index_checks, check)(root)
+        explicit_targets = getattr(self, "_target_files", None)
+        fn = getattr(_index_checks, check)
+        if explicit_targets is not None and check in ("check_tag_placement", "check_makeindex_encap_conflicts"):
+            target_files = _index_checks._resolve_target_files(root, list(explicit_targets))
+            raw = fn(root, files=target_files, text_cache=self._text_cache)
+            files_checked = len(target_files)
+        else:
+            raw = fn(root, text_cache=self._text_cache)
+            files_checked = len(_index_checks._iter_qmd_files(root))
         issues = self._issues_from_records(
             raw, file_map=lambda f: self._display_path(f, root))
-        return self._result(name, description,
-                            len(_index_checks._iter_qmd_files(root)), issues, t0)
+        return self._result(name, description, files_checked, issues, t0)
 
     def _run_index_anti_patterns(self, root: Path) -> ValidationRunResult:
         """index --scope anti-patterns: \\index{} anti-patterns from §9."""
@@ -15000,7 +15262,7 @@ class ValidateCommand:
         t0 = time.time()
         repo = self.config_manager.root_dir
         qmd_files = self._qmd_files(root)
-        baseline = repo / "binder" / "tools" / "audit" / "lego_units_baseline.json"
+        baseline = resolve_baseline_path(repo, "lego_units_baseline.json")
         allowed: set[tuple[str, str, str]] = set()
         if baseline.exists():
             for entry in json.loads(baseline.read_text(encoding="utf-8")):

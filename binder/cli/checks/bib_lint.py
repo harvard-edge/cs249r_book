@@ -62,7 +62,6 @@ import sys
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 
 # ─── Allow-list for pre-existing issues ──────────────────────────────────────
@@ -72,10 +71,24 @@ from typing import Optional
 # baseline -- violations in the baseline are allowed; anything else
 # blocks the commit. The baseline is regenerated via --baseline /
 # --style-baseline mode and committed to the repo so it's auditable.
+try:
+    from ..core.project_config import resolve_baseline_path
+except ImportError:
+    try:
+        from core.project_config import resolve_baseline_path
+    except ImportError:
+        try:
+            from binder.cli.core.project_config import resolve_baseline_path
+        except ImportError:
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in sys.path:
+                sys.path.insert(0, _cli_dir)
+            from core.project_config import resolve_baseline_path
+
 BOOK_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = BOOK_DIR.parent
-ALLOW_LIST_PATH = BOOK_DIR / "tools" / "bib_lint_baseline.json"
-STYLE_ALLOW_LIST_PATH = BOOK_DIR / "tools" / "bib_lint_style_baseline.json"
+ALLOW_LIST_PATH = resolve_baseline_path(REPO_ROOT, "bib_lint_baseline.json")
+STYLE_ALLOW_LIST_PATH = resolve_baseline_path(REPO_ROOT, "bib_lint_style_baseline.json")
 STYLE_BASELINE_SEVERITIES = {"warning", "info"}
 
 
@@ -134,6 +147,7 @@ def save_baseline(violations: list[tuple[str, "Violation"]]) -> None:
         ],
         key=lambda e: (e["file"], e["key"], e["rule"]),
     )
+    ALLOW_LIST_PATH.parent.mkdir(parents=True, exist_ok=True)
     ALLOW_LIST_PATH.write_text(
         json.dumps(
             {
@@ -168,6 +182,7 @@ def save_style_baseline(violations: list[tuple[str, "Violation"]]) -> None:
         ],
         key=lambda e: (e["file"], e["key"], e["rule"]),
     )
+    STYLE_ALLOW_LIST_PATH.parent.mkdir(parents=True, exist_ok=True)
     STYLE_ALLOW_LIST_PATH.write_text(
         json.dumps(
             {
@@ -236,37 +251,61 @@ CANONICAL_ORDER: dict[str, list[str]] = {
     ],
 }
 
-# Fields forbidden by §5 (MIT Press round 1 cleanup)
-FORBIDDEN_FIELDS: set[str] = {
-    "address",       # publisher locations removed in round 1
-    "organization",  # replaced with publisher per §5
-    "x-no-doi",  # removed with old audit-stamp workflow
-    "x-verified",
-    "x-verified-by",
-    "x-verified-source",
-    "x-verified-status",
-}
-
-# Common abbreviated-journal patterns that must be spelled out (§5 table + extras)
-JOURNAL_ABBREV_PATTERNS: list[tuple[str, str]] = [
-    (r"\bJ\. Mach\. Learn\. Res\.", "Journal of Machine Learning Research"),
-    (r"\bCommun\. ACM\b", "Communications of the ACM"),
-    (r"\bIEEE Trans\. Pattern Anal\. Mach\. Intell\.",
-     "IEEE Transactions on Pattern Analysis and Machine Intelligence"),
-    (r"\bNat\. Mach\. Intell\.", "Nature Machine Intelligence"),
-    (r"\bNeural Comput\.", "Neural Computation"),
-    (r"\bProc\. IEEE\b", "Proceedings of the IEEE"),
-    (r"\bACM Comput\. Surv\.", "ACM Computing Surveys"),
-    (r"\bJ\. ACM\b", "Journal of the ACM"),
-    (r"\bIEEE Trans\. Comput\.", "IEEE Transactions on Computers"),
-    (r"\bIEEE/ACM Trans\. Netw\.", "IEEE/ACM Transactions on Networking"),
-    (r"\bACM SIGOPS Oper\. Syst\. Rev\.", "ACM SIGOPS Operating Systems Review"),
-    (r"\bComput\. Surv\.\b", "ACM Computing Surveys"),
-    (r"\bArtif\. Intell\.\b", "Artificial Intelligence"),
-    (r"\bJ\. Stat\. Mech\.", "Journal of Statistical Mechanics"),
-    (r"\bPhys\. Rev\. Lett\.", "Physical Review Letters"),
-    (r"\bPhys\. Rev\. [A-Z]\b", "Physical Review (series)"),
-]
+# Canonical BibTeX parser, formatter, and constants live in binder.cli.core.bib_parser
+# so core modules never invert layer boundaries by importing cli.checks.bib_lint.
+try:
+    from ..core.bib_parser import (
+        FORBIDDEN_FIELDS,
+        JOURNAL_ABBREV_PATTERNS,
+        Entry,
+        Field,
+        _parse_entry_body,
+        _split_at_top_level_commas,
+        compute_entry_hash,
+        format_entry,
+        parse_bib,
+    )
+except ImportError:
+    try:
+        from core.bib_parser import (
+            FORBIDDEN_FIELDS,
+            JOURNAL_ABBREV_PATTERNS,
+            Entry,
+            Field,
+            _parse_entry_body,
+            _split_at_top_level_commas,
+            compute_entry_hash,
+            format_entry,
+            parse_bib,
+        )
+    except ImportError:
+        try:
+            from binder.cli.core.bib_parser import (
+                FORBIDDEN_FIELDS,
+                JOURNAL_ABBREV_PATTERNS,
+                Entry,
+                Field,
+                _parse_entry_body,
+                _split_at_top_level_commas,
+                compute_entry_hash,
+                format_entry,
+                parse_bib,
+            )
+        except ImportError:
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in sys.path:
+                sys.path.insert(0, _cli_dir)
+            from core.bib_parser import (
+                FORBIDDEN_FIELDS,
+                JOURNAL_ABBREV_PATTERNS,
+                Entry,
+                Field,
+                _parse_entry_body,  # noqa: F401 - compatibility re-export
+                _split_at_top_level_commas,  # noqa: F401 - compatibility re-export
+                compute_entry_hash,  # noqa: F401 - compatibility re-export
+                format_entry,
+                parse_bib,
+            )
 
 # Canonical publishers (warn if not in this set — may be OK but flag for review)
 CANONICAL_PUBLISHERS: set[str] = {
@@ -312,49 +351,6 @@ CANONICAL_PUBLISHERS: set[str] = {
 # ─── Data model ──────────────────────────────────────────────────────────────
 
 @dataclass
-class Field:
-    """One field inside a BibTeX entry."""
-    name: str
-    value: str
-    quote_style: str  # '"', '{', or 'raw' (for integers)
-
-    def formatted(self, indent: str = "  ", align_col: int = 16) -> str:
-        """Render this field as a canonical line.
-
-        Uses brace-quoted form `{...}` to match the repo convention
-        (the shared book references.bib is brace-quoted) and the existing
-        bibtex-tidy pre-commit hook (--curly flag). Integer values
-        (raw quote_style) are emitted without any quoting.
-        """
-        name_padded = self.name.ljust(align_col)
-        if self.quote_style == "raw":
-            return f"{indent}{name_padded} = {self.value},"
-        # Brace-quoted form for all string values
-        return f"{indent}{name_padded} = {{{self.value}}},"
-
-
-@dataclass
-class Entry:
-    """One BibTeX entry (@inproceedings{...}, @article{...}, etc.)."""
-    entry_type: str  # lowercase: "inproceedings", "article", ...
-    key: str
-    fields: list[Field]
-    raw: str  # original text span for diff/debug
-    start_line: int  # 1-indexed
-
-    def get(self, name: str) -> Optional[Field]:
-        """Return the first field whose name matches case-insensitively, or None."""
-        for f in self.fields:
-            if f.name.lower() == name.lower():
-                return f
-        return None
-
-    def has(self, name: str) -> bool:
-        """Return True if the entry has a field with this name (case-insensitive)."""
-        return self.get(name) is not None
-
-
-@dataclass
 class Violation:
     """A lint violation against the §5 rules."""
     entry_key: str
@@ -363,217 +359,6 @@ class Violation:
     rule: str
     message: str
     fixable: bool = False
-
-
-# ─── Parser (stateful, brace-counting, handles nested braces) ───────────────
-
-_ENTRY_START_RE = re.compile(r"@(\w+)\s*\{")
-_BRACE_RE = re.compile(r"[{}]")
-
-
-def parse_bib(text: str) -> tuple[list[Entry], list[str]]:
-    """Parse a BibTeX file into entries and preamble passthrough chunks.
-
-    Returns (entries, preamble_chunks). Preamble chunks are anything
-    between entries that is not an @entry — comments, @string defs,
-    @preamble defs, blank lines. We preserve them verbatim so --fix
-    never loses content.
-    """
-    entries: list[Entry] = []
-    preamble_chunks: list[str] = []
-
-    # State: track cursor position and monotonically advancing line counter
-    # so start_line computation stays O(N) total across the file.
-    i = 0
-    n = len(text)
-    last_chunk_start = 0
-    counted_pos = 0
-    line_no = 1
-
-    while i < n:
-        # Skip to next @
-        at_pos = text.find("@", i)
-        if at_pos == -1:
-            # Trailing non-entry content
-            if last_chunk_start < n:
-                preamble_chunks.append(text[last_chunk_start:n])
-            break
-        i = at_pos
-
-        # Capture any pre-@ content as a preamble chunk
-        if i > last_chunk_start:
-            preamble_chunks.append(text[last_chunk_start:i])
-
-        # Match @type{ at offset i without slicing text
-        m = _ENTRY_START_RE.match(text, i)
-        if not m:
-            # Lone @, treat as content
-            i += 1
-            last_chunk_start = i - 1
-            continue
-
-        entry_type = m.group(1).lower()
-        entry_start = i
-        body_brace_pos = m.end() - 1  # position of opening '{'
-
-        # Advance line counter to entry_start in O(delta) without slicing text.
-        if entry_start > counted_pos:
-            line_no += text.count("\n", counted_pos, entry_start)
-            counted_pos = entry_start
-        start_line = line_no
-
-        # Find matching close brace via brace counting.
-        # At the entry-boundary level, we only care about { and }. Double
-        # quotes inside field values don't affect the outer structure —
-        # particularly because LaTeX accent macros like \"{o} (for ö) and
-        # \'{e} (for é) contain characters that look like quote delimiters
-        # but are just characters inside brace-quoted values. Ignoring
-        # quotes at this level is exact because BibTeX entry structure is
-        # defined by balanced braces only.
-        depth = 1
-        j = body_brace_pos
-        for bm in _BRACE_RE.finditer(text, body_brace_pos + 1):
-            if bm.group(0) == "{":
-                depth += 1
-            else:
-                depth -= 1
-                if depth == 0:
-                    j = bm.start()
-                    break
-
-        if depth != 0:
-            raise ValueError(
-                f"Unbalanced braces starting at line {start_line}"
-            )
-
-        entry_end = j + 1  # include closing '}'
-        raw_entry = text[entry_start:entry_end]
-
-        if entry_type in ("string", "preamble", "comment"):
-            # Pass through verbatim as a preamble chunk
-            preamble_chunks.append(raw_entry)
-        else:
-            entry = _parse_entry_body(
-                raw_entry, entry_type, body_brace_pos - entry_start, start_line
-            )
-            entries.append(entry)
-
-        i = entry_end
-        last_chunk_start = i
-
-    return entries, preamble_chunks
-
-
-def _parse_entry_body(
-    raw: str, entry_type: str, body_brace_offset: int, start_line: int
-) -> Entry:
-    """Parse the body of a single entry (key, field=value, ...)."""
-    # raw spans from '@' through final '}'
-    # body_brace_offset is the position of '{' within raw
-    body = raw[body_brace_offset + 1 : -1]  # strip outer {}
-
-    parts = _split_at_top_level_commas(body)
-    if not parts:
-        raise ValueError(f"Empty entry body at line {start_line}")
-
-    key = parts[0].strip()
-    if not key:
-        raise ValueError(f"Missing citekey at line {start_line}")
-
-    fields: list[Field] = []
-    for part in parts[1:]:
-        if "=" not in part:
-            continue
-        name, _, value = part.partition("=")
-        name = name.strip()
-        value = value.strip()
-        if not name:
-            continue
-
-        # Determine quote style and extract inner value
-        quote_style: str
-        if value.startswith('"') and value.endswith('"') and len(value) >= 2:
-            inner = value[1:-1]
-            quote_style = '"'
-        elif value.startswith("{") and value.endswith("}") and len(value) >= 2:
-            # Must verify braces are balanced (not "{...}{...}")
-            depth = 0
-            balanced = True
-            for k, c in enumerate(value):
-                if c == "{":
-                    depth += 1
-                elif c == "}":
-                    depth -= 1
-                    if depth == 0 and k < len(value) - 1:
-                        balanced = False
-                        break
-            if balanced:
-                inner = value[1:-1]
-                quote_style = "{"
-            else:
-                inner = value
-                quote_style = "raw"
-        else:
-            inner = value
-            quote_style = "raw"
-
-        fields.append(Field(name=name, value=inner, quote_style=quote_style))
-
-    return Entry(
-        entry_type=entry_type,
-        key=key,
-        fields=fields,
-        raw=raw,
-        start_line=start_line,
-    )
-
-
-def _split_at_top_level_commas(body: str) -> list[str]:
-    """Split a comma-separated list while respecting braces and quotes.
-
-    Tracks both brace depth AND "..."-quoted string state. Recognizes
-    backslash-escaped quotes (`\\"`) as part of the content, NOT as
-    string delimiters — this is critical because LaTeX accent macros
-    like `\\"{o}` (for ö) contain a double quote that would otherwise
-    flip the state incorrectly inside brace-quoted author fields.
-    """
-    parts: list[str] = []
-    current: list[str] = []
-    depth = 0
-    in_dquote = False
-    i = 0
-    while i < len(body):
-        c = body[i]
-        if depth > 0:
-            if c == "{":
-                depth += 1
-            elif c == "}":
-                depth -= 1
-            current.append(c)
-        elif in_dquote:
-            if c == '"' and (i == 0 or body[i - 1] != "\\"):
-                in_dquote = False
-            current.append(c)
-        elif c == '"' and (i == 0 or body[i - 1] != "\\"):
-            in_dquote = True
-            current.append(c)
-        elif c == "{":
-            depth = 1
-            current.append(c)
-        elif c == "}":
-            depth -= 1
-            current.append(c)
-        elif c == ",":
-            parts.append("".join(current))
-            current = []
-        else:
-            current.append(c)
-        i += 1
-    if current:
-        tail = "".join(current).strip()
-        if tail:
-            parts.append(tail)
-    return parts
 
 
 # ─── §5 heuristics (see the project prose style guide Bibliography Hygiene) ──
@@ -892,34 +677,7 @@ def validate_entry(entry: Entry) -> list[Violation]:
 
 
 # ─── Formatter (auto-fix) ────────────────────────────────────────────────────
-
-def format_entry(
-    entry: Entry, indent: str = "  ", align_col: int = 16
-) -> str:
-    """Render an entry in canonical §5 form.
-
-    - Preserves the insertion order of fields (bibtex-tidy will
-      canonicalize field order at pre-commit time; bib_lint's job
-      is semantic validation, not field reordering)
-    - Two-space indent, aligned '=' column
-    - Brace-quoted form `{...}` to match repo convention
-    - Trailing comma on every field
-    - Fields that are FORBIDDEN (organization, address) are DROPPED
-      per §5 MIT Press round 1 cleanup rules
-
-    Content is preserved byte-exact; only formatting changes.
-    """
-    fields_out: list[Field] = []
-    for f in entry.fields:
-        if f.name.lower() in FORBIDDEN_FIELDS:
-            continue  # drop per §5
-        fields_out.append(f)
-
-    lines = [f"@{entry.entry_type}{{{entry.key},"]
-    for f in fields_out:
-        lines.append(f.formatted(indent=indent, align_col=align_col))
-    lines.append("}")
-    return "\n".join(lines)
+# `format_entry` is imported and re-exported from `core.bib_parser` above.
 
 
 def format_file(text: str) -> tuple[str, list[Violation]]:

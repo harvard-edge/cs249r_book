@@ -153,10 +153,10 @@ class MLSysBookCLI:
         quality_table.add_row(_cmd("check <group> [--scope ...]"), "Run validation checks", _cmd("./binder/binder check refs"))
         quality_table.add_row(_cmd("check all"), "Run all validation checks", _cmd("./binder/binder check all --vol1"))
         quality_table.add_row(_cmd("check spelling"), "Spell check prose and TikZ", _cmd("./binder/binder check spelling"))
-        quality_table.add_row(_cmd("check pdf --vol1|--vol2"), "Verify built PDF cross-refs", _cmd("./binder/binder check pdf --vol1"))
+        quality_table.add_row(_cmd("check pdf --vol1..--vol4"), "Verify built PDF cross-refs", _cmd("./binder/binder check pdf --vol1"))
         quality_table.add_row(_cmd("check registry"), "Registry migration gates", _cmd("./binder/binder check registry"))
         quality_table.add_row(_cmd("audit chapter-pdf|html"), "Per-chapter build audit ledger", _cmd("./binder/binder audit chapter-pdf --vol1 training"))
-        quality_table.add_row(_cmd("release [--vol1|--vol2]"), "Run release gate and emit structured report", _cmd("./binder/binder release --dry-run --json"))
+        quality_table.add_row(_cmd("release [--vol1|--vol2|--vol3|--vol4]"), "Run release gate and emit structured report", _cmd("./binder/binder release --dry-run --json"))
         quality_table.add_row(_cmd("fix <topic> <action>"), "Fix/manage content", _cmd("./binder/binder fix headers add"))
         quality_table.add_row(_cmd("format <target>"), "Auto-format content", _cmd("./binder/binder format tables"))
         quality_table.add_row(_cmd("concepts build|check|refresh"), "Generate and validate chapter concept maps", _cmd("./binder/binder concepts build --vol1"))
@@ -167,13 +167,13 @@ class MLSysBookCLI:
         quality_table.add_row(_cmd("headings check|dry-run|apply"), "Audit/fix heading capitalization", _cmd("./binder/binder headings check --vol1"))
         quality_table.add_row(_cmd("notation report|find|verify"), "Notation registry & concordance tools", _cmd('./binder/binder notation find "bandwidth"'))
         quality_table.add_row(_cmd("render plots [--vol1|chapter]"), "Render matplotlib plots to PNG gallery", _cmd("./binder/binder render plots --vol1"))
-        quality_table.add_row(_cmd("render figures --vol1|--vol2"), "Render figure PDF & contact sheets", _cmd("./binder/binder render figures --vol2"))
-        quality_table.add_row(_cmd("build figures --vol1|--vol2"), "Alias for render figures", _cmd("./binder/binder build figures --vol2"))
-        quality_table.add_row(_cmd("layout --vol1|--vol2"), "Build/reuse PDF and emit auto-layout plan", _cmd("./binder/binder layout --vol1 --no-build"))
+        quality_table.add_row(_cmd("render figures --vol1..--vol4"), "Render figure PDF & contact sheets", _cmd("./binder/binder render figures --vol2"))
+        quality_table.add_row(_cmd("build figures --vol1..--vol4"), "Alias for render figures", _cmd("./binder/binder build figures --vol2"))
+        quality_table.add_row(_cmd("layout --vol1..--vol4"), "Build/reuse PDF and emit auto-layout plan", _cmd("./binder/binder layout --vol1 --no-build"))
         quality_table.add_row(_cmd("layout chapter <name> --volN --aux <file>"), "Mapped isolated PDF component", _cmd("./binder/binder layout chapter ml_lifecycle --vol1 --aux full.aux"))
         quality_table.add_row(_cmd("layout check <pdf> [--threshold]"), "Flag PDF pages with excessive bottom whitespace", _cmd("./binder/binder layout check book.pdf"))
-        quality_table.add_row(_cmd("layout tables --vol1|--vol2"), "Render table-only PDF audit/contact sheets", _cmd("./binder/binder layout tables --vol2"))
-        quality_table.add_row(_cmd("layout figures --vol1|--vol2"), "Render figure-only PDF audit/contact sheets", _cmd("./binder/binder layout figures --vol2"))
+        quality_table.add_row(_cmd("layout tables --vol1..--vol4"), "Render table-only PDF audit/contact sheets", _cmd("./binder/binder layout tables --vol2"))
+        quality_table.add_row(_cmd("layout figures --vol1..--vol4"), "Render figure-only PDF audit/contact sheets", _cmd("./binder/binder layout figures --vol2"))
 
         # Management Commands
         mgmt_table = Table(show_header=True, header_style="bold blue", box=None)
@@ -182,7 +182,7 @@ class MLSysBookCLI:
         mgmt_table.add_column("Example", style="dim", width=28)
 
         mgmt_table.add_row(_cmd("debug <fmt> --volN [--parallel N]"), "Find failing chapter + section", _cmd("./binder/binder debug pdf --vol1 --parallel 4"))
-        mgmt_table.add_row(_cmd("reset <fmt|all> [--vol1|--vol2]"), "Reset build YAML configs", _cmd("./binder/binder reset pdf --vol1"))
+        mgmt_table.add_row(_cmd("reset <fmt|all> [--vol1|--vol2|--vol3|--vol4]"), "Reset build YAML configs", _cmd("./binder/binder reset pdf --vol1"))
         mgmt_table.add_row(_cmd("clean [html|pdf|epub|artifacts]"), "Clean generated artifacts", _cmd("./binder/binder clean artifacts"))
         mgmt_table.add_row(_cmd("switch <format>"), "Switch active config", _cmd("./binder/binder switch pdf"))
         mgmt_table.add_row(_cmd("list"), "List available chapters", _cmd("./binder/binder list"))
@@ -545,7 +545,7 @@ class MLSysBookCLI:
         """
         if args and args[0].lower() == "reset":
             console.print("[red]`binder build reset` was removed.[/red]")
-            console.print("[yellow]Use: ./binder/binder reset <html|pdf|epub|all> [--vol1|--vol2][/yellow]")
+            console.print("[yellow]Use: ./binder/binder reset <html|pdf|epub|all> [--vol1|--vol2|--vol3|--vol4][/yellow]")
             return False
 
         if args and args[0].lower() in ("figures", "diagrams"):
@@ -574,7 +574,7 @@ class MLSysBookCLI:
             console.print("[dim]  ./binder/binder build pdf --vol1 --each-chapter --parallel 4  # every chapter on its own, 4 at a time[/dim]")
             console.print("[dim]  ./binder/binder build html,pdf --all --parallel 4              # every volume and format at once[/dim]")
             console.print("[dim]Parallel builds run in disposable git worktrees of your working tree; logs and output land in books/_build/parallel/<run-id>/.[/dim]")
-            console.print("[dim]Layout rule: --layout is accepted only for `build pdf --vol1|--vol2`; it runs the same planner as `binder layout --vol1|--vol2 --no-build`.[/dim]")
+            console.print("[dim]Layout rule: --layout is accepted only for `build pdf --vol1..--vol4`; it runs the same planner as `binder layout --volN --no-build`.[/dim]")
             return True
 
         json_output = any(a.lower() == "--json" for a in args) if args else False
@@ -1139,22 +1139,59 @@ class MLSysBookCLI:
             args: CLI arguments specifying optional volume filter.
 
         Returns:
-            True.
+            True on valid arguments, False on unknown or conflicting arguments.
         """
+        usage = "Usage: ./binder/binder list [--vol1|--vol2|--vol3|--vol4|--volume VOL|--tinytorch]"
         if args and args[0].lower() in ("help", "-h", "--help"):
-            console.print("Usage: ./binder/binder list [--vol1|--vol2|...]", markup=False)
+            console.print(usage, markup=False)
             return True
+
         volume = None
-        if len(args) > 0:
-            lower = args[0].lower()
+        i = 0
+        while i < len(args):
+            tok = args[i]
+            lower = tok.lower()
+            if lower in ("-h", "--help"):
+                console.print(usage, markup=False)
+                return True
+            if lower == "--volume":
+                if i + 1 >= len(args):
+                    console.print("[red]❌ Missing value for --volume.[/red]")
+                    console.print(usage, markup=False)
+                    return False
+                val = args[i + 1].lower()
+                if not (re.match(r"^vol\d+$", val) or val == "tinytorch"):
+                    console.print(f"[red]❌ Unknown volume: {_rich_escape(args[i + 1])}[/red]")
+                    console.print(usage, markup=False)
+                    return False
+                if volume is not None and volume != val:
+                    console.print(f"[red]❌ Multiple volumes specified: {volume}, {val}[/red]")
+                    console.print(usage, markup=False)
+                    return False
+                volume = val
+                i += 2
+                continue
             m_vol = re.match(r"^--(vol\d+)$", lower) or re.match(r"^(vol\d+)$", lower)
             if m_vol:
-                volume = m_vol.group(1)
-            elif lower in ("--tinytorch", "tinytorch"):
+                val = m_vol.group(1)
+                if volume is not None and volume != val:
+                    console.print(f"[red]❌ Multiple volumes specified: {volume}, {val}[/red]")
+                    console.print(usage, markup=False)
+                    return False
+                volume = val
+                i += 1
+                continue
+            if lower in ("--tinytorch", "tinytorch"):
+                if volume is not None and volume != "tinytorch":
+                    console.print(f"[red]❌ Multiple volumes specified: {volume}, tinytorch[/red]")
+                    console.print(usage, markup=False)
+                    return False
                 volume = "tinytorch"
-            else:
-                console.print(f"[yellow]⚠️ Ignoring unrecognized argument {_rich_escape(args[0])!s}; "
-                              "listing every volume. Usage: ./binder/binder list [--vol1|--vol2|...][/yellow]")
+                i += 1
+                continue
+            console.print(f"[red]❌ Unknown argument: {_rich_escape(tok)}[/red]")
+            console.print(usage, markup=False)
+            return False
 
         self.chapter_discovery.show_chapters(volume=volume)
         return True
@@ -1260,7 +1297,7 @@ class MLSysBookCLI:
         if command in ("html", "pdf", "epub"):
             console.print(f"[red]Top-level '{command}' commands were removed.[/red]")
             console.print(f"[yellow]Build with: ./binder/binder build {command} ...[/yellow]")
-            console.print(f"[yellow]Reset YAML with: ./binder/binder reset {command} [--vol1|--vol2][/yellow]")
+            console.print(f"[yellow]Reset YAML with: ./binder/binder reset {command} [--vol1|--vol2|--vol3|--vol4][/yellow]")
             return False
 
         if command in commands:

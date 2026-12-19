@@ -8,7 +8,15 @@ from __future__ import annotations
 import hashlib
 import re
 from pathlib import Path
-from typing import List, Tuple
+from typing import Dict, List, Optional, Tuple
+
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:  # pragma: no cover - alternate import layouts
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        from binder.cli.core.qmd import iter_qmd_files
 
 
 def extract_figure_images(content: str) -> List[Tuple[str, str, str, str, str]]:
@@ -77,17 +85,19 @@ class ImageDownloader:
         self.base_dir = Path(base_dir)
 
     def find_qmd_files(self) -> List[Path]:
-        """Return every ``.qmd`` file under the base directory (empty if it does not exist)."""
-        qmd_files = []
+        """Return every ``.qmd`` file under the base directory, skipping generated dirs."""
         if not self.base_dir.exists():
-            return qmd_files
-        for qmd_file in self.base_dir.rglob("*.qmd"):
-            if qmd_file.is_file():
-                qmd_files.append(qmd_file)
-        return qmd_files
+            return []
+        return iter_qmd_files(self.base_dir)
 
-    def validate_external_images(self, ignore_external: bool = False) -> Tuple[int, List[Tuple[Path, str, str]]]:
-        """Collect external (HTTP/HTTPS) image references across all QMD files.
+    def validate_external_images(
+        self,
+        ignore_external: bool = False,
+        *,
+        files: Optional[List[Path]] = None,
+        text_cache: Optional[Dict[Path, str]] = None,
+    ) -> Tuple[int, List[Tuple[Path, str, str]]]:
+        """Collect external (HTTP/HTTPS) image references across QMD files.
 
         Files that cannot be read are skipped silently. The
         ``ignore_external`` argument is accepted but not used.
@@ -96,13 +106,27 @@ class ImageDownloader:
             A tuple of (number of QMD files scanned, list of
             ``(qmd_path, fig_id, url)`` for each external image).
         """
-        qmd_files = self.find_qmd_files()
+        qmd_files = list(files) if files is not None else self.find_qmd_files()
         all_external_images = []
 
         for qmd_file in qmd_files:
             try:
-                with open(qmd_file, 'r', encoding='utf-8') as f:
-                    content = f.read()
+                content: Optional[str] = None
+                if text_cache is not None:
+                    try:
+                        key = qmd_file.resolve()
+                    except OSError:
+                        key = qmd_file
+                    content = text_cache.get(key)
+                if content is None:
+                    with open(qmd_file, 'r', encoding='utf-8') as f:
+                        content = f.read()
+                    if text_cache is not None:
+                        try:
+                            key = qmd_file.resolve()
+                        except OSError:
+                            key = qmd_file
+                        text_cache[key] = content
 
                 figure_images = extract_figure_images(content)
                 for full_match, caption, url, fig_id, attributes in figure_images:

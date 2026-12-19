@@ -30,6 +30,20 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+try:
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        try:
+            from binder.cli.core.qmd import iter_qmd_files
+        except ImportError:
+            _cli_dir = str(Path(__file__).resolve().parents[1])
+            if _cli_dir not in sys.path:
+                sys.path.insert(0, _cli_dir)
+            from core.qmd import iter_qmd_files
+
 ALLOWED_SUFFIXES = ("_str", "_math", "_eq", "_frac")
 
 # Pattern: inline {python} ref in prose
@@ -858,7 +872,7 @@ def audit(paths: list[Path]) -> list[Violation]:
         if p.is_file():
             files = [p]
         else:
-            files = sorted(p.rglob("*.qmd"))
+            files = iter_qmd_files(p)
         for f in files:
             text = f.read_text(encoding="utf-8")
             has_cell = "```{python}" in text

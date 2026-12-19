@@ -303,7 +303,13 @@ def _validate_v2_volume(
                         f"touches: {name!r} is owned by later chapter {owner}; used before it is taught (declare a preview or move it)"))
 
 
-def check_concept_maps(contents_dir: Path, repo_root: Path, include_order: bool = False) -> List[ConceptMapIssue]:
+def check_concept_maps(
+    contents_dir: Path,
+    repo_root: Path,
+    include_order: bool = False,
+    *,
+    validate_taxonomy: bool = True,
+) -> List[ConceptMapIssue]:
     """Validate all concept maps in contents_dir; ``include_order`` adds forward-touch warnings."""
     findings: List[ConceptMapIssue] = []
     # 2026-09-12: stale _build copies of chapters failed the push hook.
@@ -352,7 +358,7 @@ def check_concept_maps(contents_dir: Path, repo_root: Path, include_order: bool 
             from binder.cli.core.concept_graph import ConceptGraphError, load_graph
         try:
             volumes = tuple(volume.name for volume in v2_by_volume if volume.name in {"vol1", "vol2", "vol3", "vol4"})
-            load_graph(repo_root, volumes)
+            load_graph(repo_root, volumes, validate_taxonomy=validate_taxonomy)
         except (ConceptGraphError, OSError, KeyError, TypeError, ValueError) as exc:
             findings.append(ConceptMapIssue("error", "books", f"learner_graph: {exc}"))
 

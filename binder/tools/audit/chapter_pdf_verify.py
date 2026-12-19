@@ -4,8 +4,9 @@
 Usage (repo root)::
 
     python3 binder/tools/audit/chapter_pdf_verify.py --list
-    python3 binder/tools/audit/chapter_pdf_verify.py --vol1 introduction
-    python3 binder/tools/audit/chapter_pdf_verify.py --vol1 --all
+    python3 binder/tools/audit/chapter_pdf_verify.py --vol1 01_introduction
+    python3 binder/tools/audit/chapter_pdf_verify.py --vol3 --all
+    python3 binder/tools/audit/chapter_pdf_verify.py --volume vol4 01_boundary
     python3 binder/tools/audit/chapter_pdf_verify.py --report
 
 Ledger: binder/tools/audit/artifacts/chapter_pdf_audit.json
@@ -30,70 +31,89 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-BOOK_DIR = REPO_ROOT / "books/"
+BOOK_DIR = REPO_ROOT / "books"
 LEDGER_JSON = REPO_ROOT / "binder/tools/audit/artifacts/chapter_pdf_audit.json"
 LEDGER_MD = REPO_ROOT / "binder/tools/audit/artifacts/chapter_pdf_audit.md"
 
-PDF_NAMES = {
-    "vol1": "Machine-Learning-Systems-Vol1.pdf",
-    "vol2": "Machine-Learning-Systems-Vol2.pdf",
-}
-TEX_NAMES = {
-    "vol1": "Machine-Learning-Systems-Vol1.tex",
-    "vol2": "Machine-Learning-Systems-Vol2.tex",
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from binder.cli.core.cli_args import canonical_volumes  # noqa: E402
+from binder.cli.core.pdf import PDF_BY_VOLUME  # noqa: E402
+
+VOLUMES: tuple[str, ...] = canonical_volumes(BOOK_DIR)
+
+PDF_NAMES: dict[str, str] = {v: PDF_BY_VOLUME[v] for v in VOLUMES}
+TEX_NAMES: dict[str, str] = {
+    v: Path(PDF_BY_VOLUME[v]).with_suffix(".tex").name for v in VOLUMES
 }
 
-# Same inline-Python chapter list as chapter_html_verify.py
-CHAPTERS: dict[str, list[str]] = {
-    "vol1": [
-        "introduction/introduction",
-        "02_system_paradigms/02_system_paradigms",
-        "ml_lifecycle/ml_lifecycle",
-        "data_engineering/data_engineering",
-        "nn_computation/nn_computation",
-        "nn_architectures/nn_architectures",
-        "frameworks/frameworks",
-        "training/training",
-        "data_selection/data_selection",
-        "model_compression/model_compression",
-        "hw_acceleration/hw_acceleration",
-        "benchmarking/benchmarking",
-        "model_serving/model_serving",
-        "ml_ops/ml_ops",
-        "responsible_engr/responsible_engr",
-        "conclusion/conclusion",
-        "backmatter/appendix_algorithm",
-        "backmatter/appendix_assumptions",
-        "backmatter/appendix_dam",
-        "backmatter/appendix_data",
-        "backmatter/appendix_machine",
-    ],
-    "vol2": [
-        "introduction/introduction",
-        "compute_infrastructure/compute_infrastructure",
-        "network_fabrics/network_fabrics",
-        "data_storage/data_storage",
-        "collective_communication/collective_communication",
-        "distributed_training/distributed_training",
-        "fault_tolerance/fault_tolerance",
-        "fleet_orchestration/fleet_orchestration",
-        "performance_engineering/performance_engineering",
-        "inference/inference",
-        "edge_intelligence/edge_intelligence",
-        "ops_scale/ops_scale",
-        "security_privacy/security_privacy",
-        "robust_ai/robust_ai",
-        "sustainable_ai/sustainable_ai",
-        "responsible_ai/responsible_ai",
-        "conclusion/conclusion",
-        "backmatter/appendix_dam",
-        "backmatter/appendix_fleet",
-        "backmatter/appendix_communication",
-        "backmatter/appendix_reliability",
-        "backmatter/appendix_c3",
-        "backmatter/appendix_assumptions",
-    ],
-}
+
+def _extract_config_paths(entries) -> list[str]:
+    """Flatten Quarto chapter/part YAML entries into a list of relative QMD paths."""
+    out: list[str] = []
+    for entry in entries or []:
+        if isinstance(entry, str):
+            out.append(entry)
+        elif isinstance(entry, dict):
+            if entry.get("file"):
+                out.append(entry["file"])
+            out.extend(_extract_config_paths(entry.get("chapters")))
+    return out
+
+
+def _discover_chapters(book_dir: Path, volumes: tuple[str, ...]) -> dict[str, list[str]]:
+    """Build per-volume chapter/appendix relative paths from PDF Quarto configs."""
+    import yaml
+
+    chapters: dict[str, list[str]] = {}
+    prefix_skip = ("frontmatter/", "parts/")
+    stem_skip = {"index", "references", "glossary"}
+    for vol in volumes:
+        cfg = book_dir / "config" / f"_quarto-pdf-{vol}.yml"
+        vol_paths: list[str] = []
+        if cfg.is_file():
+            raw = yaml.safe_load(cfg.read_text(encoding="utf-8")) or {}
+            book = raw.get("book") or {}
+            seen: set[str] = set()
+            for section in ("chapters", "appendices"):
+                for entry_path in _extract_config_paths(book.get(section)):
+                    if not isinstance(entry_path, str) or not entry_path.endswith(".qmd"):
+                        continue
+                    prefix = f"{vol}/"
+                    if not entry_path.startswith(prefix):
+                        continue
+                    rel = entry_path[len(prefix):-4]
+                    if any(rel.startswith(skip) for skip in prefix_skip):
+                        continue
+                    stem = rel.split("/")[-1]
+                    if stem in stem_skip:
+                        continue
+                    if rel not in seen:
+                        seen.add(rel)
+                        vol_paths.append(rel)
+        chapters[vol] = vol_paths
+    return chapters
+
+
+def _resolve_chapter_name(vol: str, name: str) -> str | None:
+    """Resolve an exact stem, relative path, or unique unnumbered suffix alias."""
+    paths = CHAPTERS.get(vol, [])
+    by_stem = {p.split("/")[-1]: p for p in paths}
+    if name in by_stem:
+        return by_stem[name]
+    if name in paths:
+        return name
+    matches = [
+        p for p in paths
+        if re.sub(r"^\d+_", "", p.split("/")[-1]) == name
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    return None
+
+
+CHAPTERS: dict[str, list[str]] = _discover_chapters(BOOK_DIR, VOLUMES)
 
 TEX_ERROR_PATTERNS = [
     re.compile(r"! LaTeX Error", re.I),
@@ -497,20 +517,38 @@ def main() -> int:
     """Command-line entry point.
 
     ``--list`` prints chapter names and ``--report`` only regenerates the
-    Markdown table. Otherwise verifies the chapters named after ``--vol1`` or
-    ``--vol2``, saving the ledger after each one. ``--all`` selects every
-    chapter of each flagged volume, or of both volumes when neither flag is
-    given. Returns 0 when no chapter fails, 1 if any fails, and 2 (after
-    printing help) when nothing is selected; unknown chapter names exit through
-    ``parser.error``.
+    Markdown table. Otherwise verifies the chapters named after ``--vol1``..
+    ``--vol4`` or ``--volume VOL``, saving the ledger after each one. ``--all``
+    selects every chapter of each flagged volume, or of all volumes when no
+    volume flag is given. Returns 0 when no chapter fails, 1 if any fails, and
+    2 (after printing help) when nothing is selected; unknown chapter names
+    exit through ``parser.error``.
     """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--vol1", nargs="*", metavar="CHAPTER")
-    parser.add_argument("--vol2", nargs="*", metavar="CHAPTER")
-    parser.add_argument("--all", action="store_true")
-    parser.add_argument("--list", action="store_true")
-    parser.add_argument("--report", action="store_true")
-    parser.add_argument("--skip-build", action="store_true")
+    for vol in VOLUMES:
+        parser.add_argument(
+            f"--{vol}",
+            nargs="*",
+            metavar="CHAPTER",
+            help=f"{vol} chapter(s) by stem or unnumbered alias",
+        )
+    parser.add_argument(
+        "--volume",
+        choices=list(VOLUMES),
+        default=None,
+        metavar="VOL",
+        help=f"Select volume explicitly ({', '.join(VOLUMES)})",
+    )
+    parser.add_argument(
+        "chapters",
+        nargs="*",
+        metavar="CHAPTER",
+        help="Optional chapter(s) when using --volume",
+    )
+    parser.add_argument("--all", action="store_true", help="All chapters in selected volume(s)")
+    parser.add_argument("--list", action="store_true", help="List chapters")
+    parser.add_argument("--report", action="store_true", help="Regenerate markdown table only")
+    parser.add_argument("--skip-build", action="store_true", help="Audit archived PDF only")
     args = parser.parse_args()
 
     if args.list:
@@ -525,25 +563,34 @@ def main() -> int:
         print(f"Wrote {LEDGER_MD}")
         return 0
 
+    per_vol_args: dict[str, list[str] | None] = {
+        vol: getattr(args, vol, None) for vol in VOLUMES
+    }
+    if args.volume:
+        existing = per_vol_args[args.volume]
+        if existing is None:
+            per_vol_args[args.volume] = list(args.chapters)
+        else:
+            per_vol_args[args.volume] = [*existing, *args.chapters]
+    elif args.chapters:
+        parser.error("Positional CHAPTER arguments require --volume VOL (or pass after --volN)")
+
+    requested_vols = [v for v in VOLUMES if per_vol_args[v] is not None]
     targets: list[tuple[str, str]] = []
-    requested_any_vol = args.vol1 is not None or args.vol2 is not None
     if args.all:
-        if args.vol1 is not None or not requested_any_vol:
-            targets.extend(("vol1", p) for p in CHAPTERS["vol1"])
-        if args.vol2 is not None or not requested_any_vol:
-            targets.extend(("vol2", p) for p in CHAPTERS["vol2"])
+        vols_to_run = requested_vols or list(VOLUMES)
+        for vol in vols_to_run:
+            targets.extend((vol, p) for p in CHAPTERS.get(vol, []))
     else:
-        for vol_flag, vol in [(args.vol1, "vol1"), (args.vol2, "vol2")]:
-            if vol_flag is None:
-                continue
-            names = vol_flag if vol_flag else []
+        for vol in requested_vols:
+            names = per_vol_args[vol] or []
             if not names:
                 parser.error(f"Provide chapter names or --all for {vol}")
-            path_map = {p.split("/")[-1]: p for p in CHAPTERS[vol]}
             for name in names:
-                if name not in path_map:
+                resolved = _resolve_chapter_name(vol, name)
+                if resolved is None:
                     parser.error(f"Unknown {vol} chapter: {name}")
-                targets.append((vol, path_map[name]))
+                targets.append((vol, resolved))
 
     if not targets:
         parser.print_help()

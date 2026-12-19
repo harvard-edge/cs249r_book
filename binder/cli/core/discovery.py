@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import List, Optional, Dict, Any
 from rich.console import Console
 
+from .qmd import iter_qmd_files
+
 console = Console()
 
 def discover_volumes(book_dir: Path) -> List[str]:
@@ -73,10 +75,8 @@ def format_volume_display_name(volume: str) -> str:
 
 
 def qmd_files_under(root: Path) -> List[Path]:
-    """Return *root* if it is a ``.qmd`` file, else every ``.qmd`` file below it, sorted."""
-    if root.is_file():
-        return [root] if root.suffix == ".qmd" else []
-    return sorted(root.rglob("*.qmd"))
+    """Return *root* if it is a ``.qmd`` file, else every non-generated ``.qmd`` file below it, sorted."""
+    return iter_qmd_files(root)
 
 
 def display_path(path: Path, base: Path) -> str:
@@ -102,7 +102,7 @@ SKIP_STEMS = frozenset({"index", "references"})
 def _chapters_from_html_sidebar(book_dir: Path, volume: str) -> List[str]:
     """Extract buildable chapter stems from the HTML config sidebar (href entries).
 
-    Parses ``binder/config/_quarto-html-{volume}.yml`` for sidebar hrefs matching
+    Parses ``books/config/_quarto-html-{volume}.yml`` for sidebar hrefs matching
     the volume, excluding stems in ``SKIP_STEMS`` (e.g. index, references).
 
     Args:
@@ -154,7 +154,7 @@ def get_chapters_from_config(book_dir: Path, volume: str) -> List[str]:
         vol_dir = book_dir / volume
         if vol_dir.is_dir():
             return sorted([
-                p.stem for p in vol_dir.rglob("*.qmd")
+                p.stem for p in iter_qmd_files(vol_dir)
                 if p.stem not in SKIP_STEMS and not p.name.startswith("_")
             ])
         return []
@@ -357,11 +357,11 @@ class ChapterDiscovery:
         search_dir = self.contents_dir / volume if volume else self.contents_dir
         if not search_dir.is_dir():
             return None
-        candidates = [p for p in sorted(search_dir.rglob("*.qmd"))
+        candidates = [p for p in iter_qmd_files(search_dir)
                       if self._get_volume_from_path(p)]
         shared_dir = self.contents_dir / SHARED_DIR
         if shared_dir.is_dir():
-            candidates.extend(sorted(shared_dir.rglob("*.qmd")))
+            candidates.extend(iter_qmd_files(shared_dir))
 
         def choose(matches):
             """Return the single distinct match or None; raise AmbiguousChapterError for several."""
@@ -428,7 +428,7 @@ class ChapterDiscovery:
         else:
             search_dir = self.contents_dir
 
-        for qmd_file in search_dir.rglob("*.qmd"):
+        for qmd_file in iter_qmd_files(search_dir):
             # Skip certain files
             if qmd_file.name in ["index.qmd", "404.qmd"]:
                 continue

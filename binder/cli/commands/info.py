@@ -19,7 +19,37 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from ..core.discovery import display_path, qmd_files_under
+try:
+    from ..core.cli_args import (
+        add_volume_flags,
+        canonical_volumes,
+        parse_exit_ok,
+        selected_volume,
+        selected_volumes,
+    )
+    from ..core.discovery import display_path
+    from ..core.qmd import iter_qmd_files
+except ImportError:
+    try:
+        from core.cli_args import (
+            add_volume_flags,
+            canonical_volumes,
+            parse_exit_ok,
+            selected_volume,
+            selected_volumes,
+        )
+        from core.discovery import display_path
+        from core.qmd import iter_qmd_files
+    except ImportError:
+        from binder.cli.core.cli_args import (
+            add_volume_flags,
+            canonical_volumes,
+            parse_exit_ok,
+            selected_volume,
+            selected_volumes,
+        )
+        from binder.cli.core.discovery import display_path
+        from binder.cli.core.qmd import iter_qmd_files
 
 console = Console()
 
@@ -111,8 +141,8 @@ class InfoCommand:
             help="Subcommand to run",
         )
         parser.add_argument("--path", default=None, help="File or directory")
-        parser.add_argument("--vol1", action="store_true", help="Volume I only")
-        parser.add_argument("--vol2", action="store_true", help="Volume II only")
+        book_dir = getattr(self.config_manager, "book_dir", None)
+        add_volume_flags(parser, book_dir=book_dir, include_all=True)
         parser.add_argument(
             "--format",
             choices=["text", "markdown", "csv"],
@@ -139,30 +169,34 @@ class InfoCommand:
 
         try:
             ns = parser.parse_args(args)
-        except SystemExit:
-            return ("-h" in args) or ("--help" in args)
+        except SystemExit as exc:
+            return parse_exit_ok(exc)
 
         if not ns.subcommand:
             self._print_help()
             return True
 
-        root = self._resolve_path(ns.path, ns.vol1, ns.vol2)
-        if not root.exists():
-            console.print(f"[red]Path not found: {root}[/red]")
+        vols = selected_volumes(ns, book_dir=book_dir)
+        roots = self._resolve_roots(ns.path, vols)
+        missing = [r for r in roots if not r.exists()]
+        if missing:
+            console.print(f"[red]Path not found: {missing[0]}[/red]")
             return False
 
+        root_arg: Path | List[Path] = roots[0] if len(roots) == 1 else roots
+
         if ns.subcommand == "stats":
-            return self._run_stats(root, ns)
+            return self._run_stats(root_arg, ns)
         elif ns.subcommand == "figures":
-            return self._run_figures(root, ns)
+            return self._run_figures(root_arg, ns)
         elif ns.subcommand == "concepts":
-            return self._run_concepts(root, ns)
+            return self._run_concepts(root_arg, ns)
         elif ns.subcommand == "concept-map":
-            return self._run_concept_map(root, ns)
+            return self._run_concept_map(root_arg, ns)
         elif ns.subcommand == "headers":
-            return self._run_headers(root, ns)
+            return self._run_headers(root_arg, ns)
         elif ns.subcommand == "acronyms":
-            return self._run_acronyms(root, ns)
+            return self._run_acronyms(root_arg, ns)
         return False
 
     # ------------------------------------------------------------------
@@ -196,23 +230,67 @@ class InfoCommand:
     # Path resolution
     # ------------------------------------------------------------------
 
-    def _resolve_path(self, path_arg: Optional[str], vol1: bool, vol2: bool) -> Path:
-        """Resolve the scan root.
+    def _resolve_path(
+        self,
+        path_arg: Optional[str],
+        vol1: bool = False,
+        vol2: bool = False,
+        *,
+        volumes: Optional[List[str]] = None,
+    ) -> Path:
+        """Resolve a single scan root (backward-compatible helper).
 
         ``--path`` wins (relative paths resolve against the current directory);
-        otherwise ``--vol1``/``--vol2`` select that volume directory under the
-        book dir, and the fallback is the whole book dir. Existence is not
-        checked here.
+        otherwise a single selected volume selects ``book_dir/<vol>``, and the
+        fallback is the whole book directory.
         """
         if path_arg:
             p = Path(path_arg)
             return p if p.is_absolute() else Path.cwd() / p
         base = self.config_manager.book_dir
+        if volumes:
+            if len(volumes) == 1:
+                return base / volumes[0]
+            return base
         if vol1:
             return base / "vol1"
         if vol2:
             return base / "vol2"
         return base
+
+    def _resolve_roots(
+        self,
+        path_arg: Optional[str],
+        volumes: List[str],
+    ) -> List[Path]:
+        """Resolve one or more scan roots from ``--path`` and selected volumes."""
+        if path_arg:
+            p = Path(path_arg)
+            return [p if p.is_absolute() else Path.cwd() / p]
+        base = self.config_manager.book_dir
+        all_vols = canonical_volumes(base)
+        if volumes and len(volumes) < len(all_vols):
+            return [base / v for v in volumes]
+        return [base]
+
+    @staticmethod
+    def _collect_qmd_files(root: Path | List[Path]) -> List[Path]:
+        """Collect sorted, non-generated ``.qmd`` files across one or more roots."""
+        roots = [root] if isinstance(root, Path) else list(root)
+        files: List[Path] = []
+        seen: set[Path] = set()
+        for r in roots:
+            for p in iter_qmd_files(r):
+                if p not in seen:
+                    seen.add(p)
+                    files.append(p)
+        return sorted(files)
+
+    def _scope_label(self, root: Path | List[Path]) -> str:
+        """Format one or more scan roots for summary headers / JSON payloads."""
+        if isinstance(root, Path):
+            return display_path(root, self.config_manager.book_dir)
+        return ", ".join(display_path(r, self.config_manager.book_dir) for r in root)
 
     def _chapter_name(self, path: Path) -> str:
         """Extract a human-readable chapter name from a QMD file."""
@@ -233,7 +311,7 @@ class InfoCommand:
     # Stats
     # ------------------------------------------------------------------
 
-    def _run_stats(self, root: Path, ns: argparse.Namespace) -> bool:
+    def _run_stats(self, root: Path | List[Path], ns: argparse.Namespace) -> bool:
         """Count book elements per chapter file and print totals.
 
         Files under ``parts/`` and ``frontmatter/`` are excluded. With ``--json``
@@ -241,7 +319,7 @@ class InfoCommand:
         otherwise prints a summary or per-chapter Rich table. Returns False when
         no ``.qmd`` files are found under ``root``.
         """
-        files = qmd_files_under(root)
+        files = self._collect_qmd_files(root)
         if not files:
             console.print("[yellow]No QMD files found.[/yellow]")
             return False
@@ -263,7 +341,7 @@ class InfoCommand:
             import json
             totals = self._aggregate(all_stats)
             payload = {
-                "path": str(root),
+                "path": str(root) if isinstance(root, Path) else [str(r) for r in root],
                 "files": len(all_stats),
                 "totals": totals,
             }
@@ -431,11 +509,7 @@ class InfoCommand:
         table.add_row("Text lines", f"{totals['text_lines']:,}")
         table.add_row("Words (approx)", f"{totals['words']:,}")
 
-        scope = str(root)
-        try:
-            scope = str(root.relative_to(self.config_manager.book_dir))
-        except ValueError:
-            pass
+        scope = self._scope_label(root)
         console.print(Panel(table, title=f"Book Statistics — {scope}", border_style="cyan"))
 
     def _print_chapter_stats(self, all_stats, totals) -> None:
@@ -497,12 +571,19 @@ class InfoCommand:
         when no ``.qmd`` files are found.
         """
         with_pdf = getattr(ns, "with_pdf", False)
+        book_dir = getattr(self.config_manager, "book_dir", None)
+        try:
+            selected_vol = selected_volume(ns, book_dir=book_dir)
+        except ValueError as exc:
+            if with_pdf:
+                console.print(f"[red]--with-pdf requires a single volume ({exc})[/red]")
+                return False
+            selected_vol = None
 
         # Determine chapter file list
         if with_pdf:
             # Use config-ordered list so sequential merge with LaTeX works
-            vol = "vol1" if ns.vol1 else ("vol2" if ns.vol2 else None)
-            chapter_files = self._config_ordered_chapters(vol)
+            chapter_files = self._config_ordered_chapters(selected_vol)
             if not chapter_files:
                 console.print("[yellow]Could not read chapter order from config. Falling back to directory scan.[/yellow]")
                 chapter_files = self._chapter_files_from_root(root)
@@ -530,8 +611,7 @@ class InfoCommand:
 
         # Merge with LaTeX manifest if requested
         if with_pdf:
-            vol = "vol1" if ns.vol1 else ("vol2" if ns.vol2 else None)
-            manifest_path = self._find_latex_manifest(ns.manifest, vol)
+            manifest_path = self._find_latex_manifest(ns.manifest, selected_vol)
             if manifest_path:
                 latex_figs = self._parse_latex_manifest(manifest_path)
                 console.print(
@@ -579,9 +659,9 @@ class InfoCommand:
 
         return True
 
-    def _chapter_files_from_root(self, root: Path) -> List[Path]:
-        """Get chapter QMD files from a directory, filtering out parts/."""
-        files = qmd_files_under(root)
+    def _chapter_files_from_root(self, root: Path | List[Path]) -> List[Path]:
+        """Get chapter QMD files from one or more directories, filtering out parts/."""
+        files = self._collect_qmd_files(root)
         return [f for f in files if "/parts/" not in str(f)]
 
     # ------------------------------------------------------------------
@@ -1013,15 +1093,20 @@ class InfoCommand:
     # Concepts  (ported from extract_concepts.py)
     # ------------------------------------------------------------------
 
-    def _run_concept_map(self, root: Path, ns) -> bool:
+    def _run_concept_map(self, root: Path | List[Path], ns) -> bool:
         """Render the schema-v2 ownership map of one volume directory as Markdown."""
         try:
-            from cli.checks.concept_maps import render_volume_map
-        except ImportError:  # pragma: no cover - package-relative import path
-            from binder.cli.checks.concept_maps import render_volume_map
+            from ..checks.concept_maps import render_volume_map
+        except ImportError:  # pragma: no cover - fallback import paths
+            try:
+                from checks.concept_maps import render_volume_map
+            except ImportError:
+                from binder.cli.checks.concept_maps import render_volume_map
 
-        if not re.fullmatch(r"vol\d+", root.name):
-            console.print("[red]concept-map needs one volume: --vol1, --vol2, or --path books/volN[/red]")
+        if isinstance(root, list) or not re.fullmatch(r"vol\d+", root.name):
+            console.print(
+                "[red]concept-map needs one volume: --vol1..--vol4, --volume volN, or --path books/volN[/red]"
+            )
             return False
         config = self.config_manager.book_dir / "config" / f"_quarto-pdf-{root.name}.yml"
         text = render_volume_map(root, config)
@@ -1032,9 +1117,9 @@ class InfoCommand:
             print(text)
         return True
 
-    def _run_concepts(self, root: Path, ns) -> bool:
+    def _run_concepts(self, root: Path | List[Path], ns) -> bool:
         """Extract key concepts from QMD files."""
-        files = qmd_files_under(root)
+        files = self._collect_qmd_files(root)
         chapter_files = [f for f in files if "/parts/" not in str(f) and "/frontmatter/" not in str(f)]
 
         if not chapter_files:
@@ -1109,9 +1194,9 @@ class InfoCommand:
     # Headers  (ported from extract_headers.py)
     # ------------------------------------------------------------------
 
-    def _run_headers(self, root: Path, ns) -> bool:
+    def _run_headers(self, root: Path | List[Path], ns) -> bool:
         """List all section headers with levels."""
-        files = qmd_files_under(root)
+        files = self._collect_qmd_files(root)
         chapter_files = [f for f in files if "/parts/" not in str(f)]
 
         if not chapter_files:
@@ -1153,11 +1238,11 @@ class InfoCommand:
     # Acronyms  (ported from find_acronyms.py)
     # ------------------------------------------------------------------
 
-    def _run_acronyms(self, root: Path, ns) -> bool:
+    def _run_acronyms(self, root: Path | List[Path], ns) -> bool:
         """Find acronyms in parentheses (e.g., (CNN), (GPU))."""
         from collections import Counter
 
-        files = qmd_files_under(root)
+        files = self._collect_qmd_files(root)
         if not files:
             console.print("[yellow]No QMD files found.[/yellow]")
             return False

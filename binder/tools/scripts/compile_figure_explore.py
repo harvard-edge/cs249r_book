@@ -353,7 +353,12 @@ def apply_implementations(registry, manifests=None):
     return implementations
 
 
-def check_bindings(selection: Path) -> tuple[int, list[tuple[str, str]]]:
+def check_bindings(
+    selection: Path,
+    *,
+    files: list[Path] | None = None,
+    text_cache: dict[Path, str] | None = None,
+) -> tuple[int, list[tuple[str, str]]]:
     """Compare registered lesson inputs with the selected chapters without writing.
 
     A render is still needed to check the artwork produced by executable cells.
@@ -361,6 +366,18 @@ def check_bindings(selection: Path) -> tuple[int, list[tuple[str, str]]]:
     controllers and lesson-specific scripts identical to those at enrollment.
     """
     registry = json.loads((EXT / "figure-registry.json").read_text())
+    selected_files = {Path(p).resolve() for p in files} if files is not None else None
+    if selected_files is not None:
+        matched_items = [
+            (key, lesson)
+            for key, lesson in registry.items()
+            if (ROOT / lesson["source"]).resolve() in selected_files
+        ]
+        if not matched_items:
+            return 0, []
+    else:
+        matched_items = list(registry.items())
+
     rebuilt = registry.copy()
     implementations = apply_implementations(rebuilt)
     if not implementations or implementations.keys() != registry.keys():
@@ -368,13 +385,27 @@ def check_bindings(selection: Path) -> tuple[int, list[tuple[str, str]]]:
 
     chapters = {}
     problems = []
-    for key, lesson in registry.items():
+    for key, lesson in matched_items:
         source = lesson["source"]
         path = ROOT / source
-        if not path.is_relative_to(selection):
+        if selected_files is None and not path.is_relative_to(selection):
             continue
         if source not in chapters:
-            text = path.read_text(encoding="utf-8")
+            text = None
+            if text_cache is not None:
+                try:
+                    cache_key = path.resolve()
+                except OSError:
+                    cache_key = path
+                text = text_cache.get(cache_key)
+            if text is None:
+                text = path.read_text(encoding="utf-8")
+                if text_cache is not None:
+                    try:
+                        cache_key = path.resolve()
+                    except OSError:
+                        cache_key = path
+                    text_cache[cache_key] = text
             chapters[source] = text, sha1(normalized_source(text).encode())
         text, digest = chapters[source]
         expected = f' data-explore="{lesson["name"]}" data-explore-key="{key}"'
