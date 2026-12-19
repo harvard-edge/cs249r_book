@@ -781,29 +781,31 @@ _UNIT_WORDS = (r"(?:percent|percentage points?|points?|seconds?|minutes?|hours?|
 _UNIT = r"(?:" + _UNIT_SYMBOL + r"|" + _UNIT_WORDS + r")"
 # A number that names a table, step or stage is a label, not a quantity: in
 # "Table 2 calls minus 62 ms an outlier" the minus signs 62 (Codex gate 30 S2-1).
-# Words that end a quantity phrase and introduce the value after them, so a
-# sign that follows applies to that value. Verbs, adverbs and conjunctions end
-# the phrase wherever they stand ("124 ms was minus 62 ms", "a delay of 30 ms
-# leaves minus 30 ms of margin"); prepositions and determiners only when they
-# stand last, right before the sign ("a margin of minus 30 ms"), because inside
-# the phrase they qualify the quantity ("100 ms of total latency minus 70 ms",
-# "the 100 ms budget for inference minus 70 ms") (Codex gate 35 S2-1/S2-2).
-_VALUE_INTRODUCERS = frozenset("""
-    was is are were be been being am becomes became become reads read equals equal equaled
-    gives give gave yields yield returns return shows show reaches reach reached hits hit
-    falls fell fall drops dropped drop rises rose rise changes changed change shifts shifted
-    moves moved sets stays stayed remains remained goes went sits sat lands landed comes came
-    leaves leave left costs cost saves saved adds added takes took taken needs needed requires required
-    buys bought loses lost gains gained nets netted means meant implies implied makes made
-    produces produced produce brings brought cuts raises raised lowers lowered grows grew shrinks shrank
-    represents represent represented imply mean constitutes constitute amounts amount signed
-    and or but nor so yet while whereas versus vs then
-    approximately roughly nearly almost only just about around
+# Words that may stand between a number-and-unit quantity and a following minus
+# while the minus still subtracts: what the quantity is ("100 ms service budget
+# minus", "100 ms latency objective minus", "100 ms end-to-end tail target
+# minus", "100 ms of total latency minus", "the 100 ms budget for inference
+# minus", "the 100 ms set aside per request minus"). This is an allow-list on
+# purpose (Codex gate 37 S2-2, D97): an unlisted word ("allows", "leaves",
+# "was", "represents") keeps the sign, so an unforeseen phrasing fails loudly
+# against a positive pin instead of passing a wrong sign. Nouns that are also
+# common verbs appear only in the singular ("cost", not "costs").
+_QUANTITY_PHRASE_WORDS = frozenset("""
+    budget budgets target targets deadline deadlines limit cap ceiling ceilings floor floors allowance
+    allowances window windows envelope envelopes total totals objective objectives tail tails
+    latency latencies delay delays interval intervals period periods lease leases timeout timeouts
+    request response responses step round rounds batch batches run job jobs payload payloads capacity
+    footprint draw load bill cost price margin margins gap gaps span spans baseline baselines
+    time duration overhead stage stages pass passes hop hops path paths loop loops cycle cycles
+    end-to-end worst-case best-case round-trip nominal typical average median mean p50 p90 p95 p99 p999
+    service model inference execution compute network serving decode prefill queue queueing
+    training iteration communication memory storage power energy thermal
+    set aside reserved allotted per of for in on
     """.split())
-# "set" is left out: "the 100 ms set aside per request minus 70 ms" uses it as a
-# participle (Codex gate 36 S2-3); "sets" and "was set" still end the phrase.
+# A preposition or determiner right before the sign introduces the value: "a
+# margin of minus 30 ms" keeps its sign.
 _TRAILING_INTRODUCERS = frozenset("""
-    of at to by from as for into onto than with without via per near
+    of at to by from as for into onto than with without via per near in on
     the a an this that these those its their it which who whose where when
     """.split())
 # A parenthesized metric label reports the signed value that follows it: "(ROI
@@ -822,7 +824,7 @@ def _quantity_words(prefix: str) -> list[str] | None:
     if not m or (m.group(1) and _NUMBERED_LABEL.search(m.group(1))):
         return None
     words = [w.lower() for w in m.group(2).split()]
-    if any(w in _VALUE_INTRODUCERS for w in words) or (words and words[-1] in _TRAILING_INTRODUCERS):
+    if any(w not in _QUANTITY_PHRASE_WORDS for w in words) or (words and words[-1] in _TRAILING_INTRODUCERS):
         return None
     return words
 

@@ -670,6 +670,21 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 37 / D97: an unlisted word between the quantity and the minus keeps
+# the sign, so a verb nobody listed cannot turn a sign into subtraction.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("the 100 ms budget allows minus 70 ms of model execution", "-70", True),
+    ("the 100 ms budget allows minus 70 ms of model execution", "70", False),
+    ("the 100 ms budget allows \u2212 70 ms of model execution", "70", False),
+    ("the 100 ms budget permits minus 70 ms of model execution", "70", False),
+    ("the 100 ms budget minus 70 ms of model execution", "70", True),
+    ("the 100 ms end-to-end latency budget minus 70 ms", "70", True),
+    ("the 100 ms reserved for inference minus 70 ms", "70", True),
+])
+def test_sign_grammar_unlisted_words_keep_the_sign(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
 # Codex gate 36: an attached sign after words that follow a quantity is unary;
 # "represents", "signed" and modal base forms introduce a value; "set aside" is
 # a participle.
