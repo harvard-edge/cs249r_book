@@ -167,7 +167,7 @@ ax.annotate(
     va='top',
     arrowprops=dict(arrowstyle='->', color=COLORS['secondary'], connectionstyle='angle,angleA=0,angleB=90,rad=5'),
 )
-ax.set_xlabel(r'Dimensionless step size, $\omega T_s$')
+ax.set_xlabel(r'Dimensionless step size, $\omega_0 T_s$')
 ax.set_ylabel('Spectral radius (largest eigenvalue magnitude)')
 ax.set_xlim(-0.03, 2.58)
 ax.set_ylim(0.0, 4.25)
@@ -464,7 +464,7 @@ $$
 & \DriftLieDerivativeOperator \LyapunovFunction(\MechanicalPlantState) + \InputLieDerivativeOperator \LyapunovFunction(\MechanicalPlantState) \ControlInput \le -\ClfClassKFunction(\LyapunovFunction(\MechanicalPlantState)) + \TrackingRelaxationSlack \quad \text{(soft tracking constraint)}
 \end{align*}
 $$
-where $\TrackingSlackPenaltyWeight \gg 1$ heavily penalizes the tracking relaxation slack $\TrackingRelaxationSlack \ge 0$. The slack can relax tracking while leaving the modeled barrier condition hard. This only helps when at least one admissible input satisfies the barrier; tracking relaxation cannot repair an infeasible safety constraint.
+where $\NominalControlCommand$ is the nominal proposed control command, $\ControlInputSet$ is the admissible control set, $\ClassKFunction(\cdot)$ is the barrier decay function developed in @sec-appendix-control-cbf, and $\TrackingSlackPenaltyWeight \gg 1$ heavily penalizes the tracking relaxation slack $\TrackingRelaxationSlack \ge 0$. The slack can relax tracking while leaving the modeled barrier condition hard. This only helps when at least one admissible input satisfies the barrier; tracking relaxation cannot repair an infeasible safety constraint.
 
 ### Constrained model predictive control and recursive feasibility {#sec-appendix-control-mpc}
 
@@ -529,7 +529,7 @@ As framed in @sec-planning-paradigms, modern physical AI embodies a direct trade
 
 ## Safety and Control Barrier Functions {#sec-appendix-control-cbf}
 
-When a learned policy commands an arm toward a rack post at $1.0\text{ m/s}$, a position check that triggers only at contact is too late because inertia carries the link into the post. An independent enforcer can instead check a control barrier constraint before actuation. In reliable software systems, safety properties are proven using inductive loop invariants: if an invariant holds initially and is preserved across every state transition, it holds for all executions. A Control Barrier Function (CBF)\index{Control barrier function!safety filtering} lifts this principle to continuous physical systems, framing safety as an inductive loop invariant over continuous state trajectories:
+When a learned policy commands an arm toward a rack post at $1.0\text{ m/s}$, a position check that triggers only at contact is too late because inertia carries the link into the post. An independent enforcer can instead check a control barrier constraint before actuation. In reliable software systems, safety properties are proven using inductive loop invariants: if an invariant holds initially and is preserved across every state transition, it holds for all executions. A Control Barrier Function (CBF)\index{Control barrier function!safety filtering} lifts this principle to continuous physical systems, framing safety as an inductive loop invariant over continuous state trajectories.
 
 Let the system state be $\MechanicalPlantState \in \PlantStateSpace \subset \mathbb{R}^{\PlantStateDimension}$ and the control input be $\ControlInput \in \ControlInputSet \subset \mathbb{R}^{\ControlInputDimension}$. Suppose we define a safe operating set $\ForwardInvariantSafeSet$ as the superlevel set of a continuously differentiable scalar certificate function $\BarrierFunction(\MechanicalPlantState)$, with a nonzero gradient on its zero-level boundary:
 $$ \ForwardInvariantSafeSet = \{ \MechanicalPlantState \in \PlantStateSpace \mid \BarrierFunction(\MechanicalPlantState) \ge 0 \}, \quad \partial \ForwardInvariantSafeSet = \{ \MechanicalPlantState \in \PlantStateSpace \mid \BarrierFunction(\MechanicalPlantState) = 0 \} $$
@@ -537,6 +537,8 @@ $$ \ForwardInvariantSafeSet = \{ \MechanicalPlantState \in \PlantStateSpace \mid
 - $\BarrierFunction(\MechanicalPlantState) > 0$ when the system is strictly inside the safe interior.
 - $\BarrierFunction(\MechanicalPlantState) = 0$ on the boundary of the safe set.
 - $\BarrierFunction(\MechanicalPlantState) < 0$ when the system violates safety.
+
+The comparison below maps each discrete inductive-invariant construct from software verification onto its continuous CBF counterpart:
 
 | Invariant Concept       | Formal Software Verification (Dafny, TLA+)                                                                                                  | Safety-Critical Control (CBF)                                                                                                                             |
 |:------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -546,6 +548,8 @@ $$ \ForwardInvariantSafeSet = \{ \MechanicalPlantState \in \PlantStateSpace \mid
 | **Inductive Invariant** | Invariant preservation: $\ProgramInvariantPredicate(\ProgramState) \implies \ProgramInvariantPredicate(\operatorname{eval}(\ProgramState))$ | Barrier condition: $\BarrierFunctionRate(\MechanicalPlantState, \ControlInput) \ge -\ClassKFunction(\BarrierFunction(\MechanicalPlantState))$             |
 | **Proof Technique**     | SMT solvers (Z3, CVC5), structural induction                                                                                                | Grönwall-Bellman comparison lemma                                                                                                                         |
 | **Enforcement Layer**   | Runtime guard assertion / exception handler                                                                                                 | Inline minimal-intervention QP projection                                                                                                                 |
+
+The CBF safety proof follows the same induction in four steps, with the Grönwall-Bellman comparison lemma carrying the inductive step into continuous time:
 
 1. **Base Case:** The system initializes within the safe operating envelope: $\BarrierFunction(\MechanicalPlantState_0) \ge 0$.
 2. **Inductive Step:** Along all continuous transitions governed by plant dynamics and control inputs $\ControlInput_t \in \ControlInputSet$, the instantaneous rate of change satisfies:
@@ -842,8 +846,9 @@ The actual damping and resonant frequencies depend on the transmission and load.
 
 Real-time digital controllers execute periodically at sampling period $\SamplingPeriod = 1 / \SamplingRate$. Actuator drivers hold commanded setpoints constant between clock ticks using a **Zero-Order Hold (ZOH)**\index{Zero-order hold!discrete sampling}. At frequencies well below the sampling frequency, the zero-order hold's phase is equivalent to about half a sample period of delay:
 $$ \ZohTransportDelay = \frac{\SamplingPeriod}{2} $$
-For a closed-loop control system operating at crossover frequency $\CrossoverFrequency$, this transport delay erodes the system's phase margin $\PhaseMargin$ by:[^fn-control-phase-margin]
+For a closed-loop control system operating at angular crossover frequency $\CrossoverFrequency$ (in $\text{rad/s}$), this transport delay erodes the system's phase margin $\PhaseMargin$ by:[^fn-control-phase-margin]
 $$ \FiniteChange \ZohPhaseShift = \CrossoverFrequency \frac{\SamplingPeriod}{2} \quad \text{(radians)} \approx 28.65^\circ \cdot \left(\frac{\CrossoverFrequency}{\SamplingRate}\right) $$
+The factor $90^\circ/\pi \approx 28.65^\circ$ is the radian-to-degree conversion $180^\circ/\pi$ times the half-sample factor $1/2$, with $\CrossoverFrequency$ in $\text{rad/s}$ and the sampling rate $\SamplingRate = 1/\SamplingPeriod$ in hertz. With the crossover frequency also expressed in hertz, the same phase loss is $180^\circ$ times the ratio of crossover frequency to sampling frequency.
 
 [^fn-control-phase-margin]: **Phase Margin and Delay**\index{Phase margin!transport delay penalty}: A pure delay $\PureTransportDelay$ contributes phase $-\AngularFrequency \PureTransportDelay$. The half-sample approximation applies in the baseband; actual stability depends on the sampled plant, compensation, jitter, and measured total response. Consuming modeled phase margin predicts loss of the stated stability reserve, not a specific destructive failure mode.
 
@@ -1343,11 +1348,11 @@ A negative instantaneous input power means the component is returning energy thr
 
 ### Passivity preservation via wave variables
 
-To prevent delay from injecting artificial energy into the teleoperation loop, @anderson1989bilateral introduced a scattering transformation of the communication channel, which @niemeyer1991stable recast as the **wave variable transformation**\index{Wave variables!time delay passivity}. Inspired by microwave transmission lines and scattering theory, wave variables map physical effort $\PortEffort$ and flow $\PortFlow$ into incoming and outgoing wave channels with characteristic wave impedance $\WaveImpedance>0$:
+To prevent delay from injecting artificial energy into the teleoperation loop, @anderson1989bilateral introduced a scattering transformation of the communication channel, which @niemeyer1991stable recast as the **wave variable transformation**\index{Wave variables!time delay passivity}. Inspired by microwave transmission lines and scattering theory, wave variables map physical effort $\PortEffort$ and flow $\PortFlow$ at each port into outgoing and returning wave channels with characteristic wave impedance $\WaveImpedance>0$. The operator side is the leader port, whose variables carry the subscript *m*, and the remote robot side is the follower port, whose variables carry the subscript *s*. At the leader port, $\LeaderForwardWave$ denotes the forward wave launched into the channel (distinct from control input $\ControlInput$) and $\LeaderReturnWave$ denotes the wave returning to the leader port:
 $$\LeaderForwardWave(\TimeInstant) = \frac{\LeaderPortEffort(\TimeInstant) + \WaveImpedance \LeaderPortFlow(\TimeInstant)}{\sqrt{2\WaveImpedance}}, \quad \LeaderReturnWave(\TimeInstant) = \frac{\LeaderPortEffort(\TimeInstant) - \WaveImpedance \LeaderPortFlow(\TimeInstant)}{\sqrt{2\WaveImpedance}}$$ {#eq-control-wave-variables}
 Computing instantaneous power from the wave transformation in @eq-control-wave-variables reveals:
 $$\LeaderPortPower(\TimeInstant) = \LeaderPortEffort(\TimeInstant)^\top \LeaderPortFlow(\TimeInstant) = \frac{1}{2} \|\LeaderForwardWave(\TimeInstant)\|^2 - \frac{1}{2} \|\LeaderReturnWave(\TimeInstant)\|^2$$
-In wave coordinates, power transmitted across the network port is the difference between incoming wave power $\frac{1}{2}\|\LeaderForwardWave\|^2$ and reflected wave power $\frac{1}{2}\|\LeaderReturnWave\|^2$. For an ideal transmission channel with communication delay $\PureTransportDelay$, transmitted waves are delayed: $\FollowerForwardWave(\TimeInstant) = \LeaderForwardWave(\TimeInstant - \PureTransportDelay)$ and $\LeaderReturnWave(\TimeInstant) = \FollowerReturnWave(\TimeInstant - \PureTransportDelay)$. The total energy stored in the communication channel in flight satisfies:
+In wave coordinates, power transmitted across the network port is the difference between outgoing wave power $\frac{1}{2}\|\LeaderForwardWave\|^2$ and returning wave power $\frac{1}{2}\|\LeaderReturnWave\|^2$. For an ideal transmission channel with communication delay $\PureTransportDelay$, the forward wave arriving at the follower port is $\FollowerForwardWave(\TimeInstant) = \LeaderForwardWave(\TimeInstant - \PureTransportDelay)$ and the wave launched back from the follower port arrives at the leader port as $\LeaderReturnWave(\TimeInstant) = \FollowerReturnWave(\TimeInstant - \PureTransportDelay)$. Summing the energy of both waves still in transit over the delay window $[\TimeInstant - \PureTransportDelay, \TimeInstant]$ gives the total energy stored in the communication channel:
 $$ \ChannelStoredEnergy(\TimeInstant) = \frac{1}{2} \int_{\TimeInstant - \PureTransportDelay}^{\TimeInstant} \|\LeaderForwardWave(\DelayWindowIntegrationTime)\|^2 \DerivativeOperator\DelayWindowIntegrationTime + \frac{1}{2} \int_{\TimeInstant - \PureTransportDelay}^{\TimeInstant} \|\FollowerReturnWave(\DelayWindowIntegrationTime)\|^2 \DerivativeOperator\DelayWindowIntegrationTime \ge 0 $$
 Because the channel stores transmitted energy without amplifying wave amplitudes, the scattered communication link is passive and lossless under the stated constant-delay model; the delay line itself supplies no strict dissipation. Variable delay, packet loss, sampling, and saturation require additional analysis. Even the ideal passive channel does not bound spatial tracking errors; kinodynamic watchdog leases (@sec-appendix-control-teleop-leases) must be evaluated concurrently to guarantee spatial obstacle clearance.
 

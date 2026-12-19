@@ -27,30 +27,32 @@ fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 4.6))
 # Panel (a): State space (schematic kinetic barrier inset)
 # ════════════════════════════════════════════════════════════════════════
 ax = ax1
-ax.set_xlim(0, 7)
-ax.set_ylim(0, 7)
+ax.set_xlim(-0.3, 7.2)
+ax.set_ylim(-0.3, 7.2)
 ax.set_aspect("equal")
 ax.axis("off")
 
 xs = np.linspace(0, 7, 300)
 boundary_y = 0.12 * xs**2 + 0.2 * xs + 1.0
-ax.fill_between(xs, boundary_y, 7, color=safegreen, alpha=0.10, zorder=0)
-ax.fill_between(xs, 0, boundary_y, color=harvardcrimson, alpha=0.10, zorder=0)
+mask_b = boundary_y <= 7.0
+ax.fill_between(xs, np.minimum(boundary_y, 7.0), 7, color=safegreen, alpha=0.10, zorder=0)
+ax.fill_between(xs, 0, np.minimum(boundary_y, 7.0), color=harvardcrimson, alpha=0.10, zorder=0)
 
-ax.plot(xs, boundary_y, color=harvardcrimson, linewidth=2.2, zorder=2)
+ax.plot(xs[mask_b], boundary_y[mask_b], color=harvardcrimson, linewidth=2.2, zorder=2)
 ax.text(
-    6.05, 5.85, r"$\partial\mathcal{C}$", fontsize=12, fontweight="bold",
+    5.95, 5.85, r"$\partial\mathcal{C}$", fontsize=12, fontweight="bold",
     color=harvardcrimson, ha="left", va="center",
 )
 
 inset_y = 0.12 * xs**2 + 0.2 * xs + 2.2
-ax.plot(xs, inset_y, color=ethdarkblue, linewidth=1.5, linestyle="--", zorder=2)
+mask_i = inset_y <= 7.0
+ax.plot(xs[mask_i], inset_y[mask_i], color=ethdarkblue, linewidth=1.5, linestyle="--", zorder=2)
 ax.text(
-    0.20, 3.30, "Inset\nboundary", fontsize=9.5, color=ethdarkblue,
+    0.20, 3.30, "Inset viable\nboundary", fontsize=9.2, color=ethdarkblue,
     ha="left", va="center", style="italic",
 )
 
-xm = 3.8
+xm = 3.95
 ym_lo = 0.12 * xm**2 + 0.2 * xm + 1.0
 ym_hi = 0.12 * xm**2 + 0.2 * xm + 2.2
 ax.annotate(
@@ -58,8 +60,8 @@ ax.annotate(
     arrowprops=dict(arrowstyle="<->", color=ethdarkblue, lw=1.2),
 )
 ax.text(
-    xm + 0.2, (ym_lo + ym_hi) / 2, r"$\delta$",
-    fontsize=11, color=ethdarkblue, ha="left", va="center",
+    xm + 0.65, ym_lo + 0.10, r"inset margin $\delta$",
+    fontsize=9.0, color=ethdarkblue, ha="left", va="top",
 )
 
 ax.text(2.8, 5.85, r"Viable Set $\mathcal{C}$", fontsize=11, fontweight="bold", color=safegreen)
@@ -90,6 +92,10 @@ ax.text(
 )
 
 ax.add_patch(Rectangle((0, 0), 7, 7, fill=False, edgecolor=paleink, linewidth=0.8, zorder=1))
+ax.annotate("", xy=(7.15, 0), xytext=(0, 0), arrowprops=dict(arrowstyle="-|>", color=softink, lw=1.0))
+ax.annotate("", xy=(0, 7.15), xytext=(0, 0), arrowprops=dict(arrowstyle="-|>", color=softink, lw=1.0))
+ax.text(3.5, -0.38, r"Approach speed $v$", fontsize=9.5, color=softink, ha="center", va="top")
+ax.text(-0.38, 3.5, r"Clearance $d$", fontsize=9.5, color=softink, ha="right", va="center", rotation=90)
 ax.set_title("(a)  State Space", fontsize=10.5, fontweight="bold", color=ink, pad=10)
 
 # ════════════════════════════════════════════════════════════════════════

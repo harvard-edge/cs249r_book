@@ -1,5 +1,4 @@
-
-// Define the CustomTextSplitter class
+// Preserve the worker and vector index token boundaries, including overlap.
 export class CustomTextSplitter {
     constructor(interval, overlap, charToSplit = '\n\n') {
         this.interval = interval;
@@ -40,19 +39,3 @@ export class CustomTextSplitter {
         return result;
     }
 }
-
-// // Example text to split
-// const text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Curabitur tincidunt magna ut justo gravida, sed gravida nisi euismod. Vivamus nec dictum libero.";
-
-// // Instantiate the text splitter with specific interval and overlap values
-// const intervalSize = 50; // Example interval size, can be adjusted to your needs
-// const overlapSize = 5; // Example overlap size, adjust as needed
-
-// const textSplitter = new CustomTextSplitter(intervalSize, overlapSize);
-
-// // Split the text and print each chunk
-// const chunks = textSplitter.split(text);
-// console.log("Chunks of text:");
-// chunks.forEach((chunk, index) => {
-//     console.log(`Chunk ${index + 1}: ${chunk}`);
-// });

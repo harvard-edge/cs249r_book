@@ -446,6 +446,29 @@ test('legacy storage preserves constructed records through repairs and saves', {
       assert.equal(unknown.cumulativeQuizTitle,null);
     }));
 
+    await t.test('the dashboard distinguishes book titles from introductory and numbered chapters', () => withPage(async page => {
+      const rows = await page.evaluate(async () => {
+        const {getDBInstance} = await import('/js/libs/utils/indexDb.js');
+        const {saveTOCToChapterMap} = await import('/js/libs/utils/tocExtractor.js');
+        const {getDashboardChapterData} = await import('/js/components/quiz/chapterMapService.js');
+        const db = await getDBInstance();
+        const book = 'Introduction to Machine Learning Systems';
+        const root = 'https://constructed.test/preview/';
+        for (const [path, text] of [
+          ['vol1/index.html', book], ['vol2/', book], ['vol1/frontmatter/preface.html', 'Preface'],
+          ['vol1/13_model_serving/13_model_serving.html', '13 Model Serving'],
+          ['vol2/01_introduction/01_introduction.html', '1 Introduction'],
+        ]) {
+          await saveTOCToChapterMap([{level:1, text}], root + path, book);
+        }
+        await db.put('quizHighScores', {
+          quizTitle:'Serving', percentageScore:100, pageUrl:root + 'vol1/13_model_serving/13_model_serving.html#quiz',
+        });
+        return (await getDashboardChapterData()).map(row => [row.title, row.passedQuizzes]);
+      });
+      assert.deepEqual(rows, [['Vol. 1 · 13 Model Serving', 1], ['Vol. 2 · 1 Introduction', 0]]);
+    }));
+
     await t.test('chapter progress uses canonical URL and avoids shared-number or shared-title credit', () => withPage(async page => {
       const result=await page.evaluate(async()=>{
         const {getDBInstance}=await import('/js/libs/utils/indexDb.js');

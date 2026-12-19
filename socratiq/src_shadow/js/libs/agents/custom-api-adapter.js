@@ -140,31 +140,7 @@ export class CustomAPIAdapter {
       }
     }
     
-    // Determine API format based on provider
-    const requestBody = this._formatRequestForProvider(messages, config, true);
-    
-    // Handle Gemini's special endpoint format
-    const endpoint = this._getEndpointForProvider(config);
-    
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...this._getHeadersForProvider(config.provider, config.apiKey, config.endpoint)
-      },
-      body: JSON.stringify(requestBody)
-    });
-    
-    if (!response.ok) {
-      // Handle rate limit errors specifically
-      if (response.status === 429) {
-        const errorText = redactSecrets(await response.text());
-        console.error(`[CUSTOM_API] Rate limit exceeded for ${config.provider}:`, errorText);
-        throw new Error(`Rate limit exceeded for ${config.provider}. Please try again in a moment or reduce your request size.`);
-      }
-      throw new Error(`Custom API error: ${response.status} ${response.statusText}`);
-    }
-    
+    const response = await this._sendRequest(messages, config, true);
     // Handle different response formats
     yield* this._parseStreamingResponse(response, config.provider);
   }
@@ -178,31 +154,7 @@ export class CustomAPIAdapter {
   static async *_callCustomAPINonStreaming(prompt, config, suppliedMessages) {
     const messages = suppliedMessages?.length ? suppliedMessages : [{ role: 'user', content: prompt }];
     
-    // Determine API format based on provider
-    const requestBody = this._formatRequestForProvider(messages, config, false);
-    
-    // Handle Gemini's special endpoint format
-    const endpoint = this._getEndpointForProvider(config, false);
-    
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...this._getHeadersForProvider(config.provider, config.apiKey, config.endpoint)
-      },
-      body: JSON.stringify(requestBody)
-    });
-    
-    if (!response.ok) {
-      // Handle rate limit errors specifically
-      if (response.status === 429) {
-        const errorText = redactSecrets(await response.text());
-        console.error(`[CUSTOM_API] Rate limit exceeded for ${config.provider}:`, errorText);
-        throw new Error(`Rate limit exceeded for ${config.provider}. Please try again in a moment or reduce your request size.`);
-      }
-      throw new Error(`Custom API error: ${response.status} ${response.statusText}`);
-    }
-    
+    const response = await this._sendRequest(messages, config, false);
     const data = await response.json();
     
     // Handle different response formats
@@ -218,7 +170,33 @@ export class CustomAPIAdapter {
       }
     }
   }
-  
+
+  // Streaming changes both the payload and (for Gemini) the endpoint.
+  // Keep authentication and HTTP failures identical for both modes.
+  static async _sendRequest(messages, config, streaming) {
+    const requestBody = this._formatRequestForProvider(messages, config, streaming);
+    const endpoint = this._getEndpointForProvider(config, streaming);
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...this._getHeadersForProvider(config.provider, config.apiKey, config.endpoint)
+      },
+      body: JSON.stringify(requestBody)
+    });
+
+    if (!response.ok) {
+      // Handle rate limit errors specifically
+      if (response.status === 429) {
+        const errorText = redactSecrets(await response.text());
+        console.error(`[CUSTOM_API] Rate limit exceeded for ${config.provider}:`, errorText);
+        throw new Error(`Rate limit exceeded for ${config.provider}. Please try again in a moment or reduce your request size.`);
+      }
+      throw new Error(`Custom API error: ${response.status} ${response.statusText}`);
+    }
+    return response;
+  }
+
   /**
    * Format request body for different providers
    * @param {Array} messages - Message array

@@ -1,7 +1,7 @@
 import { SOCRATIQ_API_BASE, SHARED_PROVIDER, MAX_OUTPUT_TOKENS } from '../src_shared/provider-config.js';
 import { ATTEMPT_VERDICTS, buildTutorSystemPrompt, normalizeCheckKey, normalizeConfidence, normalizeMode, TUTOR_MODES } from '../src_shared/tutor-policy.mjs';
 import { readActiveByokConfig, buildByokRequest, parseByokEvent, redactSecrets } from '../src_shared/byok-provider.js';
-import { learnerCalibration } from './calibration.mjs';
+import { learnerCalibration } from '../src_shared/calibration.mjs';
 
 const DEFAULT_ENDPOINT = `${SOCRATIQ_API_BASE}/ai/stream`;
 const PROVIDER_URL = SHARED_PROVIDER.target;
@@ -370,6 +370,10 @@ export function createExplanationRequest({
           return await Promise.race([
             fetchImpl(usingByok ? byokReq.url : requestUrl, {
               method: 'POST',
+              // The page URL may contain private parameters. Even same-origin
+              // gateways need neither a Referer nor browser session cookies.
+              referrerPolicy: 'no-referrer',
+              credentials: 'omit',
               headers: usingByok
                 ? byokReq.headers
                 : { 'Content-Type': 'application/json', Accept: 'text/event-stream' },

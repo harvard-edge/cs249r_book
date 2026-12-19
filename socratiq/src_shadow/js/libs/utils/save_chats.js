@@ -407,33 +407,8 @@ export function clearMessageContainer(shadowEle) {
 }
 
 
-// SEARCH FEATURES /////////////////////
-////////////////////////////////////////
-
-
-export async function listAllRows_search(dbName, storeName) {
-  const db = await openDB(dbName);
-  const transaction = db.transaction([storeName], "readonly");
-  const objectStore = transaction.objectStore(storeName);
-  const request = objectStore.openCursor();
-  const entries = [];
-
-  return new Promise((resolve, reject) => {
-    request.onsuccess = (event) => {
-      const cursor = event.target.result;
-      if (cursor) {
-        entries.push(cursor.value);
-        cursor.continue();
-      } else {
-        resolve(entries); // Done iterating
-      }
-    };
-
-    request.onerror = (event) => {
-      reject("Error in listing rows: " + event.target.errorCode);
-    };
-  });
-}
+// Keep the search API on the same cursor implementation as chat history.
+export {listAllRows as listAllRows_search};
 
 export async function searchChatsByText(searchText) {
   try {

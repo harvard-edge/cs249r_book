@@ -556,6 +556,14 @@ def section_anchors(V: Values) -> None:
         V.pct(f"AnchorTwoItlGap{name}Pct", q["gap_frac"], f"1 - floor / ITL ({where})")
         if q["gpu"] == "H100":
             V.num(f"AnchorTwoItlResidual{name}Ms", q["residual_ms"], f"ITL - floor ({where})", nd=1)
+    tp = ps.tp_decode_fixed_cost()
+    V.text("TpDecodeOldVersion", "0.6.4.post1", "paper/data/gpu-tp-decode/README.md")
+    V.text("TpDecodeNewVersion", "0.35.0", "paper/data/gpu-tp-decode/README.md")
+    for key, name in (("old", "Old"), ("new", "New")):
+        V.num(f"TpDecodeFixed{name}Ms", tp[key]["a_ms"], f"a_ms in {tp['source']}", nd=1)
+        V.num(f"TpDecodeWait{name}Ms", tp[key]["a_h_ms"], f"a_h_ms in {tp['source']}", nd=2)
+    V.pct("TpDecodeAllReducePct", tp["share"]["collective"],
+          "paper/data/gpu-tp-decode/profiles.csv: AllReduce share of the fixed GPU time, vLLM 0.35.0", nd=0)
     from mlsysim.engine.calibration import FRAMEWORK_LAYER_TAX_MS
     V.num("DefaultDispatchUs", H100.dispatch_tax.m_as("us"), "Hardware.Cloud.H100.dispatch_tax")
     V.num("DefaultLayerTaxUs", FRAMEWORK_LAYER_TAX_MS * 1000, "FRAMEWORK_LAYER_TAX_MS converted to microseconds")

@@ -267,9 +267,11 @@ class Engine:
             Explicit per-sample forward activation read+write bytes, overriding
             ``model.activation_traffic_bytes``. Scaled by pass count in training.
         layer_overhead_ms : float, default: cal.FRAMEWORK_LAYER_TAX_MS
-            Nonnegative per-layer host launch overhead in milliseconds (0.0 by
-            default for graph-captured/compiled execution). The solver charges
-            this once per layer per forward-equivalent pass, including recomputation.
+            Nonnegative extra time per layer in milliseconds, for work that the
+            compute and memory terms do not cover: host launch overhead in eager
+            execution, and GPU time that compiled graphs do not remove. The 0.0
+            default gives a lower bound. The solver charges this once per layer
+            per forward-equivalent pass, including recomputation.
         include_attention_flops : bool, default: False
             During Transformer training, model quadratic attention explicitly.
             Decoder-only models use causal attention. For an encoder with

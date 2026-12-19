@@ -1,3 +1,4 @@
+import {DAY_MS, localMidnightUTC} from '../../../../src_shared/calendar.mjs'
 // src_shadow\js\components\quiz\showQuizStats.js
 import {STORAGE_KEY_CHAPTERS} from '../../../configs/env_configs.js'
 import {getChapterProgress} from './quiz-storage.js'
@@ -549,54 +550,62 @@ function createStatsModal(shadowRoot) {
     return modal;
 }
 
-function processStatsData(stats) {
-    // Get last 7 days
-    const dates = [...new Array(7)].map((_, i) => {
-        const d = new Date();
-        d.setDate(d.getDate() - i);
-        return d.toISOString().split('T')[0];
-    }).reverse();
+export function processStatsData(stats, now = new Date()) {
+    const day = DAY_MS;
+    const today = localMidnightUTC(now);
+    const activity = new Map();
+    for (const stat of stats.allStats) {
+        const timestamp = new Date(stat.timestamp || stat.score?.timestamp || NaN);
+        const date = Number.isFinite(timestamp.getTime()) ? localMidnightUTC(timestamp) : Date.parse(stat.date);
+        if (!Number.isFinite(date) || date > today) continue;
+        const record = activity.get(date) || {count: 0, rateSum: 0};
+        record.count++;
+        if (stat.score.total > 0) record.rateSum += stat.score.correct / stat.score.total;
+        activity.set(date, record);
+    }
 
-    // Process daily stats
-    const dailyStats = dates.map(date => {
-        const dayStats = stats.allStats.filter(s => s.date === date);
+    // Limit the chart to a week, but use the entire history for streaks.
+    const dailyStats = Array.from({length: 7}, (_, index) => {
+        const date = today - (6 - index) * day;
+        const record = activity.get(date);
         return {
-            date,
-            count: dayStats.length,
-            correctRate: dayStats.length ? 
-                dayStats.reduce((sum, s) => sum + (s.score.correct / s.score.total), 0) / dayStats.length : 0
+            date: new Date(date).toISOString().slice(0, 10),
+            count: record?.count || 0,
+            correctRate: record ? record.rateSum / record.count : null,
         };
     });
-
-    // Calculate streaks
     let currentStreak = 0;
     let bestStreak = 0;
-    let tempStreak = 0;
-
-    dailyStats.forEach((day, i) => {
-        if (day.count > 0) {
-            tempStreak++;
-            if (i === dailyStats.length - 1) {
-                currentStreak = tempStreak;
-            }
-            if (tempStreak > bestStreak) {
-                bestStreak = tempStreak;
-            }
-        } else {
-            if (i < dailyStats.length - 1) {
-                tempStreak = 0;
-            }
-        }
-    });
+    let previous;
+    for (const date of [...activity.keys()].sort((a, b) => a - b)) {
+        currentStreak = date - previous === day ? currentStreak + 1 : 1;
+        bestStreak = Math.max(bestStreak, currentStreak);
+        previous = date;
+    }
+    // As in the reader, learners have until the end of today to continue.
+    if (previous < today - day) currentStreak = 0;
 
     return {
         dailyStats,
         currentStreak,
         bestStreak,
         totalQuizzes: stats.attempts,
-        avgScore: stats.totalQuestions > 0 ? ((stats.totalCorrect / stats.totalQuestions) * 100).toFixed(1) : '0.0'
+        avgScore: stats.totalQuestions > 0 ? ((stats.totalCorrect / stats.totalQuestions) * 100).toFixed(1) : null
     };
 }
+// No answers yet is different from answering every question incorrectly.
+export function successRateDisplay(avgScore) {
+    if (avgScore === null) {
+        return {labels: ['No quizzes yet'], data: [1], colors: ['#d5dce4'], average: '—'};
+    }
+    return {
+        labels: ['Correct', 'Incorrect'],
+        data: [Number(avgScore), 100 - avgScore],
+        colors: ['#8e1537', '#dfaab8'],
+        average: `${avgScore}%`,
+    };
+}
+
 function createCharts(shadowRoot, processedStats) {
     updateBadges(shadowRoot); 
     const { dailyStats } = processedStats;
@@ -607,14 +616,17 @@ function createCharts(shadowRoot, processedStats) {
             chartInstances.successRateChart.destroy();
             chartInstances.successRateChart = null;
         }
+        const success = successRateDisplay(processedStats.avgScore);
         const successCtx = shadowRoot.querySelector('#successRateChart').getContext('2d');
+        successCtx.canvas.setAttribute('aria-label', processedStats.avgScore === null
+            ? 'No quizzes yet' : 'Success rate ' + success.average);
         chartInstances.successRateChart = new Chart(successCtx, {
             type: 'doughnut',
             data: {
-                labels: ['Correct', 'Incorrect'],
+                labels: success.labels,
                 datasets: [{
-                    data: [processedStats.avgScore, 100 - processedStats.avgScore],
-                    backgroundColor: ['#8e1537', '#dfaab8'],
+                    data: success.data,
+                    backgroundColor: success.colors,
                     borderWidth: 0
                 }]
             },
@@ -622,6 +634,7 @@ function createCharts(shadowRoot, processedStats) {
                 responsive: true,
                 cutout: '70%',
                 plugins: {
+                    tooltip: {enabled: processedStats.avgScore !== null},
                     legend: {
                         position: 'bottom'
                     }
@@ -671,7 +684,7 @@ function createCharts(shadowRoot, processedStats) {
                 labels: dailyStats.map(d => d.date.slice(5)),
                 datasets: [{
                     label: 'Success Rate',
-                    data: dailyStats.map(d => (d.correctRate * 100).toFixed(1)),
+                    data: dailyStats.map(d => d.correctRate === null ? null : (d.correctRate * 100).toFixed(1)),
                     borderColor: '#8e1537',
                     tension: 0.3,
                     fill: false
@@ -692,10 +705,10 @@ function createCharts(shadowRoot, processedStats) {
         });
 
         // Update stat boxes
-        shadowRoot.querySelector('#currentStreak').textContent = `${processedStats.currentStreak} days`;
-        shadowRoot.querySelector('#bestStreak').textContent = `${processedStats.bestStreak} days`;
+        shadowRoot.querySelector('#currentStreak').textContent = `${processedStats.currentStreak} ${processedStats.currentStreak === 1 ? 'day' : 'days'}`;
+        shadowRoot.querySelector('#bestStreak').textContent = `${processedStats.bestStreak} ${processedStats.bestStreak === 1 ? 'day' : 'days'}`;
         shadowRoot.querySelector('#totalQuizzes').textContent = processedStats.totalQuizzes;
-        shadowRoot.querySelector('#avgScore').textContent = `${processedStats.avgScore}%`;
+        shadowRoot.querySelector('#avgScore').textContent = success.average;
 
     } catch (error) {
         console.error('Error creating charts:', error);
@@ -1067,6 +1080,10 @@ function adjustChartContainer(modal) {
 
 //   ADDING BADGES
 
+export function perfectQuizLabel(streak) {
+    return streak === 1 ? 'One perfect quiz' : `${streak} consecutive perfect quizzes`;
+}
+
 function updateBadges(shadowRoot) {
     const badgesContainer = shadowRoot.querySelector('#badges');
     const badgesPrompt = shadowRoot.querySelector('#badges-prompt');
@@ -1101,7 +1118,7 @@ function updateBadges(shadowRoot) {
     if (streak > (lastBadgeState.streak || 0)) {
         showPopover(
             shadowRoot, 
-            `🔥 New Streak Badge: ${streak} days!\nYou've maintained a perfect quiz score streak for ${streak} consecutive days!`, 
+            `🔥 ${perfectQuizLabel(streak)}!`,
             'success',
             4000
         );
@@ -1135,7 +1152,7 @@ function updateBadges(shadowRoot) {
         const streakBadge = document.createElement('div');
         streakBadge.className = 'streak-badge flex items-center justify-center w-6 h-6 rounded-full bg-blue-500 text-white text-xs font-bold cursor-help';
         streakBadge.textContent = streak;
-        const streakDescription = `${streak} Day Perfect Score Streak: Keep the momentum going!`;
+        const streakDescription = perfectQuizLabel(streak);
         streakBadge.title = streakDescription;
         
         // Add click handler for streak badge

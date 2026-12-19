@@ -82,3 +82,51 @@ def test_disabled_matrix_jobs_are_not_build_evidence():
     for build in jobs:
         build["steps"][0]["conclusion"] = "skipped"
     assert status.evaluate_volume_status(VOLUME, jobs + shared_gates())["message"] == "not validated"
+
+
+# 2026-12-18: publishing checks the run is still current right before each
+# push, retries from a fresh clone, and fails the step when it cannot finish.
+@pytest.fixture
+def gh_pages(monkeypatch, tmp_path):
+    """Stub the gh-pages side of publish_to_gh_pages(); returns call counts."""
+    monkeypatch.setattr(status, "REPO_ROOT", tmp_path)  # its cleanup deletes a clone dir there
+    calls = {"clone": 0, "push": 0}
+    monkeypatch.setattr(status, "clone_gh_pages", lambda *a: calls.__setitem__("clone", calls["clone"] + 1))
+    monkeypatch.setattr(status, "update_status_files", lambda *a, **k: ["vol1.json"])
+    monkeypatch.setattr(status, "commit_status", lambda *a: True)
+    return calls
+
+
+def publish():
+    return status.publish_to_gh_pages([], "a" * 40, "dev", "o/r", "t")
+
+
+def test_a_rejected_push_retries_from_a_fresh_clone_then_fails(monkeypatch, gh_pages):
+    monkeypatch.setattr(status.book_scope, "is_still_current", lambda *a: True)
+    outcomes = iter([False, True])
+    monkeypatch.setattr(status, "push_status", lambda *a: next(outcomes))
+    assert publish() is True
+    assert gh_pages["clone"] == 2
+    monkeypatch.setattr(status, "push_status", lambda *a: False)
+    assert publish() is False
+
+
+@pytest.mark.parametrize("freshness,result", [(False, True), (None, False)])
+def test_no_push_unless_the_run_is_still_current(monkeypatch, gh_pages, freshness, result):
+    monkeypatch.setattr(status.book_scope, "is_still_current", lambda *a: freshness)
+    monkeypatch.setattr(status, "push_status", lambda *a: pytest.fail("pushed"))
+    assert publish() is result
+
+
+def test_a_run_overtaken_between_attempts_stops(monkeypatch, gh_pages):
+    freshness = iter([True, False])
+    monkeypatch.setattr(status.book_scope, "is_still_current", lambda *a: next(freshness))
+    monkeypatch.setattr(status, "push_status", lambda *a: False)
+    assert publish() is True
+    assert gh_pages["clone"] == 2
+
+
+def test_every_volume_is_written(tmp_path):
+    names = status.update_status_files([], tmp_path)
+    assert names == [f"{v['key']}.json" for v in status.VOLUMES]
+    assert all((tmp_path / n).exists() for n in names)

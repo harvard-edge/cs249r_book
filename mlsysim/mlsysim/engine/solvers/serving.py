@@ -171,8 +171,11 @@ class ServingModel(ForwardModel):
             (``2 * L * d_attn * B * S^2`` at zero cached prefix) rather than full
             bidirectional ``S^2`` attention.
         layer_overhead_ms : float, default: cal.FRAMEWORK_LAYER_TAX_MS
-            Nonnegative per-layer host launch overhead in milliseconds (0.0 by
-            default for graph-captured execution).
+            Nonnegative extra time per layer in milliseconds, for work that the
+            compute and memory terms do not cover: host launch overhead in eager
+            execution, and GPU time that compiled graphs do not remove. The 0.0
+            default gives a lower bound. The solver charges this once per layer
+            per decode step.
 
         Returns
         -------
@@ -782,7 +785,11 @@ class ContinuousBatchingModel(ForwardModel):
         causal : bool, default: True
             Apply causal triangular self-attention masking during prefill.
         layer_overhead_ms : float, default: cal.FRAMEWORK_LAYER_TAX_MS
-            Nonnegative per-layer host launch overhead in milliseconds (0.0 by default).
+            Nonnegative extra time per layer in milliseconds, for work that the
+            compute and memory terms do not cover: host launch overhead in eager
+            execution, and GPU time that compiled graphs do not remove. The 0.0
+            default gives a lower bound. The solver charges this once per layer
+            per decode step.
 
         Returns
         -------

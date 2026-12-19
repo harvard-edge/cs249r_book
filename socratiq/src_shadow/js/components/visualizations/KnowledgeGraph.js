@@ -3,7 +3,7 @@ import { enableTooltip } from '../tooltip/tooltip.js';
 import { showPopover } from '../../libs/utils/utils.js';
 import { generateProgressReport } from '../progressReport/progressReport.js';
 import { getDBInstance } from '../../libs/utils/indexDb.js';
-import { getAllChapterMapEntries } from '../../libs/utils/tocExtractor.js';
+import { getAllChapterMapEntries, getTOCFromChapterMap } from '../../libs/utils/tocExtractor.js';
 import { escapeSidebarText } from '../../utils/sanitize.js';
 import { TAXONOMY_GROUPS, resolveChapterTaxonomy } from '../../../../src_shared/taxonomy-map.js';
 
@@ -180,32 +180,6 @@ export class KnowledgeGraph {
         // Get all TOC entries from chapterMap
         const allTOCEntries = await getAllChapterMapEntries();
         
-        // 🔍 DETAILED LOGGING: Log all chapterMap entries and their TOC content
-        // Uncomment below for detailed analysis
-        /*
-        console.group('📚 CHAPTERMAP DATA ANALYSIS');
-        allTOCEntries.forEach((entry, index) => {
-            console.log(`📖 Entry ${index + 1}:`, {
-                url: entry.url,
-                title: entry.title,
-                tocDataCount: entry.tocData ? entry.tocData.length : 0,
-                lastUpdated: entry.lastUpdated
-            });
-            
-            if (entry.tocData && entry.tocData.length > 0) {
-                console.log(`📋 TOC Content for "${entry.title}":`);
-                entry.tocData.forEach((tocItem, tocIndex) => {
-                    console.log(`  ${tocIndex + 1}. [Level ${tocItem.level}] ${tocItem.text}`);
-                    console.log(`     Content: "${tocItem.content ? tocItem.content.substring(0, 100) + '...' : 'NO CONTENT'}"`);
-                    console.log(`     Position: ${tocItem.position}, Index: ${tocItem.index}`);
-                });
-            } else {
-                console.log(`❌ No TOC data found for "${entry.title}"`);
-            }
-        });
-        console.groupEnd();
-        */
-        
         // Create root node
         const defaultExpanded = Boolean(forListView && typeof window !== 'undefined' && !Boolean(window.matchMedia?.('(max-width: 640px)')?.matches));
         const root = {
@@ -225,14 +199,6 @@ export class KnowledgeGraph {
         // For radial graph, limit for performance
         const MAX_PAGES = (showAllPages || forListView) ? allTOCEntries.length : 6;
         allTOCEntries.slice(0, MAX_PAGES).forEach(pageEntry => {
-        // LOG: Check pageEntry structure and tocData
-        console.log('🔍 PROCESSING PAGE ENTRY:', pageEntry.title);
-        console.log('  - tocData length:', pageEntry.tocData ? pageEntry.tocData.length : 0);
-        if (pageEntry.tocData && pageEntry.tocData[0]) {
-            console.log('  - First tocData item:', pageEntry.tocData[0]);
-            console.log('  - Has content:', 'content' in pageEntry.tocData[0]);
-        }
-            
             const pageNode = {
                 name: pageEntry.title,
                 children: [],
@@ -1098,16 +1064,6 @@ export class KnowledgeGraph {
                 const nameElement = quizItem.querySelector('div[style*="font-weight: 500"]');
                 const label = nameElement ? nameElement.textContent.trim() : 'Unknown';
                 
-                console.log('Extracted node data:', {
-                    id: nodeId,
-                    label: label,
-                    content: content.substring(0, 100) + '...', // Log first 100 chars
-                    pageUrl: pageUrl,
-                    domain: domain,
-                    level: level,
-                    position: position
-                });
-                
                 return {
                     id: nodeId,
                     label: label,
@@ -1119,7 +1075,6 @@ export class KnowledgeGraph {
                 };
             });
 
-            console.log('Selected nodes data extracted from sidebar:', selectedNodesData);
 
             if (selectedNodesData.length === 0) {
                 console.error('No valid selected nodes found');
@@ -1148,8 +1103,6 @@ export class KnowledgeGraph {
                 .map(source => `## ${source.label}\n\n${source.content}`)
                 .join('\n\n---\n\n');
 
-            console.log('Generated quiz prompt text:', quizPromptText);
-            console.log('Content with sources:', contentWithSources);
 
             const event = new CustomEvent('aiActionCompleted', {
                 detail: {
@@ -2579,7 +2532,6 @@ export class KnowledgeGraph {
     }
 
     selectNodeForQuiz(node) {
-        console.log('selectNodeForQuiz called with node:', node);
         console.log('Current sidebar dictionary size:', this.sidebarNodes.size);
         
         // Add the node to quiz selection if not already selected
@@ -2600,15 +2552,6 @@ export class KnowledgeGraph {
             console.log('Item already exists, returning');
             return; // Already added
         }
-        
-        // Log node data being added to sidebar
-        console.log('Adding node to sidebar:', {
-            id: node.id,
-            name: node.name || node.label,
-            content: node.content ? node.content.substring(0, 100) + '...' : 'No content',
-            pageUrl: node.pageUrl,
-            level: node.level
-        });
         
         // Create a new item for the quiz selection list
         const quizItem = document.createElement('div');
@@ -2652,7 +2595,6 @@ export class KnowledgeGraph {
         console.log('  - Node ID:', node.id);
         console.log('  - Node Name:', node.name || node.label);
         console.log('  - Content Length:', node.content ? node.content.length : 0);
-        console.log('  - Content Preview:', node.content ? node.content.substring(0, 50) + '...' : 'NO CONTENT');
         console.log('  - Page URL:', pageUrl);
         console.log('  - Domain:', domain);
         console.log('  - Level:', node.level);
@@ -2998,63 +2940,16 @@ export class KnowledgeGraph {
                         console.log('Using node.chapter as chapterKey:', chapterKey);
                     }
                     
-                    console.log(`Looking for chapterMap data with key: ${chapterKey}`);
-                    const chapterMapData = await dbManager.getByKey('chapterMap', chapterKey);
-
-                    if (!chapterMapData) {
-                        console.log(`No chapterMap data found for chapter ${chapterKey} - you may need to visit this chapter first`);
-                        
-                        // Try to find chapterMap entries that might match
-                        const allChapterMapEntries = await dbManager.getAll('chapterMap');
-                        console.log('Available chapterMap entries:', allChapterMapEntries.map(entry => ({
-                            url: entry.url,
-                            title: entry.title,
-                            domain: entry.domain
-                        })));
-                        continue;
-                    }
-
-                    console.log('Retrieved chapterMap data:', chapterMapData);
-                    
-                    // 🔍 DETAILED LOGGING: Log the TOC data structure and content
-                    console.log(`📚 Processing TOC for "${chapterMapData.title}" (${chapterMapData.tocData ? chapterMapData.tocData.length : 0} entries)`);
-                    // Uncomment below for detailed TOC analysis
-                    /*
-                    console.group(`📚 TOC DATA ANALYSIS for "${chapterMapData.title}"`);
-                    console.log('📊 ChapterMap Entry Details:', {
-                        url: chapterMapData.url,
-                        originalUrl: chapterMapData.originalUrl,
-                        title: chapterMapData.title,
-                        tocDataCount: chapterMapData.tocData ? chapterMapData.tocData.length : 0,
-                        lastUpdated: chapterMapData.lastUpdated
-                    });
-                    
-                    if (chapterMapData.tocData && chapterMapData.tocData.length > 0) {
-                        console.log('📋 Full TOC Data Structure:');
-                        chapterMapData.tocData.forEach((tocItem, index) => {
-                            console.log(`  ${index + 1}. [Level ${tocItem.level}] "${tocItem.text}"`);
-                            console.log(`     ID: ${tocItem.id}`);
-                            console.log(`     Position: ${tocItem.position}`);
-                            console.log(`     Index: ${tocItem.index}`);
-                            console.log(`     Content Length: ${tocItem.content ? tocItem.content.length : 0} chars`);
-                            console.log(`     Content Preview: "${tocItem.content ? tocItem.content.substring(0, 150) + '...' : 'NO CONTENT'}"`);
-                            console.log(`     Content Full: "${tocItem.content || 'NO CONTENT'}"`);
-                            console.log('     ---');
-                        });
-                    } else {
-                        console.log('❌ No TOC data found in chapterMap entry');
-                    }
-                    console.groupEnd();
-                    */
+                    const chapterMapData = await getTOCFromChapterMap(chapterKey);
+                    if (!chapterMapData?.tocData.length) continue;
 
                     if (node.type === 'chapter') {
                         // For chapter nodes, use the page title and URL
-                        const content = `Chapter: ${chapterMapData.title}\nURL: ${chapterMapData.originalUrl || chapterMapData.url}`;
+                        const content = `Chapter: ${chapterMapData.title}\nURL: ${chapterMapData.url}`;
                         summaries.push({
                             title: node.label,
                             content: content
                         });
-                        console.log('Added chapter content:', content);
                     } else if (node.type === 'section') {
                         // 🔍 DETAILED LOGGING: Section content matching process
                         console.log(`🔍 Matching section "${node.label}"`);
@@ -3084,14 +2979,13 @@ export class KnowledgeGraph {
                                 id: tocEntry.id,
                                 contentLength: tocEntry.content ? tocEntry.content.length : 0
                             });
-                            console.log('📄 TOC Entry Content:', tocEntry.content);
                             */
                             
                             let content = tocEntry.content;
                             
                             // If no content, use URL fallback
                             if (!content || content.trim() === '') {
-                                content = `Section: ${tocEntry.text}\nURL: ${chapterMapData.originalUrl || chapterMapData.url}`;
+                                content = `Section: ${tocEntry.text}\nURL: ${chapterMapData.url}`;
                                 console.log('⚠️ Using URL fallback (no content):', tocEntry.text);
                             } else {
                                 console.log('✅ Using content snippet:', tocEntry.text);
@@ -3114,7 +3008,7 @@ export class KnowledgeGraph {
                             });
                             */
                             
-                            const content = `Section: ${node.label}\nURL: ${chapterMapData.originalUrl || chapterMapData.url}`;
+                            const content = `Section: ${node.label}\nURL: ${chapterMapData.url}`;
                             summaries.push({
                                 title: node.label,
                                 content: content
@@ -3134,7 +3028,6 @@ export class KnowledgeGraph {
             return [];
         }
         
-        console.log('Final summaries:', summaries);
         return summaries;
     }
 }

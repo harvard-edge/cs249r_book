@@ -8,8 +8,12 @@ on:
       - 'binder/tools/scripts/socratiQ/bundle.js'
       - 'books/config/_quarto-html-vol*.yml'
       - 'binder/tests/test_socratiq_html_integration.py'
-      - '.github/workflows/socratiq-validate.yml'
-      - '.github/workflows/socratiq-publish-live.yml'
+      - '.github/workflows/socratiq-*.yml'
+      - 'books/shared/frontmatter/socratiq/**'
+      - '.github/workflows/book-preview-dev.yml'
+      - '.github/workflows/book-publish-live.yml'
+      - '.github/workflows/infra-cloudflare-purge.yml'
+      - '.github/workflows/site-publish-live.yml'
   # The author merges locally and pushes dev, which never opens a pull
   # request, so these checks also run on pushes to dev.
   push:
@@ -20,8 +24,13 @@ on:
       - 'binder/tools/scripts/socratiQ/bundle.js'
       - 'books/config/_quarto-html-vol*.yml'
       - 'binder/tests/test_socratiq_html_integration.py'
-      - '.github/workflows/socratiq-validate.yml'
-      - '.github/workflows/socratiq-publish-live.yml'
+      - '.github/workflows/socratiq-*.yml'
+      - 'books/shared/frontmatter/socratiq/**'
+      - '.github/workflows/book-preview-dev.yml'
+      - '.github/workflows/book-publish-live.yml'
+      - '.github/workflows/infra-cloudflare-purge.yml'
+      - '.github/workflows/site-publish-live.yml'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -33,6 +42,8 @@ jobs:
     timeout-minutes: 60  # no recorded runs; npm builds + Playwright on 3 browsers + Quarto, generous buffer
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
@@ -44,11 +55,16 @@ jobs:
         working-directory: socratiq
       - run: npm run build:vite
         working-directory: socratiq
+      - name: Package and verify versioned browser component
+        working-directory: socratiq
+        run: |
+          npm run package:component
+          npm run verify:component
       - name: Check published bundles match source
         run: |
           git ls-files --error-unmatch books/shared/assets/scripts/socratiq/reader.js
           git ls-files --error-unmatch books/shared/assets/scripts/socratiq/study.js
-          git diff --exit-code -- books/shared/assets/scripts/socratiq binder/tools/scripts/socratiQ/bundle.js
+          git diff --exit-code --stat -- books/shared/assets/scripts/socratiq binder/tools/scripts/socratiQ/bundle.js
       - run: npx playwright install --with-deps chromium webkit firefox
         working-directory: socratiq
       - name: Check transport, storage, study workflows, and lazy integration
@@ -67,19 +83,41 @@ jobs:
           WRANGLER_SEND_METRICS: 'false'
       - run: npm run test:reader:browser
         working-directory: socratiq
+      - run: npm run test:progress
+        env:
+          SOCRATIQ_READER_BROWSER: webkit
+        working-directory: socratiq
+      - name: Verify learner journeys in Firefox
+        run: npm run test:progress
+        working-directory: socratiq
+        env:
+          SOCRATIQ_READER_BROWSER: firefox
       - name: Check study storage transactions in WebKit
-        run: node --test --test-concurrency=1 tests/night-storage.test.mjs tests/night-settings-browser.test.mjs tests/night-quiz-storage.test.mjs
+        run: node --test --test-concurrency=1 tests/night-storage.test.mjs tests/night-settings-browser.test.mjs tests/night-quiz-storage.test.mjs tests/study-deck-preservation.test.mjs tests/study-graph-privacy.test.mjs tests/study-section-scope.test.mjs tests/study-stats.test.mjs tests/study-grading.test.mjs tests/league.test.mjs
         working-directory: socratiq
         env:
           SOCRATIQ_TEST_BROWSER: webkit
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Verify isolated component deployment on temporary sites
+        run: python3 -m unittest discover -s socratiq/tests -p 'test_deploy*.py'
       - uses: quarto-dev/quarto-actions/setup@v2
         with:
           version: release  # latest stable Quarto, resolved when the job runs
       - run: python -m pip install pytest PyYAML
       - run: python -m pytest -q binder/tests/test_socratiq_html_integration.py --confcutdir=binder/tests
+      - name: Retain the browser matrix and release manifest
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: socratiq-validation-${{ github.sha }}
+          path: |
+            /tmp/socratiq-independent-user-qa/manifest.json
+            /tmp/socratiq-independent-user-qa/*/receipt.json
+            socratiq/dist/component/release.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Preserve browser failure evidence
         if: failure()
         uses: actions/upload-artifact@v7

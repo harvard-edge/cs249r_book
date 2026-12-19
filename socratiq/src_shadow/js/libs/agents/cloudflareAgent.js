@@ -2,8 +2,8 @@ import { TokenCounter } from "../utils/tokenCounter.js";
 import { CustomAPIAdapter } from "./custom-api-adapter.js";
 import { WORKER_URL_AI, WORKER_URL_AI_STREAM, PROVIDER_MODELS, DEFAULT_PROVIDER, MAX_OUTPUT_TOKENS } from "../../../configs/env_configs.js";
 import { SHARED_PROVIDER } from '../../../../src_shared/provider-config.js';
-import { readLearnerPreferences } from '../../../../src_reader/preferences.js';
-import { withLearnerCalibration } from '../../../../src_reader/calibration.mjs';
+import { readLearnerPreferences } from '../../../../src_shared/preferences.js';
+import { withLearnerCalibration } from '../../../../src_shared/calibration.mjs';
 
 // Provider configs are now centrally managed in src_shadow/configs/env_configs.js
 const providerConfigs = PROVIDER_MODELS;
@@ -41,140 +41,73 @@ function validateCompletion(result) {
   }
 }
 
-// Call provider with single response
-async function callProviderSingle(prompt, provider = DEFAULT_PROVIDER, signal, suppliedMessages, learnerPreferences) {
+// The endpoint follows the requested transport. A provider can still require
+// a non-streaming payload and return JSON through the streaming endpoint.
+async function sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, streaming}) {
   provider = provider.toUpperCase();
   const config = providerConfigs[provider];
-  
-  if (!config) {
-    throw new Error(`Unknown provider: ${provider}`);
-  }
+  if (!config) throw new Error(`Unknown provider: ${provider}`);
 
-  // Preserve caller policy and conversation order. The gateway validates size;
-  // truncating arbitrary messages here could remove part of a system policy.
-  const messages = withLearnerCalibration(suppliedMessages?.length ? suppliedMessages : [{ role: "user", content: prompt }], learnerPreferences ?? readLearnerPreferences());
-
-  // Check token count and optimize if needed
-  TokenCounter.logTokenUsage(messages, `${provider} Single Request`);
-  
+  // Only truncate a legacy prompt. Never remove part of a supplied system
+  // policy or reorder the conversation while applying learner preferences.
+  const messages = withLearnerCalibration(
+    suppliedMessages?.length ? suppliedMessages : [{role: 'user', content: prompt}],
+    learnerPreferences ?? readLearnerPreferences()
+  );
+  TokenCounter.logTokenUsage(messages, `${provider} ${streaming ? 'Streaming' : 'Single'} Request`);
   if (TokenCounter.wouldExceedLimit(messages, TokenCounter.getSafeGroqLimit())) {
     console.warn(`[TOKEN_WARNING] Request too large for ${provider}, attempting to optimize...`);
-    
-    // For large prompts, try to split or truncate
-    if (!suppliedMessages?.length && prompt.length > 15000) { // Only truncate the legacy plain prompt.
+    if (!suppliedMessages?.length && prompt.length > 15000) {
       messages[messages.length - 1].content = prompt.substring(0, 15000) + "\n\n[Content truncated due to size limits]";
     }
   }
 
+  const apiUrl = getApiUrl(streaming);
+  const targetUrl = getTargetUrl(provider);
+  const response = await fetch(`${apiUrl}?url=${encodeURIComponent(targetUrl)}&provider=${provider.toLowerCase()}`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      messages,
+      model: config.model,
+      max_tokens: MAX_OUTPUT_TOKENS,
+      temperature: config.temperature || 0.7,
+      top_p: config.top_p || 0.9,
+      stream: streaming && config.stream !== false,
+    }),
+    signal,
+  });
+  if (response.ok) return response;
+  if (response.status === 429) {
+    throw new Error(`Rate limit exceeded for ${provider}. Please try again in a moment or reduce your request size.`);
+  }
+  throw new Error(`${provider} failed with status ${response.status}: ${response.statusText}`);
+}
+
+async function readProviderJSON(response) {
+  const result = await response.json();
+  validateCompletion(result);
+  if (result.error) throw new Error(result.error.message || result.error.code || 'Provider returned an error');
+  const content = serializeResponse(result);
+  if (!content) throw new Error('No content received from provider');
+  return content;
+}
+
+async function callProviderSingle(prompt, provider = DEFAULT_PROVIDER, signal, suppliedMessages, learnerPreferences) {
   try {
-    const apiUrl = getApiUrl(false);
-    const targetUrl = getTargetUrl(provider);
-    
-    const response = await fetch(`${apiUrl}?url=${encodeURIComponent(targetUrl)}&provider=${provider.toLowerCase()}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        messages,
-        model: config.model,
-        max_tokens: MAX_OUTPUT_TOKENS,
-        temperature: config.temperature || 0.7,
-        top_p: config.top_p || 0.9,
-        stream: false,
-      }),
-      signal,
-    });
-
-    if (!response.ok) {
-      // Handle rate limit errors specifically
-      if (response.status === 429) {
-        const errorText = await response.text();
-        console.error(`[RATE_LIMIT] ${provider} rate limit exceeded:`, errorText);
-        throw new Error(`Rate limit exceeded for ${provider}. Please try again in a moment or reduce your request size.`);
-      }
-      throw new Error(`${provider} failed with status ${response.status}: ${response.statusText}`);
-    }
-
-    const result = await response.json();
-    validateCompletion(result);
-    if (result.error) throw new Error(result.error.message || result.error.code || 'Provider returned an error');
-    const content = serializeResponse(result, false);
-    if (!content) throw new Error('No content received from provider');
-    return content;
-    
+    const response = await sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, streaming:false});
+    return await readProviderJSON(response);
   } catch (error) {
-    console.error("Error in callProviderSingle:", error);
-    if (error.name === "AbortError") {
-      throw new Error("Request was cancelled");
-    }
+    if (error.name === 'AbortError') throw new Error('Request was cancelled');
     throw error;
   }
 }
 
-// Call provider with streaming response
 async function* callProviderStream(prompt, provider = DEFAULT_PROVIDER, signal, suppliedMessages, learnerPreferences) {
-  provider = provider.toUpperCase();
-  const config = providerConfigs[provider];
-  
-  if (!config) {
-    throw new Error(`Unknown provider: ${provider}`);
-  }
-
-  // Preserve caller policy and conversation order. The gateway validates size;
-  // truncating arbitrary messages here could remove part of a system policy.
-  const messages = withLearnerCalibration(suppliedMessages?.length ? suppliedMessages : [{ role: "user", content: prompt }], learnerPreferences ?? readLearnerPreferences());
-
-  // Check token count and optimize if needed
-  TokenCounter.logTokenUsage(messages, `${provider} Streaming Request`);
-  
-  if (TokenCounter.wouldExceedLimit(messages, TokenCounter.getSafeGroqLimit())) {
-    console.warn(`[TOKEN_WARNING] Request too large for ${provider}, attempting to optimize...`);
-    
-    // For large prompts, try to split or truncate
-    if (!suppliedMessages?.length && prompt.length > 15000) { // Only truncate the legacy plain prompt.
-      messages[messages.length - 1].content = prompt.substring(0, 15000) + "\n\n[Content truncated due to size limits]";
-    }
-  }
-
   try {
-    const apiUrl = getApiUrl(true);
-    const targetUrl = getTargetUrl(provider);
-    
-    const response = await fetch(`${apiUrl}?url=${encodeURIComponent(targetUrl)}&provider=${provider.toLowerCase()}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        messages,
-        model: config.model,
-        max_tokens: MAX_OUTPUT_TOKENS,
-        temperature: config.temperature || 0.7,
-        top_p: config.top_p || 0.9,
-        stream: config.stream !== false,
-      }),
-      signal,
-    });
-
-    if (!response.ok) {
-      // Handle rate limit errors specifically
-      if (response.status === 429) {
-        const errorText = await response.text();
-        console.error(`[RATE_LIMIT] ${provider} rate limit exceeded:`, errorText);
-        throw new Error(`Rate limit exceeded for ${provider}. Please try again in a moment or reduce your request size.`);
-      }
-      throw new Error(`${provider} failed with status ${response.status}: ${response.statusText}`);
-    }
-
-    // Providers configured without streaming return a normal JSON response.
+    const response = await sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, streaming:true});
     if (response.headers.get('content-type')?.includes('application/json')) {
-      const result = await response.json();
-      validateCompletion(result);
-      if (result.error) throw new Error(result.error.message || result.error.code || 'Provider returned an error');
-      const content = serializeResponse(result);
-      if (!content) throw new Error('No content received from provider');
-      yield content;
+      yield await readProviderJSON(response);
       return;
     }
     if (!response.body) throw new Error('Provider returned no response body');
@@ -219,10 +152,7 @@ async function* callProviderStream(prompt, provider = DEFAULT_PROVIDER, signal, 
     }
 
   } catch (error) {
-    console.error("Error in callProviderStream:", error);
-    if (error.name === "AbortError") {
-      throw new Error("Request was cancelled");
-    }
+    if (error.name === 'AbortError') throw new Error('Request was cancelled');
     throw error;
   }
 }
@@ -406,32 +336,16 @@ async function* callCloudflareAgent(
  * @returns {Object} OpenAI-compatible request format
  */
 function translateLegacyQuizFormat(legacyParams) {
-  // Optimize the quote content to prevent token limit issues
+  // Preserve decimals, formulas and URLs verbatim. Prefer a whitespace
+  // boundary near the cap when the final token would otherwise be split.
   let optimizedQuote = legacyParams.quote;
-  
-  // If quote is too long, truncate it intelligently
-  if (optimizedQuote && optimizedQuote.length > 10000) {
-    
-    // Try to truncate at sentence boundaries
-    const sentences = optimizedQuote.split(/[.!?]+/);
-    let truncatedQuote = '';
-    
-    for (const sentence of sentences) {
-      const testQuote = truncatedQuote + sentence + '. ';
-      if (testQuote.length > 10000) {
-        break;
-      }
-      truncatedQuote = testQuote;
-    }
-    
-    if (truncatedQuote.trim()) {
-      optimizedQuote = truncatedQuote.trim() + '\n\n[Chapter section truncated due to size limits]';
-    } else {
-      // Fallback: hard truncate
-      optimizedQuote = optimizedQuote.substring(0, 10000) + '\n\n[Chapter section truncated due to size limits]';
-    }
+  if (optimizedQuote?.length > 10000) {
+    const prefix = optimizedQuote.slice(0, 10000);
+    const boundary = Math.max(prefix.lastIndexOf(' '), prefix.lastIndexOf('\n'));
+    optimizedQuote = (boundary > 9000 ? prefix.slice(0, boundary) : prefix)
+      + '\n\n[Chapter section truncated due to size limits]';
   }
-  
+
   // Combine prompt and optimized quote into a single content string
   const fullPrompt = `${legacyParams.prompt}\n\nCHAPTER SECTION: ${optimizedQuote}`;
   
@@ -449,136 +363,40 @@ function translateLegacyQuizFormat(legacyParams) {
   };
 }
 
-/**
- * Parse quiz response to extract JSON array from AI response
- * @param {Object} response - Full OpenAI response object
- * @param {Object} context - Context data from viewport capture
- * @returns {Array} Parsed questions array
- */
+// Keep page metadata local even when the provider supplies a source reference.
+function annotateQuestion(question, index, context) {
+  if (!question.sourceReference || question.sourceReference.includes('not provided by AI')) {
+    const source = context ? `"${context.title}"` : 'the current page section';
+    question.sourceReference = `Based on content from ${source} (Question ${index + 1})`;
+  }
+  question.sourceLabel = context ? context.title : 'Current Page Section';
+  question.sourceUrl = context ? context.url : window.location.href;
+  question.sourcePosition = context ? (context.position?.scrollY || 0) : window.scrollY;
+
+  if (!Array.isArray(question.answers)) return;
+  for (const answer of question.answers) {
+    answer.explanation ||= answer.correct ? 'This is the correct answer.' : 'This is not the correct answer.';
+  }
+}
+
+// Fenced and plain JSON share the same question schema. Preserve the legacy
+// response envelope on failure without logging private prompts or quiz text.
 function parseQuizResponse(response, context = null) {
   try {
-    
-    // Extract content from the response
-    const content = response.choices?.[0]?.message?.content || response.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('');
-    if (!content) {
-      console.error('No content found in response:', response);
-      throw new Error('No content found in response');
+    const content = response.choices?.[0]?.message?.content ||
+      response.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('');
+    if (!content) return response;
+    const fenced = content.match(/```json\s*([\s\S]*?)\s*```/);
+    const json = (fenced ? fenced[1] : content).trim();
+    if (!fenced && !json.startsWith('{') && !json.startsWith('[')) return response;
+    const parsed = JSON.parse(json);
+    const questions = parsed.questions || parsed;
+    if (Array.isArray(questions)) {
+      questions.forEach((question, index) => annotateQuestion(question, index, context));
     }
-
-
-    // Look for JSON code block in the content
-    const jsonMatch = content.match(/```json\s*([\s\S]*?)\s*```/);
-    if (jsonMatch) {
-      const jsonString = jsonMatch[1].trim();
-      const parsed = JSON.parse(jsonString);
-      
-      // Ensure each question has sourceReference field
-      const questions = parsed.questions || parsed;
-      if (Array.isArray(questions)) {
-        questions.forEach((q, index) => {
-          // Always ensure sourceReference exists and is meaningful
-          if (!q.sourceReference || q.sourceReference.includes('not provided by AI')) {
-            // Generate a more meaningful source reference using context data
-            if (context) {
-              q.sourceReference = `Based on content from "${context.title}" (Question ${index + 1})`;
-              q.sourceLabel = context.title;
-              q.sourceUrl = context.url;
-              q.sourcePosition = context.position?.scrollY || 0;
-            } else {
-              q.sourceReference = `Based on content from the current page section (Question ${index + 1})`;
-              q.sourceLabel = "Current Page Section";
-              q.sourceUrl = window.location.href;
-              q.sourcePosition = window.scrollY;
-            }
-          } else {
-            // AI provided sourceReference, but ensure we have the metadata
-            if (context) {
-              q.sourceLabel = context.title;
-              q.sourceUrl = context.url;
-              q.sourcePosition = context.position?.scrollY || 0;
-            } else {
-              q.sourceLabel = "Current Page Section";
-              q.sourceUrl = window.location.href;
-              q.sourcePosition = window.scrollY;
-            }
-          }
-          
-          // Ensure all answers have explanations
-          if (q.answers && Array.isArray(q.answers)) {
-            q.answers.forEach((answer, answerIndex) => {
-              if (!answer.explanation) {
-                answer.explanation = answer.correct ? 
-                  "This is the correct answer." : 
-                  "This is not the correct answer.";
-              }
-            });
-          }
-        });
-      }
-      
-      return questions;
-    }
-
-    // If no code block found, try to parse the entire content as JSON
-    const trimmedContent = content.trim();
-    if (trimmedContent.startsWith('{') || trimmedContent.startsWith('[')) {
-      const parsed = JSON.parse(trimmedContent);
-      const questions = parsed.questions || parsed;
-      
-      if (Array.isArray(questions)) {
-        questions.forEach((q, index) => {
-          // Always ensure sourceReference exists and is meaningful
-          if (!q.sourceReference || q.sourceReference.includes('not provided by AI')) {
-            // Generate a more meaningful source reference using context data
-            if (context) {
-              q.sourceReference = `Based on content from "${context.title}" (Question ${index + 1})`;
-              q.sourceLabel = context.title;
-              q.sourceUrl = context.url;
-              q.sourcePosition = context.position?.scrollY || 0;
-            } else {
-              q.sourceReference = `Based on content from the current page section (Question ${index + 1})`;
-              q.sourceLabel = "Current Page Section";
-              q.sourceUrl = window.location.href;
-              q.sourcePosition = window.scrollY;
-            }
-          } else {
-            // AI provided sourceReference, but ensure we have the metadata
-            if (context) {
-              q.sourceLabel = context.title;
-              q.sourceUrl = context.url;
-              q.sourcePosition = context.position?.scrollY || 0;
-            } else {
-              q.sourceLabel = "Current Page Section";
-              q.sourceUrl = window.location.href;
-              q.sourcePosition = window.scrollY;
-            }
-          }
-          
-          // Ensure all answers have explanations
-          if (q.answers && Array.isArray(q.answers)) {
-            q.answers.forEach((answer, answerIndex) => {
-              if (!answer.explanation) {
-                answer.explanation = answer.correct ? 
-                  "This is the correct answer." : 
-                  "This is not the correct answer.";
-              }
-            });
-          }
-        });
-      }
-      
-      return questions;
-    }
-
-    // If all else fails, return the original response
+    return questions;
+  } catch {
     console.warn('Could not parse quiz response, returning original response');
-    console.warn('Content that failed to parse:', content);
-    return response;
-    
-  } catch (error) {
-    console.error('Error parsing quiz response:', error);
-    console.error('Response that caused error:', response);
-    // Return the original response as fallback
     return response;
   }
 }

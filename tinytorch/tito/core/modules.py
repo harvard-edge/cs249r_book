@@ -6,7 +6,10 @@ is the part of it whose folder is in src/ now. A missing folder is reported by
 name (missing_module_sources), never silently skipped.
 """
 
+import itertools
+import shutil
 from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -51,6 +54,61 @@ def student_notebook_path(project_root: Path, module_name: str) -> Path:
     """A student's notebook for a module folder: modules/01_tensor/tensor.ipynb."""
     short_name = module_name.split("_", 1)[-1]
     return Path(project_root) / "modules" / module_name / f"{short_name}.ipynb"
+
+
+def announce_backup(project_root: Path, backup: Path, console) -> None:
+    """Tell the student where their previous notebook went."""
+    rel = backup.relative_to(project_root).as_posix()
+    console.print(f"[dim]💾 Your previous notebook is kept as {rel}[/dim]")
+
+
+def back_up_student_notebook(project_root: Path, module_name: str, console,
+                             unchanged: str = "nothing was changed",
+                             announce: bool = True) -> Tuple[bool, Optional[Path]]:
+    """Copy the student's notebook aside before a command rebuilds it.
+
+    Returns (ok, backup): (True, the copy), (True, None) when there is no
+    notebook to keep, or (False, None) when the copy failed, after saying so;
+    ``unchanged`` finishes that message with what the caller left untouched.
+    With announce=False the caller says where the copy is (announce_backup),
+    if it keeps it.
+
+    Every command that recreates a notebook from src/ calls this first, so the
+    student's work is never lost silently. The copy (tensor.ipynb.backup-<time>)
+    sits next to the notebook; it doesn't end in .ipynb, so nothing that looks
+    for the module's notebook picks it up. The name is claimed with an
+    exclusive create, so two backups in the same second (even from two tito
+    processes) get -2, -3, ... instead of one overwriting the other.
+    """
+    notebook = student_notebook_path(project_root, module_name)
+    if not notebook.exists():
+        return True, None
+    stem = f"{notebook.name}.backup-{datetime.now():%Y%m%d-%H%M%S}"
+    backup = None
+    try:
+        for n in itertools.count(1):
+            candidate = notebook.with_name(stem if n == 1 else f"{stem}-{n}")
+            try:
+                with open(candidate, "xb"):
+                    pass
+            except FileExistsError:
+                continue
+            backup = candidate
+            break
+        shutil.copyfile(notebook, backup)
+        shutil.copystat(notebook, backup)
+    except OSError as e:
+        console.print(f"[red]❌ Could not back up {notebook.name} ({e}); {unchanged}.[/red]")
+        if backup is not None:
+            try:
+                backup.unlink(missing_ok=True)  # our own empty or partial copy
+            except OSError:
+                rel = backup.relative_to(project_root).as_posix()
+                console.print(f"[yellow]⚠️  An incomplete copy was left at {rel}; you can delete it.[/yellow]")
+        return False, None
+    if announce:
+        announce_backup(project_root, backup, console)
+    return True, backup
 
 
 def curriculum_mapping() -> Dict[str, str]:

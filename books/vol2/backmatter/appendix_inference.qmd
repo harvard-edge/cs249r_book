@@ -75,6 +75,8 @@ $$\mathbb{E}[\BatchFormationDelay \mid \text{full}] = \frac{1}{2}\mathbb{E}[\Sub
 
 $$\mathbb{E}[\BatchFormationDelay \mid \TriggeredWindowArrivalCount=\RealizedArrivalCount,\ \text{timeout}] = \frac{\BatchingWindow}{2}\left(1+\frac{1}{\RealizedArrivalCount+1}\right), \qquad 0 \leq \RealizedArrivalCount< \BatchFillArrivalCount$$
 
+For a full batch, the $\BatchFillArrivalCount$th subsequent arrival closes the batch at $\SubsequentArrivalTime_k$ and the earlier Poisson arrivals fall uniformly across the fill duration, so the trigger request waits $\SubsequentArrivalTime_k$, the last arrival waits zero, the intermediate arrivals average $\SubsequentArrivalTime_k/2$, and the average wait across the batch is $\SubsequentArrivalTime_k/2$. For a timeout batch, the trigger request waits the entire window $\BatchingWindow$ while each of the $\RealizedArrivalCount$ subsequent arrivals averages $\BatchingWindow/2$, giving $(\BatchingWindow/2)(1 + 1/(\RealizedArrivalCount+1))$, which reaches the full timeout $\BatchingWindow$ when $\RealizedArrivalCount=0$.
+
 Weighting each batch outcome by its realized request count gives the mean delay of a randomly selected request. This weighted average accounts for the fact that larger batches contain a proportionally larger share of the arriving queries:
 
 $$\mathbb{E}[\BatchFormationDelay] = \frac{\begin{gathered}
@@ -338,12 +340,12 @@ class GPT3ServingResults:
 
 Four operational regimes emerge across these batch sizes:
 
-1. **Unstable regime (batch sizes 1 to `{python} PrefillServing.b_last_unstable_str`)**\index{Batching!stability threshold}: Utilization exceeds 100 percent, so the system cannot keep up with arrivals and queues grow without bound. The stability boundary of @eq-stability-threshold, $\MinimumStableBatchSize\approx$ `{python} PrefillServing.b_stab_str`, lies between the last unstable batch size, `{python} PrefillServing.b_last_unstable_str`, and the first stable one, `{python} PrefillServing.b_first_stable_str`.
+1. **Unstable regime (batch sizes 1 to `{python} PrefillServing.b_last_unstable_str`)**\index{Batching!stability threshold}: Utilization exceeds 100 percent, so the system cannot keep up with arrivals and queues grow without bound. The stability boundary (derived as @eq-stability-threshold in Step 2 below), $\MinimumStableBatchSize\approx$ `{python} PrefillServing.b_stab_str`, lies between the last unstable batch size, `{python} PrefillServing.b_last_unstable_str`, and the first stable one, `{python} PrefillServing.b_first_stable_str`.
 2. **Utilization-target threshold (batch size `{python} PrefillServing.b_target_str`)**\index{Batching!utilization headroom}: At `{python} GPT3ServingResults.b8_util_pct_str` utilization, the system meets the `{python} PrefillServing.rho_target_pct_str` target, but queuing delay still contributes substantially to latency (`{python} GPT3ServingResults.b8_wait_ms_str`). The steep occupancy trajectory charted in @fig-queuing-hockey-stick isolates why. Batch sizes between the stability boundary and this threshold run above the utilization target, near or past the $\ServingUtilization \approx 0.80$ hockey-stick knee and into the caution or danger band, where queuing delay surges nonlinearly as the curve approaches saturation.
 3. **Latency knee (batch sizes `{python} PrefillServing.b_lo_str` to `{python} PrefillServing.b_hi_str`)**\index{Batching!latency knee}: Mean latency is lowest in this range, with the model's minimum near $\BatchSize=$ `{python} PrefillServing.b_best_str`. Batch size `{python} PrefillServing.b_hi_str` trades a few milliseconds of additional total latency for lower utilization and queue wait time (`{python} GPT3ServingResults.b16_wait_ms_str` vs. `{python} GPT3ServingResults.b8_wait_ms_str`), while $\BatchSize=$ `{python} PrefillServing.b_top_str` leaves still more utilization headroom but pays too much batch-accumulation delay.
 4. **Diminishing returns (batch sizes beyond `{python} PrefillServing.b_top_str`)**\index{Batching!diminishing returns}: Further batch size increases reduce utilization in this surrogate but increase accumulation delay. The separate KV-cache example below supplies a decode-memory bound; it is not part of this prefill-time calculation.
 
-::: {#fig-queuing-hockey-stick fig-env="figure" fig-pos="htb" fig-cap="**The Queuing Hockey Stick**: For an M/M/1 queue, $\ServingUtilization/(1-\ServingUtilization)$ is the expected number of requests in the system, including the request in service. Its hyperbolic rise near saturation explains why production systems retain utilization headroom; the shaded operating bands are illustrative rather than universal thresholds." fig-alt="Plot of the expected number of requests in an M/M/1 system versus serving utilization rho_serv from 0 to 1. The curve rises gradually at low utilization, bends upward through illustrative headroom and caution bands, and rises sharply as utilization approaches 1."}
+::: {#fig-queuing-hockey-stick fig-env="figure" fig-pos="htb" fig-cap="**The Queuing Hockey Stick**: For an M/M/1 queue, $\RequestConcurrency = \ServingUtilization/(1-\ServingUtilization)$ is the expected number of requests in the system, including the request in service. Its hyperbolic rise near saturation explains why production systems retain utilization headroom; the shaded operating bands are illustrative rather than universal thresholds." fig-alt="Plot of the expected number of requests in an M/M/1 system Q_req versus serving utilization rho_serv from 0 to 1. The curve rises gradually at low utilization, bends upward through illustrative Safe, Caution, and Danger bands, and rises sharply as utilization approaches 1."}
 ```{python}
 #| echo: false
 #| warning: false
@@ -353,20 +355,20 @@ Four operational regimes emerge across these batch sizes:
 # │ Context: @fig-queuing-hockey-stick.
 # │ Goal:    Show how mean queue occupancy grows without bound as serving
 # │          utilization approaches one.
-# │ Show:    The M/M/1 curve L = rho / (1 - rho) across safe, caution, and
-# │          danger utilization bands, with the knee near rho = 0.80.
+# │ Show:    The M/M/1 curve Q_req = rho_serv / (1 - rho_serv) across safe,
+# │          caution, and danger utilization bands, with the knee near rho = 0.80.
 # │ How:     Evaluate the analytical formula on a utilization grid and plot it
 # │          with the book figure style; the math font settings are restored
 # │          after the figure renders.
-# │ Note:    Provenance: modeled analytical M/M/1 mean queue length L = rho / (1
-# │          - rho) for server utilization rho in [0, 0.96].
-# │ Provenance: Modeled analytical M/M/1 mean queue length L = rho / (1 - rho)
+# │ Note:    Provenance: modeled analytical M/M/1 mean queue length Q_req =
+# │          rho_serv / (1 - rho_serv) for server utilization rho_serv in [0, 0.96].
+# │ Provenance: Modeled analytical M/M/1 mean queue length Q_req = rho_serv / (1 - rho_serv)
 # └─────────────────────────────────────────────────────────────────────────────
 import matplotlib.pyplot as plt
 import numpy as np
 from binder.tools.figures import style as book_style
 
-# Set math ($\rho_{\mathrm{serv}}$, $L$) in the book face, not matplotlib's DejaVu default;
+# Set math ($\rho_{\mathrm{serv}}$, $Q_{\mathrm{req}}$) in the book face, not matplotlib's DejaVu default;
 # set before the axes exist (labels capture the math font at creation) and
 # restored after the figure renders so later cells keep their own settings.
 _math_rc_keys = ('mathtext.fontset', 'mathtext.rm', 'mathtext.it', 'mathtext.bf', 'mathtext.sf', 'mathtext.fallback')
@@ -409,7 +411,9 @@ ax.text(
 )
 
 # Plot M/M/1 curve
-ax.plot(rho, L, color=c_blue, linewidth=2.5, zorder=4, label=r'M/M/1 Queue: $L = \frac{\rho_{\mathrm{serv}}}{1 - \rho_{\mathrm{serv}}}$')
+ax.plot(
+    rho, L, color=c_blue, linewidth=2.5, zorder=4, label=r'M/M/1 Queue: $Q_{\mathrm{req}} = \frac{\rho_{\mathrm{serv}}}{1 - \rho_{\mathrm{serv}}}$'
+)
 
 # Band badge for the safe band, matching the caution and danger badges
 ax.text(
@@ -455,7 +459,7 @@ L_knee = rho_knee / (1.0 - rho_knee)
 ax.plot(rho_knee, L_knee, 'o', color=c_caution, markersize=6, zorder=5)
 
 ax.annotate(
-    'Hockey-Stick Knee\n' + r'($\rho_{\mathrm{serv}} \approx 0.80,\ L \approx 4$)',
+    'Hockey-Stick Knee\n' + r'($\rho_{\mathrm{serv}} \approx 0.80,\ Q_{\mathrm{req}} \approx 4$)',
     xy=(rho_knee, L_knee),
     xytext=(0.6, 7.5),
     fontsize=10.0,
@@ -468,7 +472,7 @@ ax.annotate(
 )
 
 # Formula badge in safe zone
-formula_box = "M/M/1 Queue Mean Occupancy:\n" r"$L = \dfrac{\rho_{\mathrm{serv}}}{1 - \rho_{\mathrm{serv}}}$"
+formula_box = "M/M/1 Queue Mean Occupancy:\n" r"$Q_{\mathrm{req}} = \dfrac{\rho_{\mathrm{serv}}}{1 - \rho_{\mathrm{serv}}}$"
 ax.text(
     0.235,
     5.0,
@@ -482,7 +486,7 @@ ax.text(
 )
 
 ax.set_xlabel(r'Serving Utilization ($\rho_{\mathrm{serv}}$)', fontsize=10.0, fontweight='bold', color=c_dark)
-ax.set_ylabel('Mean Number of Requests in System ($L$)', fontsize=10.0, fontweight='bold', color=c_dark)
+ax.set_ylabel(r'Mean Number of Requests in System ($Q_{\mathrm{req}}$)', fontsize=10.0, fontweight='bold', color=c_dark)
 ax.set_xlim(0, 1.04)
 ax.set_ylim(0, 25)
 ax.set_xticks([0.0, 0.2, 0.4, 0.6, 0.7, 0.85, 1.0])
@@ -577,7 +581,7 @@ Measure $\BatchFixedOverheadTime$ and $\MarginalRequestServiceTime$ empirically 
 
 ##### Step 2 compute stability threshold {.unnumbered}
 
-Stability requires $\EffectiveServiceRate(\BatchSize) > \ArrivalRate$. To find the continuous boundary $\MinimumStableBatchSize$, set the service rate equal to the arrival rate and solve for batch size using the linear service-time model.
+Stability requires $\EffectiveServiceRate(\BatchSize) > \ArrivalRate$. To find the continuous boundary $\MinimumStableBatchSize$, set the service rate equal to the arrival rate and solve for batch size using the linear service-time model (@eq-stability-threshold):
 
 $$\MinimumStableBatchSize= \frac{\BatchFixedOverheadTime\ArrivalRate}{1 - \MarginalRequestServiceTime\ArrivalRate}$$ {#eq-stability-threshold}
 

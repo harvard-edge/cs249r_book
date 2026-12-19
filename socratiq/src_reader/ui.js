@@ -11,10 +11,12 @@ import {
   DEFAULT_CLIP_ACTIONS,
   readClipActions,
   saveClipActions,
-} from './preferences.js';
+} from '../src_shared/preferences.js';
+import {showGuide} from './guides.js';
 import {createReaderTour} from './onboarding.js';
 import {
   BYOK_PROVIDERS,
+  BYOK_PERSISTED_KEY,
   readActiveByokConfig,
   saveByokConfig,
   clearByokConfig,
@@ -180,6 +182,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       <div class="reader-tools" hidden>
         <button class="reader-study" type="button">Study tools</button>
         <button class="reader-tour-replay" type="button">Replay tour</button>
+        <button class="reader-tour-replay reader-guides" type="button" aria-haspopup="dialog">Guides</button>
         <span class="reader-study-status" role="status" aria-live="polite"></span>
       </div>
         <section class="reader-source" aria-label="Selected source" hidden>
@@ -192,7 +195,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         </section>
         <div class="reader-instruction">
           <strong>Select a passage to begin.</strong>
-          Highlight text in the book, then choose “Explain this” or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>. With a keyboard, use “Choose a paragraph” and the arrow keys.
+          Choose a paragraph to preview, or highlight text and select “Explain this.”<span class="reader-keyboard-tip"> For a selection, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>.</span>
           <button class="reader-choose" type="button">Choose a paragraph</button>
         </div>
         <div class="reader-thread" role="log" aria-label="Explanation conversation" aria-live="off"></div>
@@ -364,6 +367,10 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   byokProviderSelect?.addEventListener('change', () => {
     const spec = BYOK_PROVIDERS[byokProviderSelect.value] || BYOK_PROVIDERS['google-gemini'];
+    // Credentials and permission to remember them are provider-specific.
+    byokKeyInput.value = '';
+    byokRememberInput.checked = false;
+    byokStatusNode.textContent = '';
     byokModelInput.value = spec.defaultModel;
     updateByokPortal(spec.id);
   });
@@ -397,9 +404,16 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       authMethod: 'manual',
     });
     refreshByokUI();
-    byokStatusNode.textContent = saved.saveLocally
-      ? `Connected to ${spec.shortLabel} (${saved.model}). Key remembered in this browser.`
-      : `Connected to ${spec.shortLabel} (${saved.model}) for this browser tab only.`;
+    const label = `Selected ${spec.shortLabel} (${saved.model}).`;
+    byokStatusNode.textContent = label;
+    if (saved.saveLocally && apiKey) {
+      let confirmed = false;
+      try {
+        const stored = JSON.parse(localStorage.getItem(BYOK_PERSISTED_KEY));
+        confirmed = stored?.provider === provider && stored.apiKey === apiKey && stored.saveLocally === true;
+      } catch { /* The current page can still use the configured model. */ }
+      byokStatusNode.textContent += confirmed ? ' Key remembered in this browser.' : ' Could not confirm key storage.';
+    }
   });
 
   byokDisconnectBtn?.addEventListener('click', () => {
@@ -499,6 +513,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   }});
   shell.querySelector('.reader-tour-replay').addEventListener('click', () => tour.start({replay: true}));
 
+  shell.querySelector('.reader-guides').addEventListener('click', event => {
+    tour.stop({restoreFocus: false});
+    showGuide('passages', event.currentTarget);
+  });
+
   let pendingSource = null;
   let activeSource = null;
   let history = [];
@@ -544,6 +563,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   studyButton.addEventListener('click', async () => {
     if (studyBusy || studyActive || typeof onOpenStudy !== 'function') return;
+    let needsReload = false;
     studyBusy = true;
     studyButton.disabled = true;
     studyStatus.textContent = 'Loading study tools…';
@@ -556,13 +576,16 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     try {
       await onOpenStudy();
       if (!destroyed) suspendForStudy();
-    } catch {
+    } catch (error) {
       if (destroyed) return;
-      studyStatus.textContent = 'Study tools could not open. Check your connection and try again.';
-      studyButton.textContent = 'Retry study tools';
+      needsReload = error?.cause === 'study-version';
+      studyStatus.textContent = needsReload
+        ? 'This reader and Study tools are different versions. Reload the page to update both.'
+        : 'Study tools could not open. Check your connection and try again.';
+      studyButton.textContent = needsReload ? 'Study tools' : 'Retry study tools';
     } finally {
       studyBusy = false;
-      studyButton.disabled = false;
+      studyButton.disabled = needsReload;
     }
   });
 
@@ -597,6 +620,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     shell, host, captureParagraph,
     onPick(source) {
       setActiveSource(source);
+      preferencesControl.open = false;
       openPanel('picker');
       if (!visibleTurns) status.textContent = 'Passage ready. Choose Explain passage or ask a question.';
     },
@@ -751,6 +775,14 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         // Reading an explanation on touch should not open the software keyboard unless Ask… was explicitly chosen.
         const target = !input.disabled && (focusInput || !window.matchMedia('(pointer: coarse)').matches)
           ? input : readerBody;
+        // The preview lives in a nested scroller. Keep the action in reach
+        // without scrolling the book away from the selected paragraph.
+        if (origin === 'picker' && !explainButton.hidden) {
+          const body = readerBody.getBoundingClientRect();
+          const source = sourceCard.getBoundingClientRect();
+          const action = explainButton.getBoundingClientRect();
+          readerBody.scrollTop += Math.max(source.top - body.top, action.bottom - body.bottom + 8);
+        }
         target.focus({ preventScroll: true });
       }
       else if (!panel.hidden) closeButton.focus({ preventScroll: true });
@@ -768,11 +800,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     launcher.hidden = false;
     launcher.setAttribute('aria-expanded', 'false');
     hideSelectionAction();
-    if (restoreFocus) requestAnimationFrame(() => launcher.focus({ preventScroll: true }));
+    if (restoreFocus) requestAnimationFrame(() => environment.focusLauncher());
   }
 
   function handleEscape(event) {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || document.querySelector('dialog[data-sq-ui][open]')) return;
     if (!panel.hidden) {
       event.preventDefault();
       event.stopPropagation();
@@ -785,7 +817,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   }
 
   function handleSelectionShortcut(event) {
-    if (picker?.active || studyBusy || studyActive) return;
+    if (picker?.active || studyBusy || studyActive || document.querySelector('dialog[data-sq-ui][open]')) return;
     if (event.key.toLowerCase() !== 'e' || !event.shiftKey || event.altKey || (event.ctrlKey === event.metaKey)) return;
     let source;
     try {

@@ -11,6 +11,7 @@ import ast
 import re
 import os
 import subprocess
+from ...core import timeouts
 import sys
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
@@ -27,10 +28,14 @@ from ...core.submission import auto_sync_after_completion
 from ...core.virtual_env_manager import resolve_venv_tool
 from ...core import notebook_runner
 from ...core.notebook_runner import cell_as_python, cell_source, notebook_code
+from ...core.notebook_snapshot import (
+    NotebookSnapshot, notebook_code_fingerprint, notebook_export_fingerprint,
+)
 from ...core.progress import (
     first_open_module, missing_prerequisites, next_step, read_progress, save_progress,
 )
 from ...core.modules import (
+    back_up_student_notebook,
     curriculum_mapping,
     get_all_module_metadata,
     get_module_display_name,
@@ -54,45 +59,7 @@ from ...core.modules import (
 # ---------------------------------------------------------------------------
 
 EXPORT_RECORD_FILE = "exports.json"
-_EXPORT_DIRECTIVES = ("default_exp", "export", "exporti", "exports")
-
-
-def _is_export_cell(source: str) -> bool:
-    """True if the cell's leading #| directives include an nbdev export."""
-    import re
-    for line in source.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if not stripped.startswith("#"):
-            return False
-        match = re.match(r"#\s*\|\s*(\w+)", stripped)
-        if match and match.group(1) in _EXPORT_DIRECTIVES:
-            return True
-    return False
-
-
-def notebook_export_fingerprint(notebook_path: Path) -> Optional[str]:
-    """SHA-256 over the source of the notebook's exported code cells.
-
-    Returns None if the notebook is missing or unreadable.
-    """
-    import hashlib
-    import json
-    try:
-        nb = json.loads(Path(notebook_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    digest = hashlib.sha256()
-    for cell in nb.get("cells", []):
-        if cell.get("cell_type") != "code":
-            continue
-        source = cell_source(cell)
-        if _is_export_cell(source):
-            # Normalize line endings so a Windows re-save is not an edit.
-            digest.update(source.replace("\r\n", "\n").encode("utf-8"))
-            digest.update(b"\n\x00cell\x00\n")
-    return digest.hexdigest()
+# The fingerprints themselves live in tito.core.notebook_snapshot (imported above).
 
 
 def _export_record_path(project_root: Path) -> Path:
@@ -100,36 +67,53 @@ def _export_record_path(project_root: Path) -> Path:
 
 
 def load_export_records(project_root: Path) -> dict:
-    import json
-    try:
-        data = json.loads(_export_record_path(project_root).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    from ...core.safe_io import read_json, warn_once
+    path = _export_record_path(project_root)
+    data, problem = read_json(path)
+    if problem:
+        warn_once(
+            f"exports:{path}",
+            f"{problem}, so every module will look un-exported until you run "
+            "`tito module complete` again. A copy of the damaged file is kept on the next save.")
         return {}
     modules = data.get("modules") if isinstance(data, dict) else None
     return modules if isinstance(modules, dict) else {}
 
 
-def record_module_export(project_root: Path, module_name: str) -> None:
-    """Remember the fingerprint of the notebook that was just exported."""
+def record_module_export(project_root: Path, module_name: str,
+                         fingerprint: Optional[str] = None) -> None:
+    """Remember the fingerprint of the notebook that was just exported.
+
+    Pass the fingerprint of the snapshot that was exported: reading the file
+    again here could record a save made after the export.
+    """
     import json
     from datetime import datetime
+    from ...core.safe_io import atomic_write_json, locked, set_aside_unreadable
     number = module_name.split("_", 1)[0]
     notebook = student_notebook_path(project_root, module_name)
-    fingerprint = notebook_export_fingerprint(notebook)
+    if fingerprint is None:
+        fingerprint = notebook_export_fingerprint(notebook)
     if fingerprint is None:
         return
-    records = load_export_records(project_root)
-    records[number] = {
-        "module": module_name,
-        # POSIX form, so the record reads the same on every OS (Windows CI
-        # caught backslashes, 2026-09-30).
-        "notebook": notebook.relative_to(project_root).as_posix(),
-        "sha256": fingerprint,
-        "exported_at": datetime.now().isoformat(),
-    }
     path = _export_record_path(project_root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"modules": records}, indent=2), encoding="utf-8")
+    try:
+        # Lock the read-modify-write so two tito processes exporting at once
+        # cannot each write back a record that lacks the other's module.
+        with locked(path):
+            records = load_export_records(project_root)
+            records[number] = {
+                "module": module_name,
+                # POSIX form, so the record reads the same on every OS (Windows CI
+                # caught backslashes, 2026-09-30).
+                "notebook": notebook.relative_to(project_root).as_posix(),
+                "sha256": fingerprint,
+                "exported_at": datetime.now().isoformat(),
+            }
+            set_aside_unreadable(path)  # keep a damaged record; raises if it can't
+            atomic_write_json(path, {"modules": records})
+    except OSError as e:
+        print(f"tito: could not save the export record: {e}", file=sys.stderr)
 
 
 def stale_export_report(project_root: Path, module_numbers) -> Dict[str, List[str]]:
@@ -436,9 +420,15 @@ class ModuleWorkflowCommand(BaseCommand):
                 self.console.print(f"[red]❌ Source not found: src/{module_name}[/red]")
                 return 1
 
+            # --exercise rebuilds a notebook that may hold the student's work:
+            # keep a copy first, the same way `tito module reset` does.
+            backed_up, backup = back_up_student_notebook(self.config.project_root, module_name, self.console,
+                                                         unchanged="the notebook was not recreated")
+            if not backed_up:
+                return 1
             self.console.print(f"[cyan]📝 Creating module from source...[/cyan]")
             tier = "student" if exercise else None
-            if not self._create_module_from_src(module_name, release_tier=tier):
+            if not self._create_module_from_src(module_name, release_tier=tier, caller_backup=backup):
                 self.console.print(f"[red]❌ Failed to create module {module_name}[/red]")
                 return 1
             self.console.print(f"[green]✅ Module {normalized} ready![/green]")
@@ -541,7 +531,8 @@ class ModuleWorkflowCommand(BaseCommand):
 
         return self._open_jupyter(module_name)
 
-    def _create_module_from_src(self, module_name: str, release_tier: Optional[str] = None) -> bool:
+    def _create_module_from_src(self, module_name: str, release_tier: Optional[str] = None,
+                                caller_backup: Optional[Path] = None) -> bool:
         """Create the module notebook in modules/ from src/.
 
         Default (release_tier=None) provides the full working reference notebook
@@ -551,6 +542,9 @@ class ModuleWorkflowCommand(BaseCommand):
         'student' (via --exercise) clears student-core solution regions to
         nbgrader stubs with clear # BEGIN / # END delimiters, while keeping
         scaffold clean of stale TODO/HINTS comments.
+
+        ``caller_backup`` is the caller's own copy of the notebook, if it took one
+        (see convert_py_to_notebook).
         """
         from ..export_utils import convert_py_to_notebook
 
@@ -564,6 +558,7 @@ class ModuleWorkflowCommand(BaseCommand):
             self.console,
             release_tier=release_tier,
             project_root=self.config.project_root,
+            caller_backup=caller_backup,
         )
 
     def _get_milestones_for_module(self, module_num: int) -> List[tuple]:
@@ -1148,9 +1143,10 @@ class ModuleWorkflowCommand(BaseCommand):
         """Everything that must pass before a module is recorded complete.
 
         The one sequence for `module complete NN` (verbose) and `--all` (quiet):
-        a usable earlier export when --skip-export is given → unit tests in the
-        student's notebook → syntax check → export → integration tests. Returns 0
-        when every gate passed, 1 at the first failure (after saying why).
+        a usable earlier export when --skip-export is given → a readable
+        notebook → unit tests in it → syntax check → export → integration tests,
+        with the notebook's code unchanged after every gate. Returns 0 when
+        every gate passed, 1 at the first failure (after saying why).
         """
         rule = "[bold]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[/bold]"
 
@@ -1178,26 +1174,61 @@ class ModuleWorkflowCommand(BaseCommand):
                 return fail(f"Not recording Module {normalized}: {problem}",
                             f"Run: tito module complete {normalized}")
 
+        # Jupyter may save the notebook at any moment while the gates run. So
+        # the notebook is read once: the unit tests run this snapshot's code,
+        # and the syntax check and export read it too, so they all certify one
+        # version. After every gate the file must still hold the snapshot's
+        # code; otherwise the student's notebook is no longer what was checked,
+        # and nothing is recorded. What is left: a save after the last check
+        # and before the progress record is written. The record then certifies
+        # the snapshot (what was tested and exported), and the stale-export
+        # warning flags the newer notebook, since the export record holds the
+        # snapshot's fingerprint too.
+        notebook_path = student_notebook_path(self.config.project_root, module_name)
+        snapshot = NotebookSnapshot.read(notebook_path)
+        if snapshot is None:  # nothing to certify, even with both skip flags
+            return fail(f"Not recording Module {normalized}: "
+                        f"{self._unreadable_notebook_error(module_name)}")
+        if not snapshot.has_code:  # an emptied notebook proves nothing, skip flags or not
+            relative = notebook_path.relative_to(self.config.project_root).as_posix()
+            return fail(f"Not recording Module {normalized}: {relative} has no code in it "
+                        f"(run: tito module reset {normalized} to rebuild it; your current file "
+                        "is kept as a backup)")
+
+        def notebook_changed() -> int:
+            """After a gate: 1 (after saying why) if the file's code is no longer the snapshot's."""
+            if notebook_code_fingerprint(notebook_path) == snapshot.code_fingerprint:
+                return 0
+            return fail(f"Your notebook changed while it was being checked, so Module {normalized} "
+                        "was not recorded complete",
+                        f"Save your notebook, then run: tito module complete {normalized}")
+
         # Step 1: the inline unit tests in the student's own notebook
         if not skip_tests:
             step("Step 1/4: Running Unit Tests")
-            unit_result = self._run_inline_unit_tests(module_name, verbose=verbose)
+            unit_result = self._run_inline_unit_tests(module_name, verbose=verbose, snapshot=snapshot)
             if unit_result['failed'] > 0:  # a non-zero runner exit always parses as a failure
                 return fail(f"Unit tests failed for {module_name}", tests=unit_result.get('tests'))
             if verbose:
                 self.console.print(f"   ✅ Unit tests: {unit_result['passed']}/{unit_result['passed']} passed")
+            if notebook_changed():
+                return 1
 
         if not skip_export:
             # Export runs nbdev without executing the notebook, so with
             # --skip-tests a SyntaxError would otherwise slip into the package.
-            syntax_check = self._check_notebook_syntax(module_name)
+            syntax_check = self._check_notebook_syntax(module_name, snapshot)
             if not syntax_check['ok']:
                 return fail(syntax_check['error'], "Fix the syntax error in your notebook and try again")
+            if notebook_changed():
+                return 1
 
             # Step 2: export (before integration tests, which import the package)
             step("Step 2/4: Exporting to TinyTorch Package")
-            if self.export_module(module_name) != 0:
+            if self.export_module(module_name, snapshot) != 0:
                 return fail(f"Export failed for {module_name}")
+            if notebook_changed():
+                return 1
             if verbose:
                 export_label = self._get_primary_export_label(module_name)
                 self.console.print(f"   ✅ Exported: {self._get_export_path_for_module(module_name)}")
@@ -1214,6 +1245,8 @@ class ModuleWorkflowCommand(BaseCommand):
                 self.console.print(f"   ✅ Integration tests: {integration_result['passed']}/{integration_result['passed']} passed")
             elif verbose:
                 self.console.print("   [dim]No integration tests for this module[/dim]")
+            if notebook_changed():
+                return 1
         return 0
 
     def _complete_module_quiet(self, module_num: str, module_name: str,
@@ -1246,23 +1279,21 @@ class ModuleWorkflowCommand(BaseCommand):
         )
 
 
-    def _run_inline_unit_tests(self, module_name: str, verbose: bool) -> Dict[str, Any]:
+    def _run_inline_unit_tests(self, module_name: str, verbose: bool,
+                               snapshot: Optional[NotebookSnapshot] = None) -> Dict[str, Any]:
         """Run the inline unit tests in the student's notebook and parse the output.
 
         Only the working notebook in modules/ is certified (#2117). There is
         deliberately no fallback to the reference in src/: with the notebook
         missing, a fallback would pass on the instructor's code and mark the
-        module complete for work the student never did.
+        module complete for work the student never did. Given a snapshot, its
+        code is what runs; otherwise the notebook is read from disk.
         """
         project_root = self.config.project_root
         notebook_path = student_notebook_path(project_root, module_name)
 
-        if not notebook_path.exists():
-            module_num = module_name.split("_", 1)[0]
-            error = (
-                f"Notebook not found: modules/{module_name}/{notebook_path.name} "
-                f"(run: tito module start {module_num})"
-            )
+        if snapshot is None and not notebook_path.exists():
+            error = self._unreadable_notebook_error(module_name)
             if verbose:
                 self.console.print(f"   [red]❌ {error}[/red]")
             return {
@@ -1272,7 +1303,7 @@ class ModuleWorkflowCommand(BaseCommand):
                 'returncode': 1,
             }
 
-        contract = self._notebook_contract(module_name)
+        contract = self._notebook_contract(module_name, snapshot)
         if not contract["ok"]:
             if verbose:
                 self.console.print(f"[red]❌ {escape(contract['error'])}[/red]")
@@ -1299,7 +1330,8 @@ class ModuleWorkflowCommand(BaseCommand):
             verdict_file = Path(verdict_dir) / "verdict.json"
             cmd = [sys.executable, notebook_runner.__file__,
                    str(notebook_path.absolute()), json.dumps(contract["tests"]), str(verdict_file)]
-            # Bound notebook execution just as the standalone module-test command did.
+            # Student code can loop forever, so this is bounded by the same
+            # configurable TEST budget as the integration tests below.
             try:
                 result = subprocess.run(
                     cmd,
@@ -1310,10 +1342,11 @@ class ModuleWorkflowCommand(BaseCommand):
                     errors="replace",
                     cwd=project_root,
                     env=env,
-                    timeout=300,
+                    timeout=timeouts.TEST,
                 )
             except subprocess.TimeoutExpired:
-                error = "Notebook tests timed out after 300 seconds; check for a nonterminating loop or unexpectedly large workload."
+                error = (f"Notebook tests did not finish within {timeouts.TEST}s and were stopped. "
+                         "Check your code for an infinite loop, or raise the limit with TITO_TIMEOUT_TEST.")
                 if verbose:
                     self.console.print(f"[red]❌ {error}[/red]")
                 return {'passed': 0, 'failed': 1,
@@ -1375,25 +1408,33 @@ class ModuleWorkflowCommand(BaseCommand):
         if module_num.isdigit():
             env["TINYTORCH_EXPORT_CHECK_THROUGH"] = str(int(module_num))
 
-        # Run pytest with verbose output
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                *[str(f) for f in integration_test_targets],
-                "-v",
-                "--tb=short",
-                "-o",
-                "addopts=",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            cwd=project_root,
-            env=env,
-        )
+        # Run pytest with verbose output. A student's own code can loop forever,
+        # so this is bounded instead of freezing `tito module complete`.
+        try:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    *[str(f) for f in integration_test_targets],
+                    "-v",
+                    "--tb=short",
+                    "-o",
+                    "addopts=",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=project_root,
+                env=env,
+                timeout=timeouts.TEST,
+            )
+        except subprocess.TimeoutExpired:
+            result = subprocess.CompletedProcess(
+                [], 124, "",
+                f"Tests did not finish within {timeouts.TEST}s and were stopped. "
+                "Check your code for an infinite loop, or raise the limit with TITO_TIMEOUT_TEST.")
 
         # Parse pytest output
         tests_run = self._parse_pytest_output(result.stdout, result.stderr)
@@ -1535,24 +1576,29 @@ class ModuleWorkflowCommand(BaseCommand):
 
         return "Test failed (see output for details)"
 
-    def _check_notebook_syntax(self, module_name: str) -> dict:
+    def _check_notebook_syntax(self, module_name: str,
+                               snapshot: Optional[NotebookSnapshot] = None) -> dict:
         """Compile each code cell of the student notebook to catch syntax errors
         before export. Export runs nbdev on the notebook without executing it,
         so when unit tests are skipped a SyntaxError in the notebook would
         otherwise slip silently into a broken package.
 
         Returns ``{'ok': bool, 'error': Optional[str]}``. A missing notebook is
-        not an error; some flows have nothing to check yet.
+        not an error; some flows have nothing to check yet. Given a snapshot,
+        its cells are checked instead of the file on disk.
         """
         import json
 
         notebook_path = student_notebook_path(self.config.project_root, module_name)
-        if not notebook_path.exists():
+        if snapshot is not None:
+            nb = snapshot.notebook
+        elif not notebook_path.exists():
             return {'ok': True, 'error': None}
-        try:
-            nb = json.loads(notebook_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError) as e:
-            return {'ok': False, 'error': f"Could not read {notebook_path.name}: {e}"}
+        else:
+            try:
+                nb = json.loads(notebook_path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError) as e:
+                return {'ok': False, 'error': f"Could not read {notebook_path.name}: {e}"}
 
         for idx, cell in enumerate(nb.get("cells", [])):
             if cell.get("cell_type") != "code":
@@ -1572,10 +1618,12 @@ class ModuleWorkflowCommand(BaseCommand):
                 }
         return {'ok': True, 'error': None}
 
-    def _notebook_contract(self, module_name: str) -> dict:
+    def _notebook_contract(self, module_name: str,
+                           snapshot: Optional[NotebookSnapshot] = None) -> dict:
         """Check identity and required tests against the canonical module source.
 
         Reject missing tests and mismatched exports before executing student code.
+        Given a snapshot, its cells are checked instead of the file on disk.
         """
         import json
         import re
@@ -1585,7 +1633,8 @@ class ModuleWorkflowCommand(BaseCommand):
         source_path = root / "src" / module_name / f"{module_name}.py"
         try:
             reference = source_path.read_text(encoding="utf-8")
-            code = notebook_code(json.loads(notebook_path.read_text(encoding="utf-8")))
+            notebook = snapshot.notebook if snapshot else json.loads(notebook_path.read_text(encoding="utf-8"))
+            code = notebook_code(notebook)
             directive = r"^#\|\s*default_exp\s+([\w.]+)\s*$"
             targets = re.findall(directive, reference, re.M)
             if len(targets) != 1 or not all(part.isidentifier() for part in targets[0].split(".")):
@@ -1631,18 +1680,39 @@ class ModuleWorkflowCommand(BaseCommand):
         except (OSError, ValueError, KeyError, TypeError) as error:
             return {"ok": False, "error": f"Cannot certify {notebook_path.name}: {error}. Restore the module's header and locked test cells."}
 
-    def export_module(self, module_name: str) -> int:
-        """Validate a fresh export before replacing the student's package file."""
+    def _unreadable_notebook_error(self, module_name: str) -> str:
+        """Why a module's notebook can't be checked: it is missing, or not a notebook tito can read."""
+        notebook_path = student_notebook_path(self.config.project_root, module_name)
+        module_num = module_name.split("_", 1)[0]
+        if notebook_path.exists():
+            return (f"Cannot read modules/{module_name}/{notebook_path.name}: it is not a valid "
+                    f"notebook file (run: tito module reset {module_num} to rebuild it; "
+                    "your current file is kept as a backup)")
+        return (f"Notebook not found: modules/{module_name}/{notebook_path.name} "
+                f"(run: tito module start {module_num})")
+
+    def export_module(self, module_name: str, snapshot: Optional[NotebookSnapshot] = None) -> int:
+        """Validate a fresh export before replacing the student's package file.
+
+        What is exported is one snapshot of the notebook (read here unless the
+        caller passes the one it already tested), never the file Jupyter may be
+        saving meanwhile; the export record gets that snapshot's fingerprint.
+        """
         import tempfile
         from pathlib import Path
 
-        contract = self._notebook_contract(module_name)
+        root = self.config.project_root
+        notebook_path = student_notebook_path(root, module_name)
+        if snapshot is None:
+            snapshot = NotebookSnapshot.read(notebook_path)
+        if snapshot is None:
+            self.console.print(f"[red]❌ {escape(self._unreadable_notebook_error(module_name))}[/red]")
+            return 1
+        contract = self._notebook_contract(module_name, snapshot)
         if not contract["ok"]:
             self.console.print(f"[red]❌ {escape(contract['error'])}[/red]")
             return 1
         target = contract["target"]
-        root = self.config.project_root
-        notebook_path = student_notebook_path(root, module_name)
         from ..export_utils import export_file_path
         relative_target = export_file_path(target, Path())
         destination = root / "tinytorch" / relative_target
@@ -1654,8 +1724,19 @@ class ModuleWorkflowCommand(BaseCommand):
             # prevents a previous export from masquerading as this notebook's work.
             # Use dir=root to prevent cross-drive ValueError on Windows CI (D: vs C:).
             with tempfile.TemporaryDirectory(dir=root, prefix="tinytorch-export-") as staging:
-                nb_export(notebook_path, lib_path=Path(staging))
-                produced = Path(staging) / relative_target
+                # nbdev reads the snapshot's bytes from a copy in the staging
+                # folder, never the live notebook. The staging folder mirrors
+                # the project (modules/<name>/ beside tinytorch/), so nbdev
+                # writes exactly what it would export directly: the same
+                # "File to edit" line naming the real notebook, and the same
+                # tinytorch.* imports turned relative. Nothing is written
+                # under the project's modules/.
+                staged_notebook = Path(staging) / notebook_path.relative_to(root)
+                staged_notebook.parent.mkdir(parents=True)
+                staged_notebook.write_bytes(snapshot.data)
+                staged_package = Path(staging) / "tinytorch"
+                nb_export(staged_notebook, lib_path=staged_package)
+                produced = staged_package / relative_target
                 if not produced.is_file():
                     raise ValueError(f"No fresh {relative_target} was produced; restore the notebook's #| export cells")
                 content = produced.read_text(encoding="utf-8")
@@ -1669,16 +1750,18 @@ class ModuleWorkflowCommand(BaseCommand):
                     raise ValueError(f"Fresh export {relative_target} contains no implementation")
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 # Stage beside the target for atomic replacement on the same filesystem.
-                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent,
-                                                 suffix=".py", delete=False) as replacement:
-                    replacement.write(content)
-                    replacement_path = Path(replacement.name)
+                # The path is known before anything is written, so a failed write
+                # or close leaves no partial .py behind.
+                fd, replacement_name = tempfile.mkstemp(dir=destination.parent, suffix=".py")
+                replacement_path = Path(replacement_name)
                 try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as replacement:
+                        replacement.write(content)
                     os.replace(replacement_path, destination)
                 finally:
                     replacement_path.unlink(missing_ok=True)
             try:
-                record_module_export(root, module_name)
+                record_module_export(root, module_name, snapshot.export_fingerprint)
             except OSError as record_error:
                 self.console.print(f"[yellow]⚠️  Could not record export fingerprint: {record_error}[/yellow]")
             self.console.print("[dim]✅ Your code is now part of the tinytorch package![/dim]")
@@ -2149,51 +2232,27 @@ class ModuleWorkflowCommand(BaseCommand):
     def _check_milestone_unlocks(self, module_name: str) -> None:
         """Show newly runnable milestones after completing a module."""
         try:
-            import json
-            from datetime import datetime
             from rich import box
+            from ...core import milestone_tracker
             from ..milestone import MILESTONE_SCRIPTS, _required_modules_for
 
             completed = {int(mid) for mid in self.get_progress_data()["completed_modules"]}
-
-            milestones_file = self.config.project_root / ".tito" / "milestones.json"
-            milestones_file.parent.mkdir(parents=True, exist_ok=True)
-            if milestones_file.exists():
-                try:
-                    with open(milestones_file, 'r', encoding='utf-8') as f:
-                        milestone_progress = json.load(f)
-                except Exception:
-                    milestone_progress = {}
-            else:
-                milestone_progress = {}
-
-            unlocked = set(milestone_progress.get("unlocked_milestones", []))
-            completed_milestones = set(milestone_progress.get("completed_milestones", []))
-            newly_unlocked = []
-
-            for milestone_id, milestone in sorted(MILESTONE_SCRIPTS.items()):
-                if milestone_id in unlocked or milestone_id in completed_milestones:
-                    continue
-                required = set(_required_modules_for(milestone))
-                if required.issubset(completed):
-                    unlocked.add(milestone_id)
-                    newly_unlocked.append((milestone_id, milestone))
-
-            if not newly_unlocked:
+            runnable = [
+                milestone_id for milestone_id, milestone in sorted(MILESTONE_SCRIPTS.items())
+                if set(_required_modules_for(milestone)).issubset(completed)
+            ]
+            # Locked, atomic, and keeps a damaged ledger aside (milestone_tracker).
+            result = milestone_tracker.record_unlocks(self.config.project_root / ".tito", runnable)
+            if not result["saved"]:
+                self.console.print()
+                self.console.print(
+                    "[yellow]Note: tito could not update .tito/milestones.json (see the message "
+                    "above), so newly unlocked milestones were not recorded. Your module "
+                    "completion is saved.[/yellow]")
                 return
 
-            milestone_progress["unlocked_milestones"] = sorted(unlocked)
-            milestone_progress["completed_milestones"] = sorted(completed_milestones)
-            milestone_progress.setdefault("unlock_dates", {})
-            for milestone_id, _ in newly_unlocked:
-                milestone_progress["unlock_dates"][milestone_id] = datetime.now().isoformat()
-            milestone_progress["total_unlocked"] = len(unlocked)
-            milestone_progress.setdefault("achievements", [])
-
-            with open(milestones_file, 'w', encoding='utf-8') as f:
-                json.dump(milestone_progress, f, indent=2)
-
-            for milestone_id, milestone in newly_unlocked:
+            for milestone_id in result["newly_unlocked"]:
+                milestone = MILESTONE_SCRIPTS[milestone_id]
                 self.console.print()
                 self.console.print(Panel.fit(
                     f"[bold green]Milestone ready to run[/bold green]\n\n"

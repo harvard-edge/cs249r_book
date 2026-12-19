@@ -1,3 +1,4 @@
+import {figureParameter} from '../../../src_shared/figure-parameters.mjs';
 // textExtractor.js
 import { TEXT_EXTRACTION_CONFIG } from '../../configs/client.config.js';
 
@@ -23,6 +24,9 @@ const READABLE_BOOK_EXCLUDE_SELECTOR = [
   'textarea.pseudocode',
   'mjx-assistive-mml',
   '[data-socratiq-ignore]',
+  '[data-sq-ui]',
+  '.quiz-reveal',
+  '.callout-quiz-answer',
   '[hidden]',
   '[inert]',
   '[aria-hidden="true"]',
@@ -80,6 +84,16 @@ function shouldExcludeElement(element) {
   }
 
   return false;
+}
+
+// Paragraph search starts below the book root, so check enclosing UI as
+// well as filtering individual descendants. Recheck when retrieving a match.
+export function readableParagraphText(paragraph) {
+  if (!paragraph?.isConnected || paragraph.closest('details:not([open]), [contenteditable]:not([contenteditable="false"])')) return '';
+  for (let node = paragraph.parentElement; node; node = node.parentElement) {
+    if (shouldExcludeElement(node)) return '';
+  }
+  return extractReadableBookText(paragraph);
 }
 
 /**
@@ -179,12 +193,8 @@ export function extractReadableBookText(rootElement = typeof document !== 'undef
         if (!label && ctrl.previousElementSibling && /^(LABEL|SPAN)$/i.test(ctrl.previousElementSibling.tagName)) {
           label = ctrl.previousElementSibling.textContent.trim();
         }
-        label = label.replace(/[:\s]+$/, '').replace(/\s+/g, ' ').trim();
-        const rawValue = ctrl.tagName === 'SELECT'
-          ? (ctrl.selectedOptions?.[0]?.textContent || ctrl.value || '')
-          : (ctrl.value || '');
-        const value = String(rawValue).replace(/\s+/g, ' ').trim();
-        if (label && value) pairs.push(`${label} = ${value}`);
+        const pair = figureParameter(label, ctrl);
+        if (pair) pairs.push(pair);
       }
     }
     if (pairs.length) {
@@ -268,7 +278,7 @@ function extractTextContentWithSources(rootElement = document.body) {
         sourceId: `source-${index}`,
         label: elementId || `${elementTag}-${index}`,
         content: textContent,
-        pageUrl: window.location.href,
+        pageUrl: getCurrentPageUrl(),
         domain: window.location.hostname,
         level: 'page',
         position: index,
@@ -631,7 +641,9 @@ export function logTextExtraction(extractionResult) {
  * @returns {string} - Current page URL
  */
 export function getCurrentPageUrl() {
-  return window.location.href;
+  // Citations need the page identity only. Query strings and fragments may
+  // contain personal parameters or temporary authorization state.
+  return window.location.origin + window.location.pathname;
 }
 
 /**

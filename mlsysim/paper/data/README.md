@@ -99,3 +99,10 @@ workloads. `../scripts/build_measured_gpu_energy.py` turns them into
 `mlsysim/engine/data/measured_gpu_energy.yaml`, the table behind the opt-in
 `mlsysim.engine.measured_energy` helpers. They return the measured standby
 power and cold-start energy, and a power model calibrated on these runs.
+
+# Measured tensor-parallel decode steps
+
+`gpu-tp-decode/` has measured decode steps of Llama models on 1 to 8 GPUs with tensor
+parallelism, from two declared tests. `../scripts/paper_scenarios.py` reads the fixed
+cost per step that Benchmark 2b quotes from it. Its README links to the plans, scripts
+and per-run records.

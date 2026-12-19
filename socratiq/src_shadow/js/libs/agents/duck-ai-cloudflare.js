@@ -1,8 +1,8 @@
 import { callProviderSingle, callProviderStream } from './cloudflareAgent.js';
 import { DEFAULT_PROVIDER, PROVIDER_MODELS } from '../../../configs/env_configs.js';
 import { CustomAPIAdapter } from './custom-api-adapter.js';
-import { readLearnerPreferences } from '../../../../src_reader/preferences.js';
-import { withLearnerCalibration } from '../../../../src_reader/calibration.mjs';
+import { readLearnerPreferences } from '../../../../src_shared/preferences.js';
+import { withLearnerCalibration } from '../../../../src_shared/calibration.mjs';
 
 // Shared gateway defaults are configured in one place.
 const PROVIDER_CONFIGS = [{
@@ -21,6 +21,25 @@ export class DuckAI {
         return DuckAI.instance;
     }
     
+    // Never retry private prompts on a hosted provider after a custom failure.
+    async *customResponse(prompt, settings) {
+        let customHasContent = false;
+        if (!CustomAPIAdapter.hasCustomAPIConfig(settings)) throw new Error('Complete your custom API settings, or disable the custom API to use the shared service.');
+        try {
+            const customResult = CustomAPIAdapter.callCustomAPI(prompt, settings, true, withLearnerCalibration([{role:'user',content:prompt}], readLearnerPreferences()));
+            if (customResult) {
+                for await (const chunk of customResult) {
+                    if (chunk) { customHasContent = true; yield chunk; }
+                }
+                if (!customHasContent) throw new Error('Custom API returned no content');
+                return; // Success with custom API
+            }
+        } catch (error) {
+            throw new Error('Your custom API request failed. Check its endpoint, model, and credentials, or disable the custom API to use the shared service.');
+        }
+        throw new Error('Your custom API returned no answer. Check its settings, or disable the custom API to use the shared service.');
+    }
+
     /**
      * Generate an answer using the optional custom service or configured provider
      */
@@ -29,26 +48,11 @@ export class DuckAI {
         
         // Try custom API first if configured
         const settings = this.getCurrentSettings();
-        let customHasContent = false;
         if (settings?.customAPI?.enabled) {
-            if (!CustomAPIAdapter.hasCustomAPIConfig(settings)) throw new Error('Complete your custom API settings, or disable the custom API to use the shared service.');
-            try {
-                console.log(`[CUSTOM_API] Attempting custom API: ${settings.customAPI.provider}`);
-                const customResult = CustomAPIAdapter.callCustomAPI(prompt, settings, true, withLearnerCalibration([{role:'user',content:prompt}], readLearnerPreferences()));
-                if (customResult) {
-                    for await (const chunk of customResult) {
-                        if (chunk) { customHasContent = true; yield chunk; }
-                    }
-                    if (!customHasContent) throw new Error('Custom API returned no content');
-                    console.log(`[CUSTOM_API] Successfully completed with custom API: ${settings.customAPI.provider}`);
-                    return; // Success with custom API
-                }
-            } catch (error) {
-                throw new Error('Your custom API request failed. Check its endpoint, model, and credentials, or disable the custom API to use the shared service.');
-            }
-            throw new Error('Your custom API returned no answer. Check its settings, or disable the custom API to use the shared service.');
+            yield* this.customResponse(prompt, settings);
+            return;
         }
-        
+
         // Fallback to default providers
         let lastError = null;
         
@@ -91,24 +95,9 @@ Example format:
 
         // Try custom API first if configured
         const settings = this.getCurrentSettings();
-        let customHasContent = false;
         if (settings?.customAPI?.enabled) {
-            if (!CustomAPIAdapter.hasCustomAPIConfig(settings)) throw new Error('Complete your custom API settings, or disable the custom API to use the shared service.');
-            try {
-                console.log(`[CUSTOM_API] Attempting custom API for flashcards: ${settings.customAPI.provider}`);
-                const customResult = CustomAPIAdapter.callCustomAPI(prompt, settings, true, withLearnerCalibration([{role:'user',content:prompt}], readLearnerPreferences()));
-                if (customResult) {
-                    for await (const chunk of customResult) {
-                        if (chunk) { customHasContent = true; yield chunk; }
-                    }
-                    if (!customHasContent) throw new Error('Custom API returned no content');
-                    console.log(`[CUSTOM_API] Successfully completed flashcards with custom API: ${settings.customAPI.provider}`);
-                    return; // Success with custom API
-                }
-            } catch (error) {
-                throw new Error('Your custom API request failed. Check its endpoint, model, and credentials, or disable the custom API to use the shared service.');
-            }
-            throw new Error('Your custom API returned no answer. Check its settings, or disable the custom API to use the shared service.');
+            yield* this.customResponse(prompt, settings);
+            return;
         }
 
         // Fallback to default providers

@@ -1,43 +1,73 @@
-// Keep the existing study workspace out of the initial focused-reader bundle.
-// Resolve beside the reader itself so every volume and deployment prefix works.
-export function createStudyTools({scriptUrl, document: doc = document, window: win = window} = {}) {
-  const url = new URL('study.js', scriptUrl || doc.baseURI).href;
-  let loading = null;
+import {version} from './version.js';
 
-  function load() {
-    if (win.SocratiqStudy) return Promise.resolve(win.SocratiqStudy);
-    if (loading) return loading;
-    win.__SOCRATIQ_EMBEDDED__ = true;
-    loading = new Promise((resolve, reject) => {
+// An open tab can outlive a promotion or rollback. Production archives the
+// matching Study module. Portable embeds and local previews ship siblings.
+function studySources(reader) {
+  const sibling = new URL('study.js', reader);
+  if (reader.origin === 'https://mlsysbook.ai' &&
+      /^\/vol[1-9]\d*\/shared\/assets\/scripts\/socratiq\/reader\.js$/.test(reader.pathname)) {
+    return [new URL('/socratiq/releases/' + version + '/study.js', reader), sibling];
+  }
+  return [sibling];
+}
+
+function matchingStudy(api) {
+  if (api?.version !== version || typeof api.open !== 'function') {
+    throw new Error('Study tools and this reader are out of sync.', {cause: 'study-version'});
+  }
+  return api;
+}
+
+export function createStudyTools({scriptUrl, document: doc = document, window: win = window} = {}) {
+  const sources = studySources(new URL(scriptUrl || doc.baseURI, doc.baseURI));
+  let loading;
+
+  function request(url) {
+    return new Promise((resolve, reject) => {
       const script = doc.createElement('script');
-      // The existing Vite workspace entry uses import.meta for bundled assets.
       script.type = 'module';
-      script.src = url;
+      script.src = url.href;
       script.async = true;
       script.dataset.socratiqStudy = '';
-      const timer = win.setTimeout(() => fail(), 30000);
-      function fail() {
+      const timer = win.setTimeout(() => fail('timeout'), 30000);
+      function fail(cause) {
         win.clearTimeout(timer);
         script.remove();
-        loading = null;
-        reject(new Error('Study tools could not load. Check your connection and try again.'));
+        reject(new Error('Study tools could not load. Check your connection and try again.', {cause}));
       }
-      script.onerror = fail;
+      script.onerror = () => fail('transport');
       script.onload = () => {
         win.clearTimeout(timer);
-        if (!win.SocratiqStudy?.open) { fail(); return; }
-        resolve(win.SocratiqStudy);
+        resolve();
       };
       doc.head.appendChild(script);
     });
-    return loading;
+  }
+
+  async function load() {
+    win.__SOCRATIQ_EMBEDDED__ = true;
+    const [primary, fallback] = sources;
+    try { await request(primary); }
+    catch (error) {
+      // A mirror may not serve the live archive. Only fall back on transport
+      // errors. Never load another module over an incompatible workspace.
+      if (!fallback || error?.cause !== 'transport' || win.SocratiqStudy) throw error;
+      await request(fallback);
+    }
+  }
+
+  // Share the version-checked lazy bundle. PDF generation needs its library
+  // but must not open the chat, initialize a workspace or request AI help.
+  async function api() {
+    if (!win.SocratiqStudy) {
+      loading ??= load().finally(() => { loading = null; });
+      await loading;
+    }
+    return matchingStudy(win.SocratiqStudy);
   }
 
   return {
-    async open() {
-      const tools = await load();
-      // open() owns bootstrap readiness and can retry a failed initialization.
-      await tools.open();
-    },
+    async open() { await (await api()).open(); },
+    async reportPDF(report, profile) { return (await api()).reportPDF(report, profile); },
   };
 }

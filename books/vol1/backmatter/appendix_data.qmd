@@ -182,7 +182,7 @@ Even after data arrives at the machine, it must be decoded before the accelerato
 | **Protobuf** |  `{python} SerializationCost.proto_speed_mb_per_s_str`  |  `{python} SerializationCost.proto_cycles_str`  | RPC/Messages           |
 | **Parquet**  | `{python} SerializationCost.parquet_speed_mb_per_s_str` | `{python} SerializationCost.parquet_cycles_str` | Columnar storage       |
 
-: **Serialization Overhead**: These illustrative values show why binary columnar formats can outperform row-based text, but they are not portable benchmarks. Arrow is an in-memory/IPC format; Parquet is a compressed storage format. {#tbl-serialization-cost tbl-colwidths="[21,27,27,25]"}
+: **Serialization Overhead**: These illustrative values show why binary columnar formats can outperform row-based text, but they are not portable benchmarks. {#tbl-serialization-cost tbl-colwidths="[21,27,27,25]"}
 
 ### Row and columnar formats {#sec-appdx-data-foundations-row-vs-columnar-formats-bca2}
 
@@ -507,6 +507,9 @@ class SamplingEstimation:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     z_str = fmt(z, precision=2, commas=False)
+    z_beta_str = fmt(z_beta, precision=2, commas=False)
+    ab_abs_lift_pp_str = fmt_pp(ab_baseline * ab_rel_lift * 100, precision=1, commas=False, style="prose")
+    ab_abs_lift_str = fmt(ab_baseline * ab_rel_lift, precision=3, commas=False)
     confidence_pct_str = fmt_percent(confidence, precision=0, commas=False, style="prose")
     power_pct_str = fmt_percent(power, precision=0, commas=False, style="prose")
     n_val_str = fmt(n_val, precision=0, commas=True)
@@ -547,11 +550,11 @@ $$ \McnemarTestStatistic = \frac{(\BaselineOnlyCorrectCount - \CompressedOnlyCor
 
 and the difference is significant at `{python} SamplingEstimation.confidence_pct_str` when it exceeds `{python} SamplingEstimation.chi2_crit_str` (the square of `{python} SamplingEstimation.z_str`). Suppose FP32 and INT8 ResNet-50 disagree on the ImageNet validation set as follows, an illustrative split: `{python} SamplingEstimation.n_base_only_str` images only the FP32 model gets right and `{python} SamplingEstimation.n_comp_only_str` only the INT8 model gets right. The net loss is `{python} SamplingEstimation.net_drop_images_str` images, `{python} SamplingEstimation.net_drop_pp_str` of accuracy, well inside the unpaired interval above, yet @eq-appdx-data-mcnemar gives $\McnemarTestStatistic=$ `{python} SamplingEstimation.chi2_str`, which exceeds the threshold. Pairing resolves a drop that independent samples could not, which is why an evaluation harness must keep per-example outcomes rather than only the two accuracies. @Sec-benchmarking-statistical-methodological-issues-7aa5 works through the case in which the same marginal scores leave the verdict open, and @sec-model-compression produces the INT8 model whose accuracy loss the test checks.
 
-When the comparison moves to live traffic, an online **A/B test**\index{A/B testing!sample size} assigns users at random to a control arm and a treatment arm and compares a rate, such as conversion, between them. Let $\MinimumDetectableEffect$ be the smallest absolute difference worth detecting, $\OutcomeStandardDeviation^2$ the per-user variance (the baseline rate times one minus it for a yes-or-no outcome), and $\PowerCriticalQuantile$ the critical value for the chosen power. The users needed per arm are
+When the comparison moves to live traffic, an online **A/B test**\index{A/B testing!sample size} assigns users at random to a control arm and a treatment arm and compares a rate, such as conversion, between them. Let $\MinimumDetectableEffect$ be the smallest absolute difference worth detecting, $\OutcomeStandardDeviation^2$ the per-user variance (the baseline rate times one minus it for a yes-or-no outcome), and $\PowerCriticalQuantile$ the critical value for the chosen power (about `{python} SamplingEstimation.z_beta_str` for `{python} SamplingEstimation.power_pct_str`). The users needed per arm are
 
 $$ \RequiredUsersPerVariant = \frac{2(\ConfidenceCriticalQuantile + \PowerCriticalQuantile)^2 \OutcomeStandardDeviation^2}{\MinimumDetectableEffect^2}. $$ {#eq-appdx-data-ab-sample-size}
 
-For a `{python} SamplingEstimation.ab_rel_lift_pct_str` relative lift on a `{python} SamplingEstimation.ab_baseline_pct_str` baseline at `{python} SamplingEstimation.confidence_pct_str` confidence and `{python} SamplingEstimation.power_pct_str` power, @eq-appdx-data-ab-sample-size requires `{python} SamplingEstimation.ab_n_str` users per arm in the release scenario of @sec-ml-operations-ab-testing-model-validation-e480. A service that can route `{python} SamplingEstimation.ab_users_per_arm_per_day_str` users per day to each arm needs about `{python} SamplingEstimation.ab_days_str` days to finish one test. That duration, not compute, sets how often a recommendation model can be released on evidence.
+For a `{python} SamplingEstimation.ab_rel_lift_pct_str` relative lift on a `{python} SamplingEstimation.ab_baseline_pct_str` baseline (an absolute difference $\MinimumDetectableEffect =$ `{python} SamplingEstimation.ab_abs_lift_str`, or `{python} SamplingEstimation.ab_abs_lift_pp_str`) at `{python} SamplingEstimation.confidence_pct_str` confidence and `{python} SamplingEstimation.power_pct_str` power, @eq-appdx-data-ab-sample-size requires `{python} SamplingEstimation.ab_n_str` users per arm in the release scenario of @sec-ml-operations-ab-testing-model-validation-e480. A service that can route `{python} SamplingEstimation.ab_users_per_arm_per_day_str` users per day to each arm needs about `{python} SamplingEstimation.ab_days_str` days to finish one test. That duration, not compute, sets how often a recommendation model can be released on evidence.
 
 Each of these tools assumes the examples come from one fixed population. When the population itself moves, the question changes from estimating a rate to detecting that the distribution has shifted.
 
@@ -791,7 +794,7 @@ KL divergence and PSI compare binned or categorical distributions. For a continu
 
 $$\KolmogorovSmirnovStatistic= \max_{\MonitoredFeatureLevel}|\TrainingEmpiricalCdf(\MonitoredFeatureLevel) - \ServingEmpiricalCdf(\MonitoredFeatureLevel)|.$$
 
-When both samples grow by the same factor, the critical value falls by the square root of that factor, so even a tiny shift can become statistically significant. Whether that shift matters is a separate question. @Sec-data-engineering-quality-validation-monitoring-498f works the test through with its critical value. Information theory\index{Information theory} supplies the units of KL divergence and PSI.
+When both samples grow by the same factor, the critical value falls by the square root of that factor, so even a tiny shift can become statistically significant. Whether that shift matters is a separate question. @Sec-data-engineering-quality-validation-monitoring-498f works the test through with its critical value. While the KS statistic is a dimensionless probability gap, KL divergence and PSI rest on information theory\index{Information theory}, which supplies their units.
 
 ### Information theory for systems {#sec-appdx-data-foundations-information-theory-systems-c033}
 

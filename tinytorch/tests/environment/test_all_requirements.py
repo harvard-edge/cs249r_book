@@ -48,6 +48,14 @@ def parse_requirements_file(filepath: Path) -> List[Tuple[str, Optional[str], Op
             if line.startswith('-e'):
                 continue
 
+            # Environment marker (PEP 508), e.g. `tomli>=1.1; python_version < "3.11"`:
+            # skip packages pip would not install on this interpreter.
+            if ';' in line:
+                line, marker = (part.strip() for part in line.split(';', 1))
+                from packaging.markers import Marker
+                if not Marker(marker).evaluate():
+                    continue
+
             # Parse package specification
             # Handles: package, package==1.0, package>=1.0,<2.0, package[extra]>=1.0
             match = re.match(r'^([a-zA-Z0-9_-]+)(\[[\w,]+\])?(.*)?$', line)

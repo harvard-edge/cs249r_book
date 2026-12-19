@@ -451,9 +451,13 @@ export async function startOpenRouterPKCE({
   if (!sessionStore) {
     throw new Error('Session storage is required to complete OAuth PKCE sign-in.');
   }
+  // The provider needs only the chapter path. Do not forward personal
+  // query parameters, embedded credentials, or private fragment state.
   const cleanCallback = new URL(locationObj.href);
-  cleanCallback.searchParams.delete('code');
-  cleanCallback.searchParams.delete('error');
+  cleanCallback.username = '';
+  cleanCallback.password = '';
+  cleanCallback.search = '';
+  cleanCallback.hash = '';
   sessionStore.setItem(
     BYOK_PKCE_STATE_KEY,
     JSON.stringify({
