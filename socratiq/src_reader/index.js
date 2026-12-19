@@ -1,3 +1,4 @@
+import {mountProgress} from './progress.js';
 import {captureSelection, captureParagraph, revealSource} from './context.js';
 import {createExplanationRequest} from './transport.mjs';
 import {mountReader} from './ui.js';
@@ -17,6 +18,9 @@ function start() {
     requestExplanation: createExplanationRequest({endpoint: config.endpoint}),
     onOpenStudy: () => study.open(),
   });
+  // Optional enhancements must never interrupt the tutor or static book.
+  try { mountProgress(config.volume); }
+  catch (error) { console.warn('Reading progress unavailable', error); }
   // Release identity is best effort and must never block reading assistance.
   const manifest = document.querySelector('meta[name="release-manifest"]')?.content;
   if (manifest) {

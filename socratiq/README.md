@@ -198,6 +198,63 @@ supported. Check-understanding feedback is not a graded assessment or evidence
 of mastery. The graph's extracted relationships are not authored prerequisite
 relationships.
 
+## Reading progress and weekly challenges
+
+The shared reader adds **My progress** on the volume landing page and on
+Quarto chapters with anchored level-two sections. It uses the script's
+`data-volume` for the storage namespace and the chapter path and section
+anchor for reading marks. Scrolling saves a section bookmark. Only **Mark
+as read** changes reading completion. **Mark as unread** makes a section
+unfinished again without awarding another first-read bonus.
+
+The book's HTML filter supplies `.quiz-item` elements. Multiple-choice
+checks use the published `data-key`. For open questions the reader compares
+their reasoning with the answer and chooses **I recalled it** or **Review
+later**. Where there is no quiz callout, **Practice recall** offers an
+ungraded prompt. The volume home page links back to pending reviews.
+Study tools retains its own quiz history and flashcard scheduling.
+
+| Activity in one volume | XP |
+| --- | ---: |
+| First reading mark for a section | 10 |
+| First attempt on a question, including a self-assessment | 5 |
+| First recovery on a later local day after a miss | 5 |
+| Viewing an answer, scrolling or repeating a completed action | 0 |
+
+XP records participation. It cannot establish mastery or identity. Earning
+XP on consecutive local calendar days extends the streak. The current
+streak remains available through the day after the last activity. The
+personal best and earned badges survive a gap.
+
+The optional **Weekly leaderboard** compares self-reported snapshots.
+Choose an alias and exchange codes with friends in the same volume.
+Each code contains the volume, local Monday date, alias and weekly XP.
+New codes update scores manually. No account or ranking service is involved.
+Scores can be edited by the sender, so avoid using them for credit or prizes.
+**Leave leaderboard** removes the alias and scores without erasing progress.
+
+Earned badges open a local preview. The learner may download the PNG, copy
+the caption or invoke native file sharing where supported. The card contains
+the achievement and public volume URL. No name, answers or browsing parameters
+are included. Nothing is posted automatically.
+
+Reading marks, section titles, outcomes, activity dates, bookmarks and
+leaderboard snapshots use browser local storage. They do not sync between
+devices or appear in Study tools exports. Clearing site data erases them.
+**Reset volume progress** erases these records for the current volume only.
+If storage is unavailable, the current page can still show progress.
+Changing chapter paths, anchors or question wording can start new records.
+Simultaneous writes to the same volume can overwrite one another.
+
+### Verifying the learner flows
+
+Run `npm run build:reader`, then `npm run test:reader:browser` and
+`node --test tests/ledger.test.mjs tests/league.test.mjs`. The browser
+fixtures simulate learners, local calendar dates and native sharing.
+They exercise navigation, review, cross-tab updates, reset, volume
+isolation, accessible controls and sharing without posting externally.
+They cannot establish whether students will return or learn more.
+
 ## Data and service boundaries
 
 - Reader discussions live in page memory and disappear on reload or navigation.
