@@ -33,15 +33,7 @@ Release body. Omit any section that has no entries for a given release.
     - @profvjreddi
 -->
 
-## Unreleased
-
-- Hugging Face imports matching the
-  [published DeepSeek-V3 configuration](https://huggingface.co/deepseek-ai/DeepSeek-V3/blob/e815299b0bcbac849fa540c768ef21845365c9eb/config.json)
-  retain the projected attention widths, compressed KV geometry, and
-  registry's main-model parameter counts. Incomplete and unrecognized MLA
-  configurations report which fields prevent a match.
-
-## v0.3.3 (2026-12-10)
+## v0.3.3 (2026-12-18)
 
 This release corrects calculations that affect memory fit, time to first
 token, training work, and fleet sizing. Recompute stored results when
@@ -65,6 +57,12 @@ upgrading a course exercise, experiment, or capacity plan from 0.3.2.
   probabilities that previously rounded to zero.
 - Reported ZeRO traffic excludes the rank's own shard. Overlap between
   compute and communication is limited by the time spent on backward compute.
+  Step timing keeps the gradient AllReduce overlap proxy at every ZeRO
+  stage; it does not time the parameter AllGather after the update
+  (stages 1 and 2) or the on-demand parameter gathers (stage 3) separately.
+- The data-parallel AllReduce can overlap only the backward compute of the
+  last nonempty microbatch of an optimizer update, including uneven
+  microbatches and gradient accumulation.
 - Energy accounting distinguishes missing power data from a specified
   zero-watt device. Check `PerformanceProfile.energy_available` before
   using batch energy. When energy is unavailable, Python reports NaN
@@ -124,6 +122,8 @@ upgrading a course exercise, experiment, or capacity plan from 0.3.2.
 - AWS Trainium2 now matches the AWS Neuron per-chip table: 667 BF16/FP16
   TFLOP/s (was 380), 1,299 FP8 TFLOP/s (was 760), 181 FP32 TFLOP/s, and
   2.9 TB/s HBM bandwidth (was 2.4), and 2,563 sparse TFLOP/s.
+- The modeled scaling efficiencies of the 175B reference job are 0.81 at
+  1,024 GPUs (was 0.83) and 0.51 at 8,192 GPUs (was 0.57).
 
 ### Training, serving, and capacity estimates
 
@@ -144,6 +144,11 @@ upgrading a course exercise, experiment, or capacity plan from 0.3.2.
   An explicit compute-rate override still takes precedence. Serving
   capacity planning compares admitted batch sizes against the latency
   target and chooses the fewest replicas that satisfy it.
+- Hugging Face imports matching the
+  [published DeepSeek-V3 configuration](https://huggingface.co/deepseek-ai/DeepSeek-V3/blob/e815299b0bcbac849fa540c768ef21845365c9eb/config.json)
+  retain the projected attention widths, compressed KV geometry, and
+  registry's main-model parameter counts. Incomplete and unrecognized MLA
+  configurations report which fields prevent a match.
 
 ### Scorecards and statistical estimates
 
@@ -168,6 +173,13 @@ combined registry listing emits a single JSON document. The
 documentation opens with an executable roofline example and identifies
 which benchmark comparisons supply an efficiency assumption. The paper,
 tutorials, and code examples use the corrected calculations.
+
+### Contributors
+
+- @arashmparsa: reported the Trainium2 compute and bandwidth figures (#2228)
+- @prawalpokharel: GPU energy data checks for the paper (#2218, #2219) and the
+  measured fixed cost of tensor-parallel decode for Benchmark 2b (#2237)
+- @profvjreddi
 
 ## v0.3.2 (2026-11-25)
 
