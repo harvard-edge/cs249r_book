@@ -16,7 +16,7 @@ test('badge preview and explicit PNG export omit the browsing URL and private da
   });
   const modal = page.getByRole('dialog', {name: 'Share badge'});
   await expect(modal).toHaveCount(1);
-  await expect(modal.getByLabel('Caption')).toHaveValue('I earned the “First page” badge with SocratiQ in MLSysBook Volume 1! https://mlsysbook.ai/vol1/');
+  await expect(modal.getByLabel('Caption')).toHaveValue('I marked my first section as read and earned the “First page” badge!\nMachine Learning Systems, Volume I\nhttps://mlsysbook.ai/vol1/');
   expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
   const pending = page.waitForEvent('download');
   await modal.getByText('Download PNG').click();
@@ -34,7 +34,7 @@ test('native sharing requires a click, and denied actions leave manual options',
   await page.evaluate(async () => {
     window.shares = [];
     navigator.canShare = data => data.files[0].type === 'image/png';
-    navigator.share = async data => { window.shares.push(data.text); throw new Error('Denied'); };
+    navigator.share = async data => { window.shares.push({text: data.text, title: data.title}); throw new Error('Denied'); };
     Object.defineProperty(navigator, 'clipboard', {value: null});
     const {showBadge} = await import('/badge.js');
     showBadge({name: 'On a roll', description: 'Earn XP on three consecutive days', earned: true}, 'vol4');
@@ -44,7 +44,10 @@ test('native sharing requires a click, and denied actions leave manual options',
   expect(await page.evaluate(() => window.shares)).toEqual([]);
   await dialog.getByText('Share', {exact: true}).click();
   await expect(dialog.getByRole('status')).toContainText('Could not share');
-  expect(await page.evaluate(() => window.shares)).toEqual([expect.stringContaining('https://mlsysbook.ai/vol4/')]);
+  expect(await page.evaluate(() => window.shares)).toEqual([{
+    title: 'On a roll · Machine Learning Systems, Volume IV',
+    text: 'I kept a three-day study streak and earned the “On a roll” badge!\nMachine Learning Systems, Volume IV\nhttps://mlsysbook.ai/vol4/'
+  }]);
   await dialog.getByText('Copy caption').click();
   await expect(dialog.getByLabel('Caption')).toBeFocused();
   await dialog.getByText('Close').click();
@@ -64,6 +67,10 @@ test('each earned badge has a distinct medal and a complete phone caption', asyn
       showBadge({name, earned: true}, 'vol1');
       const dialog = document.querySelector('dialog.sq-badge[open]');
       const caption = dialog.querySelector('textarea');
+      if (!caption.value.includes('“' + name + '”') || caption.value.includes('SocratiQ') ||
+          !caption.value.endsWith('Machine Learning Systems, Volume I\nhttps://mlsysbook.ai/vol1/')) {
+        throw new Error('Unexpected caption for ' + name);
+      }
       if (caption.scrollHeight > caption.clientHeight || dialog.scrollWidth > dialog.clientWidth) {
         throw new Error('Clipped badge preview for ' + name);
       }

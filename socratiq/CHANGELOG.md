@@ -1,5 +1,9 @@
 # SocratiQ browser changes
 
+## 1.1.2 — release candidate
+
+- Lead shared badges with the learning activity and book title. Keep each link on the public volume because readers can earn a badge across chapters and share it later.
+
 ## 1.1.1 — release candidate
 
 - Save the next chapter at the end of a reading session. Keep review and resume available together. Surface a voluntary later practice opportunity even after an immediate correction.

@@ -7,7 +7,7 @@ const accents = {vol1: '#8e1537', vol2: '#1f407a', vol3: '#581c87', vol4: '#065f
 const milestones = {
   'First page': 'Marked my first section as read',
   'Curious': 'Tried my first self-check',
-  'On a roll': 'Earned XP three days in a row',
+  'On a roll': 'Kept a three-day study streak',
   'In practice': 'Practiced ten different questions',
   'Second look': 'Came back for a successful recheck',
   'Spaced out': 'Practiced on four different days',
@@ -15,6 +15,9 @@ const milestones = {
   'Comeback': 'Completed rechecks on three different days',
   'Deep practice': 'Practiced 25 different questions',
 };
+
+const bookTitle = 'Machine Learning Systems';
+const volumeNumber = volume => ({vol1: 'I', vol2: 'II', vol3: 'III', vol4: 'IV'}[volume] || volume.slice(3));
 
 function drawCard(canvas, badge, volume, accent) {
   const ctx = canvas.getContext('2d');
@@ -61,8 +64,8 @@ function drawCard(canvas, badge, volume, accent) {
     ctx.fillText(text, 0, 0);
     ctx.restore();
   }
-  line('MLSysBook   /   SocratiQ', 'bold 30px system-ui', 117);
-  line('BADGE EARNED     ·     VOLUME ' + volume.slice(3), 'bold 22px system-ui', 235, gold);
+  line(bookTitle, 'bold 30px system-ui', 117);
+  line('BADGE EARNED     ·     VOLUME ' + volumeNumber(volume), 'bold 22px system-ui', 235, gold);
   line(badge.name, 'bold 92px Georgia, serif', 340);
   line(milestones[badge.name], '31px system-ui', 413);
   line('mlsysbook.ai/' + volume + '/', '25px system-ui', 538, gold);
@@ -111,9 +114,13 @@ export function showBadge(badge, volume) {
   const caption = dialog.querySelector('textarea');
   const status = dialog.querySelector('[role=status]');
   const canvas = dialog.querySelector('canvas');
-  const title = badge.name + ' · MLSysBook Volume ' + volume.slice(3);
+  const book = bookTitle + ', Volume ' + volumeNumber(volume);
+  const title = badge.name + ' · ' + book;
   canvas.setAttribute('aria-label', title + '. ' + (milestones[badge.name]));
-  caption.value = `I earned the “${badge.name}” badge with SocratiQ in MLSysBook Volume ${volume.slice(3)}! https://mlsysbook.ai/${volume}/`;
+  // A badge can be shared from a different chapter days after it was earned.
+  // The public volume is the stable destination for these milestones.
+  const action = milestones[badge.name];
+  caption.value = `I ${action[0].toLowerCase()}${action.slice(1)} and earned the “${badge.name}” badge!\n${book}\nhttps://mlsysbook.ai/${volume}/`;
   copy.onclick = async () => {
     try {
       await navigator.clipboard.writeText(caption.value);
