@@ -670,6 +670,30 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 44: a labeled number ("stage-3", "Table 2") is never a left
+# operand, so a minus after it signs the next number; identifiers are not labels.
+@pytest.mark.parametrize("head,signed", [
+    ("ResNet-50's stage-3 \u2212", True), ("- **Stage-3 \u2212", True), ("only the stage-3 \u2212 ", True),
+    ("the stage-3 minus ", True), ("Table 2 \u2212", True), ("step 3 \u2212", True),
+    ("check(abs(s3_phase2 - ", False), ("the 124 ms \u2212", False), ("ResNet-50 \u2212", False),
+])
+def test_sign_grammar_labeled_numbers(head, signed):
+    assert (rp._sign_start(head) is not None) == signed
+
+
+# The quote holds two 3s: a flipped first operand leaves one positive copy,
+# which moves the slot form, so check() fails the pin.
+@pytest.mark.parametrize("before,value,copies", [
+    ("ResNet-50's stage-3 $", "3", 2), ("ResNet-50's stage-3 \u2212$", "3", 1),
+    ("ResNet-50's stage-3 -$", "3", 1), ("ResNet-50's stage-3 &minus;$", "3", 1),
+    ("ResNet-50's stage-3 minus $", "3", 1), ("ResNet-50's stage-3 \u2212$", "-3", 1),
+    ("ResNet-50's stage-3 $", "-3", 0),
+])
+def test_sign_before_math_opener_outside_the_quote(before, value, copies):
+    pin = {"quote": "3{\\times}3$ convolution", "value": value, "_before": before, "_clause_before": before}
+    assert len(rp._value_spans(pin)) == copies
+
+
 # Edge mutation sweep after gate 43: a sign inserted before every pin whose
 # quote opens with its value. Sentence ends, possessives, operators and range
 # dashes, emphasis and the approximation tilde, and encoded or math-span signs

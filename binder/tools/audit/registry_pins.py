@@ -815,6 +815,10 @@ _SIGN_INTRODUCERS = frozenset("""
 _METRIC_LABEL = re.compile(r"\((?:net\s+)?ROI$")  # "(net ROI − 9.1%)" (Codex gate 34 S2-3)
 _NUMBERED_LABEL = re.compile(r"(?:table|figure|fig\.?|section|stage|step|equation|eq\.?|chapter|part|phase|"
                              r"level|case|example|exercise|row|column|tier|class|version|item|rank|gpu|node)$", re.I)
+# A labeled number ("stage-3", "Table 2") names a thing, so it is never the left
+# operand of a minus that follows it: "stage-3 −$3{\times}3$" signs the 3
+# (Codex gate 44 S2).
+_LABELED_NUMBER = re.compile(r"(?<!\w)" + _NUMBERED_LABEL.pattern[:-1] + r"[\s\u00a0\-\u2011]?\d+[a-z]?$", re.I)
 
 
 def _quantity_words(prefix: str) -> list[str] | None:
@@ -972,6 +976,8 @@ def _sign_start_plain(head: str) -> int | None:
         prefix = head[:m.start()].rstrip()
         if _METRIC_LABEL.search(prefix):
             return m.start()
+        if _LABELED_NUMBER.search(prefix):
+            return m.start()
         if (re.search(r"[\d)\]}]$", prefix) or re.search(r"plus[\s-]+or$", prefix, re.I)
                 or _number_unit_before(prefix)):
             return None
@@ -995,6 +1001,8 @@ def _sign_start_plain(head: str) -> int | None:
             return m.start()
         spaced_before = m.start() > len(prefix)
         attached_after = m.end() - m.start() == 1
+        if spaced_before and _LABELED_NUMBER.search(prefix):
+            return m.start()
         # After the end of a sentence or clause the dash opens a new number:
         # "6.35. −$12.7 Wh", "10 days. −1,000 examples" (edge mutation sweep).
         if spaced_before and re.search(r"[.;:!?]$", prefix):
