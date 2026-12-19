@@ -616,6 +616,19 @@ def test_sign_grammar_labels_units_entities_pairs(quote, value, counted):
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 28 checker S2-3: every Unicode space and HTML5 space name sits
+# inside a sign, and the word "minus" after a number and unit subtracts.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("a loss of \u2212\u200262 ms", "62", False), ("a loss of \u2212\u200262 ms", "-62", True),
+    ("a loss of -&NonBreakingSpace;62 ms", "62", False), ("a loss of -&NonBreakingSpace;62 ms", "-62", True),
+    ("a loss of &ensp;&minus;&ensp;62 ms", "62", False),
+    ("124 ms minus 62 ms is", "62", True), ("124 ms minus 62 ms is", "-62", False),
+    ("a reading of minus 62 ms", "62", False), ("a reading of minus 62 ms", "-62", True),
+])
+def test_sign_grammar_unicode_spaces_and_word_minus(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
 @pytest.mark.parametrize("before", ["Those same 2&#x2009;", "Those same 2&ThinSpace;", "two times a "])
 def test_more_entity_and_word_multipliers_continue(before):
     assert rp._extends_a_number("million contact", before, " events")

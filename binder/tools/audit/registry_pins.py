@@ -67,6 +67,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import html.entities
 import math
 import os
 import re
@@ -726,7 +727,9 @@ def _value_in_quote(pin: dict) -> bool:
     return len(_value_spans(pin)) == int(pin.get("repeats", 1))
 
 
-_SIGN_SYMBOL = re.compile(r"[-\u2212\u2011][ \u00a0\u2009\u202f]*$")
+# Any horizontal space, U+2002 and the other Unicode spaces included, may sit
+# between a sign and its number (Codex gate 28 checker S2-3).
+_SIGN_SYMBOL = re.compile(r"[-\u2212\u2011][^\S\n]*$")
 # TeX relations and operators after which a minus is a sign ("\\approx -6");
 # after any other command (a variable macro such as \\TimeInstant) it subtracts.
 _SIGN_OPERATOR = (r"\\(?:approx|sim|simeq|le|leq|ge|geq|lt|gt|ll|gg|times|cdot|div|to|rightarrow|"
@@ -737,17 +740,20 @@ _SIGN_WORD = re.compile(r"(?<![A-Za-z])(?:minus|negative)[\s\u00a0\u2010-\u2015-
 def _entity_char(ref: str) -> str | None:
     """The character an HTML entity names, for the spaces and minus signs the
     checker reads through ("&nbsp;", "&#x2009;", "&ThinSpace;", "&minus;")."""
-    named = {"nbsp": " ", "thinsp": " ", "ensp": " ", "emsp": " ", "ThinSpace": " ", "MediumSpace": " ",
-             "VeryThinSpace": " ", "hairsp": " ", "numsp": " ", "puncsp": " ", "minus": "\u2212"}
+    # Every HTML5 name is resolved, so "&NonBreakingSpace;" and "&ensp;" read
+    # as spaces like "&nbsp;" (Codex gate 28 checker S2-3).
     if ref.startswith("#"):
         try:
             ch = chr(int(ref[2:], 16) if ref[1:2] in "xX" else int(ref[1:]))
         except ValueError:
             return None
-        if ch in "-\u2212":
-            return "\u2212"
-        return " " if unicodedata.category(ch) == "Zs" else None
-    return named.get(ref)
+    else:
+        ch = html.entities.html5.get(ref + ";")
+        if ch is None or len(ch) != 1:
+            return None
+    if ch in "-\u2212":
+        return "\u2212"
+    return " " if unicodedata.category(ch) == "Zs" else None
 
 
 def _decode_spacing(text: str) -> str:
@@ -757,6 +763,18 @@ def _decode_spacing(text: str) -> str:
         ch = _entity_char(m.group(1))
         return m.group(0) if ch is None else " " * (len(m.group(0)) - 1) + ch
     return re.sub(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z]+);", one, text)
+
+
+_OPERATOR_WORDS = {"times", "by", "over", "to", "and", "or", "than", "of", "at", "is", "in", "per", "from", "with"}
+
+
+def _number_unit_before(prefix: str) -> bool:
+    """Whether ``prefix`` ends in a number and its unit, so a minus sign or the
+    word "minus" after it subtracts: "124 ms − 62", "124 ms minus 62" (Codex
+    gate 27 S2-3, gate 28 checker S2-3). Operator words after a number do not
+    count as units: "2 times − 3" keeps the sign."""
+    unit = re.search(r"\d[\d,.]*\s*([A-Za-z\u00b5%][\w/%\u00b5]*)$", prefix)
+    return bool(unit and unit.group(1).lower() not in _OPERATOR_WORDS)
 
 
 def _sign_start(head: str) -> int | None:
@@ -780,12 +798,13 @@ def _sign_start_plain(head: str) -> int | None:
     m = _SIGN_WORD.search(head)
     if m:
         prefix = head[:m.start()].rstrip()
-        if re.search(r"[\d)\]}]$", prefix) or re.search(r"plus[\s-]+or$", prefix, re.I):
+        if (re.search(r"[\d)\]}]$", prefix) or re.search(r"plus[\s-]+or$", prefix, re.I)
+                or _number_unit_before(prefix)):
             return None
         return m.start()
     m = _SIGN_SYMBOL.search(head)
     if m:
-        prefix = head[:m.start()].rstrip(" \u00a0\u2009\u202f\t")
+        prefix = re.sub(r"[^\S\n]+$", "", head[:m.start()])
         # "- 1 percent" opening a line is a list marker, not a sign.
         if head[m.start()] == "-" and m.end() - m.start() > 1 and (not prefix or prefix.endswith("\n")):
             return None
@@ -802,9 +821,7 @@ def _sign_start_plain(head: str) -> int | None:
         last = re.search(r"\S+$", prefix)
         # A number and its unit before the dash make it subtraction: "124 ms − 62"
         # (Codex gate 27 S2-3). Operator words after a number do not: "2 times − 3".
-        unit = re.search(r"\d[\d,.]*[\s\u00a0]*([A-Za-z\u00b5%][\w/%\u00b5]*)$", prefix)
-        if unit and unit.group(1).lower() not in {"times", "by", "over", "to", "and", "or", "than", "of",
-                                                  "at", "is", "in", "per", "from", "with"}:
+        if _number_unit_before(prefix):
             return None
         word = bool(last and re.fullmatch(r"[a-z]{2,}|a|[A-Z][a-z]+", last.group(0)))  # "of", "Wait"; not x, T, TB/s
         spaced_before = m.start() > len(prefix)
