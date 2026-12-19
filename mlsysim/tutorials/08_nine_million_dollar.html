@@ -6,9 +6,9 @@
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
-<meta name="description" content="Use InferenceScalingModel and EconomicsModel to quantify how chain-of-thought reasoning multiplies per-query latency, GPU fleet size, and annual infrastructure cost.">
+<meta name="description" content="Estimate how output length changes per-request service time, replica count, and annual accelerator costs for models that fit on one H100.">
 
-<title>The $9M Question – MLSys·im</title>
+<title>The Cost of Longer Answers – MLSys·im</title>
 <style>
 /* Default styles provided by pandoc.
 ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
@@ -73,7 +73,6 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <meta name="quarto:offset" content="../">
 <link href="../tutorials/09_sensitivity.html" rel="next">
 <link href="../tutorials/07_geography.html" rel="prev">
-<link href="../assets/images/mlsysim-mark.svg" rel="icon" type="image/svg+xml">
 <script src="../site_libs/quarto-html/quarto.js" type="module"></script>
 <script src="../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
 <script src="../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
@@ -86,9 +85,9 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-30e6299cfc54c99e6d12455ecc93afb7.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-893077f90e4df572789fe502fb5c4178.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="../site_libs/bootstrap/bootstrap-dark-36c4924e79a7bd79b322d8cceebee66d.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="light">
-<link href="../site_libs/bootstrap/bootstrap-893077f90e4df572789fe502fb5c4178.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-26ef36ac48e7139e2e7e2c5b73c11d44.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-dark-2b8c6851b5cc5355a5c60f9efdc6b574.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="../site_libs/bootstrap/bootstrap-26ef36ac48e7139e2e7e2c5b73c11d44.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -297,6 +296,37 @@ document.addEventListener('DOMContentLoaded', function () {
 </script>
 
 <!--
+  search-shortcut (inline) — Cmd+K (macOS) / Ctrl+K (elsewhere) opens the
+  Quarto search overlay, matching the convention readers know from docs
+  sites. Quarto's own `search.keyboard-shortcut` only matches bare keys on
+  keyup (we keep "/" there), so modifier chords need this handler. It
+  delegates to `window.quartoOpenSearch()`, which quarto-search.js defines;
+  on pages without Quarto search the shortcut is left to the browser.
+  Listens on keydown in the capture phase so we can preventDefault before
+  the browser focuses its own address/search bar.
+-->
+<script>
+(function () {
+  'use strict';
+  // On macOS, Ctrl+K is the native "delete to end of line" text binding,
+  // so only Cmd claims the shortcut there.
+  var platform = (navigator.userAgentData && navigator.userAgentData.platform) ||
+                 navigator.platform || '';
+  var isMac = /mac|iphone|ipad|ipod/i.test(platform);
+  document.addEventListener('keydown', function (ev) {
+    if (ev.defaultPrevented || ev.altKey || ev.shiftKey || ev.isComposing) return;
+    var mod = isMac ? (ev.metaKey && !ev.ctrlKey) : (ev.ctrlKey && !ev.metaKey);
+    if (!mod) return;
+    if (ev.key !== 'k' && ev.key !== 'K') return;
+    if (typeof window.quartoOpenSearch !== 'function') return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    window.quartoOpenSearch();
+  }, true);
+})();
+</script>
+
+<!--
   Build-stamp styling. Tiny, neutral, dark-mode aware. The actual stamp text
   is injected by shared/scripts/inject-build-stamp.sh into footer markup
   containing the literal MLSB_BUILD_STAMP HTML-comment token (see that
@@ -318,7 +348,7 @@ document.addEventListener('DOMContentLoaded', function () {
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
-<link rel="icon" href="https://mlsysbook.ai/vol1/assets/images/icons/favicon.png" type="image/png">
+<link rel="icon" href="https://mlsysbook.ai/vol1/shared/assets/images/icons/favicon.png" type="image/png">
 <meta name="author" content="Vijay Janapa Reddi">
 
 <!-- Schema.org JSON-LD structured data for Google Knowledge Graph & Rich Snippets -->
@@ -539,6 +569,8 @@ document.addEventListener('DOMContentLoaded', function () {
 })();
 </script>
 <meta name="theme-color" content="#0284C7">
+<!-- Prefer the product mark over the shared site icon in browser tabs. -->
+<link rel="icon" sizes="any" type="image/svg+xml" href="../assets/images/mlsysim-mark.svg">
 <!-- Absolute URLs: Quarto rewrites root-relative paths in header
      includes against the project root (/mlsysim/x -> ./mlsysim/x). -->
 <link rel="apple-touch-icon" href="https://mlsysbook.ai/mlsysim/apple-touch-icon.png">
@@ -578,12 +610,12 @@ window.Quarto = {
 };
 </script>
 
-<meta property="og:title" content="MLSys·im: First-Principles Modeling for ML Systems">
-<meta property="og:description" content="Predict ML system performance, cost, and carbon from first principles. Companion to the Machine Learning Systems textbook.">
+<meta property="og:title" content="The Cost of Longer Answers – MLSys·im">
+<meta property="og:description" content="Estimate how output length changes per-request service time, replica count, and annual accelerator costs for models that fit on one H100.">
 <meta property="og:site_name" content="Machine Learning Systems">
 <meta property="og:locale" content="en_US">
-<meta name="twitter:title" content="MLSys·im: First-Principles Modeling for ML Systems">
-<meta name="twitter:description" content="Predict ML system performance, cost, and carbon from first principles. Open source.">
+<meta name="twitter:title" content="The Cost of Longer Answers – MLSys·im">
+<meta name="twitter:description" content="Estimate how output length changes per-request service time, replica count, and annual accelerator costs for models that fit on one H100.">
 <meta name="twitter:card" content="summary">
 </head>
 
@@ -771,7 +803,7 @@ window.Quarto = {
 
 <div id="quarto-search-results"></div>
   <header id="quarto-header" class="headroom fixed-top">
-    <nav class="navbar navbar-expand-xl " data-bs-theme="dark" aria-label="Site">
+    <nav class="navbar navbar-expand-xxl " data-bs-theme="dark" aria-label="Site">
       <div class="navbar-container container-fluid">
       <div class="navbar-brand-container mx-auto">
     <a href="../index.html" class="navbar-brand navbar-brand-logo">
@@ -1083,17 +1115,11 @@ window.Quarto = {
       <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
         <i class="bi bi-layout-text-sidebar-reverse"></i>
       </button>
-        <nav class="quarto-page-breadcrumbs" aria-label="Breadcrumbs"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../tutorials/index.html">Tutorials</a></li><li class="breadcrumb-item"><a href="../tutorials/distributed.html">Scale &amp; Cost</a></li><li class="breadcrumb-item"><a href="../tutorials/08_nine_million_dollar.html">The $9M Question</a></li></ol></nav>
+        <nav class="quarto-page-breadcrumbs" aria-label="Breadcrumbs"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../tutorials/index.html">Tutorials</a></li><li class="breadcrumb-item"><a href="../tutorials/distributed.html">Scale &amp; Cost</a></li><li class="breadcrumb-item"><a href="../tutorials/08_nine_million_dollar.html">The Cost of Longer Answers</a></li></ol></nav>
         <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
         </a>
-      <button type="button" class="btn quarto-search-button" aria-label="Search" onclick="window.quartoOpenSearch();">
-        <i class="bi bi-search"></i>
-      </button>
     </div>
   </nav>
-  <div id="quarto-announcement" data-announcement-id="3044ce2dd49db13a13d43725a24e81d9" class="alert alert-primary hidden"><i class="bi bi-megaphone quarto-announcement-icon"></i><div class="quarto-announcement-content">
-<p><span class="mls-ann-line"><strong>MLSys·im</strong>: analytical models of ML training and inference.</span> <span class="mls-ann-line"><strong>The books:</strong> <a href="https://mlsysbook.ai/vol1/">Introduction to Machine Learning Systems</a> · <a href="https://mlsysbook.ai/vol2/">Scaling Machine Learning Systems</a> (preview)<span class="mls-unreleased"> · <a href="https://mlsysbook.ai/vol3/">Agentic Machine Learning Systems</a> (in preparation) · <a href="https://mlsysbook.ai/vol4/">Physical AI</a> (in preparation)</span>. All are open access.</span> <span class="mls-ann-line mls-ann-siblings"><strong>Companion resources:</strong> <a href="https://mlsysbook.ai/tinytorch/">TinyTorch</a> (build) · <a href="https://mlsysbook.ai/kits/">Hardware Kits</a> (deploy) · <a href="https://mlsysbook.ai/mlsysim/">MLSys·im</a> (model) · <a href="https://mlsysbook.ai/studysheets/">Study Sheets</a> (review) · <a href="https://mlsysbook.ai/slides/">Lecture Slides</a> (teach) · <a href="https://mlsysbook.ai/instructors/">Instructor Hub</a> (teach) · <a href="https://mlsysbook.ai/staffml/">StaffML</a> (practice) · <a href="https://mlsysbook.ai/newsletter/">Newsletter</a></span></p>
-</div><i class="bi bi-x-lg quarto-announcement-action"></i></div>
 </header>
 <!-- content -->
 <div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
@@ -1105,11 +1131,6 @@ window.Quarto = {
       <img src="../assets/images/mlsysim-wordmark-dark.svg" alt="" class="sidebar-logo dark-content py-0 d-lg-inline d-none">
       </a>
       </div>
-        <div class="mt-2 flex-shrink-0 align-items-center">
-        <div class="sidebar-search">
-        <div id="quarto-search" class="" title="Search"></div>
-        </div>
-        </div>
     <div class="sidebar-menu-container"> 
     <ul class="list-unstyled mt-1">
         <li class="sidebar-item">
@@ -1251,7 +1272,7 @@ window.Quarto = {
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="../tutorials/08_nine_million_dollar.html" class="sidebar-item-text sidebar-link active">
- <span class="menu-text">The $9M Question</span></a>
+ <span class="menu-text">The Cost of Longer Answers</span></a>
   </div>
 </li>
       </ul>
@@ -1649,13 +1670,13 @@ window.Quarto = {
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="../philosophy.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text">The MLSys·im Philosophy</span></a>
+ <span class="menu-text">Modeling Principles</span></a>
   </div>
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="../architecture.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text">The 6-Layer Architecture</span></a>
+ <span class="menu-text">Architecture</span></a>
   </div>
 </li>
           <li class="sidebar-item">
@@ -1691,7 +1712,7 @@ window.Quarto = {
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="../api-stability.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text">API Stability Promise</span></a>
+ <span class="menu-text">API stability</span></a>
   </div>
 </li>
           <li class="sidebar-item">
@@ -1750,13 +1771,11 @@ window.Quarto = {
     <h2 id="toc-title">On this page</h2>
    
   <ul>
-  <li><a href="#the-question" id="toc-the-question" class="nav-link active" data-scroll-target="#the-question">The Question</a></li>
-  <li><a href="#setup" id="toc-setup" class="nav-link" data-scroll-target="#setup">1. Setup</a></li>
-  <li><a href="#baseline-serving-single-query-cost" id="toc-baseline-serving-single-query-cost" class="nav-link" data-scroll-target="#baseline-serving-single-query-cost">2. Baseline Serving: Single-Query Cost</a></li>
-  <li><a href="#cot-sweep-k1-to-k16" id="toc-cot-sweep-k1-to-k16" class="nav-link" data-scroll-target="#cot-sweep-k1-to-k16">3. CoT Sweep: K=1 to K=16</a></li>
-  <li><a href="#annualized-fleet-cost" id="toc-annualized-fleet-cost" class="nav-link" data-scroll-target="#annualized-fleet-cost">4. Annualized Fleet Cost</a></li>
-  <li><a href="#the-routing-argument" id="toc-the-routing-argument" class="nav-link" data-scroll-target="#the-routing-argument">5. The Routing Argument</a></li>
-  <li><a href="#where-this-clicks-in-the-textbook" id="toc-where-this-clicks-in-the-textbook" class="nav-link" data-scroll-target="#where-this-clicks-in-the-textbook">Where This Clicks in the Textbook</a></li>
+  <li><a href="#one-model-replica-on-one-gpu" id="toc-one-model-replica-on-one-gpu" class="nav-link active" data-scroll-target="#one-model-replica-on-one-gpu">One model replica on one GPU</a></li>
+  <li><a href="#cost-per-request" id="toc-cost-per-request" class="nav-link" data-scroll-target="#cost-per-request">Cost per request</a></li>
+  <li><a href="#annual-cost-at-a-fixed-arrival-rate" id="toc-annual-cost-at-a-fixed-arrival-rate" class="nav-link" data-scroll-target="#annual-cost-at-a-fixed-arrival-rate">Annual cost at a fixed arrival rate</a></li>
+  <li><a href="#route-two-request-classes" id="toc-route-two-request-classes" class="nav-link" data-scroll-target="#route-two-request-classes">Route two request classes</a></li>
+  <li><a href="#companion-textbook-chapters" id="toc-companion-textbook-chapters" class="nav-link" data-scroll-target="#companion-textbook-chapters">Companion textbook chapters</a></li>
   <li><a href="#next-steps" id="toc-next-steps" class="nav-link" data-scroll-target="#next-steps">Next Steps</a></li>
   </ul>
 </nav>
@@ -1765,10 +1784,10 @@ window.Quarto = {
 <main class="content" id="quarto-document-content" tabindex="-1">
 
 
-<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="Breadcrumbs"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../tutorials/index.html">Tutorials</a></li><li class="breadcrumb-item"><a href="../tutorials/distributed.html">Scale &amp; Cost</a></li><li class="breadcrumb-item"><a href="../tutorials/08_nine_million_dollar.html">The $9M Question</a></li></ol></nav>
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="Breadcrumbs"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../tutorials/index.html">Tutorials</a></li><li class="breadcrumb-item"><a href="../tutorials/distributed.html">Scale &amp; Cost</a></li><li class="breadcrumb-item"><a href="../tutorials/08_nine_million_dollar.html">The Cost of Longer Answers</a></li></ol></nav>
 <div class="quarto-title">
-<h1 class="title">The $9M Question</h1>
-<p class="subtitle lead">Chain-of-thought reasoning multiplies the serving bill, turning an algorithm choice into a capital decision.</p>
+<h1 class="title">The Cost of Longer Answers</h1>
+<p class="subtitle lead">From an output-token budget to the number and cost of serving replicas.</p>
   <div class="quarto-categories">
     <div class="quarto-category">ops</div>
     <div class="quarto-category">intermediate</div>
@@ -1777,7 +1796,7 @@ window.Quarto = {
 
 <div>
   <div class="description">
-    Use InferenceScalingModel and EconomicsModel to quantify how chain-of-thought reasoning multiplies per-query latency, GPU fleet size, and annual infrastructure cost.
+    Estimate how output length changes per-request service time, replica count, and annual accelerator costs for models that fit on one H100.
   </div>
 </div>
 
@@ -1794,274 +1813,148 @@ window.Quarto = {
 </header>
 
 
-<section id="the-question" class="level2">
-<h2 class="anchored" data-anchor-id="the-question">The Question</h2>
-<p>A team wants to add chain-of-thought (CoT) reasoning to its production serving pipeline. The accuracy improvement is clear: <span class="math inline">\(K=8\)</span> reasoning steps (400 reasoning tokens vs.&nbsp;50 tokens at <span class="math inline">\(K=1\)</span>) measurably improve answer quality on hard queries. The open matter is what <span class="math inline">\(K=8\)</span> <em>costs</em>, measured not in tokens but in dollars, GPUs, and annual infrastructure budget. Is this an algorithm decision or a capital expenditure decision?</p>
-<div class="callout callout-style-default callout-note callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">Note</span>Prerequisites
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<p>Complete <a href="../tutorials/02_two_phases.html">Tutorial 2: Two Phases, One Request</a> and <a href="../tutorials/03_kv_cache.html">Tutorial 3: The KV Cache Wall</a>. This tutorial assumes familiarity with TTFT, ITL, and the two-phase serving model.</p>
-</div>
-</div>
-<div class="callout callout-style-default callout-note callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">Note</span>Learning Objectives
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<ul>
-<li><strong>Calculate</strong> per-query latency and energy cost across reasoning depths <span class="math inline">\(K=1\)</span> to <span class="math inline">\(K=16\)</span></li>
-<li><strong>Compose</strong> <code>InferenceScalingModel</code> with <code>EconomicsModel</code> for annualized fleet cost</li>
-<li><strong>Quantify</strong> the cost multiplier of <span class="math inline">\(K=8\)</span> reasoning at 100 QPS fleet scale</li>
-<li><strong>Evaluate</strong> a routing strategy that sends easy queries to a smaller model and hard queries to an expensive reasoning model</li>
-</ul>
-</div>
-</div>
-<div class="callout callout-style-default callout-tip callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">Tip</span>Background: Inference-Time Compute Scaling
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<p>Standard LLM inference generates one answer directly: prefill the prompt (TTFT), then decode tokens one at a time (ITL). Chain-of-thought reasoning changes this: the model generates <span class="math inline">\(K\)</span> intermediate “thinking” steps, each producing 50 tokens, before the final answer. The cost model becomes:</p>
-<p><span class="math display">\[T_{\text{reason}} = \text{TTFT} + K \times T_{\text{step}}\]</span></p>
-<p>where <span class="math inline">\(T_{\text{step}} = \text{tokens\_per\_step} \times \text{ITL}\)</span>. Each step is memory-bound (decoding), so the cost scales linearly with <span class="math inline">\(K\)</span> at the <em>decode</em> rate, which belongs to the memory-bandwidth-limited phase. A seemingly algorithmic choice (add more reasoning) translates directly into GPU-hours and dollars.</p>
-</div>
-</div>
-<hr>
-</section>
-<section id="setup" class="level2">
-<h2 class="anchored" data-anchor-id="setup">1. Setup</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> mlsysim</span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim <span class="im">import</span> Engine</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<hr>
-</section>
-<section id="baseline-serving-single-query-cost" class="level2">
-<h2 class="anchored" data-anchor-id="baseline-serving-single-query-cost">2. Baseline Serving: Single-Query Cost</h2>
-<p>The baseline is GPT-4 (1,760B parameters) served on NVIDIA H100 at context length 2048 with no multi-step reasoning. It gives the per-query TTFT and ITL that everything else builds on.</p>
-<div id="949788f8" class="cell" data-execution_count="2">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim <span class="im">import</span> Models, Hardware</span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.solvers <span class="im">import</span> ServingModel</span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.show <span class="im">import</span> table, info</span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>model <span class="op">=</span> Models.Language.GPT4</span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>hardware <span class="op">=</span> Hardware.Cloud.H100</span>
-<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>serving <span class="op">=</span> ServingModel()</span>
-<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>baseline <span class="op">=</span> serving.solve(</span>
-<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>    model<span class="op">=</span>model, hardware<span class="op">=</span>hardware,</span>
-<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    seq_len<span class="op">=</span><span class="dv">2048</span>, batch_size<span class="op">=</span><span class="dv">1</span>, precision<span class="op">=</span><span class="st">"fp16"</span></span>
-<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>info(<span class="st">"Baseline Serving"</span>,</span>
-<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>     Model<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>model<span class="sc">.</span>name<span class="sc">}</span><span class="ss"> (</span><span class="sc">{</span>model<span class="sc">.</span>parameters<span class="sc">.</span>to(<span class="st">'Bparam'</span>)<span class="sc">.</span>magnitude<span class="sc">:.0f}</span><span class="ss">B params)"</span>,</span>
-<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>     Hardware<span class="op">=</span>hardware.name,</span>
-<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>     TTFT<span class="op">=</span>baseline.ttft.to(<span class="st">'ms'</span>),</span>
-<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a>     ITL<span class="op">=</span>baseline.itl.to(<span class="st">'ms'</span>),</span>
-<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>     Memory_Used<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>baseline<span class="sc">.</span>memory_utilization<span class="sc">:.0%}</span><span class="ss">"</span>,</span>
-<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>     Feasible<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>baseline<span class="sc">.</span>feasible<span class="sc">}</span><span class="ss">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Suppose a service gives each request a larger budget for generated tokens. At the same arrival rate, how many additional GPUs would it need? Start with a model that fits on one accelerator, estimate the time it spends on each request, then buy enough whole nodes to host the replicas. The exercise holds the request mix fixed. Answer quality would require a separate evaluation.</p>
+<p>The <a href="../tutorials/02_two_phases.html">two-phase serving tutorial</a> introduces time to first token (TTFT) and inter-token latency (ITL). The <a href="../tutorials/03_kv_cache.html">KV-cache tutorial</a> explains how context length affects memory use.</p>
+<section id="one-model-replica-on-one-gpu" class="level2">
+<h2 class="anchored" data-anchor-id="one-model-replica-on-one-gpu">One model replica on one GPU</h2>
+<p>Use the accelerator inside the registered DGX H100 node throughout. A node hosts multiple independent replicas. Each replica runs one request at a time, with no tensor parallelism or shared batch.</p>
+<div id="cef12f15" class="cell" data-execution_count="1">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> math <span class="im">import</span> ceil</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim <span class="im">import</span> Models, Systems</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.show <span class="im">import</span> table</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.solvers <span class="im">import</span> EconomicsModel, InferenceScalingModel, ServingModel</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.systems.types <span class="im">import</span> Fleet</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>node <span class="op">=</span> Systems.Nodes.DGX_H100</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>hardware <span class="op">=</span> node.accelerator</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>model <span class="op">=</span> Models.Language.Llama2_13B</span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>prompt_tokens <span class="op">=</span> <span class="dv">2048</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>precision <span class="op">=</span> <span class="st">"fp16"</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>compute_efficiency <span class="op">=</span> <span class="fl">0.5</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>serving <span class="op">=</span> ServingModel()</span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>reasoning <span class="op">=</span> InferenceScalingModel()</span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> request_estimate(workload, steps):</span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>    estimate <span class="op">=</span> reasoning.solve(</span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>        model<span class="op">=</span>workload, hardware<span class="op">=</span>hardware, reasoning_steps<span class="op">=</span>steps,</span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a>        context_length<span class="op">=</span>prompt_tokens, precision<span class="op">=</span>precision, efficiency<span class="op">=</span>compute_efficiency,</span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>    )</span>
+<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a>    <span class="co"># Check memory for the full request, including its generated tokens.</span></span>
+<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a>    final_state <span class="op">=</span> serving.solve(</span>
+<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>        model<span class="op">=</span>workload, hardware<span class="op">=</span>hardware, seq_len<span class="op">=</span>prompt_tokens <span class="op">+</span> estimate.tokens_generated,</span>
+<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a>        batch_size<span class="op">=</span><span class="dv">1</span>, precision<span class="op">=</span>precision, efficiency<span class="op">=</span>compute_efficiency,</span>
+<span id="cb1-26"><a href="#cb1-26" aria-hidden="true" tabindex="-1"></a>    )</span>
+<span id="cb1-27"><a href="#cb1-27" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="kw">not</span> estimate.feasible <span class="kw">or</span> <span class="kw">not</span> final_state.feasible:</span>
+<span id="cb1-28"><a href="#cb1-28" aria-hidden="true" tabindex="-1"></a>        <span class="cf">raise</span> <span class="pp">ValueError</span>(<span class="ss">f"</span><span class="sc">{</span>workload<span class="sc">.</span>name<span class="sc">}</span><span class="ss"> exceeds modeled memory on </span><span class="sc">{</span>hardware<span class="sc">.</span>name<span class="sc">}</span><span class="ss">"</span>)</span>
+<span id="cb1-29"><a href="#cb1-29" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> estimate</span>
+<span id="cb1-30"><a href="#cb1-30" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-31"><a href="#cb1-31" aria-hidden="true" tabindex="-1"></a>steps_to_try <span class="op">=</span> (<span class="dv">1</span>, <span class="dv">4</span>, <span class="dv">8</span>, <span class="dv">16</span>)</span>
+<span id="cb1-32"><a href="#cb1-32" aria-hidden="true" tabindex="-1"></a>estimates <span class="op">=</span> {steps: request_estimate(model, steps) <span class="cf">for</span> steps <span class="kw">in</span> steps_to_try}</span>
+<span id="cb1-33"><a href="#cb1-33" aria-hidden="true" tabindex="-1"></a>base <span class="op">=</span> estimates[<span class="dv">1</span>]</span>
+<span id="cb1-34"><a href="#cb1-34" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="sc">{</span>model<span class="sc">.</span>name<span class="sc">}</span><span class="ss">, </span><span class="sc">{</span>hardware<span class="sc">.</span>name<span class="sc">}</span><span class="ss">, </span><span class="sc">{</span>precision<span class="sc">}</span><span class="ss">, </span><span class="sc">{</span>prompt_tokens<span class="sc">}</span><span class="ss"> prompt tokens"</span>)</span>
+<span id="cb1-35"><a href="#cb1-35" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"First token: </span><span class="sc">{</span>base<span class="sc">.</span>ttft<span class="sc">.</span>to(<span class="st">'ms'</span>)<span class="sc">:</span><span class="op">~</span><span class="fl">.2</span><span class="er">f</span><span class="sc">}</span><span class="ss">; subsequent interval: </span><span class="sc">{</span>base<span class="sc">.</span>itl<span class="sc">.</span>to(<span class="st">'ms'</span>)<span class="sc">:</span><span class="op">~</span><span class="fl">.2</span><span class="er">f</span><span class="sc">}</span><span class="ss">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
-<pre><code>── Baseline Serving ────────────────────────
-Model:        GPT-4 (1760B params)
-Hardware:     NVIDIA H100
-TTFT:         2,352.6 ms
-ITL:          1,055.6 ms
-Memory Used:  4117%
-Feasible:     False</code></pre>
+<pre><code>Llama-2-13B, NVIDIA H100, fp16, 2048 prompt tokens
+First token: 111.16 ms; subsequent interval: 8.26 ms</code></pre>
 </div>
 </div>
-<p>For GPT-4 on NVIDIA H100, prefill TTFT is 2,352.6 ms and per-token decode ITL is 1,055.6 ms (<code>Feasible: False</code> confirms that 1,760B FP16 weights exceed a single NVIDIA H100 and must be sharded across multi-GPU nodes in Section 4; here <code>ServingModel</code> gives the ideal per-GPU HBM bandwidth lower bound before sharding communication). Every reasoning step generates 50 tokens at this decode rate (52,777.7 ms per step), so the latency and energy costs accumulate in decode.</p>
-<hr>
+<p>Here <code>reasoning_steps</code> specifies a token budget. At one step the solver generates 50 tokens. The budget includes all generated tokens priced in the exercise. The estimate holds ITL fixed at the input context length. The separate end-of-request memory check allows for the output KV cache, although the runtime may also need workspaces.</p>
 </section>
-<section id="cot-sweep-k1-to-k16" class="level2">
-<h2 class="anchored" data-anchor-id="cot-sweep-k1-to-k16">3. CoT Sweep: K=1 to K=16</h2>
-<p>The next cell sweeps reasoning depth <span class="math inline">\(K \in \{1, 4, 8, 16\}\)</span> with the <code>InferenceScalingModel</code>. Each step generates 50 tokens of intermediate reasoning, and the cost multiplier grows with <span class="math inline">\(K\)</span>.</p>
-<div id="d44f91e3" class="cell" data-execution_count="3">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.solvers <span class="im">import</span> InferenceScalingModel</span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>cot_solver <span class="op">=</span> InferenceScalingModel()</span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>K_values <span class="op">=</span> [<span class="dv">1</span>, <span class="dv">4</span>, <span class="dv">8</span>, <span class="dv">16</span>]</span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>baseline_time <span class="op">=</span> <span class="va">None</span></span>
-<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>results <span class="op">=</span> {}</span>
-<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
-<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> K <span class="kw">in</span> K_values:</span>
-<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>    result <span class="op">=</span> cot_solver.solve(</span>
-<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>        model<span class="op">=</span>model, hardware<span class="op">=</span>hardware,</span>
-<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>        reasoning_steps<span class="op">=</span>K, context_length<span class="op">=</span><span class="dv">2048</span>, precision<span class="op">=</span><span class="st">"fp16"</span></span>
-<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>    )</span>
-<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>    total_ms <span class="op">=</span> result.total_reasoning_time.to(<span class="st">"ms"</span>).magnitude</span>
-<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>    energy_j <span class="op">=</span> result.energy_per_query.to(<span class="st">"J"</span>).magnitude</span>
-<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> baseline_time <span class="kw">is</span> <span class="va">None</span>:</span>
-<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a>        baseline_time <span class="op">=</span> total_ms</span>
-<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a>    multiplier <span class="op">=</span> total_ms <span class="op">/</span> baseline_time</span>
-<span id="cb4-22"><a href="#cb4-22" aria-hidden="true" tabindex="-1"></a>    results[K] <span class="op">=</span> result</span>
-<span id="cb4-23"><a href="#cb4-23" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-24"><a href="#cb4-24" aria-hidden="true" tabindex="-1"></a>    rows.append([K, <span class="ss">f"</span><span class="sc">{</span>total_ms<span class="sc">:.1f}</span><span class="ss">ms"</span>, result.tokens_generated, <span class="ss">f"</span><span class="sc">{</span>energy_j<span class="sc">:.1f}</span><span class="ss"> J"</span>, <span class="ss">f"</span><span class="sc">{</span>multiplier<span class="sc">:.1f}</span><span class="ss">x"</span>])</span>
-<span id="cb4-25"><a href="#cb4-25" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-26"><a href="#cb4-26" aria-hidden="true" tabindex="-1"></a>table([<span class="st">"K"</span>, <span class="st">"Total Time"</span>, <span class="st">"Tokens"</span>, <span class="st">"Energy (J)"</span>, <span class="st">"Multiplier"</span>], rows)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<section id="cost-per-request" class="level2">
+<h2 class="anchored" data-anchor-id="cost-per-request">Cost per request</h2>
+<p>Prefill supplies the first output token. If the budget is <span class="math inline">\(G\)</span> tokens, another <span class="math inline">\(G-1\)</span> intervals elapse before the last token. Each request pays its prefill cost once:</p>
+<p><span class="math display">\[
+T_{\mathrm{request}} = T_{\mathrm{first}} + (G-1)T_{\mathrm{interval}}, \qquad G\geq 1.
+\]</span></p>
+<div id="5de15012" class="cell" data-execution_count="2">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> steps, estimate <span class="kw">in</span> estimates.items():</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    rows.append([</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>        steps, estimate.tokens_generated,</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>        <span class="ss">f"</span><span class="sc">{</span>estimate<span class="sc">.</span>total_reasoning_time<span class="sc">.</span>to(<span class="st">'s'</span>)<span class="sc">.</span>magnitude<span class="sc">:.3f}</span><span class="ss">"</span>,</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>        <span class="ss">f"</span><span class="sc">{</span>estimate<span class="sc">.</span>energy_per_query<span class="sc">.</span>to(<span class="st">'J'</span>)<span class="sc">.</span>magnitude<span class="sc">:.0f}</span><span class="ss">"</span>,</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    ])</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>table([<span class="st">"Steps"</span>, <span class="st">"Output tokens"</span>, <span class="st">"Modeled service time (s)"</span>, <span class="st">"TDP × time (J)"</span>], rows)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
-<pre><code>K   Total Time  Tokens  Energy (J)  Multiplier
-──────────────────────────────────────────────
-1    55130.3ms      50   38591.2 J        1.0x
-4   213463.4ms     200  149424.4 J        3.9x
-8   424574.3ms     400  297202.0 J        7.7x
-16  846795.9ms     800  592757.1 J       15.4x</code></pre>
+<pre><code>Steps  Output tokens  Modeled service time (s)  TDP × time (J)
+──────────────────────────────────────────────────────────────
+1                 50                     0.516             361
+4                200                     1.755            1229
+8                400                     3.408            2385
+16               800                     6.713            4699</code></pre>
 </div>
 </div>
-<p>Going from <span class="math inline">\(K=1\)</span> (50 tokens, 55,130.3 ms, 38,591.2 J) to <span class="math inline">\(K=8\)</span> (400 tokens, 424,574.3 ms, 297,202.0 J) multiplies per-query time and energy by <strong>7.7×</strong> (and by <strong>15.4×</strong> at <span class="math inline">\(K=16\)</span> with 800 tokens). The multiplier is slightly below <span class="math inline">\(K\)</span> because each query pays one fixed TTFT (2,352.6 ms) plus <span class="math inline">\(K\)</span> decode steps (52,777.7 ms per step).</p>
-<hr>
+<p>At eight steps, modeled service time grows by a factor of 6.60 over the one-step case. The energy column multiplies board thermal design power by modeled service time. A board power trace would be needed to check it.</p>
 </section>
-<section id="annualized-fleet-cost" class="level2">
-<h2 class="anchored" data-anchor-id="annualized-fleet-cost">4. Annualized Fleet Cost</h2>
-<p>Per-query cost explains the mechanism, while fleet-level cost drives the budget. The cell below computes the annual infrastructure cost of serving 100 queries per second across <span class="math inline">\(K=1\)</span>, <span class="math inline">\(K=4\)</span>, <span class="math inline">\(K=8\)</span>, and <span class="math inline">\(K=16\)</span>.</p>
-<div id="ea5c0de9" class="cell" data-execution_count="4">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.solvers <span class="im">import</span> EconomicsModel</span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.systems.types <span class="im">import</span> Fleet, Node, NetworkFabric</span>
-<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.core.units <span class="im">import</span> Q_</span>
-<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>econ <span class="op">=</span> EconomicsModel()</span>
-<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>target_qps <span class="op">=</span> <span class="dv">100</span></span>
-<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>fleet_results <span class="op">=</span> {}</span>
-<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>fleet_objects <span class="op">=</span> {}</span>
-<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
-<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> K <span class="kw">in</span> K_values:</span>
-<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> results[K]</span>
-<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>    qt_s <span class="op">=</span> r.total_reasoning_time.to(<span class="st">"s"</span>).magnitude</span>
-<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>    <span class="co"># Each GPU serves one query at a time (batch_size=1)</span></span>
-<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>    qps_per_gpu <span class="op">=</span> <span class="fl">1.0</span> <span class="op">/</span> qt_s <span class="cf">if</span> qt_s <span class="op">&gt;</span> <span class="dv">0</span> <span class="cf">else</span> <span class="dv">0</span></span>
-<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>    gpus_needed <span class="op">=</span> <span class="bu">int</span>(target_qps <span class="op">/</span> qps_per_gpu) <span class="op">+</span> <span class="dv">1</span></span>
-<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-19"><a href="#cb6-19" aria-hidden="true" tabindex="-1"></a>    <span class="co"># Build fleet: 8 GPUs per node</span></span>
-<span id="cb6-20"><a href="#cb6-20" aria-hidden="true" tabindex="-1"></a>    fleet <span class="op">=</span> Fleet(</span>
-<span id="cb6-21"><a href="#cb6-21" aria-hidden="true" tabindex="-1"></a>        name<span class="op">=</span><span class="ss">f"K=</span><span class="sc">{</span>K<span class="sc">}</span><span class="ss"> Serving"</span>,</span>
-<span id="cb6-22"><a href="#cb6-22" aria-hidden="true" tabindex="-1"></a>        node<span class="op">=</span>Node(</span>
-<span id="cb6-23"><a href="#cb6-23" aria-hidden="true" tabindex="-1"></a>            name<span class="op">=</span><span class="st">"H100 Node"</span>,</span>
-<span id="cb6-24"><a href="#cb6-24" aria-hidden="true" tabindex="-1"></a>            accelerator<span class="op">=</span>hardware,</span>
-<span id="cb6-25"><a href="#cb6-25" aria-hidden="true" tabindex="-1"></a>            accelerators_per_node<span class="op">=</span><span class="dv">8</span>,</span>
-<span id="cb6-26"><a href="#cb6-26" aria-hidden="true" tabindex="-1"></a>            intra_node_bw<span class="op">=</span>Q_(<span class="st">"900 GB/s"</span>),</span>
-<span id="cb6-27"><a href="#cb6-27" aria-hidden="true" tabindex="-1"></a>        ),</span>
-<span id="cb6-28"><a href="#cb6-28" aria-hidden="true" tabindex="-1"></a>        count<span class="op">=</span><span class="bu">max</span>((gpus_needed <span class="op">+</span> <span class="dv">7</span>) <span class="op">//</span> <span class="dv">8</span>, <span class="dv">1</span>),</span>
-<span id="cb6-29"><a href="#cb6-29" aria-hidden="true" tabindex="-1"></a>        fabric<span class="op">=</span>NetworkFabric(</span>
-<span id="cb6-30"><a href="#cb6-30" aria-hidden="true" tabindex="-1"></a>            name<span class="op">=</span><span class="st">"IB NDR"</span>,</span>
-<span id="cb6-31"><a href="#cb6-31" aria-hidden="true" tabindex="-1"></a>            bandwidth<span class="op">=</span>Q_(<span class="st">"400 Gbps"</span>).to(<span class="st">"GB/s"</span>),</span>
-<span id="cb6-32"><a href="#cb6-32" aria-hidden="true" tabindex="-1"></a>        )</span>
-<span id="cb6-33"><a href="#cb6-33" aria-hidden="true" tabindex="-1"></a>    )</span>
-<span id="cb6-34"><a href="#cb6-34" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-35"><a href="#cb6-35" aria-hidden="true" tabindex="-1"></a>    tco <span class="op">=</span> econ.solve(fleet<span class="op">=</span>fleet, duration_days<span class="op">=</span><span class="dv">365</span>)</span>
-<span id="cb6-36"><a href="#cb6-36" aria-hidden="true" tabindex="-1"></a>    fleet_results[K] <span class="op">=</span> tco</span>
-<span id="cb6-37"><a href="#cb6-37" aria-hidden="true" tabindex="-1"></a>    fleet_objects[K] <span class="op">=</span> fleet</span>
-<span id="cb6-38"><a href="#cb6-38" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-39"><a href="#cb6-39" aria-hidden="true" tabindex="-1"></a>    rows.append([K, <span class="ss">f"</span><span class="sc">{</span>qt_s <span class="op">*</span> <span class="dv">1000</span><span class="sc">:.1f}</span><span class="ss">ms"</span>, <span class="ss">f"</span><span class="sc">{</span>qps_per_gpu<span class="sc">:.2f}</span><span class="ss">"</span>, fleet.total_accelerators, <span class="ss">f"$</span><span class="sc">{</span>tco<span class="sc">.</span>tco_usd<span class="sc">:,.0f}</span><span class="ss">"</span>])</span>
-<span id="cb6-40"><a href="#cb6-40" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-41"><a href="#cb6-41" aria-hidden="true" tabindex="-1"></a>table([<span class="st">"K"</span>, <span class="st">"Query (ms)"</span>, <span class="st">"QPS/GPU"</span>, <span class="st">"GPUs"</span>, <span class="st">"Annual TCO ($)"</span>], rows)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<section id="annual-cost-at-a-fixed-arrival-rate" class="level2">
+<h2 class="anchored" data-anchor-id="annual-cost-at-a-fixed-arrival-rate">Annual cost at a fixed arrival rate</h2>
+<p>Assume a steady <code>100</code> requests per second and allow each replica to spend at most <code>70%</code> of its time on requests. The spare capacity is an explicit scheduling allowance. These assumptions specify a mean-rate calculation. A percentile-latency target would also require a traffic distribution and queueing analysis.</p>
+<p>If requests arrive at rate <span class="math inline">\(q\)</span>, each occupies a replica for <span class="math inline">\(t\)</span> seconds, and the occupancy target is <span class="math inline">\(u\)</span>, reserve <span class="math inline">\(\lceil qt/u\rceil\)</span> replicas. The purchase unit is the 8-GPU node, so the provisioned GPU count can exceed the replica count.</p>
+<div id="e33ab1a5" class="cell" data-execution_count="3">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>arrival_rate <span class="op">=</span> <span class="dv">100</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>occupancy <span class="op">=</span> <span class="fl">0.70</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>economics <span class="op">=</span> EconomicsModel()</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> provision(estimate, queries_per_second):</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>    seconds <span class="op">=</span> estimate.total_reasoning_time.to(<span class="st">"s"</span>).magnitude</span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    replicas <span class="op">=</span> ceil(queries_per_second <span class="op">*</span> seconds <span class="op">/</span> occupancy)</span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>    nodes <span class="op">=</span> ceil(replicas <span class="op">/</span> node.accelerators_per_node)</span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>    fleet <span class="op">=</span> Fleet(name<span class="op">=</span><span class="st">"H100 serving pool"</span>, node<span class="op">=</span>node, count<span class="op">=</span>nodes, fabric<span class="op">=</span>Systems.Fabrics.InfiniBand_NDR)</span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>    cost <span class="op">=</span> economics.solve(</span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>        fleet<span class="op">=</span>fleet, duration_days<span class="op">=</span><span class="dv">365</span>, amortization_years<span class="op">=</span><span class="dv">3</span>,</span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>        infrastructure_multiplier<span class="op">=</span><span class="fl">1.0</span>, kwh_price<span class="op">=</span><span class="fl">0.10</span>, mfu<span class="op">=</span><span class="fl">0.5</span>,</span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>    )</span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> replicas, fleet, cost</span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>pools <span class="op">=</span> {steps: provision(estimate, arrival_rate) <span class="cf">for</span> steps, estimate <span class="kw">in</span> estimates.items()}</span>
+<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> steps, (replicas, fleet, cost) <span class="kw">in</span> pools.items():</span>
+<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a>    rows.append([</span>
+<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a>        steps, replicas, fleet.count, fleet.total_accelerators,</span>
+<span id="cb5-21"><a href="#cb5-21" aria-hidden="true" tabindex="-1"></a>        <span class="ss">f"$</span><span class="sc">{</span>cost<span class="sc">.</span>capex_usd<span class="sc">:,.0f}</span><span class="ss">"</span>, <span class="ss">f"$</span><span class="sc">{</span>cost<span class="sc">.</span>opex_energy_usd<span class="sc">:,.0f}</span><span class="ss">"</span>,</span>
+<span id="cb5-22"><a href="#cb5-22" aria-hidden="true" tabindex="-1"></a>        <span class="ss">f"$</span><span class="sc">{</span>cost<span class="sc">.</span>opex_maintenance_usd<span class="sc">:,.0f}</span><span class="ss">"</span>, <span class="ss">f"$</span><span class="sc">{</span>cost<span class="sc">.</span>tco_usd<span class="sc">:,.0f}</span><span class="ss">"</span>,</span>
+<span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a>    ])</span>
+<span id="cb5-24"><a href="#cb5-24" aria-hidden="true" tabindex="-1"></a>table([<span class="st">"Steps"</span>, <span class="st">"Replicas"</span>, <span class="st">"Nodes"</span>, <span class="st">"Purchased GPUs"</span>, <span class="st">"Annualized capital"</span>,</span>
+<span id="cb5-25"><a href="#cb5-25" aria-hidden="true" tabindex="-1"></a>       <span class="st">"Electricity"</span>, <span class="st">"Maintenance"</span>, <span class="st">"Annual modeled cost"</span>], rows)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
-<pre><code>K   Query (ms)  QPS/GPU   GPUs  Annual TCO ($)
-──────────────────────────────────────────────
-1    55130.3ms     0.02   5520     $57,449,257
-4   213463.4ms     0.00  21352    $222,220,388
-8   424574.3ms     0.00  42464    $441,942,982
-16  846795.9ms     0.00  84680    $881,304,910</code></pre>
+<pre><code>Steps  Replicas  Nodes  Purchased GPUs  Annualized capital  Electricity  Maintenance  Annual modeled cost
+─────────────────────────────────────────────────────────────────────────────────────────────────────────
+1            74     10              80            $666,667      $35,713     $100,000             $802,379
+4           251     32             256          $2,133,333     $114,281     $320,000           $2,567,614
+8           487     61             488          $4,066,667     $217,848     $610,000           $4,894,515
+16          959    120             960          $8,000,000     $428,553   $1,200,000           $9,628,553</code></pre>
 </div>
 </div>
-<p>At 100 QPS, moving from <span class="math inline">\(K=1\)</span> to <span class="math inline">\(K=8\)</span> expands the required fleet from 5,520 GPUs ($57.4M annual TCO) to 42,464 GPUs ($441.9M annual TCO), and to 84,680 GPUs ($881.3M annual TCO) at <span class="math inline">\(K=16\)</span>. That jump propagates through the entire infrastructure stack: more GPUs, more power, more cooling, more network fabric, and more capital expenditure.</p>
-<div class="callout callout-style-default callout-important callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">Important</span>Key Insight
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<p><strong>A seemingly algorithmic decision (“add more reasoning steps”) is actually an infrastructure spending decision.</strong> <span class="math inline">\(K=8\)</span> chain-of-thought reasoning multiplies per-query latency by 7.7×, so maintaining 100 QPS scales the fleet from 5,520 to 42,464 GPUs and increases annual TCO from $57.4M to $441.9M. The decision to add CoT reasoning is not only a model architecture choice; it is a capital expenditure decision that belongs in infrastructure budget planning.</p>
-</div>
-</div>
-<hr>
+<p>The hardware price input is $25,000 per accelerator. The calculation spreads accelerator purchases over three years, applies the model’s maintenance rate, and prices facility electricity at an assumed USD 0.10/kWh. Power usage effectiveness (PUE) is 1.12. The power calculation uses its own assumed utilization of 0.5 for purchased GPUs. Replica occupancy governs capacity sizing. With the infrastructure multiplier at one, the capital column covers the accelerators. Host purchase, network equipment, and staffing would add separate costs.</p>
 </section>
-<section id="the-routing-argument" class="level2">
-<h2 class="anchored" data-anchor-id="the-routing-argument">5. The Routing Argument</h2>
-<p>The $441.9M annual TCO at <span class="math inline">\(K=8\)</span> reframes the conversation from model architecture to capital planning. It also raises the question of whether every query must pay the full reasoning cost.</p>
-<p>In production, not every query does, and the optimization that avoids it is <strong>routing</strong>. A router sends easy queries to a smaller, faster model (Llama-3.1-70B at <span class="math inline">\(K=1\)</span>, 2,713.4 ms per query) and routes only hard queries to the full GPT-4 <span class="math inline">\(K=8\)</span> reasoning pipeline (424,574.3 ms per query). The cell below models a 70/30 split.</p>
-<div id="0ef20450" class="cell" data-execution_count="5">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Scenario: 70% of queries go to Llama-3 70B (no reasoning, K=1)</span></span>
-<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="co"># 30% go to GPT-4 with K=8 reasoning</span></span>
-<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>model_cheap <span class="op">=</span> Models.Language.Llama3_70B</span>
-<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="co"># Cheap path: Llama-3 70B, K=1</span></span>
-<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>r_cheap <span class="op">=</span> cot_solver.solve(</span>
-<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>    model<span class="op">=</span>model_cheap, hardware<span class="op">=</span>hardware,</span>
-<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>    reasoning_steps<span class="op">=</span><span class="dv">1</span>, context_length<span class="op">=</span><span class="dv">2048</span>, precision<span class="op">=</span><span class="st">"fp16"</span></span>
-<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a><span class="co"># Expensive path: GPT-4, K=8 (already computed)</span></span>
-<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>r_expensive <span class="op">=</span> results[<span class="dv">8</span>]</span>
-<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a><span class="co"># Weighted average query time</span></span>
-<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>qt_cheap <span class="op">=</span> r_cheap.total_reasoning_time.to(<span class="st">"s"</span>).magnitude</span>
-<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>qt_expensive <span class="op">=</span> r_expensive.total_reasoning_time.to(<span class="st">"s"</span>).magnitude</span>
-<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>qt_blended <span class="op">=</span> <span class="fl">0.70</span> <span class="op">*</span> qt_cheap <span class="op">+</span> <span class="fl">0.30</span> <span class="op">*</span> qt_expensive</span>
-<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a><span class="co"># Compare: all queries to GPT-4 K=8 vs. routed</span></span>
-<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a>qps_blended <span class="op">=</span> <span class="fl">1.0</span> <span class="op">/</span> qt_blended <span class="cf">if</span> qt_blended <span class="op">&gt;</span> <span class="dv">0</span> <span class="cf">else</span> <span class="dv">0</span></span>
-<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a>gpus_blended <span class="op">=</span> <span class="bu">int</span>(target_qps <span class="op">/</span> qps_blended) <span class="op">+</span> <span class="dv">1</span></span>
-<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-23"><a href="#cb8-23" aria-hidden="true" tabindex="-1"></a>fleet_routed <span class="op">=</span> Fleet(</span>
-<span id="cb8-24"><a href="#cb8-24" aria-hidden="true" tabindex="-1"></a>    name<span class="op">=</span><span class="st">"Routed Serving"</span>,</span>
-<span id="cb8-25"><a href="#cb8-25" aria-hidden="true" tabindex="-1"></a>    node<span class="op">=</span>Node(name<span class="op">=</span><span class="st">"H100"</span>, accelerator<span class="op">=</span>hardware,</span>
-<span id="cb8-26"><a href="#cb8-26" aria-hidden="true" tabindex="-1"></a>              accelerators_per_node<span class="op">=</span><span class="dv">8</span>, intra_node_bw<span class="op">=</span>Q_(<span class="st">"900 GB/s"</span>)),</span>
-<span id="cb8-27"><a href="#cb8-27" aria-hidden="true" tabindex="-1"></a>    count<span class="op">=</span><span class="bu">max</span>((gpus_blended <span class="op">+</span> <span class="dv">7</span>) <span class="op">//</span> <span class="dv">8</span>, <span class="dv">1</span>),</span>
-<span id="cb8-28"><a href="#cb8-28" aria-hidden="true" tabindex="-1"></a>    fabric<span class="op">=</span>NetworkFabric(name<span class="op">=</span><span class="st">"IB"</span>, bandwidth<span class="op">=</span>Q_(<span class="st">"400 Gbps"</span>).to(<span class="st">"GB/s"</span>)),</span>
-<span id="cb8-29"><a href="#cb8-29" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb8-30"><a href="#cb8-30" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-31"><a href="#cb8-31" aria-hidden="true" tabindex="-1"></a>tco_routed <span class="op">=</span> econ.solve(fleet<span class="op">=</span>fleet_routed, duration_days<span class="op">=</span><span class="dv">365</span>)</span>
-<span id="cb8-32"><a href="#cb8-32" aria-hidden="true" tabindex="-1"></a>tco_all_k8 <span class="op">=</span> fleet_results[<span class="dv">8</span>]</span>
-<span id="cb8-33"><a href="#cb8-33" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-34"><a href="#cb8-34" aria-hidden="true" tabindex="-1"></a>savings <span class="op">=</span> tco_all_k8.tco_usd <span class="op">-</span> tco_routed.tco_usd</span>
-<span id="cb8-35"><a href="#cb8-35" aria-hidden="true" tabindex="-1"></a>pct_savings <span class="op">=</span> savings <span class="op">/</span> tco_all_k8.tco_usd <span class="op">*</span> <span class="dv">100</span> <span class="cf">if</span> tco_all_k8.tco_usd <span class="op">&gt;</span> <span class="dv">0</span> <span class="cf">else</span> <span class="dv">0</span></span>
-<span id="cb8-36"><a href="#cb8-36" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-37"><a href="#cb8-37" aria-hidden="true" tabindex="-1"></a>table(</span>
-<span id="cb8-38"><a href="#cb8-38" aria-hidden="true" tabindex="-1"></a>    [<span class="st">"Strategy"</span>, <span class="st">"GPUs"</span>, <span class="st">"Annual TCO ($)"</span>],</span>
-<span id="cb8-39"><a href="#cb8-39" aria-hidden="true" tabindex="-1"></a>    [</span>
-<span id="cb8-40"><a href="#cb8-40" aria-hidden="true" tabindex="-1"></a>        [<span class="st">"All queries -&gt; GPT-4 K=8"</span>, fleet_objects[<span class="dv">8</span>].total_accelerators, <span class="ss">f"$</span><span class="sc">{</span>tco_all_k8<span class="sc">.</span>tco_usd<span class="sc">:,.0f}</span><span class="ss">"</span>],</span>
-<span id="cb8-41"><a href="#cb8-41" aria-hidden="true" tabindex="-1"></a>        [<span class="st">"70/30 routed"</span>, fleet_routed.total_accelerators, <span class="ss">f"$</span><span class="sc">{</span>tco_routed<span class="sc">.</span>tco_usd<span class="sc">:,.0f}</span><span class="ss">"</span>],</span>
-<span id="cb8-42"><a href="#cb8-42" aria-hidden="true" tabindex="-1"></a>    ]</span>
-<span id="cb8-43"><a href="#cb8-43" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb8-44"><a href="#cb8-44" aria-hidden="true" tabindex="-1"></a>info(Savings<span class="op">=</span><span class="ss">f"$</span><span class="sc">{</span>savings<span class="sc">:,.0f}</span><span class="ss"> (</span><span class="sc">{</span>pct_savings<span class="sc">:.0f}</span><span class="ss">%)"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<section id="route-two-request-classes" class="level2">
+<h2 class="anchored" data-anchor-id="route-two-request-classes">Route two request classes</h2>
+<p>Suppose 70% of requests use Llama 3 8B with the shorter output budget and the remaining 30% use Llama 2 13B with the longer one. Allocate separate nodes to the two models so each pool keeps its weights resident. Compare their summed cost with sending all traffic to the longer path.</p>
+<div id="7bf64133" class="cell" data-execution_count="4">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>short_share <span class="op">=</span> <span class="fl">0.70</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>short <span class="op">=</span> request_estimate(Models.Language.Llama3_8B, <span class="dv">1</span>)</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>short_pool <span class="op">=</span> provision(short, arrival_rate <span class="op">*</span> short_share)</span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>long_pool <span class="op">=</span> provision(estimates[<span class="dv">8</span>], arrival_rate <span class="op">*</span> (<span class="dv">1</span> <span class="op">-</span> short_share))</span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>all_long <span class="op">=</span> pools[<span class="dv">8</span>]</span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>mixed_gpus <span class="op">=</span> short_pool[<span class="dv">1</span>].total_accelerators <span class="op">+</span> long_pool[<span class="dv">1</span>].total_accelerators</span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>mixed_cost <span class="op">=</span> short_pool[<span class="dv">2</span>].tco_usd <span class="op">+</span> long_pool[<span class="dv">2</span>].tco_usd</span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>table([<span class="st">"Policy"</span>, <span class="st">"Purchased GPUs"</span>, <span class="st">"Annual modeled cost"</span>], [</span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>    [<span class="st">"All requests, 13B, 8 steps"</span>, all_long[<span class="dv">1</span>].total_accelerators, <span class="ss">f"$</span><span class="sc">{</span>all_long[<span class="dv">2</span>]<span class="sc">.</span>tco_usd<span class="sc">:,.0f}</span><span class="ss">"</span>],</span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>    [<span class="st">"Separate 8B and 13B pools"</span>, mixed_gpus, <span class="ss">f"$</span><span class="sc">{</span>mixed_cost<span class="sc">:,.0f}</span><span class="ss">"</span>],</span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a>])</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
-<pre><code>Strategy                   GPUs  Annual TCO ($)
-───────────────────────────────────────────────
-All queries -&gt; GPT-4 K=8  42464    $441,942,982
-70/30 routed              12928    $134,547,826
-Savings:  $307,395,156 (70%)</code></pre>
+<pre><code>Policy                      Purchased GPUs  Annual modeled cost
+───────────────────────────────────────────────────────────────
+All requests, 13B, 8 steps             488           $4,894,515
+Separate 8B and 13B pools              184           $1,845,473</code></pre>
 </div>
 </div>
-<p>Routing 70% of traffic to Llama-3.1-70B (<span class="math inline">\(K=1\)</span>) reduces the fleet from 42,464 GPUs to 12,928 GPUs and cuts annual TCO from $441.9M to $134.5M, saving $307.4M (70%). The 30% of queries that still need full reasoning continue to require dedicated GPU capacity, and the routing classifier itself introduces latency and operational complexity. Routing contains the cost multiplier, while capital planning remains essential.</p>
-<hr>
+<p>The assumed traffic split changes the capacity purchased for each pool. The calculation charges the unused GPUs in the last node of each pool. It omits router latency and the cost of selecting the short path. To assess the policy on an application, measure the request lengths and quality of each path and check the queues during busy periods.</p>
 </section>
-<section id="where-this-clicks-in-the-textbook" class="level2">
-<h2 class="anchored" data-anchor-id="where-this-clicks-in-the-textbook">Where This Clicks in the Textbook</h2>
+<section id="companion-textbook-chapters" class="level2">
+<h2 class="anchored" data-anchor-id="companion-textbook-chapters">Companion textbook chapters</h2>
 <div class="sim-curr-wrap">
 <div class="sim-curr-grid">
 <div class="sim-curr-card"><div class="sim-curr-meta"><span class="sim-vol-pill sim-vol-vol2">Vol II · Ch 2</span><span class="sim-curr-role">Fleet TCO</span></div><div class="sim-curr-title"><a href="https://mlsysbook.ai/vol2/02_compute_infrastructure/02_compute_infrastructure.html">Compute Infrastructure</a></div><p class="sim-curr-why">Breaks down amortized CapEx, facility power OpEx, and utilization break-even between cloud and on-prem.</p><div class="sim-curr-actions"><a href="https://mlsysbook.ai/vol2/02_compute_infrastructure/02_compute_infrastructure.html">Read Chapter →</a><span class="sim-curr-dot">·</span><a href="https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol2_compute_infrastructure_studysheet.pdf">Study Sheet</a><span class="sim-curr-dot">·</span><a href="https://mlsysbook.ai/slides/vol2.html#ch-02">Slides</a></div></div>
@@ -2628,7 +2521,7 @@ Savings:  $307,395,156 (70%)</code></pre>
 <p>© 2024-2026 Harvard University. Code: <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</a> · Docs: <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC-BY-NC-SA 4.0</a></p>
 </div>   
     <div class="nav-footer-center">
-<p>Part of the <a href="../">Machine Learning Systems</a> textbook · <a href="mlsysim-paper.pdf" target="_blank">MLSys·im paper (PDF)</a></p>
+<p>Part of the <a href="https://mlsysbook.ai/">Machine Learning Systems</a> textbook · <a href="https://mlsysbook.ai/mlsysim/mlsysim-paper.pdf">MLSys·im paper (PDF)</a></p>
 </div>
     <div class="nav-footer-right">
       <ul class="footer-items list-unstyled">
@@ -2650,7 +2543,7 @@ Savings:  $307,395,156 (70%)</code></pre>
   Mirrors tinytorch/guide/assets/scripts/sidebar-subtitle.html so the two
   companion sites read the same way.
 
-  TEMPLATE (config/sidebar-brand.html.in): scripts/build_api.py stamps 0.3.2 from
+  TEMPLATE (config/sidebar-brand.html.in): scripts/build_api.py stamps 0.3.3 from
   mlsysim.__version__ into config/sidebar-brand.html on every render.
   Edit this file, not the generated one.
 -->
@@ -2675,7 +2568,7 @@ document.addEventListener('DOMContentLoaded', function () {
   chip.rel = 'noopener';
   chip.innerHTML = '<span class="mlsysim-version-dot"></span>' +
     '<span class="mlsysim-chip-label">MLSys·im&nbsp;</span>' +
-    '<span class="mlsysim-version-tag">v0.3.2</span>';
+    '<span class="mlsysim-version-tag">v0.3.3</span>';
   wrap.appendChild(chip);
   tagline.parentNode.insertBefore(wrap, tagline.nextSibling);
 
@@ -2824,7 +2717,7 @@ document.addEventListener('DOMContentLoaded', function () {
       .catch(function () { /* silent: best-effort chrome */ });
   })();
 </script>
-<script src="https://mlsysbook.ai/mlsysim/scripts/subscribe-modal.js" defer=""></script>
+<script src="../scripts/subscribe-modal.js" defer=""></script>
 
 
 

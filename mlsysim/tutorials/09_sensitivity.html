@@ -6,7 +6,7 @@
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
-<meta name="description" content="Use partial derivatives of latency to identify the binding constraint for any model-hardware pair. Then invert the Roofline to derive minimum hardware specs from an SLA.">
+<meta name="description" content="Compute finite latency changes and distinguish a hardware requirement from a serving prediction.">
 
 <title>Where to Invest: Sensitivity Analysis – MLSys·im</title>
 <style>
@@ -73,7 +73,6 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <meta name="quarto:offset" content="../">
 <link href="../tutorials/10_gpu_vs_wafer.html" rel="next">
 <link href="../tutorials/08_nine_million_dollar.html" rel="prev">
-<link href="../assets/images/mlsysim-mark.svg" rel="icon" type="image/svg+xml">
 <script src="../site_libs/quarto-html/quarto.js" type="module"></script>
 <script src="../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
 <script src="../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
@@ -86,9 +85,9 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-30e6299cfc54c99e6d12455ecc93afb7.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-893077f90e4df572789fe502fb5c4178.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="../site_libs/bootstrap/bootstrap-dark-36c4924e79a7bd79b322d8cceebee66d.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="light">
-<link href="../site_libs/bootstrap/bootstrap-893077f90e4df572789fe502fb5c4178.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-26ef36ac48e7139e2e7e2c5b73c11d44.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-dark-2b8c6851b5cc5355a5c60f9efdc6b574.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="../site_libs/bootstrap/bootstrap-26ef36ac48e7139e2e7e2c5b73c11d44.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -297,6 +296,37 @@ document.addEventListener('DOMContentLoaded', function () {
 </script>
 
 <!--
+  search-shortcut (inline) — Cmd+K (macOS) / Ctrl+K (elsewhere) opens the
+  Quarto search overlay, matching the convention readers know from docs
+  sites. Quarto's own `search.keyboard-shortcut` only matches bare keys on
+  keyup (we keep "/" there), so modifier chords need this handler. It
+  delegates to `window.quartoOpenSearch()`, which quarto-search.js defines;
+  on pages without Quarto search the shortcut is left to the browser.
+  Listens on keydown in the capture phase so we can preventDefault before
+  the browser focuses its own address/search bar.
+-->
+<script>
+(function () {
+  'use strict';
+  // On macOS, Ctrl+K is the native "delete to end of line" text binding,
+  // so only Cmd claims the shortcut there.
+  var platform = (navigator.userAgentData && navigator.userAgentData.platform) ||
+                 navigator.platform || '';
+  var isMac = /mac|iphone|ipad|ipod/i.test(platform);
+  document.addEventListener('keydown', function (ev) {
+    if (ev.defaultPrevented || ev.altKey || ev.shiftKey || ev.isComposing) return;
+    var mod = isMac ? (ev.metaKey && !ev.ctrlKey) : (ev.ctrlKey && !ev.metaKey);
+    if (!mod) return;
+    if (ev.key !== 'k' && ev.key !== 'K') return;
+    if (typeof window.quartoOpenSearch !== 'function') return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    window.quartoOpenSearch();
+  }, true);
+})();
+</script>
+
+<!--
   Build-stamp styling. Tiny, neutral, dark-mode aware. The actual stamp text
   is injected by shared/scripts/inject-build-stamp.sh into footer markup
   containing the literal MLSB_BUILD_STAMP HTML-comment token (see that
@@ -318,7 +348,7 @@ document.addEventListener('DOMContentLoaded', function () {
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
-<link rel="icon" href="https://mlsysbook.ai/vol1/assets/images/icons/favicon.png" type="image/png">
+<link rel="icon" href="https://mlsysbook.ai/vol1/shared/assets/images/icons/favicon.png" type="image/png">
 <meta name="author" content="Vijay Janapa Reddi">
 
 <!-- Schema.org JSON-LD structured data for Google Knowledge Graph & Rich Snippets -->
@@ -539,6 +569,8 @@ document.addEventListener('DOMContentLoaded', function () {
 })();
 </script>
 <meta name="theme-color" content="#0284C7">
+<!-- Prefer the product mark over the shared site icon in browser tabs. -->
+<link rel="icon" sizes="any" type="image/svg+xml" href="../assets/images/mlsysim-mark.svg">
 <!-- Absolute URLs: Quarto rewrites root-relative paths in header
      includes against the project root (/mlsysim/x -> ./mlsysim/x). -->
 <link rel="apple-touch-icon" href="https://mlsysbook.ai/mlsysim/apple-touch-icon.png">
@@ -578,12 +610,12 @@ window.Quarto = {
 };
 </script>
 
-<meta property="og:title" content="MLSys·im: First-Principles Modeling for ML Systems">
-<meta property="og:description" content="Predict ML system performance, cost, and carbon from first principles. Companion to the Machine Learning Systems textbook.">
+<meta property="og:title" content="Where to Invest: Sensitivity Analysis – MLSys·im">
+<meta property="og:description" content="Compute finite latency changes and distinguish a hardware requirement from a serving prediction.">
 <meta property="og:site_name" content="Machine Learning Systems">
 <meta property="og:locale" content="en_US">
-<meta name="twitter:title" content="MLSys·im: First-Principles Modeling for ML Systems">
-<meta name="twitter:description" content="Predict ML system performance, cost, and carbon from first principles. Open source.">
+<meta name="twitter:title" content="Where to Invest: Sensitivity Analysis – MLSys·im">
+<meta name="twitter:description" content="Compute finite latency changes and distinguish a hardware requirement from a serving prediction.">
 <meta name="twitter:card" content="summary">
 </head>
 
@@ -771,7 +803,7 @@ window.Quarto = {
 
 <div id="quarto-search-results"></div>
   <header id="quarto-header" class="headroom fixed-top">
-    <nav class="navbar navbar-expand-xl " data-bs-theme="dark" aria-label="Site">
+    <nav class="navbar navbar-expand-xxl " data-bs-theme="dark" aria-label="Site">
       <div class="navbar-container container-fluid">
       <div class="navbar-brand-container mx-auto">
     <a href="../index.html" class="navbar-brand navbar-brand-logo">
@@ -1086,14 +1118,8 @@ window.Quarto = {
         <nav class="quarto-page-breadcrumbs" aria-label="Breadcrumbs"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../tutorials/index.html">Tutorials</a></li><li class="breadcrumb-item"><a href="../tutorials/09_sensitivity.html">Analysis</a></li><li class="breadcrumb-item"><a href="../tutorials/09_sensitivity.html">Where to Invest: Sensitivity Analysis</a></li></ol></nav>
         <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
         </a>
-      <button type="button" class="btn quarto-search-button" aria-label="Search" onclick="window.quartoOpenSearch();">
-        <i class="bi bi-search"></i>
-      </button>
     </div>
   </nav>
-  <div id="quarto-announcement" data-announcement-id="3044ce2dd49db13a13d43725a24e81d9" class="alert alert-primary hidden"><i class="bi bi-megaphone quarto-announcement-icon"></i><div class="quarto-announcement-content">
-<p><span class="mls-ann-line"><strong>MLSys·im</strong>: analytical models of ML training and inference.</span> <span class="mls-ann-line"><strong>The books:</strong> <a href="https://mlsysbook.ai/vol1/">Introduction to Machine Learning Systems</a> · <a href="https://mlsysbook.ai/vol2/">Scaling Machine Learning Systems</a> (preview)<span class="mls-unreleased"> · <a href="https://mlsysbook.ai/vol3/">Agentic Machine Learning Systems</a> (in preparation) · <a href="https://mlsysbook.ai/vol4/">Physical AI</a> (in preparation)</span>. All are open access.</span> <span class="mls-ann-line mls-ann-siblings"><strong>Companion resources:</strong> <a href="https://mlsysbook.ai/tinytorch/">TinyTorch</a> (build) · <a href="https://mlsysbook.ai/kits/">Hardware Kits</a> (deploy) · <a href="https://mlsysbook.ai/mlsysim/">MLSys·im</a> (model) · <a href="https://mlsysbook.ai/studysheets/">Study Sheets</a> (review) · <a href="https://mlsysbook.ai/slides/">Lecture Slides</a> (teach) · <a href="https://mlsysbook.ai/instructors/">Instructor Hub</a> (teach) · <a href="https://mlsysbook.ai/staffml/">StaffML</a> (practice) · <a href="https://mlsysbook.ai/newsletter/">Newsletter</a></span></p>
-</div><i class="bi bi-x-lg quarto-announcement-action"></i></div>
 </header>
 <!-- content -->
 <div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
@@ -1105,11 +1131,6 @@ window.Quarto = {
       <img src="../assets/images/mlsysim-wordmark-dark.svg" alt="" class="sidebar-logo dark-content py-0 d-lg-inline d-none">
       </a>
       </div>
-        <div class="mt-2 flex-shrink-0 align-items-center">
-        <div class="sidebar-search">
-        <div id="quarto-search" class="" title="Search"></div>
-        </div>
-        </div>
     <div class="sidebar-menu-container"> 
     <ul class="list-unstyled mt-1">
         <li class="sidebar-item">
@@ -1251,7 +1272,7 @@ window.Quarto = {
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="../tutorials/08_nine_million_dollar.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text">The $9M Question</span></a>
+ <span class="menu-text">The Cost of Longer Answers</span></a>
   </div>
 </li>
       </ul>
@@ -1649,13 +1670,13 @@ window.Quarto = {
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="../philosophy.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text">The MLSys·im Philosophy</span></a>
+ <span class="menu-text">Modeling Principles</span></a>
   </div>
 </li>
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="../architecture.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text">The 6-Layer Architecture</span></a>
+ <span class="menu-text">Architecture</span></a>
   </div>
 </li>
           <li class="sidebar-item">
@@ -1691,7 +1712,7 @@ window.Quarto = {
           <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="../api-stability.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text">API Stability Promise</span></a>
+ <span class="menu-text">API stability</span></a>
   </div>
 </li>
           <li class="sidebar-item">
@@ -1755,7 +1776,7 @@ window.Quarto = {
   <li><a href="#sensitivity-analysis-llama-3-70b-on-a100" id="toc-sensitivity-analysis-llama-3-70b-on-a100" class="nav-link" data-scroll-target="#sensitivity-analysis-llama-3-70b-on-a100">2. Sensitivity Analysis: Llama-3 70B on A100</a></li>
   <li><a href="#the-binding-constraint" id="toc-the-binding-constraint" class="nav-link" data-scroll-target="#the-binding-constraint">3. The Binding Constraint</a></li>
   <li><a href="#the-bandwidth-vs.-compute-asymmetry" id="toc-the-bandwidth-vs.-compute-asymmetry" class="nav-link" data-scroll-target="#the-bandwidth-vs.-compute-asymmetry">4. The Bandwidth vs.&nbsp;Compute Asymmetry</a></li>
-  <li><a href="#inverse-roofline-from-sla-to-hardware" id="toc-inverse-roofline-from-sla-to-hardware" class="nav-link" data-scroll-target="#inverse-roofline-from-sla-to-hardware">5. Inverse Roofline: From SLA to Hardware</a></li>
+  <li><a href="#inverse-roofline-for-a-latency-target" id="toc-inverse-roofline-for-a-latency-target" class="nav-link" data-scroll-target="#inverse-roofline-for-a-latency-target">5. Inverse Roofline for a Latency Target</a></li>
   <li><a href="#generational-comparison-whether-the-binding-constraint-shifts" id="toc-generational-comparison-whether-the-binding-constraint-shifts" class="nav-link" data-scroll-target="#generational-comparison-whether-the-binding-constraint-shifts">6. Generational Comparison: Whether the Binding Constraint Shifts</a></li>
   <li><a href="#where-this-clicks-in-the-textbook" id="toc-where-this-clicks-in-the-textbook" class="nav-link" data-scroll-target="#where-this-clicks-in-the-textbook">Where This Clicks in the Textbook</a></li>
   <li><a href="#next-steps" id="toc-next-steps" class="nav-link" data-scroll-target="#next-steps">Next Steps</a></li>
@@ -1769,7 +1790,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="Breadcrumbs"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../tutorials/index.html">Tutorials</a></li><li class="breadcrumb-item"><a href="../tutorials/09_sensitivity.html">Analysis</a></li><li class="breadcrumb-item"><a href="../tutorials/09_sensitivity.html">Where to Invest: Sensitivity Analysis</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">Where to Invest: Sensitivity Analysis</h1>
-<p class="subtitle lead">Numerical sensitivity and inverse Roofline synthesis reveal where hardware budgets create value.</p>
+<p class="subtitle lead">Compare equal percentage changes in hardware resources and derive minimum rates for a latency target.</p>
   <div class="quarto-categories">
     <div class="quarto-category">analysis</div>
     <div class="quarto-category">advanced</div>
@@ -1778,7 +1799,7 @@ window.Quarto = {
 
 <div>
   <div class="description">
-    Use partial derivatives of latency to identify the binding constraint for any model-hardware pair. Then invert the Roofline to derive minimum hardware specs from an SLA.
+    Compute finite latency changes and distinguish a hardware requirement from a serving prediction.
   </div>
 </div>
 
@@ -1797,7 +1818,7 @@ window.Quarto = {
 
 <section id="the-question" class="level2">
 <h2 class="anchored" data-anchor-id="the-question">The Question</h2>
-<p>A team has budget for one hardware upgrade. Should it buy more FLOP/s or more memory bandwidth? Intuition suggests that more compute is always better, yet for single-stream Llama-3.1-70B (70.6B parameters) inference on an NVIDIA A100, a 10% bandwidth upgrade changes latency by <strong>-9.09%</strong> (an elasticity of <span class="math inline">\(\frac{\Delta T / T}{\Delta \text{BW} / \text{BW}} = \-0\.91\)</span>), whereas a 10% compute upgrade changes latency by <strong>+0.00%</strong> (memory transfer takes <strong>77×</strong> longer than compute). This tutorial computes those sensitivities analytically and then inverts the Roofline to derive minimum hardware specifications from an SLA.</p>
+<p>Which change would reduce latency more, a higher peak compute rate or more memory bandwidth? For batch-one INT8 Llama-3.1-70B inference on an NVIDIA A100, a 10% bandwidth upgrade changes latency by <strong>-9.09%</strong>. The same percentage increase in compute changes latency by <strong>+0.00%</strong>. The comparison holds all other inputs fixed. An investment decision also needs the price of each change.</p>
 <div class="callout callout-style-default callout-note callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
@@ -1825,7 +1846,7 @@ window.Quarto = {
 <li><strong>Compute</strong> numerical sensitivities of latency with respect to each hardware parameter</li>
 <li><strong>Identify</strong> the binding constraint for any model-hardware pair</li>
 <li><strong>Quantify</strong> the asymmetry between bandwidth and FLOP/s sensitivity</li>
-<li><strong>Derive</strong> minimum hardware specs from a latency SLA using inverse Roofline synthesis</li>
+<li><strong>Derive</strong> minimum resource requirements for a single forward pass</li>
 </ul>
 </div>
 </div>
@@ -1839,43 +1860,42 @@ window.Quarto = {
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<p>In optimization, the <strong>binding constraint</strong> is the resource that actually limits performance, the one holding with equality at the solution. <code>SensitivitySolver</code> perturbs each hardware parameter (<code>peak_flops</code>, <code>memory_bandwidth</code>, <code>memory_capacity</code>) by a fixed percentage (<span class="math inline">\(\Delta x / x = 10%\)</span>) and measures the normalized latency response <span class="math inline">\(\Delta T / T = (T_{\text{perturbed}} - T_{\text{base}}) / T_{\text{base}}\)</span> (with corresponding elasticity <span class="math inline">\(\frac{\Delta T / T}{\Delta x / x}\)</span>). The parameter with the largest absolute response is the binding constraint and the lever most worth investing in.</p>
+<p><code>SensitivitySolver</code> changes one hardware input at a time by a fraction <span class="math inline">\(\Delta x / x\)</span> and reports the fractional latency change <span class="math inline">\(\Delta T / T = (T_{\text{new}} - T_{\text{base}}) / T_{\text{base}}\)</span>. A negative value means the program runs faster. Divide this response by the fractional input change to get an elasticity estimate for that step size.</p>
+<p>When the model fits, the <strong>binding constraint</strong> is the parameter with the largest absolute response. If all responses are zero, the solver reports <code>none</code>. If the weights exceed device memory, the solver flags capacity first.</p>
 </div>
 </div>
 <hr>
 </section>
 <section id="setup" class="level2">
 <h2 class="anchored" data-anchor-id="setup">1. Setup</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> mlsysim</span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.solvers <span class="im">import</span> ServingModel</span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.solvers <span class="im">import</span> SensitivitySolver, SynthesisSolver</span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.core.units <span class="im">import</span> Q_</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The generic Roofline estimate includes weights, activation traffic, and dispatch. It omits KV reads. Section 5 adds those reads with <code>ServingModel</code>.</p>
+<div id="c544484a" class="cell" data-execution_count="2">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> mlsysim</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.solvers <span class="im">import</span> ServingModel, SensitivitySolver, SynthesisSolver</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.core.units <span class="im">import</span> Q_</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.show <span class="im">import</span> table, info</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
 <hr>
 </section>
 <section id="sensitivity-analysis-llama-3-70b-on-a100" class="level2">
 <h2 class="anchored" data-anchor-id="sensitivity-analysis-llama-3-70b-on-a100">2. Sensitivity Analysis: Llama-3 70B on A100</h2>
-<p>The analysis targets <strong>Llama-3.1-70B</strong> (70.6B parameters) inference on a single <strong>NVIDIA A100</strong> (80 GiB / 85.9 GB HBM2e). At FP16 (141.2 GB of weights), the model exceeds a single 80 GiB GPU and binds on <code>memory_capacity</code>; quantizing to INT8 (70.6 GB of weights) fits within HBM and exposes the steady-state hardware sensitivities.</p>
-<div id="f3c22801" class="cell" data-execution_count="2">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.solvers <span class="im">import</span> ServingModel</span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.solvers <span class="im">import</span> SensitivitySolver, SynthesisSolver</span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.core.units <span class="im">import</span> Q_</span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> mlsysim.show <span class="im">import</span> table, info</span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>model <span class="op">=</span> mlsysim.Models.Language.Llama3_70B</span>
-<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>hardware <span class="op">=</span> mlsysim.Hardware.Cloud.A100</span>
-<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a><span class="co"># Compute normalized latency response to a 10% upgrade in each hardware parameter</span></span>
-<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>solver <span class="op">=</span> SensitivitySolver()</span>
-<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>res <span class="op">=</span> solver.solve(model<span class="op">=</span>model, hardware<span class="op">=</span>hardware, precision<span class="op">=</span><span class="st">"int8"</span>)</span>
-<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>info(<span class="st">"Configuration"</span>,</span>
-<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>     Model<span class="op">=</span>model.name,</span>
-<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>     Hardware<span class="op">=</span>hardware.name,</span>
-<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>     Baseline_latency<span class="op">=</span>res.baseline_latency.to(<span class="st">'ms'</span>),</span>
-<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>     Perturbation<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>res<span class="sc">.</span>perturbation_pct<span class="sc">}</span><span class="ss">%"</span>)</span>
-<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> [[param, <span class="ss">f"</span><span class="sc">{</span>sensitivity<span class="sc">:+.4f}</span><span class="ss">"</span>] <span class="cf">for</span> param, sensitivity <span class="kw">in</span> res.sensitivities.items()]</span>
-<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>table([<span class="st">"Parameter"</span>, <span class="st">"Sensitivity"</span>], rows)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The analysis targets <strong>Llama-3.1-70B</strong> (70.6B parameters) inference on a single <strong>NVIDIA A100</strong> (80 GiB / 85.9 GB HBM2e). At FP16 (141.2 GB of weights), the model exceeds a single 80 GiB GPU and binds on <code>memory_capacity</code>. Quantizing to INT8 (70.6 GB of weights) fits within HBM and exposes the steady-state hardware sensitivities.</p>
+<div id="467992e7" class="cell" data-execution_count="3">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>model <span class="op">=</span> mlsysim.Models.Language.Llama3_70B</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>hardware <span class="op">=</span> mlsysim.Hardware.Cloud.A100</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Compute normalized latency response to a 10% upgrade in each hardware parameter</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>solver <span class="op">=</span> SensitivitySolver()</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>res <span class="op">=</span> solver.solve(model<span class="op">=</span>model, hardware<span class="op">=</span>hardware, precision<span class="op">=</span><span class="st">"int8"</span>)</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>info(<span class="st">"Configuration"</span>,</span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>     Model<span class="op">=</span>model.name,</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>     Hardware<span class="op">=</span>hardware.name,</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>     Baseline_latency<span class="op">=</span>res.baseline_latency.to(<span class="st">'ms'</span>),</span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>     Perturbation<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>res<span class="sc">.</span>perturbation_pct<span class="sc">}</span><span class="ss">%"</span>)</span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> [[param, <span class="ss">f"</span><span class="sc">{</span>sensitivity<span class="sc">:+.4f}</span><span class="ss">"</span>] <span class="cf">for</span> param, sensitivity <span class="kw">in</span> res.sensitivities.items()]</span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>table([<span class="st">"Parameter"</span>, <span class="st">"Sensitivity"</span>], rows)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>── Configuration ───────────────────────────
 Model:             Llama-3.1-70B
@@ -1889,28 +1909,28 @@ memory_bandwidth      -0.0909
 memory_capacity       +0.0000</code></pre>
 </div>
 </div>
-<p>Each reported sensitivity is the fractional latency change <span class="math inline">\(\Delta T / T\)</span> for a 10% parameter increase. A sensitivity of <strong>-0.0909</strong> on <code>memory_bandwidth</code> (elasticity <span class="math inline">\(\frac{\Delta T / T}{\Delta \text{BW} / \text{BW}} = \-0\.91\)</span>) means a 10% bandwidth increase yields an 9.1% latency reduction (from 34.64 ms to 31.49 ms). A sensitivity of <strong>+0.0000</strong> on <code>peak_flops</code> means additional compute produces zero latency reduction.</p>
+<p>A sensitivity of <strong>-0.0909</strong> on <code>memory_bandwidth</code> means a 10% bandwidth increase reduces latency from 34.64 ms to 31.49 ms. Dividing the fractional change in latency by the fractional change in bandwidth gives an elasticity estimate of <strong>-0.91</strong>. The <code>peak_flops</code> sensitivity is <strong>+0.0000</strong> at this step size.</p>
 <hr>
 </section>
 <section id="the-binding-constraint" class="level2">
 <h2 class="anchored" data-anchor-id="the-binding-constraint">3. The Binding Constraint</h2>
-<div id="811b33c5" class="cell" data-execution_count="3">
+<div id="8f15bf26" class="cell" data-execution_count="4">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>info(<span class="st">"Binding Constraint"</span>,</span>
 <span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>     Constraint<span class="op">=</span>res.binding_constraint,</span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>     Interpretation<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>res<span class="sc">.</span>binding_constraint<span class="sc">}</span><span class="ss"> is the hardware knob most worth turning for </span><span class="sc">{</span>model<span class="sc">.</span>name<span class="sc">}</span><span class="ss"> on </span><span class="sc">{</span>hardware<span class="sc">.</span>name<span class="sc">}</span><span class="ss">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>     Interpretation<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>res<span class="sc">.</span>binding_constraint<span class="sc">}</span><span class="ss"> has the largest modeled effect for </span><span class="sc">{</span>model<span class="sc">.</span>name<span class="sc">}</span><span class="ss"> on </span><span class="sc">{</span>hardware<span class="sc">.</span>name<span class="sc">}</span><span class="ss">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>── Binding Constraint ──────────────────────
 Constraint:      memory_bandwidth
-Interpretation:  memory_bandwidth is the hardware knob most worth turning for Llama-3.1-70B on NVIDIA A100</code></pre>
+Interpretation:  memory_bandwidth has the largest modeled effect for Llama-3.1-70B on NVIDIA A100</code></pre>
 </div>
 </div>
-<p>For Llama-3.1-70B (70.6B parameters) at batch size 1, every decode step streams 70.6 GB of INT8 weights (plus activations) from HBM. The arithmetic intensity is 2.00 FLOP/byte, far below the NVIDIA A100 ridge point of 153.0 FLOP/byte. Memory transfer takes 34.63 ms while compute takes only 0.45 ms, confirming quantitatively that the workload is deeply memory-bound.</p>
+<p>For Llama-3.1-70B (70.6B parameters) at batch size 1, the model streams 70.6 GB of INT8 weights (plus activations) from HBM. The arithmetic intensity is 2.00 FLOP/byte, far below the NVIDIA A100 effective INT8 ridge point of 153.0 FLOP/byte. Memory transfer takes 34.63 ms while compute takes only 0.45 ms, confirming quantitatively that the workload is deeply memory-bound.</p>
 <hr>
 </section>
 <section id="the-bandwidth-vs.-compute-asymmetry" class="level2">
 <h2 class="anchored" data-anchor-id="the-bandwidth-vs.-compute-asymmetry">4. The Bandwidth vs.&nbsp;Compute Asymmetry</h2>
 <p>The asymmetry between memory bandwidth and compute throughput appears directly in the sensitivity comparison:</p>
-<div id="23807dcf" class="cell" data-execution_count="4">
+<div id="d1405bff" class="cell" data-execution_count="5">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>sens_bw <span class="op">=</span> <span class="bu">abs</span>(res.sensitivities.get(<span class="st">"memory_bandwidth"</span>, <span class="dv">0</span>))</span>
 <span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>sens_flops <span class="op">=</span> <span class="bu">abs</span>(res.sensitivities.get(<span class="st">"peak_flops"</span>, <span class="dv">0</span>))</span>
 <span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a></span>
@@ -1920,17 +1940,17 @@ Interpretation:  memory_bandwidth is the hardware knob most worth turning for Ll
 <span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>         Bandwidth_sensitivity<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>sens_bw<span class="sc">:.4f}</span><span class="ss">"</span>,</span>
 <span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>         FLOPS_sensitivity<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>sens_flops<span class="sc">:.4f}</span><span class="ss">"</span>,</span>
 <span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>         Ratio<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>ratio<span class="sc">:.1f}</span><span class="ss">x"</span>,</span>
-<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>         Verdict<span class="op">=</span><span class="ss">f"A dollar spent on bandwidth improvement is ~</span><span class="sc">{</span>ratio<span class="sc">:.0f}</span><span class="ss">x more impactful than the same dollar spent on more FLOP/s"</span>)</span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>         Verdict<span class="op">=</span><span class="st">"Ratio of latency changes at equal percentage increments"</span>)</span>
 <span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a><span class="cf">else</span>:</span>
 <span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>    info(<span class="st">"Sensitivity Asymmetry"</span>,</span>
 <span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>         Bandwidth_sensitivity<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>sens_bw<span class="sc">:.4f}</span><span class="ss">"</span>,</span>
 <span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>         FLOPS_sensitivity<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>sens_flops<span class="sc">:.4f}</span><span class="ss">"</span>,</span>
-<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>         Verdict<span class="op">=</span><span class="st">"FLOPS has zero sensitivity --- purely memory-bound"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>         Verdict<span class="op">=</span><span class="st">"Additional compute leaves latency unchanged at this bandwidth."</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>── Sensitivity Asymmetry ───────────────────
 Bandwidth sensitivity:  0.0909
 FLOPS sensitivity:      0.0000
-Verdict:                FLOPS has zero sensitivity --- purely memory-bound</code></pre>
+Verdict:                Additional compute leaves latency unchanged at this bandwidth.</code></pre>
 </div>
 </div>
 <div class="callout callout-style-default callout-important callout-titled">
@@ -1943,7 +1963,7 @@ Verdict:                FLOPS has zero sensitivity --- purely memory-bound</code
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<p><strong>Sensitivity analysis quantifies why bandwidth dominates single-stream LLM inference.</strong> Under the Roofline model <span class="math inline">\(T = \max(T_{\text{compute}}, T_{\text{memory}}) + T_{\text{overhead}}\)</span>, memory transfer for Llama-3.1-70B on NVIDIA A100 takes 34.63 ms versus 0.45 ms for compute (an <strong>77×</strong> gap). Consequently, a 10% bandwidth increase reduces latency by 9.09% (<span class="math inline">\(\Delta T / T = \-0\.0909\)</span>, elasticity <span class="math inline">\(\-0\.91\)</span>), whereas a 10% compute increase yields 0.00% improvement (<span class="math inline">\(\Delta T / T = \+0\.0000\)</span>). The binding constraint, not the headline spec, determines where a hardware budget creates value.</p>
+<p><strong>The longer resource time sets the Roofline bound.</strong> In <span class="math inline">\(T = \max(T_{\text{compute}}, T_{\text{memory}}) + T_{\text{overhead}}\)</span>, memory transfer takes 77× as long as compute for this workload. Reducing compute time alone leaves the maximum unchanged. Reducing transfer time lowers latency until compute becomes limiting. Fixed dispatch overhead remains.</p>
 </div>
 </div>
 <div class="callout callout-style-default callout-warning callout-titled">
@@ -1952,63 +1972,88 @@ Verdict:                FLOPS has zero sensitivity --- purely memory-bound</code
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">Warning</span>Fallacy: Investing in the Highest-Spec Number Maximizes Performance
+<span class="screen-reader-only">Warning</span>Why Compare One Resource at a Time?
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<p>GPU vendors advertise peak FLOP/s prominently (312 TFLOP/s on NVIDIA A100, 989 TFLOP/s on NVIDIA H100) because the number is large. For memory-bound workloads where <span class="math inline">\(T_{\text{memory}}\)</span> exceeds <span class="math inline">\(T_{\text{compute}}\)</span> by 77×, a 10% bandwidth increase cuts latency by 9.1% while a 10% compute increase yields 0.0%. The datasheet headline and the binding constraint are often different parameters, and sensitivity analysis shows which one actually matters.</p>
+<p>The registered FP16 peak rises from 312 TFLOP/s on NVIDIA A100 to 989 TFLOP/s on NVIDIA H100. A comparison across devices also changes bandwidth. Use the single-parameter sweep to isolate how much of a speedup the workload can gain from compute alone.</p>
 </div>
 </div>
 <hr>
 </section>
-<section id="inverse-roofline-from-sla-to-hardware" class="level2">
-<h2 class="anchored" data-anchor-id="inverse-roofline-from-sla-to-hardware">5. Inverse Roofline: From SLA to Hardware</h2>
-<p>Sensitivity analysis identifies which parameter is worth improving. The natural follow-up is <em>how much</em> improvement a given performance target requires.</p>
-<p>The <code>SynthesisSolver</code> inverts the Roofline model. Instead of “given hardware, what is the latency?”, it asks: <strong>“given a latency SLA, what hardware do I need?”</strong></p>
-<p>Suppose a deployment requires an FP16 inter-token latency (ITL) of 50 ms or less:</p>
-<div id="c8056086" class="cell" data-execution_count="5">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>synth <span class="op">=</span> SynthesisSolver()</span>
-<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>specs <span class="op">=</span> synth.solve(</span>
-<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>    model<span class="op">=</span>model,</span>
-<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    target_latency<span class="op">=</span>Q_(<span class="st">"50 ms"</span>),</span>
-<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    precision<span class="op">=</span><span class="st">"fp16"</span></span>
-<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>info(<span class="st">"Inverse Roofline: Required Hardware"</span>,</span>
-<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>     Target_SLA<span class="op">=</span><span class="st">"50 ms ITL"</span>,</span>
-<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>     Min_memory_BW<span class="op">=</span>specs.required_bw.to(<span class="st">'TB/s'</span>),</span>
-<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>     Min_compute<span class="op">=</span>specs.required_flops.to(<span class="st">'TFLOPs/s'</span>),</span>
-<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>     Min_memory<span class="op">=</span>specs.required_memory.to(<span class="st">'GB'</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<section id="inverse-roofline-for-a-latency-target" class="level2">
+<h2 class="anchored" data-anchor-id="inverse-roofline-for-a-latency-target">5. Inverse Roofline for a Latency Target</h2>
+<p>Suppose one FP16 forward pass must finish in 50 ms at batch size one. <code>SynthesisSolver</code> allows the full time budget for a single read of the weights and the same budget for compute. Divide the effective rate by the assumed compute efficiency to get the required peak rate.</p>
+<div id="0c4592b9" class="cell" data-execution_count="6">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>target <span class="op">=</span> Q_(<span class="st">"50 ms"</span>)</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>efficiency <span class="op">=</span> <span class="fl">0.5</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>specs <span class="op">=</span> SynthesisSolver().solve(</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    model<span class="op">=</span>model,</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    target_latency<span class="op">=</span>target,</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    precision<span class="op">=</span><span class="st">"fp16"</span>,</span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>    efficiency<span class="op">=</span>efficiency,</span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>effective_rate <span class="op">=</span> specs.total_ops <span class="op">/</span> target</span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>info(<span class="st">"Resource requirements for one forward pass"</span>,</span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>     Target<span class="op">=</span>target,</span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>     Weight_bandwidth<span class="op">=</span>specs.required_bw.to(<span class="st">"TB/s"</span>),</span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>     Required_peak<span class="op">=</span>specs.required_flops.to(<span class="st">"TFLOP/s"</span>),</span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>     Effective_rate<span class="op">=</span>effective_rate.to(<span class="st">"TFLOP/s"</span>),</span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>     Weight_storage<span class="op">=</span>specs.required_memory.to(<span class="st">"GB"</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
-<pre><code>── Inverse Roofline: Required Hardware ─────
-Target SLA:     50 ms ITL
-Min memory BW:  2.82 TB/s
-Min compute:    5.65 TFLOPs/s
-Min memory:     141.2 GB</code></pre>
+<pre><code>── Resource requirements for one forward pass 
+Target:            50 ms
+Weight bandwidth:  2.82 TB/s
+Required peak:     5.65 TFLOP/s
+Effective rate:    2.82 TFLOP/s
+Weight storage:    141.2 GB</code></pre>
 </div>
 </div>
-<p>Meeting a 50 ms FP16 SLA for Llama-3.1-70B requires <strong>2.82 TB/s</strong> of memory bandwidth (<strong>1.38×</strong> what NVIDIA A100’s 2.04 TB/s provides), at least <strong>5.65 TFLOP/s</strong> of effective compute, and <strong>141.2 GB</strong> of HBM capacity. This immediately explains why single-GPU FP16 exceeded the 80 GiB (85.9 GB) NVIDIA A100 and narrows the single-device search to high-capacity H100/H200/B200-class accelerators or multi-GPU tensor parallelism.</p>
+<p>The weights need <strong>141.2 GB</strong>. Both the A100 and H100 in this registry fall short on capacity. A candidate must also supply <strong>2.82 TB / s</strong> and a peak compute rate of <strong>5.648 TFLOP / s</strong> to sustain <strong>2.824 TFLOP / s</strong> at the assumed efficiency. These limits omit cache storage, KV traffic, and dispatch.</p>
+<p>Now include an 8,192-token context. Check capacity before interpreting the modeled inter-token latency (ITL).</p>
+<div id="078a9501" class="cell" data-execution_count="7">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>candidates <span class="op">=</span> {}</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> name <span class="kw">in</span> (<span class="st">"A100"</span>, <span class="st">"H100"</span>, <span class="st">"H200"</span>, <span class="st">"B200"</span>):</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    device <span class="op">=</span> <span class="bu">getattr</span>(mlsysim.Hardware.Cloud, name)</span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    estimate <span class="op">=</span> ServingModel().solve(</span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>        model<span class="op">=</span>model, hardware<span class="op">=</span>device, precision<span class="op">=</span><span class="st">"fp16"</span>, seq_len<span class="op">=</span><span class="dv">8192</span>,</span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>        batch_size<span class="op">=</span><span class="dv">1</span>, efficiency<span class="op">=</span>efficiency,</span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>    )</span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>    candidates[name] <span class="op">=</span> estimate</span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> estimate.feasible:</span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>        meets_target <span class="op">=</span> estimate.itl <span class="op">&lt;=</span> target</span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(<span class="ss">f"</span><span class="sc">{</span>name<span class="sc">}</span><span class="ss">: </span><span class="sc">{</span>estimate<span class="sc">.</span>itl<span class="sc">.</span>to(<span class="st">'ms'</span>)<span class="sc">:</span><span class="op">~</span><span class="fl">.2</span><span class="er">f</span><span class="sc">}</span><span class="ss">, meets target: </span><span class="sc">{</span>meets_target<span class="sc">}</span><span class="ss">"</span>)</span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">else</span>:</span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(<span class="ss">f"</span><span class="sc">{</span>name<span class="sc">}</span><span class="ss">: weights and KV cache exceed device memory"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>A100: weights and KV cache exceed device memory
+H100: weights and KV cache exceed device memory
+H200: 29.98 ms, meets target: True
+B200: 17.99 ms, meets target: True</code></pre>
+</div>
+</div>
+<p>Try a longer context. The inverse estimate stays fixed because the weights are unchanged. The serving estimate must account for a larger cache and more traffic at each decode step.</p>
 <hr>
 </section>
 <section id="generational-comparison-whether-the-binding-constraint-shifts" class="level2">
 <h2 class="anchored" data-anchor-id="generational-comparison-whether-the-binding-constraint-shifts">6. Generational Comparison: Whether the Binding Constraint Shifts</h2>
-<p>Sensitivity analysis also reveals whether <strong>hardware upgrades shift the binding constraint</strong>. The comparison below spans three GPU generations for INT8 single-GPU inference:</p>
-<div id="50b3c66f" class="cell" data-execution_count="6">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>gpus <span class="op">=</span> [</span>
-<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>    (<span class="st">"A100"</span>, mlsysim.Hardware.Cloud.A100),</span>
-<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    (<span class="st">"H100"</span>, mlsysim.Hardware.Cloud.H100),</span>
-<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    (<span class="st">"H200"</span>, mlsysim.Hardware.Cloud.H200),</span>
-<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>]</span>
-<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
-<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> name, hw <span class="kw">in</span> gpus:</span>
-<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> solver.solve(model<span class="op">=</span>model, hardware<span class="op">=</span>hw, precision<span class="op">=</span><span class="st">"int8"</span>)</span>
-<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>    s_bw <span class="op">=</span> r.sensitivities.get(<span class="st">"memory_bandwidth"</span>, <span class="dv">0</span>)</span>
-<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>    s_fl <span class="op">=</span> r.sensitivities.get(<span class="st">"peak_flops"</span>, <span class="dv">0</span>)</span>
-<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>    lat <span class="op">=</span> r.baseline_latency.to(<span class="st">"ms"</span>).magnitude</span>
-<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>    rows.append([name, <span class="ss">f"</span><span class="sc">{</span>s_bw<span class="sc">:+.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>s_fl<span class="sc">:+.4f}</span><span class="ss">"</span>, r.binding_constraint, <span class="ss">f"</span><span class="sc">{</span>lat<span class="sc">:.2f}</span><span class="ss">ms"</span>])</span>
-<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>table([<span class="st">"GPU"</span>, <span class="st">"BW Sens"</span>, <span class="st">"FLOPS Sens"</span>, <span class="st">"Binding"</span>, <span class="st">"Latency"</span>], rows)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Sensitivity analysis also reveals whether <strong>hardware upgrades shift the binding constraint</strong>. The comparison below spans three accelerators for INT8 single-GPU inference:</p>
+<div id="0af06737" class="cell" data-execution_count="8">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>gpus <span class="op">=</span> [</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>    (<span class="st">"A100"</span>, mlsysim.Hardware.Cloud.A100),</span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    (<span class="st">"H100"</span>, mlsysim.Hardware.Cloud.H100),</span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    (<span class="st">"H200"</span>, mlsysim.Hardware.Cloud.H200),</span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>]</span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> name, hw <span class="kw">in</span> gpus:</span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> solver.solve(model<span class="op">=</span>model, hardware<span class="op">=</span>hw, precision<span class="op">=</span><span class="st">"int8"</span>)</span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>    s_bw <span class="op">=</span> r.sensitivities.get(<span class="st">"memory_bandwidth"</span>, <span class="dv">0</span>)</span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>    s_fl <span class="op">=</span> r.sensitivities.get(<span class="st">"peak_flops"</span>, <span class="dv">0</span>)</span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>    lat <span class="op">=</span> r.baseline_latency.to(<span class="st">"ms"</span>).magnitude</span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>    rows.append([name, <span class="ss">f"</span><span class="sc">{</span>s_bw<span class="sc">:+.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>s_fl<span class="sc">:+.4f}</span><span class="ss">"</span>, r.binding_constraint, <span class="ss">f"</span><span class="sc">{</span>lat<span class="sc">:.2f}</span><span class="ss">ms"</span>])</span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a>table([<span class="st">"GPU"</span>, <span class="st">"BW Sens"</span>, <span class="st">"FLOPS Sens"</span>, <span class="st">"Binding"</span>, <span class="st">"Latency"</span>], rows)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>GPU   BW Sens  FLOPS Sens           Binding  Latency
 ────────────────────────────────────────────────────
@@ -2017,7 +2062,7 @@ H100  -0.0909     +0.0000  memory_bandwidth  21.09ms
 H200  -0.0908     +0.0000  memory_bandwidth  14.72ms</code></pre>
 </div>
 </div>
-<p>Across all three generations (NVIDIA A100 at 34.64 ms, NVIDIA H100 at 21.09 ms, and NVIDIA H200 at 14.72 ms), <code>memory_bandwidth</code> remains the binding constraint (-0.0909, -0.0909, and -0.0908). In FP16 (141.2 GB required), by contrast, NVIDIA A100 and NVIDIA H100 (85.9 GB capacity) spill over PCIe and bind on <code>memory_capacity</code>, whereas NVIDIA H200 (151.4 GB capacity) and NVIDIA B200 (193.3 GB capacity) already clear the 141.2 GB fit threshold (<code>memory_capacity</code> sensitivity +0.0000), shifting the binding constraint back to <code>memory_bandwidth</code> (-0.0909 at 29.43 ms on H200, and -0.0909 at 17.66 ms on B200).</p>
+<p>Across all three accelerators (NVIDIA A100 at 34.64 ms, NVIDIA H100 at 21.09 ms, and NVIDIA H200 at 14.72 ms), <code>memory_bandwidth</code> remains the binding constraint (-0.0909, -0.0909, and -0.0908). In FP16 (141.2 GB required), by contrast, NVIDIA A100 and NVIDIA H100 (85.9 GB capacity) require offload in the generic model and bind on <code>memory_capacity</code>, whereas NVIDIA H200 (151.4 GB capacity) and NVIDIA B200 (193.3 GB capacity) already clear the 141.2 GB fit threshold (<code>memory_capacity</code> sensitivity +0.0000), shifting the binding constraint back to <code>memory_bandwidth</code> (-0.0909 at 29.43 ms on H200, and -0.0909 at 17.66 ms on B200).</p>
 <hr>
 </section>
 <section id="where-this-clicks-in-the-textbook" class="level2">
@@ -2570,8 +2615,8 @@ H200  -0.0908     +0.0000  memory_bandwidth  14.72ms</code></pre>
   </script>
 <nav class="page-navigation" aria-label="Page">
   <div class="nav-page nav-page-previous">
-      <a href="../tutorials/08_nine_million_dollar.html" class="pagination-link" aria-label="The $9M Question">
-        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">The $9M Question</span>
+      <a href="../tutorials/08_nine_million_dollar.html" class="pagination-link" aria-label="The Cost of Longer Answers">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">The Cost of Longer Answers</span>
       </a>          
   </div>
   <div class="nav-page nav-page-next">
@@ -2587,7 +2632,7 @@ H200  -0.0908     +0.0000  memory_bandwidth  14.72ms</code></pre>
 <p>© 2024-2026 Harvard University. Code: <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</a> · Docs: <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC-BY-NC-SA 4.0</a></p>
 </div>   
     <div class="nav-footer-center">
-<p>Part of the <a href="../">Machine Learning Systems</a> textbook · <a href="mlsysim-paper.pdf" target="_blank">MLSys·im paper (PDF)</a></p>
+<p>Part of the <a href="https://mlsysbook.ai/">Machine Learning Systems</a> textbook · <a href="https://mlsysbook.ai/mlsysim/mlsysim-paper.pdf">MLSys·im paper (PDF)</a></p>
 </div>
     <div class="nav-footer-right">
       <ul class="footer-items list-unstyled">
@@ -2609,7 +2654,7 @@ H200  -0.0908     +0.0000  memory_bandwidth  14.72ms</code></pre>
   Mirrors tinytorch/guide/assets/scripts/sidebar-subtitle.html so the two
   companion sites read the same way.
 
-  TEMPLATE (config/sidebar-brand.html.in): scripts/build_api.py stamps 0.3.2 from
+  TEMPLATE (config/sidebar-brand.html.in): scripts/build_api.py stamps 0.3.3 from
   mlsysim.__version__ into config/sidebar-brand.html on every render.
   Edit this file, not the generated one.
 -->
@@ -2634,7 +2679,7 @@ document.addEventListener('DOMContentLoaded', function () {
   chip.rel = 'noopener';
   chip.innerHTML = '<span class="mlsysim-version-dot"></span>' +
     '<span class="mlsysim-chip-label">MLSys·im&nbsp;</span>' +
-    '<span class="mlsysim-version-tag">v0.3.2</span>';
+    '<span class="mlsysim-version-tag">v0.3.3</span>';
   wrap.appendChild(chip);
   tagline.parentNode.insertBefore(wrap, tagline.nextSibling);
 
@@ -2783,7 +2828,7 @@ document.addEventListener('DOMContentLoaded', function () {
       .catch(function () { /* silent: best-effort chrome */ });
   })();
 </script>
-<script src="https://mlsysbook.ai/mlsysim/scripts/subscribe-modal.js" defer=""></script>
+<script src="../scripts/subscribe-modal.js" defer=""></script>
 
 
 
