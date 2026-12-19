@@ -670,6 +670,24 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 33: only a named metric label in parentheses keeps the sign, with
+# or without space after it; other parenthesized acronyms subtract; a plain
+# modifier may precede a quantity noun.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("the non-IT term (PUE minus 1) scales", "1", True), ("the non-IT term (PUE minus 1) scales", "-1", False),
+    ("5 runs (ROI \u2212 9.1%) and", "-9.1", True), ("5 runs (ROI \u2212 9.1%) and", "9.1", False),
+    ("5 runs (ROI \u2212&NonBreakingSpace;9.1%) and", "-9.1", True),
+    ("5 runs (ROI \u2212\u20099.1%) and", "-9.1", True),
+    ("5 runs (ROI minus 9.1%) and", "-9.1", True),
+    ("the 100 ms service budget minus 70 ms of model execution", "70", True),
+    ("the 100 ms service budget minus 70 ms of model execution", "-70", False),
+    ("124 ms was minus 62 ms", "-62", True), ("124 ms was minus 62 ms", "62", False),
+    ("the 124 ms minus 62 ms gap", "62", True),
+])
+def test_sign_grammar_metric_labels_and_plain_modifiers(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
 # Codex gate 32 S2-1/S2-2: a parenthesized acronym labels a signed value, and a
 # hyphenated modifier may sit inside a quantity phrase.
 @pytest.mark.parametrize("quote,value,counted", [
