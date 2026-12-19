@@ -670,6 +670,26 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 34: a quantity phrase may run up to four plain words after the unit,
+# and "net ROI" is a metric label.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("a budget of 100 ms end-to-end minus 70 ms of model execution", "70", True),
+    ("a budget of 100 ms end-to-end minus 70 ms of model execution", "-70", False),
+    ("the 100 ms latency objective minus 70 ms of model execution", "70", True),
+    ("the 100 ms latency objective minus 70 ms of model execution", "-70", False),
+    ("the 100 ms end-to-end tail target minus 70 ms of model execution", "70", True),
+    ("the 100 ms end-to-end tail target \u2212 70 ms of model execution", "70", True),
+    ("124 ms was minus 62 ms", "-62", True), ("124 ms is \u2212 62 ms", "-62", True),
+    ("the 124 ms delay fell to minus 62 ms", "-62", True),
+    ("5 runs (net ROI minus 9.1%) and", "-9.1", True), ("5 runs (net ROI minus 9.1%) and", "9.1", False),
+    ("5 runs (net ROI \u2212 9.1%) and", "-9.1", True),
+    ("the non-IT term (PUE minus 1) scales", "1", True),
+    ("Table 2 calls minus 62 ms an outlier", "-62", True),
+])
+def test_sign_grammar_quantity_phrases_and_net_roi(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
 # Codex gate 33: only a named metric label in parentheses keeps the sign, with
 # or without space after it; other parenthesized acronyms subtract; a plain
 # modifier may precede a quantity noun.

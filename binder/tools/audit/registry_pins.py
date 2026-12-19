@@ -781,15 +781,21 @@ _UNIT_WORDS = (r"(?:percent|percentage points?|points?|seconds?|minutes?|hours?|
 _UNIT = r"(?:" + _UNIT_SYMBOL + r"|" + _UNIT_WORDS + r")"
 # A number that names a table, step or stage is a label, not a quantity: in
 # "Table 2 calls minus 62 ms an outlier" the minus signs 62 (Codex gate 30 S2-1).
-# Nouns that name what a quantity is ("the 100 ms request target minus 70 ms",
-# "a 50 ms budget minus"): up to two may follow the unit (Codex gate 31 S2-3).
-_QUANTITY_NOUNS = (r"(?:budget|target|deadline|limit|cap|ceiling|floor|allowance|window|envelope|total|"
-                   r"latency|delay|interval|period|lease|timeout|request|response|step|round|batch|run|job|"
-                   r"payload|capacity|footprint|draw|load|bill|cost|price|margin|gap|span|baseline)s?")
+# Words that end a quantity phrase and introduce the value after them, so a
+# sign that follows applies to that value.
+_VALUE_INTRODUCERS = frozenset("""
+    was is are were be been being am becomes became become reads read equals equal equaled
+    gives give gave yields yield returns return shows show reaches reach reached hits hit
+    falls fell fall drops dropped drop rises rose rise changes changed change shifts shifted
+    moves moved sets set stays stayed remains remained goes went sits sat lands landed comes came
+    of at to by from as for into onto than then and or but nor so yet with without while whereas
+    versus vs via per near about around approximately roughly nearly almost only just
+    the a an this that these those its their it which who whose where when
+    """.split())
 # A parenthesized metric label reports the signed value that follows it: "(ROI
 # minus 9.1%)", "(ROI − 9.1%)". Other acronyms in parentheses are operands:
 # "(PUE minus 1)" at vol2 15:1532 (Codex gate 32 S2-1, gate 33 S2-1/S2-2).
-_METRIC_LABEL = re.compile(r"\((?:ROI)$")
+_METRIC_LABEL = re.compile(r"\((?:net\s+)?ROI$")  # "(net ROI − 9.1%)" (Codex gate 34 S2-3)
 _NUMBERED_LABEL = re.compile(r"(?:table|figure|fig\.?|section|stage|step|equation|eq\.?|chapter|part|phase|"
                              r"level|case|example|exercise|row|column|tier|class|version|item|rank|gpu|node)$", re.I)
 
@@ -801,13 +807,18 @@ def _number_unit_before(prefix: str) -> bool:
     gate 28 checker S2-3, gate 29 S2-2, gate 30 S2-2). Operator words ("2 times
     − 3"), other words ("p99 was minus 62") and numbered labels ("Table 2 calls
     minus 62") are not quantities, so the sign stays."""
-    # One modifier may precede the nouns, but only when a noun follows it: "100
-    # ms end-to-end latency budget minus 70 ms", "100 ms service budget minus 70
-    # ms" (Codex gate 32 S2-2, gate 33 S2-3); "124 ms was minus 62 ms" keeps
-    # its sign.
-    m = re.search(r"(\S+)?\s*\d[\d,.]*\s*" + _UNIT + r"(?:/" + _UNIT + r")*(?:(?:\s+[a-z]+(?:-[a-z]+)*)?(?:[\s-]+"
-                  + _QUANTITY_NOUNS + r"){1,2})?$", prefix, re.I)
+    # Up to four plain words may name what the quantity is ("100 ms end-to-end
+    # minus", "100 ms service budget minus", "100 ms latency objective minus",
+    # "100 ms end-to-end tail target minus"), unless one of them is a verb,
+    # preposition or conjunction that introduces a new value: "124 ms was minus
+    # 62 ms" keeps its sign. A closed list of those words replaces the open
+    # list of nouns, which every gate from 31 to 34 had to extend (Codex gate
+    # 34 S2-1/S2-2).
+    m = re.search(r"(\S+)?\s*\d[\d,.]*\s*" + _UNIT + r"(?:/" + _UNIT + r")*((?:\s+[A-Za-z]+(?:-[A-Za-z]+)*){0,4})$",
+                  prefix, re.I)
     if not m:
+        return False
+    if any(w.lower() in _VALUE_INTRODUCERS for w in m.group(2).split()):
         return False
     return not (m.group(1) and _NUMBERED_LABEL.search(m.group(1)))
 
