@@ -955,8 +955,9 @@ class FrontierTrainingEnergy:
     growth_per_year = 10.0**fit_slope
     growth_ci_lo = 10.0**slope_ci_lo
     growth_ci_hi = 10.0**slope_ci_hi
+    eff_fit_rows = frontier
     eff_slope = (
-        lambda f=frontier, em=energies_by_model, cm=compute_by_name, j=joule: float(
+        lambda f=eff_fit_rows, em=energies_by_model, cm=compute_by_name, j=joule: float(
             np.polyfit(
                 [_energy_decimal_year(r["date"]) for r in f],
                 np.log10([cm[r["model"]]["training_compute_flop"] / em[r["model"]].to(j).magnitude for r in f]),
@@ -966,9 +967,12 @@ class FrontierTrainingEnergy:
     )()
     efficiency_growth_per_year = 10.0**eff_slope
     # Per-chip draw of multi-chip over single-chip V100 rows: the allowance applies only to multi-chip runs.
-    v100_multi_over_single = (
-        lambda rs=_v100_rows: np.mean([r["training_power_draw_w"] / r["hardware_quantity"] for r in rs if r["hardware_quantity"] > 1])
-        / np.mean([r["training_power_draw_w"] for r in rs if r["hardware_quantity"] == 1])
+    v100_row_ratios = (
+        lambda rs=_v100_rows: [
+            r["training_power_draw_w"] / r["hardware_quantity"] / np.mean([q["training_power_draw_w"] for q in rs if q["hardware_quantity"] == 1])
+            for r in rs
+            if r["hardware_quantity"] > 1
+        ]
     )()
 
     plant_day_energy = (plant_power * plant_window).to(MWh)
@@ -1002,7 +1006,14 @@ class FrontierTrainingEnergy:
     frontier_energies = list(map(energies_by_model.__getitem__, (r["model"] for r in frontier)))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(1.6 < v100_multi_over_single < 2.0, "Prose: the server-chassis allowance applies to multi-accelerator runs only")
+    check(
+        len(v100_row_ratios) >= 10 and all(1.6 < x < 2.0 for x in v100_row_ratios),
+        "Prose: every multi-chip V100 run carries the server-chassis allowance; the single-chip run does not",
+    )
+    check(
+        [r["model"] for r in eff_fit_rows] == [r["model"] for r in frontier] and all(r["frontier"] == 1 for r in eff_fit_rows),
+        "Prose: the FLOP-per-joule fit runs along the same frontier runs as the energy fit",
+    )
     check(
         {"source", "verified", "epistemic", "generator", "upstream_sha256", "computation"} <= set(_energy_series.provenance),
         "Missing structured provenance fields on notable_model_training_energy.csv",
@@ -2951,13 +2962,14 @@ class IeaDatacenterEmissions:
     share_2024 = 0.015  # IEA (2025), Energy and AI
     today_mt = 180.0 * Mt  # IEA (2025), Energy and AI
     base_2035_mt = 300.0 * Mt  # IEA (2025), Energy and AI
-    sector_share = 0.015  # IEA (2025), Energy and AI: the stated ceiling ("below 1.5%")
+    sector_share = 0.015  # IEA (2025), Energy and AI, Base Case: "less than 1.5%" of energy-sector emissions through 2035 (a period ceiling, not a current share)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # No derived values: the outputs format the loaded values directly.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(base_2035_mt > today_mt, "Prose says emissions are projected to grow by 2035.")
+    check(round(sector_share * 100, 1) == 1.5, "Prose: the IEA 2025 Base Case keeps data-center emissions under its 1.5 percent period ceiling")
     check(share_2024 < 0.03, "Footnote says the share grows toward 2030.")  # IEA (2025), Energy and AI
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
