@@ -897,11 +897,15 @@ def _sign_ambiguous(head: str, after: str = "") -> bool:
             return False
         return _words_leave_sign_ambiguous(prefix) or _bare_quantity_ambiguous(prefix, after)
     m = _SIGN_SYMBOL.search(head)
-    if m and m.end() - m.start() > 1:
+    if m:
         prefix = re.sub(r"[^\S\n]+$", "", head[:m.start()])
         if m.start() <= len(prefix) or _METRIC_LABEL.search(prefix):
             return False
-        return _words_leave_sign_ambiguous(prefix) or _bare_quantity_ambiguous(prefix, after)
+        # After a bare recipient quantity an attached sign is ambiguous too:
+        # "gives each of 32 requests &minus;70 ms", "$-$70" (Codex gate 41 S2-2).
+        # After words, only a doubly spaced minus is.
+        spaced_after = m.end() - m.start() > 1
+        return (spaced_after and _words_leave_sign_ambiguous(prefix)) or _bare_quantity_ambiguous(prefix, after)
     return False
 
 
@@ -1021,6 +1025,10 @@ def _value_spans(pin: dict) -> list[tuple[int, int]]:
     magnitude = raw[1:] if (negative or plus) else raw
     value = re.escape(magnitude)
     context = pin.get("_before", "")
+    # The ambiguity test reads the whole clause before the number, so a long
+    # recipient ("gives each interactive request due in 100 ms") cannot push
+    # the allocation verb out of a 40-character window (Codex gate 41 S2-1).
+    clause_context = pin.get("_clause_before", context)
     found = []
     for m in re.finditer(rf"(?:(?<=,){value}(?![\d]|\.\d)|(?<![\d.,]){value}(?![\d]|\.\d))", text):
         head = text[:m.start()]
@@ -1042,7 +1050,7 @@ def _value_spans(pin: dict) -> list[tuple[int, int]]:
         # The sign belongs to the number, for both polarities and with the
         # file text before the quote in view (2026-12-18, Codex gates 24 S2-4
         # and 25 S2-3): see _sign_start.
-        if _sign_ambiguous(context + head, text[m.end():m.end() + 40]):
+        if _sign_ambiguous(clause_context + head, text[m.end():m.end() + 40]):
             continue
         sign = _sign_start(context + head)
         if negative != (sign is not None):
@@ -1132,7 +1140,7 @@ def shape_coverage(pins: list[dict]) -> list[str]:
         at = text.find(pin["quote"])
         if at < 0:
             continue
-        ctx = dict(pin, _before=text[max(0, at - 40):at])
+        ctx = dict(pin, _before=text[max(0, at - 40):at], _clause_before=text[max(0, at - 400):at])
         for a, b in _value_spans(ctx):
             owned.setdefault(rel, set()).add((at + a, at + b))
             s, e = _shape_extent(text, at + a, at + b)
@@ -1226,7 +1234,7 @@ def check(pins: list[dict]) -> list[str]:
                 continue
         # The text just before the quote can sign its first number ("− " in
         # front of "62 ms"; Codex gate 25 S2-3).
-        ctx = dict(pin, _before=before[-40:])
+        ctx = dict(pin, _before=before[-40:], _clause_before=before[-400:])
         if not _value_in_quote(ctx):
             shown_as = pin.get("spelled") or pin["value"]
             hint = ""

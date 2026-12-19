@@ -670,6 +670,31 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 41: the allocation verb is found across the whole clause, and an
+# encoded attached sign after a recipient quantity is ambiguous too.
+@pytest.mark.parametrize("quote", [
+    "the scheduler gives each interactive request due in 100 ms minus 70 ms of model execution",
+    "the scheduler gives each interactive request due in 100 ms \u2212 70 ms of model execution",
+    "the scheduler gives each request that must finish in 100 ms minus 70 ms of model execution",
+    "the scheduler gives each request due in 100 ms minus **70 ms of model execution**",
+    "the scheduler gives each of 32 requests &minus;70 ms of model execution",
+    "the scheduler gives each of 32 requests &#8722;70 ms of model execution",
+    "the scheduler gives each of 32 requests $-$70 ms of model execution",
+    "the scheduler gives jobs due in 100 ms &minus;70 ms of model execution",
+])
+def test_sign_grammar_long_recipients_and_encoded_signs(quote):
+    assert not rp._value_spans({"quote": quote, "value": "70"})
+    assert not rp._value_spans({"quote": quote, "value": "-70"})
+
+
+@pytest.mark.parametrize("quote,value", [
+    ("the 124 ms minus 62 ms gap", "62"), ("124 ms &minus; 62 ms", "62"),
+    ("a delay of 112 ms leaves &minus;30 ms of margin", "-30"),
+])
+def test_sign_grammar_same_unit_subtraction_and_signs_after_verbs(quote, value):
+    assert rp._value_spans({"quote": quote, "value": value})
+
+
 # Codex gate 40: a bare quantity before a minus is a left operand only when the
 # units match and no allocation verb earlier in the clause makes it a recipient;
 # emphasis before the number does not hide its sign.
