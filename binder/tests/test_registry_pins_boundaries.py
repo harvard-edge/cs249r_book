@@ -670,6 +670,18 @@ def test_sign_grammar_quantity_phrases_and_variable_operands(quote, value, count
     assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
 
 
+# Codex gate 32 S2-1/S2-2: a parenthesized acronym labels a signed value, and a
+# hyphenated modifier may sit inside a quantity phrase.
+@pytest.mark.parametrize("quote,value,counted", [
+    ("5 runs save \\$50,000 (ROI minus 9.1%) and", "-9.1", True), ("5 runs save \\$50,000 (ROI minus 9.1%) and", "9.1", False),
+    ("the 100 ms end-to-end latency budget minus 70 ms of model execution", "70", True),
+    ("the 100 ms end-to-end latency budget minus 70 ms of model execution", "-70", False),
+    ("PUE minus 1", "1", True),
+])
+def test_sign_grammar_parenthesized_labels_and_hyphenated_modifiers(quote, value, counted):
+    assert bool(rp._value_spans({"quote": quote, "value": value})) == counted
+
+
 @pytest.mark.parametrize("before", ["Those same 2&#x2009;", "Those same 2&ThinSpace;", "two times a "])
 def test_more_entity_and_word_multipliers_continue(before):
     assert rp._extends_a_number("million contact", before, " events")
