@@ -1,8 +1,9 @@
+import {normalizeVolume} from '../../../src_shared/volume.mjs';
 import {withProgressLock} from '../ledger.mjs';
 
 // Independent of reading records, bookmarks and tutor preferences. Only
-// the report dialog reads this key, and only an explicit save writes it.
-const key = 'socratiq_report_profile_v1';
+// the report dialog reads these keys. Older reports shared one profile.
+const sharedKey = 'socratiq_report_profile_v1';
 const fields = {name: ['Name', 100], course: ['Course', 100], studentId: ['Student ID', 64]};
 const unavailable = 'Browser storage unavailable. You can still edit this report.';
 
@@ -14,7 +15,23 @@ function details(input) {
   }));
 }
 
-export function profileDraft(storage) {
+function parse(raw) {
+  if (raw.length > 4096) throw new Error();
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+  return details(parsed);
+}
+
+export function profileDraft(storage, volume) {
+  const id = normalizeVolume(volume);
+  if (!id) storage = undefined;
+  const key = 'socratiq_report_profile_v2:' + id;
+  let shared = null;
+  function refreshShared() {
+    try { shared = storage.getItem(sharedKey); }
+    catch { shared = null; }
+  }
+
   let revision, edited = false, conflict = false, message = '';
   let draft = details();
 
@@ -37,10 +54,7 @@ export function profileDraft(storage) {
     message = reload ? '' : 'Profile updated in another tab.';
     if (raw !== null) {
       try {
-        if (raw.length > 4096) throw new Error();
-        const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
-        draft = details(parsed);
+        draft = parse(raw);
       } catch { message = 'Could not read the saved profile. Edit these fields for this report or clear the profile.'; }
     }
     return 'updated';
@@ -67,8 +81,38 @@ export function profileDraft(storage) {
     if (clear) draft = details();
   }
 
+  // Never populate a report from the old key on open, save or reload.
+  function useShared(remove) {
+    if (conflict || shared === null) return;
+    try {
+      const current = storage.getItem(sharedKey);
+      if (current !== shared) {
+        shared = current;
+        message = 'The shared profile changed in another tab. Review your options again.';
+        return;
+      }
+      if (remove) {
+        storage.removeItem(sharedKey);
+        shared = null;
+        message = 'Shared profile removed. This report and saved volume profiles are unchanged.';
+      } else {
+        draft = parse(shared);
+        edited = true;
+        message = 'Shared details loaded for this report. Save profile to reuse them in this volume.';
+      }
+    } catch {
+      message = remove ? 'Could not remove the shared profile.' : 'Could not read the shared profile.';
+    }
+  }
+
   refresh(true);
+  refreshShared();
   return {
+    key,
+    get hasShared() { return shared !== null; },
+    refreshShared,
+    loadShared: () => useShared(false),
+    removeShared: () => useShared(true),
     read: () => ({...draft}),
     get message() { return message; },
     get conflict() { return conflict; },
@@ -83,10 +127,10 @@ export function profileDraft(storage) {
   };
 }
 
-export function mountProfile(host, onChange = () => {}) {
+export function mountProfile(host, onChange = () => {}, volume) {
   let storage;
   try { storage = window.localStorage; } catch { /* Editing still works. */ }
-  const profile = profileDraft(storage);
+  const profile = profileDraft(storage, volume);
   host.innerHTML = `
     <style>
       .sq-panel .sq-report-profile {min-width:0;padding:0;margin:12px 0;border:0;color:var(--ink);font:14px/1.45 system-ui,sans-serif}
@@ -101,18 +145,26 @@ export function mountProfile(host, onChange = () => {}) {
     </style>
     <fieldset class="sq-report-profile" data-sq-ui data-socratiq-ignore>
       <legend>Report profile (optional)</legend>
-      <p>These details appear in your report. Save them in this browser for future reports. On a shared device, leave them unsaved. Progress backups exclude your profile.</p>
+      <p>These details appear in your report. Save them in this browser for future reports opened from this volume. On a shared device, leave them unsaved. Progress backups exclude your profile.</p>
       <div class="sq-profile-fields"></div>
       <div class="sq-profile-actions">
         <button class="sq-dash-btn" type="button">Save profile</button>
         <button class="sq-dash-btn" type="button">Clear profile</button>
         <button class="sq-dash-btn" type="button" hidden>Reload profile</button>
       </div>
+      <div class="sq-shared-profile" hidden>
+        <p>An older profile was shared across volumes. Loading it replaces the fields above for this report. Removing it deletes only the shared copy.</p>
+        <div class="sq-profile-actions">
+          <button class="sq-dash-btn" type="button">Load shared details</button>
+          <button class="sq-dash-btn" type="button">Remove shared profile</button>
+        </div>
+      </div>
       <div role="status"></div>
     </fieldset>`;
   const group = host.querySelector('fieldset');
   const status = group.querySelector('[role=status]');
-  const [save, clear, reload] = group.querySelectorAll('button');
+  const legacy = group.querySelector('.sq-shared-profile');
+  const [save, clear, reload, loadShared, removeShared] = group.querySelectorAll('button');
   const inputs = {};
   for (const [id, [title, limit]] of Object.entries(fields)) {
     const label = document.createElement('label');
@@ -134,7 +186,8 @@ export function mountProfile(host, onChange = () => {}) {
       for (const [id, input] of Object.entries(inputs)) input.value = values[id];
     }
     if (status.textContent !== profile.message) status.textContent = profile.message;
-    save.disabled = clear.disabled = profile.conflict;
+    legacy.hidden = !profile.hasShared;
+    save.disabled = clear.disabled = loadShared.disabled = removeShared.disabled = profile.conflict;
     reload.hidden = !profile.conflict;
   }
   render(true);
@@ -160,7 +213,12 @@ export function mountProfile(host, onChange = () => {}) {
 
   const dialog = host.closest('dialog');
   const onStorage = event => {
-    if (event.key === null || event.key === key) refresh();
+    if (event.key === null || event.key === sharedKey) {
+      generation++;
+      profile.refreshShared();
+      render(false);
+    }
+    if (event.key === null || event.key === profile.key) refresh();
   };
   if (dialog) {
     window.addEventListener('storage', onStorage);
@@ -177,6 +235,8 @@ export function mountProfile(host, onChange = () => {}) {
       onChange();
     });
   }
+  loadShared.onclick = () => commit(profile.loadShared);
+  removeShared.onclick = () => commit(profile.removeShared);
   save.onclick = () => commit(profile.save);
   clear.onclick = () => commit(profile.clear);
   return {read: profile.read, refresh: () => refresh()};

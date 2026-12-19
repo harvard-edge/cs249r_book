@@ -116,27 +116,96 @@ function combineChapter(a, b) {
   return {practiced: a?.practiced || b.practiced, revisited: a?.revisited || b.revisited};
 }
 
+function chapterProgress(entries, sections) {
+  const structured = entries.some(e => e.items.some(id => id !== 'recall'));
+  let count = 0, practiced = true, revisited = false;
+  for (const entry of entries) {
+    const section = sections.get(entry.key);
+    for (const id of entry.items) {
+      const item = section?.items.get(id);
+      if (item?.recovery != null) revisited = true;
+      if (structured && id === 'recall') continue;
+      if (item?.firstAttempt == null) practiced = false;
+      count++;
+    }
+  }
+  return {practiced: count > 0 && practiced, revisited};
+}
+
 // An older open tab rewrites v1 rows without the optional milestone fields.
 // Mirror only those fields, never answers or text. Canonical paths let the
 // same record survive both preview and published deployments.
 export const awardsKey = volume => 'socratiq_awards_v1:' + volume;
+export const completionsKey = volume => 'socratiq_completions_v1:' + volume;
 
 function canonical(key, volume) {
   const i = key.indexOf('/' + volume + '/');
   return i < 0 ? key : key.slice(i);
 }
 
-export function awardMirror(rows, volume) {
-  const stamps = [];
-  // An old tab can reset a volume and recreate the first row on the same
-  // calendar day. Require evidence for every previously read section.
+// Keep the two v1 chapter flags unchanged. Older readers reject any
+// additional property inside the stamp, but can ignore a sibling date.
+export function validCompletion(row, lastDay = Math.floor(Date.now() / DAY) + 1) {
+  const value = row.completedOn;
+  if (!validChapter(row.chapter) || !validDay(row.firstRead) ||
+      typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(value + 'T00:00:00Z');
+  return time / DAY >= row.firstRead && time / DAY <= lastDay &&
+    new Date(time).toISOString().slice(0, 10) === value;
+}
+
+function chapterReads(rows, volume) {
   const sections = new Map();
   for (const row of rows) {
-    if (!validDay(row.firstRead)) continue;
+    if (typeof row?.key !== 'string' || !validDay(row.firstRead)) continue;
     const [path, id] = canonical(row.key, volume).split('#');
     if (!sections.has(path)) sections.set(path, []);
     sections.get(path).push([id, row.firstRead]);
   }
+  return sections;
+}
+
+// A rollback rewrites both v1 records. An old reset can recreate the
+// same badge anchor on the same day. Recover a date only when the entire
+// chapter's first-read history matches, independent of row order.
+export function completionMirror(rows, volume) {
+  const dated = rows.filter(row => row.completedOn);
+  if (!dated.length) return null;
+  const sections = chapterReads(rows, volume);
+  return JSON.stringify(dated.map(row => {
+    const key = canonical(row.key, volume);
+    return {key, completedOn: row.completedOn, reads: sections.get(key.split('#')[0])};
+  }));
+}
+
+function sameReads(saved, current) {
+  if (!Array.isArray(saved) || !current?.length || saved.length !== current.length) return false;
+  const remaining = new Map(current);
+  return saved.every(pair => Array.isArray(pair) && typeof pair[0] === 'string' &&
+    remaining.get(pair[0]) === pair[1] && remaining.delete(pair[0]));
+}
+
+export function recoverCompletions(rows, volume, raw) {
+  if (!raw) return;
+  let dates;
+  try { dates = new Map(JSON.parse(raw).map(d => [d.key, d])); } catch { return; }
+  const sections = chapterReads(rows, volume);
+  for (const row of rows) {
+    if (!row?.chapter || row.completedOn !== undefined || typeof row.key !== 'string') continue;
+    const key = canonical(row.key, volume);
+    const date = dates.get(key);
+    if (date && sameReads(date.reads, sections.get(key.split('#')[0])) &&
+        validCompletion({...row, completedOn: date.completedOn})) {
+      row.completedOn = date.completedOn;
+    }
+  }
+}
+
+export function awardMirror(rows, volume) {
+  const stamps = [];
+  // An old tab can reset a volume and recreate the first row on the same
+  // calendar day. Require evidence for every previously read section.
+  const sections = chapterReads(rows, volume);
   for (const {key, firstRead, chapter, items} of rows) {
     const corrections = items.filter(i => i.corrected).map(({key, firstAttempt, recovery}) =>
       ({key, firstAttempt, recovery}));
@@ -197,6 +266,7 @@ export function rebaseSections(rows, volume, prefix) {
     if (typeof row?.key !== 'string' || names.has(row.key)) return rows;
     // Validate the original claims before merging can replace their evidence.
     if (row.chapter !== undefined && (!validDay(row.firstRead) || !validChapter(row.chapter))) return rows;
+    if (row.completedOn !== undefined && !validCompletion(row)) return rows;
     if (!Array.isArray(row.items) || row.items.some(i => i?.corrected !== undefined && !validCorrection(i))) return rows;
     names.add(row.key);
     const start = row.key.indexOf(segment);
@@ -207,6 +277,9 @@ export function rebaseSections(rows, volume, prefix) {
       continue;
     }
     if (row.chapter) previous.chapter = combineChapter(previous.chapter, row.chapter);
+    if (row.completedOn && (!previous.completedOn || row.completedOn < previous.completedOn)) {
+      previous.completedOn = row.completedOn;
+    }
     previous.read ||= row.read;
     previous.firstRead = earlier(previous.firstRead, row.firstRead);
     if (!previous.title && row.title) previous.title = row.title;
@@ -240,7 +313,7 @@ export function rebaseSections(rows, volume, prefix) {
 
 // Keep readable activity available on this page. If anything could not be
 // decoded, a later write would discard the original records, so stop saving.
-function decode(raw, damaged, volume, prefix, mirror) {
+function decode(raw, damaged, volume, prefix, mirror, dates) {
   const sections = new Map();
   if (raw === null) return sections;
   let entries;
@@ -248,6 +321,7 @@ function decode(raw, damaged, volume, prefix, mirror) {
   if (!Array.isArray(entries)) { damaged(); return sections; }
   entries = rebaseSections(entries, volume, prefix);
   recoverAwards(entries, volume, mirror);
+  recoverCompletions(entries, volume, dates);
   for (const entry of entries) {
     if (typeof entry?.key !== 'string' || !Array.isArray(entry.items) || sections.has(entry.key)) {
       damaged();
@@ -257,6 +331,8 @@ function decode(raw, damaged, volume, prefix, mirror) {
     if ((entry.firstRead != null && firstRead === null) || (entry.read && firstRead === null)) damaged();
     const completed = firstRead !== null && validChapter(entry.chapter);
     if (entry.chapter !== undefined && !completed) damaged();
+    const dated = entry.completedOn !== undefined && validCompletion(entry);
+    if (entry.completedOn !== undefined && !dated) damaged();
     const items = new Map();
     for (const item of entry.items) {
       const untried = item?.result === 'reviewed' || (item?.result === 'deferred' && item.firstAttempt === null);
@@ -279,11 +355,12 @@ function decode(raw, damaged, volume, prefix, mirror) {
     sections.set(entry.key, {key: entry.key,
       title: typeof entry.title === 'string' ? entry.title.slice(0, 160) : '',
       read: firstRead !== null && entry.read === true, firstRead, items,
-      ...(completed ? {chapter: entry.chapter} : {})});
+      ...(completed ? {chapter: entry.chapter} : {}), ...(dated ? {completedOn: entry.completedOn} : {})});
   }
   for (const section of unsupportedUpgrades([...sections.values()])) {
     damaged();
     delete section.chapter;
+    delete section.completedOn;
   }
   return sections;
 }
@@ -350,7 +427,8 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
   const prefix = start < 0 ? '' : pathname.slice(0, start);
   let persistent = Boolean(storage);
   const companion = awardsKey(volume);
-  let cached = null, mirror = null;
+  const dateKey = completionsKey(volume);
+  let cached = null, mirror = null, dates = null;
   let sections = new Map();
 
   function refresh() {
@@ -358,9 +436,11 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
     try {
       const raw = storage.getItem(key);
       const hints = storage.getItem(companion);
-      if (raw !== cached || hints !== mirror) {
+      const completions = storage.getItem(dateKey);
+      if (raw !== cached || hints !== mirror || completions !== dates) {
         mirror = hints;
-        sections = decode(raw, () => { persistent = false; }, volume, prefix, mirror);
+        dates = completions;
+        sections = decode(raw, () => { persistent = false; }, volume, prefix, mirror, dates);
         cached = raw;
       }
     } catch { persistent = false; }
@@ -380,12 +460,17 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
       cached = serializeLedger(rows);
       try { storage.setItem(key, cached); }
       catch (error) {
-        // Give primary activity priority when the optional mirror fills storage.
-        if (!mirror || error.name !== 'QuotaExceededError') throw error;
-        storage.removeItem(companion);
-        try { storage.setItem(key, cached); }
-        catch (retry) { storage.setItem(companion, mirror); throw retry; }
-        mirror = null;
+        // The primary record contains everything in the optional mirrors.
+        if ((!mirror && !dates) || error.name !== 'QuotaExceededError') throw error;
+        const copies = [[companion, mirror], [dateKey, dates]].filter(([, raw]) => raw);
+        try {
+          for (const [id] of copies) storage.removeItem(id);
+          storage.setItem(key, cached);
+        } catch (retry) {
+          for (const [id, raw] of copies) storage.setItem(id, raw);
+          throw retry;
+        }
+        mirror = dates = null;
       }
       const next = awardMirror(rows, volume);
       if (next !== mirror) {
@@ -394,6 +479,14 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
           else storage.removeItem(companion);
           mirror = next;
         } catch { /* The complete record is already saved inline. */ }
+      }
+      const nextDates = completionMirror(rows, volume);
+      if (nextDates !== dates) {
+        try {
+          if (nextDates) storage.setItem(dateKey, nextDates);
+          else storage.removeItem(dateKey);
+          dates = nextDates;
+        } catch { /* The date is already saved inline. */ }
       }
     } catch { persistent = false; }
   }
@@ -430,19 +523,7 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
         refresh();
         const stamp = [...sections.values()].find(s => s.chapter && s.key.startsWith(path + '#'));
         if (!stamp && !entries.every(e => sections.get(e.key)?.read)) return;
-        const structured = entries.some(e => e.items.some(id => id !== 'recall'));
-        let count = 0, practiced = true, revisited = false;
-        for (const entry of entries) {
-          const section = sections.get(entry.key);
-          for (const id of entry.items) {
-            const item = section?.items.get(id);
-            if (item?.recovery != null) revisited = true;
-            if (structured && id === 'recall') continue;
-            if (item?.firstAttempt == null) practiced = false;
-            count++;
-          }
-        }
-        const chapter = combineChapter(stamp?.chapter, {practiced: count > 0 && practiced, revisited});
+        const chapter = combineChapter(stamp?.chapter, chapterProgress(entries, sections));
         if (stamp && stamp.chapter.practiced === chapter.practiced && stamp.chapter.revisited === chapter.revisited) return;
         return update(stamp?.key ?? entries[0].key, section => {
           section.chapter = chapter;
@@ -456,7 +537,12 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
       for (const section of sections.values()) {
         if (!section.chapter) continue;
         const path = section.key.split('#', 1)[0];
-        awards.set(path, combineChapter(awards.get(path), section.chapter));
+        const previous = awards.get(path);
+        const combined = combineChapter(previous, section.chapter);
+        const date = previous?.completedOn && (!section.completedOn || previous.completedOn < section.completedOn)
+          ? previous.completedOn : section.completedOn;
+        if (date) combined.completedOn = date;
+        awards.set(path, combined);
       }
       return [...awards].map(([path, flags]) => ({path, ...flags}));
     },
@@ -482,11 +568,22 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
       const {welcome, debugged} = this.stats();
       return {welcome, debugged};
     },
-    mark(sectionKey, read) {
+    mark(sectionKey, read, entries) {
       return update(sectionKey, section => {
         if (typeof read !== 'boolean' || section.read === read) return false;
         section.read = read;
-        if (read) section.firstRead ??= localDay(now());
+        if (!read) return true;
+        const today = localDay(now());
+        section.firstRead ??= today;
+        // Only a deliberate final mark on a mounted chapter witnesses a
+        // completion. Revisiting legacy marks must never invent a date.
+        const path = sectionKey.split('#', 1)[0];
+        if (entries?.some(e => e.key === sectionKey) && entries.every(e =>
+            e.key.startsWith(path + '#') && (e.key === sectionKey || sections.get(e.key)?.read)) &&
+            ![...sections.values()].some(s => s.chapter && s.key.startsWith(path + '#'))) {
+          section.chapter = chapterProgress(entries, sections);
+          if (today >= section.firstRead) section.completedOn = new Date(today * DAY).toISOString().slice(0, 10);
+        }
         return true;
       });
     },
@@ -576,8 +673,11 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
     reset() {
       if (!writing) return withProgressLock(() => this.reset());
       sections.clear();
-      cached = mirror = null;
-      try { storage.removeItem(companion); storage.removeItem(key); persistent = true; } catch { persistent = false; }
+      cached = mirror = dates = null;
+      persistent = true;
+      for (const id of [dateKey, companion, key]) {
+        try { storage.removeItem(id); } catch { persistent = false; }
+      }
       return persistent;
     },
   };

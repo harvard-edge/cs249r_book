@@ -11,17 +11,46 @@ export const previewStyles = `
 .sq-preview li small {font-size:13px;color:#526074;grid-column:1/-1}
 .sq-preview li span {font-size:13px;font-weight:600}
 .sq-preview li span[data-done] {color:var(--book)}
+.sq-preview .sq-report-course {color:var(--book);font-weight:650}
+.sq-preview .sq-report-dates {display:flex;flex-wrap:wrap;gap:2px 14px;font-variant-numeric:tabular-nums}
+.sq-preview .sq-report-dates time {white-space:nowrap;font-size:13px;color:#35465c}
+@media print {
+  .sq-report-print {font:10pt/1.3 system-ui;color:#19283f;overflow-wrap:anywhere}
+  .sq-report-print header {display:flex;justify-content:space-between;flex-wrap:wrap;gap:3pt 12pt}
+  .sq-report-print .identity {display:flex;flex-wrap:wrap;gap:3pt 14pt;margin-top:4pt}
+  .sq-report-print .sq-preview {font:inherit}
+  .sq-report-print .sq-preview h3 {font-size:16pt}
+  .sq-report-print .sq-preview li {padding:1.8pt 0;gap:0 8pt;line-height:1.2}
+  .sq-report-print .sq-preview li span {text-align:right}
+  .sq-report-print .sq-preview li span,.sq-report-print .sq-preview li small,
+  .sq-report-print .sq-report-dates time {font-size:9pt}
+  .sq-report-print .sq-preview li small {grid-column:1}
+  .sq-report-print .sq-preview li .sq-report-dates {grid-column:2;justify-content:flex-end;gap:6pt}
+}
 `;
+
+function dates(source, ui) {
+  const line = ui('small', 'sq-report-dates');
+  for (const [label, date] of [['First completed', source.completedOn], ['Due', source.due]]) {
+    if (!date) continue;
+    const stamp = ui('time', '', label + ' ' + date);
+    stamp.dateTime = date;
+    line.append(stamp);
+  }
+  return line;
+}
 
 export function preview(report, ui) {
   const panel = ui('section', 'sq-preview');
   if (!report) {
-    panel.textContent = 'Select chapters to preview your report.';
+    panel.textContent = 'No matching chapters in this volume.';
     return panel;
   }
   panel.style.setProperty('--book', report.color);
   const unit = report.scope === 'chapter' ? 'sections read' : 'chapter badges';
   panel.append(ui('p', '', report.subtitle), ui('h3', '', report.title));
+  if (report.courseTitle) panel.append(ui('p', 'sq-report-course', 'Course · ' + report.courseTitle));
+  if (report.completedOn || report.due) panel.append(dates(report, ui));
   if (report.complete !== null) {
     const bar = ui('progress', '');
     bar.max = report.total;
@@ -43,6 +72,7 @@ export function preview(report, ui) {
       if (row.complete) status.dataset.done = '';
       item.append(ui('b', '', row.title), status);
       if (row.detail) item.append(ui('small', '', row.detail));
+      if (row.completedOn || row.due) item.append(dates(row, ui));
       list.append(item);
     }
     panel.append(header, list);
@@ -60,12 +90,17 @@ export function printReport(report, identity, ui) {
   try {
     const doc = frame.contentDocument;
     doc.title = 'Reading report';
+    doc.body.className = 'sq-report-print';
     doc.head.append(ui('style', '', previewStyles));
-    doc.body.append(ui('strong', '', 'Machine Learning Systems · Self-reported reading'));
-    for (const [label, value] of [['Name',identity.name],['Course',identity.course],['Student ID',identity.studentId]]) {
-      if (value) doc.body.append(ui('div', '', label + ' · ' + value));
+    const header = ui('header', '');
+    header.append(ui('strong', '', 'Machine Learning Systems · Self-reported reading'),
+      ui('span', '', 'Generated ' + new Date().toLocaleDateString()));
+    const details = ui('div', 'identity');
+    const course = report.courseTitle ? 'Profile course' : 'Course';
+    for (const [label, value] of [['Name',identity.name],[course,identity.course],['Student ID',identity.studentId]]) {
+      if (value) details.append(ui('span', '', label + ' · ' + value));
     }
-    doc.body.append(ui('div', '', 'Generated ' + new Date().toLocaleDateString()), preview(report, ui));
+    doc.body.append(header, details, preview(report, ui));
     frame.contentWindow.addEventListener('afterprint', () => frame.remove(), {once:true});
     frame.contentWindow.print();
   } finally {

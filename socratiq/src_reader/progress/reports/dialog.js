@@ -1,10 +1,12 @@
 import {chapterAt} from '../collection.mjs';
 import {buildReport} from './model.mjs';
 import {mountProfile} from './profile.js';
-import {mountPlan, planKey, savedPlan} from './plan.js';
+import {mountPlan, planKey, savedCourse} from './plan.js';
 import {preview, previewStyles, printReport} from './preview.js';
 
 const styles = `
+.sq-report .sq-report-filter:not([hidden]) {display:block;font:600 14px system-ui;margin:0 0 12px;cursor:pointer}
+.sq-report .sq-report-filter input {width:18px;height:18px;vertical-align:middle;accent-color:var(--accent)}
 .sq-report .sq-report-scope {display:block;font:600 14px system-ui}
 .sq-report select {display:block;font:inherit;color:var(--ink);background:white;border:1px solid #aab5c5;
   border-radius:8px;width:100%;height:44px;margin:6px 0 14px;padding:4px 10px}
@@ -16,61 +18,81 @@ const styles = `
 .sq-report .sq-preview {margin-top:14px;padding-top:8px;border-top:1px solid var(--line)}
 `;
 
-// Keep the semester summary on the dashboard, separate from public awards.
-export function mountReports(options) {
-  const {panel, ui} = options;
-  const row = ui('div', 'sq-dash-row sq-dash-note');
-  const report = ui('button', 'sq-dash-btn sq-report-open', 'Reading report');
-  const plan = ui('button', 'sq-dash-btn sq-plan-open');
-  plan.style.cssText = 'text-align:left;flex:1;border:none;padding:4px;font-size:13px';
-  const help = ui('span', '', 'Profile, reading plan and PDF');
-  row.append(report, help, plan);
-  panel.append(row);
-  for (const trigger of [report, plan]) {
-    trigger.setAttribute('aria-haspopup', 'dialog');
-    trigger.onclick = () => openReport({...options, trigger, showPlan: trigger === plan, update});
-  }
-  function update() {
-    const paths = savedPlan();
-    const saved = paths.length && buildReport({...options, scope:'plan', plan:paths});
-    plan.hidden = !saved;
-    help.hidden = Boolean(saved);
-    if (!saved) return;
-    const label = saved.complete === null ? 'Plan unavailable' : saved.complete + ' of ' + saved.total + (saved.total === 1 ? ' badge' : ' badges');
-    plan.textContent = 'Reading plan · ' + label;
-    if (saved.complete !== null) {
-      const bar = ui('progress', '');
-      bar.setAttribute('aria-hidden','true');
-      bar.style.cssText = 'display:block;width:100%;height:8px;accent-color:var(--accent);margin-top:4px';
-      bar.max = saved.total;
-      bar.value = saved.complete;
-      plan.append(bar);
-    }
-  }
-  const changed = event => { if (event.key === planKey) update(); };
-  window.addEventListener('storage', changed);
-  panel.addEventListener('close', () => window.removeEventListener('storage', changed), {once:true});
-  update();
-  return update;
+function planChanged(key, volume) {
+  return key === null || key === planKey(volume) || key === 'socratiq_reading_plan_v1';
 }
 
-function openReport({volume, ledger, entries, reportPDF, ui, trigger, showPlan, update}) {
-  const dialog = ui('dialog', 'sq-panel sq-report');
-  dialog.setAttribute('aria-label', 'Reading report');
-  const head = ui('div', 'sq-dash-head sq-dash-row');
-  const close = ui('button', 'sq-dash-btn', 'Close');
-  close.onclick = () => dialog.close();
-  head.append(ui('strong', '', 'Reading report'), close);
+// A plan edits the course syllabus. A report reads only the saved selection
+// and never writes to it or opens the plan editor behind the learner's back.
+export function mountReports(options) {
+  const {panel, ui, volume, updateOverview} = options;
+  const row = ui('div', 'sq-course-actions');
+  row.append(ui('style', '', `
+    .sq-panel .sq-course-actions {display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 16px}
+    .sq-panel .sq-course-actions button {padding:7px 4px;min-height:44px}
+    .sq-panel .sq-course-actions .sq-report-open:enabled {background:var(--accent);color:white;border-color:transparent}
+  `));
+  for (const kind of ['plan', 'report']) {
+    const title = kind === 'plan' ? 'Reading plan' : 'Reading report';
+    const trigger = ui('button', 'sq-dash-btn sq-' + kind + '-open', title);
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    row.append(trigger);
+    trigger.onclick = () => {
+      const dialog = ui('dialog', 'sq-panel sq-' + kind);
+      dialog.setAttribute('aria-label', title);
+      const head = ui('div', 'sq-dash-head sq-dash-row');
+      const close = ui('button', 'sq-dash-btn', 'Close');
+      close.onclick = () => dialog.close();
+      head.append(ui('strong', '', title), close);
+      dialog.append(head);
+      document.body.append(dialog);
+      const host = ui('div', '');
+      dialog.append(host);
+      const controller = new AbortController();
+      const {signal} = controller;
+      dialog.onclose = () => {
+        controller.abort();
+        dialog.remove();
+        if (kind === 'plan') updateOverview();
+        if (trigger.isConnected) trigger.focus({preventScroll:true});
+      };
+      if (kind === 'plan') {
+        const editor = mountPlan(host, volume);
+        host.prepend(head);
+        head.insertBefore(editor.save, close);
+        const discard = () => !editor.dirty || confirm('Discard unsaved changes to this reading plan?');
+        close.onclick = () => { if (discard()) dialog.close(); };
+        dialog.oncancel = event => { if (!discard()) event.preventDefault(); };
+        window.addEventListener('storage', event => {
+          if (planChanged(event.key, volume)) editor.refresh();
+        }, {signal});
+      } else {
+        mountReport({...options, dialog, signal});
+      }
+      dialog.showModal();
+    };
+  }
+  panel.append(row);
+  const changed = event => { if (planChanged(event.key, volume)) updateOverview(); };
+  window.addEventListener('storage', changed);
+  panel.addEventListener('close', () => window.removeEventListener('storage', changed), {once:true});
+}
+
+function mountReport({volume, ledger, entries, reportPDF, ui, dialog, signal}) {
   const label = ui('label', 'sq-report-scope', 'Report scope');
   const scope = ui('select', '');
   scope.setAttribute('aria-label', 'Report scope');
   if (entries.length && chapterAt(volume, location.pathname)) scope.add(new Option('This chapter', 'chapter'));
   scope.add(new Option('This volume', 'volume'));
-  scope.add(new Option('Reading plan · selected chapters', 'plan'));
-  scope.add(new Option('All volumes', 'series'));
-  if (showPlan) scope.value = 'plan';
   label.append(scope);
-  const selection = ui('div', 'sq-reading-plan');
+  const selection = ui('label', 'sq-report-filter');
+  const assigned = ui('input', '');
+  assigned.type = 'checkbox';
+  const initial = savedCourse(volume);
+  assigned.checked = !!initial.unavailable || initial.paths.length > 0;
+  let explicitAll = false;
+  const hint = ui('span', 'sq-report-caption');
+  selection.append(assigned, ' Assigned chapters only', hint);
   const fields = ui('div', '');
   const actions = ui('div', 'sq-report-actions');
   const download = ui('button', 'sq-dash-btn', 'Download PDF');
@@ -79,26 +101,39 @@ function openReport({volume, ledger, entries, reportPDF, ui, trigger, showPlan, 
   const status = ui('div', 'sq-report-status');
   status.setAttribute('role', 'status');
   const contents = ui('div', '');
-  dialog.append(ui('style', '', styles + previewStyles), head, label, selection, fields,
+  dialog.append(ui('style', '', styles + previewStyles), label, selection, fields,
     actions, ui('div', 'sq-report-caption', 'Self-reported activity. Your entries appear in this report only. Submit the file yourself.'),
     status, contents);
   document.body.append(dialog);
   let busy = false, revision = 0;
-  const profile = mountProfile(fields, invalidate);
-  const plan = mountPlan(selection, refresh);
+  const profile = mountProfile(fields, invalidate, volume);
   function invalidate() { revision++; status.textContent = ''; }
-  function snapshot() {
-    return buildReport({volume, ledger, entries, scope: scope.value, plan: plan.read()});
+  function snapshot(course = savedCourse(volume)) {
+    const chapter = scope.value === 'chapter';
+    const plan = chapter || assigned.checked ? course.paths : [];
+    // An externally cleared plan must never silently expose the full book.
+    if (!chapter && assigned.checked && !plan.length) return null;
+    return buildReport({volume, ledger, entries, scope: scope.value, plan,
+      course: plan.length ? course : undefined});
   }
   function refresh() {
     invalidate();
-    selection.hidden = scope.value !== 'plan';
-    const current = snapshot();
-    contents.replaceChildren(preview(current, ui));
+    selection.hidden = scope.value !== 'volume';
+    const course = savedCourse(volume);
+    const count = course.paths.length;
+    if (!explicitAll && (course.unavailable || count)) assigned.checked = true;
+    hint.textContent = course.unavailable ? ' · Saved plan unavailable.' : count ? ' · ' + count + ' selected' : ' · Choose chapters in Reading plan.';
+    const current = snapshot(course);
+    contents.replaceChildren(current ? preview(current, ui) : ui('p', '',
+      (course.unavailable ? 'Saved plan unavailable. ' : 'No assigned chapters. ') + 'Close this report and open Reading plan, or uncheck Assigned chapters only to include the whole book.'));
     download.disabled = busy || !current;
     print.disabled = !current;
   }
   scope.onchange = refresh;
+  assigned.onchange = () => {
+    explicitAll = !assigned.checked;
+    refresh();
+  };
   print.onclick = () => {
     try { printReport(snapshot(), profile.read(), ui); }
     catch { status.textContent = 'Printing unavailable. Try Download PDF.'; }
@@ -129,19 +164,9 @@ function openReport({volume, ledger, entries, reportPDF, ui, trigger, showPlan, 
       download.disabled = !snapshot();
     }
   };
-  function changed(event) {
-    if (!event.key || event.key === planKey) {
-      plan.refresh();
-      refresh();
-    } else if (/^socratiq_(ledger|awards)_v1:/.test(event.key)) refresh();
-  }
-  window.addEventListener('storage', changed);
-  dialog.onclose = () => {
-    window.removeEventListener('storage', changed);
-    dialog.remove();
-    update();
-    if (trigger.isConnected) trigger.focus({preventScroll:true});
-  };
+  window.addEventListener('storage', ({key}) => {
+    if (planChanged(key, volume) || key === 'socratiq_ledger_v1:' + volume ||
+        key === 'socratiq_awards_v1:' + volume) refresh();
+  }, {signal});
   refresh();
-  dialog.showModal();
 }

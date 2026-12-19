@@ -572,3 +572,132 @@ test('older readers see familiar outcomes for reminders before and after practic
     assert.equal(f.open().persistent, true);
   }
 });
+
+test('a final deliberate mark dates a badge once, including out-of-order marks, retries and reloads', () => {
+  const f = fixture(), book = f.open();
+  book.mark(last, true, entries);
+  book.mark(last, false, entries);
+  book.mark(first, true, entries);
+  assert.deepEqual(book.chapterAwards(), []);
+  f.at(2026, 2, 8, 0, 5);
+  book.mark(last, true, entries);
+  assert.deepEqual(f.open().chapterAwards(), [{path, practiced: false, revisited: false, completedOn: '2026-03-08'}]);
+  f.at(2026, 2, 10);
+  book.mark(first, false, entries);
+  book.mark(first, true, entries);
+  book.answer(first, 'q-a', 'correct');
+  book.answer(first, 'q-b', 'practice');
+  book.recordChapter(entries);
+  assert.deepEqual(f.open().chapterAwards(), [{path, practiced: true, revisited: false, completedOn: '2026-03-08'}]);
+  book.reset();
+  assert.deepEqual(f.open().chapterAwards(), []);
+  assert.equal(f.data.has('socratiq_completions_v1:vol1'), false);
+});
+
+test('reconciling an old chapter never fabricates a completion date', () => {
+  const f = fixture();
+  for (const entry of entries) f.open().mark(entry.key, true);
+  f.at(2026, 2, 8);
+  f.open().recordChapter(entries);
+  f.open().mark(first, false, entries);
+  f.open().mark(first, true, entries);
+  assert.deepEqual(f.open().chapterAwards(), [{path, practiced: false, revisited: false}]);
+  assert.equal(f.data.has('socratiq_completions_v1:vol1'), false);
+});
+
+test('dated awards survive legacy rewrites only with matching badge evidence', () => {
+  const f = fixture(), book = f.open(), key = 'socratiq_ledger_v1:vol1';
+  for (const entry of [...entries].reverse()) book.mark(entry.key, true, entries);
+  const rows = JSON.parse(f.data.get(key));
+  const stamp = rows.find(row => row.chapter);
+  assert.deepEqual(stamp.chapter, {practiced: false, revisited: false});
+  delete stamp.completedOn;
+  stamp.key = '/preview' + stamp.key;
+  rows.reverse();
+  f.data.set(key, JSON.stringify(rows));
+  assert.equal(f.open().chapterAwards()[0].completedOn, '2026-03-07');
+  stamp.firstRead--;
+  f.data.set(key, JSON.stringify(rows));
+  assert.equal(f.open().chapterAwards()[0].completedOn, undefined);
+  f.data.delete('socratiq_awards_v1:vol1');
+  delete stamp.chapter;
+  f.data.set(key, JSON.stringify(rows));
+  assert.deepEqual(f.open().chapterAwards(), []);
+});
+
+test('alias order cannot move the first observed completion or promote a malformed date', () => {
+  const f = fixture(), key = 'socratiq_ledger_v1:vol1';
+  const row = {key: first, firstRead: 1, read: true, items: [],
+    chapter: {practiced: false, revisited: false}, completedOn: '2026-03-07'};
+  const alias = {...row, key: '/preview' + first, completedOn: '2026-03-08'};
+  for (const rows of [[row, alias], [alias, row]]) {
+    f.data.set(key, JSON.stringify(rows));
+    assert.equal(f.open().chapterAwards()[0].completedOn, '2026-03-07');
+  }
+  f.data.set(key, JSON.stringify([{...row, completedOn: '2026-02-30'}]));
+  assert.equal(f.open().chapterAwards()[0].completedOn, undefined);
+});
+
+test('optional date storage can fail without losing completion or blocking the next mark', () => {
+  const f = fixture(), set = f.storage.setItem;
+  f.storage.setItem = (key, value) => {
+    if (key.startsWith('socratiq_completions')) throw new DOMException('full', 'QuotaExceededError');
+    set(key, value);
+  };
+  const book = f.open();
+  for (const entry of entries) book.mark(entry.key, true, entries);
+  book.mark(first, false, entries);
+  assert.equal(book.persistent, true);
+  assert.equal(f.open().chapterAwards()[0].completedOn, '2026-03-07');
+});
+
+test('the last mark and prior practice use one primary write, and quota retries protect both mirrors', () => {
+  const f = fixture(), book = f.open(), set = f.storage.setItem;
+  const key = 'socratiq_ledger_v1:vol1';
+  book.mark(first, true, entries);
+  book.answer(first, 'q-a', 'correct');
+  book.answer(first, 'q-b', 'practice');
+  let writes = 0;
+  f.storage.setItem = (id, raw) => {
+    if (id === key) writes++;
+    set(id, raw);
+  };
+  book.mark(last, true, entries);
+  book.recordChapter(entries);
+  assert.equal(writes, 1);
+  assert.deepEqual(f.open().chapterAwards(), [{path, practiced: true, revisited: false, completedOn: '2026-03-07'}]);
+  const before = new Map(f.data);
+  f.storage.setItem = (id, raw) => {
+    if (id === key) throw new DOMException('full', 'QuotaExceededError');
+    set(id, raw);
+  };
+  book.mark(first, false, entries);
+  assert.equal(book.persistent, false);
+  assert.deepEqual(f.data, before);
+});
+
+test('an older tab resetting and completing later cannot reuse a stale date from the first section', () => {
+  const f = fixture(), book = f.open();
+  book.mark(last, true, entries);
+  book.mark(first, true, entries);
+  assert.equal(book.chapterAwards()[0].completedOn, '2026-03-07');
+
+  // Recreate only the keys an older reader knows how to reset and write.
+  // Its badge lands on the same section with the same first-read day.
+  const old = fixture();
+  old.open().mark(first, true);
+  old.at(2026, 2, 10);
+  old.open().mark(last, true);
+  old.open().recordChapter(entries);
+  for (const key of ['socratiq_ledger_v1:vol1', 'socratiq_awards_v1:vol1']) {
+    f.data.set(key, old.data.get(key));
+  }
+  assert.deepEqual(book.chapterAwards(), [{path, practiced: false, revisited: false}]);
+  assert.equal(f.open().chapterAwards()[0].completedOn, undefined);
+  // Earlier date mirrors had no evidence for the other sections.
+  const [anchor] = JSON.parse(old.data.get('socratiq_ledger_v1:vol1'));
+  f.data.set('socratiq_completions_v1:vol1', JSON.stringify([
+    {key: first, firstRead: anchor.firstRead, completedOn: '2026-03-07'},
+  ]));
+  assert.equal(f.open().chapterAwards()[0].completedOn, undefined);
+});

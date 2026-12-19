@@ -384,7 +384,7 @@ export function mountProgress(volume, reportPDF) {
       const done = !entry.read;
       return withProgressLock(() => {
         if (ledger.get(entry.key).read === done) return;
-        ledger.mark(entry.key, done);
+        ledger.mark(entry.key, done, chapter ? entries : undefined);
         lastMarked = done ? entry : null;
         const next = entries.slice(entries.indexOf(entry) + 1).find(e => !ledger.get(e.key).read)
           || entries.find(e => !ledger.get(e.key).read);

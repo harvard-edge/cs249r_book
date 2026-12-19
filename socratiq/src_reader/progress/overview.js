@@ -1,31 +1,37 @@
 import {catalog, volumes} from './catalog.mjs';
 import {chapterAt} from './collection.mjs';
-import {createLedger} from './ledger.mjs';
+import {savedCourse} from './reports/plan.js';
 
 const styles = `
-.sq-book .sq-book-meter {width:100%;height:9px;display:block;accent-color:var(--book);margin:6px 0}
-.sq-panel .sq-series-overview {border-bottom:1px solid var(--line);margin:0}
-.sq-panel .sq-series-overview>summary {padding:12px 0}
-.sq-panel .sq-series-overview .sq-book {
-  display:grid;grid-template-columns:32px minmax(0,1fr);gap:10px;padding:12px 0 6px;border-top:1px solid var(--line)
-}
-.sq-book .sq-spine {
-  background:var(--book);color:white;display:grid;place-items:center;height:40px;
-  border-radius:3px 6px 6px 3px;box-shadow:inset 4px 0 #0002;font:bold 16px Georgia,serif
-}
-.sq-book small {display:block;color:var(--muted);font-size:13px;margin:2px 0;font-weight:400;text-wrap:balance}
-.sq-book .sq-book-actions {display:flex;gap:0 16px;flex-wrap:wrap}
-.sq-panel .sq-book a {
-  display:block;max-width:100%;padding:10px 0;color:var(--book)!important;font-weight:600;
-  text-decoration:underline;text-underline-offset:3px
-}
-.sq-panel .sq-book details {margin:0}
-.sq-panel .sq-book summary {cursor:pointer;color:var(--ink)!important;font-size:13px;font-weight:650;padding:8px 0}
-.sq-panel .sq-book ul {margin:0;padding:0;list-style:none}
-.sq-panel .sq-book li {margin:0;padding:0;border-top:1px solid var(--line)}
-.sq-panel .sq-book li a {display:flex;align-items:baseline;justify-content:space-between;gap:0 10px;
-  flex-wrap:wrap;text-decoration:none;padding:8px 0}
-.sq-book li a span {text-decoration:underline;text-underline-offset:3px}
+.sq-panel .sq-volume-overview {margin:12px 0;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere;
+  background:linear-gradient(color-mix(in srgb,var(--accent) 5%,white),white 140px);font-size:14px}
+.sq-volume-overview .sq-book-heading {display:grid;grid-template-columns:32px minmax(0,1fr);gap:12px;align-items:center;padding:14px 14px 0}
+.sq-volume-overview .sq-spine {background:var(--accent);color:white;display:grid;place-items:center;height:42px;
+  border-radius:3px 6px 6px 3px;box-shadow:inset 4px 0 #0002;font:bold 16px Georgia,serif}
+.sq-volume-overview strong {display:block;line-height:1.3;font-size:15px}
+.sq-volume-overview small {display:block;color:var(--muted);font-size:13px;line-height:1.4;margin-top:3px}
+.sq-volume-overview .sq-book-meter {display:block;appearance:none;accent-color:var(--accent);width:100%;height:9px;
+  background:#e0e6ee;border:0;border-radius:6px;overflow:hidden;margin:11px 0 2px}
+.sq-book-meter::-webkit-progress-bar {background:#e0e6ee}
+.sq-book-meter::-webkit-progress-value {background:var(--accent);border-radius:6px}
+.sq-book-meter::-moz-progress-bar {background:var(--accent);border-radius:6px}
+.sq-volume-overview .sq-book-actions {margin:0 14px 4px}
+.sq-panel .sq-volume-overview a {display:block;color:var(--accent)!important;font-weight:650;
+  text-decoration:underline;text-underline-offset:3px;padding:9px 0}
+.sq-volume-overview .sq-book-actions small:empty {display:none}
+.sq-volume-overview .sq-book-actions small {margin:-4px 0 10px}
+.sq-volume-overview [data-overdue] {color:#922919;font-weight:650}
+.sq-panel .sq-chapter-checklist {border-top:1px solid var(--line);padding:0 14px;margin:0}
+.sq-panel .sq-chapter-checklist>summary {cursor:pointer;color:var(--ink)!important;font-weight:650;padding:12px 0}
+.sq-panel .sq-chapter-checklist ol {list-style:none;margin:0;padding:0}
+.sq-panel .sq-chapter-checklist li {border-top:1px solid var(--line);padding:0;margin:0}
+.sq-panel .sq-chapter-checklist a {display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;text-decoration:none;padding:11px 0}
+.sq-chapter-checklist a small {font-weight:400}
+.sq-chapter-checklist .sq-chapter-title {text-decoration:underline;text-underline-offset:3px}
+.sq-chapter-checklist .sq-chapter-index {display:grid;place-items:center;border:1px solid #9caabc;
+  color:var(--muted);border-radius:50%;width:24px;height:24px;box-sizing:border-box;font-size:12px}
+.sq-chapter-checklist [data-state=started] .sq-chapter-index {border:2px dotted var(--accent);color:var(--accent)}
+.sq-chapter-checklist [data-state=complete] .sq-chapter-index {background:var(--accent);border-color:var(--accent);color:white}
 `;
 
 // Only pass catalog paths here. Keep the book's deployment prefix, dropping
@@ -36,160 +42,156 @@ export function localPath(volume, path) {
   return (prefix + path).replace(/^\/+/, '/');
 }
 
-const sectionID = /^sec-[\w.-]{1,256}$/;
-
-function bookmark(book, reader) {
+function bookmark(volume, ledger) {
   try {
-    const {path, id} = JSON.parse(localStorage.getItem('socratiq_resume_v1:' + book));
+    const {path, id} = JSON.parse(localStorage.getItem('socratiq_resume_v1:' + volume));
     if (typeof path !== 'string' || !/^\/(?:[\w.-]+\/)+[\w.-]+$/.test(path) ||
-        /\/\.{1,2}\//.test(path) || typeof id !== 'string' || (id && !sectionID.test(id))) return;
-    const chapter = chapterAt(book, path);
-    // The ledger uses the active book's prefix and root paths for other books.
-    if (chapter && (!id || !reader.get(localPath(book, chapter.path) + '#' + id).read)) return {chapter, id};
+        /\/\.{1,2}\//.test(path) || typeof id !== 'string' || (id && !/^sec-[\w.-]{1,256}$/.test(id))) return;
+    const chapter = chapterAt(volume, path);
+    if (chapter && (!id || !ledger.get(localPath(volume, chapter.path) + '#' + id).read)) return {chapter, id};
   } catch { /* Missing or inaccessible bookmark. */ }
 }
 
-// A missed question takes precedence over an optional spaced return.
-function review(book, reader) {
-  for (const mode of ['pending', 'rechecks']) {
-    let task;
-    for (const {key, recall} of reader[mode]()) {
-      const [path, id, extra] = key.split('#');
-      const chapter = chapterAt(book, path);
-      if (!chapter || extra !== undefined || !sectionID.test(id)) continue;
-      const practice = mode === 'rechecks';
-      const fragment = practice ? 'sq-practice-' : recall ? 'sq-recall-' : 'quiz-question-';
-      task ??= {chapter, practice, count: 0, path: chapter.path + '#' + fragment + id};
-      task.count++;
-    }
-    if (task) return task;
-  }
+// Treat deadlines and completions as local calendar days, including across DST.
+function formatDate(day) {
+  const date = new Date(day + 'T12:00:00');
+  return date.toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'});
 }
 
-function count(n, noun) {
-  return n + ' ' + noun + (n === 1 ? '' : 's');
+function deadline(node, day, complete) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const due = new Date(day + 'T00:00:00');
+  const overdue = !complete && due < today;
+  const label = overdue ? 'Overdue' : !complete && +due === +today ? 'Due today' : 'Due';
+  node.textContent = label + ' · ' + formatDate(day);
+  node.toggleAttribute('data-overdue', overdue);
 }
 
 export function mountOverview({panel, volume, ledger, ui}) {
-  if (!volumes.has(volume)) return () => {};
-  const overview = ui('details', 'sq-dash-more sq-series-overview');
-  const body = ui('div', '');
-  overview.append(ui('summary', '', 'All volumes'), ui('style', '', styles), body);
+  const book = volumes.get(volume);
+  if (!book) return () => {};
+  const chapters = catalog(volume);
+  const overview = ui('div', 'sq-volume-overview');
+  overview.setAttribute('role', 'group');
+  overview.setAttribute('aria-label', 'Volume ' + book.numeral + ' reading progress');
+  const heading = ui('div', 'sq-book-heading');
+  const spine = ui('span', 'sq-spine', book.numeral);
+  spine.setAttribute('aria-hidden', 'true');
+  const text = ui('div', '');
+  const title = ui('strong', '');
+  const summary = ui('small', '');
+  text.append(title, summary);
+  heading.append(spine, text);
+  const actions = ui('div', 'sq-book-actions');
+  const meter = ui('progress', 'sq-book-meter');
+  const links = ui('div', '');
+  actions.append(meter, links);
+  const checklist = ui('details', 'sq-chapter-checklist');
+  const toggle = ui('summary', '', 'Chapter checklist');
+  const list = ui('ol', '');
+  checklist.append(toggle, list);
+  overview.append(ui('style', '', styles), heading, actions, checklist);
   panel.append(overview);
 
-  function jump(path, label) {
+  function jump(chapter, label) {
     const a = ui('a', 'sq-jump', label);
-    a.href = localPath(volume, path);
+    a.href = localPath(volume, chapter.path);
     a.onclick = () => panel.close();
     return a;
   }
 
-  // Only the chapter stamp establishes completion. An attempt or a partial
-  // read can open a chapter in this list without granting a stage.
-  function activity(numeral, active, completed, expanded) {
-    const history = ui('details', 'sq-chapter-activity');
-    const summary = ui('summary', '', 'Chapter activity');
-    summary.setAttribute('aria-label', 'Chapter activity · Volume ' + numeral);
-    const list = ui('ul', '');
-    for (const chapter of active) {
-      const stamp = completed.get(chapter);
-      const stage = stamp ? ['Read', stamp.practiced && 'Practiced', stamp.revisited && 'Revisited']
-        .filter(Boolean).join(' · ') : 'In progress';
-      const item = ui('li', '');
-      const link = jump(chapter.path);
-      link.append(ui('span', '', chapter.title), ui('small', '', stage));
-      item.append(link);
-      list.append(item);
+  // Keep the same links and disclosure when another tab updates this volume.
+  const rows = chapters.map((chapter, index) => {
+    const item = ui('li', '');
+    const anchor = jump(chapter);
+    if (location.pathname.endsWith(chapter.path)) {
+      anchor.setAttribute('aria-current', 'page');
+      anchor.classList.add('sq-current-chapter');
     }
-    history.append(summary, list);
-    history.open = expanded;
-    return history;
-  }
-
-  function row(book, {title, numeral, color}, expanded) {
-    const reader = book === volume ? ledger : createLedger(book);
-    const group = ui('div', 'sq-book');
-    group.dataset.volume = book;
-    group.setAttribute('role', 'group');
-    group.setAttribute('aria-label', 'Volume ' + numeral);
-    group.style.setProperty('--book', color);
-    const spine = ui('span', 'sq-spine', numeral);
-    spine.setAttribute('aria-hidden', 'true');
-    const text = ui('div', '');
-    const status = ui('small', '');
-    const actions = ui('div', 'sq-book-actions');
-    text.append(ui('strong', '', title), status, actions);
-    group.append(spine, text);
-    function link(label, path, context = '') {
-      const a = jump(path, label);
-      a.setAttribute('aria-label', label + context + ' · Volume ' + numeral);
-      actions.append(a);
-    }
-
-    if (!reader.persistent && book !== volume) {
-      status.textContent = 'Saved progress unavailable';
-      link('Open volume', '/' + book + '/');
-      return group;
-    }
-    const chapters = catalog(book);
-    const completed = new Map();
-    for (const item of reader.chapterAwards()) {
-      const chapter = chapterAt(book, item.path);
-      if (chapter) completed.set(chapter, item);
-    }
-    const {read, attempted} = reader.stats();
-    const pending = review(book, reader);
-    const details = [completed.size + ' of ' + chapters.length + ' chapter badges'];
-    if (read) details.push(count(read, 'section') + ' read');
-    if (attempted) details.push(count(attempted, 'question') + ' practiced');
-    if (pending) details.push(pending.count + (pending.practice ? ' to revisit' : ' to review'));
-    if (!reader.persistent) details.push('Session only');
-    const meter = ui('progress', 'sq-book-meter');
-    meter.setAttribute('aria-label', 'Chapter badges · Volume ' + numeral);
-    meter.max = chapters.length;
-    meter.value = completed.size;
-    status.before(meter);
-    status.textContent = details.join(' · ');
-
-    const saved = reader.persistent && bookmark(book, reader);
-    const started = new Set(reader.startedChapters().map(path => chapterAt(book, path)));
-    const unfinished = chapters.filter(chapter => !completed.has(chapter));
-    const next = saved && (saved.id || !completed.has(saved.chapter))
-      ? saved.chapter : unfinished.find(chapter => started.has(chapter)) || unfinished[0];
-    if (next) {
-      const id = saved?.id || '';
-      const action = id || started.has(next) ? 'Resume ' : read || attempted || saved ? 'Continue to ' : 'Start with ';
-      link(action + next.title, next.path + (id ? '#' + id : ''));
-    }
-    if (pending) {
-      const label = pending.practice ? 'Practice again' : 'Review';
-      const context = ' · ' + pending.chapter.title;
-      if (pending.chapter === next) link(label, pending.path, context);
-      else link(label + context, pending.path);
-    }
-    if (!next && !pending) link('Browse volume', '/' + book + '/');
-
-    const active = chapters.filter(chapter => completed.has(chapter) || started.has(chapter));
-    if (active.length) text.append(activity(numeral, active, completed, expanded));
-    return group;
-  }
+    const number = ui('span', 'sq-chapter-index', String(index + 1));
+    const content = ui('span', '');
+    const state = ui('small', '');
+    const due = ui('small', '');
+    content.append(ui('span', 'sq-chapter-title', chapter.title), state, due);
+    if (anchor.hasAttribute('aria-current')) content.prepend(ui('small', 'sq-kicker', 'Current chapter'));
+    anchor.append(number, content);
+    item.append(anchor);
+    list.append(item);
+    return {chapter, item, state, due};
+  });
 
   function update() {
-    if (!overview.open) return;
+    const course = savedCourse(volume);
+    const plan = new Set(course.paths);
+    const assigned = chapters.filter(c => plan.has(c.path));
+    const planned = assigned.length > 0;
+    const target = planned ? assigned : chapters;
+    const awards = new Map(ledger.chapterAwards().map(stamp => [chapterAt(volume, stamp.path), stamp]));
+    const activity = ledger.chapterActivity();
+    const started = c => {
+      const row = activity.get(c.path);
+      return row && (row.read || row.attempted || row.review);
+    };
+    const due = c => plan.has(c.path) && course?.due?.[c.path];
+    const count = target.filter(c => awards.has(c)).length;
+    const label = planned ? 'Reading plan' : 'Volume ' + book.numeral;
+    title.textContent = planned ? course?.title || label : book.title;
+    const progress = count + ' of ' + target.length + (planned ? ' assigned' : '') +
+      (target.length === 1 ? ' chapter' : ' chapters') + ' complete';
+    const all = chapters.filter(c => awards.has(c)).length;
+    summary.textContent = progress + (planned ? ' · ' + all + ' of ' + chapters.length + ' in volume' : '') +
+      (course.unavailable ? ' · Saved plan unavailable' : '') +
+      (ledger.persistent ? '' : ' · This page only');
+    meter.setAttribute('aria-label', label + ' chapter progress');
+    meter.setAttribute('aria-valuetext', progress);
+    meter.max = target.length;
+    meter.value = count;
+
+    const saved = ledger.persistent && bookmark(volume, ledger);
+    const resume = saved && (saved.id || !awards.has(saved.chapter)) ? saved.chapter : null;
+    const unfinished = target.filter(c => !awards.has(c));
+    // Earlier deadlines win. Equal or unspecified deadlines keep book order.
+    const next = planned ? unfinished.sort((a, b) => (due(a) || 'z').localeCompare(due(b) || 'z'))[0]
+      : resume || unfinished.find(started) || unfinished[0];
     const focus = document.activeElement;
-    for (const [book, meta] of volumes) {
-      const old = body.querySelector('[data-volume="' + book + '"]');
-      const current = row(book, meta, !!old?.querySelector('details[open]'));
-      if (!old) body.append(current);
-      else if (!old.isEqualNode(current)) old.replaceWith(current);
+    const content = ui('div', '');
+    function action(chapter, verb) {
+      const a = jump(chapter, verb + chapter.title);
+      if (chapter === resume && saved.id) a.href = localPath(volume, chapter.path + '#' + saved.id);
+      content.append(a);
+      if (due(chapter) && !awards.has(chapter)) {
+        const when = ui('small', '');
+        deadline(when, due(chapter), false);
+        content.append(when);
+      }
     }
-    if (focus && !focus.isConnected) {
-      const label = focus.getAttribute('aria-label');
-      const target = [...body.querySelectorAll('a, summary')].find(el =>
-        el.getAttribute('aria-label') === label && (label || el.href === focus.href));
-      (target || overview.querySelector('summary')).focus({preventScroll: true});
+    if (next) action(next, planned ? 'Next assignment · ' : next === resume || started(next) ? 'Resume ' :
+      count ? 'Continue to ' : 'Start with ');
+    if (resume && resume !== next) action(resume, 'Resume ');
+    if (!links.isEqualNode(content)) {
+      const restore = links.contains(focus);
+      links.replaceChildren(...content.childNodes);
+      if (restore) (links.querySelector('a') || toggle).focus({preventScroll: true});
+    }
+
+    for (const {chapter, item, state, due: when} of rows) {
+      const stamp = awards.get(chapter);
+      const counts = activity.get(chapter.path);
+      item.dataset.state = stamp ? 'complete' : started(chapter) ? 'started' : 'new';
+      const status = [stamp ? 'Complete' : started(chapter) ? 'In progress' : 'Not started'];
+      if (stamp?.completedOn) status.push(formatDate(stamp.completedOn));
+      if (planned) status.push(plan.has(chapter.path) ? 'Assigned' : 'Outside plan');
+      if (counts?.read) status.push(counts.read + (counts.read === 1 ? ' section read' : ' sections read'));
+      if (counts?.attempted) status.push(counts.attempted + ' practiced');
+      if (counts?.review) status.push(counts.review + ' to review');
+      if (stamp?.revisited) status.push('Revisited');
+      state.textContent = status.join(' · ');
+      when.hidden = !due(chapter);
+      if (!when.hidden) deadline(when, due(chapter), !!stamp);
+      else when.textContent = '';
     }
   }
-  overview.ontoggle = update;
+  update();
   return update;
 }

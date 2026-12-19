@@ -1,3 +1,4 @@
+import {chapterAt} from './collection.mjs';
 import {mountReports} from './reports/dialog.js';
 import {withProgressLock} from './ledger.mjs';
 import {volumes} from './catalog.mjs';
@@ -39,6 +40,7 @@ dialog.sq-panel {
 .sq-panel .sq-dash-board>summary {padding:12px 0;font-size:15px}
 .sq-panel .sq-dash-board>summary span {float:right;color:var(--accent);font-size:13px;line-height:22px}
 .sq-panel .sq-dash-next {padding:0 0 14px;font-size:14px;color:var(--muted)}
+.sq-panel .sq-dash-next a[hidden] {display:none}
 .sq-panel .sq-dash-next a {display:block;font-size:15px;line-height:1.4;margin:4px 0 0;text-decoration:underline;text-underline-offset:3px;color:var(--accent)!important;font-weight:650}
 .sq-panel .sq-award {display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
 .sq-panel .sq-award small,.sq-panel .sq-dash-note {display:block;font-size:13px;color:var(--muted)}
@@ -122,14 +124,22 @@ export function showDashboard({panel, entries, reportPDF, open, volume, home, ch
   const hero = ui('div', 'sq-hero');
   const next = ui('div', 'sq-dash-next');
   function renderProgress(data) {
-    redraw(next, host => renderReading(host, hero, data, {panel, home, chapters, resume, reviewLink, ui}));
+    redraw(next, host => renderReading(host, hero, data, {panel, home, volume, chapters, resume, reviewLink, ui}));
   }
   renderProgress(data);
+  const updateChecklist = mountOverview({panel, volume, ledger, ui});
+  function updateOverview() {
+    updateChecklist();
+    // The course card and the section resume control can point to the same
+    // bookmark. Keep the single, higher action in that case.
+    const targets = new Set([...panel.querySelectorAll('.sq-book-actions a')].map(a => a.href));
+    for (const a of next.querySelectorAll('a[data-reading]')) a.hidden = targets.has(a.href);
+  }
+  if (volumes.has(volume)) {
+    mountReports({panel, volume, ledger, entries, reportPDF, ui, updateOverview});
+  }
   panel.append(next, hero);
-
-  const updateOverview = mountOverview({panel, volume, ledger, ui});
-  const updateReports = volumes.has(volume)
-    ? mountReports({panel, volume, ledger, entries, reportPDF, ui}) : null;
+  updateOverview();
   const league = ui('details', 'sq-dash-more sq-dash-board');
   const host = ui('div', '');
   const heading = ui('summary', '');
@@ -184,13 +194,13 @@ export function showDashboard({panel, entries, reportPDF, open, volume, home, ch
     weekly.textContent = current.stats.weeklyXP + ' XP this week';
     updateLeague?.(current.stats);
     updateOverview();
-    updateReports?.();
     updateChapters?.(badges.chapters);
     updateMilestones?.(badges.milestones);
     redraw(habits, host => appendHabits(host, badges.habits, volume, ui));
   }
   function updateBookmark(local) {
-    if (local) renderProgress(refresh());
+    if (!local) return;
+    renderProgress(refresh());
     updateOverview();
   }
   return {update, updateBookmark};
@@ -214,7 +224,7 @@ function redraw(host, draw) {
   }
 }
 
-function renderReading(next, hero, data, {panel, home, chapters, resume, reviewLink, ui}) {
+function renderReading(next, hero, data, {panel, home, volume, chapters, resume, reviewLink, ui}) {
   const {stats, label, attempted, total, recalls, recalled, reviews, otherReviews, continuation, practice} = data;
   const streak = ui('strong', '', streakLabel(stats));
   hero.replaceChildren(streak,
@@ -230,6 +240,7 @@ function renderReading(next, hero, data, {panel, home, chapters, resume, reviewL
   const saved = resume.load();
   const links = [...reviews.map(entry => reviewLink(entry)), ...otherReviews];
   const reading = continuation || saved;
+  if (reading) reading.dataset.reading = '';
   for (const action of [reading, practice]) {
     if (!action) continue;
     action.addEventListener('click', () => panel.close());
@@ -244,7 +255,7 @@ function renderReading(next, hero, data, {panel, home, chapters, resume, reviewL
     }
     if (links.length > 1) next.append(more);
   }
-  if (home && !reading && chapters.size) {
+  if (home && !reading && chapters.size && ![...chapters.keys()].some(key => chapterAt(volume, key))) {
     // Quarto's sidebar may be collapsed. Surface the actual links here
     // instead of closing the dialog and hoping the learner finds the menu.
     const choose = ui('details', 'sq-dash-more sq-choose');
@@ -302,7 +313,7 @@ function appendCollection(panel, group, label, badges, volume, ui) {
     });
   }
   function update(next) {
-    badges = next;
+    badges = next.filter(item => item.kind !== 'series' || item.earned);
     count.textContent = ' · ' + badges.filter(b => b.earned).length + ' of ' + badges.length + ' earned';
     shelf.ontoggle = render;
     if (shelf.open) render();
@@ -316,7 +327,8 @@ function appendCollection(panel, group, label, badges, volume, ui) {
 // the rest so a growing catalog never hides the controls behind a long list.
 function appendHabits(panel, badges, volume, ui) {
   const earned = badges.filter(badge => badge.earned);
-  const pending = badges.filter(badge => !badge.earned);
+  // Honor previously earned series badges without sending learners out of this book.
+  const pending = badges.filter(badge => !badge.earned && badge.name !== 'Beyond the chapter');
   pending.sort((a, b) => b.current / b.target - a.current / a.target);
   const heading = ui('div', 'sq-dash-row sq-habits');
   heading.append(ui('strong', '', 'Habit badges'), ui('span', 'sq-kicker', earned.length + ' of ' + badges.length + ' earned'));

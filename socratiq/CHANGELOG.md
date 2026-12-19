@@ -1,5 +1,12 @@
 # SocratiQ browser changes
 
+## 1.5.0 — release candidate
+
+- Track one volume at a time. See a chapter checklist, first recorded completion dates, practice counts and the next assignment.
+- Save one reading plan and profile per volume. Download a plan to share with students, preview it before saving and add optional due dates.
+- Report a chapter or the current volume. Filter the volume to assigned chapters without exporting unrelated work. Earlier badges remain earned and old dates stay unknown.
+- Keep previous shared plan selections available in the matching book. Load an older shared profile only by explicit choice.
+
 ## 1.4.0 — release candidate
 
 - Download a self-reported reading PDF for the current chapter, a volume, all books or a selected reading plan. Preview the checklist and print it without sending a submission.

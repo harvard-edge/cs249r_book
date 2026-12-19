@@ -73,7 +73,7 @@ export function reportPDF(report, profile = {}) {
   const left = 40, right = width - left, span = right - left, bottom = height - 63;
   const accent = report.color;
   const date = new Date().toLocaleDateString('en-US', {month: 'long', day: 'numeric', year: 'numeric'});
-  const scope = {chapter: 'Chapter', volume: 'Volume', series: 'Series', plan: 'Reading plan'}[report.scope];
+  const scope = {chapter: 'Chapter', volume: 'Volume'}[report.scope];
   const unit = report.scope === 'chapter' ? 'Sections complete' : 'Chapter badges';
   doc.setProperties({title: 'Machine Learning Systems | ' + scope + ' progress'});
   const rule = y => doc.setDrawColor(border).setLineWidth(.65).line(left, y, right, y);
@@ -95,9 +95,15 @@ export function reportPDF(report, profile = {}) {
   }
   startPage();
   y = block(wrap(report.title, span, 24, true), left, y, 24, 29, ink, true);
-  y = block(wrap(report.subtitle, span, 11), left, y + 3, 11, 15, muted, false) + 15;
+  const summary = [report.subtitle, report.completedOn && 'First completed ' + report.completedOn,
+    report.due && 'Due ' + report.due].filter(Boolean).join('   ·   ');
+  y = block(wrap(summary, span, 11), left, y + 3, 11, 15, muted, false);
+  if (report.courseTitle) {
+    y = block(wrap('Course · ' + report.courseTitle, span, 11, true), left, y + 2, 11, 14, accent, true);
+  }
+  y += 12;
 
-  const fields = [['Name', profile.name], ['Course', profile.course], ['Student ID', profile.studentId]]
+  const fields = [['Name', profile.name], [report.courseTitle ? 'Profile course' : 'Course', profile.course], ['Student ID', profile.studentId]]
     .filter(([, value]) => clean(value));
   if (fields.length) {
     const column = span / fields.length;
@@ -122,13 +128,10 @@ export function reportPDF(report, profile = {}) {
   if (report.total > 0 && report.complete > 0) {
     doc.setFillColor(accent).rect(left + 14, y + 53, track * Math.min(1, report.complete / report.total), 4, 'F');
   }
-  y += 86;
+  y += 80;
 
   const notes = report.notes.flatMap(note => wrap(note, span, 9.5));
   for (const group of report.groups) {
-    // A complete series is a collection of book checklists. Preserve each
-    // book boundary when printed, while keeping short custom plans together.
-    if (report.scope === 'series' && group !== report.groups[0]) startPage();
     const color = group.color || accent;
     const heading = wrap(group.title, span - 105, 12.5, true);
     const headHeight = Math.max(1, heading.length) * 16 + 14;
@@ -139,13 +142,55 @@ export function reportPDF(report, profile = {}) {
       y += headHeight;
       rule(y);
     }
-    function marker(done) {
-      const cx = left + 7, cy = y + 12;
-      if (done == null) { text('—', left + 2, y + 18, 10, muted); return; }
+    function marker(done, offset = 12) {
+      const cx = left + 7, cy = y + offset;
+      if (done == null) { text('—', left + 2, cy + 3, 10, muted); return; }
       doc.setDrawColor(done ? color : '#91a1b1').setFillColor(color).setLineWidth(1);
       doc.circle(cx, cy, 5.8, done ? 'F' : 'S');
       if (done) doc.setDrawColor('#ffffff').setLineWidth(1.3)
         .line(cx - 3, cy, cx - .7, cy + 2.3).line(cx - .7, cy + 2.3, cx + 3.2, cy - 2.2);
+    }
+    if (report.scope === 'volume') {
+      // Aligned counts and dates keep even a full volume on a single sheet
+      // for ordinary profile lengths. A missing date is never a missed deadline.
+      const due = group.rows.some(row => row.due);
+      const completed = right - (due ? 68 : 0);
+      const status = completed - 68;
+      const review = status - 65;
+      const tried = review - 41;
+      const read = tried - 35;
+      const titleWidth = read - left - 57;
+      const positions = [read, tried, review, status, completed, right];
+      function table(continued) {
+        groupHeader(continued);
+        text('Chapter', left + 22, y + 13, 9, muted, true);
+        const labels = ['Read', 'Tried', 'Review', 'Status', 'Completed', due ? 'Due' : ''];
+        labels.forEach((label, i) => text(label, positions[i], y + 13, 9, muted, true, true));
+        y += 19;
+        rule(y);
+      }
+      if (group.rows.some(row => row.practiced && row.revisited)) {
+        notes.push('“Both” means the chapter badge earned the Practiced and Revisited upgrades.');
+      }
+      table(false);
+      group.rows.forEach((row, index) => {
+        const title = wrap(row.title, titleWidth, 10, true);
+        const reserve = index === group.rows.length - 1 ? 32 + notes.length * 13 : 0;
+        const rowHeight = 6 + title.length * 12;
+        if (y + rowHeight + reserve > bottom) { startPage(); table(true); }
+        marker(row.complete, 9.5);
+        block(title, left + 22, y + 3, 10, 12, ink, true);
+        const label = row.practiced && row.revisited ? 'Both' : row.practiced ? 'Practiced'
+          : row.revisited ? 'Revisited' : row.complete ? 'Earned' : row.status;
+        const values = [number(row.counts?.read), number(row.counts?.attempted), number(row.counts?.review),
+          label, row.completedOn || '—', due ? row.due || '—' : ''];
+        values.forEach((value, i) => text(value, positions[i], y + 13, 9, i === 3 && row.complete ? color : muted,
+          i === 3 && row.complete, true));
+        y += rowHeight;
+        rule(y);
+      });
+      y += 10;
+      continue;
     }
     if (!group.rows.length) {
       if (y + headHeight > bottom) startPage();
@@ -154,7 +199,7 @@ export function reportPDF(report, profile = {}) {
     group.rows.forEach((row, index) => {
       // Keep the common chapter checklist on one sheet. Long practice
       // descriptions and non-chapter summaries get their own line.
-      const inline = report.scope === 'chapter' && row.detail &&
+      const inline = row.detail &&
         wrap(row.detail, 134, 9.5).length === 1 && wrap(row.status, 56, 9.5, true).length === 1;
       const title = wrap(row.title, span - (inline ? 238 : 154), 11, true);
       const status = wrap(row.status, 120, 9.5, true);

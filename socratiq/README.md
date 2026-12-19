@@ -209,11 +209,15 @@ relationships.
 
 ## Reading reports for class
 
-Open **My progress → Reading report**. Select **This chapter** on a cataloged chapter page, **This volume**, **All volumes** or **Reading plan**. For a semester, check the assigned chapters and choose **Save plan**. Reopen the plan from its dashboard progress bar. To delete it, clear the selection and save. Only one plan is stored per browser origin.
+Each book has its own progress bar, profile, plan and reports. Open **My progress** from a chapter or the book home page.
 
-The chapter PDF uses current section marks and current prompts. Broader reports count earned chapter badges and summarize saved reading and practice. They include earlier work and cannot establish when a student finished. A report is an unsigned self-report. Students review it and upload it themselves. **Print** provides an HTML alternative if downloading the PDF library fails. Study quiz exports have a separate history.
+- **Reading plan** lets students and instructors select chapters in this volume and add a course title and optional due dates. **Save plan** remembers the selection in this browser. **Clear selection** followed by **Save plan** returns to the full book. Completion history is unchanged.
+- **Download plan** exports a reusable syllabus JSON file without learner data. Distribute the file, then have students use **Import plan → Use this plan → Save plan** in the same volume. Students can inspect the selection before applying it. No server or account is needed.
+- **Reading report** offers **This chapter** on a cataloged chapter page and **This volume** throughout the book. Volume reports default to **Assigned chapters only** when a plan exists. Clear this option for a complete volume summary. Reports never combine books.
 
-Optional name, course or term and student ID fields appear in the report. **Save profile** persists them in local storage across books on this origin. **Clear profile** removes the saved profile. On shared devices, leave fields unsaved and remove downloaded files after submission. The plan and identity are excluded from progress backups. Clearing site data removes both. Other scripts on the same origin can read local storage.
+The chapter PDF uses current section marks and current prompts. Volume totals count earned chapter badges and saved activity, including work before a course began. The first observed completion date comes from the local device. Earlier awards may be undated. Reports are unsigned self-reports. Students review and upload files themselves. **Print** offers an HTML alternative. Study quizzes keep a separate history.
+
+Optional name, course and student ID appear in reports. Use **Save profile** only on a private device. **Clear profile** removes the current book's saved profile. Profiles from 1.4 are available through **Load shared details** and can be removed separately. Local storage is readable by other scripts on the site. Clearing site data erases plans and profiles. Keep a plan file separately from your progress backup.
 
 ## Reading progress and weekly challenges
 
@@ -231,10 +235,9 @@ to the next unread section and **View progress** opens the dashboard in
 place. The dashboard displays the weekly standings only when requested.
 Use **Share badge** to preview an award before sharing it.
 
-**My progress → All volumes** shows counts of chapter badges, sections read
-and questions practiced in each volume. Review links prioritize pending work over
-optional rechecks. Reading links resume a saved place or suggest an
-unfinished chapter. In the sidebar, a dotted ring marks a chapter in
+**My progress → Chapter checklist** shows reading and practice by chapter.
+Next assignment prioritizes the earliest dated unfinished chapter. Equal or missing
+dates follow book order. Resume keeps the saved bookmark available. In the sidebar, a dotted ring marks a chapter in
 progress and a circled check marks a chapter badge. Under **Chapter badges**,
 follow an unearned badge to its chapter or the next unread section.
 

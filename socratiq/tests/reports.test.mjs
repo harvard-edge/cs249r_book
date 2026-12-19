@@ -6,7 +6,6 @@ import {createLedger} from '../src_reader/progress/ledger.mjs';
 
 const serving = catalog('vol1').find(c => c.title === 'Model Serving');
 const fabric = catalog('vol2').find(c => c.title === 'Network Fabrics');
-const boundary = catalog('vol4')[0];
 
 function fixture() {
   const saved = new Map(), opened = [];
@@ -93,80 +92,98 @@ test('volume badges survive reversed marks while section totals follow current m
   assert.deepEqual(saved, before);
 });
 
-test('series counts each catalog chapter and prompt once, excluding retired reminders', () => {
-  const {ledger, reader, report, opened} = fixture();
-  earn(ledger, serving);
-  const other = reader('vol2');
-  const key = earn(other, fabric);
-  other.answer(key, 'q-old', 'missed');
-  other.reconcileQuestions(key, ['q-current']);
-  other.answer(key, 'q-current', 'missed');
-  other.answer(key, 'recall', 'practice');
-  other.answer(key, 'recall', 'deferred');
-  reader('vol4').mark('/preview' + boundary.path + '#sec-first', true);
-  const series = report('series');
-  assert.deepEqual(opened, [...volumes.keys()].filter(key => key !== 'vol1'));
-  assert.equal(series.groups.length, volumes.size);
-  assert.equal(series.total, [...volumes.keys()].reduce((n, key) => n + catalog(key).length, 0));
-  assert.equal(series.complete, 2);
-  assert.equal(series.read, 3);
-  assert.equal(series.attempted, 3);
-  assert.equal(series.review, 2);
-  assert.deepEqual(series.groups.map(group => group.complete), [1, 1, 0, 0]);
-});
-
-test('a plan reads only selected books, deduplicates exact catalog paths and excludes unselected work', () => {
-  const {ledger, reader, report, opened} = fixture();
-  earn(ledger, serving);
-  const second = reader('vol2');
-  const excluded = earn(second, catalog('vol2')[0]);
-  second.answer(excluded, 'q-a', 'missed');
-  earn(second, fabric);
-  reader('vol4').answer(boundary.path + '#sec-last', 'recall', 'deferred');
-  const plan = [boundary.path, fabric.path, fabric.path, '/old' + serving.path, 'PRIVATE'];
-  const result = report('plan', {plan});
-  assert.equal(result.title, 'Reading plan');
-  assert.equal(result.subtitle, 'Selected chapters · All saved activity');
-  assert.deepEqual(opened, ['vol2', 'vol4']);
-  assert.deepEqual(result.groups.map(group => group.rows.map(row => row.title)), [[fabric.title], [boundary.title]]);
+test('a nonempty selection filters only the current volume, retaining catalog order', () => {
+  const {ledger, report, opened, reader} = fixture();
+  const other = catalog('vol1')[0];
+  earn(reader('vol2'), fabric);
+  const excluded = earn(ledger, catalog('vol1')[1]);
+  ledger.answer(excluded, 'q-a', 'missed');
+  const key = earn(ledger, serving);
+  ledger.answer(key, 'q-old', 'missed');
+  ledger.reconcileQuestions(key, ['q-current']);
+  ledger.answer(key, 'q-current', 'missed');
+  ledger.answer(key, 'recall', 'practice');
+  ledger.answer(key, 'recall', 'deferred');
+  const plan = [fabric.path, serving.path, serving.path, other.path, 'PRIVATE'];
+  const result = report('volume', {plan});
+  assert.deepEqual(opened, []);
+  assert.equal(result.groups.length, 1);
+  assert.deepEqual(result.groups[0].rows.map(row => row.title), [other.title, serving.title]);
   assert.equal(result.total, 2);
   assert.equal(result.complete, 1);
   assert.equal(result.read, 1);
-  assert.equal(result.attempted, 0);
-  assert.equal(result.review, 1);
-  assert.doesNotMatch(JSON.stringify(result), /PRIVATE|Model Serving|Introduction|\/vol/);
-  assert.equal(report('plan', {plan: [serving.path]}).total, 1);
-  assert.equal(report('plan', {plan: []}), null);
-  assert.equal(report('plan', {plan: [serving.path + '?private']}), null);
-  assert.equal(report('plan'), null);
+  assert.equal(result.attempted, 3);
+  assert.equal(result.review, 2);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE|Network Fabrics|System Paradigms|\/vol/);
+  assert.equal(report('volume', {plan: []}).total, catalog('vol1').length);
+  assert.equal(report('volume', {plan: [fabric.path]}), null);
+  assert.equal(report('volume', {plan: [serving.path + '?private']}), null);
+  assert.equal(report('volume', {plan: 'malformed'}), null);
 });
 
-test('unavailable data stays unknown without erasing catalog totals or current page activity', () => {
-  const {ledger, report, saved} = fixture();
-  earn(ledger, serving);
-  saved.set('socratiq_ledger_v1:vol2', 'broken');
-  const series = report('series');
-  for (const key of ['read', 'attempted', 'review', 'complete']) assert.equal(series[key], null);
-  assert.equal(series.groups[0].complete, 1);
-  assert.equal(series.groups[1].complete, null);
-  assert.equal(series.groups[1].total, catalog('vol2').length);
-  assert.ok(series.groups[1].rows.every(row => row.status === 'Unavailable' && row.complete === null));
-  assert.match(series.notes.join(' '), /unavailable/);
-  const selected = report('plan', {plan: [serving.path]});
-  assert.equal(selected.read, 1);
-  assert.doesNotMatch(selected.notes.join(' '), /unavailable/);
+test('only observed completions and matching assignments supply report dates', () => {
+  const {ledger, report, tomorrow} = fixture();
+  const older = catalog('vol1')[0];
+  earn(ledger, older);
+  const key = serving.path + '#sec-first';
+  const entries = [{key, title: 'Queues', items: ['recall']}];
+  const course = {title: 'CS 280', due: {
+    [older.path]: '2026-11-27', [serving.path]: '2026-12-02', [fabric.path]: '2030-09-24',
+  }};
+  const plan = [older.path, serving.path];
+  const before = report('chapter', {entries, plan, course});
+  assert.equal(before.due, course.due[serving.path]);
+  assert.equal(before.completedOn, undefined);
+  ledger.mark(key, true, entries);
+  tomorrow();
+  ledger.mark(key, false);
+  const chapter = report('chapter', {entries, plan, course});
+  assert.equal(chapter.completedOn, '2026-12-01');
+  assert.equal(chapter.read, 0);
+  assert.equal(chapter.courseTitle, course.title);
+  assert.match(chapter.notes.join(' '), /stay earned/);
+  const volume = report('volume', {plan, course});
+  const [old, current] = volume.groups[0].rows;
+  assert.equal(volume.courseTitle, course.title);
+  assert.equal(current.completedOn, chapter.completedOn);
+  assert.equal(current.due, chapter.due);
+  assert.equal(old.complete, true);
+  assert.equal(old.completedOn, undefined);
+  assert.equal(old.due, course.due[older.path]);
+  assert.doesNotMatch(JSON.stringify(volume), /on time|overdue|2030-09-24|\/vol/i);
+  assert.equal(report('chapter', {entries, plan: [older.path], course}).courseTitle, undefined);
+  assert.equal(report('chapter', {entries, plan: [older.path], course}).due, undefined);
+  assert.equal(report('volume', {course}).courseTitle, undefined);
+  assert.equal(report('volume', {course}).groups[0].rows[0].due, undefined);
+  const invalid = {title: 'https://example.org/private', due: {[serving.path]: '2026-02-31'}};
+  const safe = report('chapter', {entries, plan, course: invalid});
+  assert.equal(safe.courseTitle, undefined);
+  assert.equal(safe.due, undefined);
+});
+
+test('unavailable data stays unknown without erasing due dates or current page activity', () => {
+  const {report} = fixture();
   const session = createLedger('vol1', {storage: null});
   const key = earn(session, serving);
   const live = report('chapter', {ledger: session, entries: [{key, title: 'Summary', items: []}]});
   assert.equal(live.read, 1);
   assert.match(live.notes.join(' '), /this page/);
-  assert.equal(report('volume', {ledger: session}).read, null);
+  const course = {title:'CS 280', due:{[serving.path]:'2026-12-09'}};
+  const volume = report('volume', {ledger: session, plan:[serving.path], course});
+  for (const metric of ['read', 'attempted', 'review', 'complete']) assert.equal(volume[metric], null);
+  const [row] = volume.groups[0].rows;
+  assert.equal(row.due, course.due[serving.path]);
+  assert.equal(row.status, 'Unavailable');
+  assert.equal(row.complete, null);
+  assert.equal(row.completedOn, undefined);
 });
 
 test('invalid scopes, unpublished books, unknown paths and mixed chapters fail closed', () => {
   const {report, opened} = fixture();
   assert.equal(report('unknown'), null);
-  assert.equal(report('series', {volume: 'vol99'}), null);
+  assert.equal(report('series'), null);
+  assert.equal(report('plan', {plan: [serving.path]}), null);
+  assert.equal(report('volume', {volume: 'vol99'}), null);
   assert.equal(report('chapter', {entries: []}), null);
   const entries = [{key: fabric.path + '#sec-start', title: 'PRIVATE', items: []}];
   assert.equal(report('chapter', {entries}), null);

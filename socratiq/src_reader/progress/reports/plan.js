@@ -1,134 +1,165 @@
 import {catalog, volumes} from '../catalog.mjs';
 import {withProgressLock} from '../ledger.mjs';
+import {encodeCourse, legacyCourse, maxPlanBytes, parseCourse, titleLimit} from './course.mjs';
 
-export const planKey = 'socratiq_reading_plan_v1';
+const legacyKey = 'socratiq_reading_plan_v1';
+export const planKey = volume => 'socratiq_reading_plan_v2:' + volume;
 
-function parsePlan(raw) {
-  if (raw?.length > 65536) throw new Error('Plan too large');
-  const paths = JSON.parse(raw ?? '[]');
-  if (!Array.isArray(paths)) throw new Error('Invalid plan');
-  return paths;
+// Leave the shared 1.4 list untouched. Each volume independently supersedes
+// its own slice on the first explicit save, including a saved empty plan.
+function snapshot(volume) {
+  const raw = localStorage.getItem(planKey(volume));
+  const legacy = raw === null ? localStorage.getItem(legacyKey) : null;
+  return {raw, legacy};
 }
 
-export function savedPlan() {
-  try { return parsePlan(localStorage.getItem(planKey)); }
-  catch { return []; }
+function decode({raw, legacy}, volume) {
+  return raw === null ? legacyCourse(legacy, volume) : parseCourse(raw, volume, true);
 }
+
+export function savedCourse(volume) {
+  try { return decode(snapshot(volume), volume); }
+  catch { return {paths: [], title: '', due: {}, unavailable: true}; }
+}
+
 const styles = `
-.sq-reading-plan {font:14px/1.45 system-ui,sans-serif;overflow-wrap:anywhere;margin:12px 0;color:#19283f}
-.sq-reading-plan .sq-plan-row {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
-.sq-reading-plan .sq-plan-row strong {flex:1 1 auto;font-size:16px}
+.sq-reading-plan {font:14px/1.45 system-ui,sans-serif;overflow-wrap:anywhere;margin:8px 0 12px;color:var(--ink,#19283f)}
+.sq-reading-plan .sq-dash-head {gap:6px}
+.sq-reading-plan .sq-dash-head button {flex-shrink:0;padding:8px}
+.sq-reading-plan .sq-dash-head strong {margin-right:auto;font-size:19px}
+@media(max-width:390px){.sq-reading-plan .sq-dash-head strong {font-size:16px}}
+.sq-reading-plan .sq-plan-row {display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
 .sq-reading-plan p {font:inherit;color:#526074;margin:6px 0 10px}
-.sq-reading-plan details {border-top:1px solid #dfe5ed}
+.sq-reading-plan details {border-block:1px solid #dfe5ed;margin:12px 0}
 .sq-reading-plan summary {cursor:pointer;padding:12px 0;font-weight:650}
 .sq-reading-plan summary span {color:#526074;font-weight:500;white-space:nowrap}
 .sq-reading-plan label {display:flex;gap:10px;align-items:center;cursor:pointer;min-height:42px;margin:0;padding:2px 8px;font:inherit}
-.sq-reading-plan label:first-child {background:#f1f5fa;border-radius:6px;font-weight:650}
-.sq-reading-plan input[type=checkbox] {appearance:auto;flex:none;position:static;margin:0;width:18px;height:18px;accent-color:var(--sq-accent,#8e1537)}
-.sq-reading-plan button {font:600 14px system-ui;min-height:42px;padding:8px 12px;color:var(--sq-accent,#8e1537);background:white;border:1px solid #a9b4c5;border-radius:8px;cursor:pointer}
-.sq-reading-plan button:first-child {background:var(--sq-accent,#8e1537);color:white;border-color:transparent}
+.sq-reading-plan label.sq-plan-all {background:#f1f5fa;border-radius:6px;font-weight:650}
+.sq-reading-plan input[type=checkbox] {appearance:auto;flex:none;position:static;margin:0;width:18px;height:18px;accent-color:var(--accent,#8e1537)}
+.sq-reading-plan input:is([type=text],[type=date]) {box-sizing:border-box;width:100%;min-width:0;max-width:100%;min-height:40px;margin:4px 0;padding:6px 8px;font:16px system-ui;color:#19283f;background:white;border:1px solid #798899;border-radius:7px}
+.sq-reading-plan label.sq-plan-title {display:block;padding:0;margin:14px 0 8px;font-weight:600}
+.sq-reading-plan label.sq-plan-date {margin-left:28px;color:#526074;flex-wrap:wrap;gap:2px 8px;padding-bottom:8px}
+.sq-reading-plan label.sq-plan-date input {width:10.5em}
+.sq-reading-plan .sq-plan-preview {margin:10px 0;background:#f1f5fa;border-radius:8px;padding:12px}
+.sq-reading-plan .sq-plan-preview ul {padding-left:18px;margin:8px 0;max-height:28dvh;overflow:auto}
+.sq-reading-plan .sq-plan-preview time {white-space:nowrap}
+.sq-reading-plan button {font:600 14px system-ui;min-height:42px;padding:8px 12px;color:var(--accent,#8e1537);background:white;border:1px solid #a9b4c5;border-radius:8px;cursor:pointer}
+.sq-reading-plan .sq-plan-save {background:var(--accent,#8e1537);color:white;border-color:transparent}
 .sq-reading-plan button:disabled {background:#eef1f5;color:#526074;cursor:not-allowed}
 .sq-reading-plan :focus-visible {outline:2px solid #19283f;outline-offset:2px}
-.sq-reading-plan [role=status] {margin-top:6px;color:#526074}
+.sq-reading-plan [role=status]:not(:empty) {margin:8px 0;color:#526074}
+.sq-reading-plan [hidden] {display:none!important}
 `;
 
-// Only canonical catalog entries can reach the report, even if browser data
-// contains old paths, duplicate selections or unrelated strings.
-export function mountPlan(host, onChange = () => {}) {
+export function mountPlan(host, volume) {
+  const chapters = catalog(volume);
+  const name = 'Volume ' + volumes.get(volume).numeral;
   host.classList.add('sq-reading-plan');
   host.dataset.sqUi = '';
   host.dataset.socratiqIgnore = '';
   host.innerHTML = `
     <style>${styles}</style>
-    <div class="sq-plan-row"><strong>Semester reading plan</strong><span></span></div>
-    <p>Select chapters from any volume. The report includes all saved activity for these chapters, regardless of term dates. Save the plan to reuse it in this browser.</p>
-    <div class="sq-plan-books"></div>
-    <div class="sq-plan-row"><button type="button">Save plan</button><button type="button">Clear selection</button>
-      <button type="button" hidden>Reload plan</button></div>
-    <div role="status"></div>`;
-  const total = host.querySelector('span');
-  const books = host.querySelector('.sq-plan-books');
-  const [save, clear, reload] = host.querySelectorAll('button');
+    <div class="sq-plan-row">
+      <button type="button">Import plan</button>
+      <input hidden type="file" accept=".json,application/json" aria-label="Choose plan file">
+      <button type="button">Download plan</button>
+    </div>
+    <p>Share a JSON file with the course title, selected chapters and optional due dates. Your profile and progress stay private.</p>
+    <section class="sq-plan-preview" aria-label="Plan preview" hidden>
+      <strong></strong><ul></ul>
+      <p>Use this plan to replace your draft. Your saved plan stays unchanged until you save.</p>
+      <div class="sq-plan-row"><button type="button">Use this plan</button><button type="button">Cancel import</button></div>
+    </section>
+    <label class="sq-plan-title">Course title (optional)<input type="text" maxlength="${titleLimit}" autocomplete="off"></label>
+    <p>Select a chapter to add a due date. Reports include all saved activity for the selected chapters, regardless of term dates.</p>
+    <div class="sq-plan-row"><button type="button" class="sq-plan-save">Save plan</button>
+      <button type="button">Clear selection</button><button type="button" hidden>Reload plan</button></div>
+    <div role="status"></div>
+    <details open><summary>${name} · <span></span></summary><div role="group" aria-label="${name}"></div></details>`;
+  const [choose, download, use, cancel, save, clear, reload] = host.querySelectorAll('button');
+  const file = host.querySelector('input[type=file]');
+  const title = host.querySelector('input[type=text]');
+  const preview = host.querySelector('.sq-plan-preview');
+  const books = host.querySelector('[role=group]');
   const status = host.querySelector('[role=status]');
-  const choices = new Map();
-  const groups = [];
+  const total = host.querySelector('summary span');
+  const tell = message => { status.textContent = message; };
 
-  function checkbox(group, name) {
+  function checkbox(text) {
     const label = document.createElement('label');
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    label.append(box, name);
-    group.append(label);
-    return box;
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    label.append(input, text);
+    books.append(label);
+    return input;
   }
+  const all = checkbox('Select all of ' + name);
+  all.parentElement.className = 'sq-plan-all';
+  const rows = chapters.map(chapter => {
+    const box = checkbox(chapter.title);
+    const label = document.createElement('label');
+    label.className = 'sq-plan-date';
+    const date = document.createElement('input');
+    date.type = 'date';
+    date.min = '0001-01-01';
+    date.max = '9999-12-31';
+    date.setAttribute('aria-label', 'Due date for ' + chapter.title);
+    label.append('Due date', date);
+    books.append(label);
+    return {box, date, path: chapter.path};
+  });
 
-  for (const [volume, {numeral, title}] of volumes) {
-    const details = document.createElement('details');
-    const summary = document.createElement('summary');
-    const count = document.createElement('span');
-    const group = document.createElement('div');
-    const name = 'Volume ' + numeral;
-    group.setAttribute('role', 'group');
-    group.setAttribute('aria-label', name);
-    summary.append(name + ' · ', count);
-    details.append(summary, group);
-    books.append(details);
-    const all = checkbox(group, 'Select all of ' + name);
-    const items = catalog(volume).map(chapter => {
-      const item = checkbox(group, chapter.title);
-      choices.set(chapter.path, item);
-      return item;
-    });
-    all.onchange = () => { for (const item of items) item.checked = all.checked; };
-    groups.push(() => {
-      const n = items.filter(item => item.checked).length;
-      count.textContent = n + ' of ' + items.length;
-      all.checked = n === items.length;
-      all.indeterminate = n > 0 && !all.checked;
-    });
-    summary.title = title;
-  }
-
-  const read = () => [...choices.keys()].filter(path => choices.get(path).checked);
+  const selected = () => rows.filter(row => row.box.checked);
+  const read = () => selected().map(row => row.path);
+  const course = () => ({title: title.value.trim(),
+    due: Object.fromEntries(selected().filter(row => row.date.value).map(row => [row.path, row.date.value]))});
   function update() {
-    for (const render of groups) render();
     const n = read().length;
     total.textContent = n + (n === 1 ? ' chapter selected' : ' chapters selected');
+    all.checked = n === rows.length;
+    all.indeterminate = n > 0 && !all.checked;
+    download.disabled = !n;
+    for (const {box, date} of rows) date.parentElement.hidden = !box.checked;
   }
-  function select(paths) {
-    for (const [path, box] of choices) box.checked = paths.has(path);
+  function select(data) {
+    title.value = data.title;
+    for (const row of rows) {
+      row.box.checked = data.paths.includes(row.path);
+      row.date.value = data.due[row.path] || '';
+    }
+    update();
   }
   let revision, edited = false;
   function conflict() {
-    status.textContent = 'The saved plan changed in another tab. Reload plan to discard your edits before saving.';
+    tell('The saved plan changed in another tab. Reload plan to discard your edits before saving.');
     reload.hidden = false;
     save.disabled = true;
   }
+  const unchanged = state => state.raw === revision?.raw && state.legacy === revision?.legacy;
   function refresh() {
-    let raw;
-    try { raw = localStorage.getItem(planKey); }
-    catch { status.textContent = 'Browser storage unavailable. You can still preview this plan.'; return; }
-    if (raw === revision) return;
+    let state;
+    try { state = snapshot(volume); }
+    catch { tell('Browser storage unavailable. You can still download your plan.'); return; }
+    if (unchanged(state)) return;
     if (edited) return conflict();
-    revision = raw;
+    revision = state;
     try {
-      select(new Set(parsePlan(raw)));
-      status.textContent = '';
+      select(decode(state, volume));
+      tell('');
     } catch {
-      select(new Set());
-      status.textContent = 'Could not read the saved plan. Choose chapters to create a new plan.';
+      select({title: '', paths: [], due: {}});
+      tell('Could not read the saved plan. Choose chapters to create a new plan.');
     }
-    update();
   }
   function changed() {
     edited = true;
     update();
-    if (reload.hidden) status.textContent = 'Preview updated. Save plan to remember this selection.';
-    onChange();
+    if (reload.hidden) tell('Unsaved changes. Save plan to remember them in this browser.');
   }
-  books.onchange = changed;
+  all.onchange = () => { for (const row of rows) row.box.checked = all.checked; };
+  books.onchange = title.oninput = changed;
   clear.onclick = () => {
-    select(new Set());
+    select({title: '', paths: [], due: {}});
     changed();
   };
   reload.onclick = () => {
@@ -136,27 +167,89 @@ export function mountPlan(host, onChange = () => {}) {
     revision = undefined;
     reload.hidden = true;
     refresh();
-    onChange();
     save.focus();
   };
+
+  function serialize() {
+    for (const {date} of selected()) if (!date.reportValidity()) return;
+    try { return encodeCourse(volume, read(), course(), true); }
+    catch { tell('Check the course title and due dates.'); }
+  }
   save.onclick = async () => {
     const before = revision;
-    const paths = read();
+    const raw = serialize();
+    if (!raw) return;
     try {
       await withProgressLock(() => {
-        // A storage notification can arrive after the Save click.
-        if (localStorage.getItem(planKey) !== before) return conflict();
-        const next = paths.length ? JSON.stringify(paths) : null;
-        if (next) localStorage.setItem(planKey, next);
-        else localStorage.removeItem(planKey);
-        revision = next;
-        edited = JSON.stringify(paths) !== JSON.stringify(read());
-        if (edited) return;
-        status.textContent = paths.length ? 'Plan saved in this browser.' : 'Saved plan cleared.';
+        if (!host.isConnected) return;
+        if (revision !== before || !unchanged(snapshot(volume))) return conflict();
+        localStorage.setItem(planKey(volume), raw);
+        revision = {raw, legacy: null};
+        if (raw !== serialize()) return;
+        edited = false;
+        tell(read().length ? 'Plan saved in this browser.' : 'Saved plan cleared.');
+        status.scrollIntoView({block:'nearest'});
       });
-    } catch { status.textContent = 'Could not save the plan. You can still use this selection in the report.'; }
+    } catch { tell('Could not save the plan. You can still download it.'); }
+  };
+  download.onclick = () => {
+    const raw = serialize();
+    if (!raw || !read().length) return;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([raw], {type:'application/json'}));
+    link.download = 'mlsysbook-' + volume + '-plan.json';
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    link.click();
+    tell('Check your downloads for the plan file.');
+  };
+
+  let pending, request = 0;
+  choose.onclick = () => file.click();
+  file.onchange = async () => {
+    const current = ++request;
+    const picked = file.files[0];
+    file.value = '';
+    if (!picked) return;
+    preview.hidden = true;
+    try {
+      if (picked.size > maxPlanBytes) throw new Error();
+      const data = parseCourse(await picked.text(), volume);
+      if (request !== current) return;
+      pending = data;
+      preview.querySelector('strong').textContent = data.title || name + ' reading plan';
+      const list = preview.querySelector('ul');
+      list.replaceChildren();
+      for (const {path, title} of chapters) {
+        if (!data.paths.includes(path)) continue;
+        const item = document.createElement('li');
+        item.textContent = title;
+        if (data.due[path]) {
+          const date = document.createElement('time');
+          date.dateTime = data.due[path];
+          date.textContent = 'Due ' + data.due[path];
+          item.append(' · ', date);
+        }
+        list.append(item);
+      }
+      preview.hidden = false;
+      list.tabIndex = list.scrollHeight > list.clientHeight ? 0 : -1;
+      preview.scrollIntoView({block: 'start'});
+      (list.tabIndex === 0 ? list : use).focus({preventScroll:true});
+    } catch {
+      if (request === current) tell('Cannot import this plan. Choose a valid ' + name + ' JSON plan file.');
+    }
+  };
+  cancel.onclick = () => {
+    preview.hidden = true;
+    choose.focus();
+  };
+  use.onclick = () => {
+    preview.hidden = true;
+    select(pending);
+    changed();
+    title.focus();
   };
   update();
   refresh();
-  return {read, refresh};
+  return {refresh, save, get dirty() { return edited; }};
 }

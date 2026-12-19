@@ -1,5 +1,6 @@
 import {automaticBackup} from './auto-backup.js';
-import {parseLedger, serializeLedger, awardMirror, awardsKey, recoverAwards, rebaseSections, unsupportedUpgrades, validChapter, validCorrection, withProgressLock} from './ledger.mjs';
+import {parseLedger, serializeLedger, awardMirror, awardsKey, recoverAwards, completionsKey, completionMirror,
+  recoverCompletions, rebaseSections, unsupportedUpgrades, validChapter, validCompletion, validCorrection, withProgressLock} from './ledger.mjs';
 
 // The file represents activity, never computed XP or badge claims. Replaying
 // the ledger after reload applies the same rules as opening a chapter normally.
@@ -10,7 +11,7 @@ const volumeID = /^vol[1-9]\d{0,2}$/;
 const sectionID = /^sec-[\w.-]{1,256}$/;
 const itemID = /^(recall|q-[a-z0-9]{1,16})$/;
 const outcomes = ['reviewed', 'correct', 'missed', 'practice', 'deferred'];
-const keys = volume => ['socratiq_ledger_v1:' + volume, 'socratiq_resume_v1:' + volume, awardsKey(volume)];
+const keys = volume => ['socratiq_ledger_v1:' + volume, 'socratiq_resume_v1:' + volume, awardsKey(volume), completionsKey(volume)];
 const snapshot = volume => keys(volume).map(key => localStorage.getItem(key));
 
 function requireValid(ok) {
@@ -65,9 +66,10 @@ function chapterPath(path, volume, prefix) {
   return prefix + path.slice(path.indexOf('/' + volume + '/'));
 }
 
-function validateSection(entry, volume, prefix) {
-  fields(entry, ['key', 'title', 'read', 'firstRead', 'items', 'chapter']);
+function validateSection(entry, volume, prefix, lastDay) {
+  fields(entry, ['key', 'title', 'read', 'firstRead', 'items', 'chapter', 'completedOn']);
   if ('chapter' in entry) requireValid(day(entry.firstRead) && validChapter(entry.chapter));
+  if ('completedOn' in entry) requireValid(validCompletion(entry, lastDay));
   requireValid(typeof entry.key === 'string' && typeof entry.read === 'boolean');
   const [path, id, extra] = entry.key.split('#');
   requireValid(extra === undefined && id && sectionID.test(id));
@@ -77,10 +79,10 @@ function validateSection(entry, volume, prefix) {
   eachUnique(entry.items, 256, validateItem);
 }
 
-function validateVolume(book, prefix) {
+function validateVolume(book, prefix, lastDay) {
   fields(book, ['key', 'sections', 'resume']);
   requireValid(typeof book.key === 'string' && volumeID.test(book.key));
-  eachUnique(book.sections, 5000, entry => validateSection(entry, book.key, prefix));
+  eachUnique(book.sections, 5000, entry => validateSection(entry, book.key, prefix, lastDay));
   requireValid(!unsupportedUpgrades(book.sections).length);
   if (book.resume !== null) {
     fields(book.resume, ['path', 'id', 'title']);
@@ -97,7 +99,9 @@ function validate(data, prefix) {
   fields(data, ['format', 'version', 'savedAt', 'volumes']);
   requireValid(data.format === FORMAT && data.version === VERSION &&
     typeof data.savedAt === 'string' && new Date(data.savedAt).toISOString() === data.savedAt);
-  eachUnique(data.volumes, 100, book => validateVolume(book, prefix));
+  // A local calendar day can be ahead of the UTC date of the download.
+  const lastDay = Math.floor(Math.min(Date.now(), Date.parse(data.savedAt)) / 86400000) + 1;
+  eachUnique(data.volumes, 100, book => validateVolume(book, prefix, lastDay));
   requireValid(data.volumes.length);
   return data;
 }
@@ -111,7 +115,7 @@ function collect(prefix) {
     if (match) names.add(match[1]);
   }
   for (const key of [...names].sort()) {
-    const [ledger, resume, mirror] = snapshot(key);
+    const [ledger, resume, mirror, dates] = snapshot(key);
     try {
       const sections = parseLedger(ledger ?? '[]');
       if (Array.isArray(sections) && !sections.length && !resume) continue;
@@ -127,6 +131,7 @@ function collect(prefix) {
       }
       const book = {key, sections: rebaseSections(sections, key, prefix), resume: bookmark};
       recoverAwards(book.sections, key, mirror);
+      recoverCompletions(book.sections, key, dates);
       validateVolume(book, prefix);
       volumes.push(book);
     } catch {
@@ -153,7 +158,7 @@ function replace(selected) {
   const changes = [];
   for (const {book, before} of selected) {
     const after = [serializeLedger(book.sections), book.resume ? JSON.stringify(book.resume) : null,
-      awardMirror(book.sections, book.key)];
+      awardMirror(book.sections, book.key), completionMirror(book.sections, book.key)];
     for (const [i, key] of keys(book.key).entries()) {
       if (localStorage.getItem(key) !== before[i]) return 'Progress changed. Choose the file again to refresh the preview.';
       changes.push({key, old: before[i], value: after[i], delta: (after[i]?.length || 0) - (before[i]?.length || 0)});

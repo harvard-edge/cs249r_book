@@ -154,7 +154,9 @@ test('one last chapter completes a part, volume and series together', async ({pa
   const names = ['Production Pilot', 'Volume I complete', 'Systems Scholar'];
   await dashboard(page);
   await milestones.locator('summary').first().click();
-  for (const name of names) {
+  // Cross-book awards appear only after they are earned.
+  await expect(milestones.getByText('Systems Scholar')).toHaveCount(0);
+  for (const name of names.slice(0, 2)) {
     const row = milestones.locator('.sq-award').filter({hasText: name});
     await expect(row).toHaveAttribute('data-earned', 'false');
   }

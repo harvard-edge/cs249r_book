@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 
 const path = '/vol1/13_model_serving/13_model_serving.html';
 const button = (root, name) => root.getByRole('button', {name, exact:true});
-const profileKey = 'socratiq_report_profile_v1';
+const profileKey = 'socratiq_report_profile_v2:vol1';
 const open = async page => {
   await button(page, 'My progress').click();
   await button(page, 'Reading report').click();
@@ -79,13 +79,19 @@ test('the report is keyboard accessible and refreshes after marks or plan change
   await button(other,'Mark as read').first().click();
   await expect(report.locator('.sq-preview')).toContainText('1 of 3 sections read');
   const scope = report.getByLabel('Report scope');
-  await scope.selectOption('plan');
+  await expect(scope.locator('option')).toHaveText(['This chapter', 'This volume']);
+  await scope.selectOption('volume');
+  await report.getByLabel('Assigned chapters only').check();
   await expect(button(report,'Download PDF')).toBeDisabled();
   await other.evaluate(path => localStorage.setItem('socratiq_reading_plan_v1',JSON.stringify([path])), path);
   await expect(report.locator('.sq-preview')).toContainText('Model Serving');
   await expect(button(report,'Download PDF')).toBeEnabled();
-  await scope.selectOption('series');
-  await expect(report.locator('.sq-preview')).toContainText('Collective Communication');
+  await expect(report.locator('.sq-preview li')).toHaveCount(1);
+  await other.evaluate(() => localStorage.removeItem('socratiq_reading_plan_v1'));
+  await expect(button(report,'Download PDF')).toBeDisabled();
+  await report.getByLabel('Assigned chapters only').uncheck();
+  await expect(report.locator('.sq-preview')).toContainText('ML Operations');
+  await expect(report.locator('.sq-preview')).not.toContainText('Collective Communication');
   expect(await report.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   const audit = await new AxeBuilder({page}).include('.sq-report').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
   expect(audit.violations.map(item => item.id)).toEqual([]);
@@ -109,10 +115,47 @@ test('saved plan summary reopens the same selection and reflects earned badges',
     await expect(button(section, 'Mark as unread')).toBeVisible();
   }
   await button(page, 'My progress').click();
-  const plan = button(page, 'Reading plan · 1 of 1 badge');
-  await plan.click();
-  await expect(page.getByLabel('Report scope')).toHaveValue('plan');
+  await expect(page.locator('.sq-book-meter')).toHaveAttribute('max','1');
+  await expect(page.locator('.sq-book-meter')).toHaveAttribute('value','1');
+  await button(page,'Reading report').click();
+  await page.getByLabel('Report scope').selectOption('volume');
+  await expect(page.getByLabel('Assigned chapters only')).toBeChecked();
+  await expect(page.locator('.sq-preview li')).toHaveCount(1);
   await expect(page.locator('.sq-preview')).toContainText('Badge earned');
   await page.keyboard.press('Escape');
-  await expect(plan).toBeFocused();
+  await expect(button(page,'Reading report')).toBeFocused();
+});
+
+test('an older global profile requires consent and cannot fill a different book', async ({page}) => {
+  await page.goto(path);
+  await page.evaluate(() => localStorage.setItem('socratiq_report_profile_v1', JSON.stringify({
+    name:'Old profile',course:'Private course',studentId:'PRIVATE-ID',
+  })));
+  const report = await open(page);
+  await expect(report.getByLabel('Student ID')).toHaveValue('');
+  await button(report,'Load shared details').click();
+  await expect(report.getByLabel('Student ID')).toHaveValue('PRIVATE-ID');
+  await button(report,'Save profile').click();
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key),profileKey)).toContain('PRIVATE-ID');
+  await page.goto('/vol2/');
+  await open(page);
+  await expect(report.getByLabel('Student ID')).toHaveValue('');
+  await button(report,'Remove shared profile').click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('socratiq_report_profile_v1'))).toBeNull();
+  await page.goto(path);
+  await open(page);
+  await expect(report.getByLabel('Student ID')).toHaveValue('PRIVATE-ID');
+});
+
+test('a damaged plan never silently broadens an assigned report', async ({page}) => {
+  await page.goto('/vol1/');
+  await page.evaluate(() => localStorage.setItem('socratiq_reading_plan_v2:vol1', '{broken'));
+  const report = await open(page);
+  await expect(report.getByLabel('Assigned chapters only')).toBeChecked();
+  await expect(report.getByText(/Saved plan unavailable/).first()).toBeVisible();
+  await expect(button(report,'Download PDF')).toBeDisabled();
+  await expect(button(report,'Print')).toBeDisabled();
+  await report.getByLabel('Assigned chapters only').uncheck();
+  await expect(report.locator('.sq-preview')).toContainText('Model Serving');
+  await expect(button(report,'Download PDF')).toBeEnabled();
 });

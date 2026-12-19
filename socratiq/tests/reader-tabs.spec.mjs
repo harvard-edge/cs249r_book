@@ -95,19 +95,18 @@ test('an open restore preview keeps its original snapshot and refuses to overwri
   await expect(button(page, 'Mark as unread')).toHaveCount(2);
 });
 
-test('All volumes follows a bookmark-only update while the leaderboard keeps focus', async ({page, context}) => {
+test('The chapter checklist follows a bookmark-only update while the leaderboard keeps focus', async ({page, context}) => {
   const other = await context.newPage();
-  const chapter = '/vol2/05_collective_communication/05_collective_communication.html';
+  const chapter = serving;
   await Promise.all([page.goto(serving), other.goto(chapter)]);
   await button(page, 'My progress').click();
   const panel = page.locator('.sq-panel');
-  await panel.locator('.sq-series-overview > summary').click();
   await panel.getByText('Weekly leaderboard', {exact: true}).click();
   const alias = panel.getByLabel('Choose an alias');
   await alias.fill('Ada');
-  await other.evaluate(path => localStorage.setItem('socratiq_resume_v1:vol2',
+  await other.evaluate(path => localStorage.setItem('socratiq_resume_v1:vol1',
     JSON.stringify({path, id: 'sec-queuing', title: 'Queuing Theory'})), chapter);
-  await expect(panel.locator('.sq-book[data-volume="vol2"] a').first()).toHaveAttribute('href', chapter + '#sec-queuing');
+  await expect(panel.locator('.sq-volume-overview .sq-book-actions a').first()).toHaveAttribute('href', chapter + '#sec-queuing');
   await expect(alias).toBeFocused();
   await expect(alias).toHaveValue('Ada');
   await expect(panel.locator('.sq-hero')).toContainText('0 XP');
