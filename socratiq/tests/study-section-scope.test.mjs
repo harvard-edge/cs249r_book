@@ -42,12 +42,39 @@ test('Section Quiz uses the visible section once and preserves technical notatio
   await page.setViewportSize({width:390, height:760});
   await page.locator('#visible').evaluate(p => p.scrollIntoView({block:'center', behavior:'instant'}));
   await study.locator('#quiz-button').click();
+  // Seed shuffling so a regression to grading scroll metadata reproduces.
+  await page.evaluate(() => {
+    let seed = 17;
+    Math.random = () => ((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296);
+  });
   await study.locator('#section-quiz-btn').click();
   await expect.poll(() => requests.length).toBeGreaterThan(0);
   const prompt = requests[0].messages.map(m => m.content).join(' ');
   assert.match(prompt, /LLM Serving/);
   assert.equal(prompt.split(passage).length, 2);
   assert.doesNotMatch(prompt, /PRIVATE_/);
+
+  const questions = study.locator('.socratiq-quiz h4');
+  await questions.first().waitFor({timeout:20000});
+  for (const question of await questions.allTextContents()) {
+    assert.ok(question.includes('______'));
+    for (const fragment of question.split('______')) assert.ok(passage.includes(fragment.trim()), question);
+  }
+  await expect(study.locator('.ai-message-chat[data-type=quiz]')).toHaveAttribute('data-prompt', passage);
+
+  // Summative retry uses one message and cannot turn wrapper text into
+  // questions when the selected material has no usable passage.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('aiActionCompleted', {
+    detail: {
+      type: 'summative', title: 'Sparse selection',
+      text: 'Generate questions for the complex systems chapter and current scrolling position.',
+      contentWithSources: [{label:'Latency', content:'Latency matters.'}],
+    },
+  })));
+  const sparse = study.locator('.ai-message-chat[data-type=summative]');
+  await expect(sparse).toContainText('Could not build a quiz', {timeout:20000});
+  await expect(sparse.locator('button.socratiq-quiz-submit')).toHaveCount(0);
+  await expect(sparse).toHaveAttribute('data-prompt', 'Latency matters.');
 
   const result = await page.evaluate(async passage => {
     const {translateLegacyQuizFormat} = await import('/js/libs/agents/cloudflareAgent.js');

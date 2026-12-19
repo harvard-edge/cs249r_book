@@ -17,6 +17,8 @@ from urllib.error import URLError
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
+# Reserved recovery handle for the original unversioned browser pair.
+BOOTSTRAP = "0.0.0"
 BUNDLES = ("reader.js", "study.js")
 FILES = (*BUNDLES, "release.json")
 EMBEDS = tuple(Path(f"vol{i}/shared/assets/scripts/socratiq") for i in range(1, 5))
@@ -46,6 +48,25 @@ def archive(version):
     return Path("socratiq/releases") / version
 
 
+def release_manifest(version, payload):
+    files = {
+        name: {"sha256": hashlib.sha256(payload[name]).hexdigest(), "bytes": len(payload[name])}
+        for name in BUNDLES
+    }
+    return {"component": "socratiq", "schemaVersion": 1, "version": version, "files": files}
+
+
+def unpinned_pair(source):
+    """Read a complete pre-release pair without changing either script."""
+    pair = {}
+    for name in BUNDLES:
+        path = directory(source, Path(name))
+        require(path.is_file() and path.stat().st_nlink == 1 and path.stat().st_size,
+                f"Invalid destination {path}")
+        pair[name] = path.read_bytes()
+    return pair
+
+
 def read_release(folder, *, allow_extra=False):
     require(folder.is_dir() and not folder.is_symlink(), f"Missing release at {folder}")
     if not allow_extra:
@@ -58,15 +79,11 @@ def read_release(folder, *, allow_extra=False):
     version = manifest["version"]
     archive(version)
     banner = f"/*! SocratiQ {version} */".encode()
-    require(all(payload[name].startswith(banner) and len(payload[name]) > len(banner) for name in BUNDLES),
-            "Bundle version mismatch")
-    expected = {
-        name: {"sha256": hashlib.sha256(payload[name]).hexdigest(), "bytes": len(payload[name])}
-        for name in BUNDLES
-    }
-    require(all(payload.values()) and manifest == {
-        "component": "socratiq", "schemaVersion": 1, "version": version, "files": expected,
-    }, "Release manifest does not match bundles")
+    if version != BOOTSTRAP:
+        require(all(payload[name].startswith(banner) and len(payload[name]) > len(banner) for name in BUNDLES),
+                "Bundle version mismatch")
+    require(all(payload.values()) and manifest == release_manifest(version, payload),
+            "Release manifest does not match bundles")
     return version, payload
 
 
@@ -111,35 +128,57 @@ def stage(root, branch, package, rollback=""):
         package = directory(root, archive(rollback))
     version, payload = read_release(package)
     require(not rollback or version == rollback, "Archive identity mismatch")
-    outputs = list(EMBEDS)
+    require(rollback or version != BOOTSTRAP, "Reserved bootstrap version")
+    outputs = dict.fromkeys(EMBEDS, payload)
     if live:
         history = directory(root, archive(version))
         if history.exists():
             require(read_release(history)[1] == payload, "Published version is immutable")
         else:
-            outputs.append(archive(version))
+            outputs[archive(version)] = payload
 
     # Preflight every path before the first write. Do not silently create an
     # empty volume tree if a book is missing or deployment paths have changed.
     paths = {}
     for folder in EMBEDS:
         check_embed(root, branch, folder)
-    for output in outputs:
+    if live:
+        unpinned = [folder for folder in EMBEDS if not directory(root, folder / "release.json").exists()]
+        if unpinned:
+            require(len(unpinned) == len(EMBEDS), "Mixed pinned and unpinned volumes")
+            original = unpinned_pair(directory(root, unpinned[0]))
+            for folder in unpinned[1:]:
+                require(unpinned_pair(directory(root, folder)) == original,
+                        f"Unpinned bundles differ at {folder}")
+            require(not directory(root, archive(BOOTSTRAP)).exists(), "Bootstrap archive already exists")
+            original["release.json"] = json.dumps(release_manifest(BOOTSTRAP, original), indent=2).encode()
+            outputs[archive(BOOTSTRAP)] = original
+        elif not rollback:
+            # A new promotion must leave a recoverable previous release.
+            # A rollback may itself be repairing a broken active deployment.
+            previous, active = read_release(directory(root, EMBEDS[0]), allow_extra=True)
+            require(read_release(directory(root, archive(previous)))[1] == active,
+                    "Previous release differs from archive")
+            for folder in EMBEDS[1:]:
+                require(read_release(directory(root, folder), allow_extra=True)[1] == active,
+                        f"Inconsistent active release at {folder}")
+    for output, files in outputs.items():
         directory(root, output)
         for name in FILES:
             path = directory(root, output / name)
             if path.exists() or (output in EMBEDS and name in BUNDLES):
                 require(path.is_file() and path.stat().st_nlink == 1, f"Invalid destination {path}")
-            paths[(output / name).as_posix()] = path
-    for path in paths.values():
+            paths[(output / name).as_posix()] = files[name]
+    for name, contents in paths.items():
+        path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(payload[path.name])
+        path.write_bytes(contents)
     git(root, "add", "--", *paths)
     staged = set(git(root, "diff", "--cached", "--name-only", "--no-renames").splitlines())
     require(staged <= paths.keys(), "Unexpected staged change")
-    for name, path in paths.items():
+    for name, contents in paths.items():
         blob = subprocess.check_output(["git", "-C", str(root), "show", ":" + name])
-        require(blob == payload[path.name], f"Unexpected staged bytes at {name}")
+        require(blob == contents, f"Unexpected staged bytes at {name}")
     print(f"SocratiQ {version} staged for {branch}. Changed files: {sorted(staged)}")
     return version
 
@@ -161,6 +200,19 @@ def matches_public(root, branch, revision=None):
                     print(f"Waiting for {path}{query}")
                     return False
     return True
+
+
+def verify_preview(package):
+    """Production must use the exact bytes served on the reviewed mirror."""
+    version, payload = read_release(package)
+    for folder in EMBEDS:
+        for name in FILES:
+            request = Request(SITES["main"] + (folder / name).as_posix(),
+                              headers={"Cache-Control": "no-cache"})
+            with urlopen(request, timeout=15) as response:
+                require(response.read(len(payload[name]) + 1) == payload[name],
+                        f"Preview mismatch at {folder / name}. Publish and review the preview first.")
+    print(f"Preview matches SocratiQ {version} in all volumes")
 
 
 def pages_api(path, method="GET"):
@@ -221,7 +273,7 @@ def verify_stable(root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("stage", "verify", "verify-stable"))
+    parser.add_argument("command", choices=("stage", "verify", "verify-stable", "verify-preview"))
     parser.add_argument("branch", choices=SITES)
     parser.add_argument("--rollback", default="")
     args = parser.parse_args()
@@ -231,6 +283,9 @@ if __name__ == "__main__":
         if "GITHUB_OUTPUT" in os.environ:
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 print(f"version={staged_version}", file=output)
+    elif args.command == "verify-preview":
+        require(args.branch == "main", "Expected the dev mirror")
+        verify_preview(Path("component"))
     elif args.command == "verify-stable":
         require(args.branch == "gh-pages", "Stable follow-up is for the public site")
         verify_stable(destination)

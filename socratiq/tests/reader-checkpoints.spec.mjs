@@ -36,6 +36,7 @@ test('keyboard attempt, retry, restore and remount', async ({page}) => {
   await check.click();
   await expect(page.getByText('Correct.', {exact: true})).toBeVisible();
   const keys = await page.evaluate(() => window.keys);
+  await expect.poll(() => page.evaluate(() => window.historyLog.length)).toBe(2);
   expect(await page.evaluate(() => window.mount())).toEqual(keys);
   expect(await page.evaluate(() => window.restore())).toEqual(keys);
   await expect(page.getByRole('radio')).toHaveCount(2);
@@ -55,7 +56,7 @@ test('revealing only records review, and free response requires explicit self-as
   await expect(page.getByRole('button', {name: 'I recalled it'})).toBeHidden();
   await page.locator('#bandwidth summary').last().click();
   await page.getByRole('button', {name: 'I recalled it'}).click();
-  expect(await page.evaluate(() => window.historyLog)).toEqual([
+  await expect.poll(() => page.evaluate(() => window.historyLog)).toEqual([
     {[keys[0]]: 'reviewed'},
     {[keys[0]]: 'reviewed', [keys[1]]: 'reviewed'},
     {[keys[0]]: 'reviewed', [keys[1]]: 'missed'},
@@ -109,4 +110,34 @@ test('a collapsed quiz reports attempts and pending review without exposing the 
   await expect(summary).toContainText('1/2 practiced');
   await page.evaluate(() => window.sync({}));
   await expect(summary).toContainText('2 questions');
+});
+
+test('review clears a late fixed header and preserves the miss during a keyboard retry', async ({page}) => {
+  await page.goto('/vol1/progress/');
+  await page.locator('details.callout-quiz-question > summary').click();
+  await page.getByRole('radio', {name: 'Largest batch size'}).check();
+  await page.getByRole('button', {name: 'Check answer', exact: true}).click();
+  const link = page.getByRole('link', {name: /^Review /});
+  await link.press('Enter');
+  const question = page.locator('.quiz-item').first();
+  await expect(question).toBeFocused();
+  // Emulate the host's delayed announcement and fragment scroll.
+  await question.evaluate(item => {
+    const header = document.createElement('header');
+    header.id = 'quarto-header';
+    header.style.cssText = 'position:fixed;inset:0 0 auto;height:170px;z-index:100;background:white';
+    document.body.append(header);
+    window.scrollBy(0, item.getBoundingClientRect().top - 40);
+  });
+  await expect.poll(() => question.evaluate(item => {
+    const {left, top} = item.getBoundingClientRect();
+    return item.contains(document.elementFromPoint(left + 8, top + 10));
+  })).toBe(true);
+  await expect(question.locator('input:checked')).toHaveCount(0);
+  await expect(question).toBeFocused();
+  const first = page.getByRole('radio', {name: 'Largest batch size'});
+  await expect(first).toBeEnabled();
+  await first.press('Space');
+  await expect(first).toBeChecked();
+  await expect(page.locator('.sq-check-progress')).toHaveText('1 to review');
 });

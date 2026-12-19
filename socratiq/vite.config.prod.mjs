@@ -3,11 +3,12 @@ import { defineConfig } from 'vite';
 import { resolve } from 'path';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import tailwindcss from 'tailwindcss';
-import {componentVersion} from './vite.version.mjs';
+import {componentVersion, version} from './vite.version.mjs';
 import {woff2MathFonts} from './vite.fonts.mjs';
 import { copyFileSync, mkdirSync } from 'fs';
 
 export default defineConfig({
+  define: {'import.meta.env.SOCRATIQ_STUDY_VERSION': JSON.stringify(version)},
   root: 'src_shadow',
   
   // Production build configuration

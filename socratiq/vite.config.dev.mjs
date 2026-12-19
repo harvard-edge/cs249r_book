@@ -2,6 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {defineConfig} from 'vite';
+import {version} from './vite.version.mjs';
 import tailwindcss from 'tailwindcss';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -14,6 +15,7 @@ const headers = {
 };
 
 export default defineConfig({
+  define: {'import.meta.env.SOCRATIQ_STUDY_VERSION': JSON.stringify(version)},
   root: resolve(root, 'src_shadow'),
   optimizeDeps: {entries: [resolve(root, 'src_shadow/js/index.js')]},
   server: {

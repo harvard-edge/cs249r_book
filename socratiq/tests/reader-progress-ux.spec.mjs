@@ -47,6 +47,7 @@ test('a long technical section title fits a narrow phone on return', async ({pag
   });
   await page.goto(chapter);
   await mark(page).click();
+  await expect(page.getByRole('button', {name: 'Mark as unread', exact: true})).toBeVisible();
   await page.goto('/vol1/');
   await expect(page.getByRole('link', {name: /^Resume /})).toContainText(title);
   await expect(page.locator('html')).toHaveJSProperty('scrollWidth', 320);
@@ -104,7 +105,13 @@ test('on a narrow phone the tutor yields to the reading controls and returns aft
   });
   await expect(launcher).toHaveAttribute('data-over-player', '');
   await expect(launcher).toHaveCSS('pointer-events', 'none');
+  const docked = overview.getByRole('button', {name: 'Ask SocratiQ', exact: true});
+  await expect(docked).toBeInViewport({ratio:1});
+  await docked.click();
+  await expect(page.locator('.reader-panel')).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.evaluate(() => scrollTo(0, 0));
+  await expect(docked).toHaveCount(0);
   await expect(launcher).not.toHaveAttribute('data-over-player', '');
 });
 

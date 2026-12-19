@@ -1,3 +1,4 @@
+import { validQuiz } from './validation.js';
 // quiz-storage.js
 import { showPopover } from "../../libs/utils/utils.js";
 import { getDBInstance } from "../../libs/utils/indexDb.js";
@@ -102,7 +103,7 @@ function quizRequest(request) {
     });
 }
 
-async function persistQuizSubmission(incorrectQuestions, score, title, quizType, pageUrl, sourcePageUrls, quizData, selectedAnswers) {
+async function persistQuizSubmission(incorrectQuestions, score, title, quizType, pageUrl, sourcePageUrls, quizData, answers) {
     const manager = await initDB();
     const transaction = manager.db.transaction([
         'quizHighScores', 'quizHistory', 'quizStats', 'quizAttempts',
@@ -118,7 +119,7 @@ async function persistQuizSubmission(incorrectQuestions, score, title, quizType,
         await Promise.all([
             saveQuizResult(incorrectQuestions, score, title, quizType, pageUrl, sourcePageUrls, storage),
             updateQuizAttempts(storage),
-            saveQuizHistory(title, quizData, selectedAnswers, pageUrl, sourcePageUrls, storage)
+            saveQuizHistory(title, quizData, answers, score, pageUrl, sourcePageUrls, storage)
         ]);
         await committed;
     } catch (error) {
@@ -281,6 +282,60 @@ async function saveQuizResult(incorrectQuestions, score, title, quizType = 'sect
     }
 }
 
+// Snapshot all grading inputs synchronously, including restored form state.
+// No DOM nodes are consulted by the transaction or its history writer.
+function captureAttempt(form) {
+    const rows = [...form.querySelectorAll('div.mb-8')];
+    let original;
+    if (form.hasAttribute('data-quiz')) {
+        try { original = JSON.parse(form.dataset.quiz); } catch { return null; }
+        if (!validQuiz(original) || original.length !== rows.length) return null;
+    }
+    const quizData = [];
+    const answers = [];
+    const incorrectQuestions = [];
+    for (const [index, row] of rows.entries()) {
+        const heading = row.querySelector('h4')?.cloneNode(true);
+        heading?.querySelector('.reference-number')?.remove();
+        const radios = [...row.querySelectorAll('input[type="radio"]')];
+        const choices = radios.map(input => ({
+            text: input.nextElementSibling?.textContent,
+            correct: input.dataset.correct === 'true' ? true : input.dataset.correct === 'false' ? false : null,
+            explanation: input.closest('li')?.querySelector('.explanation')?.textContent || ''
+        }));
+        const item = {question: heading?.textContent, answers: choices};
+        if (!validQuiz([item])) return null;
+        const saved = original?.[index];
+        // Restored markup and its original questions must describe the same
+        // attempt. A changed label can invert a score without changing a key.
+        if (saved && (saved.question !== item.question || saved.answers.length !== choices.length ||
+            choices.some((choice, i) => saved.answers[i].correct !== choice.correct ||
+                saved.answers[i].text !== choice.text ||
+                (saved.answers[i].explanation ?? '') !== choice.explanation))) return null;
+        const selected = radios.findIndex(input => input.checked);
+        if (selected < 0) return {unanswered: radios[0]};
+        if (radios.filter(input => input.checked).length !== 1) return null;
+        const choice = choices[selected];
+        quizData.push(item);
+        if (!choice.correct) incorrectQuestions.push(item);
+        answers.push({
+            question: item.question,
+            selectedAnswerText: choice.text,
+            selectedAnswerIndex: selected,
+            wasCorrect: choice.correct,
+            correctAnswer: choices.find(answer => answer.correct).text,
+            explanation: choice.explanation
+        });
+    }
+    if (!quizData.length) return null;
+    const score = {
+        correct: quizData.length - incorrectQuestions.length,
+        total: quizData.length,
+        timestamp: new Date().toISOString()
+    };
+    return {quizData, answers, incorrectQuestions, score};
+}
+
 export function enhanceQuizSubmit(originalHandleQuizSubmit, quizForm, title) {
     return async function enhancedHandleQuizSubmit(event) {
         event.preventDefault();
@@ -307,90 +362,27 @@ export function enhanceQuizSubmit(originalHandleQuizSubmit, quizForm, title) {
             sourcePageUrls = [];
         }
 
-        const selectedAnswers = quizForm.querySelectorAll('input[type="radio"]:checked');
-        const totalQuestions = quizForm.querySelectorAll('div.mb-8').length;
-        let correctCount = 0;
-        let incorrectQuestions = [];
-
-        // Collect quiz data and answers
-        const quizData = Array.from(quizForm.querySelectorAll('div.mb-8')).map(questionDiv => {
-            const questionElement = questionDiv.querySelector('h4');
-            if (!questionElement) {
-                console.warn('Question element not found in div:', questionDiv);
-                return null;
-            }
-            
-            return {
-                question: questionElement.textContent,
-                answers: Array.from(questionDiv.querySelectorAll('input[type="radio"]')).map(input => {
-                    const nextElement = input.nextElementSibling;
-                    const explanationElement = input.closest('li')?.querySelector('.explanation');
-                    
-                    if (!nextElement || !explanationElement) {
-                        console.warn('Missing elements for input:', {
-                            nextElement: !!nextElement,
-                            explanationElement: !!explanationElement
-                        });
-                        return null;
-                    }
-                    
-                    return {
-                        text: nextElement.textContent,
-                        correct: input.dataset.correct === 'true',
-                        explanation: explanationElement.textContent
-                    };
-                }).filter(answer => answer !== null)
-            };
-        }).filter(question => question !== null);
-
-        selectedAnswers.forEach((answer) => {
-            const correct = answer.dataset.correct === 'true';
-            const questionDiv = answer.closest('.mb-8');
-            
-            if (correct) {
-                correctCount++;
-            } else {
-                const questionElement = questionDiv.querySelector('h4');
-                if (questionElement) {
-                    incorrectQuestions.push({
-                        question: questionElement.textContent,
-                        answers: Array.from(questionDiv.querySelectorAll('input[type="radio"]')).map(input => {
-                            const nextElement = input.nextElementSibling;
-                            const explanationElement = input.closest('li')?.querySelector('.explanation');
-                            
-                            if (!nextElement || !explanationElement) {
-                                console.warn('Missing elements for incorrect answer input:', {
-                                    nextElement: !!nextElement,
-                                    explanationElement: !!explanationElement
-                                });
-                                return null;
-                            }
-                            
-                            return {
-                                text: nextElement.textContent,
-                                correct: input.dataset.correct === 'true',
-                                explanation: explanationElement.textContent
-                            };
-                        }).filter(answer => answer !== null)
-                    });
-                } else {
-                    console.warn('Question element not found for incorrect answer:', questionDiv);
-                }
-            }
-        });
-
-        const score = {
-            correct: correctCount,
-            total: totalQuestions,
-            timestamp: new Date().toISOString()
-        };
+        const captured = captureAttempt(quizForm);
+        if (!captured) {
+            showPopover(quizForm, 'This quiz is incomplete or invalid. Generate a new quiz.', 'error');
+            return false;
+        }
+        if (captured.unanswered) {
+            showPopover(quizForm, 'Choose an answer for every question before submitting.', 'error');
+            captured.unanswered.focus();
+            return false;
+        }
+        const {incorrectQuestions, score, quizData, answers} = captured;
+        const radios = quizForm.querySelectorAll('input[type="radio"]');
+        radios.forEach(input => { input.disabled = true; });
 
         // Determine quiz type based on title
         const quizType = quizTitle.toLowerCase().includes('cumulative') ? 'cumulative' : 'section';
         
         try {
-            await persistQuizSubmission(incorrectQuestions, score, quizTitle, quizType, pageUrl, sourcePageUrls, quizData, selectedAnswers);
+            await persistQuizSubmission(incorrectQuestions, score, quizTitle, quizType, pageUrl, sourcePageUrls, quizData, answers);
         } catch (error) {
+            radios.forEach(input => { input.disabled = false; });
             console.error('Error saving quiz results:', error);
             showPopover(quizForm, 'Error saving quiz results', 'error');
             return false;
@@ -404,7 +396,7 @@ export function enhanceQuizSubmit(originalHandleQuizSubmit, quizForm, title) {
         } catch (error) {
             console.warn('Unable to update quiz counters:', error);
         }
-        originalHandleQuizSubmit.call(this, event);
+        originalHandleQuizSubmit.call(this, event, captured);
         return true;
     };
 }
@@ -451,7 +443,7 @@ export async function getChapterProgress() {
     }
 }
 
-async function saveQuizHistory(quizTitle, quizData, selectedAnswers, pageUrl = window.location.href, sourcePageUrls = [], storage = null) {
+async function saveQuizHistory(quizTitle, quizData, answers, score, pageUrl, sourcePageUrls, storage) {
     try {
         const dbManager = storage?.manager || await initDB();
         
@@ -466,44 +458,10 @@ async function saveQuizHistory(quizTitle, quizData, selectedAnswers, pageUrl = w
         // Create new attempt entry
         const newAttempt = {
             ...metadata,
-            date: new Date().toISOString(),
-            answers: Array.from(selectedAnswers).map(answer => {
-                const questionDiv = answer.closest('.mb-8');
-                if (!questionDiv) {
-                    console.warn('Question div not found for answer:', answer);
-                    return null;
-                }
-                
-                const questionElement = questionDiv.querySelector('h4');
-                const nextElement = answer.nextElementSibling;
-                const correctInput = Array.from(questionDiv.querySelectorAll('input[type="radio"]'))
-                    .find(input => input.dataset.correct === 'true');
-                const explanationElement = answer.closest('li')?.querySelector('.explanation');
-                
-                if (!questionElement || !nextElement || !correctInput || !explanationElement) {
-                    console.warn('Missing DOM elements for answer:', {
-                        questionElement: !!questionElement,
-                        nextElement: !!nextElement,
-                        correctInput: !!correctInput,
-                        explanationElement: !!explanationElement
-                    });
-                    return null;
-                }
-                
-                return {
-                    question: questionElement.textContent,
-                    selectedAnswerText: nextElement.textContent,
-                    selectedAnswerIndex: parseInt(answer.value),
-                    wasCorrect: answer.dataset.correct === 'true',
-                    correctAnswer: correctInput.nextElementSibling?.textContent || 'Unknown',
-                    explanation: explanationElement.textContent
-                };
-            }).filter(answer => answer !== null),
-            score: {
-                correct: Array.from(selectedAnswers).filter(a => a.dataset.correct === 'true').length,
-                total: quizData.length
-            },
-            quizData: quizData
+            date: score.timestamp,
+            answers,
+            score: {correct: score.correct, total: score.total},
+            quizData
         };
 
         await updateQuizRecord(dbManager, 'quizHistory', metadata.quizId, existing => ({
@@ -811,4 +769,4 @@ export async function getCumulativeQuizRecord(pageUrl) {
     }
 }
 
-export { getHighScore, getAllHighScores, saveQuizHistory, getQuizHistory };
+export { getHighScore, getAllHighScores, getQuizHistory };

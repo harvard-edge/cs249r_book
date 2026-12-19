@@ -1,4 +1,4 @@
-import {createLedger} from './ledger.mjs';
+import {createLedger, withProgressLock} from './ledger.mjs';
 import {mountChecks, syncChecks} from './checkpoints.js';
 import {wireNavigation, reviewLink as reviewAnchor} from './navigation.js';
 import {showDashboard, watchCalendar} from './dashboard.js';
@@ -24,20 +24,44 @@ function link(label, href) {
 // Bookmarks contain only the local chapter path and section anchor, never query parameters.
 function sectionURL(volume, path, id) {
   if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') ||
-      !path.split('/').includes(volume) || !/^sec-[\w.-]+$/.test(id)) return null;
+      !path.split('/').includes(volume) || (id !== '' && !/^sec-[\w.-]+$/.test(id))) return null;
   const url = new URL(path, location.origin);
   if (url.origin !== location.origin || url.pathname !== path) return null;
+  // Reading records can come from an earlier deployment prefix.
+  const root = '/' + volume + '/';
+  if (!path.includes(root)) return null;
+  url.pathname = location.pathname.split(root)[0] + path.slice(path.indexOf(root));
   url.hash = id;
   return url;
 }
 
-function bookmark(volume) {
+// Use the book's own links. A downloadable preview may link back to the
+// online book, but a backup file must never supply its own destination host.
+function chapterLinks(volume) {
+  const chapters = new Map();
+  for (const anchor of document.querySelectorAll('#quarto-sidebar a.sidebar-link[href]')) {
+    if (!['http:', 'https:'].includes(anchor.protocol)) continue;
+    const url = sectionURL(volume, anchor.pathname, '');
+    if (!url || !isChapter(volume, url.pathname)) continue;
+    const title = anchor.textContent.trim();
+    if (title) chapters.set(url.pathname, {title, href: anchor.origin + anchor.pathname});
+  }
+  return chapters;
+}
+
+function isChapter(volume, path) {
+  const tail = path.split('/' + volume + '/')[1];
+  return Boolean(tail && !/^(index\.html$|frontmatter\/|shared\/|backmatter\/|parts\/)/.test(tail));
+}
+
+function bookmark(volume, chapters) {
   const key = 'socratiq_resume_v1:' + volume;
   return {
-    save(entry) {
+    save(entry, nextChapter) {
       try {
-        if (!entry) localStorage.removeItem(key);
-        else localStorage.setItem(key, JSON.stringify({path: location.pathname, id: entry.section.id, title: entry.title.slice(0, 160)}));
+        const target = entry ? {path: location.pathname, id: entry.section.id, title: entry.title} : nextChapter;
+        if (!target) localStorage.removeItem(key);
+        else localStorage.setItem(key, JSON.stringify({...target, title: target.title.slice(0, 160)}));
       } catch { return false; }
       return true;
     },
@@ -46,6 +70,11 @@ function bookmark(volume) {
         const {path, id, title} = JSON.parse(localStorage.getItem(key));
         const url = sectionURL(volume, path, id);
         if (!url || typeof title !== 'string') return null;
+        if (id === '') {
+          if (!isChapter(volume, url.pathname) || location.pathname === url.pathname) return null;
+          const chapter = chapters.get(url.pathname);
+          return link('Continue → ' + (chapter?.title || title.slice(0, 120)), chapter?.href || url.href);
+        }
         return link('Resume ' + title.slice(0, 120), url.href);
       } catch { return null; }
     }
@@ -69,8 +98,10 @@ function mountRecall(entry, ledger, onChange) {
     got, missed, status);
   entry.mark.parentElement.before(card);
   function save(result) {
-    ledger.answer(entry.key, 'recall', result, entry.title);
-    onChange();
+    withProgressLock(() => {
+      ledger.answer(entry.key, 'recall', result, entry.title);
+      onChange();
+    });
   }
   got.onclick = () => save('practice');
   missed.onclick = () => save('missed');
@@ -93,7 +124,8 @@ export function mountProgress(volume) {
   if (!home && !sections.length) return;
 
   const ledger = createLedger(volume);
-  const resume = bookmark(volume);
+  const chapters = chapterLinks(volume);
+  const resume = bookmark(volume, chapters);
   const accent = {vol1: '#8e1537', vol2: '#1f407a', vol3: '#581c87', vol4: '#065f46'}[volume] || '#28516c';
   document.documentElement.style.setProperty('--sq-accent', accent);
   const bar = ui('div', 'sq-track sq-overview');
@@ -128,8 +160,20 @@ export function mountProgress(volume) {
   const panel = ui('dialog', 'sq-panel');
   panel.setAttribute('aria-label', 'My progress');
   document.body.append(panel);
-  const following = document.querySelector('.nav-page-next a.pagination-link[href]');
-  const nextTitle = following?.querySelector('.nav-page-text')?.textContent.trim();
+  let following = document.querySelector('.nav-page-next a.pagination-link[href]');
+  // A part divider has no progress controls. Keep Quarto's own footer
+  // intact, but let the progress shortcut open the next readable chapter.
+  if (following?.pathname.includes('/parts/')) {
+    const paths = [...chapters.keys()];
+    const currentIndex = paths.indexOf(location.pathname);
+    const successor = currentIndex >= 0 && chapters.get(paths[currentIndex + 1]);
+    if (successor) following = link(successor.title, successor.href);
+  }
+  const nextTitle = (following?.querySelector('.nav-page-text') || following)?.textContent.trim();
+  const destination = following && sectionURL(volume, following.pathname, '');
+  const nextChapter = destination && nextTitle && isChapter(volume, destination.pathname) &&
+    (following.origin === location.origin || chapters.has(destination.pathname))
+    ? {path: destination.pathname, id: '', title: nextTitle} : null;
   const entries = sections.map(section => {
     const heading = section.querySelector('h2').cloneNode(true);
     heading.querySelectorAll('.anchorjs-link, .header-section-number').forEach(node => node.remove());
@@ -165,7 +209,7 @@ export function mountProgress(volume) {
   function updateResume() {
     const saved = resume.load();
     const old = jumps.querySelector('[data-resume]');
-    if (!saved || (!home && saved.pathname === location.pathname && entries.every(entry => entry.read))) {
+    if (!saved || (!home && entries.every(entry => entry.read))) {
       old?.remove();
     } else if (old?.href !== saved.href) {
       saved.dataset.resume = '';
@@ -179,6 +223,7 @@ export function mountProgress(volume) {
     const stats = ledger.stats();
     let read = 0, attempted = 0, total = 0;
     const reviews = [];
+    let untried;
     for (const entry of entries) {
       const {answers, read: done} = ledger.get(entry.key);
       entry.syncRecall?.(answers.recall);
@@ -197,6 +242,7 @@ export function mountProgress(volume) {
       entry.mark.classList.toggle('sq-undo', done);
 
       if (missed) reviews.push(entry);
+      if (tried < entry.items.length) untried ??= entry;
       attempted += tried;
       total += entry.items.length;
       entry.status.textContent = [done ? '✓ Read' : '', entry.items.length ? tried + '/' + entry.items.length + ' practiced' : '',
@@ -204,9 +250,11 @@ export function mountProgress(volume) {
     }
     meter.setAttribute('aria-valuenow', read);
     const complete = !home && read === sections.length;
-    const continuation = complete && nextTitle && ['http:', 'https:'].includes(following.protocol)
-      ? link('Continue → ' + nextTitle, following.href) : null;
-    const label = complete ? 'Chapter complete' : read + ' of ' + sections.length + ' sections read';
+    const continuation = complete && nextChapter
+      ? link('Continue → ' + nextTitle, following.origin + following.pathname) : null;
+    const firstPractice = complete && untried && !reviews.length
+      ? link('Practice ' + untried.title, '#sq-start-' + untried.section.id) : null;
+    const label = complete ? 'Reading complete' : read + ' of ' + sections.length + ' sections read';
     summary.textContent = home ? count(stats.read, 'section') + ' read' : label;
     activity.textContent = stats.xp ? stats.xp + ' XP' : '';
     streak.textContent = stats.streak ? stats.streak + '-day streak' : '';
@@ -225,7 +273,24 @@ export function mountProgress(volume) {
       url.hash = (pending.recall ? 'sq-recall-' : 'quiz-question-') + id;
       otherReviews.push(link('Review ' + pending.title, url.href));
     }
+    // A voluntary spaced retry is secondary to an unresolved miss.
+    for (const entry of entries) entry.recheckKey = null;
+    let recheck;
+    for (const {key, title, itemKey} of ledger.rechecks()) {
+      const [path, id] = key.split('#');
+      const url = sectionURL(volume, path, id);
+      if (!url || !title) continue;
+      if (url.pathname === location.pathname) {
+        const entry = entries.find(e => e.key === key);
+        if (!entry || !entry.items.includes(itemKey)) continue;
+        entry.recheckKey ??= itemKey;
+      }
+      url.hash = 'sq-practice-' + id;
+      recheck ??= link('Practice again · ' + title, url.href);
+    }
+    const practice = reviews.length || otherReviews.length ? null : recheck || firstPractice;
     if (continuation) jumps.append(continuation.cloneNode(true));
+    if (practice) jumps.append(practice.cloneNode(true));
     if (reviews.length) jumps.append(reviewLink(reviews[0]));
     else if (otherReviews.length) jumps.append(otherReviews[0].cloneNode(true));
     for (const [i, entry] of entries.entries()) {
@@ -234,12 +299,12 @@ export function mountProgress(volume) {
         const next = entries.slice(i + 1).find(e => !e.read) || entries.find(e => !e.read);
         if (next) entry.next.append(link('Continue → ' + next.title, '#' + next.section.id));
         else if (i === entries.length - 1 || entry === lastMarked) {
-          entry.next.append('Chapter complete');
+          entry.next.append('Reading complete');
           if (continuation) entry.next.append(' ', continuation.cloneNode(true));
         }
       }
     }
-    return {stats, label, attempted, total, reviews, otherReviews, continuation};
+    return {stats, label, attempted, total, reviews, otherReviews, continuation, practice};
   }
 
   let previous = ledger.stats();
@@ -266,21 +331,24 @@ export function mountProgress(volume) {
       celebrate(entry);
     };
     entry.items = mountChecks(entry.section, entry.key, ledger, onChange);
-    ledger.reconcileQuestions(entry.key, entry.items);
     // Legacy chapters have a question list and a separate answer link, but
     // no machine-readable key. Offer recall without inferring a correct answer.
     // Keep an existing recall task reachable after structured quizzes arrive.
     if (!entry.items.length || ledger.get(entry.key).answers.recall) mountRecall(entry, ledger, onChange);
-    entry.mark.onclick = () => {
+    entry.mark.onclick = () => withProgressLock(() => {
       const done = !entry.read;
       ledger.mark(entry.key, done);
       lastMarked = done ? entry : null;
       const next = entries.slice(entries.indexOf(entry) + 1).find(e => !ledger.get(e.key).read)
         || entries.find(e => !ledger.get(e.key).read);
-      resume.save(done ? next : entry);
+      resume.save(done ? next : entry, nextChapter);
       celebrate(entry);
-    };
+    });
   }
+  withProgressLock(() => {
+    for (const entry of entries) ledger.reconcileQuestions(entry.key, entry.items.filter(k => k !== 'recall'));
+    refresh();
+  });
   wireNavigation(entries, panel);
   refresh();
   // Scrolling updates only the bookmark. Reading credit requires a deliberate mark.
@@ -294,8 +362,10 @@ export function mountProgress(volume) {
         return rect.top <= y && rect.bottom > y;
       });
       if (current && !current.read) {
-        resume.save(current);
-        updateResume();
+        withProgressLock(() => {
+          if (!ledger.get(current.key).read) resume.save(current);
+          updateResume();
+        });
       }
     }, 350);
   }, {passive: true});
@@ -315,7 +385,7 @@ export function mountProgress(volume) {
     }
   });
   function launch(event) {
-    showDashboard({panel, open: event.currentTarget, volume, home, ledger, resume, refresh, reviewLink, ui});
+    showDashboard({panel, open: event.currentTarget, volume, home, chapters, ledger, resume, refresh, reviewLink, ui});
   }
   open.onclick = launch;
   watchCalendar(panel, refresh);

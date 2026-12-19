@@ -17,13 +17,19 @@ A browser deployment cannot supply missing quiz markup to an older chapter.
 Those chapters keep their authored questions and answer links and offer a
 separate self-assessed recall exercise. Automatic grading requires the
 structured quiz items emitted by the current book filter.
-For a coordinated release, publish compatible book HTML first. Once a volume
-has an active release manifest, the dev and live book publishers preserve
-the deployed browser component across book rebuilds. This prevents a book
-release from silently changing the learner experience or undoing a rollback.
-A volume with no previous component manifest starts with its book's bundled
-files. Keep the reviewed bundles in source for local builds. The live archive
-is separate from the volume trees.
+For a coordinated release, publish compatible book HTML first. Both book
+publishers preserve the installed reader and Study pair, even before the
+first browser promotion. An incomplete pair stops the build. A new volume
+without either script starts with its book's bundled files.
+
+During the first live promotion the publisher checks that all unpinned
+volumes use identical bytes. It archives those original scripts with a
+checksum manifest under the reserved recovery version `0.0.0` in the same
+commit as the new release. This identifier preserves the pre-versioning
+scripts without adding a banner. It cannot be used for a new release.
+Mixed pins, divergent legacy copies or an existing bootstrap archive during
+initialization stop promotion. Inspect the destination before retrying.
+After promotion the book publishers preserve the active manifest too.
 
 ## Prepare and check a version
 
@@ -62,6 +68,9 @@ the same bytes is safe.
   `socratiq-browser-production` GitHub environment with required reviewers,
   no self-approval and only the protected `main` branch. The workflow names
   the environment. Repository administrators configure the protections.
+  The confirmation job reads the environment before scheduling deployment.
+  Missing reviewers, self-approval or an unrestricted branch policy stop
+  both publishing and rollback. Verify the branch rule selects only main.
 - Each volume home must already load exactly one shared reader script with
   the matching `data-volume`. Each site must already contain regular `reader.js` and `study.js` files
   under `vol1` through `vol4` at `shared/assets/scripts/socratiq/`.
@@ -80,6 +89,9 @@ the same bytes is safe.
 3. Once the approved candidate reaches `main`, confirm **SocratiQ validation**
    on `dev` is green within the publish guard's window. Rerun that validation
    on `dev` if stale. Compare the preview and intended package manifests.
+   The live workflow also compares each preview manifest and both scripts
+   byte for byte to the candidate before writing. If any disagree, refresh
+   the preview and repeat the learner checks. Rollback uses the archive.
 4. Dispatch **Actions → SocratiQ browser publish (live)** on `main` with
    `confirm` set to `PUBLISH` and `rollback` empty. Review the source SHA
    and approve the protected deployment only after checking the candidate.
@@ -96,7 +108,8 @@ with the committed artifacts and uploads a same-run package. The write job
 checks the manifest, version banners, lengths and SHA-256 digests. Its only
 permitted changes are `reader.js`, `study.js` and `release.json` in each
 volume's component directory, plus the matching files in the immutable
-live archive at `/socratiq/releases/X.Y.Z/`. Preview has no permanent archive.
+live archive at `/socratiq/releases/X.Y.Z/` and the initial recovery copy
+described above. Preview has no permanent archive.
 The workflows share the corresponding taxonomy deployment locks and refuse
 non-fast-forward pushes. A delayed run checks the current source branch
 against its dispatch SHA before deployment. If another publisher wins the race, inspect the
@@ -127,14 +140,15 @@ python3 socratiq/scripts/deploy_component.py verify-stable gh-pages
 
 To restore a previously archived version, dispatch the same live workflow
 from `main` with `confirm` set to `ROLLBACK` and `rollback` set to the exact
-published version. Rollback keeps the main-only confirmation, recent green
-dev guard, protected environment and deployment tests. It deliberately skips
-the current component rebuild because a broken build should not prevent
-recovery of reviewed, archived bytes. Restoration
+published version. Use `0.0.0` to restore the original pre-versioning pair
+if the bootstrap archive exists. Rollback keeps the main-only confirmation,
+protected environment, current main revision check and deployment tests.
+It skips the dev freshness guard and current build so a failing or expired
+development check cannot prevent recovery of reviewed, archived bytes. Restoration
 reads the archived package from the checked-out Pages branch, checks it and
 writes a new commit to the active volume paths. It preserves release history.
 Verify again, then fix the source branch before another book deployment.
-If there is no earlier archive, including the first rollout, rebuild the last
+If there is no earlier archive, rebuild the last
 known good source as a new patch release and follow the preview procedure.
 
 Local deployment tests use disposable Git repositories and simulated HTTP

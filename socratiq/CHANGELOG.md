@@ -1,5 +1,13 @@
 # SocratiQ browser changes
 
+## 1.1.1 — release candidate
+
+- Save the next chapter at the end of a reading session. Keep review and resume available together. Surface a voluntary later practice opportunity even after an immediate correction.
+- Keep the selected passage action visible on phones and put returning readers at the question under the book header.
+- Coordinate simultaneous progress writes, merge same-origin path aliases and prevent an old leaderboard from restoring cleared friends.
+- Reject invalid Study quizzes. Use one grading result for display and storage. Generate offline exercises from source passages and verify reference matches.
+- Pair the Study workspace with the reader version and preserve existing bundles before first promotion. Allow a protected rollback from the archive when development builds are unavailable.
+
 ## 1.1.0 — release candidate
 
 - Adds section completion, bookmarks, self-checks, review links and an optional recall prompt across the online volumes.

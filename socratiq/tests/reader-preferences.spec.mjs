@@ -9,6 +9,7 @@ test('first open introduces controls without requests, supports Escape and repla
   await page.getByRole('button', {name: 'Ask SocratiQ', exact: true}).click();
   const tour = page.getByRole('dialog', {name: 'SocratiQ guided tour'});
   await expect(tour).toBeVisible();
+  await expect(tour.getByRole('heading')).toHaveText('Start with a passage');
   await page.screenshot({path: testInfo.outputPath('tour-desktop.png')});
   await expect(tour.getByText('Step 1 of 3')).toBeVisible();
   await tour.getByRole('button', {name: 'Next', exact: true}).click();

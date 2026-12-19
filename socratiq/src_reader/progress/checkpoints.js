@@ -1,3 +1,5 @@
+import {withProgressLock} from './ledger.mjs';
+
 // Enhance inject_quizzes.lua's HTML in place so print and no-script readers
 // keep the same ordered choices, answer disclosures and deep links.
 const mounted = new WeakMap();
@@ -106,10 +108,16 @@ function enhance(item, reveal, number, initial, save) {
   let result = initial;
   let retrying = false;
   function record(value) {
-    result = value;
-    retrying = false;
-    save(value);
-    render();
+    // Reflect the result only after the ledger has acquired its write lock.
+    // A caller can then navigate as soon as the confirmation is visible.
+    withProgressLock(() => {
+      const focusRetry = document.activeElement === check;
+      result = value;
+      retrying = false;
+      save(value);
+      render();
+      if (focusRetry) retry.focus();
+    });
   }
   const check = button('Check answer', () => {
     if (reveal.open) return;
@@ -120,15 +128,18 @@ function enhance(item, reveal, number, initial, save) {
       return;
     }
     record(selected.value === item.dataset.key ? 'correct' : 'missed');
-    retry.focus();
   });
   const gotIt = button('I recalled it', () => record('practice'));
   const review = button('Review later', () => record('missed'));
-  const retry = button('Try again', () => {
+  function beginRetry() {
+    if (retrying && !reveal.open) return;
     retrying = true;
     reveal.open = false;
     radios.forEach(input => { input.checked = false; });
     render();
+  }
+  const retry = button('Try again', () => {
+    beginRetry();
     (radios[0] || reveal.querySelector('summary'))?.focus();
   });
   check.dataset.primary = '';
@@ -173,7 +184,7 @@ function enhance(item, reveal, number, initial, save) {
   reveal.addEventListener('toggle', onToggle);
   onToggle();
 
-  return next => {
+  function sync(next) {
     // A write to another question must not interrupt an unfinished retry.
     if (result === next) return;
     result = next;
@@ -181,7 +192,22 @@ function enhance(item, reveal, number, initial, save) {
     reveal.open = false;
     radios.forEach(input => { input.checked = false; });
     render();
-  };
+  }
+  return {sync, beginRetry, get result() { return result; }};
+}
+
+// Keep the saved outcome until a new answer is submitted. A second visit
+// during an unfinished attempt should not discard a selected choice.
+export function prepareQuestion(section, mode, key) {
+  const items = [...section.querySelectorAll('.quiz-item')].filter(item => mounted.has(item));
+  const item = items.find(item => {
+    const view = mounted.get(item);
+    if (mode === 'practice') return key ? key === view.key : ['correct', 'practice'].includes(view.result);
+    if (mode === 'start') return !view.result || view.result === 'reviewed';
+    return view.result === 'missed';
+  });
+  if (item) mounted.get(item).beginRetry();
+  return item;
 }
 
 // Keep a collapsed self-check useful on return. Never infer practice from
@@ -225,12 +251,13 @@ export function mountChecks(sectionElement, sectionKey, ledger, onChange) {
     const key = mounted.get(item)?.key || questionKey(item);
     keys.push(key);
     if (mounted.has(item)) continue;
-    const sync = enhance(item, reveal, keys.length, answers[key], result => {
+    const view = enhance(item, reveal, keys.length, answers[key], result => {
       ledger.answer(sectionKey, key, result, sectionElement.querySelector('h2')?.textContent.trim());
       updateSummary(sectionElement, ledger.get(sectionKey).answers);
       onChange();
     });
-    mounted.set(item, {key, sync});
+    view.key = key;
+    mounted.set(item, view);
   }
   if (keys.length) {
     installStyles();
