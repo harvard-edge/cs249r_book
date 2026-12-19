@@ -20,7 +20,7 @@ For example, a learner might recognize “leave headroom” from the original ch
 
 [Hakulinen and colleagues](https://acris.aalto.fi/ws/portalfiles/portal/62500758/Hakulinen_4221_14385_1_PB.pdf) randomly varied badge visibility in a data structures course. The intervention changed how students worked. That finding supports examining behavior separately from learning. In an image annotation experiment, [Mekler and colleagues](https://www.sciencedirect.com/science/article/pii/S0747563215301229) observed more output without a corresponding improvement in intrinsic motivation.
 
-SocratiQ therefore reports reading marks and attempts separately. XP gives credit for trying even after a mistake. The first attempt rule limits repeated clicking for points. It still rewards a guess, and a reader can mark a section without reading it. A later correction can earn a one-time bonus, including when the learner self-assesses. The [achievement rules](../src_reader/progress/achievements.mjs) compute badges from the same history without adding another XP bonus.
+SocratiQ therefore reports reading marks and attempts separately. XP gives credit for trying even after a mistake. The first attempt rule limits repeated clicking for points. It still rewards a guess, and a reader can mark a section without reading it. A successful later attempt can earn a one-time bonus, including when the learner self-assesses. The same opportunity follows a first-try success or an immediate correction, so waiting to fix an error offers no advantage. The [achievement rules](../src_reader/progress/achievements.mjs) compute badges from the same history without adding another XP bonus.
 
 | Badge family | What the design encourages | What the record cannot establish |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ SocratiQ therefore reports reading marks and attempts separately. XP gives credi
 | In practice and Deep practice | Attempt different questions instead of replaying one for credit. | Depth of reasoning. Even a large count can reflect guessing. |
 | On a roll and Spaced out | Recognize consecutive activity and offer a separate goal for irregular schedules. | Spaced out tracks qualifying practice on distinct dates. The questions can cover entirely different topics. |
 | Connections | Explore practice in different chapters. | A learner's ability to connect concepts across those chapters. |
-| Second look and Comeback | Return to a previous miss and resolve it, with a further milestone for recoveries across dates. | Independent recall. A reader may remember a choice or have consulted the explanation. |
+| Second look and Comeback | Practice successfully on a later day, with a further milestone for rechecks on different dates. | Independent recall. A reader may remember a choice or have consulted the explanation. |
 
 **After a gap.** [Silverman and Barasch](https://doi.org/10.1093/jcr/ucac029) found that presenting a streak as intact versus broken influenced subsequent engagement. Their consumer studies address behavior, not academic outcomes. SocratiQ preserves personal bests and earned badges across gaps. Avoid shame messages and never lock content behind a streak. A reader revising only familiar material can study productively without earning XP.
 

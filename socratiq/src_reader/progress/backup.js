@@ -1,3 +1,5 @@
+import {rebaseSections, withProgressLock} from './ledger.mjs';
+
 // The file represents activity, never computed XP or badge claims. Replaying
 // the ledger after reload applies the same rules as opening a chapter normally.
 const FORMAT = 'socratiq-progress';
@@ -28,8 +30,9 @@ function title(text) {
 }
 
 function validateItem(item) {
-  fields(item, ['key', 'result', 'firstAttempt', 'lastMiss', 'recovery', 'inactive']);
-  if ('inactive' in item) requireValid(item.inactive === true && item.result === 'missed' && item.key !== 'recall');
+  fields(item, ['key', 'result', 'firstAttempt', 'lastMiss', 'recovery', 'inactive', 'recheckAfter']);
+  if ('recheckAfter' in item) requireValid(day(item.recheckAfter) && day(item.firstAttempt));
+  if ('inactive' in item) requireValid(item.inactive === true && item.result !== 'reviewed' && item.key !== 'recall');
   requireValid(typeof item.key === 'string' && itemID.test(item.key) && outcomes.includes(item.result));
   requireValid(item.result === 'reviewed' ? item.firstAttempt === null : day(item.firstAttempt));
   if (item.lastMiss != null) requireValid(item.result === 'missed' && day(item.lastMiss));
@@ -75,8 +78,10 @@ function validateVolume(book, prefix) {
   if (book.resume !== null) {
     fields(book.resume, ['path', 'id', 'title']);
     title(book.resume.title);
-    requireValid(typeof book.resume.id === 'string' && sectionID.test(book.resume.id));
+    requireValid(typeof book.resume.id === 'string' &&
+      (book.resume.id === '' || sectionID.test(book.resume.id)));
     book.resume.path = chapterPath(book.resume.path, book.key, prefix);
+    if (book.resume.id === '') requireValid(book.resume.path !== prefix + '/' + book.key + '/');
   }
   requireValid(book.sections.length || book.resume);
 }
@@ -106,7 +111,14 @@ function collect(prefix) {
       const bookmark = JSON.parse(resume);
       // Older bookmarks kept the full heading even when the UI shortened it.
       if (typeof bookmark?.title === 'string') bookmark.title = bookmark.title.slice(0, 160);
-      const book = {key, sections, resume: bookmark};
+      // Only merge aliases in the browser's own historical data. Check each
+      // original path before rebasing and keep imported files unambiguous.
+      const paths = new Set(sections.map(entry => entry.key));
+      requireValid(paths.size === sections.length);
+      for (const entry of sections) {
+        validateVolume({key, sections: [{...entry}], resume: null}, prefix);
+      }
+      const book = {key, sections: rebaseSections(sections, key, prefix), resume: bookmark};
       validateVolume(book, prefix);
       volumes.push(book);
     } catch {
@@ -254,18 +266,20 @@ export function mountBackup(container, volume, persistent = true) {
       button.type = 'button';
       button.className = 'sq-dash-btn';
       button.textContent = 'Restore selected volumes';
-      button.onclick = () => {
+      button.onclick = async () => {
         const selected = choices.filter(choice => choice.checkbox.checked);
         if (!selected.length) return tell('Select at least one volume.');
         const names = selected.map(choice => choice.book.key.slice(3)).join(', ');
         if (!confirm('Replace saved progress and bookmarks in the selected volumes (' + names +
           ')? This overwrites newer work and reloads this page. Download a backup first if you need to keep current progress.')) return;
         try {
-          const error = replace(selected);
+          button.disabled = true;
+          const error = await withProgressLock(() => current === request ? replace(selected) : 'Backup selection changed.');
+          button.disabled = false;
           if (error) return tell(error);
           button.disabled = true;
           location.reload();
-        } catch { tell('Could not access browser storage.'); }
+        } catch { button.disabled = false; tell('Could not access browser storage.'); }
       };
       preview.append(button);
     } catch {

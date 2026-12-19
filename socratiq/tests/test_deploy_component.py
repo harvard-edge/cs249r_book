@@ -42,6 +42,17 @@ class DeploymentTest(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", "fixture")
 
+    def test_preview_requires_identical_bundles_and_manifest_in_each_volume(self):
+        files = {deploy.SITES["main"] + (folder / name).as_posix(): (self.source / name).read_bytes()
+                 for folder in deploy.EMBEDS for name in deploy.FILES}
+        with patch.object(deploy, "urlopen", side_effect=lambda req, timeout: BytesIO(files[req.full_url])):
+            deploy.verify_preview(self.source)
+            for path, data in files.items():
+                files[path] = data + b"drift"
+                with self.assertRaisesRegex(ValueError, "Preview mismatch"):
+                    deploy.verify_preview(self.source)
+                files[path] = data
+
     def git(self, *args):
         return deploy.git(self.root, *args)
 
@@ -58,7 +69,8 @@ class DeploymentTest(unittest.TestCase):
         paths = self.git("diff", "--cached", "--name-only").splitlines()
         self.assertEqual(set(paths), {
             str(folder / name)
-            for folder in (*deploy.EMBEDS, deploy.archive("1.2.3")) for name in deploy.FILES
+            for folder in (*deploy.EMBEDS, deploy.archive("1.2.3"), deploy.archive(deploy.BOOTSTRAP))
+            for name in deploy.FILES
         })
         with self.assertRaisesRegex(ValueError, "contents"):
             deploy.read_release(self.root / deploy.EMBEDS[0])
@@ -77,6 +89,41 @@ class DeploymentTest(unittest.TestCase):
         deploy.stage(self.root, "gh-pages", self.source, "1.2.3")
         self.assertFalse(self.git("diff", "HEAD^", "--", "vol1", "vol2", "vol3", "vol4"))
         self.assertFalse(self.git("diff", "--cached", "--", "socratiq"))
+
+    def test_new_promotion_stops_on_damaged_pin_but_recovery_still_works(self):
+        deploy.stage(self.root, "gh-pages", self.source)
+        self.git("commit", "-qm", "first")
+        path = self.root / deploy.EMBEDS[-1] / "study.js"
+        path.write_bytes(path.read_bytes() + b"drift")
+        self.git("commit", "-qam", "drift")
+        self.package("1.2.4")
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.assertFalse(self.git("status", "--porcelain"))
+        deploy.stage(self.root, "gh-pages", self.source, "1.2.3")
+        self.assertFalse(self.git("diff", "HEAD^", "--", "vol4"))
+
+    def test_bootstrap_recovers_the_exact_original_pair(self):
+        self.package(deploy.BOOTSTRAP)
+        with self.assertRaisesRegex(ValueError, "Reserved"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.package("1.2.3")
+        deploy.stage(self.root, "gh-pages", self.source)
+        self.git("commit", "-qm", "bootstrap")
+        deploy.stage(self.root, "gh-pages", self.source, deploy.BOOTSTRAP)
+        self.assertFalse(self.git("diff", "--cached", "--", "socratiq"))
+        for folder in deploy.EMBEDS:
+            version, bundle = deploy.read_release(self.root / folder, allow_extra=True)
+            self.assertEqual(version, deploy.BOOTSTRAP)
+            for name in deploy.BUNDLES:
+                self.assertEqual(bundle[name], b"before")
+
+    def test_mismatched_unversioned_bundles_block_first_release(self):
+        (self.root / deploy.EMBEDS[-1] / "reader.js").write_text("different")
+        self.git("commit", "-qam", "drift")
+        with self.assertRaisesRegex(ValueError, "Unpinned bundles differ"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.assertFalse(self.git("status", "--porcelain"))
 
     def test_push_script_local_mirror_and_public_byte_checks(self):
         self.git("branch", "-m", "main")

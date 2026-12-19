@@ -138,10 +138,13 @@ test('a repeated miss restarts the wait and a same-day solve closes the miss', (
   f.at(2026, 2, 8);
   f.open().answer('s', 'a', 'missed');
   f.open().answer('s', 'a', 'correct');
-  f.at(2026, 2, 9);
-  f.open().answer('s', 'a', 'practice');
+  f.open().answer('s', 'a', 'correct');
   assert.equal(f.open().stats().xp, 5);
-  assert.equal(f.open().stats().badges.find(b => b.name === 'Second look').earned, false);
+  assert.deepEqual(f.open().rechecks(), []);
+  f.at(2026, 2, 9);
+  f.open().answer('s', 'a', 'correct');
+  assert.equal(f.open().stats().xp, 10);
+  assert.equal(f.open().stats().badges.find(b => b.name === 'Second look').earned, true);
 });
 
 function progress(ledger, name) {
@@ -236,4 +239,26 @@ test('only mounted question sets can retire misses and recall remains separately
   ledger.answer('chapter#s', 'recall', 'missed', 'Original');
   ledger.reconcileQuestions('chapter#s', ['q-current']);
   assert.equal(f.open().pending()[0].recall, true);
+});
+
+test('immediate correction and first success both allow one later recheck without farming', () => {
+  for (const result of ['correct', 'practice']) {
+    for (const miss of [true, false]) {
+      const f = fixture();
+      if (miss) f.open().answer('s', 'a', 'missed');
+      f.open().answer('s', 'a', result, 'Capacity');
+      assert.deepEqual(f.open().rechecks(), []);
+      f.at(2026, 2, 8);
+      assert.deepEqual(f.open().rechecks(), [{key: 's', itemKey: 'a', title: 'Capacity'}]);
+      f.open().reconcileQuestions('s', ['b']);
+      assert.deepEqual(f.open().rechecks(), []);
+      f.open().reconcileQuestions('s', ['a']);
+      f.open().answer('s', 'a', result);
+      assert.equal(f.open().stats().xp, 10);
+      f.at(2026, 2, 10);
+      assert.deepEqual(f.open().rechecks(), []);
+      f.open().answer('s', 'a', result);
+      assert.equal(f.open().stats().xp, 10);
+    }
+  }
 });

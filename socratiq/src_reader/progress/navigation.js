@@ -1,3 +1,5 @@
+import {prepareQuestion} from './checkpoints.js';
+
 // Keep the book's existing section and quiz fragment URLs. A native fragment
 // jump scrolls the page but can leave keyboard focus on the document body.
 function focusHeading(section) {
@@ -12,19 +14,41 @@ function reviewTarget(entry) {
   return entry.section.querySelector('[id^="quiz-question-"]') || entry.recall || entry.section;
 }
 
-function openReview(entry) {
-  const target = reviewTarget(entry);
-  const details = target === entry.recall ? target : target.querySelector('details.callout-quiz-question');
+// Quarto can move the page after the fragment jump, including when its
+// announcement slides into view. Correct only while this prompt owns focus.
+// Stop at the first user gesture so the page never fights manual scrolling.
+function landOn(prompt) {
+  prompt.focus({preventScroll: true});
+  prompt.scrollIntoView({block: 'start', behavior: 'instant'});
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  for (const type of ['wheel', 'pointerdown', 'keydown', 'touchstart']) {
+    window.addEventListener(type, stop, {signal: controller.signal, passive: true});
+  }
+  const align = () => {
+    if (controller.signal.aborted || document.activeElement !== prompt) return;
+    const header = document.getElementById('quarto-header');
+    const inset = Math.max(0, header?.getBoundingClientRect().bottom || 0) + 12;
+    const top = prompt.getBoundingClientRect().top;
+    if (top < inset || top > innerHeight - 48) {
+      window.scrollBy({top: top - inset, behavior: 'instant'});
+    }
+  };
+  window.addEventListener('scrollend', align, {signal: controller.signal});
+  requestAnimationFrame(align);
+  setTimeout(() => { align(); stop(); }, 800);
+}
+
+function openReview(entry, mode) {
+  const item = mode === 'recall' ? null : prepareQuestion(entry.section, mode, mode === 'practice' ? entry.recheckKey : null);
+  const details = item?.closest('details.callout-quiz-question') ||
+    entry.recall || entry.section.querySelector('details.callout-quiz-question');
   if (!details) return;
   details.open = true;
-  // A later question can be several screens below the quiz heading. Keep
-  // the answer closed and put the learner at the beginning of the prompt.
-  const item = details.querySelector('.quiz-item:has(.sq-check[data-result="missed"])');
   const prompt = item || details.querySelector('summary');
   if (!prompt) return;
   if (item) item.tabIndex = -1;
-  prompt.focus({preventScroll: true});
-  prompt.scrollIntoView({block: 'start', behavior: 'instant'});
+  landOn(prompt);
 }
 
 export function reviewLink(entry, link) {
@@ -36,8 +60,10 @@ export function wireNavigation(entries, panel) {
   function arrive(hash) {
     const section = entries.find(e => hash === '#' + e.section.id);
     if (section) return focusHeading(section.section);
-    const review = entries.find(e => hash === '#quiz-question-' + e.section.id || hash === '#sq-recall-' + e.section.id);
-    if (review) openReview(review);
+    const match = /^#(quiz-question|sq-recall|sq-practice|sq-start)-(sec-.+)$/.exec(hash);
+    if (!match) return;
+    const review = entries.find(e => e.section.id === match[2]);
+    if (review) openReview(review, match[1].replace(/^sq-/, ''));
   }
 
   // Run after the browser's own fragment scroll and the host's initial layout.

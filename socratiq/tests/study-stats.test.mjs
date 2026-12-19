@@ -23,7 +23,7 @@ test('Study counts attempts separately from local practice days and consecutive 
     const empty = processStatsData(await getQuizStats());
     const form = document.createElement('form');
     form.dataset.contextUrl = location.href;
-    form.innerHTML = '<div class="mb-8"><h4>What is latency?</h4><ul><li><input type="radio" name="q0" value="0" data-correct="true" checked><label>Delay</label><p class="explanation">Elapsed time.</p></li></ul></div>';
+    form.innerHTML = '<div class="mb-8"><h4>What is latency?</h4><ul><li><input type="radio" name="q0" value="0" data-correct="true" checked><label>Delay</label><p class="explanation">Elapsed time.</p></li><li><input type="radio" name="q0" value="1" data-correct="false"><label>Throughput</label><p class="explanation">Work per unit time.</p></li></ul></div>';
     const submit = enhanceQuizSubmit(() => {}, form, 'Section Quiz');
     await submit(new Event('submit', {cancelable:true}));
     await submit(new Event('submit', {cancelable:true}));

@@ -34,8 +34,21 @@ jobs:
             [[ "$CONFIRM" == PUBLISH ]]
           fi
 
+      - name: Require protected deployment approval before scheduling the live job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/socratiq-browser-production" |
+            jq -e 'any(.protection_rules[]?;
+              .type == "required_reviewers" and .prevent_self_review == true and (.reviewers | length) > 0)
+              and .deployment_branch_policy != null' >/dev/null || {
+              echo "::error::Configure the production environment, independent reviewers and branch rules per socratiq/docs/releases.md."
+              exit 1
+            }
+
   guard:
     needs: confirm
+    if: inputs.rollback == ''
     uses: ./.github/workflows/infra-publish-guard.yml
     with:
       validate_workflow: socratiq-validate.yml
@@ -51,10 +64,11 @@ jobs:
     needs: [confirm, guard, build]
     if: >-
       !cancelled() &&
-      needs.confirm.result == 'success' && needs.guard.result == 'success' &&
-      needs.guard.outputs.gate_status == 'ok' &&
-      ((inputs.rollback == '' && needs.build.result == 'success') ||
-       (inputs.rollback != '' && needs.build.result == 'skipped'))
+      needs.confirm.result == 'success' &&
+      ((inputs.rollback == '' && needs.guard.result == 'success' &&
+        needs.guard.outputs.gate_status == 'ok' && needs.build.result == 'success') ||
+       (inputs.rollback != '' && needs.guard.result == 'skipped' &&
+        needs.build.result == 'skipped'))
     environment: socratiq-browser-production
     permissions:
       actions: read
@@ -90,6 +104,9 @@ jobs:
         with:
           name: socratiq-browser-${{ github.sha }}
           path: component
+      - name: Require the exact reviewed preview in every volume
+        if: inputs.rollback == ''
+        run: python3 socratiq/scripts/deploy_component.py verify-preview main
       - uses: actions/checkout@v6
         with:
           ref: gh-pages

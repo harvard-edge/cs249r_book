@@ -11,12 +11,12 @@ export function achievements({everRead, attempted, best, practiceDays, chapters,
     badge('Curious', 'Attempt a self-check question', attempted, 1),
     badge('On a roll', 'Earn XP on three consecutive days', best, 3),
     badge('In practice', 'Attempt ten different questions', attempted, 10),
-    badge('Second look', 'Revisit a miss on a later day and solve it', recoveryDays, 1),
+    badge('Second look', 'Practice a question successfully on a later day', recoveryDays, 1),
     // A flexible alternative for learners whose schedules make daily streaks hard.
-    badge('Spaced out', 'Try new questions or resolve misses on four different days', practiceDays, 4),
+    badge('Spaced out', 'Try new questions or practice again successfully on four different days', practiceDays, 4),
     badge('Connections', 'Practice in three different chapters', chapters, 3),
-    // Reward returning to unresolved problems. A single question counts once.
-    badge('Comeback', 'Resolve past misses on three different days', recoveryDays, 3),
+    // Reward spaced rechecks. A single question counts once.
+    badge('Comeback', 'Complete a later recheck on three different days', recoveryDays, 3),
     badge('Deep practice', 'Attempt 25 different questions', attempted, 25),
   ];
 }

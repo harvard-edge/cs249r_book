@@ -234,7 +234,7 @@ Study tools retains its own quiz history and flashcard scheduling.
 | --- | ---: |
 | First reading mark for a section | 10 |
 | First attempt on a question, including a self-assessment | 5 |
-| First recovery on a later local day after a miss | 5 |
+| First correct answer or successful recall on a later local day | 5 |
 | Viewing an answer, scrolling or repeating a completed action | 0 |
 
 XP records participation. It cannot establish mastery or identity. Earning
@@ -273,7 +273,10 @@ cannot be recovered.
 **Reset volume progress** erases these records for the current volume only.
 If storage is unavailable, the current page can still show progress.
 Changing chapter paths, anchors or question wording can start new records.
-Simultaneous writes to the same volume can overwrite one another.
+Reading updates and restores use Web Locks where available. Older browsers
+without this capability may lose simultaneous updates. Close other tabs
+before replacing progress. A same-origin mirror of a volume shares the
+canonical section history and earns no separate credit.
 
 ### Verifying the learner flows
 

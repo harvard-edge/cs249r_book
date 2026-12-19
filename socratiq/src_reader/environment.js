@@ -4,6 +4,23 @@ const MOBILE_QUERY = '(max-width: 800px)';
 /** Own page appearance and visual viewport listeners for one reader mount. */
 export function createReaderEnvironment({ host, shell }) {
   const launcher = shell.querySelector('.reader-launcher');
+  // A narrow opening viewport can place the chapter overview directly under
+  // the launcher. Offer the same action beside My progress while they overlap.
+  const headline = document.querySelector('.sq-overview .sq-headline');
+  const inline = document.createElement('button');
+  inline.type = 'button';
+  inline.className = 'sq-action';
+  inline.dataset.sqUi = '';
+  inline.dataset.socratiqIgnore = '';
+  inline.textContent = 'Ask SocratiQ';
+  inline.style.cssText = 'padding-inline:8px;font-size:13px';
+  inline.onclick = () => launcher.click();
+  function dockLauncher(docked) {
+    launcher.toggleAttribute('data-docked', docked);
+    if (docked) {
+      if (!inline.isConnected) headline.append(inline);
+    } else inline.remove();
+  }
   let playerObserver = null;
   const launcherResize = typeof ResizeObserver === 'function' ? new ResizeObserver(watchPlayerContent) : null;
   if (launcher) launcherResize?.observe(launcher);
@@ -61,6 +78,7 @@ export function createReaderEnvironment({ host, shell }) {
       'figure[data-figure-view="explore"] .mlsys-explore-panel :is(.mlsys-original-controls, .mlsys-original-popover, .mlsys-original-view-controls, [data-mlsys-keep], .mlsys-original-narration, .mlsys-original-details-body, input, select, button, summary)'
     );
     if (!targets.length || launcher.hidden) {
+      dockLauncher(false);
       launcher.removeAttribute('data-over-player');
       return;
     }
@@ -75,6 +93,7 @@ export function createReaderEnvironment({ host, shell }) {
         else overlapping.delete(entry.target);
       }
       launcher.toggleAttribute('data-over-player', overlapping.size > 0);
+      dockLauncher(Boolean(headline && shell.dataset.mobile === 'true' && overlapping.has(headline.closest('.sq-overview'))));
     }, { rootMargin: margin.map(px => `${px}px`).join(' ') });
     targets.forEach(target => playerObserver.observe(target));
   }
@@ -137,8 +156,12 @@ export function createReaderEnvironment({ host, shell }) {
 
   return {
     updateViewport: updateViewportVars,
+    focusLauncher() {
+      (inline.isConnected ? inline : launcher).focus({preventScroll: true});
+    },
     positionSelectionAction,
     destroy() {
+      inline.remove();
       playerObserver?.disconnect();
       launcherResize?.disconnect();
       document.removeEventListener('mlsys-view-change', watchPlayerContent, true);

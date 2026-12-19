@@ -19,11 +19,13 @@ test('a section mark survives reload, is reversible and stays in its volume', as
     await page.goto('/' + volume + '/progress/');
     await expect(read(page)).toBeVisible();
     await read(page).click();
+    await expect(undo(page)).toBeVisible();
     await page.reload();
     await expect(undo(page)).toBeVisible();
   }
   await page.goto(chapter);
   await undo(page).click();
+  await expect(read(page)).toBeVisible();
   await page.reload();
   await expect(read(page)).toBeVisible();
 });
@@ -31,6 +33,7 @@ test('a section mark survives reload, is reversible and stays in its volume', as
 test('a learner can resume from the volume home page', async ({page}) => {
   await page.goto(chapter);
   await read(page).click();
+  await expect(undo(page)).toBeVisible();
   await page.goto('/vol1/');
   const resume = page.getByRole('link', {name: /^Resume/i});
   await expect(resume).toBeVisible();
@@ -102,15 +105,17 @@ test('a review opens the missed check after reload and a second tab sees the rec
   await page.getByText('Self-Check: Question', {exact:true}).click();
   await page.getByRole('radio', {name:'Largest batch size'}).check();
   await page.getByRole('button', {name:'Check answer', exact:true}).click();
+  await expect(page.locator('.sq-check-progress')).toHaveText('1 to review');
   await page.reload();
   await page.getByRole('link', {name:'Review The Serving Inversion'}).click();
-  await expect(page.getByText('Not quite. Saved for review.')).toBeVisible();
+  await expect(page.getByRole('radio', {name:'Headroom'})).toBeEnabled();
+  await expect(page.locator('.sq-check-progress')).toHaveText('1 to review');
   const other = await context.newPage();
   await other.goto(chapter);
   await other.getByRole('button', {name:'My progress'}).click();
   await other.getByRole('dialog').getByRole('link', {name:'Review The Serving Inversion'}).click();
   await expect(other.locator('.quiz-item').first()).toBeFocused();
-  await other.getByRole('button', {name:'Try again'}).click();
+  await expect(other.getByRole('radio', {name:'Headroom'})).toBeEnabled();
   await other.getByRole('radio', {name:'Headroom'}).check();
   await other.getByRole('button', {name:'Check answer', exact:true}).click();
   await expect(page.getByText('Correct.', {exact:true})).toBeVisible();
@@ -124,6 +129,7 @@ test('a section without a quiz supports voluntary recall, review and reset', asy
   const section = page.locator('#sec-queuing');
   await section.getByText('Practice recall').click();
   await section.getByRole('button',{name:'Review later'}).click();
+  await expect(section.getByText('Saved for review.')).toBeVisible();
   await page.reload();
   await page.getByRole('link',{name:'Review Queuing Theory'}).click();
   await section.getByRole('button',{name:'I recalled it'}).click();
@@ -142,12 +148,14 @@ test('the volume home page brings a returning learner back to practice and a sha
   await page.getByText('Self-Check: Question', {exact:true}).click();
   await page.getByRole('radio', {name:'Largest batch size'}).check();
   await page.getByRole('button', {name:'Check answer', exact:true}).click();
+  await expect(page.locator('.sq-check-progress')).toHaveText('1 to review');
   await page.clock.setFixedTime(new Date(2026, 11, 15, 12));
   await page.goto('/vol1/');
   await page.getByRole('link', {name:'Review The Serving Inversion'}).click();
-  await page.getByRole('button', {name:'Try again'}).click();
+  await expect(page.getByRole('radio', {name:'Headroom'})).toBeEnabled();
   await page.getByRole('radio', {name:'Headroom'}).check();
   await page.getByRole('button', {name:'Check answer', exact:true}).click();
+  await expect(page.getByText('Correct.', {exact:true})).toBeVisible();
   await page.getByRole('button',{name:'My progress'}).click();
   await page.getByRole('button',{name:'Share Second look'}).click();
   await expect(page.getByRole('dialog',{name:'Share badge'}).getByLabel('Caption')).toHaveValue(/Second look/);
@@ -169,6 +177,7 @@ test('a phone review goes straight to the missed second prompt from the dashboar
   await page.locator('details.callout-quiz-question > summary').click();
   await question.locator('summary').click();
   await question.getByRole('button', {name: 'Review later'}).click();
+  await expect(page.locator('.sq-check-progress')).toHaveText('1 to review');
   await page.reload();
   await page.getByRole('button', {name:'My progress'}).click();
   for (const link of [page.getByRole('dialog').getByRole('link', {name:/^Review /}),
@@ -233,6 +242,7 @@ test('old book HTML offers recall and retains a pending review through a book up
   await expect(section.getByRole('link', {name:'See answers'})).toBeVisible();
   await section.getByText('Practice recall').click();
   await section.getByRole('button', {name:'Review later'}).click();
+  await expect(section.locator('.sq-recall [role=status]')).toHaveText('Saved for review.');
   await page.goto('/vol1/');
   await page.getByRole('link', {name:/Review The Serving/}).click();
   await expect(section.locator('.sq-recall summary')).toBeFocused();
@@ -250,6 +260,7 @@ test('a revised question retires an obsolete reminder without erasing participat
   await quiz.click();
   await page.getByRole('radio', {name:'Largest batch size'}).check();
   await page.getByRole('button', {name:'Check answer', exact:true}).click();
+  await expect(page.locator('.sq-check-progress')).toHaveText('1 to review');
   await page.route('**/vol1/progress/', async route => {
     const response = await route.fetch();
     await route.fulfill({response, body:(await response.text()).replace('What operating target', 'Which operating target')});
@@ -258,10 +269,119 @@ test('a revised question retires an obsolete reminder without erasing participat
   await quiz.click();
   await page.getByRole('radio', {name:'Headroom'}).check();
   await page.getByRole('button', {name:'Check answer', exact:true}).click();
+  await expect(page.locator('.sq-activity')).toHaveText('10 XP');
   await page.goto('/vol1/');
   await expect(page.locator('.sq-activity')).toHaveText('10 XP');
   await expect(page.getByRole('link', {name:/^Review /})).toHaveCount(0);
   await page.goto(chapter);
   await expect(page.getByRole('link', {name:/^Review /})).toBeVisible();
   await expect(page.locator('.sq-activity')).toHaveText('10 XP');
+});
+
+test('completion keeps a next chapter after returning home and restoring a backup', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.route('**/vol1/progress/', async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace('</main>',
+      '</main><div class="nav-page-next"><a class="pagination-link" href="../next/?private=token"><span class="nav-page-text">ML Operations</span></a></div>');
+    await route.fulfill({response, body});
+  });
+  await page.goto(chapter);
+  for (const id of ['sec-inversion', 'sec-queuing', 'sec-summary']) {
+    await page.locator('#' + id).getByRole('button', {name:'Mark as read'}).click();
+  }
+  await expect(page.locator('.sq-overview')).toContainText('Reading complete');
+  await page.locator('.sq-overview').getByRole('link', {name:/Practice The Serving/}).click();
+  await expect(page.locator('.quiz-item').first()).toBeFocused();
+  await page.goto('/vol1/');
+  const continuation = page.locator('.sq-overview').getByRole('link', {name:'Continue → ML Operations'});
+  await expect(continuation).toHaveAttribute('href', /\/vol1\/next\/$/);
+  async function backup() {
+    await page.getByRole('button', {name:'My progress'}).click();
+    await page.getByText('Back up or restore progress', {exact:true}).click();
+  }
+  await backup();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', {name:'Download backup'}).click();
+  const file = await (await download).path();
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await backup();
+  await page.getByLabel('Choose backup').setInputFiles(file);
+  page.once('dialog', dialog => dialog.accept());
+  await Promise.all([page.waitForEvent('load'), page.getByRole('button', {name:'Restore selected volumes'}).click()]);
+  await expect(continuation).toHaveAttribute('href', /\/vol1\/next\/$/);
+});
+
+test('a collapsed mobile sidebar still offers a working chapter chooser', async ({page}) => {
+  await page.setViewportSize({width: 320, height: 640});
+  await page.route('**/vol1/', async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace('</body>',
+      '<nav hidden id="quarto-sidebar"><a class="sidebar-link" href="./progress/">Model Serving</a></nav></body>');
+    await route.fulfill({response, body});
+  });
+  await page.goto('/vol1/');
+  await page.getByRole('button', {name:'My progress'}).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Choose a chapter').press('Enter');
+  await dialog.getByRole('link', {name:'Model Serving'}).press('Enter');
+  await expect(page).toHaveURL(/\/vol1\/progress\/$/);
+  await read(page).click();
+  await page.locator('details.callout-quiz-question > summary').click();
+  await page.getByRole('radio', {name:'Largest batch size'}).check();
+  await page.getByRole('button', {name:'Check answer', exact:true}).click();
+  await expect(page.locator('.sq-check-progress')).toHaveText('1 to review');
+  await page.goto('/vol1/');
+  await page.getByRole('button', {name:'My progress'}).click();
+  await expect(dialog.getByRole('link', {name:/Review The Serving/})).toBeVisible();
+  await expect(dialog.getByRole('link', {name:/Resume Queuing Theory/})).toBeVisible();
+});
+
+test('a part boundary resumes the next readable chapter and skips shared guides', async ({page}) => {
+  await page.route('**/vol1/progress/', async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace('</main>', `</main>
+      <nav id="quarto-sidebar">
+        <a class="sidebar-link" href="./">Serving</a>
+        <a class="sidebar-link" href="../parts/next.html">Part II</a>
+        <a class="sidebar-link" href="../shared/frontmatter/socratiq/socratiq.html">Guide</a>
+        <a class="sidebar-link" href="../next/">Next chapter</a>
+      </nav>
+      <div class="nav-page-next"><a class="pagination-link" href="../parts/next.html">Part II</a></div>`);
+    await route.fulfill({response, body});
+  });
+  await page.goto(chapter);
+  for (const id of ['sec-inversion', 'sec-queuing', 'sec-summary']) {
+    await page.locator('#' + id).getByRole('button', {name:'Mark as read'}).click();
+  }
+  await expect(page.locator('.sq-overview')).toContainText('Continue → Next chapter');
+  await page.goto('/vol1/');
+  await expect(page.getByRole('link', {name:'Continue → Next chapter'})).toHaveAttribute('href', /vol1\/next\/$/);
+});
+
+test('a first-try success earns the same optional return as an immediate correction', async ({page}) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 14, 12));
+  await page.goto(chapter);
+  await page.getByText('Self-Check: Question', {exact: true}).click();
+  const answer = page.getByRole('radio', {name: 'Headroom'});
+  const check = page.getByRole('button', {name: 'Check answer', exact: true});
+  await answer.check();
+  await check.click();
+  await expect(page.getByText('Correct.', {exact: true})).toBeVisible();
+  const practice = page.getByRole('link', {name: /Practice again/});
+  await expect(practice).toHaveCount(0);
+  await page.clock.setFixedTime(new Date(2026, 11, 15, 12));
+  await page.goto('/vol1/');
+  await practice.click();
+  await expect(answer).toBeEnabled();
+  await answer.check();
+  await check.click();
+  await expect(page.getByText('Correct.', {exact: true})).toBeVisible();
+  await expect(practice).toHaveCount(0);
+  await page.getByRole('button', {name: 'My progress'}).click();
+  await page.getByRole('button', {name: 'Share Second look'}).click();
+  const card = page.getByRole('dialog', {name: 'Share badge'});
+  await expect(card.locator('canvas')).toHaveAttribute('aria-label', /successful recheck/);
+  await expect(card.getByLabel('Caption')).toHaveValue(/Second look/);
 });

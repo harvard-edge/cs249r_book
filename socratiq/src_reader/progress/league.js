@@ -5,16 +5,38 @@ const validXP = xp => Number.isSafeInteger(xp) && xp >= 0;
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 const limit = 50;
 
-export function clearLeague(volume) {
+// Writers share a lock with leave/reset. On browsers without Web Locks, the
+// snapshot check below still rejects an edit made from an outdated board.
+function withLeagueLock(volume, action) {
+  if (!navigator.locks) return action();
+  return navigator.locks.request(key(volume), async () => {
+    const result = action();
+    // A queued WebKit tab can still see the prior board until the writer
+    // yields to storage delivery. Keep the lock across that turn.
+    await new Promise(resolve => setTimeout(resolve, 16));
+    return result;
+  });
+}
+
+function removeBoard(volume) {
   try {
     localStorage.removeItem(key(volume));
     return true;
   } catch { return false; }
 }
 
-function load(volume, week) {
+export async function clearLeague(volume) {
+  try { return await withLeagueLock(volume, () => removeBoard(volume)); }
+  catch { return false; }
+}
+
+function read(volume) {
+  try { return localStorage.getItem(key(volume)); }
+  catch { return undefined; } // Storage unavailable, distinct from a cleared board.
+}
+
+function decode(raw, week) {
   try {
-    const raw = localStorage.getItem(key(volume));
     if (!raw || raw.length > 10000) return null;
     const board = JSON.parse(raw);
     if (!validAlias(board?.alias)) return null;
@@ -31,8 +53,11 @@ function load(volume, week) {
   } catch { return null; }
 }
 
+const subscriptions = new WeakMap();
+
 export function mountLeague(container, volume, {week, weeklyXP}) {
-  let board = load(volume, week);
+  let revision = read(volume);
+  let board = decode(revision, week);
   container.innerHTML = `
     <style>
       .sq-league {--ink:#18283f;--muted:#4c5d72;--accent:var(--sq-accent,#8e1537);
@@ -79,12 +104,42 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
   const tell = text => { status.textContent = text; };
   function save() {
     try {
-      localStorage.setItem(key(volume), JSON.stringify(board));
+      const raw = JSON.stringify(board);
+      localStorage.setItem(key(volume), raw);
+      revision = raw;
       return '';
     } catch { return ' Changes last only until this board closes.'; }
   }
 
-  function field(title, action, maxLength, onAction) {
+  function refreshBoard() {
+    const raw = read(volume);
+    if (raw === revision) return false;
+    revision = raw;
+    board = decode(raw, week);
+    const focused = panel.contains(document.activeElement);
+    const input = render();
+    if (focused) input.focus({preventScroll: true});
+    tell(raw === undefined ? 'Browser storage unavailable.' : 'Leaderboard updated in another tab.');
+    return true;
+  }
+
+  // A storage event can arrive after a click. Check again inside the lock
+  // before applying the action, including when the other tab opted out.
+  function edit(button, action, input) {
+    button.onclick = async () => {
+      if (panel.hasAttribute('aria-busy')) return;
+      panel.setAttribute('aria-busy', 'true');
+      const value = input?.value;
+      try {
+        await withLeagueLock(volume, () => {
+          if (button.isConnected && !refreshBoard()) action(value);
+        });
+      } catch { tell('Could not update the leaderboard. Try again.'); }
+      finally { panel.removeAttribute('aria-busy'); }
+    };
+  }
+
+  function field(title, action, maxLength, onAction, readOnly = false) {
     const label = document.createElement('label');
     const row = document.createElement('div');
     const input = document.createElement('input');
@@ -100,7 +155,8 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
     input.maxLength = maxLength;
     button.type = 'button';
     button.textContent = action;
-    button.onclick = () => onAction(input);
+    if (readOnly) button.onclick = () => { if (!refreshBoard()) onAction(input); };
+    else edit(button, onAction, input);
     input.onkeydown = event => {
       if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault();
@@ -120,8 +176,8 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
         Choose a nickname and swap weekly XP codes with friends reading the same volume.
         Each code includes your nickname, volume, week and score.
       </div>`;
-      return field('Choose an alias', 'Start leaderboard', 40, input => {
-        const alias = input.value.trim().normalize();
+      return field('Choose an alias', 'Start leaderboard', 40, value => {
+        const alias = value.trim().normalize();
         if (!validAlias(alias)) return tell('Use 1–20 letters, numbers, underscores or hyphens.');
         board = {week, alias, friends: []};
         tell('Leaderboard started.' + save());
@@ -159,7 +215,7 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
         input.select();
         tell('Copy the selected code manually.');
       }
-    });
+    }, true);
     code.readOnly = true;
     code.value = ['SQ1', volume, week, board.alias, weeklyXP].join('/');
     const snapshot = code.value;
@@ -168,7 +224,7 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
       share.type = 'button';
       share.textContent = 'Share code';
       share.onclick = async () => {
-        if (share.disabled) return;
+        if (share.disabled || refreshBoard()) return;
         share.disabled = true;
         try {
           await navigator.share({text: snapshot});
@@ -178,8 +234,8 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
       };
       code.parentElement.append(share);
     }
-    const friend = field('Paste a friend’s code', 'Add score', 128, input => {
-      const parts = input.value.trim().split('/');
+    const friend = field('Paste a friend’s code', 'Add score', 128, value => {
+      const parts = value.trim().split('/');
       const [tag, book, date, alias, points] = parts;
       const xp = Number(points);
       if (parts.length !== 5 || tag !== 'SQ1' || !validAlias(alias) || !validXP(xp) || String(xp) !== points) {
@@ -203,15 +259,28 @@ export function mountLeague(container, volume, {week, weeklyXP}) {
     clear.innerHTML = `<summary>Leave leaderboard</summary>
       <p>Remove your alias and friends’ scores for this volume from this browser. Your learning progress stays.</p>
       <button type="button">Clear leaderboard</button>`;
-    clear.querySelector('button').onclick = () => {
-      const removed = clearLeague(volume);
+    edit(clear.querySelector('button'), () => {
+      const removed = removeBoard(volume);
+      if (removed) revision = null;
       board = null;
       tell(removed ? 'Leaderboard cleared.' : 'Board closed. Browser storage could not be cleared.');
       render().focus();
-    };
+    });
     panel.append(clear);
     return friend;
   }
+  // The dashboard reuses its dialog and rebuilds its contents on each open.
+  const dialog = container.closest('dialog');
+  const host = dialog || container;
+  subscriptions.get(host)?.abort();
+  const controller = new AbortController();
+  subscriptions.set(host, controller);
+  const {signal} = controller;
+  dialog?.addEventListener('close', () => controller.abort(), {once: true, signal});
+  window.addEventListener('storage', event => {
+    if (event.key === null || event.key === key(volume)) refreshBoard();
+  }, {signal});
+  window.addEventListener('pageshow', refreshBoard, {signal});
   render();
   return current => {
     if (week === current.week && weeklyXP === current.weeklyXP) return;

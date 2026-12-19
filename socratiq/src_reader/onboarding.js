@@ -16,8 +16,8 @@ export function createReaderTour({shell, targets}) {
   const back = card.querySelector('[data-tour="back"]');
   const next = card.querySelector('[data-tour="next"]');
   const steps = [
+    {target: targets.choose, title: 'Start with a passage', text: 'Choose a paragraph, then tap the text or use the arrow keys and Enter. Preview it before asking for an explanation.'},
     {target: targets.preferences, title: 'Make explanations work for you', text: 'Choose how much detail you want. Learning preferences also lets you change models and selection tools.'},
-    {target: targets.choose, title: 'Start with a passage', text: 'Highlight a passage and select Explain this. For a keyboard preview, use Choose a paragraph.'},
     {target: targets.study, title: 'Keep learning', text: 'Open Study tools for quizzes and flashcards. Find reading marks and badges in My progress. Guides is always available.'},
   ];
   let index = 0;

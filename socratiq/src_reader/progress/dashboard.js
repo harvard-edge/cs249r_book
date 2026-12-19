@@ -1,3 +1,4 @@
+import {withProgressLock} from './ledger.mjs';
 import {mountBackup} from './backup.js';
 import {medalIcon} from './medals.js';
 import {showGuide} from '../guides.js';
@@ -34,7 +35,7 @@ dialog.sq-panel {
 .sq-panel .sq-dash-board {border:1px solid var(--line);border-radius:12px;padding:0 14px;margin:12px 0 10px}
 .sq-panel .sq-dash-board>summary {padding:12px 0;font-size:15px}
 .sq-panel .sq-dash-board>summary span {float:right;color:var(--accent);font-size:13px;line-height:22px}
-.sq-panel .sq-dash-next {padding:12px 0 0;font-size:14px;color:var(--muted)}
+.sq-panel .sq-dash-next {padding:0 0 14px;font-size:14px;color:var(--muted)}
 .sq-panel .sq-dash-next a {display:block;font-size:15px;line-height:1.4;margin:4px 0 0;text-decoration:underline;text-underline-offset:3px;color:var(--accent)!important;font-weight:650}
 .sq-panel .sq-award {display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
 .sq-panel .sq-award small,.sq-panel .sq-dash-note {display:block;font-size:13px;color:var(--muted)}
@@ -95,8 +96,8 @@ function streakLabel(stats) {
   return stats.xp + ' XP · ' + (stats.streak ? stats.streak + '-day streak' : 'Start a streak');
 }
 
-export function showDashboard({panel, open, volume, home, ledger, resume, refresh, reviewLink, ui}) {
-  const {stats, label, attempted, total, reviews, otherReviews, continuation} = refresh();
+export function showDashboard({panel, open, volume, home, chapters, ledger, resume, refresh, reviewLink, ui}) {
+  const {stats, label, attempted, total, reviews, otherReviews, continuation, practice} = refresh();
   const close = ui('button', 'sq-dash-btn', 'Close');
   close.onclick = () => panel.close();
   const head = ui('div', 'sq-dash-head sq-dash-row');
@@ -118,16 +119,17 @@ export function showDashboard({panel, open, volume, home, ledger, resume, refres
   hero.append(streak,
     ui('small', '', count(stats.read, 'section') + ' read · ' + count(stats.attempted, 'question') + ' practiced'));
   if (stats.best) hero.append(ui('span', 'sq-personal', 'Personal best · ' + count(stats.best, 'day')));
-  panel.append(hero);
 
   const next = ui('div', 'sq-dash-next');
   if (!home) next.append(ui('div', '', label + (total ? ' · ' + attempted + ' of ' + total + ' questions practiced' : '')));
   const saved = resume.load();
   const links = [...reviews.map(entry => reviewLink(entry)), ...otherReviews];
-  if (continuation) {
-    continuation.addEventListener('click', () => panel.close());
-    next.append(continuation);
-  } else if (saved && !links.length) links.push(saved);
+  const reading = continuation || saved;
+  for (const action of [reading, practice]) {
+    if (!action) continue;
+    action.addEventListener('click', () => panel.close());
+    next.append(action);
+  }
   if (links.length) {
     const more = ui('details', 'sq-dash-more');
     more.append(ui('summary', '', 'More to review (' + (links.length - 1) + ')'));
@@ -136,13 +138,26 @@ export function showDashboard({panel, open, volume, home, ledger, resume, refres
       (i ? more : next).append(link);
     }
     if (links.length > 1) next.append(more);
-  } else if (!continuation) {
-    const back = ui('button', 'sq-dash-btn', home ? 'Choose a chapter' : 'Return to chapter');
+  }
+  if (home && !reading && chapters.size) {
+    // Quarto's sidebar may be collapsed. Surface the actual links here
+    // instead of closing the dialog and hoping the learner finds the menu.
+    const choose = ui('details', 'sq-dash-more');
+    choose.append(ui('summary', '', 'Choose a chapter'));
+    for (const {title, href} of chapters.values()) {
+      const item = ui('a', '', title);
+      item.href = href;
+      item.onclick = () => panel.close();
+      choose.append(item);
+    }
+    next.append(choose);
+  } else if (!reading && !links.length && !practice) {
+    const back = ui('button', 'sq-dash-btn', home ? 'Return to book' : 'Return to chapter');
     back.onclick = () => panel.close();
     back.style.marginTop = '6px';
     next.append(back);
   }
-  panel.append(next);
+  panel.append(next, hero);
 
   const league = ui('details', 'sq-dash-more sq-dash-board');
   const host = ui('div', '');
@@ -169,14 +184,17 @@ export function showDashboard({panel, open, volume, home, ledger, resume, refres
 
   const rules = ui('details', 'sq-dash-more');
   rules.append(ui('summary', '', 'How XP and streaks work'), ui('p', '',
-    'Earn 10 XP for each new section marked read and 5 XP for each first attempt, including self-assessments. Earn 5 more once per question by resolving a mistake on a later day. Earn XP each day to keep your streak going.'));
+    'Earn 10 XP for each new section marked read and 5 XP for each first attempt, including self-assessments. Earn 5 more once per question for recalling or answering it correctly on a later day. Earn XP each day to keep your streak going.'));
   const clear = ui('button', 'sq-dash-btn sq-reset', 'Reset volume progress');
-  clear.onclick = () => {
+  clear.onclick = async () => {
     if (!confirm('Erase reading progress, bookmarks, badges, streak and friends board for this volume in this browser? Study tools history will stay.')) return;
-    const cleared = ledger.reset();
-    const bookmarkCleared = resume.save(null);
-    const leagueCleared = clearLeague(volume);
-    if (!cleared || !leagueCleared || !bookmarkCleared) alert('Browser storage unavailable. Some saved progress may remain.');
+    const cleared = await withProgressLock(() => {
+      const reset = ledger.reset();
+      const bookmarkCleared = resume.save(null);
+      return reset && bookmarkCleared;
+    });
+    const leagueCleared = await clearLeague(volume);
+    if (!cleared || !leagueCleared) alert('Browser storage unavailable. Some saved progress may remain.');
     location.reload();
   };
   const note = ledger.persistent ? 'Saved in this browser.' : 'Storage unavailable. Progress lasts only on this page.';

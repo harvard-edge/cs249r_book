@@ -4,7 +4,7 @@ import argparse
 import re
 from pathlib import Path
 
-from deploy_component import FILES, directory, read_release, require
+from deploy_component import BUNDLES, directory, read_release, require, unpinned_pair
 
 EMBED = Path("shared/assets/scripts/socratiq")
 
@@ -18,18 +18,23 @@ def preserve(active, incoming):
     manifest = directory(source, Path("release.json"))
     # Only the component promotion workflow may establish a new pin.
     require(not directory(target, Path("release.json")).exists(), "Book contains a release pin")
-    if not manifest.exists():
+    if manifest.exists():
+        version, payload = read_release(source, allow_extra=True)
+    elif any(directory(source, Path(name)).exists() for name in BUNDLES):
+        # A routine book build must not promote an unreviewed component
+        # before the first browser release has established its manifest.
+        version, payload = "unversioned", unpinned_pair(source)
+    else:
         return None
 
-    version, payload = read_release(source, allow_extra=True)
-    for name in FILES:
+    for name in payload:
         path = directory(target, Path(name))
         if path.exists():
             require(path.is_file() and path.stat().st_nlink == 1, f"Invalid destination {path}")
     target.mkdir(parents=True, exist_ok=True)
-    for name in FILES:
-        (target / name).write_bytes(payload[name])
-    require(read_release(target, allow_extra=True)[1] == payload, "Release copy mismatch")
+    for name, contents in payload.items():
+        (target / name).write_bytes(contents)
+        require((target / name).read_bytes() == contents, "Release copy mismatch")
     return version
 
 

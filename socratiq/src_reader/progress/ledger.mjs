@@ -18,15 +18,91 @@ function browserStorage() {
   try { return globalThis.localStorage; } catch { return null; }
 }
 
+// One origin-wide lock covers single-volume changes and multi-volume restores.
+// Keep callbacks synchronous. Nested ledger operations in a UI action already
+// hold the lock. On hosts without Web Locks we retain same-tab functionality.
+let writing = false;
+export function withProgressLock(change) {
+  if (writing) return change();
+  function run() {
+    writing = true;
+    try { return change(); } finally { writing = false; }
+  }
+  let locks;
+  try { locks = globalThis.navigator?.locks; } catch { return run(); }
+  if (!locks?.request || !globalThis.window) return run();
+  let entered = false;
+  return locks.request('socratiq-progress-v1', async () => {
+    entered = true;
+    const result = run();
+    // WebKit can coalesce storage changes within a task. Keep the lock
+    // through the writer's next turn so it flushes before a queued reader.
+    await new Promise(resolve => setTimeout(resolve, 16));
+    return result;
+  }).catch(error => {
+    // Sandboxed browsers may expose locks but deny access. Never replay
+    // a callback that started and threw after changing a record.
+    if (entered) throw error;
+    return run();
+  });
+}
+
+function earlier(a, b) {
+  return a == null ? b : b == null ? a : Math.min(a, b);
+}
+
+// Older records used the full deployment path. A mirror and its root book
+// share a ledger, so resolve both to the current path before counting or
+// exporting. Distinct aliases can be merged. Exact duplicates remain invalid.
+export function rebaseSections(rows, volume, prefix) {
+  const names = new Set();
+  const result = new Map();
+  const segment = '/' + volume + '/';
+  for (const row of rows) {
+    if (typeof row?.key !== 'string' || names.has(row.key)) return rows;
+    names.add(row.key);
+    const start = row.key.indexOf(segment);
+    const key = start < 0 ? row.key : prefix + row.key.slice(start);
+    const previous = result.get(key);
+    if (!previous) {
+      result.set(key, {...row, key});
+      continue;
+    }
+    if (!Array.isArray(previous.items) || !Array.isArray(row.items)) return rows;
+    previous.read ||= row.read;
+    previous.firstRead = earlier(previous.firstRead, row.firstRead);
+    if (!previous.title && row.title) previous.title = row.title;
+    const items = new Map(previous.items.map(item => [item?.key, item]));
+    if (items.size !== previous.items.length ||
+        new Set(row.items.map(item => item?.key)).size !== row.items.length) return rows;
+    for (const item of row.items) {
+      const old = items.get(item?.key);
+      if (!old) items.set(item?.key, item);
+      else {
+        // Keep unresolved work if histories disagree. A reveal should never
+        // override an attempt, and each first attempt or recovery counts once.
+        const chosen = old.result === 'missed' || item.result === 'reviewed' ? old : item;
+        items.set(item.key, {...chosen,
+          firstAttempt: earlier(old.firstAttempt, item.firstAttempt),
+          recovery: earlier(old.recovery, item.recovery) ?? null,
+          lastMiss: chosen.result === 'missed' && (old.lastMiss != null || item.lastMiss != null)
+            ? Math.max(old.lastMiss ?? 0, item.lastMiss ?? 0) : null});
+      }
+    }
+    previous.items = [...items.values()];
+  }
+  return [...result.values()];
+}
+
 // Keep readable activity available on this page. If anything could not be
 // decoded, a later write would discard the original records, so stop saving.
-function decode(raw, damaged) {
+function decode(raw, damaged, volume, prefix) {
   const sections = new Map();
   if (raw === null) return sections;
   let entries;
   try { entries = JSON.parse(raw); } catch { damaged(); return sections; }
   if (!Array.isArray(entries)) { damaged(); return sections; }
-  for (const entry of entries) {
+  for (const entry of rebaseSections(entries, volume, prefix)) {
     if (typeof entry?.key !== 'string' || !Array.isArray(entry.items) || sections.has(entry.key)) {
       damaged();
       continue;
@@ -41,6 +117,7 @@ function decode(raw, damaged) {
         continue;
       }
       items.set(item.key, {key: item.key, result: item.result,
+        ...(validDay(item.recheckAfter) ? {recheckAfter: item.recheckAfter} : {}),
         ...(item.inactive === true ? {inactive: true} : {}),
         firstAttempt: item.result === 'reviewed' ? null : item.firstAttempt,
         lastMiss: item.result === 'missed' && validDay(item.lastMiss) ? item.lastMiss : null,
@@ -106,6 +183,7 @@ function summarize(sections, today) {
 // another tab's progress. Keep working in memory if the browser blocks writes.
 export function createLedger(volume, {storage = browserStorage(), now = () => new Date()} = {}) {
   const key = 'socratiq_ledger_v1:' + volume;
+  const prefix = (globalThis.location?.pathname ?? '').split('/' + volume + '/')[0];
   let persistent = Boolean(storage);
   let cached = null;
   let sections = new Map();
@@ -115,7 +193,7 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
     try {
       const raw = storage.getItem(key);
       if (raw !== cached) {
-        sections = decode(raw, () => { persistent = false; });
+        sections = decode(raw, () => { persistent = false; }, volume, prefix);
         cached = raw;
       }
     } catch { persistent = false; }
@@ -123,6 +201,7 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
   refresh();
 
   function update(sectionKey, change) {
+    if (!writing) return withProgressLock(() => update(sectionKey, change));
     refresh();
     const section = sections.get(sectionKey) ??
       {key: sectionKey, read: false, firstRead: null, items: new Map()};
@@ -144,7 +223,7 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
       return {read: section?.read ?? false, answers};
     },
     mark(sectionKey, read) {
-      update(sectionKey, section => {
+      return update(sectionKey, section => {
         if (typeof read !== 'boolean' || section.read === read) return false;
         section.read = read;
         if (read) section.firstRead ??= localDay(now());
@@ -158,10 +237,10 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
     reconcileQuestions(sectionKey, keys) {
       if (!keys.length) return;
       const active = new Set(keys);
-      update(sectionKey, section => {
+      return update(sectionKey, section => {
         let changed = false;
         for (const item of section.items.values()) {
-          if (item.result !== 'missed' || item.key === 'recall') continue;
+          if (item.result === 'reviewed' || item.key === 'recall') continue;
           const inactive = !active.has(item.key);
           if (inactive === Boolean(item.inactive)) continue;
           if (inactive) item.inactive = true;
@@ -171,6 +250,21 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
         return changed;
       });
     },
+    // Offer one voluntary return per section. A miss has its own review link.
+    rechecks() {
+      refresh();
+      const today = localDay(now());
+      const tasks = [];
+      for (const section of sections.values()) {
+        for (const item of section.items.values()) {
+          if (item.inactive || item.recovery !== null || !['correct', 'practice'].includes(item.result)) continue;
+          if (today <= (item.recheckAfter ?? item.firstAttempt)) continue;
+          tasks.push({key: section.key, title: section.title, itemKey: item.key});
+          break;
+        }
+      }
+      return tasks;
+    },
     pending() {
       refresh();
       return [...sections.values()].filter(s => [...s.items.values()].some(item => item.result === 'missed' && !item.inactive))
@@ -178,23 +272,25 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
     },
     answer(sectionKey, itemKey, result, title = '') {
       if (!outcomes.has(result)) return;
-      update(sectionKey, section => {
+      return update(sectionKey, section => {
         if (title) section.title = title.slice(0, 160);
         const previous = section.items.get(itemKey);
         // Looking at the answer later cannot erase a past attempt.
         if (previous && result === 'reviewed') return false;
         const today = localDay(now());
         const lastMiss = result === 'missed' ? today : null;
-        if (previous?.result === result && previous.lastMiss === lastMiss) return false;
         const firstAttempt = result === 'reviewed' ? null : previous?.firstAttempt ?? today;
-        // A new miss restarts the wait. Older ledgers lack the miss date,
-        // so do not infer it from a question's initial attempt.
+        // A first-try success and an immediate correction deserve the same
+        // opportunity to practice later. Keep the existing recovery field
+        // so prior bonuses survive upgrades and each question earns it once.
+        const success = result === 'correct' || result === 'practice';
         let recovery = previous?.recovery ?? null;
-        if ((result === 'correct' || result === 'practice') && previous?.result === 'missed'
-            && previous.lastMiss !== null && today > previous.lastMiss && today > firstAttempt) {
-          recovery ??= today;
-        }
-        section.items.set(itemKey, {key: itemKey, result, firstAttempt, lastMiss, recovery});
+        const after = previous?.result === 'missed' ? previous.lastMiss : previous?.recheckAfter ?? firstAttempt;
+        if (success && after !== null && today > after && today > firstAttempt) recovery ??= today;
+        if (previous?.result === result && previous.lastMiss === lastMiss && previous.recovery === recovery) return false;
+        const item = {key: itemKey, result, firstAttempt, lastMiss, recovery};
+        if (success && !recovery && today > firstAttempt) item.recheckAfter = today;
+        section.items.set(itemKey, item);
         return true;
       });
     },
@@ -203,6 +299,7 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
       return summarize(sections, localDay(now()));
     },
     reset() {
+      if (!writing) return withProgressLock(() => this.reset());
       sections.clear();
       cached = null;
       try { storage.removeItem(key); persistent = true; } catch { persistent = false; }

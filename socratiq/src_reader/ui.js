@@ -195,7 +195,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         </section>
         <div class="reader-instruction">
           <strong>Select a passage to begin.</strong>
-          Highlight text in the book, then choose “Explain this” or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>. With a keyboard, use “Choose a paragraph” and the arrow keys.
+          Choose a paragraph to preview, or highlight text and select “Explain this.”<span class="reader-keyboard-tip"> For a selection, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>.</span>
           <button class="reader-choose" type="button">Choose a paragraph</button>
         </div>
         <div class="reader-thread" role="log" aria-label="Explanation conversation" aria-live="off"></div>
@@ -563,6 +563,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   studyButton.addEventListener('click', async () => {
     if (studyBusy || studyActive || typeof onOpenStudy !== 'function') return;
+    let needsReload = false;
     studyBusy = true;
     studyButton.disabled = true;
     studyStatus.textContent = 'Loading study tools…';
@@ -575,13 +576,16 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     try {
       await onOpenStudy();
       if (!destroyed) suspendForStudy();
-    } catch {
+    } catch (error) {
       if (destroyed) return;
-      studyStatus.textContent = 'Study tools could not open. Check your connection and try again.';
-      studyButton.textContent = 'Retry study tools';
+      needsReload = error?.cause === 'study-version';
+      studyStatus.textContent = needsReload
+        ? 'This reader and Study tools are different versions. Reload the page to update both.'
+        : 'Study tools could not open. Check your connection and try again.';
+      studyButton.textContent = needsReload ? 'Study tools' : 'Retry study tools';
     } finally {
       studyBusy = false;
-      studyButton.disabled = false;
+      studyButton.disabled = needsReload;
     }
   });
 
@@ -616,6 +620,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     shell, host, captureParagraph,
     onPick(source) {
       setActiveSource(source);
+      preferencesControl.open = false;
       openPanel('picker');
       if (!visibleTurns) status.textContent = 'Passage ready. Choose Explain passage or ask a question.';
     },
@@ -770,6 +775,14 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         // Reading an explanation on touch should not open the software keyboard unless Ask… was explicitly chosen.
         const target = !input.disabled && (focusInput || !window.matchMedia('(pointer: coarse)').matches)
           ? input : readerBody;
+        // The preview lives in a nested scroller. Keep the action in reach
+        // without scrolling the book away from the selected paragraph.
+        if (origin === 'picker' && !explainButton.hidden) {
+          const body = readerBody.getBoundingClientRect();
+          const source = sourceCard.getBoundingClientRect();
+          const action = explainButton.getBoundingClientRect();
+          readerBody.scrollTop += Math.max(source.top - body.top, action.bottom - body.bottom + 8);
+        }
         target.focus({ preventScroll: true });
       }
       else if (!panel.hidden) closeButton.focus({ preventScroll: true });
@@ -787,7 +800,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     launcher.hidden = false;
     launcher.setAttribute('aria-expanded', 'false');
     hideSelectionAction();
-    if (restoreFocus) requestAnimationFrame(() => launcher.focus({ preventScroll: true }));
+    if (restoreFocus) requestAnimationFrame(() => environment.focusLauncher());
   }
 
   function handleEscape(event) {

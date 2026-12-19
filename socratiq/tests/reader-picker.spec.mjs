@@ -17,7 +17,7 @@ test('tap a paragraph previews it without changing selection or sending until as
   await page.screenshot({path: info.outputPath('choosing-phone.png')});
   await page.locator('#passage').tap();
   await expect(page.locator('.reader-quote')).toContainText('Memory bandwidth');
-  await expect(page.getByRole('button', {name: 'Explain passage', exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Explain passage', exact: true})).toBeInViewport({ratio: 1});
   expect(requests).toHaveLength(0);
   expect(await page.evaluate(() => getSelection().toString())).toBe('');
   await page.screenshot({path: info.outputPath('preview-phone.png')});

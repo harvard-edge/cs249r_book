@@ -22,6 +22,7 @@ async function save(page) {
 async function read(page, path = chapter) {
   await page.goto(path);
   await page.getByRole('button', {name: 'Mark as read'}).first().click();
+  await expect(page.getByRole('button', {name: 'Mark as unread', exact: true}).first()).toBeVisible();
 }
 
 test('download, erase site data and selectively restore marks, practice, badges and resume', async ({page}) => {
@@ -206,4 +207,57 @@ test('blocked reads disable both backup actions and explain why', async ({page})
   await expect(page.getByRole('button', {name: 'Download backup'})).toBeDisabled();
   await expect(page.getByLabel('Choose backup')).toBeDisabled();
   await expect(page.locator('.sq-backup [role=status]')).toContainText('storage is unavailable');
+});
+
+test('simultaneous writes and a reset share the same progress lock across tabs', async ({page, context}) => {
+  const other = await context.newPage();
+  const tabs = [page, other];
+  await Promise.all(tabs.map(async tab => {
+    await tab.goto('/vol1/');
+    await tab.evaluate(async () => {
+      const {createLedger} = await import('/ledger.mjs');
+      window.ledger = createLedger('vol1');
+    });
+  }));
+  // Hold the lock until both tabs have queued their edits. A stale read before
+  // the lock would cause one to replace the other's section on release.
+  await page.evaluate(() => new Promise(ready => {
+    navigator.locks.request('socratiq-progress-v1', () => new Promise(release => {
+      window.release = release;
+      ready();
+    }));
+  }));
+  await Promise.all(tabs.map((tab, i) => tab.evaluate(n => {
+    window.pending = window.ledger.mark('/vol1/progress/#sec-' + n, true);
+  }, i)));
+  await expect.poll(() => page.evaluate(async () => (await navigator.locks.query()).pending
+    .filter(lock => lock.name === 'socratiq-progress-v1').length)).toBe(2);
+  await page.evaluate(() => window.release());
+  await Promise.all(tabs.map(tab => tab.evaluate(() => window.pending)));
+  await expect.poll(() => page.evaluate(() => window.ledger.stats().read)).toBe(2);
+  await other.evaluate(() => window.ledger.reset());
+  await expect.poll(() => page.evaluate(() => window.ledger.stats().read)).toBe(0);
+});
+
+test('a root and its legacy mirror share section credit and export one recoverable record', async ({page}) => {
+  await page.goto('/vol1/');
+  await page.evaluate(() => {
+    const key = '/vol1/progress/#sec-inversion';
+    const read = {key, read: true, firstRead: 1000, items: []};
+    const missed = {key: 'q-a', result: 'missed', firstAttempt: 1002, lastMiss: 1002};
+    localStorage.setItem('socratiq_ledger_v1:vol1', JSON.stringify([
+      {...read, items: [{key: 'q-a', result: 'correct', firstAttempt: 1001}]},
+      {...read, key: '/preview' + key, firstRead: 1002, items: [missed]},
+    ]));
+  });
+  await page.reload();
+  await expect(page.locator('.sq-activity')).toHaveText('15 XP');
+  await openBackup(page);
+  const data = await save(page);
+  expect(data.volumes[0].sections).toMatchObject([{
+    key: '/vol1/progress/#sec-inversion', firstRead: 1000, read: true,
+    items: [{key: 'q-a', result: 'missed', firstAttempt: 1001, lastMiss: 1002}],
+  }]);
+  await choose(page, data);
+  await expect(restore(page)).toBeVisible();
 });

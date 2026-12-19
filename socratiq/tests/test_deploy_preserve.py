@@ -39,8 +39,13 @@ class PreserveTest(unittest.TestCase):
         self.assertIsNone(preserve(self.active, self.incoming))
         self.source.mkdir(parents=True)
         (self.source / "reader.js").write_text("old")
-        self.assertIsNone(preserve(self.active, self.incoming))
+        with self.assertRaisesRegex(ValueError, "Invalid destination"):
+            preserve(self.active, self.incoming)
         self.assertEqual((self.target / "reader.js").read_text(), "book")
+        (self.source / "study.js").write_text("old-study")
+        self.assertEqual(preserve(self.active, self.incoming), "unversioned")
+        self.assertEqual((self.target / "reader.js").read_text(), "old")
+        self.assertEqual((self.target / "study.js").read_text(), "old-study")
         self.assertFalse((self.target / "release.json").exists())
 
     def test_active_rollback_wins_over_newer_archive(self):

@@ -9,10 +9,10 @@ const milestones = {
   'Curious': 'Tried my first self-check',
   'On a roll': 'Earned XP three days in a row',
   'In practice': 'Practiced ten different questions',
-  'Second look': 'Returned to solve a missed question',
+  'Second look': 'Came back for a successful recheck',
   'Spaced out': 'Practiced on four different days',
   'Connections': 'Practiced across three chapters',
-  'Comeback': 'Resolved mistakes on three different days',
+  'Comeback': 'Completed rechecks on three different days',
   'Deep practice': 'Practiced 25 different questions',
 };
 

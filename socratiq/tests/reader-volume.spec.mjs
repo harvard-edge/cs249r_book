@@ -10,6 +10,7 @@ test('an unpublished volume under a mirror prefix keeps local identity across th
   await page.goto(path);
   await expect(page.locator('.reader-shell')).toHaveAttribute('data-volume', 'vol5');
   await page.getByRole('button', {name:'Mark as read', exact:true}).first().click();
+  await expect(page.getByRole('button', {name: 'Mark as unread', exact: true}).first()).toBeVisible();
   const activity = await page.evaluate(async () => {
     const {captureParagraph} = await import('/context.js');
     return {
