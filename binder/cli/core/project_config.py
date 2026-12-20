@@ -15,6 +15,7 @@ from typing import Any, Mapping
 import yaml
 
 PROJECT_CONFIG_REL_PATH = Path("books/config/binder/binder.yaml")
+SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset({1})
 DEFAULT_PROJECT_TITLE = "Machine Learning Systems"
 DEFAULT_BOOKS_DIR = Path("books")
 DEFAULT_VOLUME_NAMES: tuple[str, ...] = ("vol1", "vol2", "vol3", "vol4")
@@ -104,6 +105,7 @@ class ProjectConfig:
     bibliography_paths: Mapping[str, Path] = field(
         default_factory=lambda: dict(DEFAULT_BIBLIOGRAPHY_PATHS)
     )
+    schema_version: int = 1
 
 
 def default_repo_root() -> Path:
@@ -132,9 +134,30 @@ def _load_cached(resolved_root: Path) -> ProjectConfig:
         return ProjectConfig(repo_root=resolved_root, config_path=None)
 
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-    data = yaml.load(cfg_path.read_text(encoding="utf-8"), Loader=loader) or {}
-    if not isinstance(data, dict):
+    data = yaml.load(cfg_path.read_text(encoding="utf-8"), Loader=loader)
+    if data is None:
         data = {}
+    if not isinstance(data, dict):
+        raise ValueError(
+            f"{cfg_path} must be a YAML mapping (got {type(data).__name__})."
+        )
+
+    raw_version = data.get("schema_version")
+    if raw_version is None:
+        raise ValueError(
+            f"{cfg_path} is missing required 'schema_version' "
+            f"(supported: {sorted(SUPPORTED_SCHEMA_VERSIONS)})."
+        )
+    if isinstance(raw_version, bool) or not isinstance(raw_version, int):
+        raise ValueError(
+            f"{cfg_path} has non-integer 'schema_version': {raw_version!r} "
+            f"(supported: {sorted(SUPPORTED_SCHEMA_VERSIONS)})."
+        )
+    if raw_version not in SUPPORTED_SCHEMA_VERSIONS:
+        raise ValueError(
+            f"{cfg_path} declares unsupported schema_version={raw_version!r} "
+            f"(supported: {sorted(SUPPORTED_SCHEMA_VERSIONS)})."
+        )
 
     project_section = data.get("project") if isinstance(data.get("project"), dict) else {}
     raw_title = project_section.get("title")
@@ -182,6 +205,7 @@ def _load_cached(resolved_root: Path) -> ProjectConfig:
         project_title=project_title,
         books_dir=books_dir,
         bibliography_paths=bibliography_paths,
+        schema_version=raw_version,
     )
 
 

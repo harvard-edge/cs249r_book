@@ -1,4 +1,4 @@
-"""Unit tests for binder.cli.checks.binder_boundary (5 boundary invariants + CLI wiring)."""
+"""Unit tests for binder.cli.checks.binder_boundary (6 boundary invariants + CLI wiring)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ import pytest
 from binder.cli.checks.binder_boundary import (
     ALLOWED_BINDER_DATA_FILES,
     FORBIDDEN_TRACKED_PREFIXES,
+    PRIVACY_FORBIDDEN_TOKENS,
+    PRIVACY_SCAN_EXCLUDED_FILES,
     REPO2DOCKER_CONFLICT_FILES,
     run_boundary,
 )
@@ -255,6 +257,153 @@ def test_invariant_e_flags_missing_binder_yaml_when_books_config_exists(tmp_path
     violations = run_boundary(repo)
     assert any(
         v.code == "BINDER-BOUND-005" and v.file == PROJECT_CONFIG_REL_PATH.as_posix()
+        for v in violations
+    )
+
+
+@pytest.mark.parametrize(
+    ("header", "expected_substr"),
+    [
+        ("", "missing required 'schema_version'"),
+        ("schema_version: 99\n", "Unsupported 'schema_version'"),
+        ('schema_version: "1"\n', "Invalid 'schema_version'"),
+        ("schema_version: true\n", "Invalid 'schema_version'"),
+    ],
+)
+def test_invariant_e_validates_schema_version(
+    tmp_path: Path, header: str, expected_substr: str
+) -> None:
+    repo = _make_clean_fixture(tmp_path)
+    cfg = repo / PROJECT_CONFIG_REL_PATH
+    cfg.write_text(
+        header
+        + "paths:\n"
+        + "  rules_dir: books/config/binder/rules\n"
+        + "  baselines_dir: books/config/binder/baselines\n"
+        + "  lycheeignore: books/config/.lycheeignore\n"
+        + "  epoch_sustainability_manifest: books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json\n",
+        encoding="utf-8",
+    )
+
+    violations = run_boundary(repo)
+    bound_e = [v for v in violations if v.code == "BINDER-BOUND-005"]
+    assert any(expected_substr in v.message for v in bound_e)
+
+
+def test_invariant_e_checks_bibliography_inbox_positive_and_negative(tmp_path: Path) -> None:
+    repo = _make_clean_fixture(tmp_path)
+    (repo / "bibs").mkdir()
+    (repo / "bibs" / "references.bib").write_text("", encoding="utf-8")
+    (repo / "bibs" / "manifest.json").write_text("{}\n", encoding="utf-8")
+    (repo / "bibs" / "inbox.bib").write_text("", encoding="utf-8")
+
+    cfg = repo / PROJECT_CONFIG_REL_PATH
+    base_cfg = cfg.read_text(encoding="utf-8")
+    cfg.write_text(
+        base_cfg
+        + "project:\n"
+        + "  books_dir: books\n"
+        + "  bibliography:\n"
+        + "    master: bibs/references.bib\n"
+        + "    manifest: bibs/manifest.json\n"
+        + "    inbox: bibs/inbox.bib\n",
+        encoding="utf-8",
+    )
+    assert run_boundary(repo) == []
+
+    # Removing inbox triggers BINDER-BOUND-005 specifically for project.bibliography.inbox
+    (repo / "bibs" / "inbox.bib").unlink()
+    violations = run_boundary(repo)
+    bound_e = [v for v in violations if v.code == "BINDER-BOUND-005"]
+    assert len(bound_e) == 1
+    assert "project.bibliography.inbox" in bound_e[0].message
+
+
+def test_invariant_e_rejects_absolute_parent_traversal_and_symlink_escape(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "outside_secret.txt"
+    outside.write_text("outside\n", encoding="utf-8")
+
+    repo = _make_clean_fixture(tmp_path / "repo")
+    symlink_escape = repo / "books" / "escape_link.txt"
+    symlink_escape.symlink_to(outside)
+
+    cfg = repo / PROJECT_CONFIG_REL_PATH
+    cfg.write_text(
+        "schema_version: 1\n"
+        "project:\n"
+        "  books_dir: ../outside_books\n"
+        "  bibliography:\n"
+        f"    inbox: {outside.resolve()}\n"
+        "paths:\n"
+        "  rules_dir: books/config/binder/rules\n"
+        "  baselines_dir: books/config/binder/baselines\n"
+        "  lycheeignore: ../outside_secret.txt\n"
+        "  epoch_sustainability_manifest: books/escape_link.txt\n",
+        encoding="utf-8",
+    )
+
+    violations = run_boundary(repo)
+    bound_e = [v for v in violations if v.code == "BINDER-BOUND-005"]
+    msgs = [v.message for v in bound_e]
+    assert any("project.books_dir" in m and "escapes" in m for m in msgs)
+    assert any("project.bibliography.inbox" in m and "not absolute" in m for m in msgs)
+    assert any("lycheeignore" in m and "escapes" in m for m in msgs)
+    assert any("epoch_sustainability_manifest" in m and "escapes" in m for m in msgs)
+
+
+# ---------------------------------------------------------------------------
+# Invariant (f): Public privacy guard under binder/ (BINDER-BOUND-006)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("token", PRIVACY_FORBIDDEN_TOKENS)
+def test_invariant_f_flags_private_ai_config_references(
+    tmp_path: Path, token: str
+) -> None:
+    repo = _make_clean_fixture(tmp_path)
+    leaked = repo / "binder" / "cli" / "leaked_module.py"
+    leaked.write_text(
+        '"""Module docstring."""\n'
+        "VALUE = 1\n"
+        f"# See {token} for private notes\n",
+        encoding="utf-8",
+    )
+
+    violations = run_boundary(repo)
+    bound_f = [v for v in violations if v.code == "BINDER-BOUND-006"]
+    assert len(bound_f) == 1
+    assert bound_f[0].file == "binder/cli/leaked_module.py"
+    assert bound_f[0].line == 3
+
+
+def test_invariant_f_respects_git_tracking_exclusions_and_binary_files(
+    tmp_path: Path,
+) -> None:
+    repo = _make_clean_fixture(tmp_path, init_git=True)
+
+    # Untracked local scratch file is not scanned in a git repo
+    untracked = repo / "binder" / "scratch_note.py"
+    untracked.write_text("# .claude/rules/private.md\n", encoding="utf-8")
+    assert run_boundary(repo) == []
+
+    # Self-excluded guard/test modules may name the patterns they ban
+    for excl in PRIVACY_SCAN_EXCLUDED_FILES:
+        p = repo / excl
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text('# Guards against .claude/ and AIConfigs and CLAUDE.md\n', encoding="utf-8")
+    # Binary files (NUL bytes or binary suffix) are skipped cleanly
+    binary_file = repo / "binder" / "icon.png"
+    binary_file.write_bytes(b"\x89PNG\r\n\x1a\n\x00.claude/AIConfigs")
+    subprocess.run(["git", "add", *PRIVACY_SCAN_EXCLUDED_FILES, "binder/icon.png"], cwd=repo, check=True)
+    assert run_boundary(repo) == []
+
+    # Tracking a leaked text file immediately fails BINDER-BOUND-006
+    subprocess.run(["git", "add", "binder/scratch_note.py"], cwd=repo, check=True)
+    violations = run_boundary(repo)
+    assert any(
+        v.code == "BINDER-BOUND-006" and v.file == "binder/scratch_note.py" and v.line == 1
         for v in violations
     )
 

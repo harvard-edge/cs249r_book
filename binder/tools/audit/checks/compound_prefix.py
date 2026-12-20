@@ -1,6 +1,6 @@
 """Check: pre-/non- compound prefix close-up.
 
-Rule: book-prose-merged.md section 10.8
+Rule: MIT Press style §10.8
 
 Close up to remove the hyphen — STRICT 6-term list (no extrapolation):
 
@@ -55,7 +55,7 @@ from audit.protected_contexts import (
 )
 
 CATEGORY = "compound-prefix-closeup"
-RULE = "book-prose-merged.md section 10.8"
+RULE = "MIT Press style §10.8"
 RULE_TEXT = (
     "Close up only the 6 listed pre-/non- forms; "
     "domain compounds (multi-/semi-/anti-) keep their hyphens"

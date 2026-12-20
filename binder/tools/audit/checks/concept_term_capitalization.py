@@ -1,6 +1,6 @@
 """Check: §10.3 concept terms must be lowercase in body prose.
 
-Rule: book-prose-merged.md section 10.3
+Rule: MIT Press style §10.3
 
     "Concept terms that are NOT proper nouns must be lowercase in body
     prose, even when they were capitalized in pre-round-1 drafts."
@@ -58,9 +58,11 @@ both pure string substitution after the exception checks.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
+import yaml
+
+from audit._project_config import REPO_ROOT, resolve_rule_path
 from audit.ledger import Issue, make_issue_id
 from audit.protected_contexts import (
     LineWalker,
@@ -79,7 +81,7 @@ from audit.protected_contexts import (
 from audit.protected_contexts import _ATTR_RE  # noqa: WPS437 (intentional)
 
 CATEGORY = "concept-term-capitalization"
-RULE = "book-prose-merged.md section 10.3"
+RULE = "MIT Press style §10.3"
 RULE_TEXT = "§10.3 concept terms must be lowercase in body prose"
 
 
@@ -97,10 +99,6 @@ RULE_TEXT = "§10.3 concept terms must be lowercase in body prose"
 #     of the distribution") in other senses.
 #   - "Machine Learning Operations": context-dependent with "MLOps"
 #     acronym form; best left as a subagent-lane category.
-
-import yaml
-
-from audit._project_config import REPO_ROOT, resolve_rule_path
 
 DATA_FILE = resolve_rule_path(REPO_ROOT, "concept_terms.yaml")
 if not DATA_FILE.is_file():

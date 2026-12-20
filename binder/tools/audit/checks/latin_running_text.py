@@ -1,6 +1,6 @@
 """Check: Latin abbreviations in running text (§10.6).
 
-Rule: book-prose-merged.md section 10.6
+Rule: MIT Press style §10.6
 
     "In running text, prefer English to Latin abbreviations":
 
@@ -52,7 +52,7 @@ from audit.protected_contexts import (
 )
 
 CATEGORY = "latin-running-text"
-RULE = "book-prose-merged.md section 10.6"
+RULE = "MIT Press style §10.6"
 RULE_TEXT = "Latin abbreviations (e.g., i.e., etc.) belong in parentheses; prefer English in running text"
 
 

@@ -19,6 +19,7 @@ from binder.cli.core.project_config import (
     DEFAULT_RULE_FILES,
     DEFAULT_VOLUME_NAMES,
     PROJECT_CONFIG_REL_PATH,
+    SUPPORTED_SCHEMA_VERSIONS,
     clear_project_config_cache,
     default_repo_root,
     load_project_config,
@@ -70,6 +71,8 @@ def test_load_project_config_from_live_repo() -> None:
     assert cfg.repo_root == repo
     assert cfg.config_path == repo / PROJECT_CONFIG_REL_PATH
     assert cfg.config_path.is_file()
+    assert SUPPORTED_SCHEMA_VERSIONS == {1}
+    assert cfg.schema_version == 1
     assert cfg.project_title == DEFAULT_PROJECT_TITLE
     assert resolve_books_dir(repo) == repo / DEFAULT_BOOKS_DIR
     assert cfg.rules_dir == DEFAULT_RULES_DIR
@@ -351,3 +354,29 @@ def test_config_manager_uses_resolved_books_dir_and_boundary_checks_project_path
     assert any("project.bibliography.manifest" in m and v.line == 7 for m, v in by_msg.items())
     assert not any("project.books_dir" in m for m in by_msg)
     clear_project_config_cache()
+
+
+@pytest.mark.parametrize(
+    ("yaml_text", "match"),
+    [
+        ("paths:\n  rules_dir: books/config/binder/rules\n", "missing required 'schema_version'"),
+        ("# empty config\n", "missing required 'schema_version'"),
+        ("schema_version: 99\n", "unsupported schema_version=99"),
+        ("schema_version: 0\n", "unsupported schema_version=0"),
+        ('schema_version: "1"\n', "non-integer 'schema_version'"),
+        ("schema_version: true\n", "non-integer 'schema_version'"),
+        ("- not-a-mapping\n", "must be a YAML mapping"),
+    ],
+)
+def test_load_project_config_rejects_invalid_schema_version(
+    tmp_path: Path, yaml_text: str, match: str
+) -> None:
+    clear_project_config_cache()
+    cfg_file = tmp_path / PROJECT_CONFIG_REL_PATH
+    cfg_file.parent.mkdir(parents=True)
+    cfg_file.write_text(yaml_text, encoding="utf-8")
+    try:
+        with pytest.raises(ValueError, match=match):
+            load_project_config(tmp_path)
+    finally:
+        clear_project_config_cache()

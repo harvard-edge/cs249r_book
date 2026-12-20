@@ -2,7 +2,7 @@ r"""Protected-context detection for the audit scanner.
 
 This module is the load-bearing safety layer of Pass 15. Every check function
 asks this module: "is this position safe to flag/edit?" The answer must
-mirror the rules in book-prose-merged.md sections 9 and 10.
+mirror the MIT Press and book style rules (sections 9 and 10).
 
 Two layers of protection:
 
@@ -33,17 +33,14 @@ bold); concept-term lowercase skips ALL of the above plus sentence start.
 Check functions ask only for the protections they need.
 
 References:
-- book-prose-merged.md section 10.3 (concept term exceptions)
-- book-prose-merged.md section 10.17 (lessons-learned safety patterns)
-- binder/tools/scripts/content/fix_capitalization.py (proven implementation)
-- binder/tools/scripts/content/fix_emdash.py (proven implementation)
-- binder/tools/scripts/content/fix_percent.py (proven implementation)
+- MIT Press style §10.3 (concept term exceptions)
+- MIT Press style §10.17 (protected-context safety patterns)
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Iterator
 
 
@@ -427,7 +424,7 @@ def inline_protected_spans(line: str) -> list[tuple[int, int]]:
     The result is sorted by start position and adjacent/overlapping spans
     are merged. Use `position_in_spans(pos, spans)` to test membership.
 
-    Order of operations matters per book-prose-merged.md section 10.17 #8:
+    Order of operations matters per MIT Press style §10.17 #8:
     "Stash code FIRST, then math, then refs, then index, then anchors,
     then HTML attrs — in that order, with non-greedy patterns." We do
     them all in one pass and merge, so order does not matter for the
@@ -578,7 +575,7 @@ def is_table_row(line: str) -> bool:
 def is_table_header_row(line: str) -> bool:
     """True if this line is a pipe-table row containing bold cells.
 
-    Per book-prose-merged.md section 6, table column headers are always
+    Per Book style §6, table column headers are always
     bold (`| **Column A** | **Column B** |`). The bulk-edit run that
     Pass 15 was created to prevent broke exactly these. We treat any
     pipe-table row with `**` as a header row to be safe.
@@ -596,7 +593,7 @@ def is_table_caption_line(line: str) -> bool:
 
     The caption begins with `:` followed by whitespace and a bold title
     span. This pattern is the canonical form used throughout the book
-    and is documented in book-prose-merged.md section 6 (Table
+    and is documented in Book style §6 (Table
     Formatting).
 
     Table captions are body prose rhetorically, but they follow a
@@ -613,7 +610,7 @@ def is_table_caption_line(line: str) -> bool:
 def is_section_header(line: str) -> bool:
     """True if this line is an ATX section header (# ... through ###### ...).
 
-    Per book-prose-merged.md section 10.9, H1/H2 use headline case (don't
+    Per MIT Press style §10.9, H1/H2 use headline case (don't
     lowercase concept terms in them) and H3+ use sentence case. The
     h3_titlecase check uses heading_level() to distinguish.
     """

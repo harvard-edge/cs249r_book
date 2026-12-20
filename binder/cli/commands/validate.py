@@ -4383,7 +4383,7 @@ class ValidateCommand:
         return _import_check_module("markup_checks").run_callout_schema(self, root)
 
     # ==================================================================
-    # MIT PRESS CHECKS (§10 of book-prose-merged.md)
+    # MIT Press style checks (§10)
     # ==================================================================
 
     def _run_mitpress_percent_in_captions(self, root: Path) -> ValidationRunResult:
@@ -7266,7 +7266,7 @@ class ValidateCommand:
     def _run_notation_forms(self, root: Path) -> ValidationRunResult:
         """Flag notation forms the Notation chapter rules out, inside math spans.
 
-        Settled in the 2026-10-01 notation pass (see .claude/rules/notations.md):
+        Settled in the 2026-10-01 notation specification:
         subscripts use \\text{} (not \\mathrm/\\rm), event probabilities use \\Pr
         and distributions lowercase p, big-O is \\mathcal{O}, transpose is ^T (vol4: ^\\top, D9), and
         grouped digits inside math use {,}. Skips Python cells, inline

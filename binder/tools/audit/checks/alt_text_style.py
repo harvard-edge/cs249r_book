@@ -1,6 +1,6 @@
 """Check: §10.12 alt-text must follow §10.3 concept-term rules.
 
-Rule: book-prose-merged.md section 10.12
+Rule: MIT Press style §10.12
 
     "Alt-text strings live inside `fig-alt="..."` attributes and are
     easy to forget during prose passes — but they ARE body prose for
@@ -54,7 +54,7 @@ from audit.ledger import Issue, make_issue_id
 from audit.protected_contexts import LineWalker
 
 CATEGORY = "alt-text-style"
-RULE = "book-prose-merged.md section 10.12"
+RULE = "MIT Press style §10.12"
 RULE_TEXT = "Alt-text strings must follow §10.3 concept-term lowercase rule"
 
 

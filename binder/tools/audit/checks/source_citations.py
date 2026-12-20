@@ -26,7 +26,7 @@ from audit.ledger import Issue, make_issue_id
 from audit.protected_contexts import LineWalker, is_python_chunk_option
 
 CATEGORY = "source-attribution"
-RULE = "book-prose-merged.md section 6 / source note hygiene"
+RULE = "Book style §6 / source note hygiene"
 RULE_TEXT = "Source notes should be capitalized, punctuated, and bracketed consistently"
 
 _ASTERISK_SOURCE_RE = re.compile(r"\*[Ss]ource:[^*]*\*")

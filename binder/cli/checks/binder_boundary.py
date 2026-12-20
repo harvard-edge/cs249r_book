@@ -1,10 +1,10 @@
-"""Boundary guardrail ensuring ``binder/`` stays project-agnostic compiler code.
+"""Boundary guardrail ensuring ``binder/`` stays book-compiler code free of book data.
 
 This powers::
 
     ./binder/binder check cli --scope boundary
 
-Enforces five fast (<50 ms) invariants separating the Binder compiler under
+Enforces six fast (<50 ms) invariants separating the Binder compiler under
 ``binder/`` from book-owned configuration, rules, baselines, and data under
 ``books/``:
 
@@ -19,9 +19,14 @@ Enforces five fast (<50 ms) invariants separating the Binder compiler under
       under ``binder/``.
   (d) No git-tracked files live under ``binder/tools/audit/artifacts/``,
       ``binder/tools/audit/out/``, or ``binder/.layout/``.
-  (e) Every path declared under ``paths:`` (and ``project.books_dir`` or
-      ``project.bibliography.{master,manifest}`` when declared) in
-      ``books/config/binder/binder.yaml`` exists on disk.
+  (e) ``books/config/binder/binder.yaml`` declares a supported integer
+      ``schema_version``, and every path declared under ``paths:`` (plus
+      ``project.books_dir`` and ``project.bibliography.{master,manifest,inbox}``
+      when declared) is repo-relative, stays inside the repository root, and
+      exists on disk.
+  (f) Public privacy guard under ``binder/``: tracked text files under
+      ``binder/`` (excluding self-referential guard/test modules) contain no
+      references to private AI configuration paths or instruction files.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ import yaml
 
 from binder.cli.core.project_config import (
     PROJECT_CONFIG_REL_PATH,
+    SUPPORTED_SCHEMA_VERSIONS,
     _LEGACY_BASELINE_PATHS,
     _LEGACY_MANIFEST_PATHS,
     _LEGACY_RULE_PATHS,
@@ -92,6 +98,48 @@ _WALK_SKIP_DIRS: frozenset[str] = frozenset({
     "__pycache__",
     "node_modules",
     ".cache",
+})
+
+PRIVACY_FORBIDDEN_TOKENS: tuple[str, ...] = (
+    ".claude",
+    ".aiconfigs",
+    "AIConfigs",
+    "book-prose-merged.md",
+    "CLAUDE.md",
+    "AGENTS.md",
+    "GEMINI.md",
+)
+
+_PRIVACY_FORBIDDEN_RE = re.compile(
+    "|".join(re.escape(tok) for tok in PRIVACY_FORBIDDEN_TOKENS),
+    re.IGNORECASE,
+)
+
+PRIVACY_SCAN_EXCLUDED_FILES: frozenset[str] = frozenset({
+    "binder/cli/checks/binder_boundary.py",
+    "binder/tests/test_binder_boundary.py",
+    "binder/tests/test_monorepo_boundaries.py",
+})
+
+_BINARY_SKIP_SUFFIXES: frozenset[str] = frozenset({
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".ico",
+    ".webp",
+    ".pdf",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".otf",
+    ".zip",
+    ".gz",
+    ".tar",
+    ".pyc",
+    ".so",
+    ".dylib",
+    ".vsix",
 })
 
 
@@ -195,7 +243,7 @@ def _path_present(path: Path) -> bool:
 
 
 def run_boundary_with_count(repo_root: Path) -> Tuple[List[Violation], int]:
-    """Validate all five Binder boundary invariants and return ``(violations, checked_count)``."""
+    """Validate all six Binder boundary invariants and return ``(violations, checked_count)``."""
     root = Path(repo_root).resolve()
     violations: List[Violation] = []
     checked = 0
@@ -221,7 +269,7 @@ def run_boundary_with_count(repo_root: Path) -> Tuple[List[Violation], int]:
                         context=rel,
                         suggestion=(
                             "Move book configuration/data under books/config/binder/ or books/, "
-                            "or add truly project-agnostic compiler metadata to "
+                            "or add compiler-owned metadata to "
                             "ALLOWED_BINDER_DATA_FILES in binder/cli/checks/binder_boundary.py."
                         ),
                     )
@@ -324,7 +372,7 @@ def run_boundary_with_count(repo_root: Path) -> Tuple[List[Violation], int]:
                     )
                     break
 
-    # (e) Every path declared under paths: in books/config/binder/binder.yaml exists on disk
+    # (e) Validate schema_version and declared paths in books/config/binder/binder.yaml
     cfg_path = root / PROJECT_CONFIG_REL_PATH
     cfg_rel = PROJECT_CONFIG_REL_PATH.as_posix()
     if cfg_path.is_file():
@@ -332,9 +380,11 @@ def run_boundary_with_count(repo_root: Path) -> Tuple[List[Violation], int]:
         raw_text = cfg_path.read_text(encoding="utf-8")
         raw_lines = raw_text.splitlines()
         loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        yaml_valid = True
         try:
-            data = yaml.load(raw_text, Loader=loader) or {}
+            loaded = yaml.load(raw_text, Loader=loader)
         except yaml.YAMLError as exc:
+            yaml_valid = False
             violations.append(
                 Violation(
                     file=cfg_rel,
@@ -345,7 +395,75 @@ def run_boundary_with_count(repo_root: Path) -> Tuple[List[Violation], int]:
                     suggestion=f"Fix YAML syntax in {cfg_rel}.",
                 )
             )
-            data = {}
+            loaded = {}
+
+        if yaml_valid and loaded is None:
+            data: object = {}
+        else:
+            data = loaded
+
+        if yaml_valid and not isinstance(data, dict):
+            violations.append(
+                Violation(
+                    file=cfg_rel,
+                    line=1,
+                    code="BINDER-BOUND-005",
+                    message=f"{cfg_rel} must be a YAML mapping (got {type(data).__name__}).",
+                    context=cfg_rel,
+                    suggestion=f"Declare top-level keys (including schema_version: 1) in {cfg_rel}.",
+                )
+            )
+            yaml_valid = False
+
+        if yaml_valid and isinstance(data, dict):
+            checked += 1
+            raw_version = data.get("schema_version")
+            version_line = _yaml_key_line(raw_lines, "schema_version", section="schema_version")
+            if raw_version is None:
+                violations.append(
+                    Violation(
+                        file=cfg_rel,
+                        line=version_line,
+                        code="BINDER-BOUND-005",
+                        message=(
+                            f"{cfg_rel} is missing required 'schema_version' "
+                            f"(supported: {sorted(SUPPORTED_SCHEMA_VERSIONS)})."
+                        ),
+                        context="schema_version:",
+                        suggestion=f"Add 'schema_version: 1' to {cfg_rel}.",
+                    )
+                )
+            elif isinstance(raw_version, bool) or not isinstance(raw_version, int):
+                violations.append(
+                    Violation(
+                        file=cfg_rel,
+                        line=version_line,
+                        code="BINDER-BOUND-005",
+                        message=(
+                            f"Invalid 'schema_version' in {cfg_rel}: expected integer in "
+                            f"{sorted(SUPPORTED_SCHEMA_VERSIONS)}, got {raw_version!r}."
+                        ),
+                        context=f"schema_version: {raw_version!r}",
+                        suggestion=f"Set 'schema_version: 1' in {cfg_rel}.",
+                    )
+                )
+            elif raw_version not in SUPPORTED_SCHEMA_VERSIONS:
+                violations.append(
+                    Violation(
+                        file=cfg_rel,
+                        line=version_line,
+                        code="BINDER-BOUND-005",
+                        message=(
+                            f"Unsupported 'schema_version' in {cfg_rel}: {raw_version!r} "
+                            f"(supported: {sorted(SUPPORTED_SCHEMA_VERSIONS)})."
+                        ),
+                        context=f"schema_version: {raw_version!r}",
+                        suggestion=(
+                            f"Set 'schema_version' to a supported version "
+                            f"({sorted(SUPPORTED_SCHEMA_VERSIONS)}) in {cfg_rel}."
+                        ),
+                    )
+                )
 
         def _check_declared_path(label: str, raw_val: object, line_no: int) -> None:
             nonlocal checked
@@ -380,6 +498,38 @@ def run_boundary_with_count(repo_root: Path) -> Tuple[List[Violation], int]:
                 )
                 return
             target = root / declared_path
+            try:
+                resolved_target = target.resolve()
+            except (OSError, RuntimeError):
+                violations.append(
+                    Violation(
+                        file=cfg_rel,
+                        line=line_no,
+                        code="BINDER-BOUND-005",
+                        message=(
+                            f"Path '{label}' declared in {cfg_rel} could not be resolved: "
+                            f"{declared!r}."
+                        ),
+                        context=f"{label}: {declared}",
+                        suggestion=f"Replace '{label}' in {cfg_rel} with a valid repo-relative path.",
+                    )
+                )
+                return
+            if not resolved_target.is_relative_to(root.resolve()):
+                violations.append(
+                    Violation(
+                        file=cfg_rel,
+                        line=line_no,
+                        code="BINDER-BOUND-005",
+                        message=(
+                            f"Path '{label}' declared in {cfg_rel} escapes the repository "
+                            f"root via parent-directory traversal or symlink: {declared!r}."
+                        ),
+                        context=f"{label}: {declared}",
+                        suggestion=f"Keep '{label}' inside the repository root in {cfg_rel}.",
+                    )
+                )
+                return
             if not target.exists():
                 violations.append(
                     Violation(
@@ -398,7 +548,7 @@ def run_boundary_with_count(repo_root: Path) -> Tuple[List[Violation], int]:
                     )
                 )
 
-        paths_section = data.get("paths") if isinstance(data, dict) else None
+        paths_section = data.get("paths") if yaml_valid and isinstance(data, dict) else None
         if paths_section is not None and not isinstance(paths_section, dict):
             violations.append(
                 Violation(
@@ -414,7 +564,7 @@ def run_boundary_with_count(repo_root: Path) -> Tuple[List[Violation], int]:
             for key, raw_val in paths_section.items():
                 _check_declared_path(str(key), raw_val, _yaml_key_line(raw_lines, str(key)))
 
-        project_section = data.get("project") if isinstance(data, dict) else None
+        project_section = data.get("project") if yaml_valid and isinstance(data, dict) else None
         if project_section is not None and not isinstance(project_section, dict):
             violations.append(
                 Violation(
@@ -448,7 +598,7 @@ def run_boundary_with_count(repo_root: Path) -> Tuple[List[Violation], int]:
                     )
                 )
             elif isinstance(bib_section, dict):
-                for bib_key in ("master", "manifest"):
+                for bib_key in ("master", "manifest", "inbox"):
                     if bib_key in bib_section:
                         _check_declared_path(
                             f"project.bibliography.{bib_key}",
@@ -469,6 +619,46 @@ def run_boundary_with_count(repo_root: Path) -> Tuple[List[Violation], int]:
                 suggestion=f"Restore {cfg_rel} so Binder can resolve book-owned paths.",
             )
         )
+
+    # (f) Public privacy guard: no private AI configuration references under binder/
+    for rel in binder_files:
+        if rel in PRIVACY_SCAN_EXCLUDED_FILES:
+            continue
+        if Path(rel).suffix.lower() in _BINARY_SKIP_SUFFIXES:
+            continue
+        full_path = root / rel
+        if not full_path.is_file():
+            continue
+        try:
+            raw_bytes = full_path.read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in raw_bytes:
+            continue
+        checked += 1
+        text = raw_bytes.decode("utf-8", errors="replace")
+        if not _PRIVACY_FORBIDDEN_RE.search(text):
+            continue
+        for line_no, line in enumerate(text.splitlines(), start=1):
+            match = _PRIVACY_FORBIDDEN_RE.search(line)
+            if match:
+                violations.append(
+                    Violation(
+                        file=rel,
+                        line=line_no,
+                        code="BINDER-BOUND-006",
+                        message=(
+                            f"Private AI configuration reference ({match.group(0)!r}) "
+                            f"in public Binder file {rel!r}."
+                        ),
+                        context=line.strip()[:120],
+                        suggestion=(
+                            "Remove references to private AI configuration paths/files "
+                            "(.claude/, AIConfigs, .aiconfigs, book-prose-merged.md, "
+                            "CLAUDE.md, AGENTS.md, GEMINI.md) from tracked files under binder/."
+                        ),
+                    )
+                )
 
     return violations, max(checked, 1)
 

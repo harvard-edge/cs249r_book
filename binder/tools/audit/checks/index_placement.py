@@ -1,6 +1,6 @@
 """Check: `\\index{}` placement — forbidden contexts.
 
-Rule: index.md §1 (placement) + book-prose-merged.md §7 (LaTeX in attribute strings)
+Rule: Book style §7 (LaTeX in attribute strings) + index placement policy
 
     "Place the tag immediately after the term IN BODY PROSE. Not before,
     not at the end of the paragraph."
@@ -21,7 +21,7 @@ into the rendered output. Four forbidden contexts:
   3. Inside `$..$` inline math. Same reasoning as block math.
 
   4. Inside attribute strings: `fig-cap=`, `tbl-cap=`, `lst-cap=`,
-     `fig-alt=`, `tbl-alt=`, `title=`. Per book-prose-merged.md §7,
+     `fig-alt=`, `tbl-alt=`, `title=`. Per Book style §7,
      these are extracted as plain text by Quarto for HTML title
      tooltips, PDF bookmarks, and EPUB metadata — so `\\index{...}`
      leaks as literal text.
@@ -45,7 +45,7 @@ from pathlib import Path
 from audit.ledger import Issue, make_issue_id
 
 CATEGORY = "index-placement"
-RULE = "index.md §1 + book-prose-merged.md §7"
+RULE = "Book style §7 / index placement"
 RULE_TEXT = "\\index{} must be placed in body prose only (not in code, math, or attribute strings)"
 
 _INDEX_TAG_RE = re.compile(r"\\index\{[^}]+\}")

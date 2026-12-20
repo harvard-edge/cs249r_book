@@ -1,6 +1,6 @@
 """Check: abbreviation first-use policy (§10.5).
 
-Rule: book-prose-merged.md section 10.5 / abbreviations.md
+Rule: MIT Press style §10.5 (abbreviation first-use policy)
 
     Most specialized abbreviations expand on first use in each chapter.
 
@@ -41,6 +41,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import yaml
+
+from audit._project_config import REPO_ROOT, resolve_rule_path
 from audit.ledger import Issue, make_issue_id
 from audit.protected_contexts import (
     LineWalker,
@@ -51,7 +54,6 @@ from audit.protected_contexts import (
     is_inside_protected_attribute,
     is_python_chunk_option,
     is_table_caption_line,
-    is_table_header_row,
     is_table_row,
     position_in_spans,
 )
@@ -77,10 +79,6 @@ RULE_TEXT_OVER = "Do not repeat a full expansion after the chapter introduced it
 # checked; terms listed only in `exempt_baselines` are not. This keeps the
 # implementation synchronized with the editorial rule instead of maintaining
 # a second, inevitably stale exemption list in code comments.
-
-import yaml
-
-from audit._project_config import REPO_ROOT, resolve_rule_path
 
 DATA_FILE = resolve_rule_path(REPO_ROOT, "abbreviations.yaml")
 if not DATA_FILE.is_file():

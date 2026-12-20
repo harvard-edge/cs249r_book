@@ -50,8 +50,7 @@ Integration points:
       no regex, no brace-counting bugs.
 
 Canonical rule source:
-    the project prose style guide §5 "Bibliography Hygiene" (see also
-    `book-prose-merged.md` if present).
+    the project prose style guide §5 "Bibliography Hygiene".
 """
 from __future__ import annotations
 

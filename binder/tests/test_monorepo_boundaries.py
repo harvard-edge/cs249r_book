@@ -31,7 +31,29 @@ INDEPENDENT_TREES = (
     "mlsysim/tests",
     "labs",
     "tinytorch",
+    "taxonomy/src",
+    "taxonomy/scripts",
 )
+
+# Grandfathered binder/cli/ modules that still reference binder/tools/ (direct
+# imports, importlib script loaders, or path lookups into binder/tools/).
+# Ratchet invariant: this set may ONLY shrink as tools are migrated or retired;
+# no new file under binder/cli/ may introduce a dependency on binder/tools/.
+GRANDFATHERED_CLI_TO_TOOLS: frozenset[str] = frozenset({
+    "binder/cli/checks/bib_checks.py",
+    "binder/cli/checks/figure_print_scale.py",
+    "binder/cli/checks/figures_checks.py",
+    "binder/cli/checks/notation_strict.py",
+    "binder/cli/checks/rendered_doubled_words.py",
+    "binder/cli/commands/_registry_checks.py",
+    "binder/cli/commands/audit.py",
+    "binder/cli/commands/bib.py",
+    "binder/cli/commands/debug.py",
+    "binder/cli/commands/formatting.py",
+    "binder/cli/commands/maintenance.py",
+    "binder/cli/commands/validate.py",
+    "binder/cli/core/bib_gateway.py",
+})
 
 # Top-level import prefixes owned by Binder (including legacy sys.path shorthands).
 BANNED_BINDER_ROOTS = frozenset({"binder", "cli", "core"})
@@ -168,7 +190,7 @@ def _find_layer_violations(target_dir: Path, forbidden: frozenset[str]) -> list[
 
 
 def test_independent_packages_never_import_binder() -> None:
-    """mlsysim, labs, and tinytorch must never import binder, cli.*, or core.*."""
+    """mlsysim, labs, tinytorch, and taxonomy/src must never import binder, cli.*, or core.*."""
     violations: list[str] = []
     for rel_tree in INDEPENDENT_TREES:
         for path in _iter_python_files(REPO_ROOT / rel_tree):
@@ -248,6 +270,148 @@ def test_binder_core_never_imports_checks_or_commands() -> None:
     assert not violations, (
         "binder/cli/core/ must not import binder/cli/checks/ or binder/cli/commands/:\n"
         + "\n".join(violations)
+    )
+
+
+def _find_cli_to_tools_refs_in_tree(
+    tree: ast.AST,
+    path: Path | None = None,
+) -> list[str]:
+    """Return descriptions of every cli->tools import or path/importlib reference in *tree*."""
+    refs: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                parts = alias.name.split(".")
+                if parts[:2] == ["binder", "tools"] or parts[0] in ("tools", "audit"):
+                    refs.append(f"L{node.lineno}: import {alias.name}")
+        elif isinstance(node, ast.ImportFrom):
+            if node.level == 0:
+                parts = node.module.split(".") if node.module else []
+                if parts[:2] == ["binder", "tools"] or (parts and parts[0] in ("tools", "audit")):
+                    refs.append(f"L{node.lineno}: from {node.module} import ...")
+                elif parts == ["binder"] and any(a.name == "tools" for a in node.names):
+                    refs.append(f"L{node.lineno}: from binder import tools")
+            elif path is not None:
+                resolved = _resolve_relative_module(path, node)
+                if resolved is not None and (
+                    resolved[:2] == ["binder", "tools"]
+                    or (resolved == ["binder"] and any(a.name == "tools" for a in node.names))
+                ):
+                    refs.append(
+                        f"L{node.lineno}: from {'.' * node.level}{node.module or ''} import ..."
+                    )
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            if isinstance(node.right, ast.Constant) and isinstance(node.right.value, str):
+                val = node.right.value.strip("/")
+                if val == "tools" or val.startswith(("tools/", "binder/tools")):
+                    refs.append(f"L{node.lineno}: path / {node.right.value!r}")
+        elif isinstance(node, ast.Call):
+            func = node.func
+            fname = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else (func.id if isinstance(func, ast.Name) else "")
+            )
+            if fname in ("import_module", "spec_from_file_location", "_import_audit_module"):
+                for arg in node.args:
+                    literal: str | None = None
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                        literal = arg.value
+                    elif isinstance(arg, ast.JoinedStr):
+                        literal = "".join(
+                            part.value
+                            for part in arg.values
+                            if isinstance(part, ast.Constant) and isinstance(part.value, str)
+                        )
+                    if literal is not None and (
+                        literal.startswith(("binder.tools", "tools.", "audit.", "binder/tools"))
+                        or literal in ("tools", "audit")
+                    ):
+                        refs.append(f"L{node.lineno}: {fname}({literal!r})")
+            elif fname == "join":
+                for arg in node.args:
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                        val = arg.value.strip("/")
+                        if val == "tools" or val.startswith(("tools/", "binder/tools")):
+                            refs.append(f"L{node.lineno}: join(..., {arg.value!r})")
+    return refs
+
+
+def test_binder_cli_to_tools_imports_ratcheted() -> None:
+    """binder/cli/ dependencies on binder/tools/ are strictly ratcheted and may only shrink."""
+    # Self-check: ensure the AST detector catches direct imports, importlib calls, and path joins.
+    for sample in (
+        "from binder.tools.audit import scan\n",
+        "import importlib\nimportlib.import_module('binder.tools.audit.scan')\n",
+        "from pathlib import Path\np = Path('.') / 'binder' / 'tools' / 'x.py'\n",
+    ):
+        assert _find_cli_to_tools_refs_in_tree(ast.parse(sample)), (
+            f"AST ratchet detector failed to flag sample: {sample!r}"
+        )
+
+    cli_dir = REPO_ROOT / "binder" / "cli"
+    offenders: dict[str, list[str]] = {}
+    for path in _iter_python_files(cli_dir):
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+        refs = _find_cli_to_tools_refs_in_tree(tree, path=path)
+        if refs:
+            offenders[rel] = refs
+
+    new_offenders = sorted(set(offenders) - GRANDFATHERED_CLI_TO_TOOLS)
+    assert not new_offenders, (
+        "New binder/cli/ -> binder/tools/ coupling introduced (ratchet violation):\n"
+        + "\n".join(
+            f"  {rel}: {', '.join(offenders[rel])}" for rel in new_offenders
+        )
+    )
+
+    stale_entries = sorted(GRANDFATHERED_CLI_TO_TOOLS - set(offenders))
+    assert not stale_entries, (
+        "Remove cleaned-up files from GRANDFATHERED_CLI_TO_TOOLS so the ratchet shrinks:\n"
+        + "\n".join(f"  {rel}" for rel in stale_entries)
+    )
+
+
+def test_binder_cli_taxonomy_isolation() -> None:
+    """binder/cli/ must import taxonomy via public mlsys_taxonomy, never internal taxonomy.src.*."""
+    cli_dir = REPO_ROOT / "binder" / "cli"
+    violations: list[str] = []
+    for path in _iter_python_files(cli_dir):
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.split(".", 1)[0] == "taxonomy":
+                        violations.append(f"{rel}:{node.lineno}: import {alias.name}")
+            elif isinstance(node, ast.ImportFrom):
+                if node.level == 0 and node.module and node.module.split(".", 1)[0] == "taxonomy":
+                    violations.append(f"{rel}:{node.lineno}: from {node.module} import ...")
+
+    assert not violations, (
+        "binder/cli/ must import mlsys_taxonomy.*, never internal taxonomy.* paths:\n"
+        + "\n".join(violations)
+    )
+
+    concept_maps_path = REPO_ROOT / "binder" / "cli" / "checks" / "concept_maps.py"
+    tree = ast.parse(concept_maps_path.read_text(encoding="utf-8"), filename=str(concept_maps_path))
+    imports_mlsys_taxonomy = any(
+        (
+            isinstance(node, ast.Import)
+            and any(a.name.split(".", 1)[0] == "mlsys_taxonomy" for a in node.names)
+        )
+        or (
+            isinstance(node, ast.ImportFrom)
+            and node.level == 0
+            and bool(node.module)
+            and node.module.split(".", 1)[0] == "mlsys_taxonomy"
+        )
+        for node in ast.walk(tree)
+    )
+    assert imports_mlsys_taxonomy, (
+        "binder/cli/checks/concept_maps.py must import from mlsys_taxonomy"
     )
 
 

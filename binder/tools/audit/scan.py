@@ -22,12 +22,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable
 
 # Make the audit package importable when run as a script
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from audit.ledger import Issue, Ledger
+from audit.ledger import Ledger
 from audit.accept_list import (
     DEFAULT_ACCEPT_LIST,
     DEFAULT_NOTATION_ACCEPT_LIST,
@@ -152,16 +151,16 @@ def _git_rule_file_sha(rule_file_str: str, mtime_ns: int) -> str:
 
 
 def get_rule_file_sha() -> str:
-    """Get the git SHA of the merged prose-rule file so the ledger is reproducible.
+    """Get the git SHA of the project Binder config so the ledger is reproducible.
 
-    Resolves the rule file relative to the repository root (via the project's
-    rules directory), so the scanner is portable across machines and checkouts.
+    Resolves ``books/config/binder/binder.yaml`` relative to the repository
+    root, returning ``"unknown"`` cleanly when outside git or when absent.
     """
     toplevel = _git_toplevel(str(Path(__file__).resolve().parent))
     if not toplevel:
         return "unknown"
 
-    rule_file = Path(toplevel) / ".claude" / "rules" / "book-prose-merged.md"
+    rule_file = Path(toplevel) / "books" / "config" / "binder" / "binder.yaml"
     try:
         mtime_ns = rule_file.stat().st_mtime_ns
     except OSError:

@@ -77,7 +77,6 @@ EXCLUDE_PARTS = {
     "__pycache__",
     ".venv",
     "venv",
-    ".aiconfigs-local",
 }
 
 NON_CITE_PREFIXES = (

@@ -11,7 +11,7 @@ are proper nouns, acronyms, named principles (Amdahl's Law), legislation
 (EU AI Act), D·A·M / C³ taxonomy axis labels, or the first word after a
 colon (CMS 8.158). Pass 15 manually walked all 626 vol1 + 747 vol2 hits,
 fixed the real violations, and left behind 22 vol1 + 53 vol2 entries that
-are editorially correct per book-prose-merged.md §10.9. Without a durable
+are editorially correct per MIT Press style §10.9. Without a durable
 mechanism, those 75 known-good hits re-appear as "open" in every future
 scan, drowning the signal from any new category the scanner gains.
 
@@ -61,13 +61,12 @@ See `accepted_fps.json`. Top-level is a JSON object:
 from __future__ import annotations
 
 import json
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 from audit._project_config import REPO_ROOT, resolve_baseline_path
-from audit.ledger import Issue, Ledger, STATUS_ACCEPTED
+from audit.ledger import Ledger, STATUS_ACCEPTED
 
 SCHEMA_VERSION = 1
 
