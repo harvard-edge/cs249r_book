@@ -101,6 +101,7 @@ from mlsysim.fmt import check, fmt
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import (
     check,
+    fmt_magnitude,
     fmt_memory,
     fmt_multiple,
 )
@@ -120,11 +121,13 @@ class EdgeDeviceSpectrum:
     memory_ratio = (flagship_ram / mcu_sram).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(arduino_flash.to(MB).magnitude == 1, "Prose: about 1 MB of flash")
     check(mcu_sram < mcu_sram_high < flagship_ram, "Device memory endpoints should be ordered.")
     check(memory_ratio == 62_500, f"Expected the decimal nameplate ratio, got {memory_ratio:.0f}x")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mcu_sram_kb_str = fmt_memory(mcu_sram, unit=KB, precision=0, commas=False)
+    flash_capacity_value_str = fmt_magnitude(arduino_flash, unit=MB, precision=0)
     arduino_flash_mb_str = fmt_memory(arduino_flash, unit=MB, precision=0, commas=False)
     flagship_ram_gb_str = fmt_memory(flagship_ram, unit=GB, precision=0, commas=False)
     memory_ratio_mult_str = fmt_multiple(memory_ratio, precision=0, commas=True)
@@ -328,6 +331,7 @@ Before paying that device and coordination cost, an engineering team should test
 # │       control 10 ms, against 50-200 ms network round trips.
 # │ How: Domain conventions, stated once. (Added 2026-11-20; typed in prose before.)
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim.fmt import check, fmt_range, fmt_time
 from mlsysim.core.units import millisecond, second
 
@@ -345,7 +349,8 @@ class EdgeDeadlines:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(camera.magnitude < rtt_low, "The camera deadline must fall below the fastest round trip.")
     check(round(voice.to(millisecond).magnitude) == 500, "Prose: under 500 ms")
-    check(round(camera.to(millisecond).magnitude) == 33, "Prose: 33 ms frame interval")
+    check(camera_frame_rate == 30, "Camera scenario requires 30 frames per second")
+    check(math.isclose(camera.to(second).magnitude, 1 / camera_frame_rate, rel_tol=1e-9), "Camera interval must equal the reciprocal frame rate")
     check(round(control.to(millisecond).magnitude) == 10, "Prose: sub-10 ms control loop")
     check(rtt_low < rtt_high, "Prose: network RTT range ordered")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -380,7 +385,7 @@ Voice interfaces in smart speakers and earbuds must recognize commands quickly a
 
 Industrial IoT and remote monitoring systems expose the availability side of the decision. In agricultural sensing, pipeline monitoring, or environmental surveillance, connectivity to centralized infrastructure may be limited, expensive, or unavailable. Local inference permits continued detection while disconnected. Local learning adds the ability to adjust thresholds or track seasonal trends, provided the update preserves the distinction between expected variation and anomalies. The consequences of missed detections make validation and a recoverable baseline part of the adaptation design.
 
-Embedded computer vision systems, including robotics, AR/VR, and smart cameras, combine substantial visual processing with the tight foreground deadlines of @sec-edge-intelligence-alternative-approaches-decision-criteria-bd36, from a 33 ms frame interval down to a sub-10 ms control loop. On-device adaptation\index{On-device adaptation!embedded vision} can recalibrate a model to new lighting conditions, object appearances, or motion patterns, but it spends resources needed by that foreground pipeline. A useful update must improve validated behavior without exhausting the latency margin that made local inference viable.
+Embedded computer vision systems, including robotics, AR/VR, and smart cameras, combine substantial visual processing with the tight foreground deadlines of @sec-edge-intelligence-alternative-approaches-decision-criteria-bd36, from a frame interval of about `{python} EdgeDeadlines.camera_str` down to a sub-10 ms control loop. On-device adaptation\index{On-device adaptation!embedded vision} can recalibrate a model to new lighting conditions, object appearances, or motion patterns, but it spends resources needed by that foreground pipeline. A useful update must improve validated behavior without exhausting the latency margin that made local inference viable.
 
 Each domain turns a possible adaptation benefit into a resource decision. Mobile keyboards must fit update state alongside typing, wearables must budget energy across repeated updates, voice and vision systems must preserve foreground deadlines, and disconnected sensors must decide whether a fixed model remains adequate.
 
@@ -826,8 +831,8 @@ class EdgeMobilenetSizing:
 # │ Show:    The channel size in bytes and in KB.
 # │ How:     Side x side x BYTES_FP32, with an assumed 64-pixel side.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.core.units import BYTES_FP32, KB, byte
-from mlsysim.fmt import check, fmt_int, fmt_qty_int
+from mlsysim.core.units import BYTES_FP16, BYTES_FP32, KB, byte
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_multiple, fmt_qty_int
 
 class EdgeFeatureMapBytes:
     """One FP32 channel of a retained 64x64 feature map."""
@@ -836,12 +841,19 @@ class EdgeFeatureMapBytes:
     side_px = 64  # scenario assumption: 64x64 input kept at full resolution
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    fp16_bits = BYTES_FP16.to("bit").magnitude
+    fp32_bits = BYTES_FP32.to("bit").magnitude
     channel = (side_px * side_px * BYTES_FP32).to(byte)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(side_px == 64, "Prose: input and retained channels have 64-pixel sides")
+    check(fp16_bits == 16 and fp32_bits == 32, "Prose: one-bit weights save factors of 16 and 32")
     check(channel.magnitude == 16_384, f"Feature-map channel bytes drifted: {channel}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    shape_math = fmt_math(rf"{fmt_int(side_px)}{{\times}}{fmt_int(side_px)}")
+    fp16_binary_mult_str = fmt_multiple(fp16_bits, precision=0)
+    fp32_binary_mult_str = fmt_multiple(fp32_bits, precision=0)
     channel_bytes_str = fmt_int(channel.magnitude, commas=True)
     channel_kb_str = fmt_qty_int(channel, KB, commas=False)
 ```
@@ -850,13 +862,13 @@ A model that fits comfortably on a smartphone can fail before a single backward 
 
 [^fn-arduino-memory-wall]: **Arduino Nano 33 BLE Sense**\index{Arduino Nano 33 BLE Sense!definition}\index{Arduino!memory constraint}: Using decimal nameplate capacities, the flagship phone's `{python} EdgeDeviceSpectrum.flagship_ram_gb_str` of RAM is `{python} EdgeDeviceSpectrum.memory_ratio_mult_str` the microcontroller's `{python} EdgeDeviceSpectrum.mcu_sram_kb_str` of SRAM. A single `{python} EdgeMobilenetSizing.imagenet_rgb_shape_math` RGB image occupies `{python} EdgeMobilenetSizing.imagenet_rgb_image_kb_str` and consumes roughly `{python} EdgeMobilenetSizing.imagenet_rgb_sram_pct_str` of the SRAM budget. Activation and gradient storage add several more live tensors, and optimizer state can push the training footprint far beyond the inference footprint. A convolutional neural network (CNN) layer can therefore exceed SRAM during backpropagation even when its weights fit. Quantization can reduce this footprint, but feasibility also depends on input size, saved activations, and which parameters are updated.
 
-Training adds state whose size cannot be inferred from layer count alone. Backpropagation retains or recomputes intermediate activations, with storage determined by tensor shapes, precision, batch size, and the update schedule. The arithmetic grows quickly. A 10-layer convolutional model processing $64{\times}64$ images saves feature maps of $64{\times}64$ values per channel when its layers keep the input resolution. At FP32, every channel of every retained map then costs `{python} EdgeFeatureMapBytes.channel_bytes_str` bytes, about `{python} EdgeFeatureMapBytes.channel_kb_str`. Ten layers of even a few channels each therefore outgrow the `{python} EdgeDeviceSpectrum.mcu_sram_kb_str` of microcontroller SRAM before a single gradient or optimizer value is stored. The relevant comparison is that peak against the memory available to learning after runtime and application reserves, which is why the techniques later in this chapter attack saved activations as well as trainable parameters.
+Training adds state whose size cannot be inferred from layer count alone. Backpropagation retains or recomputes intermediate activations, with storage determined by tensor shapes, precision, batch size, and the update schedule. The arithmetic grows quickly. A 10-layer convolutional model processing `{python} EdgeFeatureMapBytes.shape_math` images saves feature maps of `{python} EdgeFeatureMapBytes.shape_math` values per channel when its layers keep the input resolution. At FP32, every channel of every retained map then costs `{python} EdgeFeatureMapBytes.channel_bytes_str` bytes, about `{python} EdgeFeatureMapBytes.channel_kb_str`. Ten layers of even a few channels each therefore outgrow the `{python} EdgeDeviceSpectrum.mcu_sram_kb_str` of microcontroller SRAM before a single gradient or optimizer value is stored. The relevant comparison is that peak against the memory available to learning after runtime and application reserves, which is why the techniques later in this chapter attack saved activations as well as trainable parameters.
 
 Model complexity also affects runtime energy consumption and thermal limits. In smartwatches or battery-powered wearables, sustained training can deplete the energy allowance or trigger thermal throttling even when its tensors fit in memory. Arithmetic precision alone does not determine feasibility; the update duration and measured power determine its energy cost. Benchmarks such as MLPerf Tiny provide small quantized inference targets for constrained devices [@banbury2021mlperftiny]. On-device adaptation techniques\index{TinyML!on-device adaptation} address the additional training cost by freezing most parameters, reducing activation storage, or selecting sparse update sets [@cai2020tinytl; @kwon2024tinytrain].
 
 Battery and thermal constraints also determine when learning can run. The illustrative smartphone profile uses a sustained processing envelope of `{python} EdgeMobilePowerEnvelope.sustained_range_str` and brief bursts of `{python} EdgeMobilePowerEnvelope.burst_range_str`. An update that fits during an idle interval may exceed the available headroom when foreground work starts. Charging supplies energy, but the runtime must still monitor heat and contention, reducing the update duty cycle or suspending learning when limits are approached. An overnight idle-and-charging policy provides one candidate window; measured device conditions determine whether that window remains usable.
 
-These constraints make adaptation feasibility part of architecture selection. When the base model exceeds device capacity, partitioning\index{Model partitioning!on-device feasibility}, quantization, offloading, or a smaller architecture can change the deployment footprint, each with its own execution cost. INT8 or INT4 weights often decide whether the base model fits at all, and 1-bit weights cut weight bytes 16$\times$ relative to FP16 (32$\times$ relative to FP32) before scale metadata and activations are counted\index{Quantization!on-device fit}. Fitting the forward path is the starting point; quantization support and selective-update costs must then be established for the training path.
+These constraints make adaptation feasibility part of architecture selection. When the base model exceeds device capacity, partitioning\index{Model partitioning!on-device feasibility}, quantization, offloading, or a smaller architecture can change the deployment footprint, each with its own execution cost. INT8 or INT4 weights often decide whether the base model fits at all, and 1-bit weights cut weight bytes `{python} EdgeFeatureMapBytes.fp16_binary_mult_str` relative to FP16 (`{python} EdgeFeatureMapBytes.fp32_binary_mult_str` relative to FP32) before scale metadata and activations are counted\index{Quantization!on-device fit}. Fitting the forward path is the starting point; quantization support and selective-update costs must then be established for the training path.
 
 ### Data constraints {#sec-edge-intelligence-data-constraints-303e}
 
@@ -890,7 +902,49 @@ Moving up the computational hierarchy, mobile-class hardware represents improvem
 
 [^fn-neuralengine-hardware-evolution]: **Apple Neural Engine**\index{Apple Neural Engine!definition}\index{Apple Neural Engine!on-device training}: Apple's dedicated neural accelerator, first shipped in the A11 Bionic in 2017; its rating growth through the A17 Pro is tracked in @fig-edge-npu-tops. Which of an update's operators actually reach it, rather than falling back to the CPU or GPU, is the runtime question worked through in @sec-edge-intelligence-mobile-ai-accelerator-optimization-67fe.
 
-Hardware capability contributes to on-device adaptation\index{On-device adaptation!hardware acceleration} feasibility alongside the algorithm and runtime. The mobile accelerator scaling tracked in @fig-edge-npu-tops shows Apple's stated rating climbing from under 1 TOPS on the A11 Bionic to nearly 35 TOPS on the A17 Pro, a step in 2023 that may partly reflect a change in rating precision rather than in the hardware alone. These peak ratings concern forward inference. A training budget must also account for backward operators and the runtime that dispatches them.
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ EDGE FEDERATED NPU RECAP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-edge-intelligence-managing-milliondevice-heterogeneity-86c1
+# │          (flagship NPU reference) and the discussion of @fig-edge-npu-tops.
+# │ Goal:    Quantify the compute gap between a flagship phone NPU and a low-end
+# │          IoT microcontroller in a federated fleet.
+# │ Show:    The flagship NPU and IoT compute ratings and their ratio.
+# │ How:     Read Hardware.Mobile.iPhone15Pro peak throughput and
+# │          ReferenceStats.EdgeDeviceSpectrum.IotMicrocontrollerComputeLow;
+# │          ratio = flagship / IoT.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware, ReferenceStats, viz
+from mlsysim.core.units import TOPS
+from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_ops_rate
+
+class EdgeFedNpuRecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    release_year = Hardware.Mobile.iPhone15Pro.release_year
+    apple_rows = viz.load_series("vol2/11_edge_intelligence/data/apple_neural_engine.csv").entries
+    (a17_row,) = [row for row in apple_rows if row["chip"] == "A17 Pro" and row["basis"] == "stated"]
+    mobile_npu_rate = Hardware.Mobile.iPhone15Pro.compute.peak_flops
+    iot_tops = ReferenceStats.EdgeDeviceSpectrum.IotMicrocontrollerComputeLow
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    mobile_npu_tops = mobile_npu_rate.to(TOPS).magnitude
+    compute_ratio = mobile_npu_tops / iot_tops.to(TOPS).magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(1000 < compute_ratio < 2000, f"Flagship-to-IoT compute ratio unexpected: {compute_ratio:.0f}x")
+    check(mobile_npu_tops == a17_row["tops"] == 35, "Prose: A17 Pro near 35 TOPS")
+    check(release_year == a17_row["year"] == 2023, "Prose: A17 Pro step in 2023")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    release_year_str = fmt_int(release_year, commas=False)
+    mobile_npu_tops_str = fmt_ops_rate(mobile_npu_rate, unit=TOPS, precision=0, commas=False)
+    iot_compute_tops_str = fmt_ops_rate(iot_tops, unit=TOPS, precision=2, commas=False)
+    compute_ratio_mult_str = fmt_multiple(round(compute_ratio, -2), precision=0, commas=True)
+```
+
+Hardware capability contributes to on-device adaptation\index{On-device adaptation!hardware acceleration} feasibility alongside the algorithm and runtime. The mobile accelerator scaling tracked in @fig-edge-npu-tops shows Apple's stated rating climbing from under 1 TOPS on the A11 Bionic to nearly `{python} EdgeFedNpuRecap.mobile_npu_tops_str` on the A17 Pro, a step in `{python} EdgeFedNpuRecap.release_year_str` that may partly reflect a change in rating precision rather than in the hardware alone. These peak ratings concern forward inference. A training budget must also account for backward operators and the runtime that dispatches them.
 
 ::: {#fig-edge-npu-tops fig-env="figure" fig-pos="htb" fig-cap="**Mobile NPU Performance Scaling**: Apple's stated peak Neural Engine rating by chip, rising from 0.6 TOPS on the A11 Bionic in 2017 to nearly 35 TOPS on the A17 Pro in 2023. The hollow A13 point is derived from Apple's stated speedups rather than a stated figure. The points are not joined because Apple does not state the rating precision; the 2023 step may partly reflect a change in number format rather than in the hardware alone. These inference-oriented peak ratings do not establish training throughput or backward-operator support. Ratings from @apple2017iphonex, @apple2018iphonexs, @apple2020a14, @apple2021iphone13pro, @apple2022iphone14pro, and @apple2023iphone15pro." fig-alt="Scatter plot of Apple Neural Engine peak ratings in TOPS against release year from 2017 to 2023. Each point is labeled with its chip. Filled markers denote stated ratings; the A13 marker is hollow because it is derived from stated speedups. No line connects the points. A dotted vertical line before the A17 Pro marks a possible change of rating precision."}
 
@@ -1085,14 +1139,19 @@ The dividend belongs to the operators the NPU actually executes. An update adds 
 # │ How: Load the chapter CSV; reuse its extrema in the figure annotation.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import viz
-from mlsysim.fmt import fmt_multiple, check
+from mlsysim.core.units import joule, milliwatt, second
+from mlsysim.fmt import check, fmt_energy, fmt_int, fmt_multiple, fmt_qty
 
 class EdgeInferenceSpan:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    active_power = 10 * milliwatt  # scenario assumption: microcontroller power during adaptation
+    active_duration = 10 * second  # scenario assumption: duration of one adaptation training window
     _all_rows = viz.load_series("vol2/11_edge_intelligence/data/edge_inference_benchmarks.csv").entries
     rows = [row for row in _all_rows if row["source_status"] == "source_matched"]
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    active_rate = active_power.to(joule / second)
+    training_energy = (active_power * active_duration).to(joule)
     min_energy_uj = min(row["energy_uj"] for row in rows)
     max_energy_uj = max(row["energy_uj"] for row in rows)
     energy_ratio = max_energy_uj / min_energy_uj
@@ -1107,19 +1166,28 @@ class EdgeInferenceSpan:
         "Prose says the span runs from Syntiant keyword spotting to STM32N6 visual wake word detection",
     )
     check(max_energy_uj > min_energy_uj, "Energy span requires distinct extrema")
-    check(round(min(_kws), -1) == 30, "Prose: KWS min about 30 microjoules")
-    check(round(max(_kws), -1) == 160, "Prose: KWS max about 160 microjoules")
+    check(min(_kws) == 31.5, "Prose: KWS min about 30 microjoules")
+    check(max(_kws) == 156.5, "Prose: KWS max about 160 microjoules")
     check(all("Syntiant" in name and "KWS" in name for name in _low_names), "Prose: min belongs to Syntiant KWS")
     check(all("STM32N6" in name and "VWW" in name for name in _high_names), "Prose: max belongs to STM32N6 VWW")
-    check(24 <= 0.01 * 1e6 / max(_kws) < 100 <= 0.01 * 1e6 / min(_kws) < 1000, "Prose: 10 mW buys dozens to hundreds of KWS evaluations per second")
+    check(active_rate.magnitude == 0.01, "Prose: active adaptation consumes 0.01 J per second")
+    check(training_energy.magnitude == 0.1, "Prose: a ten-second training window consumes 0.1 J")
+    check(
+        24 <= active_rate.magnitude * 1e6 / max(_kws) < 100 <= active_rate.magnitude * 1e6 / min(_kws) < 1000,
+        "Prose: 10 mW buys dozens to hundreds of KWS evaluations per second",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    active_rate_str = fmt_qty(active_rate, unit=joule / second, precision=2)
+    training_energy_str = fmt_energy(training_energy, unit=joule, precision=1)
+    kws_low_str = fmt_int(round(min(_kws), -1))
+    kws_high_str = fmt_int(round(max(_kws), -1))
     energy_span_mult_str = fmt_multiple(round(energy_ratio), precision=0)
 ```
 
 Even on the forward inference path that those ratings describe, published Syntiant Core 2 and STM32N6 results illustrate the cost of inference on dedicated neural processors in @fig-edge-inference-landscape [@syntiant2023mlperf; @bartoli2025benchmarking]. The plotted observations span approximately `{python} EdgeInferenceSpan.energy_span_mult_str` in reported energy, from Syntiant keyword spotting to STM32N6 visual wake word detection. The workloads and measurement boundaries differ: the STM32N6 results include pre-inference and post-inference work, while Syntiant reports MLPerf Tiny benchmark results. The span therefore does not establish a matched-task hardware-efficiency ranking. Energy per inference does not determine battery lifetime on its own, because inference frequency, sleep power, sensing, radio use, and usable battery capacity also enter that budget.
 
-For a learning device, the figure sets the microcontroller anchor against which local adaptation must be judged on its own hardware tier. On a microcontroller, even a 10 mW (0.01 J/s) active adaptation budget spends as much energy each second as dozens to hundreds of the plotted 30 to 160 $\MicroUnitPrefix\text{J}$ keyword-spotting evaluations, whereas on a smartphone each second of training inside the `{python} EdgeMobilePowerEnvelope.sustained_range_str` sustained mobile envelope spends joules against millijoule-scale phone inferences. An update can therefore represent a substantial energy cost on either tier, and its share of the device budget must be measured against inference frequency over the same operating period on the same class of device.
+For a learning device, the figure sets the microcontroller anchor against which local adaptation must be judged on its own hardware tier. On a microcontroller, even a 10 mW (`{python} EdgeInferenceSpan.active_rate_str`) active adaptation budget spends as much energy each second as dozens to hundreds of the plotted keyword-spotting evaluations (roughly `{python} EdgeInferenceSpan.kws_low_str` to `{python} EdgeInferenceSpan.kws_high_str` $\MicroUnitPrefix\text{J}$ each), whereas on a smartphone each second of training inside the `{python} EdgeMobilePowerEnvelope.sustained_range_str` sustained mobile envelope spends joules against millijoule-scale phone inferences. An update can therefore represent a substantial energy cost on either tier, and its share of the device budget must be measured against inference frequency over the same operating period on the same class of device.
 
 ::: {#fig-edge-inference-landscape fig-env="figure" fig-pos="htb" fig-cap="**Reported MCU Inference Costs**: Selected Syntiant Core 2 MLPerf Tiny results and STM32N6 measurements span approximately `{python} EdgeInferenceSpan.energy_span_mult_str` in reported energy [@syntiant2023mlperf; @bartoli2025benchmarking]. KWS denotes keyword spotting, VWW visual wake word detection, and IC image classification. The STM32N6 points include pre-inference and post-inference work. Different tasks, operating conditions, and measurement boundaries prevent a matched-task efficiency comparison." fig-alt="Log-log scatter plot of latency in milliseconds against reported energy in microjoules for Syntiant Core 2 and STM32N6 NPU configurations. Direct labels identify keyword spotting, visual wake words, and image classification. A vertical double-headed arrow marks the energy span of the plotted observations."}
 
@@ -1325,6 +1393,7 @@ class EdgeH100BwRecap:
 # │ Note:    Scope: local; the 10M-parameter stack of
 # │          @fig-training-memory-amplifier.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import BYTES_FP32, BYTES_INT4
 from mlsysim.fmt import check, fmt_memory, fmt_multiple, fmt_percent, fmt_time
 
 class EdgeUpdateTraffic:
@@ -1335,17 +1404,20 @@ class EdgeUpdateTraffic:
     # One DRAM crossing per tensor use, no cache reuse (calc_update_step_traffic):
     # forward reads W, writes A; backward reads A and W, writes G;
     # Adam reads W, G, both moments and writes W and both moments.
+    int4_reduction = (BYTES_FP32 / BYTES_INT4).to("").magnitude
     step_traffic = stack.step_traffic
     traffic_ratio = stack.traffic_ratio
     weight_read_share = stack.weight_read_share
     step_floor = stack.step_floor
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(int4_reduction == 8, "Prose: INT4 stores weights in one eighth of the FP32 bytes")
     check(abs(step_traffic.magnitude - 800) < 1, f"Update traffic drifted: {step_traffic}")
     check(abs(traffic_ratio - 20) < 0.01, f"Traffic ratio drifted: {traffic_ratio}")
     check(5 < step_floor.magnitude < 40, f"Step floor drifted: {step_floor}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    int4_reduction_mult_str = fmt_multiple(int4_reduction, precision=0)
     step_traffic_mb_str = fmt_memory(step_traffic, unit=MB, precision=0, commas=False)
     traffic_ratio_mult_str = fmt_multiple(traffic_ratio, precision=0, commas=False)
     weight_read_share_pct_str = fmt_percent(weight_read_share, precision=0, commas=False, style="prose")
@@ -1366,7 +1438,7 @@ Mobile language-model decode, the case already met as the autoregressive bottlen
 *Data-center high-bandwidth memory (HBM) outruns flagship mobile memory bandwidth by about `{python} EdgeH100BwRecap.ratio_low_str` times.*
 :::
 
-The ratio of bandwidth-bound times equals this bandwidth ratio only when both devices move the same bytes and sustain the same fraction of their peak bandwidth. Precision, batching, cache reuse, and runtime overhead all move the measured ratio. Low-precision weights attack that ceiling when weight traffic is what binds\index{Quantization!bandwidth relief}. Storing FP32 weights at 4 bits, for example, reduces weight bytes by 8$\times$ and reduces that component of traffic by the same factor if the runtime consumes the compressed representation efficiently. It does not increase physical bandwidth or remove cache-state traffic and decoding overhead, and the precision choice must satisfy both quality and measured latency requirements. For an on-device update the relief is smaller still. In the count above, the three weight reads (forward, backward, and optimizer) are only about `{python} EdgeUpdateTraffic.weight_read_share_pct_str` of the step's traffic, and a quantized base leaves the saved activations, gradients, and optimizer state that make up most of the rest untouched.
+The ratio of bandwidth-bound times equals this bandwidth ratio only when both devices move the same bytes and sustain the same fraction of their peak bandwidth. Precision, batching, cache reuse, and runtime overhead all move the measured ratio. Low-precision weights attack that ceiling when weight traffic is what binds\index{Quantization!bandwidth relief}. Storing FP32 weights at 4 bits, for example, reduces weight bytes by `{python} EdgeUpdateTraffic.int4_reduction_mult_str` and reduces that component of traffic by the same factor if the runtime consumes the compressed representation efficiently. It does not increase physical bandwidth or remove cache-state traffic and decoding overhead, and the precision choice must satisfy both quality and measured latency requirements. For an on-device update the relief is smaller still. In the count above, the three weight reads (forward, backward, and optimizer) are only about `{python} EdgeUpdateTraffic.weight_read_share_pct_str` of the step's traffic, and a quantized base leaves the saved activations, gradients, and optimizer state that make up most of the rest untouched.
 
 ::: {#psp-edge-intelligence-bandwidth-binding-constraint .callout-perspective title="Why bandwidth, not TOPS, is the limiting constraint"}
 
@@ -1660,7 +1732,7 @@ Another efficient strategy is to constrain the weight update itself to low rank.
 # │ Note:    Scope: local; backs the rank-4 vs. full fine-tuning prose
 # │          comparison.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_int, fmt_percent
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_percent
 
 class EdgeLowRankParams:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1669,20 +1741,25 @@ class EdgeLowRankParams:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     full_params = update.full_params
     lora_params = update.update_params  # down- and up-projection
+    adapter_count = lora_params / (update.rank * update.in_dim)
     lora_reduction = update.reduction
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(update.in_dim == update.out_dim == 768, "Prose: square projection with 768 inputs and outputs")
+    check(update.rank == 4 and adapter_count == 2, "Prose: two rank-four adapter matrices")
     check(full_params == 589_824, f"Full param count {full_params} unexpected")
     check(lora_params == 6_144, f"LoRA param count {lora_params} unexpected")
     check(0.98 < lora_reduction < 0.99, f"Reduction {lora_reduction:.3f} unexpected")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    projection_math = fmt_math(rf"{fmt_int(update.in_dim)}{{\times}}{fmt_int(update.out_dim)}")
+    adapter_product_math = fmt_math(rf"{fmt_int(update.in_dim)}{{\times}}{fmt_int(update.rank)}{{\times}}{fmt_int(adapter_count)} =")
     full_params_str = fmt_int(full_params)
     lora_params_str = fmt_int(lora_params)
     lora_reduction_pct_str = fmt_percent(round(lora_reduction * 100) / 100, precision=0, commas=False, style="prose")
 ```
 
-The decomposition rests on a linear-algebra fact. Any matrix can be expressed as a sum of rank-one matrices through singular value decomposition. Constraining updates to low rank (typically $\AdapterRank= 4$ to $16$) captures a restricted set of variation modes while reducing parameters. For a transformer projection matrix with dimensions $768{\times}768$, full fine-tuning requires updating `{python} EdgeLowRankParams.full_params_str` parameters. With rank-4 decomposition, only $768{\times}4{\times}2 =$ `{python} EdgeLowRankParams.lora_params_str` parameters are updated, a `{python} EdgeLowRankParams.lora_reduction_pct_str` reduction. Whether this retains most of the adaptation quality depends on the task, rank, and base model; the LoRA authors report that low-rank adapters can match or approach full fine-tuning on several transformer adaptation benchmarks [@hu2021lora].
+The decomposition rests on a linear-algebra fact. Any matrix can be expressed as a sum of rank-one matrices through singular value decomposition. Constraining updates to low rank (typically $\AdapterRank= 4$ to $16$) captures a restricted set of variation modes while reducing parameters. For a transformer projection matrix with dimensions `{python} EdgeLowRankParams.projection_math`, full fine-tuning requires updating `{python} EdgeLowRankParams.full_params_str` parameters. With rank-4 decomposition, only `{python} EdgeLowRankParams.adapter_product_math` `{python} EdgeLowRankParams.lora_params_str` parameters are updated, a `{python} EdgeLowRankParams.lora_reduction_pct_str` reduction. Whether this retains most of the adaptation quality depends on the task, rank, and base model; the LoRA authors report that low-rank adapters can match or approach full fine-tuning on several transformer adaptation benchmarks [@hu2021lora].
 
 LoRA was developed for transformer models but applies to any layer built on a weight matrix. From a systems engineering perspective, LoRA makes the trainable adapter the artifact that can be stored, transmitted, scheduled, and rolled back separately from the frozen base model.
 
@@ -2462,7 +2539,7 @@ Scheduling must also bound how long a round waits on its slowest participants. N
 # │          it.
 # │ Note:    Added 2026-11-20; typed in prose before.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_percent
+from mlsysim.fmt import check, fmt, fmt_percent
 
 class OverSelection:
     """Candidate pool as a multiple of the target update count (@bonawitz2019towards)."""
@@ -2474,8 +2551,7 @@ class OverSelection:
     # No derived values: both outputs format the cited factor directly.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No invariants: the factor is a cited literal and the outputs restate it.
-    check(round(100 * factor) == 130, "Prose: 130 percent of target")
+    check(factor == 1.3, "Prose: 130 percent of target")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pool_pct_str = fmt_percent(factor, precision=0, commas=False, style="prose")
@@ -2709,41 +2785,6 @@ Recovery must distinguish coordinator state from device-local state. The coordin
 [^fn-straggler-federated-delay]: **Straggler problem**\index{Straggler!federated learning}: In data center training, stragglers slow synchronous progress; in federated learning, the problem is amplified by heterogeneous hardware, intermittent connectivity, and eligibility windows [@bonawitz2019towards; @kairouz2021]. Solutions like asynchronous aggregation and bounded staleness (ignoring updates computed against a model more than a fixed number of rounds old) improve throughput but introduce a fairness trade-off: aggressive straggler mitigation biases models toward users with high-end devices, potentially degrading performance for the most constrained users who need personalization most.
 
 #### Heterogeneity management at fleet scale {#sec-edge-intelligence-managing-milliondevice-heterogeneity-86c1}
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ EDGE FEDERATED NPU RECAP
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-edge-intelligence-managing-milliondevice-heterogeneity-86c1
-# │          (flagship NPU reference).
-# │ Goal:    Quantify the compute gap between a flagship phone NPU and a low-end
-# │          IoT microcontroller in a federated fleet.
-# │ Show:    The flagship NPU and IoT compute ratings and their ratio.
-# │ How:     Read Hardware.Mobile.iPhone15Pro peak throughput and
-# │          ReferenceStats.EdgeDeviceSpectrum.IotMicrocontrollerComputeLow;
-# │          ratio = flagship / IoT.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_multiple, fmt_ops_rate
-
-class EdgeFedNpuRecap:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    mobile_npu_rate = Hardware.Mobile.iPhone15Pro.compute.peak_flops
-    iot_tops = ReferenceStats.EdgeDeviceSpectrum.IotMicrocontrollerComputeLow
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    mobile_npu_tops = mobile_npu_rate.to(TOPS).magnitude
-    compute_ratio = mobile_npu_tops / iot_tops.to(TOPS).magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(1000 < compute_ratio < 2000, f"Flagship-to-IoT compute ratio unexpected: {compute_ratio:.0f}x")
-    check(round(mobile_npu_tops) == 35, "Prose: A17 Pro near 35 TOPS")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    mobile_npu_tops_str = fmt_ops_rate(mobile_npu_rate, unit=TOPS, precision=0, commas=False)
-    iot_compute_tops_str = fmt_ops_rate(iot_tops, unit=TOPS, precision=2, commas=False)
-    compute_ratio_mult_str = fmt_multiple(round(compute_ratio, -2), precision=0, commas=True)
-```
 
 ```{python}
 #| echo: false
@@ -3100,7 +3141,7 @@ Continuous training on devices combines fleet-level round or release schedules w
 
 Resource-aware scheduling applies @eq-edge-background-admission at fleet scale, where federated rounds usually add idle, charging, and unmetered-network requirements on top of the local admission test. A daily energy cap bounds cumulative learning cost across many admitted windows. Admission also has a runtime half. Bias updates in early layers require backward computation through later operations; head-only adaptation confines that computation to the head. Either path competes with inference for compute, memory bandwidth, and thermal headroom on a shared SoC. Users judge the device by its quality of service (QoS),\index{Quality of service!foreground inference priority} so the runtime gives inference priority and throttles or revokes a training window as foreground latency approaches its deadline. At the microcontroller extreme, measured update energy and available reserves determine how much learning a duty-cycled or harvested-power budget can support.[^fn-mcu-milliwatt-power]
 
-[^fn-mcu-milliwatt-power]: **Microcontroller power budget**\index{Microcontroller power budget!definition}\index{Microcontroller!power budget and duty cycling}: In an illustrative operating point, 10 mW of active training for 10 seconds consumes 0.1 J. The number of updates that fit that session requires a measured time or energy per update. Battery lifetime additionally depends on usable capacity under the actual load, sleep power, radio activity, conversion losses, and duty cycle; nameplate capacity alone does not establish continuous-training lifetime.
+[^fn-mcu-milliwatt-power]: **Microcontroller power budget**\index{Microcontroller power budget!definition}\index{Microcontroller!power budget and duty cycling}: In an illustrative operating point, 10 mW of active training for 10 seconds consumes `{python} EdgeInferenceSpan.training_energy_str`. The number of updates that fit that session requires a measured time or energy per update. Battery lifetime additionally depends on usable capacity under the actual load, sleep power, radio activity, conversion losses, and duty cycle; nameplate capacity alone does not establish continuous-training lifetime.
 
 When a representative central validation set is unavailable, federated evaluation can aggregate metrics computed on local held-out data. Update magnitudes provide an optimization diagnostic, but small changes can reflect stalled learning rather than acceptable quality. Participation audits must accompany outcome measurements so that apparent progress is not confined to an overrepresented cohort.
 
@@ -3140,11 +3181,11 @@ Federated A/B testing\index{Federated A/B testing!client cohort validation} rand
 
 The preceding controls act on one adapted device or one federated round. Operating the whole population as one fleet adds three interacting constraints beyond those of any single device, so they form one operational design problem. Each constraint calls for its own platform control (@tbl-ops-scale-edge-fleet-controls), including hardware-in-the-loop validation\index{Hardware-in-the-loop!edge fleet} and federated analytics\index{Federated analytics!edge fleet}.
 
-| **Edge fleet constraint** | **Why it appears**                                                                                                                                                                                                                   | **Platform control**                                                                                                                                                                    |
-|:--------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Extreme version skew      | Rollouts can take weeks or months because devices are offline, on low battery, or on restricted networks. At any time, 50 model versions may remain active.                                                                          | Maintain backward-compatible data pipelines and serving contracts for models deployed months earlier.                                                                                   |
-| Device-aware validation   | Accuracy gates do not reveal whether a model exceeds a phone's memory budget or triggers thermal throttling on its system-on-chip (SoC); microcontroller-class targets below Archetype C can limit flash storage to about 1&nbsp;MB. | Add hardware-in-the-loop validation on physical or emulated target devices before promotion.                                                                                            |
-| Privacy-limited telemetry | Raw predictions cannot stream back continuously because privacy rules and bandwidth costs constrain observability.                                                                                                                   | Use federated analytics: devices compute local statistics such as error rates or drift, then transmit permitted aggregate health signals under explicit privacy and retention controls. |
+| **Edge fleet constraint** | **Why it appears**                                                                                                                                                                                                                                                                        | **Platform control**                                                                                                                                                                    |
+|:--------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Extreme version skew      | Rollouts can take weeks or months because devices are offline, on low battery, or on restricted networks. At any time, 50 model versions may remain active.                                                                                                                               | Maintain backward-compatible data pipelines and serving contracts for models deployed months earlier.                                                                                   |
+| Device-aware validation   | Accuracy gates do not reveal whether a model exceeds a phone's memory budget or triggers thermal throttling on its system-on-chip (SoC); microcontroller-class targets below Archetype C can limit flash storage to about `{python} EdgeDeviceSpectrum.flash_capacity_value_str`&nbsp;MB. | Add hardware-in-the-loop validation on physical or emulated target devices before promotion.                                                                                            |
+| Privacy-limited telemetry | Raw predictions cannot stream back continuously because privacy rules and bandwidth costs constrain observability.                                                                                                                                                                        | Use federated analytics: devices compute local statistics such as error rates or drift, then transmit permitted aggregate health signals under explicit privacy and retention controls. |
 
 : **Edge Fleet Controls**: Edge operations couple rollout latency, device heterogeneity, and privacy-limited observability. The operations platform must reconstruct global fleet health from partial signals while preserving compatibility with many active model versions. {#tbl-ops-scale-edge-fleet-controls}
 
@@ -3344,7 +3385,7 @@ Comparing a single `{python} FederatedSavings.fs_update_mb_str` quantized update
 
 **Pitfall**: *Underestimating the complexity of coordinating learning across distributed edge systems.*
 
-Many teams focus on individual device optimization and treat coordination as a stateless averaging server, as if local updates arrived regularly from comparable devices. At fleet scale the aggregator is one component of a control loop that must know which devices are eligible, which model version each holds, and whether a returned update is safe to promote. A production system selects about 130 percent of its target cohort [@bonawitz2019towards] because a substantial fraction of selected devices never report. Edge orchestration (@sec-edge-intelligence-largescale-device-orchestration-1360) must also handle intermittent connectivity, varying power states, time zones, and version skew across devices that return after days offline. A design that budgets only for the averaging step leaves round deadlines, partial participation, and state reconciliation unowned, although those parts of the loop decide whether each round completes with a representative cohort.
+Many teams focus on individual device optimization and treat coordination as a stateless averaging server, as if local updates arrived regularly from comparable devices. At fleet scale the aggregator is one component of a control loop that must know which devices are eligible, which model version each holds, and whether a returned update is safe to promote. A production system selects about `{python} OverSelection.pool_pct_str` of its target cohort [@bonawitz2019towards] because a substantial fraction of selected devices never report. Edge orchestration (@sec-edge-intelligence-largescale-device-orchestration-1360) must also handle intermittent connectivity, varying power states, time zones, and version skew across devices that return after days offline. A design that budgets only for the averaging step leaves round deadlines, partial participation, and state reconciliation unowned, although those parts of the loop decide whether each round completes with a representative cohort.
 
 :::
 

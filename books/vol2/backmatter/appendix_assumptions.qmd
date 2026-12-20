@@ -11,9 +11,69 @@ Every quantitative example in this book, from cluster failure rates to collectiv
 
 ## How to Use This Appendix {.unnumbered}
 
+```{python}
+#| echo: false
+#| label: appendix-archetype-a-reference
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ARCHETYPE A REFERENCE WORKLOAD
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Reference Workload table (running instance fixed in the introduction).
+# │
+# │ Goal: Restate the Archetype A running instance for audit and substitution.
+# │ Show: 175B params; 16 and 14 bytes/param; 2.8 TB and 2.45 TB; 1,024 H100s as
+# │       128 nodes of 8.
+# │ How: params × bytes per parameter; nodes × accelerators per node.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware, Models, ReferenceStats, Scenarios, Systems
+from mlsysim.core.units import BILLION, BYTES_ADAM_STATE, BYTES_FP16, BYTES_FP32, TB, byte, param
+from mlsysim.fmt import check, fmt_count, fmt_memory, fmt_params
+
+class ArchetypeARecap:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    scenario = Scenarios.DenseLLMPretrainingReference
+    params_q = scenario.workload.parameters
+    gpus_per_node = scenario.system.node.accelerators_per_node
+    num_nodes = scenario.system.count
+    state_bpp_q = ReferenceStats.MixedPrecisionAdam.TrainingStateBytesPerParameter
+    ckpt_bpp_q = ReferenceStats.MixedPrecisionAdam.CheckpointBytesPerParameter
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    train_state_q = (params_q * state_bpp_q).to(TB)
+    ckpt_q = (params_q * ckpt_bpp_q).to(TB)
+    num_gpus = scenario.system.total_accelerators
+    state_bpp = state_bpp_q.to(byte / param).magnitude
+    ckpt_bpp = ckpt_bpp_q.to(byte / param).magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        state_bpp == (2 * BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE).to(byte).magnitude,
+        "Training state must equal BF16 weights + BF16 gradients + FP32 master + two FP32 moments",
+    )
+    check(ckpt_bpp == (BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE).to(byte).magnitude, "Resumable checkpoint must omit gradients")
+    check(num_gpus == gpus_per_node * num_nodes, "Reference cluster must be nodes x accelerators per node")
+    check(
+        params_q == Models.Language.GPT3.parameters and params_q.to(param).magnitude == 175 * BILLION,
+        "Prose: The baseline job uses GPT-3 with 175 billion parameters",
+    )
+    check(num_gpus == Systems.Clusters.Training_1K.total_accelerators, "Prose: Archetype A uses the Training_1K allocation")
+    check(num_gpus == 1024, "Prose: Reference allocation has 1024 GPUs")
+    check(scenario.system.node.accelerator == Hardware.Cloud.H100, "Prose: Reference nodes use H100 accelerators")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    params_b_str = fmt_params(params_q, scale="B", precision=0, commas=False)
+    state_bpp_str = fmt_count(state_bpp)
+    ckpt_bpp_str = fmt_count(ckpt_bpp)
+    train_state_str = fmt_memory(train_state_q, unit=TB, precision=1)
+    ckpt_str = fmt_memory(ckpt_q, unit=TB, precision=2)
+    num_gpus_str = fmt_count(num_gpus)
+    num_nodes_str = fmt_count(num_nodes)
+    gpus_per_node_str = fmt_count(gpus_per_node)
+```
+
 Use this appendix to verify a fleet-scale estimate, swap in an alternative assumption (for example, NDR vs. HDR fabric, Quebec vs. Poland carbon intensity, or a different model FLOPs utilization (MFU)), or identify which numerical constants a chapter calculation depends on. Locate the relevant section, read the `Value` and `Unit` columns, and substitute those values into target arithmetic:
 
-- **When auditing or substituting the baseline 175B training job**: Use @sec-appdx-fleet-reference-workload and @sec-appdx-fleet-hardware-recap.
+- **When auditing or substituting the baseline `{python} ArchetypeARecap.params_b_str` training job**: Use @sec-appdx-fleet-reference-workload and @sec-appdx-fleet-hardware-recap.
 - **When scaling a calculation across cluster sizes or network fabrics**: Use @sec-appdx-fleet-cluster-configurations, @sec-appdx-fleet-network-interconnects, and @sec-appdx-fleet-comm-model-params.
 - **When estimating failure frequency or recovery downtime**: Use the component lifetime and recovery tables in @sec-appdx-fleet-reliability-assumptions.
 - **When pricing power, water, carbon, or cloud infrastructure**: Use @sec-appdx-fleet-sustainability-assumptions and @sec-appdx-fleet-economic-assumptions.
@@ -246,60 +306,6 @@ Before a fleet calculation can attribute a slowdown to collective communication 
 
 : **Single-Node H100 Assumptions**: Peak specs from @choquette2023 and NVIDIA H100 documentation. These values provide the $\PeakRate$ and $\Bandwidth$ baselines for iron-law calculations. {#tbl-fleet-foundation-recap}
 
-```{python}
-#| echo: false
-#| label: appendix-archetype-a-reference
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ ARCHETYPE A REFERENCE WORKLOAD
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Reference Workload table (running instance fixed in the introduction).
-# │
-# │ Goal: Restate the Archetype A running instance for audit and substitution.
-# │ Show: 175B params; 16 and 14 bytes/param; 2.8 TB and 2.45 TB; 1,024 H100s as
-# │       128 nodes of 8.
-# │ How: params × bytes per parameter; nodes × accelerators per node.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_count, fmt_memory, fmt_params
-
-class ArchetypeARecap:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    scenario = Scenarios.DenseLLMPretrainingReference
-    params_q = scenario.workload.parameters
-    gpus_per_node = scenario.system.node.accelerators_per_node
-    num_nodes = scenario.system.count
-    state_bpp_q = ReferenceStats.MixedPrecisionAdam.TrainingStateBytesPerParameter
-    ckpt_bpp_q = ReferenceStats.MixedPrecisionAdam.CheckpointBytesPerParameter
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    train_state_q = (params_q * state_bpp_q).to(TB)
-    ckpt_q = (params_q * ckpt_bpp_q).to(TB)
-    num_gpus = scenario.system.total_accelerators
-    state_bpp = state_bpp_q.to(byte / param).magnitude
-    ckpt_bpp = ckpt_bpp_q.to(byte / param).magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(
-        state_bpp == (2 * BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE).to(byte).magnitude,
-        "Training state must equal BF16 weights + BF16 gradients + FP32 master + two FP32 moments",
-    )
-    check(ckpt_bpp == (BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE).to(byte).magnitude, "Resumable checkpoint must omit gradients")
-    check(num_gpus == gpus_per_node * num_nodes, "Reference cluster must be nodes x accelerators per node")
-    check(round(params_q.to(param).magnitude / BILLION) == 175, "Prose: Reference model rounds to 175 billion parameters")
-    check(num_gpus == 1024, "Prose: Reference allocation has 1024 GPUs")
-    check(scenario.system.node.accelerator == Hardware.Cloud.H100, "Prose: Reference nodes use H100 accelerators")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    params_b_str = fmt_params(params_q, scale="B", precision=0, commas=False)
-    state_bpp_str = fmt_count(state_bpp)
-    ckpt_bpp_str = fmt_count(ckpt_bpp)
-    train_state_str = fmt_memory(train_state_q, unit=TB, precision=1)
-    ckpt_str = fmt_memory(ckpt_q, unit=TB, precision=2)
-    num_gpus_str = fmt_count(num_gpus)
-    num_nodes_str = fmt_count(num_nodes)
-    gpus_per_node_str = fmt_count(gpus_per_node)
-```
-
 ## Reference Workload {#sec-appdx-fleet-reference-workload}
 
 Single-accelerator ceilings turn into concrete multi-node requirements as soon as a model's training state exceeds the capacity of one H100. Where a chapter needs a concrete training job, it uses the Archetype A running instance that @sec-introduction-archetype-gpt4llama3-b02f fixes (@tbl-fleet-archetype-a), so that any calculation built on that baseline can be audited or rerun with a different model or cluster. A chapter that studies a different model or cluster size says so explicitly.
@@ -333,7 +339,7 @@ Single-accelerator ceilings turn into concrete multi-node requirements as soon a
 # │          canonical 8,192-GPU tier defined in this reference table.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core import units
-from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_percent, fmt_unit, fmt_val
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_percent, fmt_unit, fmt_val, fmt_word
 
 def _fmt_plain(val, unit_str=""):
     """Format a plain scalar with an explicit unit string. Returns (MarkdownStr, MarkdownStr)."""
@@ -379,6 +385,7 @@ class ClusterConstants:
     frontier_8k_total_gpus_str, frontier_8k_total_gpus_unit_str = _fmt_plain(Systems.Clusters.Frontier_8K.total_accelerators, "GPUs")
     mega_100k_total_gpus_str, mega_100k_total_gpus_unit_str = _fmt_plain(Systems.Clusters.Mega_100K.total_accelerators, "GPUs")
     dgx_h100_gpus_per_node_str, dgx_h100_gpus_per_node_unit_str = _fmt_plain(Systems.Nodes.DGX_H100.accelerators_per_node, "GPUs/node")
+    node_gpus_word_str = fmt_word(Systems.Nodes.DGX_H100.accelerators_per_node)
     research_256_nodes_str = fmt(Systems.Clusters.Research_256.total_accelerators // Systems.Nodes.DGX_H100.accelerators_per_node, precision=0)
     production_2k_nodes_str = fmt(Systems.Clusters.Production_2K.total_accelerators // Systems.Nodes.DGX_H100.accelerators_per_node, precision=0)
     frontier_8k_nodes_str = fmt(Systems.Clusters.Frontier_8K.total_accelerators // Systems.Nodes.DGX_H100.accelerators_per_node, precision=0)
@@ -387,18 +394,18 @@ class ClusterConstants:
 
 ## Cluster Reference Configurations {#sec-appdx-fleet-cluster-configurations}
 
-A communication or fault-tolerance design that works cleanly on the 1,024-GPU Archetype A reference cluster can be unnecessary on a 256-GPU research allocation yet fail completely on a 100,000-GPU hyperscale fleet. Four **canonical cluster tiers**\index{Assumptions!cluster tiers} (256, 2,048, 8,192, and 100,000 GPUs) therefore anchor how system behavior changes across scale (@tbl-fleet-cluster-sizes). They are editorial reference points aligned with common research-lab, production, large-training, and hyperscale fleets, not measurements from a single deployment, and chapters derive node counts, failure rates, and network requirements from these baselines and the assumptions in subsequent tables.
+A communication or fault-tolerance design that works cleanly on the `{python} ArchetypeARecap.num_gpus_str`-GPU Archetype A reference cluster can be unnecessary on a `{python} ClusterConstants.research_256_total_gpus_str`-GPU research allocation yet fail completely on a `{python} ClusterConstants.mega_100k_total_gpus_str`-GPU hyperscale fleet. Four **canonical cluster tiers**\index{Assumptions!cluster tiers} (`{python} ClusterConstants.research_256_total_gpus_str`, `{python} ClusterConstants.production_2k_total_gpus_str`, `{python} ClusterConstants.frontier_8k_total_gpus_str`, and `{python} ClusterConstants.mega_100k_total_gpus_str` GPUs) therefore anchor how system behavior changes across scale (@tbl-fleet-cluster-sizes). They are editorial reference points aligned with common research-lab, production, large-training, and hyperscale fleets, not measurements from a single deployment, and chapters derive node counts, failure rates, and network requirements from these baselines and the assumptions in subsequent tables.
 
-| **Assumption**                        |                        **Value**                         |                            **Unit**                           |
-|:--------------------------------------|:--------------------------------------------------------:|:-------------------------------------------------------------:|
-| Small cluster GPU count (256 tier)    | `{python} ClusterConstants.research_256_total_gpus_str`  |  `{python} ClusterConstants.research_256_total_gpus_unit_str` |
-| Medium cluster GPU count (2,048 tier) | `{python} ClusterConstants.production_2k_total_gpus_str` | `{python} ClusterConstants.production_2k_total_gpus_unit_str` |
-| Large cluster GPU count (8,192 tier)  |  `{python} ClusterConstants.frontier_8k_total_gpus_str`  |  `{python} ClusterConstants.frontier_8k_total_gpus_unit_str`  |
-| Mega cluster GPU count (100,000 tier) |   `{python} ClusterConstants.mega_100k_total_gpus_str`   |   `{python} ClusterConstants.mega_100k_total_gpus_unit_str`   |
+| **Assumption**                                                                           |                        **Value**                         |                            **Unit**                           |
+|:-----------------------------------------------------------------------------------------|:--------------------------------------------------------:|:-------------------------------------------------------------:|
+| Small cluster GPU count (`{python} ClusterConstants.research_256_total_gpus_str` tier)   | `{python} ClusterConstants.research_256_total_gpus_str`  |  `{python} ClusterConstants.research_256_total_gpus_unit_str` |
+| Medium cluster GPU count (`{python} ClusterConstants.production_2k_total_gpus_str` tier) | `{python} ClusterConstants.production_2k_total_gpus_str` | `{python} ClusterConstants.production_2k_total_gpus_unit_str` |
+| Large cluster GPU count (`{python} ClusterConstants.frontier_8k_total_gpus_str` tier)    |  `{python} ClusterConstants.frontier_8k_total_gpus_str`  |  `{python} ClusterConstants.frontier_8k_total_gpus_unit_str`  |
+| Mega cluster GPU count (`{python} ClusterConstants.mega_100k_total_gpus_str` tier)       |   `{python} ClusterConstants.mega_100k_total_gpus_str`   |   `{python} ClusterConstants.mega_100k_total_gpus_unit_str`   |
 
-: **Canonical Cluster Sizes**: Book-convention tier sizes for fleet-scale examples. At `{python} ClusterConstants.dgx_h100_gpus_per_node_str` per node: `{python} ClusterConstants.research_256_nodes_str` nodes, `{python} ClusterConstants.production_2k_nodes_str` nodes, `{python} ClusterConstants.frontier_8k_nodes_str` nodes, and `{python} ClusterConstants.mega_100k_nodes_str` nodes. Failure handling shifts from exception to steady state between the 256- and 8,192-GPU tiers [@kokolis2025]. {#tbl-fleet-cluster-sizes}
+: **Canonical Cluster Sizes**: Book-convention tier sizes for fleet-scale examples. At `{python} ClusterConstants.dgx_h100_gpus_per_node_str` per node: `{python} ClusterConstants.research_256_nodes_str` nodes, `{python} ClusterConstants.production_2k_nodes_str` nodes, `{python} ClusterConstants.frontier_8k_nodes_str` nodes, and `{python} ClusterConstants.mega_100k_nodes_str` nodes. Failure handling shifts from exception to steady state between the `{python} ClusterConstants.research_256_total_gpus_str`- and `{python} ClusterConstants.frontier_8k_total_gpus_str`-GPU tiers [@kokolis2025]. {#tbl-fleet-cluster-sizes}
 
-Failure rate scales linearly with cluster size ($\DeviceCount\ComponentFailureRate$), which drives mean time between failures down inversely ($1/\DeviceCount$) and instantaneous job availability down exponentially ($\ComponentAvailability^{\DeviceCount}$). A 256-GPU cluster might go days between failures, whereas a 100,000-GPU cluster experiences multiple failures per hour. That shift in failure cadence is why @sec-fault-tolerance-reliability and @sec-fleet-orchestration treat failure as a continuous background process rather than an exceptional event. The network fabric determines whether gradient synchronization across those nodes takes milliseconds or seconds and whether pipeline parallelism is viable across node boundaries.
+Failure rate scales linearly with cluster size ($\DeviceCount\ComponentFailureRate$), which drives mean time between failures down inversely ($1/\DeviceCount$) and instantaneous job availability down exponentially ($\ComponentAvailability^{\DeviceCount}$). A `{python} ClusterConstants.research_256_total_gpus_str`-GPU cluster might go days between failures, whereas a `{python} ClusterConstants.mega_100k_total_gpus_str`-GPU cluster experiences multiple failures per hour. That shift in failure cadence is why @sec-fault-tolerance-reliability and @sec-fleet-orchestration treat failure as a continuous background process rather than an exceptional event. The network fabric determines whether gradient synchronization across those nodes takes milliseconds or seconds and whether pipeline parallelism is viable across node boundaries.
 
 ```{python}
 #| echo: false
@@ -458,6 +465,8 @@ class NetworkConstants:
         Hardware.Cloud.H100.nvlink.bandwidth_per_direction.to(GB / second).magnitude
         / Hardware.Cloud.H100.interconnect.bandwidth.to(GB / second).magnitude,
     )
+    ib_ndr_rate = Systems.Fabrics.InfiniBand_NDR.bandwidth.to(Gbps)
+    ib_ndr_byte_rate = Systems.Fabrics.InfiniBand_NDR.bandwidth_gbs
     nvlink_h100_ndr_ratio = Hardware.Cloud.H100.nvlink.bandwidth_per_direction.to(GB / second) / Systems.Fabrics.InfiniBand_NDR.bandwidth.to(
         GB / second
     )
@@ -479,6 +488,8 @@ class NetworkConstants:
         "Prose: Aggregate NVLink rates are in the hundreds of GB/s",
     )
     check(5 <= nvlink_h100_ndr_ratio.to("").magnitude <= 20, "Prose: H100 one-way rate is within a factor of two of ten NDR ports")
+    check(ib_ndr_rate.units == Gbps and abs(ib_ndr_rate.magnitude - 400) < 1e-9, "Prose: NDR link rate is 400 Gbps")
+    check(abs(ib_ndr_byte_rate - 400 / 8) < 1e-9, "Prose: a 400 Gbps NDR port moves 50 GB/s")
     check(Systems.Fabrics.Ethernet_400G.bandwidth.to(Gbps).magnitude == 400, "Prose: Nominal 400 GbE line rate")
     check(Systems.Fabrics.Ethernet_800G.bandwidth.to(Gbps).magnitude == 800, "Prose: Nominal 800 GbE line rate")
     check(Systems.Fabrics.RoCE_100G.bandwidth.to(Gbps).magnitude == 100, "Prose: Nominal 100 GbE line rate")
@@ -500,7 +511,7 @@ class NetworkConstants:
     pcie_gen4_bw_unit_str = fmt_unit(Hardware.Cloud.A100.interconnect.bandwidth)
     pcie_gen5_bw_str = fmt_val(Hardware.Cloud.H100.interconnect.bandwidth)
     pcie_gen5_bw_unit_str = fmt_unit(Hardware.Cloud.H100.interconnect.bandwidth)
-    ib_ndr_bw_gb_per_s_value_str, ib_ndr_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.InfiniBand_NDR.bandwidth_gbs, "GB/s")
+    ib_ndr_bw_gb_per_s_value_str, ib_ndr_bw_gb_per_s_unit_str = _fmt_plain(ib_ndr_byte_rate, "GB/s")
     infiniband_hdr_bw_gb_per_s_value_str, infiniband_hdr_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.InfiniBand_HDR.bandwidth_gbs, "GB/s")
     infiniband_xdr_bw_gb_per_s_value_str, infiniband_xdr_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.InfiniBand_XDR.bandwidth_gbs, "GB/s")
     ethernet_400g_bw_gb_per_s_value_str, ethernet_400g_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.Ethernet_400G.bandwidth_gbs, "GB/s")
@@ -508,8 +519,8 @@ class NetworkConstants:
     roce_100g_bw_gb_per_s_value_str, roce_100g_bw_gb_per_s_unit_str = _fmt_plain(Systems.Fabrics.RoCE_100G.bandwidth_gbs, "GB/s")
     ib_hdr_bw_str = fmt_val(Systems.Fabrics.InfiniBand_HDR.bandwidth)
     ib_hdr_bw_unit_str = fmt_unit(Systems.Fabrics.InfiniBand_HDR.bandwidth)
-    ib_ndr_bw_str = fmt_val(Systems.Fabrics.InfiniBand_NDR.bandwidth)
-    ib_ndr_bw_unit_str = fmt_unit(Systems.Fabrics.InfiniBand_NDR.bandwidth)
+    ib_ndr_bw_str = fmt_val(ib_ndr_rate)
+    ib_ndr_bw_unit_str = fmt_unit(ib_ndr_rate)
     LATENCY_NVLINK_str = fmt_val(Hardware.Tech.Interconnect.NVLink.latency)
     LATENCY_NVLINK_unit_str = fmt_unit(Hardware.Tech.Interconnect.NVLink.latency)
     LATENCY_PCIE_GEN5_str = fmt_val(Hardware.Tech.Interconnect.PCIeGen5.latency)
@@ -531,7 +542,7 @@ Distributed training and inference are bottlenecked by data movement between mac
 
 ### Intra-node interconnects {.unnumbered}
 
-Splitting a single transformer layer across eight GPUs inside a server requires an AllReduce on every forward and backward pass, which is viable at hundreds of gigabytes per second over NVLink but stalls over a host PCIe bus. Those intra-node bandwidths and latencies (@tbl-fleet-intra-node) determine which fine-grained parallelism strategies must remain within the node boundary.
+Splitting a single transformer layer across `{python} ClusterConstants.node_gpus_word_str` GPUs inside a server requires an AllReduce on every forward and backward pass, which is viable at hundreds of gigabytes per second over NVLink but stalls over a host PCIe bus. Those intra-node bandwidths and latencies (@tbl-fleet-intra-node) determine which fine-grained parallelism strategies must remain within the node boundary.
 
 | **Assumption**                  |                     **Value**                     |                        **Unit**                        |
 |:--------------------------------|:-------------------------------------------------:|:------------------------------------------------------:|
@@ -588,7 +599,7 @@ Cross-region communication introduces latency floors set by the speed of light i
 # │          appendix_reliability.qmd.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core import units
-from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_memory, fmt_params, fmt_rate, fmt_time, fmt_unit, fmt_val
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_memory, fmt_params, fmt_rate, fmt_time, fmt_unit, fmt_val, fmt_word
 from mlsysim.physics import calc_checkpoint_size, calc_mtbf_cluster, calc_mtbf_node
 
 def _fmt_plain(val, unit_str=""):
@@ -665,6 +676,7 @@ class ReliabilityConstants:
     rail_10k_mtbf_hours_str = fmt_time(rail_10k_mtbf_hours, 'hour', precision=2, commas=False, style='word')
     ch7_10k_mtbf_hours_str = fmt_time(ch7_10k_mtbf_hours, 'hour', precision=2, commas=False, style='word')
     node_nics_str = fmt(Systems.Nodes.DGX_H100.nics_per_node, precision=0, commas=False)
+    node_nics_word_str = fmt_word(Systems.Nodes.DGX_H100.nics_per_node)
     node_psus_str = fmt(Systems.Nodes.DGX_H100.psus_per_node, precision=0, commas=False)
     node_psus_required_str = fmt(Systems.Nodes.DGX_H100.psus_per_node - Systems.Nodes.DGX_H100.psu_redundancy, precision=0, commas=False)
     node_psus_redundant_str = fmt(Systems.Nodes.DGX_H100.psu_redundancy, precision=0, commas=False)
@@ -680,7 +692,7 @@ At fleet scale, component failures are statistical certainties rather than excep
 
 ### Component MTTF {.unnumbered}
 
-A single data-center GPU runs for tens of thousands of hours on average before failing, yet combining eight GPUs and eight NICs per server across a thousand nodes turns multi-year component lifetimes into a cluster interruption every few hours. The steady-state component MTTFs in @tbl-fleet-mttf exclude the early "infant mortality" period after deployment and the late "wear-out" period beyond rated lifetime, drawing on large-GPU research-cluster analysis [@kokolis2025], TPUv4 supercomputer resiliency and operations [@zu2024tpuv4], and warehouse-scale machine design [@barroso2019].
+A single data-center GPU runs for tens of thousands of hours on average before failing, yet combining `{python} ClusterConstants.node_gpus_word_str` GPUs and `{python} ReliabilityConstants.node_nics_word_str` NICs per server across a thousand nodes turns multi-year component lifetimes into a cluster interruption every few hours. The steady-state component MTTFs in @tbl-fleet-mttf exclude the early "infant mortality" period after deployment and the late "wear-out" period beyond rated lifetime, drawing on large-GPU research-cluster analysis [@kokolis2025], TPUv4 supercomputer resiliency and operations [@zu2024tpuv4], and warehouse-scale machine design [@barroso2019].
 
 | **Assumption**                     |                         **Value**                          |                             **Unit**                            |
 |:-----------------------------------|:----------------------------------------------------------:|:---------------------------------------------------------------:|
@@ -790,7 +802,7 @@ class CommModelConstants:
 
 ## Communication Model Parameters {#sec-appdx-fleet-comm-model-params}
 
-A small control message or fine-grained collective pays a per-message software and fabric launch delay on every hop even on a 400 Gb/s link, whereas a multi-gigabyte gradient synchronization is governed by sustained byte rate. The book's communication models capture both regimes with the $\MessageStartupLatency$-$\LinkBandwidth$ framework, $\PointToPointTransferTime(\PointToPointMessageSize) = \MessageStartupLatency+ \PointToPointMessageSize/\LinkBandwidth$, where $\MessageStartupLatency$ is startup latency and $\LinkBandwidth$ is sustained bandwidth [@hockney1994]. @Tbl-fleet-alpha-beta lists values from fabric specifications, vendor product documentation, and large-cluster training studies [@infiniband2000spec; @gangidi2024rdma; @nvidia2026quantumX800; @ethernetAlliance2025roadmap; @jiang2024megascale], feeding the collective-communication models in @sec-collective-communication and parallelism comparisons in @sec-distributed-training-systems.
+A small control message or fine-grained collective pays a per-message software and fabric launch delay on every hop even on a `{python} NetworkConstants.ib_ndr_bw_str` Gb/s link, whereas a multi-gigabyte gradient synchronization is governed by sustained byte rate. The book's communication models capture both regimes with the $\MessageStartupLatency$-$\LinkBandwidth$ framework, $\PointToPointTransferTime(\PointToPointMessageSize) = \MessageStartupLatency+ \PointToPointMessageSize/\LinkBandwidth$, where $\MessageStartupLatency$ is startup latency and $\LinkBandwidth$ is sustained bandwidth [@hockney1994]. @Tbl-fleet-alpha-beta lists values from fabric specifications, vendor product documentation, and large-cluster training studies [@infiniband2000spec; @gangidi2024rdma; @nvidia2026quantumX800; @ethernetAlliance2025roadmap; @jiang2024megascale], feeding the collective-communication models in @sec-collective-communication and parallelism comparisons in @sec-distributed-training-systems.
 
 | **Assumption**                                            |                             **Value**                              |                              **Unit**                             |
 |:----------------------------------------------------------|:------------------------------------------------------------------:|:-----------------------------------------------------------------:|
@@ -813,7 +825,7 @@ Synchronizing a $\CollectivePayloadSize$-byte gradient buffer across $\DeviceCou
 | Ring AllReduce bandwidth factor | `{python} CommModelConstants.ring_allreduce_factor_str`  |  `{python} CommModelConstants.ring_allreduce_factor_unit_str` |
 | GPUs per node                   | `{python} CommModelConstants.dgx_h100_gpus_per_node_str` | `{python} CommModelConstants.dgx_h100_gpus_per_node_unit_str` |
 
-: **AllReduce Cost Parameters**: Ring AllReduce factor of 2 from the standard ring algorithm [@gibiansky2017baidu]. The DGX H100 node (`{python} CommModelConstants.dgx_gpus_per_node_count_str` GPUs per node) sets the intra-node versus inter-node boundary in hierarchical collectives. {#tbl-fleet-allreduce}
+: **AllReduce Cost Parameters**: Ring AllReduce factor of `{python} CommModelConstants.ring_allreduce_factor_str` from the standard ring algorithm [@gibiansky2017baidu]. The DGX H100 node (`{python} CommModelConstants.dgx_gpus_per_node_count_str` GPUs per node) sets the intra-node versus inter-node boundary in hierarchical collectives. {#tbl-fleet-allreduce}
 
 Compute, network, and reliability constants determine how long a training or serving job runs on the cluster; operating that cluster in a real data center also requires budgeting the electrical power, cooling water, and grid carbon consumed by the surrounding facility.
 
@@ -924,7 +936,7 @@ The environmental impact of fleet-scale ML depends on three factors: how much po
 
 ### Power usage effectiveness {.unnumbered}
 
-A 10,000-GPU cluster drawing megawatts of IT power requires additional megawatts for the chillers, fans, and power distribution that keep the accelerators within their thermal envelope. That facility overhead is captured by PUE, the ratio of total facility power to IT equipment power (@eq-pue), where a PUE of 1.0 would mean zero energy beyond the IT equipment itself. The reference tiers in @tbl-fleet-pue represent illustrative facility scenarios rather than universal bounds of a cooling technology.
+A `{python} FleetQuickCalc.n_carbon_count_str`-GPU cluster drawing megawatts of IT power requires additional megawatts for the chillers, fans, and power distribution that keep the accelerators within their thermal envelope. That facility overhead is captured by PUE, the ratio of total facility power to IT equipment power (@eq-pue), where a PUE of 1.0 would mean zero energy beyond the IT equipment itself. The reference tiers in @tbl-fleet-pue represent illustrative facility scenarios rather than universal bounds of a cooling technology.
 
 | **Assumption**                     |                        **Value**                         |                            **Unit**                           |
 |:-----------------------------------|:--------------------------------------------------------:|:-------------------------------------------------------------:|
@@ -964,7 +976,7 @@ The same training run emits vastly different amounts of CO$_2$ depending on the 
 
 ### Power density {.unnumbered}
 
-Packing eight high-wattage accelerators and their host and network hardware into a server chassis pushes AI racks far past the thermal load of conventional enterprise racks. Whether liquid cooling is required depends on the installed heat-removal capacity, airflow, and server design rather than a universal rack-power threshold, and @tbl-fleet-power-density lists the reference rack power levels used in @sec-compute-infrastructure and @sec-sustainable-ai, anchored to current AI power-and-cooling product disclosures [@dell2026powercool; @schneider2024ai132kw].
+Packing `{python} ClusterConstants.node_gpus_word_str` high-wattage accelerators and their host and network hardware into a server chassis pushes AI racks far past the thermal load of conventional enterprise racks. Whether liquid cooling is required depends on the installed heat-removal capacity, airflow, and server design rather than a universal rack-power threshold, and @tbl-fleet-power-density lists the reference rack power levels used in @sec-compute-infrastructure and @sec-sustainable-ai, anchored to current AI power-and-cooling product disclosures [@dell2026powercool; @schneider2024ai132kw].
 
 | **Assumption**                       |                            **Value**                             |                                **Unit**                               |
 |:-------------------------------------|:----------------------------------------------------------------:|:---------------------------------------------------------------------:|
@@ -1068,7 +1080,7 @@ def _fmt_plain(val, unit_str=""):
 
 class CapacityConstants:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # No local inputs: the outputs read registry values directly.
+    replica_gpus = Scenarios.Gpt3SelfContainedReplicaDgxH100.replica_gpus
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _dedicated_4_sum = (
@@ -1100,6 +1112,7 @@ class CapacityConstants:
         "Prose: Scaling losses span all rows with extrema at 8192 and 32 GPUs",
     )
     check(Systems.Clusters.Frontier_8K.total_accelerators == 8192, "Prose: Effective count uses the 8192 GPU efficiency tier")
+    check(replica_gpus == 64, "Prose: One GPT-3 replica needs 64 GPUs")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mfu_training_low_str, mfu_training_low_unit_str = _fmt_plain(Literature.Training.MfuLow, "(fraction)")
@@ -1122,6 +1135,7 @@ class CapacityConstants:
         Systems.Clusters.Frontier_8K.total_accelerators * ReferenceStats.TrainingScaleProfiles.Eff8192Gpu, precision=1
     )
     frontier_8k_nominal_gpus_str = fmt_count(Systems.Clusters.Frontier_8K.total_accelerators)
+    replica_gpus_str = fmt_count(replica_gpus)
     overhead_total_pct_str = fmt_percent(_dedicated_4_sum, precision=0, commas=False, style='prose')
     overhead_pipeline_pct_str = fmt_percent(Ops.TrainingRunOverheads.PipelineBubble, precision=0, commas=False, style='prose')
     overhead_checkpoint_pct_str = fmt_percent(Ops.TrainingRunOverheads.Checkpoint, precision=0, commas=False, style='prose')
@@ -1165,16 +1179,16 @@ Even on a single accelerator, memory-bandwidth stalls, kernel launch gaps, and n
 
 ### Scaling efficiency {.unnumbered}
 
-Expanding a job from one node to hundreds of nodes adds gradient synchronization and pipeline bubble stalls that stretch each step beyond its single-device baseline. Scaling efficiency $\ScalingEfficiency = \SingleDeviceRunTime/(\DeviceCount\times \MultiDeviceRunTime)$ measures how much of the added compute actually reduces training time, and @tbl-fleet-scaling lists the tiers this book plans with. From 256 GPUs up, these values match MLSysIM's modeled efficiency curve for the 175B reference job at a fixed GPT-3 global batch. They extend the modeled multi-GPU scaling sweep in @sec-fleet-orchestration-elastic-policies out to 8,192 accelerators. The 32-GPU tier is a book convention, since one tensor- and pipeline-parallel replica of that job needs 64 GPUs. Production systems retain more at scale by training with a larger global batch and, where they pipeline, by interleaving stages. Published large language model (LLM) training runs built this way report near-linear scaling on thousands of accelerators [@jiang2024megascale; @chowdhery2022palm].
+Expanding a job from one node to hundreds of nodes adds gradient synchronization and pipeline bubble stalls that stretch each step beyond its single-device baseline. Scaling efficiency $\ScalingEfficiency = \SingleDeviceRunTime/(\DeviceCount\times \MultiDeviceRunTime)$ measures how much of the added compute actually reduces training time, and @tbl-fleet-scaling lists the tiers this book plans with. From `{python} ClusterConstants.research_256_total_gpus_str` GPUs up, these values match MLSysIM's modeled efficiency curve for the `{python} ArchetypeARecap.params_b_str` reference job at a fixed GPT-3 global batch. They extend the modeled multi-GPU scaling sweep in @sec-fleet-orchestration-elastic-policies out to `{python} ClusterConstants.frontier_8k_total_gpus_str` accelerators. The 32-GPU tier is a book convention, since one tensor- and pipeline-parallel replica of that job needs `{python} CapacityConstants.replica_gpus_str` GPUs. Production systems retain more at scale by training with a larger global batch and, where they pipeline, by interleaving stages. Published large language model (LLM) training runs built this way report near-linear scaling on thousands of accelerators [@jiang2024megascale; @chowdhery2022palm].
 
-| **Assumption**                  |                      **Value**                       |                          **Unit**                         |
-|:--------------------------------|:----------------------------------------------------:|:---------------------------------------------------------:|
-| Scaling efficiency (32 GPUs)    |  `{python} CapacityConstants.scaling_eff_32gpu_str`  |  `{python} CapacityConstants.scaling_eff_32gpu_unit_str`  |
-| Scaling efficiency (256 GPUs)   | `{python} CapacityConstants.scaling_eff_256gpu_str`  |  `{python} CapacityConstants.scaling_eff_256gpu_unit_str` |
-| Scaling efficiency (1,024 GPUs) | `{python} CapacityConstants.scaling_eff_1024gpu_str` | `{python} CapacityConstants.scaling_eff_1024gpu_unit_str` |
-| Scaling efficiency (8,192 GPUs) | `{python} CapacityConstants.scaling_eff_8192gpu_str` | `{python} CapacityConstants.scaling_eff_8192gpu_unit_str` |
+| **Assumption**                                                                    |                      **Value**                       |                          **Unit**                         |
+|:----------------------------------------------------------------------------------|:----------------------------------------------------:|:---------------------------------------------------------:|
+| Scaling efficiency (32 GPUs)                                                      |  `{python} CapacityConstants.scaling_eff_32gpu_str`  |  `{python} CapacityConstants.scaling_eff_32gpu_unit_str`  |
+| Scaling efficiency (`{python} ClusterConstants.research_256_total_gpus_str` GPUs) | `{python} CapacityConstants.scaling_eff_256gpu_str`  |  `{python} CapacityConstants.scaling_eff_256gpu_unit_str` |
+| Scaling efficiency (`{python} ArchetypeARecap.num_gpus_str` GPUs)                 | `{python} CapacityConstants.scaling_eff_1024gpu_str` | `{python} CapacityConstants.scaling_eff_1024gpu_unit_str` |
+| Scaling efficiency (`{python} ClusterConstants.frontier_8k_total_gpus_str` GPUs)  | `{python} CapacityConstants.scaling_eff_8192gpu_str` | `{python} CapacityConstants.scaling_eff_8192gpu_unit_str` |
 
-: **Scaling Efficiency by Cluster Size**: Planning $\ScalingEfficiency$ tiers. The 256- to 8,192-GPU values are MLSysIM's model of the 175B reference job at a fixed global batch, and the 32-GPU value is a book convention. At `{python} CapacityConstants.frontier_8k_nominal_gpus_str` GPUs, `{python} CapacityConstants.scaling_eff_8192_effective_gpus_str` effective GPUs of `{python} CapacityConstants.frontier_8k_nominal_gpus_str` nominal. {#tbl-fleet-scaling}
+: **Scaling Efficiency by Cluster Size**: Planning $\ScalingEfficiency$ tiers. The `{python} ClusterConstants.research_256_total_gpus_str`- to `{python} ClusterConstants.frontier_8k_total_gpus_str`-GPU values are MLSysIM's model of the `{python} ArchetypeARecap.params_b_str` reference job at a fixed global batch, and the 32-GPU value is a book convention. At `{python} CapacityConstants.frontier_8k_nominal_gpus_str` GPUs, `{python} CapacityConstants.scaling_eff_8192_effective_gpus_str` effective GPUs of `{python} CapacityConstants.frontier_8k_nominal_gpus_str` nominal. {#tbl-fleet-scaling}
 
 ### Overhead budgets {.unnumbered}
 
@@ -1205,7 +1219,7 @@ Combining hardware peaks, link rates, reliability intervals, facility power, dol
 # │ How:     Convert one of each alias to its base unit with the
 # │          _fmt_unit_factor helper.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import MarkdownStr, fmt, fmt_bandwidth, fmt_val
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_bandwidth, fmt_magnitude, fmt_math, fmt_memory_capacity, fmt_percent, fmt_val
 
 def _fmt_unit_factor(alias, base, base_label=None):
     """One alias in base units: multiplier and base-unit label for reference tables."""
@@ -1220,15 +1234,21 @@ class UnitConstants:
     """Scale factors for pint unit aliases (1 alias = factor × base)."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # No local inputs: the outputs read pint unit aliases and the registry
-    # directly.
+    capacity = Hardware.Cloud.H100.memory.capacity
+    a100_capacity = Hardware.Cloud.A100.memory.capacity
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No named intermediates: _fmt_unit_factor computes each scale factor
-    # as the output is formatted.
+    nameplate = capacity.to(GiB).magnitude
+    node_capacity = capacity * Systems.Nodes.DGX_H100.accelerators_per_node
+    binary_headroom = capacity.to(GB).magnitude / nameplate - 1
+    billion_bytes = capacity.to(byte).magnitude / BILLION
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No invariant asserted: the factors are pint unit definitions.
+    check(capacity == a100_capacity and nameplate == 80, "Prose: H100 and A100 share the 80 GB nameplate")
+    check(node_capacity.to(GiB).magnitude == 640, "Prose: The node has a 640 GB nameplate")
+    check(capacity.to(byte).magnitude == 80 * 2**30, "Prose: Binary storage determines the byte count and headroom")
+    check(abs(billion_bytes - 85.89934592) < 1e-9, "Prose: 80 GiB expands to about 85.9 billion bytes")
+    check(abs(binary_headroom - 0.073741824) < 1e-10, "Prose: 80 GiB exceeds the decimal budget by about 7 percent")
     check(
         tuple((1 * u).to(byte).magnitude for u in (KB, MB, GB, TB, PB)) == tuple(1000**i for i in range(1, 6)),
         "Prose: All data aliases use powers of one thousand",
@@ -1240,6 +1260,11 @@ class UnitConstants:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    nameplate_value_str = fmt_int(nameplate)
+    billion_bytes_str = fmt(billion_bytes, precision=1, commas=False)
+    capacity_math = fmt_math(rf"{nameplate_value_str} \times 2^{{30}} \approx {billion_bytes_str} \times 10^9")
+    node_capacity_gb_str = fmt_memory_capacity(node_capacity, unit=GiB, precision=0)
+    binary_headroom_pct_str = fmt_int(binary_headroom * 100, suffix=" percent")
     byte_factor_str, byte_base_str = _fmt_unit_identity("byte")
     KB_factor_str, KB_base_str = _fmt_unit_factor(KB, byte, "byte")
     MB_factor_str, MB_base_str = _fmt_unit_factor(MB, byte, "byte")
@@ -1270,7 +1295,7 @@ class UnitConstants:
 
 Combining an accelerator memory capacity in gigabytes, a checkpoint payload in terabytes, and a link rate in gigabits per second produces silent factor-of-eight or base-2-versus-base-10 errors unless every table shares one dimensional system. Every quantitative example in this book therefore follows the unit conventions in @tbl-fleet-units, where each row gives the multiplier $\UnitAliasMultiplier$ in `1 alias` $=$ $\UnitAliasMultiplier$ `base`. Data prefixes use decimal SI ($\text{KB} = 10^3$ bytes, not 1024). Throughput quantities (FLOP/s, GB/s) combine these aliases with time; adding incompatible dimensions (bytes to FLOP/s) is a category error in napkin math, not a unit conversion. In the code-facing alias column, uppercase time names (`NS`, `US`, `MS`) correspond to ns, μs, and ms, while `GFLOPs`, `TFLOPs`, and `ZFLOPs` represent floating-point operation counts rather than per-second throughput rates (FLOP/s).
 
-Hardware memory capacities follow the same decimal SI budgeting convention\index{Assumptions!nameplate capacity}. Although semiconductor vendors often organize high-bandwidth memory (HBM) stacks on a binary grid (for example, $80 \times 2^{30} \approx 85.9 \times 10^9$ bytes on an 80 GB accelerator), reference tables and worked capacity budgets throughout this book evaluate device memory against the published decimal nameplate (80 GB per H100 or A100, 640 GB across an eight-GPU node). Every other data quantity, including model footprints, KV-cache sizes, checkpoint volumes, and collective payloads, also uses decimal SI prefixes. Budgeting both footprints and device capacities on the same decimal scale guarantees that every ratio and subtraction printed on the page reproduces directly from the displayed numbers, while leaving the ~7 percent binary headroom outside the budget alongside ECC, firmware, and runtime reservations.
+Hardware memory capacities follow the same decimal SI budgeting convention\index{Assumptions!nameplate capacity}. Although semiconductor vendors often organize high-bandwidth memory (HBM) stacks on a binary grid (for example, `{python} UnitConstants.capacity_math` bytes on an `{python} H100Recap.cap_gb_str` accelerator), reference tables and worked capacity budgets throughout this book evaluate device memory against the published decimal nameplate (`{python} H100Recap.cap_gb_str` per H100 or A100, `{python} UnitConstants.node_capacity_gb_str` across an `{python} ClusterConstants.node_gpus_word_str`-GPU node). Every other data quantity, including model footprints, KV-cache sizes, checkpoint volumes, and collective payloads, also uses decimal SI prefixes. Budgeting both footprints and device capacities on the same decimal scale guarantees that every ratio and subtraction printed on the page reproduces directly from the displayed numbers, while leaving the ~`{python} UnitConstants.binary_headroom_pct_str` binary headroom outside the budget alongside ECC, firmware, and runtime reservations.
 
 | **Alias** |               **Multiplier**               |              **Base unit**               |
 |:----------|:------------------------------------------:|:----------------------------------------:|

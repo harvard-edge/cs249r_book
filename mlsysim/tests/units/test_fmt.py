@@ -1724,6 +1724,16 @@ def test_fmt_word_spells_whole_numbers():
     assert fmt_word(20) == "twenty"
 
 
+def test_fmt_word_spells_ordinals():
+    from mlsysim.fmt import fmt_word
+
+    assert fmt_word(8, ordinal=True) == "eighth"
+    assert fmt_word(1, ordinal=True, capitalize=True) == "First"
+    assert fmt_word(20.0, ordinal=True) == "twentieth"
+    with pytest.raises(ValueError):
+        fmt_word(21, ordinal=True)
+
+
 @pytest.mark.parametrize("bad", [3.85, 21, -1])
 def test_fmt_word_rejects_fractions_and_out_of_range(bad):
     from mlsysim.fmt import fmt_word

@@ -200,7 +200,7 @@ Back-of-envelope checks need only the condensed values in @tbl-fleet-numbers-qui
 # │          calc_checkpoint_size for the derived rows.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.physics import calc_mtbf_cluster, calc_checkpoint_size
-from mlsysim.fmt import fmt, fmt_bandwidth, fmt_params, fmt_percent, fmt_percent_range, fmt_power, fmt_qty_int, fmt_time
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_multiple, fmt_params, fmt_percent, fmt_percent_range, fmt_power, fmt_qty_int, fmt_time
 
 class FleetQuickRef:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -222,7 +222,7 @@ class FleetQuickRef:
     tenk_it_power = tenk_gpus * Hardware.Cloud.H100.tdp
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No bounded prose claim: the table reports these reference values directly.
+    check(Models.Language.GPT3.parameters.to(param).magnitude == 175_000_000_000, "Prose: the scaling reference job has 175B parameters")
     check(round(Systems.Clusters.Frontier_8K.total_accelerators / 1000) == 8, "First MTBF cluster rounds to 8K")
     check(round(Systems.Clusters.Mega_100K.total_accelerators / 1000) == 100, "Second MTBF cluster rounds to 100K")
 
@@ -490,7 +490,7 @@ Raw peak FLOP/s is a necessary but misleading metric for fleet capacity planning
 
 MFU measures what fraction of peak FLOP/s a training workload actually achieves. Well-optimized large-model training on current hardware achieves `{python} FleetComputationNumbers.mfu_range_str` MFU. The gap comes from memory stalls, kernel launch overhead, pipeline bubbles, and suboptimal operator fusion. These are workload-dependent reference values. Fleet-step MFU already includes in-step communication and pipeline losses; a separate scaling factor applies only to a single-device baseline that excludes those losses.
 
-Scaling efficiency ($\ScalingEfficiency$) measures how much useful computation survives as accelerators are added. Modeled scaling efficiency for the 175B reference job (@tbl-fleet-scaling-efficiency) shows how per-GPU throughput erodes as cluster size grows at a fixed global batch.
+Scaling efficiency ($\ScalingEfficiency$) measures how much useful computation survives as accelerators are added. Modeled scaling efficiency for the `{python} FleetQuickRef.gpt3_b_str` reference job (@tbl-fleet-scaling-efficiency) shows how per-GPU throughput erodes as cluster size grows at a fixed global batch.
 
 | **Cluster size** |    **Scaling efficiency ($\ScalingEfficiency$)**     | **Implication**                                  |
 |:-----------------|:----------------------------------------------------:|:-------------------------------------------------|
@@ -499,7 +499,7 @@ Scaling efficiency ($\ScalingEfficiency$) measures how much useful computation s
 | **1,024 GPUs**   | ~`{python} FleetComputationNumbers.eff_1024_pct_str` | Pipeline fill and drain become visible           |
 | **8,192 GPUs**   | ~`{python} FleetComputationNumbers.eff_8192_pct_str` | Pipeline bubble dominates at a fixed batch       |
 
-: **Scaling Efficiency by Cluster Size**: Modeled for the 175B reference job (eight-way tensor and eight-way pipeline parallelism, NDR InfiniBand, fixed GPT-3 batch); the 32-GPU row is a book convention. These values are not a universal function of cluster size, since workload, parallelism, batch, fabric, and baseline measurement determine the observed loss. {#tbl-fleet-scaling-efficiency}
+: **Scaling Efficiency by Cluster Size**: Modeled for the `{python} FleetQuickRef.gpt3_b_str` reference job (eight-way tensor and eight-way pipeline parallelism, NDR InfiniBand, fixed GPT-3 batch); the 32-GPU row is a book convention. These values are not a universal function of cluster size, since workload, parallelism, batch, fabric, and baseline measurement determine the observed loss. {#tbl-fleet-scaling-efficiency}
 
 Past a few thousand GPUs the fixed per-step costs of pipeline fill and drain dominate, which is why production systems grow the global batch, interleave pipeline stages, and overlap collectives with compute. Systems built this way, such as MegaScale, report near-linear scaling on thousands of GPUs [@jiang2024megascale].
 
@@ -972,13 +972,6 @@ Network and synchronization costs can limit step throughput as the job grows. In
 
 ### Amdahl's law at fleet scale {#sec-appdx-fleet-foundations-amdahls-fleet}
 
-When exposed AllReduce collectives, pipeline bubbles, or checkpoint flushes leave a residual equal to 10 percent of a fixed job's single-device run time that does not shrink as devices are added, adding thousands of extra GPUs cannot accelerate that job by more than 10$\times$. Amdahl's law establishes that the maximum speedup of a parallel system is limited by its serial fraction $\SerialFraction$. At fleet scale, the "serial fraction" includes more than sequential code; it covers every operation that forces all $\DeviceCount$ GPUs to wait:
-
-- **AllReduce synchronization**: All GPUs must complete their gradient computation before any can proceed.
-- **Pipeline bubbles**: The warmup and cooldown phases of pipeline parallelism leave stages idle.
-- **Checkpoint writes**: Even asynchronous checkpoints contend for storage bandwidth.
-- **Python-level overhead**: Single-threaded operations in the training loop (data loading, metric logging).
-
 ```{python}
 #| echo: false
 #| label: fleet-amdahl-example
@@ -990,13 +983,13 @@ When exposed AllReduce collectives, pipeline bubbles, or checkpoint flushes leav
 # │ Show:    Speedup values and the Amdahl ceiling for inline prose.
 # │ How:     calc_amdahls_speedup() from mlsysim.physics; check() for invariants.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_int, fmt_percent
+from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_percent
 
 class FleetAmdahlExample:
     """Amdahl's Law speedup at 32/256/1024/8192 GPUs for 10% serial fraction."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    s_fleet = 0.10
+    s_fleet = 0.10  # Scenario assumption: fixed serial share of single-device time.
     n_values = [32, 256, 1024, 8192]
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -1007,7 +1000,9 @@ class FleetAmdahlExample:
     max_speedup = 1 / s_fleet
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(speedups[8192] < max_speedup, "Speedup must be below Amdahl limit")
+    check(speedups[1024] < speedups[8192], "Speedup must increase from 1,024 to 8,192 GPUs")
+    # Exclude both rounding ties at two decimal places.
+    check(9.985 < speedups[8192] < 9.995, "Speedup at 8,192 GPUs must display as 9.99x")
     check(max_speedup == 10.0, "Max speedup for 10% serial fraction must be 10x")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1017,15 +1012,22 @@ class FleetAmdahlExample:
     efficiency_32_pct_str = fmt_percent(round(speedups[32] / 32, 2), precision=0, commas=False, style='prose')
     speedup_256_mult_str = fmt_multiple(speedups[256], precision=1, commas=False)
     speedup_1024_mult_str = fmt_multiple(speedups[1024], precision=1, commas=False)
-    speedup_8192_mult_str = fmt_multiple(round(speedups[8192]), precision=0, commas=False)
+    speedup_8192_mult_str = fmt_multiple(speedups[8192], precision=2, commas=False)
 ```
+
+When exposed AllReduce collectives, pipeline bubbles, or checkpoint flushes leave a residual equal to `{python} FleetAmdahlExample.s_fleet_pct_str` of a fixed job's single-device run time that does not shrink as devices are added, adding thousands of extra GPUs cannot accelerate that job by more than `{python} FleetAmdahlExample.max_speedup_mult_str`. Amdahl's law establishes that the maximum speedup of a parallel system is limited by its serial fraction $\SerialFraction$. At fleet scale, the "serial fraction" includes more than sequential code; it covers every operation that forces all $\DeviceCount$ GPUs to wait:
+
+- **AllReduce synchronization**: All GPUs must complete their gradient computation before any can proceed.
+- **Pipeline bubbles**: The warmup and cooldown phases of pipeline parallelism leave stages idle.
+- **Checkpoint writes**: Even asynchronous checkpoints contend for storage bandwidth.
+- **Python-level overhead**: Single-threaded operations in the training loop (data loading, metric logging).
 
 With that `{python} FleetAmdahlExample.s_fleet_pct_str` fixed-workload residual—measured against the single-device baseline rather than read off a distributed-step profile, where the same residual occupies a far larger share—Amdahl's law gives the following speedups:
 
 - With 32 GPUs: `{python} FleetAmdahlExample.speedup_32_mult_str` speedup (~`{python} FleetAmdahlExample.efficiency_32_pct_str` scaling efficiency)
 - With 256 GPUs: `{python} FleetAmdahlExample.speedup_256_mult_str` speedup (diminishing returns begin)
 - With 1,024 GPUs: `{python} FleetAmdahlExample.speedup_1024_mult_str` speedup (approaching the ceiling)
-- With 8,192 GPUs: `{python} FleetAmdahlExample.speedup_8192_mult_str` speedup (nearly at the Amdahl limit)
+- With 8,192 GPUs: about `{python} FleetAmdahlExample.speedup_8192_mult_str` speedup (nearly at the Amdahl limit)
 - With $\DeviceCount\to \infty$: capped at `{python} FleetAmdahlExample.max_speedup_mult_str`
 
 With `{python} FleetAmdahlExample.s_fleet_pct_str` serial overhead, no amount of hardware can deliver more than `{python} FleetAmdahlExample.max_speedup_mult_str` speedup on this fixed workload. That ceiling is why fleet-scale training does not add more GPUs to the same problem. It scales the problem (weak scaling) to keep the serial fraction small relative to the total work.
@@ -1083,18 +1085,6 @@ The overhead budgets of @tbl-fleet-overhead-budgets measure a different quantity
 
 ### The communication-computation ratio {#sec-appdx-fleet-foundations-comm-compute-ratio}
 
-When 256 GPUs train a 340M-parameter model over InfiniBand NDR under the assumptions in @tbl-fleet-comm-comp, gradient AllReduce takes about three times as long as the forward and backward passes combined. Without overlap or other useful work, the accelerators wait for most of the step. Any distributed training strategy must determine whether computation between synchronization points takes long enough to hide the communication. @Eq-comm-compute-ratio defines the **communication-computation ratio** ($\CommunicationComputeRatio$) that answers this directly:
-
-$$ \CommunicationComputeRatio= \frac{\CommunicationTime(\DeviceCount)}{\IronLawComputeTime/\DeviceCount} $$ {#eq-comm-compute-ratio}
-
-When $\CommunicationComputeRatio< 1$, computation takes longer than communication; hiding that communication still requires independent work and sufficient resources. When $\CommunicationComputeRatio> 1$, the system is communication bound\index{Communication-bound workload}, and communication takes longer than computation even if the two overlap.
-
-The ratio is the time-domain form of the **communication intensity** (CI)\index{Communication intensity!appendix refresher} defined in @sec-vol2-introduction-ci-ratio, the bytes a step moves across the network per FLOP it executes locally. If each device moves $\NetworkTrafficVolume$ bytes across the network per step at effective network bandwidth $\NetworkBandwidth$ and executes its $\Operations$ local FLOPs at realized rate $\RealizedDeviceComputeRate$, then in the bandwidth-dominated regime
-
-$$ \CommunicationComputeRatio\approx \frac{\NetworkTrafficVolume/\NetworkBandwidth}{\Operations/\RealizedDeviceComputeRate} = \CommunicationIntensity \times \frac{\RealizedDeviceComputeRate}{\NetworkBandwidth}, \qquad \CommunicationIntensity = \frac{\NetworkTrafficVolume}{\Operations} $$ {#eq-fleet-ci-rho}
-
-@Eq-fleet-ci-rho shows that exposed communication begins when $\CommunicationIntensity$ exceeds $\NetworkBandwidth/\RealizedDeviceComputeRate$, the network counterpart of the roofline ridge point. Because a device executes far more FLOP/s than its network link moves bytes per second, that threshold is a small fraction of a byte per FLOP, and a faster accelerator lowers it further. An accelerator upgrade alone can therefore turn a compute-bound job into a communication-bound one.
-
 ```{python}
 #| echo: false
 
@@ -1104,11 +1094,12 @@ $$ \CommunicationComputeRatio\approx \frac{\NetworkTrafficVolume/\NetworkBandwid
 # │ Context: @sec-appdx-fleet-foundations-comm-compute-ratio worked example
 # │          (@tbl-fleet-comm-comp).
 # │ Goal:    Compute ratios for two data-parallel scenarios and one ideal point-to-point transfer.
-# │ Show:    AllReduce times in ms and ratio values for each scenario; ~0.1 for DP 7B, ~3 for DP 350M.
+# │ Show:    AllReduce times in ms and ratio values for each scenario; ~0.1 for DP 7B, ~3 for DP BERT-Large.
 # │ How:     calc_ring_allreduce_time() with IB NDR params; one-way NVLink bandwidth for the lower bound.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import BILLION
-from mlsysim.fmt import fmt, fmt_int, fmt_memory, fmt_params, fmt_percent, fmt_time
+import math
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_params, fmt_percent, fmt_time, fmt_word
 from mlsysim.physics import calc_ring_allreduce_time
 
 class FleetCommCompRatio:
@@ -1152,10 +1143,10 @@ class FleetCommCompRatio:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(rho_7b > 0.1, "7B comm ratio must be nontrivial")
-    check(rho_350m > 0.01, "350M comm ratio must be nontrivial")
     check(Systems.Clusters.Research_256.total_accelerators == 256, "Worked ring uses 256 ranks")
-    check(round(Models.Language.BERT_Large.parameters.to(param).magnitude / 1e6) == 340, "Small model rounds to 340 million parameters")
-    check(round(rho_350m) == 3, "Small model AllReduce rounds to triple compute time")
+    check(Models.Language.BERT_Large.parameters.to(param).magnitude == 340_000_000, "Prose: the small model has 340M parameters")
+    check(math.isclose(rho_350m, 2.785875, rel_tol=1e-9), "BERT-Large ring ratio changed at source precision")
+    check(2.5 < rho_350m < 3.5, "Prose: small-model AllReduce takes about three times as long as compute")
     check(rho_7b < 1, "Compute takes longer in the large model comparison")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1165,7 +1156,8 @@ class FleetCommCompRatio:
     rho_7b_pct_str = fmt_percent(rho_7b, precision=1, style='prose')
     comp_time_7b_s_str = fmt_time(comp_time_7b, unit=second, precision=0, commas=False)
     ar_350m_ms_str = fmt_time(allreduce_time_350m.to(ms).magnitude, 'millisecond', precision=1, commas=False)
-    rho_350m_str = fmt_int(round(rho_350m), commas=False)
+    rho_350m_word_str = fmt_word(round(rho_350m))
+    rho_350m_str = fmt(rho_350m, precision=2, commas=False)
     comp_time_350m_ms_str = fmt_time(comp_time_350m.to(ms).magnitude, 'millisecond', precision=0, commas=False)
     act_transfer_lower_bound_ms_str = fmt_time(act_transfer_lower_bound.to(ms).magnitude, 'millisecond', precision=2, commas=False)
     comp_time_layer_ms_str = fmt_time(comp_time_layer.to(ms).magnitude, 'millisecond', precision=0, commas=False)
@@ -1175,23 +1167,33 @@ class FleetCommCompRatio:
     params_small_m_str = fmt_params(Models.Language.BERT_Large.parameters, scale="M", precision=0, commas=False)
 ```
 
+When 256 GPUs train a `{python} FleetCommCompRatio.params_small_m_str`-parameter model over InfiniBand NDR under the assumptions in @tbl-fleet-comm-comp, gradient AllReduce takes about `{python} FleetCommCompRatio.rho_350m_word_str` times as long as the forward and backward passes combined. Without overlap or other useful work, the accelerators wait for most of the step. Any distributed training strategy must determine whether computation between synchronization points takes long enough to hide the communication. @Eq-comm-compute-ratio defines the **communication-computation ratio** ($\CommunicationComputeRatio$) that answers this directly:
+
+$$ \CommunicationComputeRatio= \frac{\CommunicationTime(\DeviceCount)}{\IronLawComputeTime/\DeviceCount} $$ {#eq-comm-compute-ratio}
+
+When $\CommunicationComputeRatio< 1$, computation takes longer than communication; hiding that communication still requires independent work and sufficient resources. When $\CommunicationComputeRatio> 1$, the system is communication bound\index{Communication-bound workload}, and communication takes longer than computation even if the two overlap.
+
+The ratio is the time-domain form of the **communication intensity** (CI)\index{Communication intensity!appendix refresher} defined in @sec-vol2-introduction-ci-ratio, the bytes a step moves across the network per FLOP it executes locally. If each device moves $\NetworkTrafficVolume$ bytes across the network per step at effective network bandwidth $\NetworkBandwidth$ and executes its $\Operations$ local FLOPs at realized rate $\RealizedDeviceComputeRate$, then in the bandwidth-dominated regime
+
+$$ \CommunicationComputeRatio\approx \frac{\NetworkTrafficVolume/\NetworkBandwidth}{\Operations/\RealizedDeviceComputeRate} = \CommunicationIntensity \times \frac{\RealizedDeviceComputeRate}{\NetworkBandwidth}, \qquad \CommunicationIntensity = \frac{\NetworkTrafficVolume}{\Operations} $$ {#eq-fleet-ci-rho}
+
+@Eq-fleet-ci-rho shows that exposed communication begins when $\CommunicationIntensity$ exceeds $\NetworkBandwidth/\RealizedDeviceComputeRate$, the network counterpart of the roofline ridge point. Because a device executes far more FLOP/s than its network link moves bytes per second, that threshold is a small fraction of a byte per FLOP, and a faster accelerator lowers it further. An accelerator upgrade alone can therefore turn a compute-bound job into a communication-bound one.
+
 Communication-to-computation ratios across representative scenarios (@tbl-fleet-comm-comp) reveal why the parallelism strategy must match the workload's arithmetic footprint. Comparing a multi-billion-parameter model against a smaller architecture on the same interconnect shows how quickly collective synchronization can overtake local compute.
 
 | **Scenario**                                                                                                                   | **$\CommunicationTime(\DeviceCount)$**                                                      |               **$\IronLawComputeTime/\DeviceCount$**              |            **$\CommunicationComputeRatio$**           |
 |:-------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------|:-----------------------------------------------------------------:|:-----------------------------------------------------:|
 | **Data parallel, `{python} FleetCommCompRatio.params_7b_b_str` model, `{python} FleetCommCompRatio.dp_gpu_count_str` GPUs**    | `{python} FleetCommCompRatio.ar_7b_ms_str` (AllReduce over IB NDR)                          |    ~`{python} FleetCommCompRatio.comp_time_7b_s_str` (fwd+bwd)    |        `{python} FleetCommCompRatio.rho_7b_str`       |
-| **Data parallel, `{python} FleetCommCompRatio.params_small_m_str` model, `{python} FleetCommCompRatio.dp_gpu_count_str` GPUs** | `{python} FleetCommCompRatio.ar_350m_ms_str` (AllReduce over IB NDR)                        |   ~`{python} FleetCommCompRatio.comp_time_350m_ms_str` (fwd+bwd)  |       `{python} FleetCommCompRatio.rho_350m_str`      |
+| **Data parallel, `{python} FleetCommCompRatio.params_small_m_str` model, `{python} FleetCommCompRatio.dp_gpu_count_str` GPUs** | `{python} FleetCommCompRatio.ar_350m_ms_str` (AllReduce over IB NDR)                        |   ~`{python} FleetCommCompRatio.comp_time_350m_ms_str` (fwd+bwd)  |  $\approx$ `{python} FleetCommCompRatio.rho_350m_str` |
 | **Ideal one-way `{python} FleetCommCompRatio.act_payload_mb_str` transfer (NVLink)**                                           | ~`{python} FleetCommCompRatio.act_transfer_lower_bound_ms_str` (bandwidth-only lower bound) | ~`{python} FleetCommCompRatio.comp_time_layer_ms_str` (one layer) | `{python} FleetCommCompRatio.rho_p2p_lower_bound_str` |
 
 : **Communication-Computation Ratio ($\CommunicationComputeRatio$)**: When $\CommunicationComputeRatio\ll 1$, communication can be hidden if dependencies permit. When $\CommunicationComputeRatio\gg 1$, the system is communication-bound and GPUs sit idle waiting for data. The NVLink row is a bandwidth-only point-to-point lower bound; a tensor-parallel collective also incurs topology, latency, and contention costs. {#tbl-fleet-comm-comp}
 
-The `{python} FleetCommCompRatio.params_7b_b_str` model on `{python} FleetCommCompRatio.dp_gpu_count_str` GPUs achieves $\CommunicationComputeRatio=$ `{python} FleetCommCompRatio.rho_7b_str`, so communication takes about `{python} FleetCommCompRatio.rho_7b_pct_str` as long as computation, which can be partially overlapped. The `{python} FleetCommCompRatio.params_small_m_str` model on the same cluster has $\CommunicationComputeRatio=$ `{python} FleetCommCompRatio.rho_350m_str`. Communication dominates, which makes this configuration communication-bound. The solution is either to use fewer GPUs, so that each GPU computes a larger share of a fixed global batch while the ring AllReduce time barely changes, or to increase the computation per step (larger batch size, gradient accumulation). For the single `{python} FleetCommCompRatio.act_payload_mb_str` point-to-point payload, the ideal bandwidth-only lower bound is $\CommunicationComputeRatio=$ `{python} FleetCommCompRatio.rho_p2p_lower_bound_str`, which is not a tensor-parallel collective model and cannot by itself establish whether an implementation is compute-bound.
+The `{python} FleetCommCompRatio.params_7b_b_str` model on `{python} FleetCommCompRatio.dp_gpu_count_str` GPUs achieves $\CommunicationComputeRatio=$ `{python} FleetCommCompRatio.rho_7b_str`, so communication takes about `{python} FleetCommCompRatio.rho_7b_pct_str` as long as computation, which can be partially overlapped. The `{python} FleetCommCompRatio.params_small_m_str` model on the same cluster has $\CommunicationComputeRatio\approx$ `{python} FleetCommCompRatio.rho_350m_str`. Communication dominates, which makes this configuration communication-bound. The solution is either to use fewer GPUs, so that each GPU computes a larger share of a fixed global batch while the ring AllReduce time barely changes, or to increase the computation per step (larger batch size, gradient accumulation). For the single `{python} FleetCommCompRatio.act_payload_mb_str` point-to-point payload, the ideal bandwidth-only lower bound is $\CommunicationComputeRatio=$ `{python} FleetCommCompRatio.rho_p2p_lower_bound_str`, which is not a tensor-parallel collective model and cannot by itself establish whether an implementation is compute-bound.
 
 ### Weak scaling at fleet scale {#sec-appdx-fleet-foundations-weak-scaling-fleet}
 
 Provisioning 8,192 GPUs to finish a fixed 7B-parameter training run faster quickly hits Amdahl's synchronization wall. Using those same 8,192 GPUs to train a 70B- or 700B-parameter model helps amortize gradient communication if each GPU processes more tokens between synchronizations. Amdahl's law paints a pessimistic picture because it assumes a fixed problem size. Fleet-scale training therefore often follows **weak scaling**\index{Weak scaling!fleet scale}: the problem size (tokens, data, model parameters) grows proportionally with the number of GPUs. Gustafson's law captures this more optimistic view [@gustafson1988]. If $\ScaledSerialFraction$ is the serial share of the scaled run on $\DeviceCount$ devices, the scaled speedup is $\DeviceCount - \ScaledSerialFraction(\DeviceCount - 1)$, which grows nearly linearly with $\DeviceCount$ while $\ScaledSerialFraction$ stays small. Because $\ScaledSerialFraction$ is measured on the scaled run rather than on the single-device baseline, it is not Amdahl's $\SerialFraction$.
-
-Weak scaling reflects how fleets are actually used, not merely a mathematical convenience. As models and training batches grow, engineers increase the compute performed between synchronization points. For dense transformers, compute is commonly estimated as about 6$\times$ parameters $\times$ tokens, while gradient communication scales with parameter bytes. The communication-computation ratio $\CommunicationComputeRatio$ therefore depends on batch size, sequence length, accumulation, and parallelism layout rather than on parameter count alone.
 
 ```{python}
 #| echo: false
@@ -1206,10 +1208,11 @@ Weak scaling reflects how fleets are actually used, not merely a mathematical co
 # │ How:     calc_effective_flops with MFU, scaling efficiency, and operational
 # │          goodput; build fmt_display_math() from formatted strings.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_int, fmt_percent, fmt_power, fmt_qty_int
+from mlsysim.fmt import check, fmt, fmt_display_math, fmt_int, fmt_multiple, fmt_percent, fmt_power, fmt_qty_int
 
 class FleetEffectiveFlops:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    compute_constant = Literature.Chinchilla.ComputeConstant
     n_gpus = Systems.Clusters.Training_1K.total_accelerators
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -1232,10 +1235,12 @@ class FleetEffectiveFlops:
     eff_fraction = float(eff_flops_1024 / peak_1024)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No bounded prose claim: the callout reports these reference values directly.
+    # The dense Transformer training estimate uses six FLOPs per parameter per token.
+    check(compute_constant == 6, "Prose: dense Transformer training uses six FLOPs per parameter per token")
     check(n_gpus == 1024, "Fleet matches the 1024 GPU scaling factor")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    compute_mult_str = fmt_multiple(compute_constant, precision=0)
     _peak_tflop_per_s_str = fmt_qty_int(peak_1024_qty, TFLOP / second, commas=True)
     _peak_val_str = fmt_int(round(peak_1024), commas=True).replace(",", "{,}")
     _eff_str = fmt(eff_flops_1024, precision=1).replace(",", "{,}")
@@ -1255,6 +1260,8 @@ class FleetEffectiveFlops:
         rf"\approx {_eff_str} \text{{ TFLOP/s}}"
     )
 ```
+
+Weak scaling reflects how fleets are actually used, not merely a mathematical convenience. As models and training batches grow, engineers increase the compute performed between synchronization points. For dense transformers, compute is commonly estimated as about `{python} FleetEffectiveFlops.compute_mult_str` parameters $\times$ tokens, while gradient communication scales with parameter bytes. The communication-computation ratio $\CommunicationComputeRatio$ therefore depends on batch size, sequence length, accumulation, and parallelism layout rather than on parameter count alone.
 
 ::: {#psp-appendix-fleet-compound-loss-utilization .callout-perspective title="The compound loss of fleet utilization"}
 

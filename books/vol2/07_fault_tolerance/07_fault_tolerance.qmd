@@ -103,15 +103,17 @@ from mlsysim.fmt import check, fmt
 # │ How:  lambda = 1/MTTF; FIT = 10^9/MTTF; fleet rate = N/MTTF; interval = 1/rate.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_count, fmt_math, fmt_time, sci_latex
+from mlsysim.fmt import check, fmt, fmt_count, fmt_int, fmt_math, fmt_time, fmt_word, sci_latex
 
 class FleetReliabilityRates:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpu_mttf_h = float(Systems.Reliability.Gpu.mttf_hours)
     fleet_gpus = Systems.Clusters.Training_10K.total_accelerators
+    failed_gpus = 1  # scenario assumption: one failed AllReduce participant
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     lambda_gpu = 1 / gpu_mttf_h  # per-GPU failure rate (per hour)
+    waiting_gpus = fleet_gpus - failed_gpus
     gpu_fit = BILLION / gpu_mttf_h  # failures per 10^9 device-hours
     fleet_fit_total = fleet_gpus * gpu_fit  # aggregate FITs across the fleet
     fleet_rate_per_h = fleet_gpus / gpu_mttf_h  # fleet failures per hour
@@ -121,8 +123,9 @@ class FleetReliabilityRates:
     check(abs(gpu_fit * gpu_mttf_h - BILLION) < 1, "FIT definition: FIT x MTTF must equal 10^9")
     check(abs(hours_between * fleet_rate_per_h - 1) < 1e-9, "interval must be reciprocal of fleet rate")
     check(0 < fleet_rate_per_h < fleet_gpus, "fleet failure rate must be positive and below the GPU count")
-    check(round(gpu_mttf_h) == 50_000, "Prose: ladder single GPU hours")
+    check(gpu_mttf_h == 50_000, "Prose: ladder single GPU hours")
     check(fleet_gpus == 10_000, "Prose: ladder fleet size")
+    check(failed_gpus == 1 and waiting_gpus == 9_999, "Prose: one failed GPU leaves 9,999 waiting")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     _fleet_tex = fmt(fleet_gpus, precision=0).replace(",", "{,}")
@@ -131,6 +134,9 @@ class FleetReliabilityRates:
     gpu_mttf_str = fmt_time(gpu_mttf_h, "hour", precision=0, commas=True, style="word")
     gpu_mttf_prose_str = fmt_time(gpu_mttf_h, "hour", precision=0, commas=True, style="word")
     fleet_gpus_str = fmt_count(fleet_gpus, label="GPU")
+    failed_gpus_word_str = fmt_word(failed_gpus)
+    waiting_gpus_str = fmt_int(waiting_gpus)
+    gpu_line_math = fmt_math(rf"{_mttf_tex}\,\text{{h}}/\AcceleratorCount")
     fleet_fit_str = fmt(fleet_fit_total, precision=0)
     hours_between_str = fmt_time(hours_between, "hour", precision=0, commas=False, style="word")
     gpu_mttf_sym_str = fmt_time(gpu_mttf_h, "hour", precision=0, commas=True)  # margin caption
@@ -169,7 +175,7 @@ class FleetReliabilityRates:
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.physics import calc_checkpoint_size
 from mlsysim import Models, Hardware, ReferenceStats
-from mlsysim.fmt import check, fmt, fmt_memory, fmt_text
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_text
 
 class FaultToleranceIntroRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -183,6 +189,7 @@ class FaultToleranceIntroRecap:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gpt3_ckpt_bytes = calc_checkpoint_size(m.parameters)  # 14 B/param default
     daily_cost = gpus_example * rate * 24
+    gpt3_params_b = m.parameters.to("Bparam").magnitude
     idle_cost_per_min = gpus_example * rate / 60  # whole cluster waiting on one hung rank
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
@@ -194,12 +201,13 @@ class FaultToleranceIntroRecap:
     check(100 < idle_cost_per_min < 1000, "one idle minute of the 10,000-GPU cluster costs hundreds of dollars")
     check(3e5 < daily_cost < 7e5, "opening hook: an idle day of the 10,000-GPU cluster costs about half a million dollars")
     check(gpus_example == 10_000, "Prose: lost day fleet size")
-    check(round(m.parameters.magnitude / 1e9) == 175, "Prose: running model billions of parameters")
+    check(gpt3_params_b == 175, "Prose: running model billions of parameters")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ckpt_bpp_str = fmt(ckpt_bpp.magnitude, precision=0)
     gpt3_ckpt_tb_str = fmt_memory(gpt3_ckpt_bytes, unit=TB, precision=2, commas=False)
     gpus_example_str = fmt(gpus_example, precision=0, commas=True)
+    gpt3_params_b_str = fmt_int(gpt3_params_b)
     rate_usd_str = fmt_usd(rate, precision=0, commas=False, per="GPU-hour")
     daily_cost_usd_str = fmt_usd(daily_cost, scale="M", precision=1, commas=False)
     idle_cost_per_min_usd_str = fmt_usd(round(idle_cost_per_min, -1), precision=0, commas=False)
@@ -401,7 +409,7 @@ The raw memory bit-error rates in that HBM soft-error budget justify ECC, but th
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_count, fmt_rate, fmt_time
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_count, fmt_rate, fmt_time, fmt_word
 from mlsysim.physics import calc_mtbf_node
 
 class FailureCascadeExample:
@@ -470,6 +478,8 @@ class FailureCascadeExample:
     nic_mttf_hours_str = fmt_time(nic_mttf, "hour", precision=0, commas=True, style="word")
     gpus_per_node_str = fmt(gpus_per_node, precision=0)
     nics_per_node_str = fmt(nics_per_node, precision=0)
+    gpus_per_node_word_str = fmt_word(gpus_per_node)
+    nics_per_node_word_str = fmt_word(nics_per_node)
     psus_per_node_str = fmt(psus_per_node, precision=0)
     psus_required_str = fmt(psus_required, precision=0)
     psu_redundancy_str = fmt(psu_redundancy, precision=0)
@@ -511,7 +521,7 @@ Consider a training cluster designed for large language model development, rough
 - Each node contains `{python} FailureCascadeExample.gpus_per_node_str` GPUs fed by `{python} FailureCascadeExample.psus_per_node_str` power supply units (MTTF: `{python} FailureCascadeExample.psu_mttf_hours_str` each) in `{python} FailureCascadeExample.psus_required_str`+`{python} FailureCascadeExample.psu_redundancy_str` redundancy, so the node keeps full performance with any `{python} FailureCascadeExample.psu_redundancy_str` of them failed
 - Shared node-level network path (NIC and cables): MTTF `{python} FailureCascadeExample.nic_mttf_hours_str`
 
-Each GPU operates within a failure domain that includes the GPU itself, its PCIe connection, and a proportional share of the node's shared power and network infrastructure. Dividing a node-wide subsystem rate by the `{python} FailureCascadeExample.gpus_per_node_str` GPUs in the node prorates one shared failure source across those GPUs, so that multiplying the per-GPU total by all `{python} FailureCascadeExample.fleet_gpus_str` GPUs in the final step counts each node's shared hardware once per node rather than eight times. Power enters the sum only through supplies whose single failure stops the node, counted as $\SeriesPsuCount$ in the power equation. With the node's supplies in redundant sets, no single unit qualifies, so the power term below is zero in this first-order calculation. The approximation omits the residual risk that additional independent failures exhaust redundancy before repair. A fault upstream of the chassis, such as the loss of the circuits feeding it, can also take down the whole node. That risk belongs to the correlated failures treated later in this chapter. The four subsystem rates follow from their MTTF values:
+Each GPU operates within a failure domain that includes the GPU itself, its PCIe connection, and a proportional share of the node's shared power and network infrastructure. Dividing a node-wide subsystem rate by the `{python} FailureCascadeExample.gpus_per_node_str` GPUs in the node prorates one shared failure source across those GPUs, so that multiplying the per-GPU total by all `{python} FailureCascadeExample.fleet_gpus_str` GPUs in the final step counts each node's shared hardware once per node rather than `{python} FailureCascadeExample.gpus_per_node_word_str` times. Power enters the sum only through supplies whose single failure stops the node, counted as $\SeriesPsuCount$ in the power equation. With the node's supplies in redundant sets, no single unit qualifies, so the power term below is zero in this first-order calculation. The approximation omits the residual risk that additional independent failures exhaust redundancy before repair. A fault upstream of the chassis, such as the loss of the circuits feeding it, can also take down the whole node. That risk belongs to the correlated failures treated later in this chapter. The four subsystem rates follow from their MTTF values:
 
 `{python} FailureCascadeExample.lambda_gpu_eq_math`
 
@@ -534,10 +544,10 @@ Multiplying that total by the cluster size gives the system failure rate, whose 
 Under the model, the cluster experiences a failure every `{python} FailureCascadeExample.mtbf_hours_str` on average. The expected failure cadence is `{python} FailureCascadeExample.failures_per_day_str`; a training run lasting one week has an expected count of `{python} FailureCascadeExample.weekly_failures_str`. Because this cascade models one shared node-level network path alongside per-GPU PCIe links, substituting a rail-optimized DGX H100 node with `{python} FailureCascadeExample.nics_per_node_str` dedicated NICs (one per GPU) and no separate PCIe term yields a slightly shorter cluster MTBF of `{python} FailureCascadeExample.rail_mtbf_hours_2dp_str`. Actual incident times vary, but the expected loss is large enough that recovery must be part of normal execution planning.
 
 ::: {.column-margin .margin-pointer}
-↪ The general step-by-step composition of per-component failure rates into a fleet-wide system MTBF, worked for that eight-NIC DGX H100 node design across cluster sizes, is developed in @sec-appdx-reliability-foundations-mtbf-cascade.
+↪ The general step-by-step composition of per-component failure rates into a fleet-wide system MTBF, worked for that `{python} FailureCascadeExample.nics_per_node_word_str`-NIC DGX H100 node design across cluster sizes, is developed in @sec-appdx-reliability-foundations-mtbf-cascade.
 :::
 
-Against that full-system cascade at one scale, the cluster MTBF scaling\index{Cluster!MTBF scaling} in @tbl-cluster-mtbf-scaling isolates the GPU-only baseline across cluster sizes. The full-system calculation is lower once PCIe and network failure domains are included. This chapter therefore cites three cluster failure cadences: two modeled values for the 10,000-GPU cluster (the GPU-only `{python} FleetReliabilityRates.hours_between_str` of that table and the full-system `{python} FailureCascadeExample.mtbf_hours_str` of the four-subsystem cascade) plus the two-to-three-hour cadence reported on larger 16,384-GPU production runs in the next paragraphs. Each later calculation names the one it uses. The full-system MTBF is the default input; a calculation that uses the GPU-only value says so, usually because it compares cluster sizes on the common basis of @tbl-cluster-mtbf-scaling, and its failure count is then a lower bound.
+Against that full-system cascade at one scale, the cluster MTBF scaling\index{Cluster!MTBF scaling} in @tbl-cluster-mtbf-scaling isolates the GPU-only baseline across cluster sizes. The full-system calculation is lower once PCIe and network failure domains are included. This chapter therefore cites three cluster failure cadences: two modeled values for the `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster (the GPU-only `{python} FleetReliabilityRates.hours_between_str` of that table and the full-system `{python} FailureCascadeExample.mtbf_hours_str` of the four-subsystem cascade) plus the two-to-three-hour cadence reported on larger 16,384-GPU production runs in the next paragraphs. Each later calculation names the one it uses. The full-system MTBF is the default input; a calculation that uses the GPU-only value says so, usually because it compares cluster sizes on the common basis of @tbl-cluster-mtbf-scaling, and its failure count is then a lower bound.
 
 Two running scenarios carry the rest of the chapter. The `{python} FailureCascadeExample.ref_gpus_str`-GPU Archetype A reference cluster sizes per-node state, restore paths, and the elastic and straggler examples, while the `{python} FailureCascadeExample.fleet_gpus_str`-GPU cluster of the cascade sets failure cadence and checkpoint intervals.
 
@@ -559,7 +569,7 @@ Two running scenarios carry the rest of the chapter. The `{python} FailureCascad
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import day, hour
-from mlsysim.fmt import check, fmt, fmt_int, fmt_text, fmt_time
+from mlsysim.fmt import check, fmt, fmt_int, fmt_text, fmt_time, fmt_word
 
 def _mtbf_h(v):
     # integer-like rows display as whole hours; fractional rows keep one place
@@ -602,6 +612,7 @@ class ClusterMtbfScaling:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpu_mttf_hrs_str = fmt_time(round(gpu_mttf_h) * hour, hour, precision=0, commas=True, style="word")
+    n0_word_str = fmt_word(sizes[0])
     n0_str, n1_str, n2_str, n3_str, n4_str, n5_str, n6_str = [fmt_int(_n) for _n in sizes]
     mtbf0_str, mtbf1_str, mtbf2_str, mtbf3_str, mtbf4_str, mtbf5_str, mtbf6_str = [_mtbf_cell(_v) for _v in cluster_mtbf_h]
     fpd0_str, fpd1_str, fpd2_str, fpd3_str, fpd4_str, fpd5_str, fpd6_str = [_fpd_cell(_v) for _v in failures_per_day]
@@ -666,7 +677,7 @@ class PublishedFailureRates:
     llama_days_str = fmt(llama_days, precision=0)
 ```
 
-Production measurements confirm the $1/\AcceleratorCount$ trend of @tbl-cluster-mtbf-scaling and show that the GPU-only line is optimistic. Published fleet studies report per-job MTTF rather than system MTBF, and under this chapter's exponential convention the two coincide numerically. Plotted on log-log axes, measured MTTF values and fitted projections from Meta's Research SuperCluster (RSC) fall roughly along the slope of the $50{,}000\,\text{h}/\AcceleratorCount$ line across more than three orders of magnitude in job size, though less steeply between the largest measured job and the first projection. Those RSC points also sit below the GPU-only line, because a job can be interrupted by far more than its GPUs (@fig-published-failure-rates). The @kokolis2025 study of the RSC reported measured MTTF values for observed RSC job sizes and projected a `{python} PublishedFailureRates.kokolis_16k_mttf_attr_str` MTTF for `{python} PublishedFailureRates.llama_gpus_str`-GPU jobs. That projection lands next to the Llama 3\index{Llama-3!failure report} run previewed in @sec-vol2-introduction-scale-moment (war story \ref{ws-fault-tolerance-llama3-failure-cadence} follows its recovery). That run recorded `{python} PublishedFailureRates.llama_interruptions_str` unexpected interruptions across a `{python} PublishedFailureRates.llama_days_str`-day snapshot on `{python} PublishedFailureRates.llama_gpus_str` H100 GPUs, which gives an observed MTTF of about `{python} PublishedFailureRates.llama_mttf_str`. Unlike the RSC values, that measurement sits close to the GPU-only line at its job size rather than below it.
+Production measurements confirm the $1/\AcceleratorCount$ trend of @tbl-cluster-mtbf-scaling and show that the GPU-only line is optimistic. Published fleet studies report per-job MTTF rather than system MTBF, and under this chapter's exponential convention the two coincide numerically. Plotted on log-log axes, measured MTTF values and fitted projections from Meta's Research SuperCluster (RSC) fall roughly along the slope of the `{python} FleetReliabilityRates.gpu_line_math` line across more than three orders of magnitude in job size, though less steeply between the largest measured job and the first projection. Those RSC points also sit below the GPU-only line, because a job can be interrupted by far more than its GPUs (@fig-published-failure-rates). The @kokolis2025 study of the RSC reported measured MTTF values for observed RSC job sizes and projected a `{python} PublishedFailureRates.kokolis_16k_mttf_attr_str` MTTF for `{python} PublishedFailureRates.llama_gpus_str`-GPU jobs. That projection lands next to the Llama 3\index{Llama-3!failure report} run previewed in @sec-vol2-introduction-scale-moment (war story \ref{ws-fault-tolerance-llama3-failure-cadence} follows its recovery). That run recorded `{python} PublishedFailureRates.llama_interruptions_str` unexpected interruptions across a `{python} PublishedFailureRates.llama_days_str`-day snapshot on `{python} PublishedFailureRates.llama_gpus_str` H100 GPUs, which gives an observed MTTF of about `{python} PublishedFailureRates.llama_mttf_str`. Unlike the RSC values, that measurement sits close to the GPU-only line at its job size rather than below it.
 
 Together, the measured Llama run and Kokolis projection put `{python} PublishedFailureRates.llama_gpus_str`-GPU training on a failure cadence of roughly two to three hours, bracketed by the `{python} PublishedFailureRates.kokolis_16k_mttf_attr_str` projection and the `{python} PublishedFailureRates.llama_mttf_attr_str` measurement. This evidence turns the idealized $1/\AcceleratorCount$ relation into an engineering constraint that determines checkpoint frequency, recovery architecture, and infrastructure investment.
 
@@ -1024,7 +1035,7 @@ How the system responds to a transient failure therefore depends on whether the 
 
 ### Fail-stop failures {#sec-fault-tolerance-reliability-reliability-failstop-failures-5cdd}
 
-In synchronous distributed training, a single participant that goes silent stalls the entire group's next update. A conventional AllReduce cannot complete until every rank supplies its input, so one dead GPU in a 10,000-GPU job can leave the other 9,999 accelerators waiting at the barrier until recovery begins. Smaller communication groups limit the immediate dependency, although pipeline or data-parallel stages soon propagate the stall across the rest of the job. Such **fail-stop failures**\index{Fail-stop failure!characteristics}\index{Fail-stop failure!detection and recovery} occur when a component ceases operation outright and stops responding to requests. A GPU hardware failure\index{GPU!hardware failure} renders an individual accelerator unresponsive, and a host node crash\index{Node!crash} terminates all training processes on the machine. A network partition\index{Network partition!fault tolerance} severs communication between a healthy node and the cluster, and a storage failure\index{Storage!failure} blocks workers from reading or writing checkpoint shards.
+In synchronous distributed training, a single participant that goes silent stalls the entire group's next update. A conventional AllReduce cannot complete until every rank supplies its input, so `{python} FleetReliabilityRates.failed_gpus_word_str` dead GPU in a `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU job can leave the other `{python} FleetReliabilityRates.waiting_gpus_str` accelerators waiting at the barrier until recovery begins. Smaller communication groups limit the immediate dependency, although pipeline or data-parallel stages soon propagate the stall across the rest of the job. Such **fail-stop failures**\index{Fail-stop failure!characteristics}\index{Fail-stop failure!detection and recovery} occur when a component ceases operation outright and stops responding to requests. A GPU hardware failure\index{GPU!hardware failure} renders an individual accelerator unresponsive, and a host node crash\index{Node!crash} terminates all training processes on the machine. A network partition\index{Network partition!fault tolerance} severs communication between a healthy node and the cluster, and a storage failure\index{Storage!failure} blocks workers from reading or writing checkpoint shards.
 
 A stopped component gives a clearer symptom than one that keeps returning plausible but incorrect values. Yet a stopped rank announces itself only through silence, so detection rests on timeouts that must separate an outright crash from a slow or isolated host, such as a GPU still writing a large checkpoint while the collective waits. Once a timeout flags the missing participant, the recovery system replaces or restarts it and restores the most recent valid checkpoint; @sec-fault-tolerance-reliability-reliability-failure-detection-mechanisms-efed sets that timeout threshold once the full recovery-time budget is in view.
 
@@ -1103,6 +1114,46 @@ class TpuV4WarStoryScale:
     pod_chips_str = fmt(pod_chips, precision=0)
 ```
 
+```{python}
+#| echo: false
+#| label: tpuv4-pod-cubes
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TPU V4 POD CUBES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-fault-tolerance-reliability-reliability-google-tpu-pod-resilience.
+# │
+# │ Goal: Derive the pod's cube count from the registry pod size.
+# │ Show: 4,096 chips as 64 cubes of 64 chips; one chip = 1/4096 of capacity.
+# │ How:  Systems.Pods.TPUv4_4096.chips / cube size (4x4x4, architectural constant).
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Systems
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class TpuV4PodCubes:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    pod_chips = Systems.Pods.TPUv4_4096.chips
+    cube_chips = 4 * 4 * 4  # 4x4x4 cube, the OCS-switched building block [@zu2024tpuv4]
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    n_cubes = pod_chips // cube_chips
+    cube_edge = cube_chips ** (1 / 3)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(n_cubes * cube_chips == pod_chips, "pod must be a whole number of cubes")
+    check(pod_chips == 4096, "Prose: TPUv4 scale")
+    check(cube_chips == 4**3, "Prose: four by four by four mesh")
+    check(math.isclose(cube_edge**3, cube_chips, rel_tol=1e-12), "Prose: mesh dimensions reproduce the cube capacity")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    pod_chips_str = fmt(pod_chips, precision=0)
+    n_cubes_str = fmt(n_cubes, precision=0)
+    cube_chips_str = fmt(cube_chips, precision=0)
+    edge_str = fmt_int(cube_edge)
+    mesh_math = fmt_math(rf"{edge_str}{{\times}}{edge_str}{{\times}}{edge_str}")
+    chip_share_math = fmt_math(rf"1/{pod_chips}")
+```
+
 ::: {#ws-fault-tolerance-google-tpuv4-routing .callout-war-story title="The supercomputer that swapped in spare cubes (2024)"}
 
 **Context**: Google's Tensor Processing Unit (TPU) v4\index{TPU!v4 supercomputer} machine-learning supercomputer used `{python} TpuV4WarStoryScale.pod_chips_str` TPU chips connected by a custom 3D torus inter-chip interconnect (ICI) fabric, and Google engineers published their operating experience with automatic fault resiliency and hardware recovery [@zu2024tpuv4].
@@ -1111,7 +1162,7 @@ class TpuV4WarStoryScale:
 
 **Impact**: Losing a required participant can interrupt the synchronous job across the slice. Losing a link instead raises a routing question: whether the remaining fabric can still provide the required communication paths.
 
-**Fix**: Google used optical circuit switches (OCS) to assemble replacement slices from spare healthy TPU cubes, the pod's building blocks of chips wired as a $4{\times}4{\times}4$ mesh, for machine outages, together with fault-tolerant routing for supported OCS outage patterns. The response depended on which resource failed.
+**Fix**: Google used optical circuit switches (OCS) to assemble replacement slices from spare healthy TPU cubes, the pod's building blocks of chips wired as a `{python} TpuV4PodCubes.mesh_math` mesh, for machine outages, together with fault-tolerant routing for supported OCS outage patterns. The response depended on which resource failed.
 
 **Systems lesson**: Fault tolerance is a topology-management problem. In tightly coupled accelerator fleets, recovery must preserve the communication graph, not merely replace an individual component; otherwise one local hardware fault can become a cluster-wide training interruption.
 
@@ -1499,7 +1550,7 @@ These safeguards matter only when each check targets a concrete corruption path.
 
 ## The Cost of Failure {#sec-fault-tolerance-reliability-reliability-economic-framework-fault-tolerance-investment-e032}
 
-Losing an uncheckpointed day on a 10,000-GPU foundation-model run burns hundreds of thousands of dollars in accelerator time, whereas losing an hour on a small vision job costs a few hundred dollars and a failed update in an online recommender costs live revenue rather than batch rework. Hardware, silent corruption, and software together set how often a fleet fails, but the work a failure destroys determines what each incident costs. A defense is worth buying only where it removes more of that expected loss than it adds in standing overhead.
+Losing an uncheckpointed day on a `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU foundation-model run burns hundreds of thousands of dollars in accelerator time, whereas losing an hour on a small vision job costs a few hundred dollars and a failed update in an online recommender costs live revenue rather than batch rework. Hardware, silent corruption, and software together set how often a fleet fails, but the work a failure destroys determines what each incident costs. A defense is worth buying only where it removes more of that expected loss than it adds in standing overhead.
 
 ### Failure cost by workload {#sec-fault-tolerance-reliability-reliability-modeltype-diversity-failure-impact-8ec0}
 
@@ -1513,9 +1564,9 @@ Three workload properties set the price of a training interruption: the burn rat
 | **Speech (Whisper-scale)**      |           3--7 days           |                              5--10 GB                             |              Medium             |                            \$50--200K per day loss                            |
 | **Scientific (AlphaFold)**      |         Days to weeks         |                             10--50 GB                             |     High (exploration state)    |                                 Research delay                                |
 
-: **Failure Impact by Model Type**: The cost of training failures varies dramatically by model type, driven by training duration, checkpoint overhead, and the value of accumulated training state. The Archetype A cost is one lost day on the chapter's 10,000-GPU cluster; the vision, speech, and scientific rows give illustrative ranges rather than measured values. These differences demand model-specific fault tolerance strategies. {#tbl-failure-impact-by-model}
+: **Failure Impact by Model Type**: The cost of training failures varies dramatically by model type, driven by training duration, checkpoint overhead, and the value of accumulated training state. The Archetype A cost is one lost day on the chapter's `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster; the vision, speech, and scientific rows give illustrative ranges rather than measured values. These differences demand model-specific fault tolerance strategies. {#tbl-failure-impact-by-model}
 
-Large language model training illustrates how a costly allocation magnifies each hour of lost progress. The chapter's `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster at approximately `{python} FaultToleranceIntroRecap.rate_usd_str` incurs `{python} FaultToleranceIntroRecap.daily_cost_usd_str` in compute costs per day. A job checkpointed only once a day can lose up to a full day of progress to one failure, which costs `{python} FaultToleranceIntroRecap.daily_cost_usd_str` in wasted compute plus schedule delay. At the checkpoint interval derived in @sec-fault-tolerance-young-daly, the same failure costs minutes of rework instead of a day. The checkpoint overhead is correspondingly large. At the `{python} FaultToleranceIntroRecap.ckpt_bpp_str`-byte-per-parameter resumable format that the checkpointing analysis uses (BF16 weights, FP32 master weights, and two FP32 Adaptive Moment Estimation (Adam) moments), the 175B-parameter running example writes `{python} FaultToleranceIntroRecap.gpt3_ckpt_tb_str` at every save.
+Large language model training illustrates how a costly allocation magnifies each hour of lost progress. The chapter's `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster at approximately `{python} FaultToleranceIntroRecap.rate_usd_str` incurs `{python} FaultToleranceIntroRecap.daily_cost_usd_str` in compute costs per day. A job checkpointed only once a day can lose up to a full day of progress to one failure, which costs `{python} FaultToleranceIntroRecap.daily_cost_usd_str` in wasted compute plus schedule delay. At the checkpoint interval derived in @sec-fault-tolerance-young-daly, the same failure costs minutes of rework instead of a day. The checkpoint overhead is correspondingly large. At the `{python} FaultToleranceIntroRecap.ckpt_bpp_str`-byte-per-parameter resumable format that the checkpointing analysis uses (BF16 weights, FP32 master weights, and two FP32 Adaptive Moment Estimation (Adam) moments), the `{python} FaultToleranceIntroRecap.gpt3_params_b_str`B-parameter running example writes `{python} FaultToleranceIntroRecap.gpt3_ckpt_tb_str` at every save.
 
 ### Investing in protection {#sec-fault-tolerance-investing-protection}
 
@@ -1581,7 +1632,7 @@ class HotSpareBreakeven:
     breakeven_s_str = fmt_time(round(breakeven_s), "second", precision=0, commas=False, style="word")
 ```
 
-One investment worked through the criterion shows what it decides. Let $\FaultToleranceInvestment$ be a hot-spare node held idle beside the chapter's `{python} FailureCascadeExample.fleet_gpus_str`-GPU cluster, so that a failed node's replacement no longer waits for the scheduler to find capacity. Its marginal cost is `{python} HotSpareBreakeven.gpus_per_node_str` GPUs idling all day, about `{python} HotSpareBreakeven.spare_cost_day_usd_str` per day. Its marginal benefit is the recovery time it removes from each failure while every other GPU waits. At the cascade's `{python} FailureCascadeExample.failures_per_day_str`, each minute removed from every recovery is worth about `{python} HotSpareBreakeven.value_per_min_day_usd_str` per day, so the spare pays for itself once it shortens each recovery by about `{python} HotSpareBreakeven.breakeven_s_str`, provided it is refilled before the next failure arrives some `{python} FailureCascadeExample.mtbf_hours_str` later. The same node beside an eight-GPU job, whose GPU-only MTBF in @tbl-cluster-mtbf-scaling is `{python} ClusterMtbfScaling.mtbf0_str`, would sit idle far longer than it could ever save. Scale reverses the verdict on the same hardware. That reversal reflects the first of three rules of failure at scale.
+One investment worked through the criterion shows what it decides. Let $\FaultToleranceInvestment$ be a hot-spare node held idle beside the chapter's `{python} FailureCascadeExample.fleet_gpus_str`-GPU cluster, so that a failed node's replacement no longer waits for the scheduler to find capacity. Its marginal cost is `{python} HotSpareBreakeven.gpus_per_node_str` GPUs idling all day, about `{python} HotSpareBreakeven.spare_cost_day_usd_str` per day. Its marginal benefit is the recovery time it removes from each failure while every other GPU waits. At the cascade's `{python} FailureCascadeExample.failures_per_day_str`, each minute removed from every recovery is worth about `{python} HotSpareBreakeven.value_per_min_day_usd_str` per day, so the spare pays for itself once it shortens each recovery by about `{python} HotSpareBreakeven.breakeven_s_str`, provided it is refilled before the next failure arrives some `{python} FailureCascadeExample.mtbf_hours_str` later. The same node beside an `{python} ClusterMtbfScaling.n0_word_str`-GPU job, whose GPU-only MTBF in @tbl-cluster-mtbf-scaling is `{python} ClusterMtbfScaling.mtbf0_str`, would sit idle far longer than it could ever save. Scale reverses the verdict on the same hardware. That reversal reflects the first of three rules of failure at scale.
 
 ::: {#psp-fault-tolerance-three-rules-failure-at-scale .callout-perspective title="Three rules of failure at scale"}
 
@@ -1595,7 +1646,7 @@ These three rules organize the rest of the chapter. Rules 1 and 2 govern long-ru
 
 ## Checkpointing and Progress Preservation {#sec-fault-tolerance-reliability-reliability-checkpoint-restart-fundamentals-0ac2}
 
-When a top-of-rack switch dies two weeks into the training run of a 175-billion-parameter model, the cluster loses 64 GPUs instantly. Because a large cluster experiences such interruptions routinely (@sec-fault-tolerance-reliability-reliability-failure-analysis-scale-6b4b), it cannot restart multi-week jobs from scratch; training fault tolerance must preserve state, detect and classify the failure, and resume or resize the worker group. Checkpointing supplies the first of those three obligations, and every detection, restart, and elastic-resizing path later in the chapter depends on the durable snapshot it produces. The first design question is what that snapshot must contain to make a restart valid.
+When a top-of-rack switch dies two weeks into the training run of a `{python} FaultToleranceIntroRecap.gpt3_params_b_str`-billion-parameter model, the cluster loses 64 GPUs instantly. Because a large cluster experiences such interruptions routinely (@sec-fault-tolerance-reliability-reliability-failure-analysis-scale-6b4b), it cannot restart multi-week jobs from scratch; training fault tolerance must preserve state, detect and classify the failure, and resume or resize the worker group. Checkpointing supplies the first of those three obligations, and every detection, restart, and elastic-resizing path later in the chapter depends on the durable snapshot it produces. The first design question is what that snapshot must contain to make a restart valid.
 
 ::: {#dfn-fault-tolerance-checkpointing .callout-definition title="Checkpointing"}
 
@@ -1654,7 +1705,7 @@ class YoungDalyCheckpointState:
     ckpt_bpp_str = fmt(ckpt_bpp.magnitude, precision=0)
 ```
 
-$\CheckpointWriteTime$ in distributed ML training must transfer not only model weights but the full resumable Adam state sized in @sec-storage-checkpointing (`{python} YoungDalyCheckpointState.ckpt_bpp_str` bytes per parameter, approaching a terabyte for a 70B model and exceeding two terabytes for the 175B running example, dominated by optimizer state). Because that multi-terabyte payload sets a large $\CheckpointWriteTime$, it directly constrains how tightly the Young-Daly interval can be shrunk before save I/O displaces productive training compute.
+$\CheckpointWriteTime$ in distributed ML training must transfer not only model weights but the full resumable Adam state sized in @sec-storage-checkpointing (`{python} YoungDalyCheckpointState.ckpt_bpp_str` bytes per parameter, approaching a terabyte for a 70B model and exceeding two terabytes for the `{python} FaultToleranceIntroRecap.gpt3_params_b_str`B running example, dominated by optimizer state). Because that multi-terabyte payload sets a large $\CheckpointWriteTime$, it directly constrains how tightly the Young-Daly interval can be shrunk before save I/O displaces productive training compute.
 
 ```{python}
 #| echo: false
@@ -1706,7 +1757,7 @@ Setting the first derivative to zero ($\frac{d\CheckpointWasteFraction}{d\Checkp
 
 ### Checkpoint interval from failure analysis {#sec-fault-tolerance-reliability-reliability-checkpoint-interval-failure-analysis-c28d}
 
-The Young-Daly interval of @eq-ft-young-daly-interval needs two inputs, the system MTBF and the write time $\CheckpointWriteTime$, and the chapter's 10,000-GPU cluster supplies both as computed values. The worked cascade (@sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255) put full-system MTBF, including PCIe and network failures (the redundant power supplies add no term), at `{python} FailureCascadeExample.mtbf_hours_2dp_str`. For the write time, the 175B running example's `{python} FaultToleranceCheckpointRecap.gpt3_ckpt_tb_str` resumable checkpoint drains to shared storage at the sustained aggregate write bandwidth this chapter assumes for the cluster, `{python} FaultToleranceCheckpointRecap.aggregate_read_gb_per_s_str`, which takes `{python} FaultToleranceCheckpointRecap.ckpt_write_s_str`. Substituting these into the Young-Daly formula gives a candidate interval for this cluster, which must still satisfy its RPO and RTO.
+The Young-Daly interval of @eq-ft-young-daly-interval needs two inputs, the system MTBF and the write time $\CheckpointWriteTime$, and the chapter's `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster supplies both as computed values. The worked cascade (@sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255) put full-system MTBF, including PCIe and network failures (the redundant power supplies add no term), at `{python} FailureCascadeExample.mtbf_hours_2dp_str`. For the write time, the `{python} FaultToleranceIntroRecap.gpt3_params_b_str`B running example's `{python} FaultToleranceCheckpointRecap.gpt3_ckpt_tb_str` resumable checkpoint drains to shared storage at the sustained aggregate write bandwidth this chapter assumes for the cluster, `{python} FaultToleranceCheckpointRecap.aggregate_read_gb_per_s_str`, which takes `{python} FaultToleranceCheckpointRecap.ckpt_write_s_str`. Substituting these into the Young-Daly formula gives a candidate interval for this cluster, which must still satisfy its RPO and RTO.
 
 ```{python}
 #| echo: false
@@ -2097,7 +2148,7 @@ The ResNet-50 and BERT-Large rows count only FP32 weights, so their write times 
 | **ResNet-50**                   |       `{python} CheckpointOverheadCalc.resnet_ckpt_mb_str`       |           `{python} CheckpointOverheadCalc.resnet_write_s_str`           |              `{python} CheckpointOverheadCalc.resnet_interval_s_str`               |       `{python} CheckpointOverheadCalc.resnet_overhead_pct_str`       |
 | **Vision transformer class**    | `{python} CheckpointOverheadCalc.vision_transformer_ckpt_gb_str` |     `{python} CheckpointOverheadCalc.vision_transformer_write_s_str`     |        `{python} CheckpointOverheadCalc.vision_transformer_interval_s_str`         | `{python} CheckpointOverheadCalc.vision_transformer_overhead_pct_str` |
 
-: **Checkpoint Overhead by Model Type**: The Archetype A row is the 175B running example at `{python} CheckpointOverheadCalc.ckpt_bpp_str` bytes per parameter (weights, FP32 master weights, and Adam moments); the 20B, recommender, and vision transformer rows are representative scenario sizes, and the `{python} CheckpointOverheadCalc.archB_ckpt_tb_str` embedding-heavy recommender is a smaller scenario than the `{python} FaultToleranceIntroRecap.recsys_table_str` embedding tables of Archetype B (DLRM at Scale) in @tbl-failure-impact-by-model; the BERT-Large and ResNet-50 rows count FP32 weights only and omit optimizer state, so their write times understate a full resumable checkpoint. Larger models require longer save times but also benefit from longer optimal checkpoint intervals. The percentage column reports the save-side overhead $\CheckpointOverheadFraction$ of @eq-checkpoint-overhead with no extra pause, not total Young-Daly waste; at the optimum, expected rework adds a comparable term. {#tbl-checkpoint-overhead-by-model}
+: **Checkpoint Overhead by Model Type**: The Archetype A row is the `{python} FaultToleranceIntroRecap.gpt3_params_b_str`B running example at `{python} CheckpointOverheadCalc.ckpt_bpp_str` bytes per parameter (weights, FP32 master weights, and Adam moments); the 20B, recommender, and vision transformer rows are representative scenario sizes, and the `{python} CheckpointOverheadCalc.archB_ckpt_tb_str` embedding-heavy recommender is a smaller scenario than the `{python} FaultToleranceIntroRecap.recsys_table_str` embedding tables of Archetype B (DLRM at Scale) in @tbl-failure-impact-by-model; the BERT-Large and ResNet-50 rows count FP32 weights only and omit optimizer state, so their write times understate a full resumable checkpoint. Larger models require longer save times but also benefit from longer optimal checkpoint intervals. The percentage column reports the save-side overhead $\CheckpointOverheadFraction$ of @eq-checkpoint-overhead with no extra pause, not total Young-Daly waste; at the optimum, expected rework adds a comparable term. {#tbl-checkpoint-overhead-by-model}
 
 These per-model overheads assume the write path is uncontended. When thousands of workers save at the same step, their combined burst becomes the checkpoint storm that @sec-storage-checkpointing defines and sizes; for recovery, the burst matters because a stalled write delays the generation that a failure would fall back on. Staging hides the write from training, yet a snapshot held only on local staging does not survive loss of its node.
 
@@ -2158,7 +2209,7 @@ class CheckpointPlacementRestore:
     ckpt_tb_str = fmt_memory(ckpt_bytes, unit=TB, precision=2, commas=False)
 ```
 
-For fault tolerance, checkpoint placement determines which failures the saved state survives, while the restore path determines how quickly that surviving state becomes useful. On the `{python} CheckpointPlacementRestore.n_nodes_str`-node Archetype A reference cluster, each node holds about `{python} CheckpointPlacementRestore.node_share_gb_str` of the `{python} CheckpointPlacementRestore.ckpt_tb_str` checkpoint for the 175B running example. Reading that share from local NVMe at `{python} CheckpointPlacementRestore.nvme_bw_str` takes about `{python} CheckpointPlacementRestore.t_local_str`, with every node reading in parallel, while pulling the full checkpoint back through shared storage at `{python} CheckpointPlacementRestore.shared_bw_str` aggregate takes about `{python} CheckpointPlacementRestore.t_shared_str`. The local path is faster because it multiplies drive bandwidth by node count, but a sole copy on a lost node cannot restore that node's shard. The replacement node must read its share from a copy outside the failed domain, such as a distributed filesystem or object store, whose recovery time is set by sustained aggregate reads, network capacity, and deserialization. A sound placement therefore keeps a fast local copy for the survivors and a durable remote copy for whatever the failure took away, and these rates must still be measured under the job's own load.
+For fault tolerance, checkpoint placement determines which failures the saved state survives, while the restore path determines how quickly that surviving state becomes useful. On the `{python} CheckpointPlacementRestore.n_nodes_str`-node Archetype A reference cluster, each node holds about `{python} CheckpointPlacementRestore.node_share_gb_str` of the `{python} CheckpointPlacementRestore.ckpt_tb_str` checkpoint for the `{python} FaultToleranceIntroRecap.gpt3_params_b_str`B running example. Reading that share from local NVMe at `{python} CheckpointPlacementRestore.nvme_bw_str` takes about `{python} CheckpointPlacementRestore.t_local_str`, with every node reading in parallel, while pulling the full checkpoint back through shared storage at `{python} CheckpointPlacementRestore.shared_bw_str` aggregate takes about `{python} CheckpointPlacementRestore.t_shared_str`. The local path is faster because it multiplies drive bandwidth by node count, but a sole copy on a lost node cannot restore that node's shard. The replacement node must read its share from a copy outside the failed domain, such as a distributed filesystem or object store, whose recovery time is set by sustained aggregate reads, network capacity, and deserialization. A sound placement therefore keeps a fast local copy for the survivors and a durable remote copy for whatever the failure took away, and these rates must still be measured under the job's own load.
 
 ### Checkpoint coordination patterns {#sec-fault-tolerance-reliability-checkpoint-coordination-patterns-f670}
 
@@ -2168,7 +2219,7 @@ Because distributed ML workers exchange state at every step, production training
 
 #### Centralized checkpointing {#sec-fault-tolerance-reliability-reliability-centralized-checkpointing-83a7}
 
-In centralized checkpointing, workers send their state to a coordinator process that assembles and writes the complete checkpoint. This approach simplifies checkpoint management and can produce self-contained checkpoint files, but all state crosses the coordinator's network links, and coordinator failure interrupts the save. A streaming writer can avoid buffering the entire checkpoint, although it cannot remove the ingress bottleneck. That bottleneck is structural. The coordinator receives through one node's network links, so its write time grows with total state volume, whereas independent writers each move only their own share of the state through their own links. The gap between the two patterns therefore widens in proportion to the number of writers. For the 175B running example, the `{python} CheckpointPlacementRestore.n_nodes_str` nodes of the reference cluster would funnel `{python} CheckpointPlacementRestore.ckpt_tb_str` through one node's links instead of `{python} CheckpointPlacementRestore.node_share_gb_str` through each. The pattern is viable while that one path meets the checkpoint budget; state volume and sustained bandwidth determine the limit more directly than a fixed worker count. Centralized checkpointing is therefore attractive when operational simplicity matters more than aggregate bandwidth, whereas distributed and sharded approaches become necessary once the checkpoint itself is a fleet-scale object.
+In centralized checkpointing, workers send their state to a coordinator process that assembles and writes the complete checkpoint. This approach simplifies checkpoint management and can produce self-contained checkpoint files, but all state crosses the coordinator's network links, and coordinator failure interrupts the save. A streaming writer can avoid buffering the entire checkpoint, although it cannot remove the ingress bottleneck. That bottleneck is structural. The coordinator receives through one node's network links, so its write time grows with total state volume, whereas independent writers each move only their own share of the state through their own links. The gap between the two patterns therefore widens in proportion to the number of writers. For the `{python} FaultToleranceIntroRecap.gpt3_params_b_str`B running example, the `{python} CheckpointPlacementRestore.n_nodes_str` nodes of the reference cluster would funnel `{python} CheckpointPlacementRestore.ckpt_tb_str` through one node's links instead of `{python} CheckpointPlacementRestore.node_share_gb_str` through each. The pattern is viable while that one path meets the checkpoint budget; state volume and sustained bandwidth determine the limit more directly than a fixed worker count. Centralized checkpointing is therefore attractive when operational simplicity matters more than aggregate bandwidth, whereas distributed and sharded approaches become necessary once the checkpoint itself is a fleet-scale object.
 
 #### Distributed checkpointing {#sec-fault-tolerance-reliability-reliability-distributed-checkpointing-5dcc}
 
@@ -2679,7 +2730,7 @@ This automation removes the human page-diagnose-repair cycle from the recovery p
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Literature
-from mlsysim.fmt import check, fmt_percent
+from mlsysim.fmt import check, fmt_percent, fmt_word
 
 class Llama3RecoveryRecord:
     """Recovery outcome of the Llama 3 405B pretraining snapshot (Dubey et al. 2024)."""
@@ -2696,6 +2747,7 @@ class Llama3RecoveryRecord:
     check(effective_time_fraction >= 0.9, f"Prose says more than 90 percent effective time, got {effective_time_fraction}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    manual_interventions_word_str = fmt_word(manual_interventions)
     effective_time_pct_str = fmt_percent(effective_time_fraction, precision=0, style='prose')
 ```
 
@@ -2705,7 +2757,7 @@ class Llama3RecoveryRecord:
 
 **Mechanism**: The snapshot recorded `{python} InterruptionCauses.total_str` unexpected interruptions, about one every `{python} PublishedFailureRates.llama_mttf_str`, with the root causes shown in @fig-llama3-interruptions.
 
-**Impact**: Meta nevertheless reported more than `{python} Llama3RecoveryRecord.effective_time_pct_str` effective training time, measured as useful training time divided by elapsed time. Significant manual intervention was required only three times.
+**Impact**: Meta nevertheless reported more than `{python} Llama3RecoveryRecord.effective_time_pct_str` effective training time, measured as useful training time divided by elapsed time. Significant manual intervention was required only `{python} Llama3RecoveryRecord.manual_interventions_word_str` times.
 
 **Fix**: Meta reduced job startup and checkpointing\index{Checkpointing!automated recovery} time and developed automated diagnosis and recovery tools. Communication traces helped locate stalled collectives and slow workers before restarting useful work.
 
@@ -3743,7 +3795,7 @@ class Opt175BCaseStudy:
     peak_fraction_pct_str = fmt_percent(round(peak_fraction * 100) / 100, precision=0, style="prose")
 ```
 
-Training a 175-billion-parameter language model across `{python} Opt175BCaseStudy.gpus_str` GPUs for two months, keeping a 4,096-chip supercomputer slice routable despite daily hardware faults, and serving low-latency recommendations across dozens of microservices each stress a different layer of the fault-tolerance stack. Public operational reports from Meta, Google, and Netflix show how production fleets combine failure detection, state preservation, topology reconfiguration, and chaos testing at scale. Their reported numbers are operational magnitudes that expose the design pressure on each system rather than universal hardware constants.
+Training a 175-billion-parameter language model across `{python} Opt175BCaseStudy.gpus_str` GPUs for two months, keeping a `{python} TpuV4WarStoryScale.pod_chips_str`-chip supercomputer slice routable despite daily hardware faults, and serving low-latency recommendations across dozens of microservices each stress a different layer of the fault-tolerance stack. Public operational reports from Meta, Google, and Netflix show how production fleets combine failure detection, state preservation, topology reconfiguration, and chaos testing at scale. Their reported numbers are operational magnitudes that expose the design pressure on each system rather than universal hardware constants.
 
 ### Large-scale LLM training at Meta {#sec-fault-tolerance-reliability-reliability-largescale-llm-training-fault-tolerance-f4aa}
 
@@ -3755,42 +3807,7 @@ Recovery procedures also had to account for loss spikes associated with numerica
 
 ### Google TPU pod resilience {#sec-fault-tolerance-reliability-reliability-google-tpu-pod-resilience}
 
-```{python}
-#| echo: false
-#| label: tpuv4-pod-cubes
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ TPU V4 POD CUBES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-fault-tolerance-reliability-reliability-google-tpu-pod-resilience.
-# │
-# │ Goal: Derive the pod's cube count from the registry pod size.
-# │ Show: 4,096 chips as 64 cubes of 64 chips; one chip = 1/4096 of capacity.
-# │ How:  Systems.Pods.TPUv4_4096.chips / cube size (4x4x4, architectural constant).
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Systems
-from mlsysim.fmt import check, fmt, fmt_math
-
-class TpuV4PodCubes:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    pod_chips = Systems.Pods.TPUv4_4096.chips
-    cube_chips = 4 * 4 * 4  # 4x4x4 cube, the OCS-switched building block [@zu2024tpuv4]
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    n_cubes = pod_chips // cube_chips
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(n_cubes * cube_chips == pod_chips, "pod must be a whole number of cubes")
-    check(pod_chips == 4096, "Prose: TPUv4 scale")
-    check(cube_chips == 4**3, "Prose: four by four by four mesh")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    pod_chips_str = fmt(pod_chips, precision=0)
-    n_cubes_str = fmt(n_cubes, precision=0)
-    cube_chips_str = fmt(cube_chips, precision=0)
-    chip_share_math = fmt_math(rf"1/{pod_chips}")
-```
-
-Where Meta's OPT-175B run absorbed hardware faults through host replacement and checkpoint rollback on a fixed network fabric, Google's TPUv4 supercomputer combines configurable topology with recovery software. A pod contains `{python} TpuV4PodCubes.pod_chips_str` chips organized as `{python} TpuV4PodCubes.n_cubes_str` cubes of `{python} TpuV4PodCubes.cube_chips_str` chips, each arranged in a $4{\times}4{\times}4$ 3D mesh [@zu2024tpuv4]. Losing one chip removes `{python} TpuV4PodCubes.chip_share_math`th of pod capacity, but can interrupt an entire job that requires that participant. The recovery unit therefore exceeds the failed device.
+Where Meta's OPT-175B run absorbed hardware faults through host replacement and checkpoint rollback on a fixed network fabric, Google's TPUv4 supercomputer combines configurable topology with recovery software. A pod contains `{python} TpuV4PodCubes.pod_chips_str` chips organized as `{python} TpuV4PodCubes.n_cubes_str` cubes of `{python} TpuV4PodCubes.cube_chips_str` chips, each arranged in a `{python} TpuV4PodCubes.mesh_math` 3D mesh [@zu2024tpuv4]. Losing one chip removes `{python} TpuV4PodCubes.chip_share_math`th of pod capacity, but can interrupt an entire job that requires that participant. The recovery unit therefore exceeds the failed device.
 
 War story \ref{ws-fault-tolerance-google-tpuv4-routing} traced the recovery mechanism, in which the OCS fabric assembles healthy cubes into job-sized slices, reallocating spare cubes after machine outages and routing around unavailable links for supported OCS outage patterns. The published study adds the software that runs that loop, components including `libtpunet` and `healthd` for topology setup and health monitoring. It also gives the operating statistics that show how often the loop runs. System availability was 99.98 percent, with hardware outages affecting approximately 1 percent of training jobs [@zu2024tpuv4]. Daily failure rates were 0.08 percent of TPU machines, 0.005 percent of ICI cables, and 0.04 percent of OCS units. Small daily fractions still add up across thousands of components, so the control plane absorbs a steady stream of reconfiguration events rather than an occasional emergency. The architectural lesson is to match each failure boundary to a feasible replacement or routing mechanism.
 
@@ -3839,13 +3856,14 @@ This intuition comes from traditional systems, where disk failures, power outage
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Systems
-from mlsysim.core.units import minute
-from mlsysim.fmt import check, fmt_display_math, fmt_int, fmt_time
+from mlsysim.core.units import hour, minute
+from mlsysim.fmt import check, fmt_display_math, fmt_int, fmt_time, fmt_word
 
 class YoungDalyIntuitionFallacy:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # The 1,000-GPU row of the chapter's cluster-MTBF table, plus two write times.
     fast, slow = Scenarios.FiveMinuteCheckpoint1K, Scenarios.FifteenMinuteCheckpoint1K
+    policy_interval = 1 * hour  # scenario assumption: checkpoint every hour
     mtbf_min = round(fast.mtbf.to(minute).magnitude)  # cluster MTBF, minutes
     write_fast_min = round(fast.write_time.to(minute).magnitude)  # checkpoint write time, fast storage
     write_slow_min = round(slow.write_time.to(minute).magnitude)  # slower storage / larger model
@@ -3853,10 +3871,12 @@ class YoungDalyIntuitionFallacy:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     arg_fast = 2 * write_fast_min * mtbf_min  # the display equation's radicand
     tau_fast_min = fast.result.interval.to(minute).magnitude
+    hourly_ratio = (fast.result.interval / policy_interval).to("").magnitude
     tau_slow_min = slow.result.interval.to(minute).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(165 < tau_fast_min < 180, "5-minute write at 50 h MTBF should give a ~173-minute interval")
+    check(2.8 < hourly_ratio < 3, "Prose: hourly checkpoints occur nearly three times as often as optimal")
     check(tau_slow_min > tau_fast_min, "slower storage must lengthen the optimal interval")
     check(slow.mtbf == fast.mtbf, "Prose: same MTBF when varying write time")
     check(round(math.sqrt(arg_fast)) == round(tau_fast_min), "Prose: displayed radicand gives displayed minutes")
@@ -3866,6 +3886,7 @@ class YoungDalyIntuitionFallacy:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    hourly_ratio_word_str = fmt_word(math.ceil(hourly_ratio))  # "nearly" names the next whole number
     tau_opt_fast_eq_math = fmt_display_math(
         rf"\OptimalCheckpointInterval = \sqrt{{2 \times {write_fast_min} \times {mtbf_min}}} = "
         rf"\sqrt{{{arg_fast}}} \approx {fmt_int(round(tau_fast_min))} \text{{ minutes}}"
@@ -3881,7 +3902,7 @@ Organizations commonly set checkpoint intervals based on "feels right": "every h
 
 `{python} YoungDalyIntuitionFallacy.tau_opt_fast_eq_math`
 
-The intuitive "every hour" checkpoints nearly three times more often than the expected-waste optimum. It reduces potential lost work, but the added write overhead outweighs that benefit under this model. A tighter RPO can still justify the shorter interval. The same hourly policy was too infrequent in napkin math \ref{nbk-fault-tolerance-young-daly-optimal-interval}, and both verdicts follow from one rule. The optimum scales as $\sqrt{\CheckpointWriteTime \cdot \SystemMtbf}$, so an hour is too long when a `{python} YoungDalyOptimal.t_write_s_str` write meets a full-system MTBF of `{python} YoungDalyOptimal.mtbf_h_str`, yet too short when a `{python} YoungDalyIntuitionFallacy.write_fast_attr_str` write meets a GPU-only MTBF of `{python} YoungDalyIntuitionFallacy.mtbf_h_str`. If checkpoint time increases to `{python} YoungDalyIntuitionFallacy.write_slow_str` (larger model, slower storage), the optimal interval stretches to `{python} YoungDalyIntuitionFallacy.tau_opt_slow_min_str`, further still from the "every 15 minutes" that some teams adopt to "stay safe." The decision must balance expected waste with the recovery contract rather than treat either interval as universally correct.
+The intuitive "every hour" checkpoints nearly `{python} YoungDalyIntuitionFallacy.hourly_ratio_word_str` times more often than the expected-waste optimum. It reduces potential lost work, but the added write overhead outweighs that benefit under this model. A tighter RPO can still justify the shorter interval. The same hourly policy was too infrequent in napkin math \ref{nbk-fault-tolerance-young-daly-optimal-interval}, and both verdicts follow from one rule. The optimum scales as $\sqrt{\CheckpointWriteTime \cdot \SystemMtbf}$, so an hour is too long when a `{python} YoungDalyOptimal.t_write_s_str` write meets a full-system MTBF of `{python} YoungDalyOptimal.mtbf_h_str`, yet too short when a `{python} YoungDalyIntuitionFallacy.write_fast_attr_str` write meets a GPU-only MTBF of `{python} YoungDalyIntuitionFallacy.mtbf_h_str`. If checkpoint time increases to `{python} YoungDalyIntuitionFallacy.write_slow_str` (larger model, slower storage), the optimal interval stretches to `{python} YoungDalyIntuitionFallacy.tau_opt_slow_min_str`, further still from the "every 15 minutes" that some teams adopt to "stay safe." The decision must balance expected waste with the recovery contract rather than treat either interval as universally correct.
 
 :::
 
@@ -4013,7 +4034,7 @@ Elastic training adjusts parallelism degree when workers fail, but resizing stil
 
 **Fallacy**: *Silent data corruption is negligible because hardware has ECC.*
 
-GPUs and memory systems include extensive error correction\index{ECC!end-to-end limitation} (ECC, CRC, parity), creating the intuition that silent data corruption is negligible. Large-scale CPU SDC and memory-error studies show that silent corruptions and memory faults still occur at fleet scale and can escape ordinary error reporting [@dixit2021silent; @sridharan2015]. ECC and link CRCs remain necessary layers, but they protect stored and transmitted bits rather than arithmetic, so they are not an end-to-end correctness proof for a training run. A 10,000-GPU cluster executes enough arithmetic that even rare per-device corruption becomes an operating condition, which is why it needs the check-and-verify defenses of @sec-ft-sdc-verification in addition to hardware protection.
+GPUs and memory systems include extensive error correction\index{ECC!end-to-end limitation} (ECC, CRC, parity), creating the intuition that silent data corruption is negligible. Large-scale CPU SDC and memory-error studies show that silent corruptions and memory faults still occur at fleet scale and can escape ordinary error reporting [@dixit2021silent; @sridharan2015]. ECC and link CRCs remain necessary layers, but they protect stored and transmitted bits rather than arithmetic, so they are not an end-to-end correctness proof for a training run. A `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster executes enough arithmetic that even rare per-device corruption becomes an operating condition, which is why it needs the check-and-verify defenses of @sec-ft-sdc-verification in addition to hardware protection.
 
 :::
 
@@ -4038,7 +4059,7 @@ Serving inverts the budget. Training can spend minutes restoring state that sati
 * **Scale makes failure routine**: A `{python} FailureCascadeExample.fleet_gpus_str`-GPU cluster\index{Failure!inevitability at scale} encounters hardware failures every few hours under the chapter's component-rate assumptions; software must treat failure as a normal state.
 * **Liveness is not correctness**: A gray failure keeps answering heartbeats while every peer waits on it, and silent data corruption passes ECC while feeding wrong gradients into a correct AllReduce, so detection needs progress measurements and check-and-verify evidence beside liveness checks.
 * **Recovery is a contract**: RPO bounds lost progress, RTO bounds recovery delay, MTTR combines with MTBF to determine steady-state availability, a manifest identifies committed state, and fencing prevents an expired worker epoch from writing after replacement.
-* **Checkpoint cadence balances two costs**: Under the first-order assumptions, $\OptimalCheckpointInterval = \sqrt{2 \cdot \CheckpointWriteTime \cdot \SystemMtbf}$ balances checkpoint write overhead against expected rework; for the 175B running example on a `{python} YoungDalyOptimal.n_gpus_str`-GPU cluster it lands near `{python} YoungDalyOptimal.tau_opt_min_str`. The selected interval must also meet limits on lost progress; recovery delay needs its own budget.
+* **Checkpoint cadence balances two costs**: Under the first-order assumptions, $\OptimalCheckpointInterval = \sqrt{2 \cdot \CheckpointWriteTime \cdot \SystemMtbf}$ balances checkpoint write overhead against expected rework; for the `{python} FaultToleranceIntroRecap.gpt3_params_b_str`B running example on a `{python} YoungDalyOptimal.n_gpus_str`-GPU cluster it lands near `{python} YoungDalyOptimal.tau_opt_min_str`. The selected interval must also meet limits on lost progress; recovery delay needs its own budget.
 * **Elasticity enables persistence**: Designing training jobs to be "elastic"\index{Elastic training!resilience} (rebuilding communication groups and rebalancing data shards as traced in @fig-elastic-flow) can reduce waiting for replacement capacity. The runtime must preserve valid state and data coverage, and either preserve batch size or validate the changed optimization policy. Checkpoint cadence still determines how much work must be replayed.
 * **Serving recovery follows the state budget**: Preserve authoritative history, then choose reconstruction, checkpointing, or replication for derived state according to the latency contract (@tbl-stateful-failover). A ready replacement provides useful service only when it can also recover the context the request needs.
 * **Degradation is a designed mode**: When recovery cannot finish inside the latency budget, a fallback validated in advance (a smaller model, cached results, default features, or shed low-priority load) keeps the service useful, provided monitoring exposes how much quality was traded away.

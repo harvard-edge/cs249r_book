@@ -50,7 +50,7 @@ This appendix serves as a reference for moving from intuition ("failures happen 
 from mlsysim import *
 from mlsysim.core.units import *
 
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_params, fmt_percent
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_params, fmt_percent, fmt_word
 from mlsysim.physics import (
     calc_mtbf_cluster,
     calc_mtbf_node,
@@ -97,6 +97,9 @@ class ReliabilityFoundations:
     t_reschedule = Systems.Reliability.Recovery.reschedule_time_s * second
     ckpt_write_bw = Systems.Reliability.Recovery.checkpoint_write_bw_gbs * (GB / second)
 
+    bf16_bytes = PRECISION_MAP["bf16"].to("byte").magnitude
+    fp32_bytes = BYTES_FP32.to("byte").magnitude
+    shared_node = Scenarios.FullSystemFailures10K.per_node
     ckpt_bpp = ReferenceStats.MixedPrecisionAdam.CheckpointBytesPerParameter
     model_sizes_params = [
         Models.Language.Llama2_7B.parameters,
@@ -107,7 +110,7 @@ class ReliabilityFoundations:
     ]
 
     avail_replicas = [1, 2, 3, 4, 5]
-    avail_single = 0.99
+    avail_single = Scenarios.ServingReplica99.availability
     device_daily_survival = 0.9999  # illustrative per-device daily survival (probability-tools opener)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -155,12 +158,17 @@ class ReliabilityFoundations:
     ckpt_bpp_value = ckpt_bpp.to(byte / param).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(bf16_bytes == 2 and fp32_bytes == 4, "Prose: checkpoint weights use two bytes for BF16 and four for FP32")
     check(n_series_psus == 0, "Prose says the DGX H100's redundant PSUs add no clocks to the series sum")
     check(cluster_mtbf_10k < 5.0 * hour, "10K cluster MTBF mismatch")
     check(cluster_mtbf_10k < ch7_cluster_mtbf_10k, "Rail-optimized 8-NIC node model must yield a shorter MTBF than Ch 7's shared-network-path model")
     check(tau_opt_s > 5 * minute, "Young-Daly interval too short")
     check(
-        ckpt_bpp_value == (BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE).to(byte).magnitude,
+        BYTES_ADAM_STATE.to(byte).magnitude == 2 * fp32_bytes,
+        "Adam state must contain two FP32 moments",
+    )
+    check(
+        ckpt_bpp_value == bf16_bytes + 3 * fp32_bytes,
         "Checkpoint bytes/param must equal the itemized BF16 + FP32 master + two FP32 moments (eq-checkpoint-size prints it)",
     )
     check(mtbf_256_days > 1 * day, "Prose says more than a day passes between failures at 256 GPUs")
@@ -195,6 +203,13 @@ class ReliabilityFoundations:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    bf16_bytes_str = fmt_int(bf16_bytes)
+    fp32_bytes_str = fmt_int(fp32_bytes)
+    gpus_per_node_word_str = fmt_word(n_gpus_per_node)
+    nics_per_node_word_str = fmt_word(n_nics_per_node)
+    shared_gpus_word_str = fmt_word(shared_node["gpu"])
+    shared_pcie_word_str = fmt_word(shared_node["pcie"])
+    shared_network_word_str = fmt_word(shared_node["network"])
     canonical_cluster_gpus_str = fmt(Systems.Clusters.Training_10K.total_accelerators, precision=0, commas=True)
     half_cluster_gpus_str = fmt(Systems.Clusters.Training_10K.total_accelerators // 2, precision=0, commas=True)
     reference_cluster_gpus_str = fmt(Systems.Clusters.Training_1K.total_accelerators, precision=0, commas=True)
@@ -250,13 +265,55 @@ The worked examples in this appendix use a `{python} ReliabilityFoundations.cano
 
 ## Failure Probability at Scale {#sec-appdx-reliability-foundations-failure-probability}
 
-Consider a training run on a `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU cluster running for 30 days. The probability that at least one modeled node component fails during that time is effectively 100 percent. That answer determines whether the system needs fault tolerance as a core design requirement or as an optional feature.
+```{python}
+#| echo: false
+#| label: reliability-failure-horizons
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FAILURE PROBABILITY HORIZONS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-reliability-foundations-failure-probability and @tbl-failure-prob
+# │ Goal:    Estimate the chance of a failure over the training run.
+# │ Show:    Monthly failure probability and table durations.
+# │ How:     Convert calendar intervals to hours and apply R.p_failure.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_percent
+
+class FailureHorizons:
+    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────────────
+    fleet = Systems.Clusters.Training_10K.total_accelerators
+    day_hours = HOURS_PER_DAY
+    month_days = DAYS_PER_MONTH
+    week_days = Q_("1 week").to("day").magnitude
+
+    # ┌── 2. EXECUTE (The Compute) ──────────────────────────────────────────────────
+    week_hours = week_days * day_hours
+    month_hours = month_days * day_hours
+    days = Q_(day_hours, "hour").to("day").magnitude
+    weeks = Q_(week_hours, "hour").to("week").magnitude
+    monthly_failure = R.p_failure(fleet, month_hours)
+
+    # ┌── 3. GUARD (Invariants) ─────────────────────────────────────────────────────
+    check(days == weeks == 1 and month_days == 30, "Prose: the horizons are one day, one week and thirty days")
+    check((day_hours, week_hours, month_hours) == (24, 168, 720), "Prose: failure horizons span 24, 168 and 720 hours")
+    check(math.isclose(monthly_failure, 1), "Prose: a monthly failure is effectively certain")
+
+    # ┌── 4. OUTPUT (Formatting) ────────────────────────────────────────────────────
+    monthly_failure_pct_str = fmt_percent(monthly_failure, precision=0, style="prose")
+    days_str = fmt_int(days)
+    weeks_str = fmt_int(weeks)
+    month_days_str = fmt_int(month_days)
+    day_hours_str = fmt_int(day_hours)
+    week_hours_str = fmt_int(week_hours)
+    month_hours_str = fmt_int(month_hours)
+```
+
+Consider a training run on a `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU cluster running for 30 days. The probability that at least one modeled node component fails during that time is effectively `{python} FailureHorizons.monthly_failure_pct_str`. That answer determines whether the system needs fault tolerance as a core design requirement or as an optional feature.
 
 Individual hardware components are reliable. A data center-grade GPU operates for tens of thousands of hours before failing. The physics of large-scale systems, however, works against reliability: every additional component is another opportunity for failure, and the aggregate failure rate scales linearly with component count. Component-level failure rates aggregate systematically into cluster-wide failure predictions.
 
 ### Probability tools for failure analysis {#sec-appdx-reliability-foundations-probability-tools}
 
-A 10,000-GPU training job requires every accelerator and network card to stay healthy at the same time. At a `{python} ReliabilityFoundations.device_daily_survival_pct_str` per-device daily survival rate across all `{python} ReliabilityFoundations.devices_10k_str` of those devices, the job has only a `{python} ReliabilityFoundations.p_day_uninterrupted_pct_str` chance of finishing a single day uninterrupted. Four results from elementary probability carry that failure arithmetic throughout this book. Each assumes that components fail independently; correlated failures, such as a shared power feed or a common software bug, violate that assumption and must be modeled separately.
+A `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU training job requires every accelerator and network card to stay healthy at the same time. At a `{python} ReliabilityFoundations.device_daily_survival_pct_str` per-device daily survival rate across all `{python} ReliabilityFoundations.devices_10k_str` of those devices, the job has only a `{python} ReliabilityFoundations.p_day_uninterrupted_pct_str` chance of finishing a single day uninterrupted. Four results from elementary probability carry that failure arithmetic throughout this book. Each assumes that components fail independently; correlated failures, such as a shared power feed or a common software bug, violate that assumption and must be modeled separately.
 
 The first is the product rule for independent events. If a job needs all $\RequiredComponentCount$ of its components and each is available with probability $\ComponentAvailability$, the job's components are all available with probability
 
@@ -276,12 +333,6 @@ The fourth is the Poisson count. Under the same model, the number of failures in
 
 ### Component failure rates {#sec-appdx-reliability-foundations-component-rates}
 
-A single data center GPU fails roughly once every 5.7 years of continuous operation, a rate of about 0.00002 failures per hour that is too small to write conveniently in engineering tables. Reliability engineers therefore characterize components using two complementary metrics. The **failure in time (FIT)** rate counts failures per $10^9$ device-hours of operation, a unit chosen because individual components fail so rarely that failures-per-hour would produce inconveniently small numbers. The reciprocal quantity, **mean time to failure (MTTF)**, calculates average lifetime in hours (@eq-mttf-from-fit):
-
-$$ \MeanTimeToFailure = \frac{10^9}{\text{FIT}} $$ {#eq-mttf-from-fit}
-
-Reference FIT rates and MTTF values (@tbl-component-fit) characterize component reliability in typical GPU training nodes, grounded in large-fleet and warehouse-scale experience [@kokolis2025; @zu2024tpuv4; @barroso2019]. These values assume the steady-state "useful life" phase of the bathtub curve, where the failure rate is approximately constant, dominated neither by infant mortality (early life) nor by wear-out (end of life) [@klutke2003].
-
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -297,7 +348,7 @@ Reference FIT rates and MTTF values (@tbl-component-fit) characterize component 
 # │          R, ReliabilityFoundations, also loads); FIT = 10^9 / MTTF; convert
 # │          hours to years via HOURS_PER_YEAR.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_time
+from mlsysim.fmt import check, fmt, fmt_time
 
 class ComponentFitTable:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -317,13 +368,14 @@ class ComponentFitTable:
     pcie_fit = BILLION / pcie_mttf
     cable_fit = BILLION / cable_mttf
     tor_fit = BILLION / tor_mttf
+    gpu_hourly_rate = 1 / float(R.gpu_mttf)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No invariant: FIT and year conversions restate registry MTTFs with no derived prose claim.
-    check(round(gpu_mttf / HOURS_PER_YEAR, 1) == 5.7, "Prose: GPU lifetime rounds to 5.7 yr")
-    check(round(gpu_fit / BILLION, 5) == 0.00002, "Prose: hourly GPU hazard rounds to 2e-5")
+    check(gpu_mttf == 50_000 and HOURS_PER_YEAR == 8_760, "Prose: GPU lifetime is about 5.7 years")
+    check(math.isclose(gpu_hourly_rate, 0.00002), "Prose: GPU failure rate is about 0.00002 per hour")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    gpu_hourly_rate_str = fmt(gpu_hourly_rate, precision=5, commas=False)
     gpu_fit_str = fmt(gpu_fit, precision=0)
     hbm_fit_str = fmt(hbm_fit, precision=0)
     nic_fit_str = fmt(nic_fit, precision=1)
@@ -346,6 +398,12 @@ class ComponentFitTable:
     cable_mttf_yr_str = fmt_time(cable_mttf / HOURS_PER_YEAR, 'year', precision=1, commas=False, style='word')
     tor_mttf_yr_str = fmt_time(tor_mttf / HOURS_PER_YEAR, 'year', precision=1, commas=False, style='word')
 ```
+
+A single data center GPU fails roughly once every `{python} ComponentFitTable.gpu_mttf_yr_str` of continuous operation, a rate of about `{python} ComponentFitTable.gpu_hourly_rate_str` failures per hour that is too small to write conveniently in engineering tables. Reliability engineers therefore characterize components using two complementary metrics. The **failure in time (FIT)** rate counts failures per $10^9$ device-hours of operation, a unit chosen because individual components fail so rarely that failures-per-hour would produce inconveniently small numbers. The reciprocal quantity, **mean time to failure (MTTF)**, calculates average lifetime in hours (@eq-mttf-from-fit):
+
+$$ \MeanTimeToFailure = \frac{10^9}{\text{FIT}} $$ {#eq-mttf-from-fit}
+
+Reference FIT rates and MTTF values (@tbl-component-fit) characterize component reliability in typical GPU training nodes, grounded in large-fleet and warehouse-scale experience [@kokolis2025; @zu2024tpuv4; @barroso2019]. These values assume the steady-state "useful life" phase of the bathtub curve, where the failure rate is approximately constant, dominated neither by infant mortality (early life) nor by wear-out (end of life) [@klutke2003].
 
 | **Component**     |                **FIT rate**                |                     **MTTF**                    |                **MTTF (years)**                |   **Typical failure mode**  |
 |:------------------|:------------------------------------------:|:-----------------------------------------------:|:----------------------------------------------:|:---------------------------:|
@@ -409,7 +467,7 @@ class ReliabilityStringsMtbfRecap:
     ch7_tau_opt_min_str = fmt_time(R.ch7_tau_opt_min.to(minute).magnitude, 'minute', precision=1, commas=False, style='word')
 ```
 
-For identical independent components in series, the failure rate grows linearly with component count. The MTBF falls in inverse proportion at each level of the system. This is the **MTBF cascade**\index{MTBF cascade}. A node with `{python} ReliabilityStringsMtbfRecap.node_mtbf_hours_str` MTBF sounds reliable. A cluster of `{python} ReliabilityStringsMtbfRecap.nodes_10k_str` such nodes has an MTBF of `{python} ReliabilityStringsMtbfRecap.cluster_mtbf_10k_hours_str`, so a failure every few hours is the expected steady state. This rail-optimized DGX H100 node composition (eight GPUs and eight dedicated NICs in series, omitting separate PCIe links) matches @tbl-fleet-mttf; substituting the four-subsystem composition in @sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255 (eight GPUs, eight PCIe links, one shared node network path, and 4+2 redundant PSUs that add zero to the series rate) gives a slightly longer cluster MTBF of `{python} ReliabilityStringsMtbfRecap.ch7_mtbf_10k_hours_str`. @Tbl-mtbf-cluster carries the rail-optimized arithmetic across fleet sizes, with aggregate MTBF falling in inverse proportion to GPU count.
+For identical independent components in series, the failure rate grows linearly with component count. The MTBF falls in inverse proportion at each level of the system. This is the **MTBF cascade**\index{MTBF cascade}. A node with `{python} ReliabilityStringsMtbfRecap.node_mtbf_hours_str` MTBF sounds reliable. A cluster of `{python} ReliabilityStringsMtbfRecap.nodes_10k_str` such nodes has an MTBF of `{python} ReliabilityStringsMtbfRecap.cluster_mtbf_10k_hours_str`, so a failure every few hours is the expected steady state. This rail-optimized DGX H100 node composition (`{python} ReliabilityFoundations.gpus_per_node_word_str` GPUs and `{python} ReliabilityFoundations.nics_per_node_word_str` dedicated NICs in series, omitting separate PCIe links) matches @tbl-fleet-mttf; substituting the four-subsystem composition in @sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255 (`{python} ReliabilityFoundations.shared_gpus_word_str` GPUs, `{python} ReliabilityFoundations.shared_pcie_word_str` PCIe links, `{python} ReliabilityFoundations.shared_network_word_str` shared node network path, and 4+2 redundant PSUs that add zero to the series rate) gives a slightly longer cluster MTBF of `{python} ReliabilityStringsMtbfRecap.ch7_mtbf_10k_hours_str`. @Tbl-mtbf-cluster carries the rail-optimized arithmetic across fleet sizes, with aggregate MTBF falling in inverse proportion to GPU count.
 
 ```{python}
 #| echo: false
@@ -491,7 +549,7 @@ fp_data = {}
 fp_rows = []
 for n_gpus in R.cluster_sizes:
     row = []
-    for dur_h in [HOURS_PER_DAY, 7 * HOURS_PER_DAY, DAYS_PER_MONTH * HOURS_PER_DAY]:
+    for dur_h in (FailureHorizons.day_hours, FailureHorizons.week_hours, FailureHorizons.month_hours):
         p = R.p_failure(n_gpus, dur_h)
         if p > 0.999:
             row.append(MarkdownStr("> 99.9%"))
@@ -511,19 +569,19 @@ for n_gpus in R.cluster_sizes:
 
 # The prose below the table hand-types its 99 percent threshold.
 check(
-    R.p_failure(R.cluster_sizes[3], HOURS_PER_DAY) > 0.99 and R.p_failure(R.cluster_sizes[2], 7 * HOURS_PER_DAY) > 0.99,
+    R.p_failure(R.cluster_sizes[3], FailureHorizons.day_hours) > 0.99 and R.p_failure(R.cluster_sizes[2], FailureHorizons.week_hours) > 0.99,
     "Prose: failure probability exceeds 99 percent for the stated cluster sizes and durations",
 )
 ```
 
-| **Cluster GPUs**                  |        **1 day (24 h)**       |       **1 week (168 h)**      |      **30 days (720 h)**       |
-|:----------------------------------|:-----------------------------:|:-----------------------------:|:------------------------------:|
-| **`{python} fp_rows[0]["gpus"]`** | `{python} fp_rows[0]["p_1d"]` | `{python} fp_rows[0]["p_1w"]` | `{python} fp_rows[0]["p_30d"]` |
-| **`{python} fp_rows[1]["gpus"]`** | `{python} fp_rows[1]["p_1d"]` | `{python} fp_rows[1]["p_1w"]` | `{python} fp_rows[1]["p_30d"]` |
-| **`{python} fp_rows[2]["gpus"]`** | `{python} fp_rows[2]["p_1d"]` | `{python} fp_rows[2]["p_1w"]` | `{python} fp_rows[2]["p_30d"]` |
-| **`{python} fp_rows[3]["gpus"]`** | `{python} fp_rows[3]["p_1d"]` | `{python} fp_rows[3]["p_1w"]` | `{python} fp_rows[3]["p_30d"]` |
-| **`{python} fp_rows[4]["gpus"]`** | `{python} fp_rows[4]["p_1d"]` | `{python} fp_rows[4]["p_1w"]` | `{python} fp_rows[4]["p_30d"]` |
-| **`{python} fp_rows[5]["gpus"]`** | `{python} fp_rows[5]["p_1d"]` | `{python} fp_rows[5]["p_1w"]` | `{python} fp_rows[5]["p_30d"]` |
+| **Cluster GPUs**                  | **`{python} FailureHorizons.days_str` day (`{python} FailureHorizons.day_hours_str` h)** | **`{python} FailureHorizons.weeks_str` week (`{python} FailureHorizons.week_hours_str` h)** | **`{python} FailureHorizons.month_days_str` days (`{python} FailureHorizons.month_hours_str` h)** |
+|:----------------------------------|:----------------------------------------------------------------------------------------:|:-------------------------------------------------------------------------------------------:|:-------------------------------------------------------------------------------------------------:|
+| **`{python} fp_rows[0]["gpus"]`** |                              `{python} fp_rows[0]["p_1d"]`                               |                                `{python} fp_rows[0]["p_1w"]`                                |                                   `{python} fp_rows[0]["p_30d"]`                                  |
+| **`{python} fp_rows[1]["gpus"]`** |                              `{python} fp_rows[1]["p_1d"]`                               |                                `{python} fp_rows[1]["p_1w"]`                                |                                   `{python} fp_rows[1]["p_30d"]`                                  |
+| **`{python} fp_rows[2]["gpus"]`** |                              `{python} fp_rows[2]["p_1d"]`                               |                                `{python} fp_rows[2]["p_1w"]`                                |                                   `{python} fp_rows[2]["p_30d"]`                                  |
+| **`{python} fp_rows[3]["gpus"]`** |                              `{python} fp_rows[3]["p_1d"]`                               |                                `{python} fp_rows[3]["p_1w"]`                                |                                   `{python} fp_rows[3]["p_30d"]`                                  |
+| **`{python} fp_rows[4]["gpus"]`** |                              `{python} fp_rows[4]["p_1d"]`                               |                                `{python} fp_rows[4]["p_1w"]`                                |                                   `{python} fp_rows[4]["p_30d"]`                                  |
+| **`{python} fp_rows[5]["gpus"]`** |                              `{python} fp_rows[5]["p_1d"]`                               |                                `{python} fp_rows[5]["p_1w"]`                                |                                   `{python} fp_rows[5]["p_30d"]`                                  |
 
 : **Probability of at Least One Failure**: For large clusters and multi-day jobs, failure is a near-certainty. Any system operating in the bottom-right region of this table must treat fault tolerance as a core design requirement, not an optimization. {#tbl-failure-prob}
 
@@ -535,7 +593,7 @@ The exponential failure model assumes a constant failure rate, which holds durin
 
 ## Checkpoint Optimization {#sec-appdx-reliability-foundations-checkpoint-optimization}
 
-On a 10,000-GPU cluster that fails every few hours, pausing all 10,000 accelerators to flush a multi-terabyte state snapshot to shared storage stalls training, yet spacing snapshots hours apart sacrifices thousands of GPU-hours of progress whenever a node drops out. Choosing a checkpoint cadence therefore trades guaranteed write overhead against expected rework after a crash [@young1974; @daly2006].
+On a `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU cluster that fails every few hours, pausing all `{python} ReliabilityFoundations.canonical_cluster_gpus_str` accelerators to flush a multi-terabyte state snapshot to shared storage stalls training, yet spacing snapshots hours apart sacrifices thousands of GPU-hours of progress whenever a node drops out. Choosing a checkpoint cadence therefore trades guaranteed write overhead against expected rework after a crash [@young1974; @daly2006].
 
 ### The Young-Daly model {#sec-appdx-reliability-foundations-young-daly}
 
@@ -553,10 +611,10 @@ The formula assumes that failures follow an exponential distribution (memoryless
 
 Resuming a mixed-precision training run after a node failure requires restoring not only the low-precision weights used in the forward pass, but also the full-precision master weights and optimizer moments accumulated across prior steps, which multiplies the serialized footprint and sets the write time $\CheckpointWriteTime$ in @eq-young-daly. For common mixed-precision training checkpoints with the adaptive moment estimation (Adam) optimizer, each parameter requires approximately `{python} ReliabilityFoundations.ckpt_bpp_str` bytes of persistent state:
 
-- 2 bytes for BF16 model weights
-- 4 bytes for FP32 master weights
-- 4 bytes for FP32 first moment (Adam $\AdamFirstMoment$)
-- 4 bytes for FP32 second moment (Adam $\AdamSecondMoment$)
+- `{python} ReliabilityFoundations.bf16_bytes_str` bytes for BF16 model weights
+- `{python} ReliabilityFoundations.fp32_bytes_str` bytes for FP32 master weights
+- `{python} ReliabilityFoundations.fp32_bytes_str` bytes for FP32 first moment (Adam $\AdamFirstMoment$)
+- `{python} ReliabilityFoundations.fp32_bytes_str` bytes for FP32 second moment (Adam $\AdamSecondMoment$)
 
 @Eq-checkpoint-size aggregates these per-parameter costs into the total checkpoint footprint. The resulting byte volume scales linearly with model parameter count:
 
@@ -732,7 +790,7 @@ When $\CheckpointWriteTime$ approaches $\SystemMtbf$ (checkpoint cost approaches
 
 ## Recovery Budgets {#sec-appdx-reliability-foundations-recovery-budgets}
 
-When a node drops out of a 10,000-GPU training step, every surviving accelerator idles while the control plane times out the dead heartbeat, allocates a replacement node, streams terabytes of checkpoint state back into GPU memory, and recomputes the steps lost since the last snapshot. Pricing how much wall-clock capacity those interruptions consume requires decomposing the outage into its constituent phases and translating the total stall time into runtime goodput.
+When a node drops out of a `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU training step, every surviving accelerator idles while the control plane times out the dead heartbeat, allocates a replacement node, streams terabytes of checkpoint state back into GPU memory, and recomputes the steps lost since the last snapshot. Pricing how much wall-clock capacity those interruptions consume requires decomposing the outage into its constituent phases and translating the total stall time into runtime goodput.
 
 ### The anatomy of recovery time {#sec-appdx-reliability-foundations-recovery-anatomy}
 
@@ -841,7 +899,7 @@ A common misconception is that doubling cluster size halves training time. In pr
 
 ## Strategy Selection {#sec-appdx-reliability-foundations-strategy-selection}
 
-Pausing a 10,000-GPU batch training job for several minutes to reload a checkpoint and replay lost steps is an acceptable throughput tax, whereas stalling a live inference service for even a few seconds violates user-facing latency contracts and drops production traffic. Because batch training and online serving tolerate interruption on completely different time scales, fleet architectures choose among checkpoint/restart, active redundancy, and elastic resizing according to the recovery latency, spare capacity, and state-management complexity each workload can afford.
+Pausing a `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU batch training job for several minutes to reload a checkpoint and replay lost steps is an acceptable throughput tax, whereas stalling a live inference service for even a few seconds violates user-facing latency contracts and drops production traffic. Because batch training and online serving tolerate interruption on completely different time scales, fleet architectures choose among checkpoint/restart, active redundancy, and elastic resizing according to the recovery latency, spare capacity, and state-management complexity each workload can afford.
 
 ### Checkpoint/restart vs. redundancy vs. elastic training {#sec-appdx-reliability-foundations-strategies}
 
@@ -864,7 +922,52 @@ Whether a fault-tolerance mechanism can pause the entire job to replay work, mus
 
 ### The availability stacking formula {#sec-appdx-reliability-foundations-availability}
 
-A single serving replica with 99 percent availability ("two nines") still accumulates more than 87 hours of downtime per year, far exceeding the outage budget of production inference endpoints that target 99.9 percent ("three nines") or 99.99 percent ("four nines") uptime. Redundancy closes that gap by running $\RedundantReplicaCount$ independent replicas so that surviving instances absorb traffic when one replica fails. Under an idealized model with reliable routing and enough capacity on any surviving replica, the system is unavailable only when all replicas are simultaneously down. @Eq-availability-stacked captures this, with $\ReplicaAvailability$ denoting the availability of a single replica and $\RedundantReplicaCount$ the number of replicas:
+```{python}
+#| echo: false
+#| label: availability-stacking-prose
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ AVAILABILITY STACKING PROSE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Prose after @tbl-availability-stacking
+# │          (@sec-appdx-reliability-foundations-availability).
+# │ Goal:    Prose forms of single- and two-replica availability and annual
+# │          downtime.
+# │ Show:    Single- and two-replica availability percentages and their annual
+# │          downtime.
+# │ How:     R.avail_stacked(k); downtime = (1 - availability) x hours per year.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_time, fmt_word
+
+class AvailabilityProse:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # No local constants: single-replica availability comes from ReliabilityFoundations (R).
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    a_one = R.avail_stacked(1)
+    a_two = R.avail_stacked(2)
+    downtime_hours = (1 - a_one) * HOURS_PER_YEAR
+    outage_orders = -math.log10(1 - a_one)
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(a_two > a_one, "A second independent replica must raise availability")
+    check(a_one == R.avail_single == 0.99, "Prose: the single-replica baseline is 99 percent")
+    check(87 < downtime_hours < 88, "Prose: annual downtime exceeds 87 hours but falls short of 88")
+    check(math.isclose(outage_orders, 2), "Prose: each independent replica cuts downtime by two orders of magnitude")
+    check(math.isclose(1 - a_two, (1 - a_one) / 100), "Prose: a second replica cuts downtime by a factor of one hundred")
+    for k in R.avail_replicas:
+        # Subtracting availability near unity leaves an absolute rounding error.
+        check(
+            math.isclose(1 - R.avail_stacked(k), (1 - a_one) ** k, rel_tol=0, abs_tol=math.ulp(1.0)),
+            f"Prose: independent outage probabilities must multiply for k={k}",
+        )
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    downtime_floor_str = fmt_int(int(downtime_hours))
+    outage_orders_word_str = fmt_word(outage_orders)
+    single_pct_str = fmt_percent(R.avail_single, precision=0, commas=False, style='prose')
+    two_pct_str = fmt_percent(a_two, precision=2, commas=False, style='prose')
+    down_one_str = fmt_time((1 - a_one) * HOURS_PER_YEAR, 'hour', precision=1, commas=False, style='word')
+    down_two_str = fmt_time((1 - a_two) * HOURS_PER_YEAR * MINUTES_PER_HOUR, 'minute', precision=1, commas=False, style='word')
+```
+
+A single serving replica with `{python} AvailabilityProse.single_pct_str` availability ("two nines") still accumulates more than `{python} AvailabilityProse.downtime_floor_str` hours of downtime per year, far exceeding the outage budget of production inference endpoints that target 99.9 percent ("three nines") or 99.99 percent ("four nines") uptime. Redundancy closes that gap by running $\RedundantReplicaCount$ independent replicas so that surviving instances absorb traffic when one replica fails. Under an idealized model with reliable routing and enough capacity on any surviving replica, the system is unavailable only when all replicas are simultaneously down. @Eq-availability-stacked captures this, with $\ReplicaAvailability$ denoting the availability of a single replica and $\RedundantReplicaCount$ the number of replicas:
 
 $$ \RedundantServiceAvailability= 1 - (1 - \ReplicaAvailability)^{\RedundantReplicaCount} $$ {#eq-availability-stacked}
 
@@ -901,7 +1004,7 @@ for k in R.avail_replicas:
     )
 ```
 
-Evaluating availability stacking with independent replicas (@tbl-availability-stacking) quantifies the gain from adding serving capacity. Each additional independent replica multiplies the outage probabilities together, cutting expected annual downtime by two orders of magnitude per replica at a 99 percent baseline.
+Evaluating availability stacking with independent replicas (@tbl-availability-stacking) quantifies the gain from adding serving capacity. Each additional independent replica multiplies the outage probabilities together, cutting expected annual downtime by `{python} AvailabilityProse.outage_orders_word_str` orders of magnitude per replica at a `{python} AvailabilityProse.single_pct_str` baseline.
 
 | **Replicas $\RedundantReplicaCount$** |      **System availability**      |             **Nines**             |        **Downtime per year**         |
 |:--------------------------------------|:---------------------------------:|:---------------------------------:|:------------------------------------:|
@@ -909,41 +1012,7 @@ Evaluating availability stacking with independent replicas (@tbl-availability-st
 | **`{python} avail_data[1]["k"]`**     | `{python} avail_data[1]["avail"]` | `{python} avail_data[1]["nines"]` | `{python} avail_data[1]["downtime"]` |
 | **`{python} avail_data[2]["k"]`**     | `{python} avail_data[2]["avail"]` | `{python} avail_data[2]["nines"]` | `{python} avail_data[2]["downtime"]` |
 
-: **Availability Stacking with Independent Replicas**: Starting from a single-replica availability of 99 percent, each additional replica dramatically reduces expected downtime. Assumes replica failures are independent. {#tbl-availability-stacking}
-
-```{python}
-#| echo: false
-#| label: availability-stacking-prose
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ AVAILABILITY STACKING PROSE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Prose after @tbl-availability-stacking
-# │          (@sec-appdx-reliability-foundations-availability).
-# │ Goal:    Prose forms of single- and two-replica availability and annual
-# │          downtime.
-# │ Show:    Single- and two-replica availability percentages and their annual
-# │          downtime.
-# │ How:     R.avail_stacked(k); downtime = (1 - availability) x hours per year.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_percent, fmt_time
-
-class AvailabilityProse:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # No local constants: single-replica availability comes from ReliabilityFoundations (R).
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    a_one = R.avail_stacked(1)
-    a_two = R.avail_stacked(2)
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(a_two > a_one, "A second independent replica must raise availability")
-    check(round(100 * a_one) == 99, "Prose: single replica rounds to 99 percent")
-    check((1 - a_one) * HOURS_PER_YEAR > 87, "Prose: annual single-replica outage exceeds 87 h")
-    check(math.isclose(1 - a_two, (1 - a_one) / 100), "Prose: a second replica cuts downtime by a factor of one hundred")
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    single_pct_str = fmt_percent(R.avail_single, precision=0, commas=False, style='prose')
-    two_pct_str = fmt_percent(a_two, precision=2, commas=False, style='prose')
-    down_one_str = fmt_time((1 - a_one) * HOURS_PER_YEAR, 'hour', precision=1, commas=False, style='word')
-    down_two_str = fmt_time((1 - a_two) * HOURS_PER_YEAR * MINUTES_PER_HOUR, 'minute', precision=1, commas=False, style='word')
-```
+: **Availability Stacking with Independent Replicas**: Starting from a single-replica availability of `{python} AvailabilityProse.single_pct_str`, each additional replica dramatically reduces expected downtime. Assumes replica failures are independent. {#tbl-availability-stacking}
 
 Stacking independent redundant replicas achieves large availability gains. Two replicas that are each available `{python} AvailabilityProse.single_pct_str` of the time yield `{python} AvailabilityProse.two_pct_str` availability, reducing annual downtime from `{python} AvailabilityProse.down_one_str` to `{python} AvailabilityProse.down_two_str`. That downtime reduction is why inference serving systems almost universally deploy multiple replicas behind a load balancer. The extra replica pays for itself if the expected losses it prevents by reducing downtime exceed its cost.
 
@@ -989,7 +1058,43 @@ In deep learning workloads, a single corrupted floating-point value can propagat
 
 ### Exponent bit flip model in FP16 {#sec-appdx-reliability-sdc-fp16-model}
 
-Consider an IEEE 754 half-precision floating-point (FP16) tensor element representing a query entry $\QueryComponent$, activation value, or weight matrix entry. FP16 allocates 16 total bits: 1 sign bit ($\FloatSignBit$), 5 exponent bits ($\FloatExponentField$), and 10 mantissa bits ($\FloatMantissaField$). For a finite normal value, with exponent field $1 \le \FloatExponentField\le 30$, the scalar $\FloatEncodedNumber$ represented by the bitstring $(\FloatSignBit, \FloatExponentField, \FloatMantissaField)$ is given by:
+```{python}
+#| echo: false
+#| label: reliability-fp16-flip
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FP16 EXPONENT BIT FLIP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-reliability-sdc-fp16-model and @sec-appdx-reliability-sdc-softmax-explosion
+# │ Goal:    Quantify the effect of flipping the highest exponent bit.
+# │ Show:    FP16 field widths and the factor between normal values.
+# │ How:     Raise the binary radix to the weight of the flipped bit.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_math
+
+class Fp16Flip:
+    # ┌── 1. LOAD (Constants) ───────────────────────────────────────────────────────
+    width = BYTES_FP16.to("byte").magnitude * BITS_PER_BYTE
+    exponent, mantissa = FLOAT_FORMAT_BITS["fp16"]
+
+    # ┌── 2. EXECUTE (The Compute) ──────────────────────────────────────────────────
+    shift = 2 ** (exponent - 1)
+    factor = 2**shift
+
+    # ┌── 3. GUARD (Invariants) ─────────────────────────────────────────────────────
+    check((width, exponent, mantissa) == (16, 5, 10), "Prose: FP16 has five exponent and ten mantissa bits")
+    check(shift == 16 and factor == 65_536, "Prose: the top exponent bit scales normal values by 65,536")
+
+    # ┌── 4. OUTPUT (Formatting) ────────────────────────────────────────────────────
+    width_str = fmt_int(width)
+    exponent_str = fmt_int(exponent)
+    mantissa_str = fmt_int(mantissa)
+    _shift_str = fmt_int(shift)
+    _factor_str = fmt_int(factor).replace(",", "{,}")
+    factor_eq_math = fmt_math(rf"2^{{{_shift_str}}}={_factor_str}")
+    factor_math = fmt_math(_factor_str)
+```
+
+Consider an IEEE 754 half-precision floating-point (FP16) tensor element representing a query entry $\QueryComponent$, activation value, or weight matrix entry. FP16 allocates `{python} Fp16Flip.width_str` total bits: 1 sign bit ($\FloatSignBit$), `{python} Fp16Flip.exponent_str` exponent bits ($\FloatExponentField$), and `{python} Fp16Flip.mantissa_str` mantissa bits ($\FloatMantissaField$). For a finite normal value, with exponent field $1 \le \FloatExponentField\le 30$, the scalar $\FloatEncodedNumber$ represented by the bitstring $(\FloatSignBit, \FloatExponentField, \FloatMantissaField)$ is given by:
 
 $$ \FloatEncodedNumber= (-1)^{\FloatSignBit}\times 2^{\FloatExponentField- 15} \times \left(1 + \frac{\FloatMantissaField}{1024}\right) $$
 
@@ -997,11 +1102,11 @@ Suppose a cosmic ray, voltage drop, or SRAM failure causes a single bit flip in 
 
 $$ \BitFlippedFloatNumber= (-1)^{\FloatSignBit}\times 2^{(\FloatExponentField\pm 16) - 15} \times \left(1 + \frac{\FloatMantissaField}{1024}\right) = \FloatEncodedNumber\times 2^{\pm 16} $$
 
-If both the original and corrupted exponent fields encode finite normal values, the magnitude increases by a factor of $2^{16}=65{,}536$ or decreases by its reciprocal. Exponent fields of zero or all ones instead invoke the subnormal, zero, infinity, or NaN encodings, so the displayed normal-value formula does not apply.
+If both the original and corrupted exponent fields encode finite normal values, the magnitude increases by a factor of `{python} Fp16Flip.factor_eq_math` or decreases by its reciprocal. Exponent fields of zero or all ones instead invoke the subnormal, zero, infinity, or NaN encodings, so the displayed normal-value formula does not apply.
 
 ### Softmax saturation and error propagation {#sec-appdx-reliability-sdc-softmax-explosion}
 
-When a single-bit exponent flip inflates one query entry by a factor of $65{,}536$, the dot products in that token's attention row can jump by orders of magnitude and collapse its softmax distribution onto a single key. To trace how that perturbation propagates through one attention head, let $\AttentionScoreMatrix = \AttentionQueryMatrix\AttentionKeyMatrix^T/\sqrt{\AttentionHeadDimension} \in \mathbb{R}^{\SequenceLength\times \SequenceLength}$ be the pre-softmax score matrix for sequence length $\SequenceLength$ and head dimension $\AttentionHeadDimension$. Suppose an SDC event corrupts one element of token row $\MatrixRowIndex$ of the query matrix $\AttentionQueryMatrix$, and write the resulting perturbation as $\FiniteChange\AttentionQueryMatrix$, with only that element nonzero:
+When a single-bit exponent flip inflates one query entry by a factor of `{python} Fp16Flip.factor_math`, the dot products in that token's attention row can jump by orders of magnitude and collapse its softmax distribution onto a single key. To trace how that perturbation propagates through one attention head, let $\AttentionScoreMatrix = \AttentionQueryMatrix\AttentionKeyMatrix^T/\sqrt{\AttentionHeadDimension} \in \mathbb{R}^{\SequenceLength\times \SequenceLength}$ be the pre-softmax score matrix for sequence length $\SequenceLength$ and head dimension $\AttentionHeadDimension$. Suppose an SDC event corrupts one element of token row $\MatrixRowIndex$ of the query matrix $\AttentionQueryMatrix$, and write the resulting perturbation as $\FiniteChange\AttentionQueryMatrix$, with only that element nonzero:
 
 $$ \CorruptedAttentionScoreMatrix = \frac{(\AttentionQueryMatrix+ \FiniteChange\AttentionQueryMatrix) \AttentionKeyMatrix^T}{\sqrt{\AttentionHeadDimension}} = \AttentionScoreMatrix + \FiniteChange\AttentionScoreMatrix $$
 
