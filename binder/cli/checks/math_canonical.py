@@ -50,7 +50,7 @@ CANONICAL_STR_CALL = re.compile(
     r"\b(fmt|fmt_qty|fmt_qty_int|fmt_int|fmt_usd|fmt_eur|fmt_percent|fmt_pp|fmt_multiple|fmt_count"
     r"|fmt_ratio|fmt_range|fmt_qty_range|fmt_time_range|fmt_count_range"
     r"|fmt_usd_range|fmt_time|fmt_rate|fmt_fps|fmt_val|fmt_unit|fmt_sci|fmt_sci_qty"
-    r"|fmt_magnitude|fmt_text|fmt_display_math"
+    r"|fmt_magnitude|fmt_text|fmt_display_math|fmt_word"  # fmt_word added 2026-12-20
     r"|fmt_percent_range|fmt_multiple_range"
     r"|fmt_power|fmt_energy|fmt_emissions|fmt_bandwidth|fmt_memory|fmt_latency|fmt_area|fmt_heat_flux|fmt_specific_heat"
     r"|fmt_memory_capacity"
@@ -131,7 +131,7 @@ FMT_FAMILY_USE = re.compile(
     r"\b(fmt|fmt_qty|fmt_qty_int|fmt_int|fmt_usd|fmt_eur|fmt_math|fmt_percent|fmt_pp|fmt_multiple"
     r"|fmt_count|fmt_ratio|fmt_range|fmt_qty_range|fmt_time_range"
     r"|fmt_count_range|fmt_usd_range|fmt_time|fmt_rate|fmt_fps|fmt_val|fmt_unit"
-    r"|fmt_magnitude|fmt_text|fmt_display_math"
+    r"|fmt_magnitude|fmt_text|fmt_display_math|fmt_word"
     r"|fmt_power|fmt_energy|fmt_emissions|fmt_bandwidth|fmt_memory|fmt_latency|fmt_area|fmt_heat_flux|fmt_specific_heat"
     r"|fmt_memory_capacity"
     r"|fmt_params|fmt_tokens|fmt_token_rate|fmt_flop_rate|fmt_flops|fmt_ops_rate"
