@@ -1022,7 +1022,10 @@ class EdgeNpuSpeedup:
     h_cpu = h_npu.model_copy(
         update={
             "name": "Mobile CPU baseline (scenario)",
-            "compute": h_npu.compute.model_copy(update={"peak_flops": cpu_peak_fp32, "precision_flops": {}}),
+            # The baseline's one rate is FP32, so its headline is labeled FP32 too.
+            "compute": h_npu.compute.model_copy(
+                update={"peak_flops": cpu_peak_fp32, "precision_flops": {}, "peak_precision": "fp32", "peak_precision_assumed": False}
+            ),
         }
     )
     scenario_speedup = 20.0
@@ -1032,7 +1035,10 @@ class EdgeNpuSpeedup:
     # Solve for FP32 MobileNetV2 on the mobile CPU baseline and verify the
     # implied NPU latency stays above the A17 Pro roofline floor.
     p_cpu = SingleNodeModel().solve(m, h_cpu, batch_size=1, precision="fp32", efficiency=0.20)
-    p_npu_floor = SingleNodeModel().solve(m, h_npu, batch_size=1, precision="fp16")
+    # The A17 Pro registers only its INT8 rate, so the FP16 floor runs at that
+    # rate: the fastest the NPU computes, which keeps the floor a lower bound.
+    with h_npu.substituted_rate("fp16", uses="int8"):
+        p_npu_floor = SingleNodeModel().solve(m, h_npu, batch_size=1, precision="fp16")
 
     # Apply the explicit scenario assumptions; these are not measured results.
     t_cpu = p_cpu.latency

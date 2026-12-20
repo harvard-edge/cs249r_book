@@ -1,4 +1,6 @@
+import contextlib
 import math
+import re
 import warnings
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -793,6 +795,78 @@ class HardwareNode(BaseModel):
                 stacklevel=2,
             )
         return self.compute.peak_flops
+
+    @contextlib.contextmanager
+    def substituted_rate(self, precision: Optional[str], uses: Optional[str]):
+        """Declare that ``precision`` runs at the registered ``uses`` rate on this device.
+
+        Parameters
+        ----------
+        precision : str or None
+            The format a calculation requests, which the device registers no
+            rate for (INT4 weights on an H100, FP16 on an INT8-rated phone NPU).
+        uses : str or None
+            The format whose registered rate stands in. None declares nothing:
+            the block runs unchanged, so a scenario can pass its optional field.
+
+        Yields
+        ------
+        Quantity or None
+            The substituted rate, or None when ``uses`` is None.
+
+        Raises
+        ------
+        ValueError
+            If the device registers its own ``precision`` rate (nothing is
+            substituted), registers no ``uses`` rate, or would fall back to a
+            rate other than the declared one.
+
+        Notes
+        -----
+        Equation: inside the block, ``peak_for_precision(precision)`` must equal
+        ``peak_for_precision(uses, strict=True)``; this is checked on entry.
+        Assumptions: only the fallback warning for this device and ``precision``
+        is silenced, so any other substitution inside the block still warns.
+        Excludes: thread safety (``warnings.catch_warnings`` is process-global).
+        Added 2026-12-20: the always-on fallback warning printed into rendered
+        book pages where a chapter makes the substitution on purpose.
+
+        References
+        ----------
+        Derivation: a declared substitution replaces a silent one; the rate the
+        caller gets is the one it names.
+
+        Examples
+        --------
+        >>> from mlsysim import Hardware
+        >>> h100 = Hardware.Cloud.H100
+        >>> with h100.substituted_rate("int4", uses="fp16") as rate:
+        ...     rate == h100.peak_for_precision("int4")
+        True
+        """
+        if uses is None:
+            yield None
+            return
+        if self.peak_for_precision(precision, strict=True) is not None:
+            raise ValueError(f"{self.name} registers its own {precision} rate; nothing is substituted")
+        declared = self.peak_for_precision(uses, strict=True)
+        if declared is None:
+            raise ValueError(f"{self.name} registers no {uses} rate to stand in for {precision}")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            fallback = self.peak_for_precision(precision)
+        if fallback != declared:
+            raise ValueError(
+                f"{self.name} would run {precision} at {fallback:~P}, not the declared {uses} rate {declared:~P}"
+            )
+        with warnings.catch_warnings():
+            # filterwarnings matches the message prefix, case-insensitively.
+            warnings.filterwarnings(
+                "ignore",
+                message=re.escape(f"Precision '{precision}' not found in hardware '{self.name}';"),
+                category=UserWarning,
+            )
+            yield declared
 
     def __repr__(self):
         return f"HardwareNode({self.name}, {self.release_year})"

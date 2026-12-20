@@ -129,6 +129,10 @@ MobileNetV2PhoneBatch1 = _st.SingleNodeInferenceScenario(
     description="Whole-phone energy over the batch-1 window (solver defaults).",
     workload=_Models.Vision.MobileNetV2,
     hardware=_Hardware.Mobile.iPhone15Pro,
+    precision="fp16",  # the solver default, stated so the substitution below names it
+    # The A17 Pro registers only its 35 TOPS INT8 rate; FP16 runs at that rate
+    # here, an upper bound on FP16 speed (2026-12-20, made explicit).
+    rate_substitution="int8",
 )
 
 
@@ -173,6 +177,9 @@ SmartDoorbellFrame = _st.SingleNodeInferenceScenario(
     workload=SmartDoorbell.workload,
     hardware=SmartDoorbell.system,
     precision="fp16",
+    # The ESP32-S3 registers only its FP32 rate; 16-bit math runs at that rate
+    # (2026-12-20, made explicit).
+    rate_substitution="fp32",
 )
 
 

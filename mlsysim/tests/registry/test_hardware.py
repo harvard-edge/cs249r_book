@@ -297,3 +297,42 @@ def test_tpu_v2_matches_jouppi_2020_table3():
     assert Hardware.Cloud.TPUv1.release_year == 2015
     assert Hardware.Cloud.TPUv1.release_year < v2.release_year
     assert v2.compute.peak_flops < Hardware.Cloud.TPUv3.compute.peak_flops
+
+
+# substituted_rate (2026-12-20): a declared substitution silences only its own
+# fallback warning, and only when the fallback is exactly the declared rate.
+def test_substituted_rate_silences_only_the_declared_fallback():
+    import warnings
+
+    hw = Hardware.Cloud.H100
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        with hw.substituted_rate("int4", uses="fp16") as rate:
+            assert hw.peak_for_precision("int4") == rate == hw.peak_for_precision("fp16", strict=True)
+    with hw.substituted_rate("int4", uses="fp16"):
+        with pytest.warns(UserWarning, match="Precision 'unlisted'"):
+            hw.peak_for_precision("unlisted")  # a different substitution still warns
+
+
+@pytest.mark.parametrize(
+    "precision, uses, why",
+    [("fp16", "fp16", "registers its own"), ("int4", "fp4", "registers no"), (None, "fp16", "registers its own")],
+)
+def test_substituted_rate_rejects_a_wrong_declaration(precision, uses, why):
+    with pytest.raises(ValueError, match=why):
+        with Hardware.Cloud.H100.substituted_rate(precision, uses=uses):
+            pass
+
+
+def test_substituted_rate_rejects_a_rate_other_than_the_fallback():
+    # The A100 falls back to its FP16 headline for INT4, not to its INT8 rate.
+    hw = Hardware.Cloud.A100
+    assert hw.peak_for_precision("int8", strict=True) is not None
+    with pytest.raises(ValueError, match="not the declared int8 rate"):
+        with hw.substituted_rate("int4", uses="int8"):
+            pass
+
+
+def test_substituted_rate_none_declares_nothing():
+    with Hardware.Cloud.H100.substituted_rate("int4", uses=None) as rate:
+        assert rate is None
