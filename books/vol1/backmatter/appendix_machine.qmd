@@ -388,7 +388,7 @@ Throughout this book, "accelerator" is the general term for hardware acceleratio
 
 ## Physics of Computing {#sec-appdx-machine-foundations-physics-computing-c77f}
 
-An accelerator rated at hundreds of teraflops can still spend most of a training step waiting on memory reads, serial host dispatch, or in-flight request state. Raw hardware specifications (FLOP/s, bytes per second, watts) bound each resource in isolation, yet without analytical models an engineer cannot tell whether a slow kernel is compute-bound or bandwidth-bound, verify that a time equation is dimensionally consistent, predict whether doubling the accelerator count will halve training time, or size serving concurrency from arrival rate and latency. Four foundational models turn those hardware limits into quantitative checks.
+An accelerator rated at hundreds of teraflops can still spend most of a training step waiting on memory reads, serial host dispatch, or in-flight request state. To isolate which limit governs execution and plan capacity around it, an engineer uses quantitative tools that separate compute-bound from bandwidth-bound kernels, verify that time equations are dimensionally consistent, bound multi-accelerator scaling, budget total training time, and size serving concurrency from arrival rate and latency.
 
 ### The Roofline model {#sec-appdx-machine-foundations-roofline-model-2529}
 
@@ -532,7 +532,7 @@ Once a single-device time equation is dimensionally sound, the next question is 
 
 Doubling the number of accelerators on a training job can either shorten the wall-clock time of a fixed batch or process twice as many tokens in the same time window, and serial overhead limits those two choices very differently. **Amdahl's law**\index{Amdahl's law!appendix refresher} and **Gustafson's law**\index{Gustafson's law!appendix refresher} formalize the two regimes according to what they hold fixed: Amdahl's law bounds how much faster a *fixed* task can run (optimizing latency), whereas Gustafson's law bounds how much *more* work can be completed in a fixed time budget (optimizing throughput).
 
-#### Strong scaling (Amdahl's Law) {#sec-appdx-machine-foundations-strong-scaling-amdahls-law-c6c2}
+#### Strong scaling (Amdahl's law) {#sec-appdx-machine-foundations-strong-scaling-amdahls-law-c6c2}
 
 When an engineer splits a fixed training batch or a single inference query across more accelerators to reduce step latency, only the parallelizable matrix math shrinks; host dispatch, barrier synchronization, and sequential aggregation remain fixed. **Strong scaling**\index{Strong scaling!appendix refresher} measures how much faster such a fixed-size problem runs as processors are added, and Amdahl's law [@amdahl1967] states that the serial fraction of the task sets a hard ceiling on the resulting speedup.[^fn-amdahl-scaling-appendix] Let $\Time(1) = 1$ be normalized single-processor execution time, composed of serial fraction $1-\ParallelFraction$ and parallelizable fraction $\ParallelFraction$. If $\WorkerCount$ processors execute the parallel fraction with linear scaling and zero communication overhead, execution time on $\WorkerCount$ processors is:
 $$ \Time(\WorkerCount) = (1-\ParallelFraction) + \frac{\ParallelFraction}{\WorkerCount} $$
@@ -580,7 +580,7 @@ class AmdahlSetup:
     p_str = fmt(parallel_fraction, precision=2, commas=False)
 ```
 
-As $\WorkerCount \to \infty$, the term $\frac{\ParallelFraction}{\WorkerCount} \to 0$, and the speedup converges to $1/(1-\ParallelFraction)$. To see Amdahl's Law in action, suppose `{python} AmdahlSetup.s_pct_str` of a training step is serial overhead (for example, Python global interpreter lock (GIL), kernel launch latency) and `{python} AmdahlSetup.p_pct_str` is parallelizable matrix math:
+As $\WorkerCount \to \infty$, the term $\frac{\ParallelFraction}{\WorkerCount} \to 0$, and the speedup converges to $1/(1-\ParallelFraction)$. To see Amdahl's law in action, suppose `{python} AmdahlSetup.s_pct_str` of a training step is serial overhead (for example, Python global interpreter lock (GIL), kernel launch latency) and `{python} AmdahlSetup.p_pct_str` is parallelizable matrix math:
 
 ```{python}
 #| echo: false
@@ -626,12 +626,12 @@ class AmdahlExample:
 
 No matter how many accelerators are added, this fixed workload cannot run faster than `{python} AmdahlExample.amdahl_inf_speedup_mult_str`. The same ceiling limits a single-node optimization. @Sec-benchmarking-endtoend-vs-component-latency-9952 applies it to a measured pipeline, where an unchanged preprocessing stage caps the gain from a faster model.
 
-#### Weak scaling (Gustafson's Law) {#sec-appdx-machine-foundations-weak-scaling-gustafsons-law-eb7e}
+#### Weak scaling (Gustafson's law) {#sec-appdx-machine-foundations-weak-scaling-gustafsons-law-eb7e}
 
 Rather than adding accelerators to finish a small, fixed dataset in milliseconds, large-model training grows the dataset and global batch size alongside the cluster so that more work completes in the same wall-clock window. **Weak scaling**\index{Weak scaling!appendix refresher} measures how much larger a problem can become while holding runtime fixed as processors are added.[^fn-gustafsons-law-scaling] For $\WorkerCount$ processors, let $1-\ParallelFraction$ be the serial fraction of execution time measured on those processors for the scaled workload, and $\ParallelFraction$ the parallel fraction. Gustafson's law [@gustafson1988] derives "scaled speedup" by asking how long that scaled problem would take on a single processor. On $\WorkerCount$ processors, normalized runtime is $\Time(\WorkerCount) = (1-\ParallelFraction) + \ParallelFraction = 1$. Executing the same total work on a single processor requires running the parallel fraction sequentially, taking $\Time(1) = (1-\ParallelFraction) + \WorkerCount \cdot \ParallelFraction = \WorkerCount - (1-\ParallelFraction)(\WorkerCount-1)$. The resulting scaled speedup is:
 $$ \text{Scaled Speedup}(\WorkerCount) = \frac{\Time(1)}{\Time(\WorkerCount)} = \WorkerCount - (1-\ParallelFraction)(\WorkerCount - 1) $$
 
-[^fn-gustafsons-law-scaling]: **John Gustafson**\index{Gustafson, John|seealso{Gustafson's law}}: A computer scientist known for his work in parallel computing and for introducing the Unum (universal number) format. His law was a direct response to the perceived "limits" of Amdahl's Law when applied to massive scale.
+[^fn-gustafsons-law-scaling]: **John Gustafson**\index{Gustafson, John|seealso{Gustafson's law}}: A computer scientist known for his work in parallel computing and for introducing the Unum (universal number) format. His law was a direct response to the perceived "limits" of Amdahl's law when applied to massive scale.
 
 ```{python}
 #| echo: false
@@ -666,7 +666,7 @@ class GustafsonSetup:
     s_g_str = fmt(serial_fraction, precision=2, commas=False)
 ```
 
-Because the parallel part grows linearly with $\WorkerCount$ while the serial fraction $1-\ParallelFraction$ remains fixed, weak scaling can keep efficiency high as the problem grows. Using the same `{python} GustafsonSetup.s_g_pct_str` serial overhead ($1-\ParallelFraction$ = `{python} GustafsonSetup.s_g_str`), Gustafson's Law tells a different story:
+Because the parallel part grows linearly with $\WorkerCount$ while the serial fraction $1-\ParallelFraction$ remains fixed, weak scaling can keep efficiency high as the problem grows. Using the same `{python} GustafsonSetup.s_g_pct_str` serial overhead ($1-\ParallelFraction$ = `{python} GustafsonSetup.s_g_str`), Gustafson's law tells a different story:
 
 ```{python}
 #| echo: false
@@ -817,7 +817,7 @@ $$ \TrainingTime \approx \frac{6 \cdot \Parameters \cdot \DatasetSize}{\Accelera
 
 :::
 
-### Little's Law {#sec-appdx-machine-foundations-littles-law-21a3}
+### Little's law {#sec-appdx-machine-foundations-littles-law-21a3}
 
 Whereas the training-time equation sizes a batch job whose total token volume is known up front, an online inference server receives a continuous stream of queries, and every in-flight request holds working state in memory until its response completes. An accelerator can therefore exhaust its memory capacity from concurrent request state before its arithmetic units saturate. For capacity planning in stable inference systems, **Little's law**\index{Little's law!appendix refresher} [@little1961] relates long-run mean concurrency ($\RequestConcurrency$), mean arrival rate ($\ArrivalRate$), and mean time in system ($\RequestTimeInSystem$):[^fn-littles-law-appendix]
 $$ \RequestConcurrency = \ArrivalRate \times \RequestTimeInSystem $$
@@ -883,7 +883,7 @@ To see this in practice, consider sustaining `{python} LittlesLawExample.lambda_
 
 That concurrency sizes worker pools, but sizing device memory needs another assumption. If every in-system request simultaneously holds `{python} LittlesLawExample.mem_per_req_gb_str` of device state, the average population implies `{python} LittlesLawExample.total_mem_gb_str`; queued requests may instead stay in host memory or share batched state. If `{python} LittlesLawExample.max_concurrent_str` device slots ($\DeviceRequestCapacity$, the most requests the device can hold at once) each remain occupied for `{python} LittlesLawExample.w_latency_ms_str`, their throughput proxy is `{python} LittlesLawExample.max_throughput_math`. Little's law alone does not fix a maximum; device capacity does.
 
-Serving systems use this relation to size request concurrency, and @sec-model-serving-littles-law-9352 pairs it with a queueing model to show how latency degrades as utilization nears saturation. Together, these physics-based models (roofline, Amdahl, Gustafson, and Little) locate *where* a bottleneck lies. Acting on that diagnosis requires the hardware structures that impose the bounds: the memory hierarchy, the links that move data between tiers, and the classes of hardware that package them.
+Serving systems use this relation to size request concurrency, and @sec-model-serving-littles-law-9352 pairs it with a queueing model to show how latency degrades as utilization nears saturation. Together, these analytical tools (the Roofline Model, dimensional analysis, Amdahl's and Gustafson's laws, the training-time equation, and Little's law) quantify machine limits and locate *where* a bottleneck lies. Acting on that diagnosis requires understanding the physical hardware structures that impose those limits.
 
 ## Computer Architecture Essentials {#sec-appdx-machine-foundations-computer-architecture-essentials-10c2}
 
@@ -1253,7 +1253,7 @@ class AcceleratorClasses:
     power_span_orders_str = fmt_int(power_span_orders, commas=False)
 ```
 
-A model trained on a 700 W data center accelerator cannot be dropped onto a battery-powered phone or a microcontroller with a few hundred kilobytes of SRAM without redesigning the workload around the target's physical envelope. The deployment paradigms of @sec-ml-systems-deployment-paradigm-framework-0d25 run on four hardware classes whose peak throughput, memory bandwidth, memory capacity, and power budgets span orders of magnitude (@tbl-accelerator-classes-ref). Each range covers representative devices in its class rather than any single product; @sec-appdx-assumptions-accelerator-matrix-c4d0 tabulates the individual chips.
+A model trained on a 700 W data center accelerator cannot be dropped onto a battery-powered phone or a microcontroller with a few hundred kilobytes of SRAM without redesigning the workload around the target's physical envelope. The deployment paradigms of @sec-ml-systems-deployment-paradigm-framework-0d25 run on four hardware classes whose peak throughput, memory bandwidth, memory capacity, and power budgets span orders of magnitude (@tbl-accelerator-classes-ref). Each range brackets representative mainstream devices in its class rather than any single product; @sec-appdx-assumptions-accelerator-matrix-c4d0 tabulates individual data-center accelerators (including specialized outliers such as TPU v1 and Cerebras WSE-3), while @sec-appdx-assumptions-cpu-mobile-edge-d2f9 lists the book's reference mobile, edge, and microcontroller anchors.
 
 | **Class**                  |                 **Peak Rate**                 |             **Memory Bandwidth**            |             **Memory Capacity**              |                   **Power**                    |                **Ridge Point**                 |
 |:---------------------------|:---------------------------------------------:|:-------------------------------------------:|:--------------------------------------------:|:----------------------------------------------:|:----------------------------------------------:|
@@ -1359,6 +1359,6 @@ The choice between symmetric and asymmetric quantization depends on the tensor's
 
 ## Summary {.unnumbered}
 
-Machine-side diagnosis begins with units, ceilings, and working sets. The roofline model and the iron law identify which ceiling limits performance, and Amdahl's and Gustafson's laws, the memory hierarchy, the accelerator classes, and the numerical formats explain the gap between a measurement and that ceiling.
+Machine-side diagnosis begins with units, ceilings, and working sets. The Roofline Model and the iron law identify which ceiling limits performance, and Amdahl's and Gustafson's laws, the memory hierarchy, the accelerator classes, and the numerical formats explain the gap between a measurement and that ceiling.
 
 Treat peak specifications as ceilings, not predictions. Compare a measurement with the relevant ceiling, then trace the remaining gap to utilization, data movement, runtime overhead, architecture, or software. A back-of-envelope estimate is useful when it states its assumptions and units and makes the next measurement obvious. Chip specifications age with every product generation; the relationships here outlast them.
