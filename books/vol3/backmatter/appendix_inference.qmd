@@ -61,7 +61,8 @@ class ServingRef:
     model = Models.Language.Llama3_70B
     accel = Hardware.Cloud.H100
     node = Systems.Nodes.DGX_H100
-    weight_bytes = PRECISION_MAP["fp8"].to(byte).magnitude
+    precision_key = "fp8"  # scenario assumption: 8-bit weights served at the 8-bit peak rate
+    weight_bytes = PRECISION_MAP[precision_key].to(byte).magnitude
     kv_bytes = BYTES_FP16.to(byte).magnitude
     runtime_reserve = 20 * GB  # scenario assumption: activations and runtime buffers per node
     s_agent = 32_768  # scenario assumption: context length of a long agent trajectory
@@ -74,7 +75,7 @@ class ServingRef:
     n_kv_heads = model.kv_heads
     d_head = d_model // n_heads
     bw = accel.memory.bandwidth.to(byte / second).magnitude
-    peak = accel.compute.precision_flops["fp8"].to(flop / second).magnitude
+    peak = accel.compute.precision_flops[precision_key].to(flop / second).magnitude
     ridge = peak / bw  # FLOP per byte
     i_decode = 2 / weight_bytes  # FLOP per byte of weights, batch of one
     t_dec = params * weight_bytes / bw  # seconds per output token, batch of one
@@ -166,7 +167,7 @@ Adding more floating-point units to an accelerator does not speed up single-stre
 
 $$\AttainableComputeRate = \min\left( \PeakRate, \; \ArithmeticIntensity \cdot \Bandwidth \right)$$
 
-The two ceilings meet at the **ridge point**\index{Ridge point!definition} $\RooflineRidgePoint = \PeakRate / \Bandwidth$. Below the ridge, bandwidth supplies the lower ceiling; above it, arithmetic supplies the lower ceiling. Actual performance can fall below either ceiling because of implementation and scheduling overhead. For the reference accelerator at 8-bit precision, $\PeakRate$ = `{python} ServingRef.peak_str` trillion operations per second and $\Bandwidth$ = `{python} ServingRef.bw_str` TB/s, so $\RooflineRidgePoint \approx$ `{python} ServingRef.ridge_str` operations per byte.
+The two ceilings meet at the **ridge point**\index{Ridge point!definition} $\RooflineRidgePoint = \PeakRate / \Bandwidth$. Below the ridge, bandwidth supplies the lower ceiling; above it, arithmetic supplies the lower ceiling. Actual performance can fall below either ceiling because of implementation and scheduling overhead. For the reference accelerator at `{python} ServingRef.weight_bits_str`-bit precision, $\PeakRate$ = `{python} ServingRef.peak_str` trillion operations per second and $\Bandwidth$ = `{python} ServingRef.bw_str` TB/s, so $\RooflineRidgePoint \approx$ `{python} ServingRef.ridge_str` operations per byte.
 
 ### Prefill and decode
 
@@ -458,26 +459,26 @@ The worked estimates use a reference configuration based on `{python} ServingRef
 
 The two calculations use different placement boundaries. Per-token floors use one accelerator's compute rate and bandwidth with `{python} ServingRef.weight_bits_str`-bit weights. The memory pool, by contrast, aggregates `{python} ServingRef.n_acc_str` accelerators, totaling `{python} ServingRef.node_hbm_str`, and subtracts one `{python} ServingRef.fp16_bits_str`-bit model copy and a node-wide reserve. Because that pool estimate assumes a feasible sharding arrangement without counting communication time or per-device imbalance, multiplying memory capacity does not establish an equivalent latency speedup. Memory quantities below use decimal GB consistently with the pool arithmetic, rather than the accelerator's branded capacity label.
 
-| Quantity                                                    | Symbol                                 | Reference value                                                                               | Used in                                 |
-|:------------------------------------------------------------|:---------------------------------------|:----------------------------------------------------------------------------------------------|:----------------------------------------|
-| **Parameters**                                              | $\Parameters$                          | `{python} ServingRef.params_b_str` billion                                                    | Per-token floors, weights in memory     |
-| **Layers**                                                  | $\LayerCount$                          | `{python} ServingRef.n_layers_str`                                                            | Attention state, long-context prefill   |
-| **Model width**                                             | $\HiddenDimension$                     | `{python} ServingRef.d_model_str`                                                             | Long-context prefill                    |
-| **Query heads / key-value heads**                           | $\AttentionHeadCount$ / $\KvHeadCount$ | `{python} ServingRef.n_heads_str` / `{python} ServingRef.n_kv_heads_str`                      | Attention state by design               |
-| **Head dimension**                                          | $\AttentionHeadDimension$              | `{python} ServingRef.d_head_str`                                                              | Attention state                         |
-| **Weight precision for time floors**                        | $\WeightElementStorageSize$            | `{python} ServingRef.weight_bytes_str` byte (`{python} ServingRef.weight_bits_str`-bit)       | Decode floor, ridge-to-ratio conversion |
-| **Model weights (`{python} ServingRef.fp16_bits_str`-bit)** | $\WeightMemory$                        | `{python} ServingRef.weights16_str` GB (`{python} ServingRef.fp16_bytes_str` bytes/parameter) | Node memory pool                        |
-| **Key-value precision**                                     | $\KvElementStorageSize$                | `{python} ServingRef.kv_bytes_str` bytes (`{python} ServingRef.kv_bits_str`-bit)              | Attention state                         |
-| **Accelerator memory bandwidth**                            | $\Bandwidth$                           | `{python} ServingRef.bw_str` TB/s                                                             | Decode floor, ridge point               |
-| **Accelerator peak rate, 8-bit**                            | $\PeakRate$                            | `{python} ServingRef.peak_str` trillion operations per second                                 | Prefill floor, ridge point              |
-| **Memory per accelerator**                                  | None                                   | `{python} ServingRef.acc_hbm_str`                                                             | Component of node memory pool           |
-| **Accelerators per node**                                   | $\NodeAcceleratorCount$                | `{python} ServingRef.n_acc_str`                                                               | Node memory pool                        |
-| **Aggregate node memory**                                   | $\NodeHbmCapacity$                     | `{python} ServingRef.node_hbm_str`                                                            | Node memory pool                        |
-| **Runtime reserve per node**                                | $\RuntimeReserveMemory$                | `{python} ServingRef.reserve_str` GB                                                          | Node memory pool                        |
-| **Ridge point**                                             | $\RooflineRidgePoint$                  | `{python} ServingRef.ridge_str` operations per byte                                           | Where passes turn arithmetic-bound      |
-| **Decode floor per output token**                           | $\PerTokenDecodeTime$                  | `{python} ServingRef.t_dec_val_str` ms                                                        | Call latency                            |
-| **Weight-only prefill floor per prompt token**              | $\PerTokenPrefillTime$                 | `{python} ServingRef.t_pre_val_str` µs                                                        | Conditional arithmetic estimate         |
-| **Attention state per token**                               | $\KvCacheBytesPerToken$                | `{python} ServingRef.m_token_str` bytes                                                       | Memory per trajectory                   |
-| **Attention-state pool per node**                           | $\KvPoolMemory$                        | `{python} ServingRef.pool_str` GB                                                             | Trajectories per node                   |
+| Quantity                                                             | Symbol                                 | Reference value                                                                               | Used in                                 |
+|:---------------------------------------------------------------------|:---------------------------------------|:----------------------------------------------------------------------------------------------|:----------------------------------------|
+| **Parameters**                                                       | $\Parameters$                          | `{python} ServingRef.params_b_str` billion                                                    | Per-token floors, weights in memory     |
+| **Layers**                                                           | $\LayerCount$                          | `{python} ServingRef.n_layers_str`                                                            | Attention state, long-context prefill   |
+| **Model width**                                                      | $\HiddenDimension$                     | `{python} ServingRef.d_model_str`                                                             | Long-context prefill                    |
+| **Query heads / key-value heads**                                    | $\AttentionHeadCount$ / $\KvHeadCount$ | `{python} ServingRef.n_heads_str` / `{python} ServingRef.n_kv_heads_str`                      | Attention state by design               |
+| **Head dimension**                                                   | $\AttentionHeadDimension$              | `{python} ServingRef.d_head_str`                                                              | Attention state                         |
+| **Weight precision for time floors**                                 | $\WeightElementStorageSize$            | `{python} ServingRef.weight_bytes_str` byte (`{python} ServingRef.weight_bits_str`-bit)       | Decode floor, ridge-to-ratio conversion |
+| **Model weights (`{python} ServingRef.fp16_bits_str`-bit)**          | $\WeightMemory$                        | `{python} ServingRef.weights16_str` GB (`{python} ServingRef.fp16_bytes_str` bytes/parameter) | Node memory pool                        |
+| **Key-value precision**                                              | $\KvElementStorageSize$                | `{python} ServingRef.kv_bytes_str` bytes (`{python} ServingRef.kv_bits_str`-bit)              | Attention state                         |
+| **Accelerator memory bandwidth**                                     | $\Bandwidth$                           | `{python} ServingRef.bw_str` TB/s                                                             | Decode floor, ridge point               |
+| **Accelerator peak rate, `{python} ServingRef.weight_bits_str`-bit** | $\PeakRate$                            | `{python} ServingRef.peak_str` trillion operations per second                                 | Prefill floor, ridge point              |
+| **Memory per accelerator**                                           | None                                   | `{python} ServingRef.acc_hbm_str`                                                             | Component of node memory pool           |
+| **Accelerators per node**                                            | $\NodeAcceleratorCount$                | `{python} ServingRef.n_acc_str`                                                               | Node memory pool                        |
+| **Aggregate node memory**                                            | $\NodeHbmCapacity$                     | `{python} ServingRef.node_hbm_str`                                                            | Node memory pool                        |
+| **Runtime reserve per node**                                         | $\RuntimeReserveMemory$                | `{python} ServingRef.reserve_str` GB                                                          | Node memory pool                        |
+| **Ridge point**                                                      | $\RooflineRidgePoint$                  | `{python} ServingRef.ridge_str` operations per byte                                           | Where passes turn arithmetic-bound      |
+| **Decode floor per output token**                                    | $\PerTokenDecodeTime$                  | `{python} ServingRef.t_dec_val_str` ms                                                        | Call latency                            |
+| **Weight-only prefill floor per prompt token**                       | $\PerTokenPrefillTime$                 | `{python} ServingRef.t_pre_val_str` µs                                                        | Conditional arithmetic estimate         |
+| **Attention state per token**                                        | $\KvCacheBytesPerToken$                | `{python} ServingRef.m_token_str` bytes                                                       | Memory per trajectory                   |
+| **Attention-state pool per node**                                    | $\KvPoolMemory$                        | `{python} ServingRef.pool_str` GB                                                             | Trajectories per node                   |
 
 : **Reference Serving Values**: Reference model and hardware inputs, local precision and reserve assumptions, and derived quantities. The time floors use one accelerator; the attention-state pool uses aggregate node memory. {#tbl-appdx-hardware-constants tbl-colwidths="[30,14,32,24]"}
