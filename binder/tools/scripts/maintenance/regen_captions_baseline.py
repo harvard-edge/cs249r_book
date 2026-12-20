@@ -9,12 +9,15 @@ shrinking a count is always safe.
 
 Run from the repo root:
     python3 binder/tools/scripts/maintenance/regen_captions_baseline.py
+    python3 binder/tools/scripts/maintenance/regen_captions_baseline.py --dry-run
 """
+import argparse
 import datetime as _dt
 import json
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Optional, Sequence
 
 BOOK_DIR = Path(__file__).resolve().parents[3]
 REPO_ROOT = BOOK_DIR.parent
@@ -32,12 +35,28 @@ class _Config:
     book_dir = REPO_ROOT / "books"
 
 
-def main() -> int:
-    """Rerun the three caption scopes with the baseline disabled and overwrite ``CAPTIONS_BASELINE_PATH``.
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="regen_captions_baseline.py",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Compute and print per-scope counts without writing captions_baseline.json.",
+    )
+    return parser
 
-    Prints per-scope totals and writes per-file violation counts with
-    today's date.
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Rerun the three caption scopes with the baseline disabled and write ``CAPTIONS_BASELINE_PATH``.
+
+    With ``--dry-run``, prints per-scope totals without touching disk.
+    With ``--help``/``-h``, prints usage and exits 0 without scanning or writing.
     """
+    args = _build_parser().parse_args(argv)
+
     vc = ValidateCommand(config_manager=_Config(), chapter_discovery=None)
     vc._load_captions_baseline = lambda: {}
     root = _Config.book_dir
@@ -56,6 +75,13 @@ def main() -> int:
             f"{sum(per_file.values())} violations across "
             f"{len(per_file)} files"
         )
+
+    if args.dry_run:
+        print(
+            f"Dry run: would write {CAPTIONS_BASELINE_PATH.relative_to(REPO_ROOT)} "
+            "(no files modified)"
+        )
+        return 0
 
     baseline = {
         "description": (

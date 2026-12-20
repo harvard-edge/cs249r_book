@@ -10,6 +10,7 @@ export interface ParsedPrecommitConfig {
 
 interface RawHookEntry {
   id: string;
+  alias?: string;
   name?: string;
   files?: string;
   passFilenames?: boolean;
@@ -198,7 +199,9 @@ export function parsePrecommitConfigYaml(yamlText: string): ParsedPrecommitConfi
       continue;
     }
 
-    if (key === 'name') {
+    if (key === 'alias') {
+      current.alias = unquoteYamlScalar(value);
+    } else if (key === 'name') {
       current.name = unquoteYamlScalar(value);
     } else if (key === 'files') {
       current.files = unquoteYamlScalar(value);
@@ -225,37 +228,50 @@ export function parsePrecommitConfigYaml(yamlText: string): ParsedPrecommitConfi
   const seenIds = new Set<string>();
 
   for (const entry of rawHooks) {
-    if (!entry.id || seenIds.has(entry.id)) {
+    if (!entry.id) {
       continue;
     }
-    seenIds.add(entry.id);
+    const runId = entry.alias || entry.id;
+    if (seenIds.has(runId)) {
+      continue;
+    }
+    seenIds.add(runId);
 
     const isManualOnly = entry.stages.length > 0 && entry.stages.every(stage => stage === 'manual');
     const command = isManualOnly
-      ? `pre-commit run --hook-stage manual ${entry.id} --all-files`
-      : `pre-commit run ${entry.id} --all-files`;
-    const label = entry.name || entry.id;
+      ? `pre-commit run --hook-stage manual ${runId} --all-files`
+      : `pre-commit run ${runId} --all-files`;
+    const label = entry.name || runId;
 
-    const isFixer = FIXER_HOOK_IDS.has(entry.id) || entry.id.startsWith('book-format-');
+    const isFixer =
+      FIXER_HOOK_IDS.has(entry.id) ||
+      FIXER_HOOK_IDS.has(runId) ||
+      entry.id.startsWith('book-format-') ||
+      runId.startsWith('book-format-');
     if (isFixer) {
-      fixerHooks.push({ id: entry.id, label, command });
+      fixerHooks.push({ id: runId, label, command });
       const targetsQmd =
         entry.id === 'mdformat' ||
-        entry.id.startsWith('book-format-');
+        runId === 'mdformat' ||
+        entry.id.startsWith('book-format-') ||
+        runId.startsWith('book-format-');
       if (targetsQmd && entry.passFilenames !== false && !isManualOnly) {
         qmdFileFixers.push({
-          id: `${entry.id}-current-file`,
+          id: `${runId}-current-file`,
           label: label.replace(/^Book:\s*/i, ''),
-          hookId: entry.id,
+          hookId: runId,
         });
       }
       continue;
     }
 
     const isCheck =
-      REPO_CHECK_HOOK_IDS.has(entry.id) || entry.id.startsWith('book-check-');
+      REPO_CHECK_HOOK_IDS.has(entry.id) ||
+      REPO_CHECK_HOOK_IDS.has(runId) ||
+      entry.id.startsWith('book-check-') ||
+      runId.startsWith('book-check-');
     if (isCheck) {
-      checkHooks.push({ id: entry.id, label, command });
+      checkHooks.push({ id: runId, label, command });
     }
   }
 

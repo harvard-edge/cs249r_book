@@ -4,10 +4,6 @@
 Subcommands:
     plots    — Render all matplotlib/Python figures from QMD files to PNG.
                Outputs to ``_output/plots/<chapter>/<fig-label>.png``.
-
-Future subcommands:
-    diagrams — Render TikZ diagrams (requires lualatex)
-    all      — Render everything
 """
 
 import argparse
@@ -26,7 +22,6 @@ from rich.table import Table
 from ..core.cli_args import (
     add_volume_flags,
     parse_exit_ok,
-    selected_volume,
     selected_volumes,
 )
 from ..core.qmd import iter_qmd_files
@@ -136,23 +131,15 @@ class RenderCommand:
         parser.add_argument(
             "subcommand",
             nargs="?",
-            choices=["plots", "figures", "diagrams"],
-            help="What to render (plots, figures, diagrams)",
+            choices=["plots"],
+            help="What to render (plots)",
         )
         parser.add_argument("chapters", nargs="?", default=None,
                             help="Chapter name(s), comma-separated")
         add_volume_flags(parser, book_dir=self.book_dir)
-        parser.add_argument("--chapter", type=str, default="", help="Filter chapter slug(s)")
-        parser.add_argument("--type", type=str, default="all", choices=["all", "tikz", "margin", "images", "cover"], help="Filter figure type")
-        parser.add_argument("--limit", type=int, default=0, help="Limit number of figures (0 = all)")
-        parser.add_argument("--no-render", action="store_true", help="Skip Quarto compile")
-        parser.add_argument("--no-contact-sheets", action="store_true", help="Skip contact sheets")
-        parser.add_argument("--contact-cols", type=int, default=3, help="Grid columns (default: 3)")
-        parser.add_argument("--contact-rows", type=int, default=4, help="Grid rows (default: 4)")
-        parser.add_argument("--dpi", type=int, default=110, help="Rasterization DPI (default: 110)")
 
         try:
-            ns, unknown = parser.parse_known_args(args)
+            ns = parser.parse_args(args)
         except SystemExit as exc:
             return parse_exit_ok(exc)
 
@@ -162,9 +149,6 @@ class RenderCommand:
 
         if ns.subcommand == "plots":
             return self._render_plots(ns)
-
-        if ns.subcommand in ("figures", "diagrams"):
-            return self._render_figures(ns, unknown)
 
         return False
 
@@ -178,77 +162,12 @@ class RenderCommand:
         table.add_column("Subcommand", style="cyan", width=14)
         table.add_column("Description", style="white", width=55)
         table.add_row("plots", "Render matplotlib/Python figures to PNG gallery")
-        table.add_row("figures", "Render figure-only PDF and PNG contact sheets")
         console.print(Panel(table, title="binder render <subcommand>", border_style="cyan"))
         console.print("[dim]Examples:[/dim]")
-        console.print("  [cyan]./binder/binder render plots[/cyan]                    [dim]# all chapters, both volumes[/dim]")
+        console.print("  [cyan]./binder/binder render plots[/cyan]                    [dim]# all chapters, all volumes[/dim]")
         console.print("  [cyan]./binder/binder render plots --vol1[/cyan]             [dim]# Volume I only[/dim]")
-        console.print("  [cyan]./binder/binder render figures --vol2[/cyan]           [dim]# Volume II figures PDF + contact sheets[/dim]")
-        console.print("  [cyan]./binder/binder render figures --vol2 --type tikz[/cyan] [dim]# Volume II TikZ figures only[/dim]")
+        console.print("  [cyan]./binder/binder render plots vol1/08_training[/cyan]   [dim]# single chapter[/dim]")
         console.print()
-
-    def _render_figures(self, ns: argparse.Namespace, unknown: List[str]) -> bool:
-        """Render figure contact sheets (TikZ, margin, images)."""
-        import sys
-        repo_root = Path(__file__).resolve().parents[3]
-        if str(repo_root) not in sys.path:
-            sys.path.insert(0, str(repo_root))
-        try:
-            from scripts.generate_figure_contact_sheet import FigureContactSheetBuilder
-        except ImportError:
-            console.print(
-                "[red]Figure contact-sheet generator "
-                "(`scripts.generate_figure_contact_sheet`) is not available in this repository.[/red]"
-            )
-            console.print(
-                "[dim]Use `./binder/binder render plots` or `./binder/binder layout chapter` instead.[/dim]"
-            )
-            return False
-
-        try:
-            vol = selected_volume(ns, book_dir=self.book_dir)
-        except ValueError as exc:
-            console.print(f"[red]{exc}[/red]")
-            return False
-        if not vol:
-            console.print("[red]Please specify a volume: --vol1..--vol4 or --volume VOL[/red]")
-            return False
-
-        # Parse chapter filter
-        chapter_filter = []
-        if ns.chapter:
-            chapter_filter = [c.strip() for c in ns.chapter.split(",") if c.strip()]
-        elif ns.chapters:
-            chapter_filter = [c.strip() for c in ns.chapters.split(",") if c.strip()]
-
-        fig_type = "tikz" if ns.subcommand == "diagrams" else ns.type
-
-        builder = FigureContactSheetBuilder(
-            volume=vol,
-            chapter_filter=chapter_filter,
-            figure_type=fig_type,
-            limit=ns.limit,
-            dpi=max(36, ns.dpi),
-            cols=max(1, ns.contact_cols),
-            rows=max(1, ns.contact_rows),
-        )
-        entries = builder.extract_figures()
-        if not entries:
-            console.print(f"[yellow]No matching figures found for {vol}.[/yellow]")
-            return False
-        builder.export_metadata(entries)
-        qmd_path = builder.generate_qmd(entries)
-        console.print(f"[bold blue]Extracted[/bold blue] {len(entries)} figure{'s' if len(entries) != 1 else ''}.")
-        console.print(f"[dim]Audit source:[/dim] {qmd_path}")
-        if not ns.no_render:
-            pdf_path = builder.render_pdf(qmd_path)
-            if pdf_path and not ns.no_contact_sheets:
-                sheets = builder.make_contact_sheets(pdf_path)
-                if sheets:
-                    console.print("[dim]Contact sheets:[/dim]")
-                    for sheet in sheets:
-                        console.print(f"  {sheet}")
-        return True
 
     # ------------------------------------------------------------------
     # Resolve QMD files

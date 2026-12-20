@@ -20,12 +20,16 @@ PRECOMMIT_CONFIG = REPO_ROOT / ".pre-commit-config.yaml"
 
 
 def _load_precommit_hooks() -> dict[str, dict]:
-    """Return {hook_id: hook_dict} for every hook in ``.pre-commit-config.yaml``."""
+    """Return {hook_id_or_alias: hook_dict} for every hook in ``.pre-commit-config.yaml``."""
     raw = yaml.safe_load(PRECOMMIT_CONFIG.read_text(encoding="utf-8"))
     hooks: dict[str, dict] = {}
     for repo in raw.get("repos", []):
         for hook in repo.get("hooks", []):
             hid = hook.get("id")
+            alias = hook.get("alias")
+            run_id = alias or hid
+            if run_id and run_id not in hooks:
+                hooks[run_id] = hook
             if hid and hid not in hooks:
                 hooks[hid] = hook
     return hooks
@@ -94,6 +98,18 @@ assert(live.qmdFileFixers.length > 0, 'expected qmdFileFixers');
 const cleanup = live.fixerHooks.find(h => h.id === 'book-cleanup-artifacts');
 assert(cleanup, 'expected book-cleanup-artifacts in fixerHooks');
 assert(cleanup.command.includes('--hook-stage manual'), 'manual flag missing on cleanup hook');
+const liveBibtexTidy = live.fixerHooks.find(h => h.id === 'bibtex-tidy');
+const liveBibtexTidyCitation = live.fixerHooks.find(h => h.id === 'bibtex-tidy-citation');
+assert(liveBibtexTidy, 'expected bibtex-tidy in live fixerHooks');
+assert.strictEqual(liveBibtexTidy.command, 'pre-commit run bibtex-tidy --all-files');
+assert(liveBibtexTidyCitation, 'expected bibtex-tidy-citation alias in live fixerHooks');
+assert.strictEqual(liveBibtexTidyCitation.command, 'pre-commit run bibtex-tidy-citation --all-files');
+assert(liveBibtexTidyCitation.label.includes('CITATION.bib'), 'expected CITATION.bib label on bibtex-tidy-citation');
+assert.strictEqual(
+  live.fixerHooks.filter(h => h.id.startsWith('bibtex-tidy')).length,
+  2,
+  'expected exactly two distinct bibtex-tidy fixer entries in live config',
+);
 
 // 2. Synthetic consolidated-hook YAML fixture (matches Design Spec 01 §2.6)
 const syntheticYaml = `
@@ -104,7 +120,13 @@ repos:
       - id: bibtex-tidy
         name: "Bib: Tidy bibtex files"
       - id: bibtex-tidy
+        alias: bibtex-tidy-citation
         name: "Bib: Tidy CITATION.bib"
+      - id: bibtex-tidy
+        alias: bibtex-tidy-citation
+        name: "Bib: Duplicate alias entry should be dropped"
+      - id: bibtex-tidy
+        name: "Bib: Duplicate unaliased id should be dropped"
   - repo: local
     hooks:
       - id: book-check-all
@@ -114,6 +136,7 @@ repos:
         files: >-
           ^(books/.*\\.qmd|books/.*_concepts\\.yml)$
           name: fake
+          alias: fake-alias
           stages: [manual]
           - id: book-check-fake
       - id: book-format-all
@@ -132,7 +155,27 @@ repos:
         - manual
 `;
 const parsed = parsePrecommitConfigYaml(syntheticYaml);
-assert.strictEqual(parsed.fixerHooks.filter(h => h.id === 'bibtex-tidy').length, 1, 'duplicate id not deduplicated');
+const syntheticBibtexTidy = parsed.fixerHooks.filter(h => h.id.startsWith('bibtex-tidy'));
+assert.strictEqual(
+  syntheticBibtexTidy.length,
+  2,
+  'hooks with distinct effective runnable ids (id vs alias) must be preserved while duplicate runnable ids are dropped',
+);
+assert.deepStrictEqual(
+  syntheticBibtexTidy.map(h => h.id),
+  ['bibtex-tidy', 'bibtex-tidy-citation'],
+);
+assert.deepStrictEqual(
+  syntheticBibtexTidy.map(h => h.command),
+  [
+    'pre-commit run bibtex-tidy --all-files',
+    'pre-commit run bibtex-tidy-citation --all-files',
+  ],
+);
+assert.deepStrictEqual(
+  syntheticBibtexTidy.map(h => h.label),
+  ['Bib: Tidy bibtex files', 'Bib: Tidy CITATION.bib'],
+);
 const batched = parsed.checkHooks.find(h => h.id === 'book-check-all');
 assert(batched, 'consolidated book-check-all hook not discovered');
 assert.strictEqual(batched.label, 'Book: run all chapter, figure, notation, code, and style checks');
@@ -251,3 +294,26 @@ def test_no_stale_book_paths_and_smoke_script_valid():
     const_m = re.search(r'constants_file\s*=\s*repo_root\s*/\s*"([^"]+)"', smoke_text)
     assert const_m is not None
     assert (REPO_ROOT / const_m.group(1)).is_file(), f"Missing smoke constants_file: {const_m.group(1)}"
+
+
+def test_section_id_and_xref_commands_use_active_editor_volume():
+    ext_text = (VSCODE_EXT_DIR / "src" / "extension.ts").read_text(encoding="utf-8")
+    assert "parseQmdFile" in ext_text
+    assert "'./binder/binder check headers --vol1'" not in ext_text
+    assert "'./binder/binder check labels --scope orphans --vol1'" not in ext_text
+
+    verify_match = re.search(
+        r"registerCommand\('mlsysbook\.verifySectionIds'.*?runInVisibleTerminal\((.*?)\);",
+        ext_text,
+        re.DOTALL,
+    )
+    assert verify_match is not None
+    assert "./binder/binder check headers ${" in verify_match.group(1)
+
+    xref_match = re.search(
+        r"registerCommand\('mlsysbook\.validateCrossReferences'.*?runInVisibleTerminal\((.*?)\);",
+        ext_text,
+        re.DOTALL,
+    )
+    assert xref_match is not None
+    assert "./binder/binder check labels --scope orphans ${" in xref_match.group(1)

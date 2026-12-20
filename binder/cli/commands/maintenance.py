@@ -6,6 +6,7 @@ Handles setup, switch, hello, about, and other maintenance operations.
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -22,6 +23,7 @@ from rich.table import Table
 
 from ..core.cli_args import parse_exit_ok
 from ..core.discovery import discover_volumes, format_volume_display_name
+from ..core.project_config import load_project_config, resolve_volume_title
 
 console = Console()
 
@@ -85,14 +87,14 @@ class MaintenanceCommand:
 
         # Quick start table
         quick_table = Table(show_header=True, header_style="bold green", box=None)
-        quick_table.add_column("Action", style="green", width=25)
-        quick_table.add_column("Command", style="cyan", width=30)
-        quick_table.add_column("Description", style="dim", width=35)
+        quick_table.add_column("Action", style="green", width=22)
+        quick_table.add_column("Command", style="cyan", width=44)
+        quick_table.add_column("Description", style="dim", width=32)
 
         quick_table.add_row("🚀 Get started", "./binder/binder help", "Show all available commands")
         quick_table.add_row("📋 List chapters", "./binder/binder list", "See all available chapters")
-        quick_table.add_row("🏗️ Build a chapter", "./binder/binder build intro", "Build introduction chapter")
-        quick_table.add_row("🌐 Preview live", "./binder/binder preview intro", "Start live development server")
+        quick_table.add_row("🏗️ Build a chapter", "./binder/binder build intro --vol1", "Build Volume I introduction")
+        quick_table.add_row("🌐 Preview live", "./binder/binder preview vol1/01_introduction", "Start live development server")
         quick_table.add_row("🏥 Health check", "./binder/binder doctor", "Run comprehensive diagnostics")
 
         console.print(Panel(quick_table, title="🚀 Quick Start", border_style="green"))
@@ -100,7 +102,7 @@ class MaintenanceCommand:
         # Tips
         tips = Panel(
             "[bold magenta]💡 Pro Tips:[/bold magenta]\n"
-            "• Use [cyan]./binder/binder build intro,system_paradigms[/cyan] to build multiple chapters\n"
+            "• Use [cyan]./binder/binder build intro,system_paradigms --vol1[/cyan] to build multiple chapters\n"
             "• Use [cyan]./binder/binder preview[/cyan] for live development with hot reload\n"
             "• Use [cyan]./binder/binder doctor[/cyan] to check system health\n"
             "• Use [cyan]./binder/binder clean[/cyan] to clean up build artifacts",
@@ -113,45 +115,54 @@ class MaintenanceCommand:
 
     def show_about(self) -> bool:
         """Show information about the MLSysBook project."""
+        repo_root = getattr(self.config_manager, "root_dir", None)
+        project_title = load_project_config(repo_root).project_title
+
         # Project info
         about_panel = Panel(
-            "[bold blue]📚 Machine Learning Systems Textbook[/bold blue]\n\n"
+            f"[bold blue]📚 {project_title}[/bold blue]\n\n"
             "[white]A comprehensive textbook on engineering machine learning systems,[/white]\n"
             "[white]covering principles and practices for building AI solutions in real-world environments.[/white]\n\n"
             "[green]🎯 Author:[/green] Prof. Vijay Janapa Reddi (Harvard University)\n"
             "[green]🌐 Website:[/green] https://mlsysbook.ai\n"
             "[green]📖 Repository:[/green] https://github.com/harvard-edge/cs249r_book\n"
             "[green]⚡ CLI Version:[/green] v2.0 (Modular Architecture)",
-            title="ℹ️ About MLSysBook",
+            title=f"ℹ️ About {project_title}",
             border_style="blue",
             padding=(1, 2)
         )
         console.print(about_panel)
 
         # Statistics
+        volumes = discover_volumes(self.config_manager.book_dir)
         chapters = self.chapter_discovery.get_all_chapters()
         stats_table = Table(show_header=True, header_style="bold blue", box=None)
-        stats_table.add_column("Metric", style="blue", width=20)
-        stats_table.add_column("Value", style="green", width=15)
-        stats_table.add_column("Description", style="dim", width=35)
+        stats_table.add_column("Metric", style="blue", width=22)
+        stats_table.add_column("Value", style="green", width=12)
+        stats_table.add_column("Description", style="dim", width=52)
 
-        stats_table.add_row("📄 Chapters", str(len(chapters)), "Total number of chapters")
+        stats_table.add_row("📚 Volumes", str(len(volumes)), "Discovered textbook volumes")
+        for vol in volumes:
+            vol_chapters = sum(1 for ch in chapters if ch.get("volume") == vol)
+            vol_title = resolve_volume_title(vol, repo_root)
+            stats_table.add_row(f"   • {vol}", str(vol_chapters), vol_title)
+        stats_table.add_row("📄 Chapters", str(len(chapters)), "Total discovered chapters")
         stats_table.add_row("🏗️ Formats", "3", "HTML, PDF, EPUB supported")
-        stats_table.add_row("🔧 Commands", "10+", "Build, preview, maintenance")
-        stats_table.add_row("🏥 Health Checks", "18", "Comprehensive diagnostics")
+        stats_table.add_row("🔧 Commands", "24", "Build, check, layout, bib, concepts, release, ...")
+        stats_table.add_row("🏥 Doctor Categories", "7", "System, config, chapters, EPUB, artifacts, git, perms")
 
         console.print(Panel(stats_table, title="📊 Project Statistics", border_style="cyan"))
 
         # Architecture info
         arch_panel = Panel(
             "[bold magenta]🏗️ Modular CLI Architecture:[/bold magenta]\n\n"
-            "[cyan]• ConfigManager:[/cyan] Handles Quarto configurations and format switching\n"
-            "[cyan]• ChapterDiscovery:[/cyan] Finds and validates chapter files\n"
-            "[cyan]• BuildCommand:[/cyan] Manages build operations for all formats\n"
-            "[cyan]• PreviewCommand:[/cyan] Handles live development servers\n"
-            "[cyan]• DoctorCommand:[/cyan] Performs comprehensive health checks\n"
-            "[cyan]• CleanCommand:[/cyan] Cleans artifacts and restores configs\n"
-            "[cyan]• MaintenanceCommand:[/cyan] Handles setup and maintenance tasks",
+            "[cyan]• ConfigManager & ChapterDiscovery:[/cyan] Quarto configs and four-volume discovery\n"
+            "[cyan]• BuildCommand & PreviewCommand:[/cyan] HTML/PDF/EPUB builds, parallel worktrees, live preview\n"
+            "[cyan]• ValidateCommand & FormatCommand:[/cyan] Check groups, pre-commit gates, and QMD formatters\n"
+            "[cyan]• LayoutCommand & AuditCommand:[/cyan] PDF geometry diagnostics and per-chapter build audits\n"
+            "[cyan]• BibCommand & Concepts:[/cyan] Shared bibliography pipeline and ML Systems Taxonomy checks\n"
+            "[cyan]• ReleaseCommand & DoctorCommand:[/cyan] Release gate orchestration and environment diagnostics\n"
+            "[cyan]• MaintenanceCommand & CleanCommand:[/cyan] Content fixes, setup, and artifact cleanup",
             title="🔧 Architecture",
             border_style="magenta"
         )
@@ -213,8 +224,8 @@ class MaintenanceCommand:
         next_steps = Panel(
             "[bold green]🚀 Next Steps:[/bold green]\n\n"
             "1. [cyan]./binder/binder list[/cyan] - See all available chapters\n"
-            "2. [cyan]./binder/binder build intro[/cyan] - Build your first chapter\n"
-            "3. [cyan]./binder/binder preview intro[/cyan] - Start live development\n"
+            "2. [cyan]./binder/binder build intro --vol1[/cyan] - Build your first chapter\n"
+            "3. [cyan]./binder/binder preview vol1/01_introduction[/cyan] - Start live development\n"
             "4. [cyan]./binder/binder help[/cyan] - Explore all commands",
             title="🎯 Getting Started",
             border_style="green"
@@ -412,8 +423,7 @@ class MaintenanceCommand:
                 console.print("[red]❌ Supported actions: sync, check[/red]")
                 return False
             check_only = ns.action == "check" or getattr(ns, "check", False) or ns.dry_run
-            target_vol = selected_volume or "vol3"
-            return self._maintain_volume_bib(volume=target_vol, check_only=check_only)
+            return self._maintain_volume_bib(volume=selected_volume, check_only=check_only)
 
         return False
 
@@ -422,60 +432,88 @@ class MaintenanceCommand:
         table = Table(show_header=True, header_style="bold cyan", box=None)
         table.add_column("Topic", style="cyan", width=16)
         table.add_column("Actions", style="yellow", width=26)
-        table.add_column("Description", style="white", width=34)
+        table.add_column("Description", style="white", width=40)
         table.add_row("glossary", "paths", "Repair glossary path references")
         table.add_row("images", "compress", "Compress selected or all large images")
         table.add_row("repo-health", "check", "Report oversized/generated repository files")
         table.add_row("headers", "add, repair, list, remove", "Manage section IDs")
         table.add_row("footnotes", "cleanup, reorganize, remove", "Repair footnote layout")
-        table.add_row("bib", "sync, check", "Synchronize volume bibliography (references-<vol>.bib)")
+        table.add_row("bib", "sync, check", "Sync/check dedicated volume bib (when configured)")
         console.print(Panel(table, title="binder fix <topic> <action>", border_style="cyan"))
         console.print("[dim]Examples:[/dim]")
         console.print("  [cyan]./binder/binder fix headers add --vol1 --dry-run[/cyan]")
-        console.print("  [cyan]./binder/binder fix headers repair --path books/vol1/training/training.qmd[/cyan]")
+        console.print("  [cyan]./binder/binder fix headers repair --path books/vol1/08_training/08_training.qmd[/cyan]")
         console.print("  [cyan]./binder/binder fix images compress --all --smart-compression --apply[/cyan]")
         console.print("  [cyan]./binder/binder fix repo-health --json[/cyan]")
         console.print("  [cyan]./binder/binder fix footnotes cleanup --vol1 --dry-run[/cyan]")
-        console.print("  [cyan]./binder/binder fix bib sync --vol3[/cyan]")
-        console.print("  [cyan]./binder/binder fix bib check --vol4[/cyan]")
+        console.print("  [cyan]./binder/binder bib normalize[/cyan]  [dim]# maintain shared books/references.bib (all volumes)[/dim]")
         console.print()
 
-    def _maintain_volume_bib(self, volume: str, check_only: bool = False) -> bool:
-        """Build or check dedicated volume bibliography via build_volume_bib.py.
+    @staticmethod
+    def _dedicated_bib_volumes(script: Path) -> tuple[str, ...]:
+        """Return the tuple of volumes declaring a dedicated bibliography in ``build_volume_bib.py``."""
+        if not script.is_file():
+            return ()
+        spec = importlib.util.spec_from_file_location("_binder_build_volume_bib", script)
+        if spec is None or spec.loader is None:
+            return ()
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return tuple(getattr(mod, "DEDICATED", ()))
 
-        Invokes ``build_volume_bib.py`` relative to the repository root so the
-        operation behaves identically regardless of the current working directory.
-        Checks supported isolated volumes (currently 'vol3' and 'vol4'); volumes
-        using the shared bibliography are reported with explanatory feedback.
+    def _maintain_volume_bib(self, volume: Optional[str], check_only: bool = False) -> bool:
+        """Build or check a dedicated volume bibliography via ``build_volume_bib.py``.
+
+        Reads ``DEDICATED`` dynamically from ``build_volume_bib.py`` so volume
+        support never drifts from the script. Volumes sharing the unified
+        ``books/references.bib`` (symlinked to ``bibs/references.bib``) receive
+        an informative message pointing to ``binder bib`` commands.
 
         Args:
-            volume: Target volume identifier ('vol3', 'vol4', etc.).
+            volume: Target volume identifier ('vol1'..'vol4'), or None for all dedicated volumes.
             check_only: If True, check freshness without rewriting the bibliography file.
 
         Returns:
             True if the check or synchronization succeeded (exit code 0), False otherwise.
         """
-        supported_vols = ("vol4",)
-        if volume not in supported_vols:
-            disp_name = format_volume_display_name(volume)
-            console.print(
-                f"[yellow]ℹ️  {disp_name} ({volume}) uses the shared bibliography (books/shared/references.bib).\n"
-                f"Dedicated bibliography maintenance applies only to volumes with isolated bibliographies ({', '.join(supported_vols)}).[/yellow]"
-            )
-            return False
-
         import sys as _sys
         repo_root = Path(__file__).resolve().parents[3]
         script = repo_root / "binder" / "tools" / "scripts" / "structure" / "build_volume_bib.py"
         if not script.exists():
             console.print(f"[red]❌ Script not found: {script}[/red]")
             return False
-        cmd = [_sys.executable, str(script), volume]
+
+        supported_vols = self._dedicated_bib_volumes(script)
+        if not supported_vols:
+            if volume:
+                disp_name = format_volume_display_name(volume)
+                lead = f"{disp_name} ({volume}) uses the shared bibliography"
+            else:
+                lead = "All volumes (vol1–vol4) share the unified bibliography"
+            console.print(
+                f"[yellow]ℹ️  {lead} (books/references.bib -> bibs/references.bib).\n"
+                "No volume currently maintains a dedicated references-<vol>.bib file.\n"
+                "Use `./binder/binder bib normalize` or `./binder/binder check bib` to maintain and validate it.[/yellow]"
+            )
+            return False
+
+        if volume is not None and volume not in supported_vols:
+            disp_name = format_volume_display_name(volume)
+            console.print(
+                f"[yellow]ℹ️  {disp_name} ({volume}) uses the shared bibliography (books/references.bib -> bibs/references.bib).\n"
+                f"Dedicated bibliography maintenance applies only to volumes with isolated bibliographies ({', '.join(supported_vols)}).[/yellow]"
+            )
+            return False
+
+        cmd = [_sys.executable, str(script)]
+        if volume is not None:
+            cmd.append(volume)
         if check_only:
             cmd.append("--check")
         action_name = "Checking" if check_only else "Synchronizing"
-        disp_name = format_volume_display_name(volume)
-        console.print(f"[blue]📚 {action_name} {disp_name} bibliography ({volume})...[/blue]")
+        disp_name = format_volume_display_name(volume) if volume else f"dedicated ({', '.join(supported_vols)})"
+        scope_label = f" ({volume})" if volume else ""
+        console.print(f"[blue]📚 {action_name} {disp_name} bibliography{scope_label}...[/blue]")
         res = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True)
         if res.stdout:
             console.print(res.stdout.strip())

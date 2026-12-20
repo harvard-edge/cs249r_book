@@ -142,15 +142,15 @@ class FormatCommand:
     def _print_help(self) -> None:
         """Print the format targets and usage examples."""
         table = Table(show_header=True, header_style="bold cyan", box=None)
-        table.add_column("Target", style="cyan", width=12)
-        table.add_column("Description", style="white", width=45)
+        table.add_column("Target", style="cyan", width=18, no_wrap=True)
+        table.add_column("Description", style="white", overflow="fold")
 
         table.add_row("blanks", "Collapse extra blank lines (native)")
         table.add_row("python", "Format hidden executable Python cells (Black; 150)")
         table.add_row("lists", "Fix bullet list spacing (blank line before lists)")
-        table.add_row("divs", "Fix div/callout spacing (paragraph ↔ list gaps)")
-        table.add_row("percent-tables", "Rewrite 'percent' → % inside pipe tables (native)")
-        table.add_row("mitpress-terms", "Apply §10.7 canonical spellings (trade-off, Wi-Fi, …)")
+        table.add_row("divs", "Fix div/callout spacing (paragraph <-> list gaps)")
+        table.add_row("percent-tables", "Rewrite 'percent' -> % inside pipe tables (native)")
+        table.add_row("mitpress-terms", "Apply §10.7 canonical spellings (trade-off, Wi-Fi, etc.)")
         table.add_row("tables", "Prettify grid tables (align columns, bold headers)")
         table.add_row("prettify", "Prettify pipe tables (align columns)")
         table.add_row("pre-commit", "Run all 6 pre-commit QMD formatters in one pass")
@@ -158,12 +158,15 @@ class FormatCommand:
 
         console.print(Panel(
             table,
-            title=_rich_escape("binder format <target> [files...] [--check]"),
+            title=_rich_escape("binder format <target> [files...] [-c|--check]"),
             border_style="cyan",
         ))
+        console.print("[dim]Options:[/dim]")
+        console.print("  [cyan]-c, --check[/cyan]        [dim]Check formatting without writing files (exits non-zero if changes needed)[/dim]")
+        console.print("  [cyan]--include-display[/cyan]  [dim]For `python` target only: also format displayed code blocks[/dim]")
         console.print("[dim]Examples:[/dim]")
         console.print("  [cyan]./binder/binder format blanks[/cyan]                [dim]# fix all files[/dim]")
-        console.print("  [cyan]./binder/binder format tables --check[/cyan]        [dim]# check only, no writes[/dim]")
+        console.print("  [cyan]./binder/binder format tables --check[/cyan]        [dim]# check only, no writes (alias: -c)[/dim]")
         console.print("  [cyan]./binder/binder format python path/to/ch.qmd[/cyan] [dim]# single file[/dim]")
         console.print("  [cyan]./binder/binder format python --include-display path/to/ch.qmd[/cyan]")
         console.print("                                              [dim]# intentional layout-changing opt-in[/dim]")

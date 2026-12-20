@@ -168,11 +168,11 @@ class LayoutCommand:
     def run(self, args: List[str]) -> bool:
         """Parse ``binder layout`` arguments and dispatch to the planner or a subcommand.
 
-        With no subcommand, ``--vol1``/``--vol2`` runs the high-level auto-layout planner; otherwise
+        With no subcommand, ``--vol1..--vol4`` runs the high-level auto-layout planner; otherwise
         the named diagnostic (chapter, collisions, check, margins, overlaps, release, tables, or
-        purpose) runs. Prints help and returns False when called with no arguments, or with neither
-        a subcommand nor a volume. Invalid arguments exit through argparse. Returns the selected
-        command's pass/fail result.
+        purpose) runs. Prints help and returns True when called with no arguments, or False when
+        called with neither a subcommand nor a volume. Invalid arguments exit through argparse.
+        Returns the selected command's pass/fail result.
         """
         parser = argparse.ArgumentParser(
             prog="binder layout",
@@ -250,7 +250,7 @@ class LayoutCommand:
                 "Optional. Omit the subcommand when using --vol1..--vol4 or "
                 "--volume VOL for the high-level auto-layout planner."
             ),
-            metavar="{chapter,collisions,check,margins,overlaps,release,purpose,tables,figures}",
+            metavar="{chapter,collisions,check,margins,overlaps,release,purpose,tables}",
         )
 
         chapter = sub.add_parser(
@@ -376,8 +376,9 @@ class LayoutCommand:
 
         margins = sub.add_parser(
             "margins",
-            help="Strict rendered-geometry margin gate: overlaps plus footer/"
-                 "header overflow (exits non-zero on any finding).",
+            help="Strict PyMuPDF margin-geometry gate: fails on both overlaps "
+                 "and footer/header overflow (use --legacy for the older "
+                 "pdfplumber heuristic).",
             description=(
                 "Low-level native margin-geometry scanner. It uses rendered "
                 "PDF boxes to find margin overlap plus footer/header overflow "
@@ -436,10 +437,9 @@ class LayoutCommand:
 
         overlaps = sub.add_parser(
             "overlaps",
-            help="True-geometry margin scan (PyMuPDF): element-on-element "
-                 "overlaps and footer/header overflow from rendered bbox "
-                 "geometry, which the anchor-based 'margins' scan is blind to. "
-                 "Exits non-zero on any overlap.",
+            help="PyMuPDF margin-geometry scan: fails on element-on-element "
+                 "overlaps and reports footer/header overflow as advisory "
+                 "unless --strict is set (also supports --json).",
             formatter_class=_LayoutHelpFormatter,
         )
         overlaps.add_argument("pdf", help="Path to PDF file to scan.")
@@ -577,27 +577,6 @@ class LayoutCommand:
             help="PDF rasterization DPI for contact sheets (default 110).",
         )
 
-        figures = sub.add_parser(
-            "figures",
-            help="Render a figure-only PDF audit/contact sheet for a volume or chapter.",
-            formatter_class=_LayoutHelpFormatter,
-        )
-        add_volume_flags(
-            figures,
-            book_dir=book_dir,
-            mutually_exclusive=True,
-            required=True,
-            help_template="Audit {label} figures.",
-        )
-        figures.add_argument("--chapter", type=str, default="", help="Only include these comma-separated chapter stems/slugs.")
-        figures.add_argument("--type", type=str, default="all", choices=["all", "tikz", "margin", "images", "cover"], help="Filter by figure type (default: all).")
-        figures.add_argument("--limit", type=int, default=0, help="Only include the first N extracted figures (0 = all).")
-        figures.add_argument("--no-render", action="store_true", help="Extract figures without running Quarto.")
-        figures.add_argument("--no-contact-sheets", action="store_true", help="Skip PNG contact sheet generation after rendering.")
-        figures.add_argument("--contact-cols", type=int, default=3, help="Contact-sheet thumbnail columns (default 3).")
-        figures.add_argument("--contact-rows", type=int, default=4, help="Contact-sheet thumbnail rows (default 4).")
-        figures.add_argument("--dpi", type=int, default=110, help="PDF rasterization DPI for contact sheets (default 110).")
-
         purpose = sub.add_parser(
             "purpose",
             help="Check that each chapter's Purpose fits on its opener page "
@@ -717,48 +696,6 @@ class LayoutCommand:
                 contact_rows=max(1, opts.contact_rows),
                 dpi=max(36, opts.dpi),
             )
-        if opts.subcommand == "figures":
-            root_str = str(self._repo_root())
-            if root_str not in sys.path:
-                sys.path.insert(0, root_str)
-            try:
-                from scripts.generate_figure_contact_sheet import FigureContactSheetBuilder
-            except ImportError:
-                console.print(
-                    "[red]Figure contact-sheet generator "
-                    "(`scripts.generate_figure_contact_sheet`) is not available in this repository.[/red]"
-                )
-                console.print(
-                    "[dim]Use `./binder/binder layout chapter` or `./binder/binder render plots` instead.[/dim]"
-                )
-                return False
-            chapter_filter = self._parse_chapter_filter(opts.chapter)
-            builder = FigureContactSheetBuilder(
-                volume=volume,
-                chapter_filter=chapter_filter,
-                figure_type=opts.type,
-                limit=opts.limit,
-                dpi=max(36, opts.dpi),
-                cols=max(1, opts.contact_cols),
-                rows=max(1, opts.contact_rows),
-            )
-            entries = builder.extract_figures()
-            if not entries:
-                console.print(f"[yellow]No matching figures found for {volume}.[/yellow]")
-                return False
-            builder.export_metadata(entries)
-            qmd_path = builder.generate_qmd(entries)
-            console.print(f"[bold blue]Extracted[/bold blue] {len(entries)} figure{'s' if len(entries) != 1 else ''}.")
-            console.print(f"[dim]Audit source:[/dim] {qmd_path}")
-            if not opts.no_render:
-                pdf_path = builder.render_pdf(qmd_path)
-                if pdf_path and not opts.no_contact_sheets:
-                    sheets = builder.make_contact_sheets(pdf_path)
-                    if sheets:
-                        console.print("[dim]Contact sheets:[/dim]")
-                        for sheet in sheets:
-                            console.print(f"  {sheet}")
-            return True
         if opts.subcommand == "purpose":
             return self._purpose(Path(opts.pdf), volume, chapter=opts.chapter)
 
@@ -1676,7 +1613,7 @@ class LayoutCommand:
     ) -> bool:
         """True-geometry margin scan via PyMuPDF. Detects element-on-element
         overlaps (always bugs) and footer/header overflow from rendered bbox
-        geometry, which the anchor-based ``margins`` scan cannot see.
+        geometry (the same native scanner used by ``margins`` by default).
 
         Returns False (gate) when any overlap is found; with ``--strict`` also
         fails on overflow. Overflow alone is reported but non-blocking by

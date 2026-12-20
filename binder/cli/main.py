@@ -106,10 +106,10 @@ class MLSysBookCLI:
         fast_table.add_column("Description", style="white", width=30)
         fast_table.add_column("Example", style="dim", width=30)
 
-        fast_table.add_row(_cmd("build [fmt] [chapter[,ch2,...]]"), "Build HTML/PDF/EPUB by format", _cmd("./binder/binder build pdf intro"))
+        fast_table.add_row(_cmd("build [fmt] [chapter[,ch2,...]]"), "Build HTML/PDF/EPUB by format", _cmd("./binder/binder build pdf intro --vol1"))
         fast_table.add_row(_cmd("build <fmt> <ch1,ch2> --volN --parallel [N]"), "Build chapters side by side in worktrees", _cmd("./binder/binder build pdf intro,training --vol1 --parallel"))
         fast_table.add_row(_cmd("build <fmt> --volN --each-chapter --parallel [N]"), "Build every chapter on its own", _cmd("./binder/binder build pdf --vol1 --each-chapter --parallel 4"))
-        fast_table.add_row(_cmd("preview [chapter[,ch2,...]]"), "Start live dev server with hot reload", _cmd("./binder/binder preview intro"))
+        fast_table.add_row(_cmd("preview [chapter[,ch2,...]]"), "Start live dev server with hot reload", _cmd("./binder/binder preview vol1/01_introduction"))
 
         # Volume Commands
         vol_table = Table(show_header=True, header_style="bold magenta", box=None)
@@ -117,19 +117,13 @@ class MLSysBookCLI:
         vol_table.add_column("Description", style="white", width=30)
         vol_table.add_column("Example", style="dim", width=30)
 
-        vol_table.add_row(_cmd("build html --vol1"), "Build Volume I website", _cmd("./binder/binder build html --vol1"))
-        vol_table.add_row(_cmd("build html --vol2"), "Build Volume II website", _cmd("./binder/binder build html --vol2"))
-        vol_table.add_row(_cmd("build pdf --vol1"), "Build Volume I as PDF", _cmd("./binder/binder build pdf --vol1"))
-        vol_table.add_row(_cmd("build pdf --vol2"), "Build Volume II as PDF", _cmd("./binder/binder build pdf --vol2"))
-        vol_table.add_row(_cmd("build pdf --vol3"), "Build Volume III as PDF", _cmd("./binder/binder build pdf --vol3"))
-        vol_table.add_row(_cmd("build pdf --vol4"), "Build Volume IV as PDF", _cmd("./binder/binder build pdf --vol4"))
-        vol_table.add_row(_cmd("build pdf --vol1 --no-cover"), "Omit the designed PDF cover", _cmd("./binder/binder build pdf --vol1 --no-cover"))
-        vol_table.add_row(_cmd("build pdf --vol1 --print-marks"), "Add printer camera/trim marks", _cmd("./binder/binder build pdf --vol1 --print-marks"))
-        vol_table.add_row(_cmd("build pdf --vol1 --layout"), "Build Volume I PDF, then plan layout fixes", _cmd("./binder/binder build pdf --vol1 --layout"))
-        vol_table.add_row(_cmd("build epub --vol1"), "Build Volume I as EPUB", _cmd("./binder/binder build epub --vol1"))
-        vol_table.add_row(_cmd("build epub --vol2"), "Build Volume II as EPUB", _cmd("./binder/binder build epub --vol2"))
-        vol_table.add_row(_cmd("list --vol1"), "List Volume I chapters", _cmd("./binder/binder list --vol1"))
-        vol_table.add_row(_cmd("list --vol2"), "List Volume II chapters", _cmd("./binder/binder list --vol2"))
+        vol_table.add_row(_cmd("build html --vol1..--vol4"), "Build a volume website (I–IV)", _cmd("./binder/binder build html --vol1"))
+        vol_table.add_row(_cmd("build pdf --vol1..--vol4"), "Build a volume as PDF (I–IV)", _cmd("./binder/binder build pdf --vol1"))
+        vol_table.add_row(_cmd("build pdf --volN --no-cover"), "Omit the designed PDF cover", _cmd("./binder/binder build pdf --vol1 --no-cover"))
+        vol_table.add_row(_cmd("build pdf --volN --print-marks"), "Add printer camera/trim marks", _cmd("./binder/binder build pdf --vol1 --print-marks"))
+        vol_table.add_row(_cmd("build pdf --volN --layout"), "Build volume PDF, then plan layout fixes", _cmd("./binder/binder build pdf --vol1 --layout"))
+        vol_table.add_row(_cmd("build epub --vol1..--vol4"), "Build a volume as EPUB (I–IV)", _cmd("./binder/binder build epub --vol1"))
+        vol_table.add_row(_cmd("list --vol1..--vol4"), "List chapters in a volume (I–IV)", _cmd("./binder/binder list --vol1"))
 
         # Full Book Commands
         full_table = Table(show_header=True, header_style="bold blue", box=None)
@@ -167,13 +161,10 @@ class MLSysBookCLI:
         quality_table.add_row(_cmd("headings check|dry-run|apply"), "Audit/fix heading capitalization", _cmd("./binder/binder headings check --vol1"))
         quality_table.add_row(_cmd("notation report|find|verify"), "Notation registry & concordance tools", _cmd('./binder/binder notation find "bandwidth"'))
         quality_table.add_row(_cmd("render plots [--vol1|chapter]"), "Render matplotlib plots to PNG gallery", _cmd("./binder/binder render plots --vol1"))
-        quality_table.add_row(_cmd("render figures --vol1..--vol4"), "Render figure PDF & contact sheets", _cmd("./binder/binder render figures --vol2"))
-        quality_table.add_row(_cmd("build figures --vol1..--vol4"), "Alias for render figures", _cmd("./binder/binder build figures --vol2"))
         quality_table.add_row(_cmd("layout --vol1..--vol4"), "Build/reuse PDF and emit auto-layout plan", _cmd("./binder/binder layout --vol1 --no-build"))
         quality_table.add_row(_cmd("layout chapter <name> --volN --aux <file>"), "Mapped isolated PDF component", _cmd("./binder/binder layout chapter ml_lifecycle --vol1 --aux full.aux"))
         quality_table.add_row(_cmd("layout check <pdf> [--threshold]"), "Flag PDF pages with excessive bottom whitespace", _cmd("./binder/binder layout check book.pdf"))
         quality_table.add_row(_cmd("layout tables --vol1..--vol4"), "Render table-only PDF audit/contact sheets", _cmd("./binder/binder layout tables --vol2"))
-        quality_table.add_row(_cmd("layout figures --vol1..--vol4"), "Render figure-only PDF audit/contact sheets", _cmd("./binder/binder layout figures --vol2"))
 
         # Management Commands
         mgmt_table = Table(show_header=True, header_style="bold blue", box=None)
@@ -299,20 +290,16 @@ class MLSysBookCLI:
             if m_vol:
                 val = m_vol.group(1)
                 explicit_volumes.add(val if val.startswith("vol") else f"vol{val}")
+            elif lower == "--physical":
+                explicit_volumes.add("vol4")
             elif lower in ("--tinytorch",):
                 explicit_volumes.add("tinytorch")
 
         if len(explicit_volumes) > 1:
             raise ValueError("Select only one volume for a build")
-        all_volumes = any(arg.lower() == "--all" for arg in args)
 
         for arg in args:
             lower = arg.lower()
-            # With --volN or --all, words such as "intro" and "physical" are
-            # chapter queries, not legacy aliases that silently select a book.
-            if (explicit_volumes or all_volumes) and lower in ("intro", "scaling", "agentic", "physical"):
-                remaining.append(arg)
-                continue
             previous_volume = volume
             m_vol = (
                 re.match(r"^--(vol\d+)$", lower)
@@ -323,13 +310,7 @@ class MLSysBookCLI:
             if m_vol:
                 v = m_vol.group(1)
                 volume = v if v.startswith("vol") else f"vol{v}"
-            elif lower in ("intro",):
-                volume = "vol1"
-            elif lower in ("scaling",):
-                volume = "vol2"
-            elif lower in ("agentic",):
-                volume = "vol3"
-            elif lower in ("physical", "--physical"):
+            elif lower == "--physical":
                 volume = "vol4"
             elif lower in ("--tinytorch", "tinytorch"):
                 volume = "tinytorch"
@@ -541,7 +522,7 @@ class MLSysBookCLI:
             ./binder/binder build
             ./binder/binder build pdf
             ./binder/binder build epub --vol2
-            ./binder/binder build html intro,frameworks
+            ./binder/binder build html intro,frameworks --vol1
         """
         if args and args[0].lower() == "reset":
             console.print("[red]`binder build reset` was removed.[/red]")
@@ -549,7 +530,15 @@ class MLSysBookCLI:
             return False
 
         if args and args[0].lower() in ("figures", "diagrams"):
-            return self.handle_render_command(args)
+            sub = args[0].lower()
+            console.print(
+                f"[red]`binder build {sub}` is not available (figure contact-sheet generator was removed).[/red]"
+            )
+            console.print(
+                "[yellow]Use: ./binder/binder render plots [--vol1..--vol4] "
+                "or ./binder/binder layout chapter <name> --volN --aux <file>[/yellow]"
+            )
+            return False
 
         if "-h" in args or "--help" in args:
             console.print("Usage: ./binder/binder build [html|pdf|epub] [chapters] [--vol1|--vol2|--vol3|--vol4|--all] [--skip-hygiene] [--skip-validate] [--layout] [--no-cover] [--print-marks] [--json] [--parallel [N]] [--each-chapter] [--keep-workspaces]", markup=False)
@@ -679,8 +668,8 @@ class MLSysBookCLI:
                 "[red]❌ `--layout` is supported for full-volume PDF builds only.[/red]"
             )
             status_console.print(
-                "[yellow]Use: ./binder/binder build pdf --vol1 --layout "
-                "or ./binder/binder build pdf --vol2 --layout[/yellow]"
+                "[yellow]Use: ./binder/binder build pdf --vol1..--vol4 --layout "
+                "(e.g. ./binder/binder build pdf --vol1 --layout)[/yellow]"
             )
             if json_output:
                 _emit_json(
@@ -789,7 +778,7 @@ class MLSysBookCLI:
             console.print("Usage: ./binder/binder preview [chapter]", markup=False)
             console.print("[dim]Examples:[/dim]")
             console.print("[dim]  ./binder/binder preview[/dim]")
-            console.print("[dim]  ./binder/binder preview vol1/training[/dim]")
+            console.print("[dim]  ./binder/binder preview vol1/08_training[/dim]")
             return True
 
         self.config_manager.show_active_config()
