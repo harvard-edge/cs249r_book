@@ -31,22 +31,28 @@ Individual tools:
 binder/tools/audit/
 ├── README.md                      — this file
 ├── __init__.py
+├── _project_config.py             — bridge to binder/cli/core/project_config.py
 ├── protected_contexts.py          — LineWalker + inline span detection
 ├── ledger.py                      — Issue + Ledger JSON model
 ├── scan.py                        — scanner CLI
 ├── accept_list.py                 — persistent false-positive accept-list
 ├── verify.py                      — structural verification checks
+├── fmt/                           — inline {python} fmt / precision audit suite (see fmt/README.md)
 ├── math_render/                   — rendered HTML/PDF math-leak audits (see math_render/README.md)
-└── checks/
-    ├── __init__.py
+└── checks/                        — editorial, notation, bibliography, and layout check modules
     ├── vs_period.py               — bare 'vs' → 'vs.'
     ├── compound_prefix.py         — pre-/non- close-up (strict 6-term list)
     ├── percent_symbol.py          — '%' → 'percent' in body prose
     ├── lowercase_prose_references.py  — 'Chapter 12' → 'chapter 12'
     ├── acknowledgements_spelling.py   — British → American
     ├── binary_units.py            — GiB/TiB in prose (detection only)
-    └── h3_titlecase.py            — H3+ headings in title case (detection only)
+    ├── h3_titlecase.py            — H3+ headings in title case (detection only)
+    ├── concept_term_capitalization.py — §10.3 concept-term capitalization
+    ├── abbreviation_first_use.py  — §10.6 first-use abbreviation expansion
+    └── …                          — additional editorial/notation/citation checks
 ```
+
+Book-owned editorial rules (`abbreviations.yaml`, `concept_terms.yaml`, `heading_rules.yaml`) and accept-lists (`accepted_fps.json`, `accepted_fps_notation.json`) live under [`books/config/binder/`](../../../books/config/binder/README.md).
 
 The scanner is read-only. It reports issues; an editor decides each fix in
 context.

@@ -2,20 +2,23 @@
 
 The `./binder/binder` CLI is the **single source of truth** for building, checking, fixing, and formatting MLSysBook across all four volumes (`books/vol1`–`books/vol4`). Every `book-check-*` pre-commit hook dispatches through `./binder/binder check <group>` (enforced by `binder/cli/checks/binder_canonical.py`); CI invokes the same commands.
 
-- **Architecture & module layout:** [`binder/docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) — directory tree, 28 groups / 192 scopes, `--timing` profiling, content-addressed check caching (`BINDER_NO_CACHE=1`), and `repo2docker` constraints.
+- **Architecture & module layout:** [`binder/docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) — directory tree, check architecture & batched pre-commit runner, `--timing` profiling, content-addressed check caching (`BINDER_NO_CACHE=1`), and `repo2docker` constraints.
 - **User-facing command reference:** [`binder/docs/BINDER.md`](../docs/BINDER.md) — command taxonomy, check/fix tables, pre-commit mapping, and examples.
+- **Book-owned config, rules, and baselines:** [`books/config/binder/README.md`](../../books/config/binder/README.md) — mapping of `binder.yaml`, `rules/`, and `baselines/`.
 
 This file covers check implementation conventions, script ownership rules, pre-commit integration, and the three-layer EPUB defense.
 
 ## Check Implementation Layout
 
-**Goal:** every `./binder/binder check …` scope is backed by code under `binder/cli/`, not by loading arbitrary scripts from `binder/tools/` at runtime. See [`binder/docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md#module-layout) for the full module tree (`main.py`, `core/`, `commands/`, `checks/`, `data/`).
+**Goal:** every `./binder/binder check …` scope is backed by code under `binder/cli/`, not by loading arbitrary scripts from `binder/tools/` at runtime. See [`binder/docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md#module-layout) for the full module tree (`main.py`, `core/`, `commands/`, `layout/`, `checks/`, `data/`).
 
 | Layer | Location | Status |
 |-------|----------|--------|
-| **Router + inline checks** | `binder/cli/commands/validate.py` | Registers **192 scopes across 28 groups** (`149` `default=True`, `43` `default=False`) |
-| **Extracted check modules** | `binder/cli/checks/*.py` | 38 standalone modules; preferred home for new checks and migrations |
-| **Compiler check catalog** | `binder/cli/data/` | `check_catalog.yaml` (Binder check/error-code catalog; book-owned editorial rules and baselines live in `books/config/binder/`) |
+| **Router + inline checks** | `binder/cli/commands/validate.py` | Registers all check groups and scopes (`default=True` curated gates + `default=False` opt-in scopes; run `./binder/binder check` for the live inventory) |
+| **Batched pre-commit runner** | `binder/cli/commands/_precommit_runner.py` | `SCOPE_SPECS`, `Locality` tiers, `CorpusCache`, and `StagedPartition` escalation powering `book-check-all` |
+| **Extracted check modules** | `binder/cli/checks/*.py` | Standalone modules; preferred home for new checks and migrations |
+| **PDF layout helpers** | `binder/cli/layout/*.py` | Extracted PDF source mapping (`source_map.py`) and table-audit/contact-sheet helpers (`table_audit.py`) |
+| **Compiler check catalog** | `binder/cli/data/` | `check_catalog.yaml` (Binder check/error-code catalog; book-owned editorial rules and baselines live in [`books/config/binder/`](../../books/config/binder/README.md)) |
 | **Shared primitives** | `binder/cli/commands/_epub_checks.py`, `_index_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, `reference_check.py`, `binder/cli/core/*.py` | Native CLI modules |
 | **Fix / maintenance** | `binder/cli/commands/maintenance.py` | Self-contained (`glossary`, `images`, `repo-health`, `headers`, `footnotes`, `bib`) |
 
@@ -25,6 +28,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 
 - `cli --scope contract` → `binder/cli/checks/cli_contract.py`
 - `cli --scope binder-canonical` → `binder/cli/checks/binder_canonical.py`
+- `cli --scope boundary` → `binder/cli/checks/binder_boundary.py`
 - `math --scope canonical` → `binder/cli/checks/math_canonical.py`
 - `math --scope multiplier-style` → `binder/cli/checks/math_multiplier_style.py`
 - `code --scope lego-dead-code` → `binder/cli/checks/lego_dead_code.py`
@@ -47,7 +51,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 
 ## Layout Implementation Contract
 
-`binder/cli/commands/layout.py` and `binder/cli/commands/layout_chapter.py` own both the high-level auto-layout planner and the low-level PDF scanners (`check`, `margins`, `collisions`, `tables`, `figures`, `purpose`, `chapter`). Avoid one-off scripts for layout repair logic.
+`binder/cli/commands/layout.py`, `binder/cli/commands/layout_chapter.py`, and `binder/cli/layout/` (`source_map.py`, `table_audit.py`) own both the high-level auto-layout planner and the low-level PDF scanners (`check`, `margins`, `overlaps`, `collisions`, `release`, `tables`, `purpose`, `chapter`). Avoid one-off scripts for layout repair logic.
 
 - The planner emits rows with `phase`, `channel`, `strategy`, `confidence`, `automatable`, `deferred`, `ready`, source coordinates, and `suggested_fix`.
 - `1-main-flow` is always repaired before `2-margin-calibration`; margin rows are deferred while main prose flow is still moving.
@@ -55,7 +59,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 
 ## Validation Registry & Scope Rules
 
-All validation dispatches through `ValidateCommand.GROUPS` in `binder/cli/commands/validate.py` (**28 groups, 192 scopes**: 149 `default=True`, 43 `default=False`).
+All validation dispatches through `ValidateCommand.GROUPS` in `binder/cli/commands/validate.py` (run `./binder/binder check` for the live group and scope catalog).
 
 ```bash
 ./binder/binder check <group>                  # default=True scopes only
@@ -87,7 +91,7 @@ A scope is `default=True` when it should run on every commit. Mark a scope `defa
 2. It is intentionally heavy or depends on external tools or network calls (`math/render-audit`, `references/hallucinator`, `spelling/*` requiring `aspell`, `epub/smoke`, `epub/epubcheck` requiring Java).
 3. It is wired as a manual-stage pre-commit hook (for example `book-check-math-render-audit`).
 
-Flipping `default=False` → `default=True` in `binder/cli/commands/validate.py` ships the scope to pre-commit and CI without editing `.pre-commit-config.yaml`.
+Flipping `default=False` → `default=True` in `binder/cli/commands/validate.py` (and registering the scope in `SCOPE_SPECS` inside `binder/cli/commands/_precommit_runner.py`) ships the scope to pre-commit and CI without editing `.pre-commit-config.yaml`.
 
 ## Pre-Commit Integration
 
@@ -98,7 +102,6 @@ All book hooks in `.pre-commit-config.yaml` route through `./binder/binder`. Cha
   entry: ./binder/binder format pre-commit
   language: system
   pass_filenames: true
-  require_serial: true
   files: ^books/.*\.qmd$
 
 - id: book-check-all
@@ -112,7 +115,7 @@ Notable hooks documented inline in `.pre-commit-config.yaml`:
 
 - **Consolidated QMD formatter (`book-format-all`)** — runs `./binder/binder format pre-commit` on staged `.qmd` files in deterministic order (`python`, `blanks`, `lists`, `percent-tables`, `mitpress-terms`, `prettify`).
 - **Consolidated chapter validator (`book-check-all`)** — runs `./binder/binder check pre-commit` with a shared `CorpusCache` and per-scope locality tiers (`FILE_LOCAL`, `VOLUME_LOCAL`, `CORPUS_GLOBAL`), covering all default QMD, concept-map, figure-explore, and data-provenance checks in one process.
-- **CLI contract hook (`book-check-cli-contract`)** — runs `./binder/binder check cli` (`contract`, `volume-entrypoints`, `binder-canonical`) to guard help text, removed aliases, and the front-door rule.
+- **CLI contract hook (`book-check-cli-contract`)** — runs `./binder/binder check cli` (`contract`, `volume-entrypoints`, `binder-canonical`, `boundary`) to guard help text, removed aliases, the front-door rule, and the `binder/` vs. `books/` boundary.
 - **Specialized non-QMD and cross-package hooks** — `book-check-images` (raster/SVG asset checks), `book-check-figure-print-scale-all` (matplotlib style/plotter changes), `book-check-bib` and `book-check-bib-verify` (`.bib` semantics and SHA-256 ledger), `book-check-case-studies` (`.bib` edits), `book-check-units-physics` (`mlsysim` physics tests), `book-check-epub` (SVG/BibTeX EPUB hygiene), `taxonomy-check` (`concepts check --files`), and `mlsysim-check-registry-gates` (`check registry --scope tests`).
 
 See the complete pre-commit mapping in [`binder/docs/BINDER.md`](../docs/BINDER.md#pre-commit--binder-mapping).
@@ -123,9 +126,10 @@ See the step-by-step checklist in [`binder/docs/ARCHITECTURE.md`](../docs/ARCHIT
 
 1. Implement the check in `binder/cli/checks/<name>.py` with bad/good source examples for every error code in the module docstring.
 2. Add a `_run_<scope>` runner and `Scope(...)` registration in `ValidateCommand.GROUPS` inside `binder/cli/commands/validate.py`.
-3. Add the scope description and emitted error codes to `binder/cli/data/check_catalog.yaml` so `./binder/binder check <group> help` and suggestion enrichment match live output.
-4. Add passing and failing unit tests in `binder/tests/`, and document user-facing examples in [`binder/docs/BINDER.md`](../docs/BINDER.md#example-rich-check-docs).
-5. Verify with `./binder/binder check <group> --scope <name> --timing` and `./binder/binder check cli`.
+3. Register its `Locality` (`FILE_LOCAL`, `VOLUME_LOCAL`, `CORPUS_GLOBAL`, or `SPECIALIZED_HOOK`) and any `StagedPartition` escalation triggers in `SCOPE_SPECS` inside `binder/cli/commands/_precommit_runner.py` (required for every `default=True` scope).
+4. Add the scope description and emitted error codes to `binder/cli/data/check_catalog.yaml` so `./binder/binder check <group> help` and suggestion enrichment match live output.
+5. Add passing and failing unit tests in `binder/tests/`, and document user-facing examples in [`binder/docs/BINDER.md`](../docs/BINDER.md#example-rich-check-docs).
+6. Verify with `./binder/binder check <group> --scope <name> --timing`, `./binder/binder check cli`, and `pytest binder/tests/test_precommit_runner.py`.
 
 ## EPUB Checks — Three Layers, One CLI Surface
 

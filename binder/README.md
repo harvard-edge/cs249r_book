@@ -8,9 +8,9 @@
 
 ## What This Is
 
-This directory holds **Binder**, the build, formatting, and validation compiler (`./binder/binder`) for the four-volume *Machine Learning Systems* textbook (`books/vol1`–`books/vol4`, 71 numbered chapters), including its 28 check groups / 192 scopes, containers, tests, and supporting tools.
+This directory holds **Binder**, the build, formatting, and validation compiler (`./binder/binder`) for the four-volume *Machine Learning Systems* textbook (`books/vol1`–`books/vol4`, 71 numbered chapters), including its check groups (run `./binder/binder check` for the live group/scope catalog), containers, tests, and supporting tools.
 
-Run Binder from the repository root as `./binder/binder`. Book manuscript sources, editorial rules, ratchet baselines, and textbook contributor credits live under [`books/`](../books/README.md) (specifically `books/config/binder/` for Binder project configuration, rules, and baselines). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module layout and internals.
+Run Binder from the repository root as `./binder/binder`. Book manuscript sources, editorial rules, ratchet baselines, and textbook contributor credits live under [`books/`](../books/README.md) (specifically [`books/config/binder/`](../books/config/binder/README.md) for Binder project configuration, rules, and baselines). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module layout and internals.
 
 ### This folder is also Binder's configuration folder
 
@@ -47,7 +47,7 @@ output file even when you pass `--skip-validate`.
 # Daily workflow
 ./binder/binder clean              # Clean build artifacts
 ./binder/binder build              # Build Volume I in HTML
-./binder/binder preview intro      # Preview chapter with live reload
+./binder/binder preview vol1/01_introduction  # Preview chapter with live reload
 
 # Build all formats
 ./binder/binder build pdf          # Build PDF
@@ -104,10 +104,11 @@ the HTML build to confirm that the Explore controls still work.
 | Launch and TeX search path | `binder/binder` |
 | Command selection and build arguments | `binder/cli/main.py` |
 | Configuration, chapter discovery and process control | `binder/cli/core/` |
-| Book config, rule, and baseline path resolution | `binder/cli/core/project_config.py` + `books/config/binder/` |
+| Book config, rule, and baseline path resolution | `binder/cli/core/project_config.py` + [`books/config/binder/`](../books/config/binder/README.md) |
 | Rendering and output checks | `binder/cli/commands/build.py` |
-| Check groups and reporting | `binder/cli/commands/validate.py` |
+| Check groups, batched pre-commit runner, and reporting | `binder/cli/commands/validate.py` + `binder/cli/commands/_precommit_runner.py` |
 | Check targets and volume selection | `binder/cli/commands/_validation_targets.py` |
+| PDF layout helpers | `binder/cli/commands/layout.py` + `binder/cli/layout/` |
 | Individual source checks and rendered-text comparisons | `binder/cli/checks/` and `binder/tools/audit/fmt/` |
 | Regression tests and sample inputs | `binder/tests/` |
 
@@ -185,7 +186,7 @@ content, and learning-objectives page; it does not inspect figure geometry.
     ├── binder                     # CLI entry point (./binder/binder)
     ├── postBuild                  # mybinder.org (repo2docker) TinyTorch hook
     ├── requirements.txt           # mybinder.org (repo2docker) TinyTorch dependencies
-    ├── cli/                       # Modular CLI (main.py, core/, commands/, checks/, data/check_catalog.yaml)
+    ├── cli/                       # Modular CLI (main.py, core/, commands/, checks/, layout/, data/check_catalog.yaml)
     ├── docker/                    # Linux (Ubuntu 24.04) and Windows build containers
     ├── docs/                      # Binder documentation (ARCHITECTURE, BINDER, BUILD, ...)
     ├── tests/                     # Pytest test suite
@@ -215,7 +216,7 @@ content, and learning-objectives page; it does not inspect figure geometry.
     </tr>
     <tr>
       <td><b>Textbook &amp; Contributors</b></td>
-      <td><a href="../books/README.md">books/README.md</a> ・ <a href="../books/config/README.md">books/config/README.md</a> ・ <a href="../README.md">Main README</a></td>
+      <td><a href="../books/README.md">books/README.md</a> ・ <a href="../books/config/README.md">books/config/README.md</a> ・ <a href="../books/config/binder/README.md">books/config/binder/README.md</a> ・ <a href="../README.md">Main README</a></td>
     </tr>
   </tbody>
 </table>

@@ -60,7 +60,7 @@ The A100 ridge is `{python} A100RidgeExample.ridge_str` FLOP/byte.
   `mlsysim.physics.calc_*` for architecture formulas. Reserve `mlsysim.core.units`
   for physics/units only (`HOURS_PER_DAY`, `BYTES_FP16`, latency stack).
 - Put `#| echo: false` as the **first line** after ` ```{python}` (required by
-  `book-check-code`).
+  `./binder/binder check code --scope python-echo` / `book-check-all`).
 - Use **`fmt_int(round(x))`** for computed integers; **`precision=0`** only when
   the value is already integer-like at the source.
 
@@ -199,8 +199,9 @@ python3 binder/tools/audit/chapter_html_verify.py --report
 PYTHONPATH=mlsysim python3 binder/tools/audit/fmt/audit_lego_html.py
 ```
 
-Do not commit truncated `books/config/_quarto-html-vol*.yml` after binder
-builds — restore from git if the render list shrinks.
+Canonical configs under `books/config/_quarto-*.yml` are never mutated by Binder
+(which writes only the gitignored `books/_quarto.yml` copy); if a manual edit
+truncates a render list, restore the config from git before committing.
 
 ### Phase 4 — HTML spot checks
 

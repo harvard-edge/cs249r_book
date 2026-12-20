@@ -16,7 +16,7 @@ For most users, the easiest way is using our **Book Binder CLI**:
 ./binder/binder doctor
 
 # Quick chapter preview (HTML with live reload)
-./binder/binder preview intro
+./binder/binder preview vol1/01_introduction
 
 # Build single chapter or full volume
 ./binder/binder build html 01_introduction --vol1             # Single chapter (HTML)
@@ -294,7 +294,7 @@ git worktree. See [Parallel builds](BINDER.md#parallel-builds) and
 #### Preview Mode (Live Reload)
 ```sh
 ./binder/binder preview                        # Preview complete Volume I
-./binder/binder preview 01_introduction        # Preview a single chapter with live reload
+./binder/binder preview vol1/01_introduction   # Preview a single chapter with live reload
 ```
 
 #### Management Commands
@@ -469,12 +469,12 @@ pip install --trusted-host pypi.org --trusted-host files.pythonhosted.org -r req
 
 **Chapter not found?**
 ```sh
-# List all available chapters
-./binder/binder list
+# List all available chapters for a volume (--vol1 through --vol4)
+./binder/binder list --vol1
 
-# Use exact chapter names (case-sensitive)
-./binder/binder build intro    # ✓ correct
-./binder/binder build Intro    # ✗ wrong
+# Pass format, chapter name or unique partial stem, and volume flag
+./binder/binder build html 01_introduction --vol1   # ✓ exact chapter stem
+./binder/binder build html intro --vol1             # ✓ unique partial match
 ```
 
 **Build artifacts detected?**
@@ -565,7 +565,7 @@ See [binder/tools/dependencies/README.md](../tools/dependencies/README.md) for d
 Once everything is set up, you'll be able to:
 
 ### Development Workflow
-- 🚀 **Preview changes locally** with live reload: `./binder/binder preview 01_introduction`
+- 🚀 **Preview changes locally** with live reload: `./binder/binder preview vol1/01_introduction`
 - 🔨 **Build individual chapters** for fast iteration: `./binder/binder build html 01_introduction --vol1`
 - 📚 **Build complete volumes** in multiple formats: `./binder/binder build html --vol1`, `./binder/binder build pdf --vol1`, `./binder/binder build epub --vol1` (or `--vol2`–`--vol4`, `--all`)
 - 🔍 **Validate your setup** anytime: `./binder/binder doctor`
@@ -603,9 +603,9 @@ The `binder/tools/scripts/` directory contains supporting automation:
 - **`content/`** - Content and formatting helpers
 - **`images/`** - Image compression and figure helpers
 - **`infrastructure/`** - CI and workflow cleanup scripts
-- **`maintenance/`** - Repository health and TeX Live maintenance scripts
+- **`maintenance/`** - Baseline regeneration helpers (`regen_captions_baseline.py`, supports `--dry-run`)
 - **`publish/`** - Release and deployment tools
-- **`utilities/`** - Footnote, source, and table utilities
+- **`utilities/`** - Pipe-table alignment utility (`prettify_pipe_tables.py`)
 
 See [binder/tools/scripts/README.md](../tools/scripts/README.md) or run `./binder/binder --help` to see all available commands.
 

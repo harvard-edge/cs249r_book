@@ -18,7 +18,7 @@ Most chapter work needs only **build** (and optionally **preview**). You do not 
 ./binder/binder build pdf --vol1                       # whole Volume I PDF
 
 # Optional: live reload while editing
-./binder/binder preview system_paradigms
+./binder/binder preview vol1/02_system_paradigms
 
 # When a commit is blocked, pre-commit prints the failing binder command.
 # Re-run that command locally to see details, or:
@@ -52,7 +52,7 @@ Scripts under `binder/tools/` are not the public API. Pre-commit and CI call Bin
 | Verb | Ownership rule |
 |------|----------------|
 | `build`, `preview` | Render book outputs across Volumes I–IV (`--vol1`–`--vol4`, `--all`) or run the live authoring server. |
-| `check` | Read-only validation across 28 groups and 194 scopes. This is the pre-commit and CI gate surface. |
+| `check` | Read-only validation across check groups and scopes (run `./binder/binder check` for the live catalog). This is the pre-commit and CI gate surface. |
 | `format` | Deterministic source formatting; supports `--check` where useful for hooks. |
 | `fix` | Targeted source repair or maintenance actions that may write files (`glossary`, `images`, `repo-health`, `headers`, `footnotes`, `bib`). |
 | `bib` | Bibliography lifecycle: mechanical fixes, normalize, clean, update, sync. |
@@ -70,16 +70,27 @@ Scripts under `binder/tools/` are not the public API. Pre-commit and CI call Bin
 
 Compatibility aliases are intentionally thin: `validate` routes to `check`, and `maintain` routes to `fix`. Prefer the canonical verbs in docs, hooks, and new automation.
 
+**Which verb should I use?**
+
+| Need | Verb | Writes files? | Typical example |
+|------|------|---------------|-----------------|
+| Mechanical source style normalization | `format` | Yes (dry-run with `--check`) | `./binder/binder format pre-commit books/vol1/01_introduction/01_introduction.qmd` |
+| Targeted repairs or housekeeping | `fix` | Yes (many actions support `--dry-run`) | `./binder/binder fix headers add --vol1 --dry-run` |
+| Fast source/artifact validation gates | `check` | No (read-only; `--fix` only on opt-in scopes like `epub hygiene`) | `./binder/binder check all --vol1 --timing` |
+| Heavy verification or PDF visual/geometry planning | `audit` / `layout` | Reports/plans only (`layout tables` writes under `binder/.layout/`) | `./binder/binder layout --vol1 --no-build` |
+| Taxonomy schema, concept graphs, coverage, and agreement | `concepts` | `check` read-only; `build` regenerates concept maps | `./binder/binder concepts check` |
+
 **Documentation map**
 
 | Audience | Document |
 |----------|----------|
 | Authors & daily use | This file (`binder/docs/BINDER.md`) — command reference |
-| Architecture & internals | [`binder/docs/ARCHITECTURE.md`](ARCHITECTURE.md) — module layout, 28 groups / 194 scopes, caching, `repo2docker` rules |
+| Architecture & internals | [`binder/docs/ARCHITECTURE.md`](ARCHITECTURE.md) — module layout, check groups & pre-commit runner, caching, `repo2docker` rules |
 | Check/fix implementation | [`binder/cli/README.md`](../cli/README.md) — check conventions, adding scopes, three-layer EPUB defense |
+| Book-owned rules & baselines | [`books/config/binder/README.md`](../../books/config/binder/README.md) — `binder.yaml`, `rules/`, and `baselines/` |
 | Local & container setup | [`binder/docs/BUILD.md`](BUILD.md) and [`binder/docs/CONTAINER_BUILDS.md`](CONTAINER_BUILDS.md) |
-| Scope registry (code) | `binder/cli/commands/validate.py` → `GROUPS` dict |
-| Pre-commit wiring | `.pre-commit-config.yaml` — 43 Binder-dispatched hooks |
+| Scope registry (code) | `binder/cli/commands/validate.py` → `GROUPS` dict (run `./binder/binder check` for the live catalog) |
+| Pre-commit wiring | [`.pre-commit-config.yaml`](../../.pre-commit-config.yaml) — batched `book-format-all` / `book-check-all` plus specialized hooks |
 
 Run `./binder/binder check` with no arguments to print the live group/scope catalog (authoritative; docs may lag).
 
@@ -92,7 +103,7 @@ Run `./binder/binder check` with no arguments to print the live group/scope cata
 
 # Build & preview — primary author commands (see BUILD.md)
 ./binder/binder build html 08_training --vol1
-./binder/binder preview 01_introduction
+./binder/binder preview vol1/01_introduction
 
 # Checks — usually pre-commit only; run locally when debugging a failed hook
 ./binder/binder check cli
@@ -130,8 +141,8 @@ Requires Python 3.10+ and project dependencies (`binder/tools/dependencies/requi
 
 ```bash
 ./binder/binder check <group> [--scope <name>] [--vol1|--vol2|--vol3|--vol4] [--path PATH] [--json] [--timing]
-./binder/binder check all [--vol1|--vol2|--vol3|--vol4]  # every group's curated scopes (150 default scopes)
-./binder/binder check <group> --all-scopes               # include opt-in / heavy scopes (194 total across 28 groups)
+./binder/binder check all [--vol1|--vol2|--vol3|--vol4]  # every group's curated default=True scopes
+./binder/binder check <group> --all-scopes               # include opt-in / heavy default=False scopes
 ./binder/binder check <group> help                       # scopes + error codes for one group
 BINDER_NO_CACHE=1 ./binder/binder check <group>          # bypass content-addressed check cache
 ```
@@ -147,7 +158,7 @@ BINDER_NO_CACHE=1 ./binder/binder check <group>          # bypass content-addres
 
 | Group | What it validates | Common scopes |
 |-------|-------------------|---------------|
-| `cli` | Public Binder command/help contract and pre-commit front-door rule | `contract`, `volume-entrypoints`, `binder-canonical` |
+| `cli` | Public Binder command/help contract, pre-commit front-door rule, and compiler/book boundary | `contract`, `volume-entrypoints`, `binder-canonical`, `boundary` |
 | `refs` | Cross-refs, citations, inline `{python}` refs | `cross-refs`, `citations`, `scaffold-citations`, `inline`; opt-in: `inline-python`, `self-ref` |
 | `labels` | Duplicate and orphan `@fig-` / `@tbl-` / … labels | `duplicates`, `orphans` |
 | `headers` | Section IDs (`{#sec-…}`) and headline case | `ids`, `case` |
@@ -368,7 +379,7 @@ Canonical namespace for repairs and housekeeping. `maintain` is an alias for `fi
 | `repo-health` | `check` (optional) | `./binder/binder fix repo-health [--json] [--min-size-mb N]` |
 | `headers` | `add`, `repair`, `list`, `remove` | `./binder/binder fix headers add --vol1 --dry-run` |
 | `footnotes` | `cleanup`, `reorganize`, `remove` | `./binder/binder fix footnotes cleanup --vol1 --dry-run` |
-| `bib` | `sync`, `check` | `./binder/binder fix bib check --vol3` |
+| `bib` | `sync`, `check` | Dedicated-volume bib helper; all four volumes currently share `books/references.bib` (`bibs/references.bib`), so use `./binder/binder bib normalize` and `./binder/binder check bib` |
 
 **Related commands (not under `fix`):**
 
@@ -378,17 +389,21 @@ Canonical namespace for repairs and housekeeping. `maintain` is an alias for `fi
 - `./binder/binder release [--dry-run] [--json]` — release readiness verification
 - `./binder/binder check epub --scope hygiene --fix` — auto-repair SVG/BibTeX EPUB source issues
 - `./binder/binder bib mechanical|normalize|sync|clean|update` — bibliography tooling
-- `./binder/binder layout tables --vol1|--vol2` — render a table-only PDF audit plus contact sheets under `binder/.layout/tables/`
+- `./binder/binder layout tables --vol1|--vol2|--vol3|--vol4` — render a table-only PDF audit plus contact sheets under `binder/.layout/tables/<volume>/`
 
 ### Layout diagnostics
 
 | Command | Purpose |
 |---------|---------|
-| `layout --vol1\|--vol2` | High-level auto-layout planner: build/reuse the volume PDF, scan main-flow whitespace and margin geometry, and emit one strategy-routed plan. |
+| `layout --vol1\|--vol2\|--vol3\|--vol4` | High-level auto-layout planner: build/reuse the volume PDF, scan main-flow whitespace and margin geometry, and emit one strategy-routed plan (or pass `--volume volN`). |
+| `layout chapter <name> --volN --aux <file>` | Render one configured PDF QMD with full-volume numbering context from an authoritative `.aux` file (see [LAYOUT_CHAPTER_BUILDS.md](LAYOUT_CHAPTER_BUILDS.md)). |
 | `layout check <pdf>` | Flag pages with excessive bottom whitespace and likely next-page culprits. |
-| `layout margins <pdf>` | Gate margin figures/notes that overflow into the footer or off the page. |
+| `layout margins <pdf>` | Gate margin figures/notes that overflow into the footer/header or off the page. |
+| `layout overlaps <pdf>` | True-geometry PyMuPDF margin scan for element-on-element overlaps and footer/header overflow. |
 | `layout collisions <pdf>` | Find body content that invades running header/footer bands. |
-| `layout tables --vol1\|--vol2` | Render only source tables using production PDF geometry, emit JSON/CSV metrics, and create contact sheets for fast visual review. |
+| `layout release <pdf>` | Gate a release PDF on unsafe rendered layout geometry. |
+| `layout purpose <pdf> --volN [--chapter X]` | Check that each chapter's opener/Purpose fits on its title page with no overflow. |
+| `layout tables --vol1\|--vol2\|--vol3\|--vol4` | Render only source tables using production PDF geometry, emit JSON/CSV metrics, and create contact sheets under `binder/.layout/tables/<volume>/`. |
 
 Recommended release-polish entrypoint:
 
@@ -476,8 +491,8 @@ Low-level commands still expose `layout_strategy`:
 | `build [html\|pdf\|epub] [chapter[,…]] --volN` | Build a volume (`--vol1`–`--vol4`), or selected chapters of one volume | `./binder/binder build pdf 01_introduction --vol1` |
 | `build <fmt[,fmt…]> [chapters] --volN\|--all --parallel [N]` | Run several builds at once, each in its own git worktree | `./binder/binder build html,pdf --all --parallel 4` |
 | `debug <fmt> --volN [--chapter X] [--parallel N]` | Find the chapter, then the section, that breaks a build | `./binder/binder debug pdf --vol1 --parallel 4` |
-| `preview [chapter]` | Live dev server | `./binder/binder preview 01_introduction` |
-| `reset [html\|pdf\|epub\|all] [--vol1\|--vol2]` | Recover configs that older binder versions left partly commented out | `./binder/binder reset pdf --vol1` |
+| `preview [chapter]` | Live dev server | `./binder/binder preview vol1/01_introduction` |
+| `reset [html\|pdf\|epub\|all] [--vol1\|--vol2\|--vol3\|--vol4\|--all]` | Recover configs that older binder versions left partly commented out | `./binder/binder reset pdf --vol1` |
 
 See [BUILD.md](BUILD.md) and [ARCHITECTURE.md](ARCHITECTURE.md) for full build workflows and internals, and
 [Chapter, parallel, and debug builds](#chapter-parallel-and-debug-builds) below.
@@ -511,7 +526,7 @@ Use `./binder/binder list --vol1` (through `--vol4`) to see all available chapte
 
 ## Build Outputs
 
-All output lands under `books/_build/`, which is gitignored:
+Book build outputs land under `books/_build/`, which is gitignored (layout table audits write scratch reports and contact sheets under `binder/.layout/tables/<volume>/`, also gitignored and blocked from git tracking by `binder check cli --scope boundary`):
 
 | Build | Output location |
 |-------|-----------------|
@@ -520,6 +535,7 @@ All output lands under `books/_build/`, which is gitignored:
 | `--parallel` run | `books/_build/parallel/<run-id>/<job>/` holding `build.log` and `output/`, plus `summary.json` for the run |
 | `debug` run | `books/_build/debug/<volume>/<format>/<run-id>/` with `phase1/` (chapter scan) and `phase2/<chapter>/` (bisection) |
 | Last renderer output | `books/_build/last-build.log` |
+| Table layout audit (`layout tables`) | `binder/.layout/tables/<volume>/` (gitignored scratch PDF, JSON/CSV metrics, and contact sheets) |
 
 ## Publishing
 
@@ -621,7 +637,7 @@ Use `./binder/binder switch <format>` to change the active configuration.
 
 ```bash
 # 1. Start development on a chapter
-./binder/binder preview intro
+./binder/binder preview vol1/01_introduction
 
 # 2. Make edits, save files (auto-rebuild in preview mode)
 
@@ -682,7 +698,8 @@ Use `./binder/binder switch <format>` to change the active configuration.
 
 ## Further reading
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — module layout, 28 groups / 194 scopes, caching, and `repo2docker` constraints
+- [ARCHITECTURE.md](ARCHITECTURE.md) — module layout, check groups & batched pre-commit runner, caching, and `repo2docker` constraints
 - [BUILD.md](BUILD.md) — local build setup and environment instructions
 - [CONTAINER_BUILDS.md](CONTAINER_BUILDS.md) — Linux and Windows build containers
 - [`binder/cli/README.md`](../cli/README.md) — check/fix conventions, adding scopes, three-layer EPUB defense
+- [`books/config/binder/README.md`](../../books/config/binder/README.md) — book-owned `binder.yaml`, editorial rules, and ratchet baselines

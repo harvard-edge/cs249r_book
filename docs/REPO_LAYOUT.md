@@ -52,12 +52,12 @@ books/
   vol1/ … vol4/       one directory per volume and one subdirectory per chapter
                       (vol1/01_introduction/01_introduction.qmd), plus parts/
   shared/             material more than one volume uses
-    frontmatter/  backmatter/  _partials/  assets/  tex/  filters/
-    scripts/  publish/  calc/
-  config/             _quarto-{html,pdf,epub}-vol{1..4}.yml and shared YAML fragments
+    frontmatter/  backmatter/  _includes/  assets/  tex/  filters/
+    scripts/  publish/  calc/  media/  studysheet/
+  config/             _quarto-{html,pdf,epub}-vol{1..4}.yml, binder/, taxonomy-scope.yml, and shared YAML fragments
   _extensions/        Quarto extensions (they must sit at the project root)
   index-vol1.qmd …    per-volume landing pages
-  references*.bib     bibliographies
+  references.bib      volume bibliography (canonical master lives in bibs/references.bib)
   _build/             render output; gitignored and disposable
 ```
 
@@ -72,7 +72,7 @@ are gitignored, and the first line of `_quarto.yml` names the file it came from.
 binder/
   binder              CLI entry point; run ./binder/binder from the repository root
   cli/                commands/, checks/, core/, layout/, data/
-  tools/              audit/, scripts/, figures/, dependencies/, git-hooks/, setup/
+  tools/              audit/, scripts/, figures/, dependencies/, git-hooks/, notation/, tests/
   tests/              toolchain tests
   docker/             Linux and Windows build containers
   docs/               toolchain documentation

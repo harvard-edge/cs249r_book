@@ -26,10 +26,13 @@ release scripts, documentation, and generated-asset workflows.
 
 | Area | Purpose |
 |---|---|
-| `scripts/` | Python and shell entrypoints for generation, maintenance, release, and Quarto-adjacent workflows. |
-| `audit/` | Durable audit records and audit helpers used to track book quality work. |
-| `dependencies/` | Dependency and environment documentation. |
-| `git-hooks/` | Repository hook documentation and related setup. |
+| `scripts/` | Python and shell entrypoints for generation, maintenance, release, figure-explore compilation/QA, and Quarto-adjacent workflows. |
+| `audit/` | Durable audit helpers, style/LEGO/registry scanners, and rendered HTML/PDF verification tools. |
+| `dependencies/` | Dependency manifests (`requirements.txt`, `requirements.lock.txt`, R and TeX Live package lists). |
+| `figures/` | Re-export of `mlsysim.viz.style` (`style.py`) imported by chapter cells. |
+| `git-hooks/` | Repository hook documentation and migration notes (hooks are managed via `.pre-commit-config.yaml`). |
+| `notation/` | KaTeX rendering helper (`render_math.js`) and built-in macro list (`katex_builtins.json`) used by `notation_strict.py`. |
+| `tests/` | Pytest unit tests for standalone tooling under `binder/tools/`. |
 
 ## Figure Tool Ownership
 

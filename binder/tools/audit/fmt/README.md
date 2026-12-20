@@ -101,7 +101,7 @@ committed. Use the tools above for repeatable audits.
 
 - `mlsysim/mlsysim/fmt/` — `fmt()`, `fmt_int()`, precision guards
 - [`binder/docs/LEGO_CELLS.md`](../../../docs/LEGO_CELLS.md) — inline `{python}` cell placement and review contract
-- Pre-commit: `book-check-math` (includes `canonical` scope), `book-check-code` (echo, LEGO)
+- Pre-commit: `book-check-all` (includes `math:canonical` and `code` LEGO scopes; run individually via `./binder/binder check math --scope canonical` or `./binder/binder check code`)
 
 ## Backward compatibility
 

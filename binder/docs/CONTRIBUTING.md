@@ -32,7 +32,8 @@ books/
 ├── vol2/            # Volume II: numbered chapters (01_introduction .. 17_conclusion), frontmatter/, parts/, backmatter/
 ├── vol3/            # Volume III: numbered chapters (01_introduction .. 20_conclusion), frontmatter/, parts/
 ├── vol4/            # Volume IV: numbered chapters (01_boundary .. 18_frontier), frontmatter/, parts/
-├── config/          # Canonical Quarto configs (_quarto-{html,pdf,epub}-vol{1..4}.yml)
+├── config/          # Canonical Quarto configs (_quarto-{html,pdf,epub}-vol{1..4}.yml), shared/, taxonomy-scope.yml
+│   └── binder/      # Book-owned Binder config (binder.yaml), rules/, and baselines/ (see books/config/binder/README.md)
 ├── assets/          # Shared TikZ, CSS, and downloadable assets
 └── shared/          # Shared Lua filters, TeX templates, scripts, and partials
 ```
@@ -68,9 +69,9 @@ Run the one-time setup command from the repository root:
 ./binder/binder setup
 ```
 
-This installs the pre-commit hooks in `.pre-commit-config.yaml` (43 Binder-dispatched hooks covering BibTeX, cross-references, figure syntax, LEGO cells, formatting, EPUB source hygiene, and more) and runs `./binder/binder doctor` to verify Python, Quarto, LaTeX, Java/epubcheck, and other tooling.
+This installs the pre-commit hooks in `.pre-commit-config.yaml` (including the batched Binder formatter and validator hooks `book-format-all` and `book-check-all`, plus specialized hooks for BibTeX, images, EPUB source hygiene, and taxonomy) and runs `./binder/binder doctor` to verify Python, Quarto, LaTeX, Java/epubcheck, and other tooling.
 
-Every `book-check-*` hook invokes `./binder/binder check <group>` — the same commands you can run locally. See [BINDER.md](BINDER.md) for the full command reference and [BUILD.md](BUILD.md) for manual OS setup instructions.
+Every `book-*` hook invokes `./binder/binder` — the same commands you can run locally (`./binder/binder check <group>` or `./binder/binder check all --vol1`). See [BINDER.md](BINDER.md) for the full command reference, [BUILD.md](BUILD.md) for manual OS setup instructions, and [`books/config/binder/README.md`](../../books/config/binder/README.md) for book-owned editorial rules and baselines.
 
 If setup reports `pre-commit` is missing, install dependencies with `pip install -r requirements.txt` (in a virtual environment) and re-run `./binder/binder setup`.
 
@@ -112,7 +113,7 @@ Use Binder from the repository root (never invoke `quarto render` manually witho
 
 ```bash
 # Fast preview for a single chapter
-./binder/binder preview 01_introduction
+./binder/binder preview vol1/01_introduction
 
 # Fast single-chapter build while iterating
 ./binder/binder build html 01_introduction --vol1

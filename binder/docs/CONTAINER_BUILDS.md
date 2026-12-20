@@ -7,8 +7,8 @@ This document describes the containerized build system for MLSysBook that signif
 ## Architecture
 
 ### Container Strategy
-- **Linux builds**: Use pre-built container with all dependencies
-- **Windows builds**: Keep traditional approach (unchanged)
+- **Linux builds**: Use pre-built Ubuntu 24.04 container (`binder/docker/linux/Dockerfile`) with all dependencies
+- **Windows builds**: Use pre-built Windows Server 2022 container (`binder/docker/windows/Dockerfile`) with all dependencies
 - **Container registry**: GitHub Container Registry (ghcr.io)
 
 ### Performance Benefits
@@ -145,9 +145,8 @@ LC_ALL=en_US.UTF-8
 
 ### Potential Improvements
 1. **Multi-stage builds** for smaller images
-2. **Windows containers** for Windows builds
-3. **Layer optimization** for faster pulls
-4. **Parallel builds** for multiple formats
+2. **Layer optimization** for faster pulls
+3. **Parallel builds** for multiple formats
 
 ### Monitoring
 - Container build frequency
