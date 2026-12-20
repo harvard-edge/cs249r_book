@@ -367,6 +367,7 @@ class PlacementDramTiming:
     lpddr5 = Hardware.Tech.Memory.LPDDR5_6400  # category: datasheet (JESD209-5 via Ramulator 2.0 preset)
     orin_fsi_sram_mb = 3  # @nvidia2023drivefsi, shared SRAM
     axi_incr_beats = Hardware.Tech.Interconnect.AXI4.max_incr_burst_beats  # category: datasheet (registry; AMBA AXI4 INCR limit)
+    boundary_bytes = Hardware.Tech.Interconnect.AXI4.burst_boundary.to("byte").magnitude  # category: datasheet (registry; AXI4 4 KB rule)
     transaction_bytes = Scenarios.WarehouseSharedDieLoadedRead.transaction_bytes
     lpddr5_banks = lpddr5.banks  # category: datasheet (registry; bank-group mode, @steiner2022lpddr5)
     lpddr5_groups = lpddr5.bank_groups  # category: datasheet (registry; bank-group mode)
@@ -376,7 +377,7 @@ class PlacementDramTiming:
     bandwidth = RM.brain_soc.memory.bandwidth  # category: datasheet (registry, rounded)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    beat_bytes, remainder_bytes = divmod(transaction_bytes, axi_incr_beats)
+    beat_bytes, remainder_bytes = divmod(boundary_bytes, axi_incr_beats)
     banks_per_large_bank, merge_remainder = divmod(lpddr5_banks, large_banks)
     channel_bits = lpddr5.channel_width.to("bit").magnitude
     t_ck = lpddr5.t_ck.to(nanosecond)
@@ -409,6 +410,8 @@ class PlacementDramTiming:
     check(abs((bus_bandwidth / bandwidth).to("dimensionless").magnitude - 1) < 0.005, "Bus arithmetic matches the registry's rounded 204 GB/s.")
     check(orin_fsi_sram_mb == 3, "Table gives the island 3 MB")
     check(axi_incr_beats == 256, "Footnote gives a 256-beat INCR limit")
+    check(boundary_bytes == 4096, "Footnote: AXI4 bursts may not cross a 4,096-byte boundary")
+    check(transaction_bytes == boundary_bytes, "The scenario issues one transaction per boundary page")
     check(remainder_bytes == 0, "A full AXI burst must divide the page into whole-byte beats.")
     check(beat_bytes == 16, "The AXI example uses 16 bytes per beat.")
     check(lpddr5_banks == 16, "Prose specifies sixteen banks per channel")
@@ -417,6 +420,7 @@ class PlacementDramTiming:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     orin_fsi_sram_mb_str = fmt_int(orin_fsi_sram_mb)
     axi_incr_beats_str = fmt_int(axi_incr_beats)
+    boundary_bytes_str = fmt_int(boundary_bytes)
     beat_bytes_str = fmt_int(beat_bytes)
     banks_str = fmt_int(lpddr5_banks)
     banks_word_str = fmt_word(lpddr5_banks)
@@ -606,7 +610,7 @@ class PlacementLoadedRead:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(tile_bytes == 262144, "Prose: a weight tile occupies 262,144 bytes.")
     check(snapshot_bytes == 4096, "Prose: each sensor snapshot occupies 4,096 bytes.")
-    check(transaction_bytes == 4096, "Prose: the transaction size matches the 4,096-byte AXI boundary.")
+    check(transaction_bytes == PlacementDramTiming.boundary_bytes, "Prose: one transaction per AXI4 boundary page")
     check(result.queued_transactions == 88 and result.tile_transactions == 64, "88 queued transactions, 64 of them from one tile.")
     check(abs(bandwidth.to("GB/s").magnitude - 204.0) < 1e-9, "The application SoC's registry bandwidth is 204 GB/s.")
     check(abs(queue.magnitude - 1.8794) < 5e-4, "360,448 bytes at 204 GB/s plus three 37.5 ns conflicts is 1.879 µs.")
@@ -628,7 +632,6 @@ class PlacementLoadedRead:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tile_bytes_str = fmt_int(tile_bytes)
-    transaction_bytes_str = fmt_int(transaction_bytes)
     sense_str = fmt_latency(sense, unit=microsecond, precision=0)
     sense_us_str = fmt(sense.to(microsecond).magnitude, precision=0)
     compute_after_sense_str = fmt_latency(compute_after_sense, unit=microsecond, precision=0)
@@ -659,7 +662,7 @@ class PlacementLoadedRead:
 
 How long a safety read waits depends on transaction arbitration and DRAM scheduling. An accelerator moving weights in large `{python} PlacementLoadedRead.tile_bytes_str`-byte tiles generates discrete memory transactions across the internal system interconnect. The example assumes an arbiter that completes each granted burst before serving a different requester.[^fn-axi-burst-limits] Although bus protocols provide quality-of-service (QoS) priority signals (`ARQOS`), commodity memory controllers frequently treat these tags as advisory unless strict hardware priority bypass with bounded preemption latency is explicitly certified in register configurations. Whether an in-flight transfer can delay the urgent read, and whether queued tensor transactions can pass it, depends on the selected interconnect and arbiter. AXI burst limits alone do not establish a service-time or starvation bound.
 
-[^fn-axi-burst-limits]: **AXI4 (Advanced eXtensible Interface 4)**\index{Hardware!AXI4 burst limits}: Arm's AMBA on-chip bus protocol permits incrementing bursts of up to `{python} PlacementDramTiming.axi_incr_beats_str` beats and forbids any burst from crossing a `{python} PlacementLoadedRead.transaction_bytes_str`-byte address boundary. At a `{python} PlacementDramTiming.beat_bytes_str`-byte beat, one full burst is exactly one such page, which is why napkin math \ref{nbk-placement-loaded-read} splits a weight tile into one transaction per page. An urgent read that waits for the granted burst to finish, as this example assumes, is a property of the chosen arbiter, not an AXI guarantee.
+[^fn-axi-burst-limits]: **AXI4 (Advanced eXtensible Interface 4)**\index{Hardware!AXI4 burst limits}: Arm's AMBA on-chip bus protocol permits incrementing bursts of up to `{python} PlacementDramTiming.axi_incr_beats_str` beats and forbids any burst from crossing a `{python} PlacementDramTiming.boundary_bytes_str`-byte address boundary. At a `{python} PlacementDramTiming.beat_bytes_str`-byte beat, one full burst is exactly one such page, which is why napkin math \ref{nbk-placement-loaded-read} splits a weight tile into one transaction per page. An urgent read that waits for the granted burst to finish, as this example assumes, is a property of the chosen arbiter, not an AXI guarantee.
 
 To see where that service-time bound is decided, every memory request passes through four stages: the requester issues it, the interconnect arbiter grants it a slot, the memory controller queues it, and the target bank serves it. Each DRAM bank holds one open row in its **row buffer**. An LPDDR5 channel has `{python} PlacementDramTiming.banks_str` banks, divided into `{python} PlacementDramTiming.groups_str` bank groups at the higher data rates, or `{python} PlacementDramTiming.large_banks_str` larger banks, each formed by merging `{python} PlacementDramTiming.merge_word_str`, in an alternative mode [@steiner2022lpddr5]. A read to the open row (a *row hit*) needs only a column access. A read to a different row of the same bank (a *row conflict*) must first close the open row with a precharge ($\RowPrechargeTime$) and then open the new one with an activation ($\RowActivationDelay$). The memory standard sets a minimum time in nanoseconds for each step, `{python} PlacementDramTiming.t_min_str` ns for both, and the controller can only wait whole cycles of its command clock. At the `{python} PlacementDramTiming.data_rate_str` MT/s data rate of the machine's application SoC, that clock ticks every `{python} PlacementDramTiming.t_ck_str` ns, each step rounds up to `{python} PlacementDramTiming.n_rp_str` cycles, or `{python} PlacementDramTiming.t_rp_str` ns, and a conflict adds `{python} PlacementDramTiming.t_conflict_str` ns [@luo2024ramulator]. Bank-group spacing, refresh, and bus turnaround add further terms, which @sec-appendix-systems-dram treats.
 

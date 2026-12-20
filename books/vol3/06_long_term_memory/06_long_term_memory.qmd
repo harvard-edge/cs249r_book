@@ -763,24 +763,20 @@ $$ {#eq-vol3-pq-adc}
 
 @Eq-vol3-pq-adc transforms a bandwidth-bound $\EmbeddingDimension$-component distance computation into $\PqSubvectorCount$ single-byte reads and table lookups (the same additive decomposition replaces a $\EmbeddingDimension$-component dot product when the lookup table stores subvector inner products instead of squared distances). Because the lookup table is small enough to stay in processor cache, each scored vector costs $\PqSubvectorCount$ bytes of memory traffic instead of $\EmbeddingDimension\ElementStorageSize$, a reduction by the factor $\EmbeddingDimension\ElementStorageSize/\PqSubvectorCount$ in exactly the term that bounded the exact scan. The parameter $\ProbedCellCount$ balances recall against the number of cells scanned, while the subvector count $\PqSubvectorCount$ trades distance fidelity against bytes per code. Systems commonly recover distance accuracy by re-scoring a short candidate list against full-precision vectors stored on secondary media or remote memory. The same design scales to billions of vectors on accelerators [@johnson2019billion]. The quantization codebooks and coarse centroids, however, are calibrated on the vector distribution present during index construction. As the corpus drifts or the embedding model changes, quantization error grows until the index is retrained.
 
-::: {#fig-vol3-ivf-pq fig-env="figure" fig-pos="htb" fig-cap="**IVF-PQ Build and Query**: At build time each stored vector is split into $\PqSubvectorCount = 64$ subvectors, each replaced by the one-byte index of its nearest centroid in that subspace's codebook, and the code is appended to the inverted list of its nearest coarse cell. At query time the full-precision query selects the $\ProbedCellCount$ nearest cells, fills a table of squared distances to every subspace centroid, and scores each stored code with $\PqSubvectorCount$ table lookups. Sizes follow the 10-million-vector corpus of napkin math \ref{nbk-06-memory-bandwidth-and-latency-floor}." fig-alt="Three tiers. The top band, labeled build, shows the stored vector x of 768 FP16 dimensions as a bar of 64 subvector segments with segment j highlighted; an arrow leads down to codebook j, a row of centroid squares with one highlighted, and a second arrow labeled c j leads down to the matching cell of the code for x, a short, thin row of 64 one-byte indices, much smaller than the vector bar, whose cell j sits directly below subvector j, noted as 24 times fewer bytes than the FP16 vector. An arrow appends the code to cell C. The middle row shows inverted lists for cells 1 through 4 and cell C, each holding short code entries, with cells 3 and C shaded blue; a key swatch below the cells labels the blue shading probed: n probe nearest to q. The bottom band, labeled query, shows query q in full precision, choose cells, a lookup-table grid labeled LUT j, c of 64 by 256 squared distances with one cell highlighted per row, and score each code as the sum over j of LUT j, c j with 64 lookups and adds; an arrow labeled scan codes runs from cell C into the scoring box."}
-![](images/svg/episodic_ivf_pq.svg)
-:::
-
 ```{python}
 #| echo: false
 #| label: lego-06-ann-footprint
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ ANN INDEX FOOTPRINT
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-vol3-ann-tradeoffs and the cost line before it.
+# │ Context: @fig-vol3-ivf-pq caption, @tbl-vol3-ann-tradeoffs, and the cost line before it.
 # │ Goal: Size HNSW links and PQ codes for the exact-scan notebook's corpus.
 # │ Show: 2.56 GB of links beside 15.36 GB of vectors; 0.64 GB of codes (24x).
 # │ How: Stipulated M=32 links of 8 bytes; m=64 one-byte PQ subcodes.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import GB, KB
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_multiple, fmt_word
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_memory, fmt_multiple, fmt_word
 
 class AnnFootprint:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -813,6 +809,7 @@ class AnnFootprint:
     check(abs(graph.to(GB).magnitude - 2.56) < 1e-9, "graph links")
     check(abs(codes.to(GB).magnitude - 0.64) < 1e-9, "PQ codes")
     check(ratio == 24, "FP16 vectors to PQ codes")
+    check(pq_subvectors == 64 and code_bytes_per_sub.to("byte").magnitude == 1, "Caption and alt: 64 one-byte subcodes")
     check(abs(lut.magnitude - 65.536) < 1e-9, "lookup table size (64 x 256 x 4 bytes)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -822,11 +819,17 @@ class AnnFootprint:
     link_width_word_str = fmt_word(link_width)
     total_hnsw_str = fmt_memory(raw + graph, unit=GB, precision=2)
     code_str = fmt_int(pq_subvectors)
+    pq_count_math = fmt_math(rf"\PqSubvectorCount = {pq_subvectors}")
+    code_byte_word_str = fmt_word(code_bytes_per_sub.to("byte").magnitude)
     sub_dim_str = fmt_int(sub_dim)
     codes_str = fmt_memory(codes, unit=GB, precision=2)
     ratio_mult_str = fmt_multiple(ratio, precision=0)
     lut_str = fmt_memory(lut, unit=KB, precision=1)
 ```
+
+::: {#fig-vol3-ivf-pq fig-env="figure" fig-pos="htb" fig-cap="**IVF-PQ Build and Query**: At build time each stored vector is split into `{python} AnnFootprint.pq_count_math` subvectors, each replaced by the `{python} AnnFootprint.code_byte_word_str`-byte index of its nearest centroid in that subspace's codebook, and the code is appended to the inverted list of its nearest coarse cell. At query time the full-precision query selects the $\ProbedCellCount$ nearest cells, fills a table of squared distances to every subspace centroid, and scores each stored code with $\PqSubvectorCount$ table lookups. Sizes follow the 10-million-vector corpus of napkin math \ref{nbk-06-memory-bandwidth-and-latency-floor}." fig-alt="Three tiers. The top band, labeled build, shows the stored vector x of 768 FP16 dimensions as a bar of 64 subvector segments with segment j highlighted; an arrow leads down to codebook j, a row of centroid squares with one highlighted, and a second arrow labeled c j leads down to the matching cell of the code for x, a short, thin row of 64 one-byte indices, much smaller than the vector bar, whose cell j sits directly below subvector j, noted as 24 times fewer bytes than the FP16 vector. An arrow appends the code to cell C. The middle row shows inverted lists for cells 1 through 4 and cell C, each holding short code entries, with cells 3 and C shaded blue; a key swatch below the cells labels the blue shading probed: n probe nearest to q. The bottom band, labeled query, shows query q in full precision, choose cells, a lookup-table grid labeled LUT j, c of 64 by 256 squared distances with one cell highlighted per row, and score each code as the sum over j of LUT j, c j with 64 lookups and adds; an arrow labeled scan codes runs from cell C into the scoring box."}
+![](images/svg/episodic_ivf_pq.svg)
+:::
 
 Sizing both designs for the `{python} AnnFootprint.vectors_millions_str`-million-vector corpus of napkin math \ref{nbk-06-memory-bandwidth-and-latency-floor} shows what each one costs in memory. With `{python} AnnFootprint.links_str` `{python} AnnFootprint.link_width_word_str`-byte links per node, an HNSW graph adds `{python} AnnFootprint.graph_str` of edge topology to `{python} VectorScanLatencyFloor.footprint_str` of vectors. Because greedy routing traverses arbitrary graph links, memory access patterns are dominated by dependent random reads, requiring both the graph and the vectors to remain memory-resident. Product quantization with `{python} AnnFootprint.code_str` subvectors of `{python} AnnFootprint.sub_dim_str` dimensions stores `{python} AnnFootprint.codes_str` of codes, `{python} AnnFootprint.ratio_mult_str` smaller than the FP16 vectors, and its per-query lookup table occupies only `{python} AnnFootprint.lut_str`. @Tbl-vol3-ann-tradeoffs sets the three designs side by side.
 

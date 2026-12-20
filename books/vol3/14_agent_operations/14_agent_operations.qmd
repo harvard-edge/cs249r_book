@@ -198,7 +198,7 @@ Once intervals and dependencies are aligned, engineers measure the critical path
 # │          benchmark data.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import second, Scenarios
-from mlsysim.fmt import fmt_text, fmt, fmt_int, fmt_qty, check
+from mlsysim.fmt import MarkdownStr, fmt_text, fmt, fmt_int, fmt_qty, check
 
 class ObservedCriticalPath:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -240,6 +240,7 @@ class ObservedCriticalPath:
     check(abs(saving_s - 4.0) < 1e-9, "Saving limited by the other branch")
     check(set(trial.depends_on.get("lint", ())) == {"propose"}, "Prose: Lint depends on the proposal alone")
     check(faster_test_s < lint_s, "Prose: Lint alone limits the optimized parallel stage")
+    check(abs(tests_s - 6.0) < 1e-9 and abs(lint_s - 2.0) < 1e-9, "Intervention: 6.0 s tests and 2.0 s lint")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Every export is consumed below.
@@ -253,6 +254,9 @@ class ObservedCriticalPath:
     accounted_str = fmt_qty(accounted_s * second, second, precision=1)
     gap_str = fmt_qty(gap_s * second, second, precision=1)
     faster_str = fmt_qty(faster_test_s * second, second, precision=0)
+    # One decimal to match the span intervals; fmt refuses integer-like values at precision 1.
+    tests_str = MarkdownStr(f"{tests_s:.1f} s")
+    lint_str = MarkdownStr(f"{lint_s:.1f} s")
     changed_accounted_str = fmt_qty(changed_accounted_s * second, second, precision=1)
     changed_str = fmt_qty(changed_s * second, second, precision=1)
     saving_str = fmt_qty(saving_s * second, second, precision=0)
@@ -285,7 +289,7 @@ In Panel A, the synchronization join prevents a faster lint check from shortenin
 
 **Math**: Adding all leaf durations yields `{python} ObservedCriticalPath.leaf_sum_str`, an overestimate that double-counts concurrent execution during the validation phase. Following the path through retrieval, planning, the longer check (targeted tests), and synthesis, which counts the overlapping checks once, explains `{python} ObservedCriticalPath.accounted_str`. The remaining `{python} ObservedCriticalPath.gap_str` occurs between the completion of the slowest check and the dispatch of the final synthesis call. Because the trace lacks instrumentation for intermediate runtime bookkeeping, prompt serialization, or context collation, this duration remains unattributed. An unmeasured interval highlights a boundary where instrumentation must be refined rather than evidence of worker idle time.
 
-**Intervention**: Suppose an optimization accelerates the targeted test suite from 6.0 s down to `{python} ObservedCriticalPath.faster_str` while all other components remain unchanged. Because the static lint check requires 2.0 s, lint replaces the test suite as the bottleneck on the parallel branch. Recomputing the recorded-span critical path lowers it from `{python} ObservedCriticalPath.accounted_str` to `{python} ObservedCriticalPath.changed_accounted_str`; assuming the `{python} ObservedCriticalPath.gap_str` unattributed gap stays unchanged yields `{python} ObservedCriticalPath.changed_str` for the total segment, an overall elapsed reduction of `{python} ObservedCriticalPath.saving_str`.
+**Intervention**: Suppose an optimization accelerates the targeted test suite from `{python} ObservedCriticalPath.tests_str` down to `{python} ObservedCriticalPath.faster_str` while all other components remain unchanged. Because the static lint check requires `{python} ObservedCriticalPath.lint_str`, lint replaces the test suite as the bottleneck on the parallel branch. Recomputing the recorded-span critical path lowers it from `{python} ObservedCriticalPath.accounted_str` to `{python} ObservedCriticalPath.changed_accounted_str`; assuming the `{python} ObservedCriticalPath.gap_str` unattributed gap stays unchanged yields `{python} ObservedCriticalPath.changed_str` for the total segment, an overall elapsed reduction of `{python} ObservedCriticalPath.saving_str`.
 
 **Systems insight**: A performance optimization on a parallel execution branch yields wall-clock returns only up to the duration gap to the next-longest concurrent path. Accelerating the test suite by `{python} ObservedCriticalPath.reduction_str` yields only `{python} ObservedCriticalPath.saving_str` of end-to-end savings because static linting immediately becomes the new critical-path limiter. Systems architects must recompute the critical path across the entire dependency graph before estimating the value of an optimization. Theoretical speedups must also be verified empirically in controlled trials; real-world optimizations can shift resource contention, alter cache locality, change garbage collection pressure, or elicit different token generation lengths from the model.
 
