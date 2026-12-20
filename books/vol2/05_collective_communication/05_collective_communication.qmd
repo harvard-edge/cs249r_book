@@ -136,7 +136,7 @@ For the initial gradient budget, consider a ring schedule: each worker passes te
 ***Gradient synchronization***\index{Gradient synchronization!definition} is the collective communication step in synchronous data-parallel training in which every worker contributes its locally computed gradient tensor to an aggregate reduction, then receives the same reduced result so all model replicas apply an identical update.
 
 1.  **Significance**: Communicating all gradients of a 70B-parameter model in BF16 gives a `{python} GradSyncSignificance.gradient_gb_str` logical payload per replica per step. As a communication-only baseline, suppose every rank reduces that complete buffer. A ring across `{python} GradSyncSignificance.n_gpus_str` at `{python} GradSyncSignificance.beta_gb_per_s_str` per link has a bandwidth budget of approximately `{python} GradSyncSignificance.ring_operands_math` $\approx$ `{python} GradSyncSignificance.ring_time_s_str` of transfer per step. Model partitioning shrinks each rank's share of that buffer, and only the portion of $\CommunicationTime(\DeviceCount)$ left exposed after overlap adds to step time in the Fleet Law (@eq-fleet-law).
-2.  **Distinction**: Unlike a parameter server, which concentrates every worker's gradient at a central aggregator, ring AllReduce spreads the exchange so that each worker sends $2 \times (\DeviceCount-1)/\DeviceCount\times \CollectivePayloadSize$ bytes per step, approaching $2\CollectivePayloadSize$ however large the cluster grows (@sec-communication-collective-operations-naive-vs-optimal develops the comparison).
+2.  **Distinction**: Unlike a parameter server, which concentrates every worker's gradient at a central aggregator, ring AllReduce spreads the exchange of an $\CollectivePayloadSize$-byte gradient so that each worker sends $2 \times (\DeviceCount-1)/\DeviceCount \times \CollectivePayloadSize$ bytes per step, approaching $2\CollectivePayloadSize$ however large the cluster grows (@sec-communication-collective-operations-naive-vs-optimal develops the comparison).
 3.  **Common pitfall**: A frequent misconception is that ring AllReduce makes every worker exchange data with every other worker. In ring AllReduce, each worker communicates with neighbors according to a schedule, and the per-node communication volume is approximately constant as the cluster grows. The scaling pressure comes from latency steps, topology, and the gradient volume per step, not from every worker opening a distinct stream to every other worker.
 
 :::
@@ -2005,7 +2005,7 @@ Training frameworks decide which payloads reach that analysis. PyTorch Distribut
 # │          supplies the full BF16 gradient.
 # └─────────────────────────────────────────────────────────────────────────────
 import math
-from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_memory, fmt_multiple, fmt_percent, fmt_qty_range, fmt_time
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_memory, fmt_multiple, fmt_params, fmt_percent, fmt_qty_range, fmt_time
 from mlsysim import Scenarios
 from mlsysim.core.units import BYTES_FP16, GB, MB, microsecond, param, second
 
@@ -2058,7 +2058,7 @@ class RingVsTree:
     ddp_bucket_mb_str = fmt_memory(ddp_bucket, unit=MB, precision=0, commas=False)
     fused_bucket_range_str = fmt_qty_range(fused_bucket_low, fused_bucket_high, MB, precision=0, commas=False)
     full_bf16_gradient_gb_str = fmt_memory(full_bf16_gradient, unit=GB, precision=0, commas=False)
-    llama_70b_param_str = fmt_count(llama_70b.parameters.to(param).magnitude, scale="B", precision=0, commas=False, label="parameter")
+    llama_70b_param_str = fmt_params(llama_70b.parameters, scale="B", precision=0, commas=False)
     N_str = fmt(N, precision=0, commas=False)
     tree_win_margin_pct_str = fmt_percent(round(tree_win_margin_pct) / 100, precision=0, commas=False, style='prose')
     ring_excess_lat_us_str = fmt_time(ring_excess_lat, unit=microsecond, precision=0)
@@ -2113,7 +2113,7 @@ Tree wins, but only by `{python} RingVsTree.tree_win_margin_pct_str`. For this `
 
 :::
 
-The crossover point sits inside the range that gradient reductions can traverse as bucket sizes change. In this example, the `{python} RingVsTree.M_mb_str` AllReduce lies near crossover, whereas a `{python} RingVsTree.ddp_bucket_mb_str` DDP bucket is already above it. A fused bucket of `{python} RingVsTree.fused_bucket_range_str` or the full `{python} RingVsTree.full_bf16_gradient_gb_str` BF16 gradient of a `{python} RingVsTree.llama_70b_param_str` model favors Ring over the simple Tree model even more strongly. These conclusions apply to the stated AllReduce configuration. An MoE token-routing payload of the same size still requires an AllToAll schedule, and optimized tree or hierarchical implementations require their own cost comparison.
+The crossover point sits inside the range that gradient reductions can traverse as bucket sizes change. In this example, the `{python} RingVsTree.M_mb_str` AllReduce lies near crossover, whereas a `{python} RingVsTree.ddp_bucket_mb_str` DDP bucket is already above it. A fused bucket of `{python} RingVsTree.fused_bucket_range_str` or the full `{python} RingVsTree.full_bf16_gradient_gb_str` BF16 gradient of a `{python} RingVsTree.llama_70b_param_str`-parameter model favors Ring over the simple Tree model even more strongly. These conclusions apply to the stated AllReduce configuration. An MoE token-routing payload of the same size still requires an AllToAll schedule, and optimized tree or hierarchical implementations require their own cost comparison.
 
 ::: {#chk-collective-communication-allreduce-algorithm-selection .callout-checkpoint title="AllReduce algorithm selection"}
 
@@ -3018,11 +3018,11 @@ NVIDIA designed the DGX node and rail layout together so that Phase 2 of hierarc
 ↪ How the scheduler places a job's gangs on the topology hierarchy so that its collectives stay on fast links is developed in @sec-fleet-orchestration-topology-aware.
 :::
 
-Hierarchical execution and topology-aware routing connect the cost model to a physical placement. The $\MessageStartupLatency$-$\LinkBandwidth$ terms estimate the service required by each scheduled exchange; hierarchy redistributes work across fabric tiers, and rail alignment can balance corresponding-shard traffic across independent ports. None removes shared-capacity limits. Measured collective duration must confirm that the intended placement shortens the dependency path before the design is accepted.
+Hierarchical execution and topology-aware routing connect the $\MessageStartupLatency$-$\LinkBandwidth$ cost model to physical placement. Hierarchy redistributes work across fabric tiers, in-network reduction trims upper-tier traffic, and rail alignment balances corresponding-shard flows across independent ports, although none removes shared-capacity limits. All three designs were also built for AllReduce's uniform payload and shared schedule, leaving open how fabrics handle destination-specific exchanges in which every rank sends distinct data to different peers.
 
 ## AllToAll Exchanges at Scale {#sec-communication-alltoall}
 
-Hierarchy, in-network reduction, and rail alignment were all developed for AllReduce, whose uniform payload lets every rank follow the same schedule. In a mixture-of-experts model with 64 experts distributed across 8 GPUs (8 experts per GPU), or in the sharded embedding tables of @tbl-parallelism-communication-mapping, a gating network or lookup table assigns each input to a specific destination rank. Tokens assigned to remote GPUs must physically cross the fabric before expert computation can proceed and return afterward, breaking AllReduce's symmetry so the exchange finishes only when its slowest path completes.
+In a mixture-of-experts model with 64 experts distributed across 8 GPUs (8 experts per GPU), or in the sharded embedding tables of @tbl-parallelism-communication-mapping, a gating network or lookup table assigns each input to a specific destination rank. Tokens assigned to remote GPUs must physically cross the fabric before expert computation can proceed and return afterward, breaking AllReduce's symmetry so the exchange finishes only when its slowest path completes.
 
 :::: {#psp-collective-communication-alltoall-vs-allreduce-why-scale-differs .callout-perspective title="AllToAll vs. AllReduce: Why scale differs"}
 
@@ -3160,7 +3160,7 @@ If serialized: `{python} MoeAllToAll.remote_gpus_str` $\times$ `{python} MoeAllT
 
 ### Dynamic routing and expert imbalance in MoE AllToAll {#sec-collective-communication-moe-dynamic-routing}
 
-The worked trace in napkin math \ref{nbk-collective-communication-alltoall-moe-token-routing} assumes that each source routes an equal share of its tokens to every expert. Equal totals per expert alone would also allow each GPU to process all its tokens locally. In production MoE models, routing decisions are dynamic and data-dependent. The exchange keeps its two-phase shape, but its buffer sizes, its slowest receiver, and its load on the fabric all become functions of the routing distribution. The hierarchy just developed for AllReduce reappears as one of the schedules that can contain them.
+The worked trace in napkin math \ref{nbk-collective-communication-alltoall-moe-token-routing} assumes that each source routes an equal share of its tokens to every expert. In production MoE models, however, routing decisions are dynamic and data-dependent. The exchange keeps its two-phase shape, but its buffer sizes, its slowest receiver, and its load on the fabric all become functions of the routing distribution. The hierarchy just developed for AllReduce reappears as one of the schedules that can contain them.
 
 Each MoE layer performs two exchanges. In an MoE transformer layer with $\ExpertCount$ experts distributed across $\DeviceCount$ ranks ($\ExpertCount/\DeviceCount$ experts per rank), each rank holds a local batch of $\LocalTokenCount$ tokens whose activations ($\LayerInputVector\in \mathbb{R}^{\HiddenDimension}$, where $\HiddenDimension$ is the model's hidden dimension) a gating router assigns to top-$\RoutedExpertCount$ experts. During token dispatch\index{AllToAll!dispatch phase}, each rank partitions its $\LocalTokenCount$ activation vectors by destination rank and executes an AllToAll collective (or variable-size `AllToAllv`\index{AllToAll!variable-size AllToAllv}) according to the routing matrix\index{AllToAll!routing matrix}. After each rank runs its local expert feed-forward networks (FFNs), the token combine\index{AllToAll!combine phase} phase executes a second AllToAll to return the processed vectors to their originating ranks for gate-weighted recombination.
 
@@ -3259,7 +3259,7 @@ Together, small-chunk fragmentation and expert skew explain why a flat, fixed-si
 
 | **Schedule**                                                            | **When it fits**                                                                                                              | **Cost exposed**                                                                                                                                                  |
 |:------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Direct pairwise exchange**\index{AllToAll!pairwise exchange schedule} | Balanced, coarse per-peer chunks on a small or full-bisection process group                                                   | Each rank injects directly to its peers; fine granularity repeats startup and scheduling cost, while oversubscription can bind the bisection                      |
+| **Direct pairwise exchange**\index{AllToAll!pairwise exchange schedule} | Balanced, coarse per-peer chunks on a small or full-bisection process group                                                   | Each rank injects directly to its peers; fine granularity repeats startup and scheduling cost, while oversubscription can limit the bisection                     |
 | **Hierarchical/coalesced exchange**                                     | Many small remote chunks across multi-GPU nodes or rails; pack by remote node, exchange aggregates, then redistribute locally | Coalescing amortizes inter-node startups and respects fast local links, but adds packing, local copies, synchronization, and temporary buffers                    |
 | **Variable-size exchange**                                              | Token or embedding counts differ by destination and padding to the maximum count would waste substantial bandwidth            | Explicit counts and displacements avoid padding, but count exchange and irregular transfers add control overhead; the hottest receiver still sets completion time |
 
@@ -3478,7 +3478,7 @@ Across quantization, sparsification, error feedback, and 1-bit Adam, greater byt
 | **Top-k (1%) + Error FB** | At most 50$\times$ | At most 25$\times$ | Depends on sparsity and residual control | Cross-data-center training     |
 | **1-bit + Error FB**      | At most 32$\times$ | At most 16$\times$ | Requires compression-aware optimization  | Extreme bandwidth constraints  |
 
-: **Gradient Compression Methods**: Encoded-payload ratios relative to an FP32 payload, as the literature quotes them, and relative to the BF16 payload this chapter's examples use. Top-k assumes FP32 values and 32-bit indices in both columns; quantization scales and other metadata reduce the stated upper bounds. No method has a fixed convergence penalty across workloads. The right choice depends on whether bandwidth or convergence speed is the binding constraint; evaluate the complete time to the same quality target, including encoding and any additional training steps. {#tbl-gradient-compression-methods}
+: **Gradient Compression Methods**: Encoded-payload ratios relative to an FP32 payload, as the literature quotes them, and relative to the BF16 payload this chapter's examples use. Top-k assumes FP32 values and 32-bit indices in both columns; quantization scales and other metadata reduce the stated upper bounds. No method has a fixed convergence penalty across workloads. The right choice depends on whether bandwidth or convergence speed is the limiting constraint; evaluate the complete time to the same quality target, including encoding and any additional training steps. {#tbl-gradient-compression-methods}
 
 #### Decision criteria for gradient compression {#sec-collective-communication-use-compression-8519}
 
