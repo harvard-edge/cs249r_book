@@ -110,7 +110,35 @@ The governing failure mode is that one slow participant paces the whole collecti
 
 ### Fleet-scale ML systems engineering {#sec-appdx-c3-taxonomy-triple-intersection}
 
-Partitioning a 405-billion-parameter model across 16,384 GPUs requires fitting shard states into high-bandwidth memory (HBM) ($\FleetComputeTaxonomyAxis$), matching tensor and pipeline traffic to intra-node NVLink and inter-node InfiniBand bandwidths ($\FleetCommunicationTaxonomyAxis$), and keeping pipeline bubbles and checkpoint stalls from consuming wall-clock time ($\FleetCoordinationTaxonomyAxis$). At the center ($\FleetComputeTaxonomyAxis\cap \FleetCommunicationTaxonomyAxis\cap \FleetCoordinationTaxonomyAxis$), all three constraints converge simultaneously. This is the discipline of **fleet-scale ML systems engineering**\index{Fleet-scale ML systems engineering!appendix refresher}. Systems engineers at this center do not optimize a single accelerator or a single network switch; they manage the trade-offs of the distributed machine as an integrated whole. The central engineering challenges encompass three coupled design problems:
+```{python}
+#| echo: false
+#| label: c3-fleet-partitioning
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLEET PARTITIONING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-c3-taxonomy-triple-intersection
+# │ Goal:    Set the scale of the partitioning example.
+# │ Show:    Model size in billions of parameters and training GPU count.
+# │ How:     Read both quantities from the Llama 3 model registry.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Models
+from mlsysim.fmt import check, fmt_int
+
+class C3Partitioning:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    model = Models.Language.Llama3_405B
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    params_b = model.parameters.to("param").magnitude / 1e9
+    gpus = model.training_accelerators_ref.to("count").magnitude
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(params_b == 405, "Prose: the model has 405 billion parameters")
+    check(gpus == 16_384, "Prose: training spans 16,384 GPUs")
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    params_str = fmt_int(params_b)
+    gpus_str = fmt_int(gpus)
+```
+
+Partitioning a `{python} C3Partitioning.params_str`-billion-parameter model across `{python} C3Partitioning.gpus_str` GPUs requires fitting shard states into high-bandwidth memory (HBM) ($\FleetComputeTaxonomyAxis$), matching tensor and pipeline traffic to intra-node NVLink and inter-node InfiniBand bandwidths ($\FleetCommunicationTaxonomyAxis$), and keeping pipeline bubbles and checkpoint stalls from consuming wall-clock time ($\FleetCoordinationTaxonomyAxis$). At the center ($\FleetComputeTaxonomyAxis\cap \FleetCommunicationTaxonomyAxis\cap \FleetCoordinationTaxonomyAxis$), all three constraints converge simultaneously. This is the discipline of **fleet-scale ML systems engineering**\index{Fleet-scale ML systems engineering!appendix refresher}. Systems engineers at this center do not optimize a single accelerator or a single network switch; they manage the trade-offs of the distributed machine as an integrated whole. The central engineering challenges encompass three coupled design problems:
 
 -  **4D parallelism co-design**: Balancing data parallelism (DP), tensor parallelism (TP), pipeline parallelism (PP), and expert parallelism (EP) so that memory consumption fits within accelerator HBM ($\FleetComputeTaxonomyAxis$), high-frequency communications map to intra-node NVLink and low-frequency communications map to inter-node fabrics ($\FleetCommunicationTaxonomyAxis$), and pipeline bubbles and barrier dependencies are minimized ($\FleetCoordinationTaxonomyAxis$).
 -  **Memory sharding vs. communication volume**: Frameworks like PyTorch FSDP2 and DeepSpeed ZeRO-3 eliminate memory redundancy ($\FleetComputeTaxonomyAxis$) by partitioning model states across workers, but pay for it with repeated AllGather communication ($\FleetCommunicationTaxonomyAxis$) and state coordination metadata ($\FleetCoordinationTaxonomyAxis$).
@@ -156,7 +184,7 @@ When storage latency stalls a training run, profilers identify the symptom not a
 from mlsysim import *
 from mlsysim.core.units import *
 
-from mlsysim.fmt import fmt
+from mlsysim.fmt import check, fmt_percent
 
 class C3TrafficLight:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -171,13 +199,19 @@ class C3TrafficLight:
         round(100 * Literature.Training.MfuLow) < round(100 * Literature.Training.MfuHigh),
         "Prose: the yellow MFU interval has distinct ordered endpoints",
     )
-    check(round(comm_low_pct) == 20, "Prose: comm_low_pct sets the printed 20% boundary")
-    check(round(comm_high_pct) == 40, "Prose: comm_high_pct sets the printed 40% boundary")
-    check(round(goodput_low_pct) == 75, "Prose: goodput_low_pct sets the printed 75% boundary")
-    check(round(goodput_high_pct) == 90, "Prose: goodput_high_pct sets the printed 90% boundary")
+    check(comm_low_pct == 20, "Prose: comm_low_pct sets the printed 20% boundary")
+    check(comm_high_pct == 40, "Prose: comm_high_pct sets the printed 40% boundary")
+    check(goodput_low_pct == 75, "Prose: goodput_low_pct sets the printed 75% boundary")
+    check(goodput_high_pct == 90, "Prose: goodput_high_pct sets the printed 90% boundary")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mfu_low_pct_str = fmt_percent(Literature.Training.MfuLow, precision=0, commas=False, style='symbol')
     mfu_high_pct_str = fmt_percent(Literature.Training.MfuHigh, precision=0, commas=False, style='symbol')
+    comm_low_pct_str = fmt_percent(comm_low_pct / 100, precision=0, commas=False, style='symbol')
+    comm_high_pct_str = fmt_percent(comm_high_pct / 100, precision=0, commas=False, style='symbol')
+    comm_low_str = fmt_percent(comm_low_pct / 100, precision=0, commas=False, style='number')
+    goodput_low_pct_str = fmt_percent(goodput_low_pct / 100, precision=0, commas=False, style='symbol')
+    goodput_high_pct_str = fmt_percent(goodput_high_pct / 100, precision=0, commas=False, style='symbol')
+    goodput_low_str = fmt_percent(goodput_low_pct / 100, precision=0, commas=False, style='number')
 ```
 
 In the middle of a production incident, fast heuristics narrow the search space before a profiler is needed. The traffic-light thresholds and priority rules that follow provide that first line of defense.
@@ -186,11 +220,11 @@ In the middle of a production incident, fast heuristics narrow the search space 
 
 Each C$^3$ axis has one headline metric, and its value against two thresholds sorts the axis into green, yellow, or red (@tbl-c3-traffic-light). Comparing observed MFU, communication fraction, and runtime goodput against these bands immediately isolates which subsystem warrants a deeper trace.
 
-| **C$^3$ axis**    | **Green (healthy)**                                | **Yellow (investigate)**                                                                  | **Red (bottleneck)**                              |
-|:------------------|:---------------------------------------------------|:------------------------------------------------------------------------------------------|:--------------------------------------------------|
-| **Compute**       | MFU $>$ `{python} C3TrafficLight.mfu_high_pct_str` | MFU `{python} C3TrafficLight.mfu_low_pct_str`--`{python} C3TrafficLight.mfu_high_pct_str` | MFU $<$ `{python} C3TrafficLight.mfu_low_pct_str` |
-| **Communication** | Comm fraction $<$ 20%                              | Comm fraction 20--40%                                                                     | Comm fraction $>$ 40%                             |
-| **Coordination**  | Runtime goodput $>$ 90%                            | Runtime goodput 75--90%                                                                   | Runtime goodput $<$ 75%                           |
+| **C$^3$ axis**    | **Green (healthy)**                                                | **Yellow (investigate)**                                                                                  | **Red (bottleneck)**                                              |
+|:------------------|:-------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------|
+| **Compute**       | MFU $>$ `{python} C3TrafficLight.mfu_high_pct_str`                 | MFU `{python} C3TrafficLight.mfu_low_pct_str`--`{python} C3TrafficLight.mfu_high_pct_str`                 | MFU $<$ `{python} C3TrafficLight.mfu_low_pct_str`                 |
+| **Communication** | Comm fraction $<$ `{python} C3TrafficLight.comm_low_pct_str`       | Comm fraction `{python} C3TrafficLight.comm_low_str`--`{python} C3TrafficLight.comm_high_pct_str`         | Comm fraction $>$ `{python} C3TrafficLight.comm_high_pct_str`     |
+| **Coordination**  | Runtime goodput $>$ `{python} C3TrafficLight.goodput_high_pct_str` | Runtime goodput `{python} C3TrafficLight.goodput_low_str`--`{python} C3TrafficLight.goodput_high_pct_str` | Runtime goodput $<$ `{python} C3TrafficLight.goodput_low_pct_str` |
 
 : **C$^3$ Traffic Light**: Quick triage thresholds for fleet-scale diagnosis. Green means the axis is healthy; yellow means it deserves investigation; red means it is the likely bottleneck. These thresholds assume well-optimized large-model training on current-generation hardware. {#tbl-c3-traffic-light}
 
@@ -273,7 +307,7 @@ class C3CaseStudies:
         case2_scaling_efficiency * (1 - 0.20) / case2_compute_fraction > (1 + case2_scaling_efficiency) / 2,
         "Prose: Case 2 at 20% communication regains over half the scaling gap",
     )
-    check(case3_comm_fraction < 0.20, "Prose: Case 3 communication stays below the yellow threshold")
+    check(case3_comm_fraction < C3TrafficLight.comm_low_pct / 100, "Prose: Case 3 communication stays below the yellow threshold")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     case1_n_gpus_str = fmt(case1_n_gpus, precision=0)
@@ -445,7 +479,7 @@ Once profiling tools supply the raw counters, three fleet-level efficiency ratio
 |:------------------|:---------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------:|:--------------------------------------------------------------:|:-----------------------------------------------------------:|
 | **Compute**       |                    **MFU**                    |                   $\frac{\UsefulModelFlops}{\DeviceCount\PeakRate \times \DistributedStepTime}$                   |           $<$ `{python} C3Scorecard.mfu_low_pct_str`           |         $>$ `{python} C3Scorecard.mfu_high_pct_str`         |
 | **Communication** | **Scaling efficiency** ($\ScalingEfficiency$) |                       $\frac{\SingleDeviceRunTime}{\DeviceCount\times \MultiDeviceRunTime}$                       | $<$ `{python} C3Scorecard.eff_8192_pct_str` (8,192-GPU anchor) | $>$ `{python} C3Scorecard.eff_256_pct_str` (256-GPU anchor) |
-| **Coordination**  |    **Runtime goodput** ($\RuntimeGoodput$)    | $\frac{\UsefulTrainingTime}{\AllocatedWallTime}$, retained steps at the job's fault-free step rate over held time |                            $<$ 75%                             |                           $>$ 90%                           |
+| **Coordination**  |    **Runtime goodput** ($\RuntimeGoodput$)    | $\frac{\UsefulTrainingTime}{\AllocatedWallTime}$, retained steps at the job's fault-free step rate over held time |       $<$ `{python} C3TrafficLight.goodput_low_pct_str`        |      $>$ `{python} C3TrafficLight.goodput_high_pct_str`     |
 
 : **The C$^3$ Efficiency Rubric**: Use these three numbers to characterize fleet health. The MFU denominator uses aggregate fleet peak, written as $\DeviceCount\PeakRate$ when $\PeakRate$ is a per-device value. These illustrative thresholds guide investigation; passing all three does not prove that inexpensive optimizations are exhausted. {#tbl-c3-scorecard tbl-colwidths="[16,21,29,17,17]"}
 

@@ -1262,17 +1262,129 @@ Evaluation must distinguish task performance from agreement with the victim. A s
 
 Query access can also expose internal parameters rather than only supply examples for a surrogate. In their paper, @carlini2024stealing show how to reconstruct the final embedding projection matrix of OpenAI's `ada` and `babbage` models, and to recover the hidden dimensionality (and estimate the cost of full matrix recovery) for `gpt-3.5-turbo`, using only public API access. That final projection maps a hidden state vector to a much larger token vocabulary, so every output logit vector lies in a linear subspace whose rank equals the model's hidden dimension. Collecting logit vectors across enough varied prompts until new responses become linearly dependent on earlier ones reveals where the rank saturates and recovers the hidden dimensionality. For the smaller models, solving for a basis of that subspace replicates the weight matrix up to affine transformations, because the logits alone cannot distinguish the true hidden basis from any invertible transformation of it. This partial parameter extraction is distinct from both copying a complete artifact and training a behavioral substitute. It stops short of recovering the full model, yet it shows that an API's exposed scores and query controls can reveal internal structure that its operator intended to keep private.
 
-The empirical results in @tbl-openai-theft demonstrate extraction of smaller models' output-projection parameters with root mean square errors on the order of $10^{-4}$, and the size column marks confirmed hidden dimensions. The larger GPT-3.5 rows show dimension recovery and estimated recovery costs rather than implemented weight-matrix extraction; their recovered dimensions stay "Not disclosed" under responsible disclosure. The production-interface attack used features such as top-$\TopClassCount$ token log-probabilities together with logit-bias controls. The logit-bias control adds a caller-chosen offset to the logits of named tokens. Because a production API returns only the top-$\TopClassCount$ log-probabilities rather than the full vocabulary vector, the caller can use that control to push selected tokens into the top-$\TopClassCount$ set and read their relative logit values across prompts. The interaction between returned information and permitted query modifications therefore belongs in the threat model, even when neither feature exposes weights directly.
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MODEL EXTRACTION DEFENSE REFERENCE VALUES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-openai-theft and
+# │          @sec-security-privacy-model-extraction-defenses-8f3b (the quota
+# │          ladder, the anomaly-score quota reduction, and the extraction
+# │          break-even price).
+# │ Goal:    Quantify rate-limit tiers, anomaly-driven quota reduction, and the
+# │          query price at which extraction stops beating independent training.
+# │ Show:    Free, basic, and enterprise query quotas and bursts; the quota kept
+# │          and the rate reduction at the example anomaly score; the training
+# │          cost, extraction query count, and break-even price per query.
+# │ How:     Local teaching anchors; capacity kept = exp(-gamma * score); break-even
+# │          price = training cost / extraction queries.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.fmt import check, fmt, fmt_count, fmt_int, fmt_math, fmt_percent, fmt_rate, fmt_usd
 
-| **Model**                         | **Size** **(dimension extraction)** |      **Queries (dim. / matrix)**       | **RMS** **(weight matrix extraction)** |   **Cost (dim. / matrix)**  |
-|:----------------------------------|:-----------------------------------:|:--------------------------------------:|:--------------------------------------:|:---------------------------:|
-| **OpenAI ada**                    |           1024 (confirmed)          | $< 2 \times 10^6$ / $< 2 \times 10^7$  |           $5 \times 10^{-4}$           |          \$1 / \$4          |
-| **OpenAI babbage**                |           2048 (confirmed)          | $< 4 \times 10^6$ / $< 4 \times 10^7$  |           $7 \times 10^{-4}$           |          \$2 / \$12         |
-| **OpenAI babbage-002**            |           1536 (confirmed)          | $< 4 \times 10^6$ / $< 4 \times 10^6$* |            Not implemented             |    \$2 / \$12 (estimated)   |
-| **OpenAI gpt-3.5-turbo-instruct** |            Not disclosed            | $< 4 \times 10^7$ / $< 4 \times 10^8$* |            Not implemented             | \$200 / \$2,000 (estimated) |
-| **OpenAI gpt-3.5-turbo-1106**     |            Not disclosed            | $< 4 \times 10^7$ / $< 4 \times 10^8$* |            Not implemented             | \$800 / \$8,000 (estimated) |
+class ExtractionDefenseReference:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    ada_width = 1024  # @carlini2024stealing, Table 3, hidden dimension
+    babbage_width = 2048  # @carlini2024stealing, Table 3, hidden dimension
+    ada_rms = 5e-4  # @carlini2024stealing, Table 3, projection RMS error
+    babbage_rms = 7e-4  # @carlini2024stealing, Table 3, projection RMS error
+    # Local teaching anchors
+    free_queries_per_day = 1_000
+    free_burst_qps = 10
+    basic_queries_per_day = 100_000
+    basic_burst_qps = 100
+    enterprise_queries_per_day = 10 * MILLION
+    anomaly_score = 0.8
+    gamma_rate = 1.0
+    training_cost_usd = 5 * MILLION
+    extraction_queries = 100 * MILLION
+    projection_rms_exponent = -4  # @carlini2024stealing, ada and babbage RMS mantissas share this exponent
+    ada_dim_queries_lt = 2_000_000  # @carlini2024stealing, dimension query upper bound
+    babbage_dim_queries_lt = 4_000_000  # @carlini2024stealing, dimension query upper bound
+    ada_matrix_queries_lt = 20_000_000  # @carlini2024stealing, matrix query upper bound
+    babbage_matrix_queries_lt = 40_000_000  # @carlini2024stealing, matrix query upper bound
+    ada_dim_usd = 1  # @carlini2024stealing, dimension recovery
+    babbage_dim_usd = 2  # @carlini2024stealing, dimension recovery
+    ada_matrix_usd = 4  # @carlini2024stealing, matrix recovery
+    babbage_matrix_usd = 12  # @carlini2024stealing, matrix recovery
 
-: **Model Stealing Costs**: Attackers can recover internal model information with publicly available APIs [@carlini2024stealing]. The Queries and Cost columns report two figures separated by a slash: hidden-dimension recovery first and full output-projection weight-matrix extraction second (starred matrix bounds are unexecuted scaling estimates). For OpenAI's ada and babbage models, dimension recovery takes fewer than $4 \times 10^6$ queries (\$1 to \$2), and implemented output-projection weight extraction achieves low root-mean-square error with fewer than $2 \times 10^7$ and $4 \times 10^7$ queries (\$4 and \$12). The babbage-002 and GPT-3.5 rows report implemented dimension recovery alongside estimated full-matrix costs. {#tbl-openai-theft}
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    max_dim_queries_lt = max(ada_dim_queries_lt, babbage_dim_queries_lt)
+    ada_dim_exp = math.floor(math.log10(ada_dim_queries_lt))
+    ada_dim_coeff = ada_dim_queries_lt / 10**ada_dim_exp
+    ada_matrix_exp = math.floor(math.log10(ada_matrix_queries_lt))
+    ada_matrix_coeff = ada_matrix_queries_lt / 10**ada_matrix_exp
+    babbage_dim_exp = math.floor(math.log10(babbage_dim_queries_lt))
+    babbage_dim_coeff = babbage_dim_queries_lt / 10**babbage_dim_exp
+    babbage_matrix_exp = math.floor(math.log10(babbage_matrix_queries_lt))
+    babbage_matrix_coeff = babbage_matrix_queries_lt / 10**babbage_matrix_exp
+    max_dim_exp = math.floor(math.log10(max_dim_queries_lt))
+    max_dim_coeff = max_dim_queries_lt / 10**max_dim_exp
+    ada_rms_coeff = ada_rms / 10**projection_rms_exponent
+    babbage_rms_coeff = babbage_rms / 10**projection_rms_exponent
+    capacity_remaining = math.exp(-gamma_rate * anomaly_score)
+    rate_reduction = 1 - capacity_remaining
+    breakeven_price_usd = training_cost_usd / extraction_queries
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((ada_width, babbage_width) == (1024, 2048), "Prose: ada and babbage hidden dimensions")
+    check((ada_rms, babbage_rms) == (5e-4, 7e-4), "Prose: reported projection errors")
+    check(0.54 < rate_reduction < 0.56, "Score 0.8 should reduce quota by about 55 percent")
+    check(abs(breakeven_price_usd - 0.05) < 1e-9, "Break-even extraction price should be 0.05 USD/query")
+    check(ada_dim_queries_lt == 2 * 10**6, "Prose: ada dim query bound")
+    check(ada_dim_usd == 1, "Prose: ada dim cost")
+    check(ada_matrix_queries_lt == 2 * 10**7, "Prose: ada matrix query bound")
+    check(ada_matrix_usd == 4, "Prose: ada matrix cost")
+    check(babbage_dim_queries_lt == 4 * 10**6, "Prose: babbage dim query bound")
+    check(babbage_dim_usd == 2, "Prose: babbage dim cost")
+    check(babbage_matrix_queries_lt == 4 * 10**7, "Prose: babbage matrix query bound")
+    check(babbage_matrix_usd == 12, "Prose: babbage matrix cost")
+    check(projection_rms_exponent == -4, "Prose: ada and babbage RMS exponent")
+    check(free_queries_per_day < basic_queries_per_day < enterprise_queries_per_day, "Prose: increasing daily quotas")
+    check(free_burst_qps < basic_burst_qps, "Prose: higher basic burst")
+    check(gamma_rate == 1, "Prose: unit sensitivity")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    projection_rms_math = fmt_math(rf"10^{{{fmt_int(projection_rms_exponent)}}}")
+    ada_dim_limit_math = fmt_math(rf"< {fmt_int(ada_dim_coeff)} \times 10^{fmt_int(ada_dim_exp)}")
+    ada_dim_usd_str = fmt_usd(ada_dim_usd)
+    ada_matrix_limit_math = fmt_math(rf"< {fmt_int(ada_matrix_coeff)} \times 10^{fmt_int(ada_matrix_exp)}")
+    ada_matrix_usd_str = fmt_usd(ada_matrix_usd)
+    ada_matrix_queries_math = fmt_math(rf"{fmt_int(ada_matrix_coeff)} \times 10^{fmt_int(ada_matrix_exp)}")
+    babbage_dim_limit_math = fmt_math(rf"< {fmt_int(babbage_dim_coeff)} \times 10^{fmt_int(babbage_dim_exp)}")
+    babbage_dim_usd_str = fmt_usd(babbage_dim_usd)
+    babbage_matrix_limit_math = fmt_math(rf"< {fmt_int(babbage_matrix_coeff)} \times 10^{fmt_int(babbage_matrix_exp)}")
+    babbage_matrix_usd_str = fmt_usd(babbage_matrix_usd)
+    babbage_matrix_queries_math = fmt_math(rf"{fmt_int(babbage_matrix_coeff)} \times 10^{fmt_int(babbage_matrix_exp)}")
+    max_dim_queries_math = fmt_math(rf"{fmt_int(max_dim_coeff)} \times 10^{fmt_int(max_dim_exp)}")
+    ada_width_str = fmt_int(ada_width, commas=False)
+    ada_rms_math = fmt_math(rf"{fmt_int(ada_rms_coeff)} \times 10^{{{fmt_int(projection_rms_exponent)}}}")
+    babbage_width_str = fmt_int(babbage_width, commas=False)
+    babbage_rms_math = fmt_math(rf"{fmt_int(babbage_rms_coeff)} \times 10^{{{fmt_int(projection_rms_exponent)}}}")
+    free_queries_per_day_str = fmt_rate(free_queries_per_day, "queries/day", precision=0, commas=True)
+    free_burst_qps_str = fmt_rate(free_burst_qps, "queries/s", precision=0, commas=False)
+    basic_queries_per_day_str = fmt_rate(basic_queries_per_day, "queries/day", precision=0, commas=True)
+    basic_burst_qps_str = fmt_rate(basic_burst_qps, "queries/s", precision=0, commas=False)
+    enterprise_queries_per_day_str = fmt_rate(enterprise_queries_per_day, "queries/day", scale="M", precision=0, commas=False)
+    anomaly_score_str = fmt(anomaly_score, precision=1, commas=False)
+    capacity_remaining_pct_str = fmt_percent(round(capacity_remaining * 100) / 100, precision=0, commas=False, style="prose")
+    rate_reduction_pct_str = fmt_percent(round(rate_reduction * 100) / 100, precision=0, commas=False, style="prose")
+    training_cost_m_usd_str = fmt_usd(training_cost_usd, scale="M", precision=0, commas=False)
+    extraction_queries_m_str = fmt_count(extraction_queries, scale="M", precision=0, commas=False)
+    breakeven_usd_per_query_str = fmt_usd(breakeven_price_usd, precision=2, commas=False, per="query")
+```
+
+The empirical results in @tbl-openai-theft demonstrate extraction of smaller models' output-projection parameters with root mean square errors on the order of `{python} ExtractionDefenseReference.projection_rms_math`, and the size column marks confirmed hidden dimensions. The larger GPT-3.5 rows show dimension recovery and estimated recovery costs rather than implemented weight-matrix extraction; their recovered dimensions stay "Not disclosed" under responsible disclosure. The production-interface attack used features such as top-$\TopClassCount$ token log-probabilities together with logit-bias controls. The logit-bias control adds a caller-chosen offset to the logits of named tokens. Because a production API returns only the top-$\TopClassCount$ log-probabilities rather than the full vocabulary vector, the caller can use that control to push selected tokens into the top-$\TopClassCount$ set and read their relative logit values across prompts. The interaction between returned information and permitted query modifications therefore belongs in the threat model, even when neither feature exposes weights directly.
+
+| **Model**                         |                 **Size** **(dimension extraction)**                 |                                                  **Queries (dim. / matrix)**                                                   |         **RMS** **(weight matrix extraction)**         |                                                 **Cost (dim. / matrix)**                                                 |
+|:----------------------------------|:-------------------------------------------------------------------:|:------------------------------------------------------------------------------------------------------------------------------:|:------------------------------------------------------:|:------------------------------------------------------------------------------------------------------------------------:|
+| **OpenAI ada**                    |   `{python} ExtractionDefenseReference.ada_width_str` (confirmed)   |     `{python} ExtractionDefenseReference.ada_dim_limit_math` / `{python} ExtractionDefenseReference.ada_matrix_limit_math`     |   `{python} ExtractionDefenseReference.ada_rms_math`   |     `{python} ExtractionDefenseReference.ada_dim_usd_str` / `{python} ExtractionDefenseReference.ada_matrix_usd_str`     |
+| **OpenAI babbage**                | `{python} ExtractionDefenseReference.babbage_width_str` (confirmed) | `{python} ExtractionDefenseReference.babbage_dim_limit_math` / `{python} ExtractionDefenseReference.babbage_matrix_limit_math` | `{python} ExtractionDefenseReference.babbage_rms_math` | `{python} ExtractionDefenseReference.babbage_dim_usd_str` / `{python} ExtractionDefenseReference.babbage_matrix_usd_str` |
+| **OpenAI babbage-002**            |                           1536 (confirmed)                          |                                             $< 4 \times 10^6$ / $< 4 \times 10^6$*                                             |                    Not implemented                     |                                                  \$2 / \$12 (estimated)                                                  |
+| **OpenAI gpt-3.5-turbo-instruct** |                            Not disclosed                            |                                             $< 4 \times 10^7$ / $< 4 \times 10^8$*                                             |                    Not implemented                     |                                               \$200 / \$2,000 (estimated)                                                |
+| **OpenAI gpt-3.5-turbo-1106**     |                            Not disclosed                            |                                             $< 4 \times 10^7$ / $< 4 \times 10^8$*                                             |                    Not implemented                     |                                               \$800 / \$8,000 (estimated)                                                |
+
+: **Model Stealing Costs**: Attackers can recover internal model information with publicly available APIs [@carlini2024stealing]. The Queries and Cost columns report two figures separated by a slash: hidden-dimension recovery first and full output-projection weight-matrix extraction second (starred matrix bounds are unexecuted scaling estimates). For OpenAI's ada and babbage models, dimension recovery takes fewer than `{python} ExtractionDefenseReference.max_dim_queries_math` queries (`{python} ExtractionDefenseReference.ada_dim_usd_str` to `{python} ExtractionDefenseReference.babbage_dim_usd_str`), and implemented output-projection weight extraction achieves low root-mean-square error with fewer than `{python} ExtractionDefenseReference.ada_matrix_queries_math` and `{python} ExtractionDefenseReference.babbage_matrix_queries_math` queries (`{python} ExtractionDefenseReference.ada_matrix_usd_str` and `{python} ExtractionDefenseReference.babbage_matrix_usd_str`). The babbage-002 and GPT-3.5 rows report implemented dimension recovery alongside estimated full-matrix costs. {#tbl-openai-theft}
 
 #### Defenses against model extraction {#sec-security-privacy-model-extraction-defenses-8f3b}
 
@@ -1307,82 +1419,6 @@ $$
 
 where $\ApiAccount$ is the API account, $\ExtractionAnomalyClassifier$ is a trained classifier, $\InterQueryIntervalDeviation(\ApiAccount)$ is the account's inter-query interval standard deviation, and the features capture query volume, distribution divergence, and temporal regularity. The score supports a response policy rather than establishing that theft occurred. A service can tighten quotas, request additional verification, or refer activity for review, with thresholds calibrated against legitimate workload variation. Free, paid, and enterprise tiers can carry different limits, but account-level enforcement constrains an adversary only to the extent that collection across credentials is also controlled.
 
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ MODEL EXTRACTION DEFENSE REFERENCE VALUES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-security-privacy-model-extraction-defenses-8f3b (the quota
-# │          ladder, the anomaly-score quota reduction, and the extraction
-# │          break-even price).
-# │ Goal:    Quantify rate-limit tiers, anomaly-driven quota reduction, and the
-# │          query price at which extraction stops beating independent training.
-# │ Show:    Free, basic, and enterprise query quotas and bursts; the quota kept
-# │          and the rate reduction at the example anomaly score; the training
-# │          cost, extraction query count, and break-even price per query.
-# │ How:     Local teaching anchors; capacity kept = exp(-gamma * score); break-even
-# │          price = training cost / extraction queries.
-# └─────────────────────────────────────────────────────────────────────────────
-import math
-from mlsysim.fmt import fmt, fmt_count, fmt_percent, fmt_rate, fmt_usd
-
-class ExtractionDefenseReference:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Local teaching anchors
-    free_queries_per_day = 1_000
-    free_burst_qps = 10
-    basic_queries_per_day = 100_000
-    basic_burst_qps = 100
-    enterprise_queries_per_day = 10 * MILLION
-    anomaly_score = 0.8
-    gamma_rate = 1.0
-    training_cost_usd = 5 * MILLION
-    extraction_queries = 100 * MILLION
-    projection_rms_exponent = -4  # @carlini2024stealing, ada and babbage RMS mantissas share this exponent
-    ada_dim_queries_lt = 2_000_000  # @carlini2024stealing, dimension query upper bound
-    babbage_dim_queries_lt = 4_000_000  # @carlini2024stealing, dimension query upper bound
-    ada_matrix_queries_lt = 20_000_000  # @carlini2024stealing, matrix query upper bound
-    babbage_matrix_queries_lt = 40_000_000  # @carlini2024stealing, matrix query upper bound
-    ada_dim_usd = 1  # @carlini2024stealing, dimension recovery
-    babbage_dim_usd = 2  # @carlini2024stealing, dimension recovery
-    ada_matrix_usd = 4  # @carlini2024stealing, matrix recovery
-    babbage_matrix_usd = 12  # @carlini2024stealing, matrix recovery
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    capacity_remaining = math.exp(-gamma_rate * anomaly_score)
-    rate_reduction = 1 - capacity_remaining
-    breakeven_price_usd = training_cost_usd / extraction_queries
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(0.54 < rate_reduction < 0.56, "Score 0.8 should reduce quota by about 55 percent")
-    check(abs(breakeven_price_usd - 0.05) < 1e-9, "Break-even extraction price should be 0.05 USD/query")
-    check(ada_dim_queries_lt == 2 * 10**6, "Prose: ada dim query bound")
-    check(ada_dim_usd == 1, "Prose: ada dim cost")
-    check(ada_matrix_queries_lt == 2 * 10**7, "Prose: ada matrix query bound")
-    check(ada_matrix_usd == 4, "Prose: ada matrix cost")
-    check(babbage_dim_queries_lt == 4 * 10**6, "Prose: babbage dim query bound")
-    check(babbage_dim_usd == 2, "Prose: babbage dim cost")
-    check(babbage_matrix_queries_lt == 4 * 10**7, "Prose: babbage matrix query bound")
-    check(babbage_matrix_usd == 12, "Prose: babbage matrix cost")
-    check(projection_rms_exponent == -4, "Prose: ada and babbage RMS exponent")
-    check(free_queries_per_day < basic_queries_per_day < enterprise_queries_per_day, "Prose: increasing daily quotas")
-    check(free_burst_qps < basic_burst_qps, "Prose: higher basic burst")
-    check(gamma_rate == 1, "Prose: unit sensitivity")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    free_queries_per_day_str = fmt_rate(free_queries_per_day, "queries/day", precision=0, commas=True)
-    free_burst_qps_str = fmt_rate(free_burst_qps, "queries/s", precision=0, commas=False)
-    basic_queries_per_day_str = fmt_rate(basic_queries_per_day, "queries/day", precision=0, commas=True)
-    basic_burst_qps_str = fmt_rate(basic_burst_qps, "queries/s", precision=0, commas=False)
-    enterprise_queries_per_day_str = fmt_rate(enterprise_queries_per_day, "queries/day", scale="M", precision=0, commas=False)
-    anomaly_score_str = fmt(anomaly_score, precision=1, commas=False)
-    capacity_remaining_pct_str = fmt_percent(round(capacity_remaining * 100) / 100, precision=0, commas=False, style="prose")
-    rate_reduction_pct_str = fmt_percent(round(rate_reduction * 100) / 100, precision=0, commas=False, style="prose")
-    training_cost_m_usd_str = fmt_usd(training_cost_usd, scale="M", precision=0, commas=False)
-    extraction_queries_m_str = fmt_count(extraction_queries, scale="M", precision=0, commas=False)
-    breakeven_usd_per_query_str = fmt_usd(breakeven_price_usd, precision=2, commas=False, per="query")
-```
-
 A concrete quota ladder for the same general-purpose API makes that information cap visible. A free tier might allow `{python} ExtractionDefenseReference.free_queries_per_day_str` with a `{python} ExtractionDefenseReference.free_burst_qps_str` burst, a basic paid tier might allow `{python} ExtractionDefenseReference.basic_queries_per_day_str` with `{python} ExtractionDefenseReference.basic_burst_qps_str`, and an enterprise tier might allow `{python} ExtractionDefenseReference.enterprise_queries_per_day_str` with custom burst limits and contractual monitoring. The exact numbers depend on product needs, but the ladder matters because extraction cost scales with accumulated responses.
 
 An illustrative adaptive policy connects the anomaly score to a request limit. Higher scores reduce the quota, so false positives translate directly into lost capacity for legitimate workloads:
@@ -1415,7 +1451,8 @@ $$
 # │          retained bins at two decimals = 101; bits = log2(levels)
 # │          (Scenarios.ImageNetTop5RoundedScores).
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_count, fmt_percent
+import math
+from mlsysim.fmt import check, fmt, fmt_count, fmt_math, fmt_percent
 
 class OutputRoundingLeakage:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1429,11 +1466,13 @@ class OutputRoundingLeakage:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     decimal_digits_removed = shaping.decimal_digits_removed
     bits_removed = shaping.bits_removed
+    bits_per_digit = bits_removed / decimal_digits_removed
     retained_bits = shaping.retained_bits
     fp32_reduction_bits = fp32_bits - retained_bits
     topk_eliminated_pct = shaping.entries_removed * 100
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(math.isclose(bits_per_digit, math.log2(10)), "Prose: bits removed per decimal digit")
     check(abs(bits_removed - 13.2877) < 0.01, "Decimal rounding bit reduction changed")
     check(abs(retained_bits - 6.6582) < 0.01, "Two-decimal retained bits changed")
     check(topk_eliminated_pct > 99, "Top-k should eliminate most softmax entries")
@@ -1441,6 +1480,7 @@ class OutputRoundingLeakage:
     check(top_k == 5, "Prose: top five")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    bits_per_digit_math = fmt_math(rf"\log_2 10 \approx {fmt(bits_per_digit, precision=1)}")
     class_count_value_str = fmt(class_count, precision=0, commas=False)
     from_decimals_str = fmt(from_decimals, precision=0, commas=False)
     to_decimals_str = fmt(to_decimals, precision=0, commas=False)
@@ -1451,7 +1491,7 @@ class OutputRoundingLeakage:
     topk_eliminated_pct_str = fmt_percent(topk_eliminated_pct / 100, precision=1, commas=False, style='prose')
 ```
 
-where $\RoundingDecimalCount$ is the number of decimal places. For a `{python} OutputRoundingLeakage.class_count_value_str`-class ImageNet classifier, rounding from `{python} OutputRoundingLeakage.from_decimals_str` decimals to `{python} OutputRoundingLeakage.to_decimals_str` decimals removes `{python} OutputRoundingLeakage.decimal_digits_removed_str` decimal digits, about `{python} OutputRoundingLeakage.bits_removed_str` per class. The count uses a decimal-bin model, which treats each decimal digit as selecting one of ten equally likely levels, so every dropped digit removes $\log_2 10 \approx 3.3$ bits. This counts representational precision, not measured information about the model. Rounding can also create score ties, so the service must evaluate the effect on ranking and downstream decisions.
+where $\RoundingDecimalCount$ is the number of decimal places. For a `{python} OutputRoundingLeakage.class_count_value_str`-class ImageNet classifier, rounding from `{python} OutputRoundingLeakage.from_decimals_str` decimals to `{python} OutputRoundingLeakage.to_decimals_str` decimals removes `{python} OutputRoundingLeakage.decimal_digits_removed_str` decimal digits, about `{python} OutputRoundingLeakage.bits_removed_str` per class. The count uses a decimal-bin model, which treats each decimal digit as selecting one of ten equally likely levels, so every dropped digit removes `{python} OutputRoundingLeakage.bits_per_digit_math` bits. This counts representational precision, not measured information about the model. Rounding can also create score ties, so the service must evaluate the effect on ranking and downstream decisions.
 
 The **top-$\TopClassCount$ truncation**\index{Top-k truncation!definition} defense returns only the top-$\TopClassCount$ predicted classes rather than the full probability distribution:
 
@@ -1501,6 +1541,8 @@ Setting $\QueryPrice$ so that $\ExtractionQueryCount\cdot \QueryPrice> \Training
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
+import math
+
 class DefenseOverheadAnalysis:
     """Quantify the latency impact of security monitoring and output perturbation."""
 
@@ -1530,6 +1572,7 @@ class DefenseOverheadAnalysis:
     base_inference_ms = 100  # scenario assumption: ResNet-50 API per-request latency
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    training_orders = math.log10(ExtractionDefenseReference.training_cost_usd / training_cost_usd)
     queries_per_class = extraction_queries / class_count
     extraction_cost_usd = budget.full_set_pay_per_query.to(USD).magnitude
     paid_tier_days_to_extract = budget.collection_days
@@ -1541,6 +1584,7 @@ class DefenseOverheadAnalysis:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     from mlsysim.fmt import check
 
+    check(training_orders == 3, "Prose: training costs differ by three orders of magnitude")
     check(total_defense_ms == 2.5, f"Expected 2.5 ms overhead, got {total_defense_ms}")
     check(extraction_cost_usd == training_cost_usd, "Extraction cost should match training cost")
     check(paid_tier_extraction_cost_usd < extraction_cost_usd, "Tier-capped extraction should cost less than pay-as-you-go")
@@ -1553,8 +1597,9 @@ class DefenseOverheadAnalysis:
     check(round(training_cost_usd / 1000) == 5, "Prose: training costs five thousand dollars")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    from mlsysim.fmt import fmt, fmt_count, fmt_percent, fmt_pp, fmt_rate, fmt_time, fmt_usd
+    from mlsysim.fmt import fmt, fmt_count, fmt_percent, fmt_pp, fmt_rate, fmt_time, fmt_usd, fmt_word
 
+    training_orders_word_str = fmt_word(training_orders)
     class_count_value_str = fmt(class_count, precision=0)
     daily_queries_str = fmt_count(daily_queries, scale='M', commas=False)
     daily_users_str = fmt_count(daily_users, label="user")
@@ -1589,7 +1634,7 @@ class DefenseOverheadAnalysis:
 
 **Problem**: For a production ResNet-50 image-classification API serving `{python} DefenseOverheadAnalysis.daily_queries_str` daily queries from `{python} DefenseOverheadAnalysis.daily_users_str`, how can the operator make model extraction economically unattractive without degrading normal service?
 
-**Scenario**: The model costs about `{python} DefenseOverheadAnalysis.training_cost_k_usd_str` to train in this scenario. An extractor needs about `{python} DefenseOverheadAnalysis.extraction_queries_m_str` queries for `{python} DefenseOverheadAnalysis.target_fidelity_pct_str` fidelity, or `{python} DefenseOverheadAnalysis.queries_per_class_str` for a `{python} DefenseOverheadAnalysis.class_count_value_str`-class classifier. Without defenses, an attacker abusing a free tier can send `{python} DefenseOverheadAnalysis.attacker_queries_per_day_str` for `{python} DefenseOverheadAnalysis.extraction_days_str` and pay nothing, making extraction economically favorable. The service is far smaller than the general-purpose API above, so its tiers and alert thresholds are scaled to its own traffic, and its training cost sits three orders of magnitude below the large model of the break-even example.
+**Scenario**: The model costs about `{python} DefenseOverheadAnalysis.training_cost_k_usd_str` to train in this scenario. An extractor needs about `{python} DefenseOverheadAnalysis.extraction_queries_m_str` queries for `{python} DefenseOverheadAnalysis.target_fidelity_pct_str` fidelity, or `{python} DefenseOverheadAnalysis.queries_per_class_str` for a `{python} DefenseOverheadAnalysis.class_count_value_str`-class classifier. Without defenses, an attacker abusing a free tier can send `{python} DefenseOverheadAnalysis.attacker_queries_per_day_str` for `{python} DefenseOverheadAnalysis.extraction_days_str` and pay nothing, making extraction economically favorable. The service is far smaller than the general-purpose API above, so its tiers and alert thresholds are scaled to its own traffic, and its training cost sits `{python} DefenseOverheadAnalysis.training_orders_word_str` orders of magnitude below the large model of the break-even example.
 
 **Mechanism**: The defense stack works as a sequence:
 
@@ -1851,7 +1896,38 @@ The GPT-2 extraction case shows why storage access control is insufficient once 
 
 The technical approach exploited GPT-2's memorization of rare or repeated text sequences through three stages. In the sampling stage, the researchers generated 600,000 samples using top-$\Glyph{k}$ sampling, sampling with a temperature that decays over the first generated tokens, and sampling conditioned on short prefixes drawn from internet text. Ranking then applied membership-inference metrics that compare GPT-2's perplexity on a sample (a measure of how unlikely the model finds the text) against a reference, namely the sample's zlib compression entropy, the perplexity a smaller GPT-2 model assigns it, and GPT-2's perplexity on the lowercased text. A sample that GPT-2 finds far more likely than the reference suggests memorization rather than fluent generalization. Manual verification then closed the pipeline as the researchers inspected 1,800 top-ranked candidates, checking them first by internet search and then against the training data with OpenAI's cooperation to confirm 604 of them as unique memorized training examples.
 
-The attack challenged the assumption that training data would be "forgotten" after optimization. Some training examples remained recoverable even though the model was designed to generate text rather than retrieve records. Across the GPT-2 family studied (124M to 1.5B parameters), larger models exposed more memorized training data under the evaluation. This comparison motivates testing memorization as models scale; it does not establish a universal relationship between parameter count and privacy loss across different datasets and training procedures. For Archetype A (GPT-4/Llama-3), the deployment must therefore assess its actual corpus, training procedure, and exposed outputs rather than infer leakage from parameter count alone.
+```{python}
+#| echo: false
+#| label: gpt2-family-size
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ GPT-2 FAMILY SIZE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-security-privacy-case-study-gpt2-data-extraction-attack-5126
+# │ Goal:    Identify the endpoints of the family studied.
+# │ Show:    Parameter counts in millions and billions.
+# │ How:     Read both model sizes from the language registry.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Models
+from mlsysim.fmt import check, fmt_count
+
+class Gpt2Family:
+    # ┌── 1. LOAD (Constants) ────────────────────────────────────────────────────
+    small = Models.Language.GPT2_Small.parameters
+    large = Models.Language.GPT2.parameters
+
+    # ┌── 2. EXECUTE (The Compute) ───────────────────────────────────────────────
+    small_m = small.to("Mparam").magnitude
+    large_b = large.to("Gparam").magnitude
+
+    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────────────
+    check(small_m == 124 and large_b == 1.5, "Prose: GPT-2 spans 124M to 1.5B parameters")
+
+    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────────
+    small_str = fmt_count(small.to("param").magnitude, scale="M")
+    large_str = fmt_count(large.to("param").magnitude, scale="B", precision=1)
+```
+
+The attack challenged the assumption that training data would be "forgotten" after optimization. Some training examples remained recoverable even though the model was designed to generate text rather than retrieve records. Across the GPT-2 family studied (`{python} Gpt2Family.small_str` to `{python} Gpt2Family.large_str` parameters), larger models exposed more memorized training data under the evaluation. This comparison motivates testing memorization as models scale; it does not establish a universal relationship between parameter count and privacy loss across different datasets and training procedures. For Archetype A (GPT-4/Llama-3), the deployment must therefore assess its actual corpus, training procedure, and exposed outputs rather than infer leakage from parameter count alone.
 
 Filtering, deduplication, and manual review can reduce exposure, and output filters can screen known sensitive patterns, but empirical screening does not prove that no sensitive string remains recoverable. Differential privacy addresses a different requirement by bounding how much a protected contribution changes the distribution of released results. It does not prohibit every reproduction of text that appears in training, especially information shared across many records. Its contribution bound and the utility effects of filtering or private training must therefore be evaluated separately.
 
@@ -1922,7 +1998,72 @@ Beyond label modification, the attacker can keep the label intact and corrupt th
 
 Clean-label poisoning is not always malicious in intent; researchers have begun exploring it as a defensive tool, particularly for protecting creative work from unauthorized use by generative AI models. Nightshade, developed by researchers at the University of Chicago, aims to deter unauthorized training by poisoning images that a scraper may collect [@shan2024]. It does not block scraping itself. Its perturbations preserve the apparent image content while changing how a model learns from it; the reported experiments show targeted concept corruption when the modified images enter the tested training pipelines.
 
-The dose-response matrix in @fig-poisoning charts this progressive corruption across four poison doses (0 to 300 samples) and eight prompt concepts. As the dose increases, Stable Diffusion XL outputs morph away from source concepts (generating cows for "car" or cats for "dog") under the tested training conditions. These outputs demonstrate changed behavior without, by themselves, identifying the internal representation that caused it. The experiment demonstrates concept poisoning\index{Data poisoning!concept poisoning}, in which poisoned samples distort a model's semantic associations.
+```{python}
+#| echo: false
+#| label: reference-cluster-attack-surface
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ REFERENCE CLUSTER ATTACK SURFACE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-poisoning,
+# │          @sec-security-privacy-fleet-trust-boundaries and the distributed
+# │          attack-surface pitfall.
+# │
+# │ Goal: Size the fleet-internal assets of the Archetype A reference job and
+# │       the traffic cost of robust gradient aggregation.
+# │ Show: "1,024 GPUs (128 nodes with 8 GPUs each)", "350 GB" of FP16 gradients
+# │       per step, a "2.45 TB" checkpoint, and a 32x AllGather/AllReduce ratio.
+# │ How: Registry cluster composition; memory_from_params with the FP16
+# │      gradient width (16 - 14 B/param) and the 14 B/param checkpoint
+# │      contract; per-worker traffic (N-1)M for AllGather vs 2(N-1)M/N for
+# │      ring AllReduce, a ratio of N/2.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_count, fmt_memory, fmt_multiple, fmt_word
+
+class ReferenceClusterAttackSurface:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    surface = Scenarios.ReferenceJobAttackSurface
+    nightshade_doses = (0, 50, 100, 300)  # @shan2024, poisoned samples per concept
+    nightshade_prompts = 8  # @shan2024, source concepts
+    dp_degree = surface.dp_degree
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    nodes_per_replica = surface.nodes / dp_degree
+    total_gpus = surface.accelerators
+    node_count = surface.nodes
+    gpus_per_node = surface.accelerators_per_node
+    grad_total = surface.gradient_bytes  # FP16 gradient, recomputed after restore
+    ckpt_total = surface.checkpoint_bytes
+    allreduce_factor = surface.allreduce_factor  # per-worker traffic / M, ring AllReduce
+    allgather_factor = surface.gather_factor  # per-worker traffic / M, gathering every individual gradient
+    robust_traffic_ratio = surface.gather_traffic_ratio  # = dp_degree / 2
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(node_count * gpus_per_node == total_gpus, "Node composition must multiply to the cluster size")
+    check(abs(grad_total.to(GB).magnitude - 350) < 0.5, "FP16 gradient of the 175B reference should be 350 GB")
+    check(abs(ckpt_total.to(TB).magnitude - 2.45) < 0.01, "14 B/param checkpoint of the 175B reference should be 2.45 TB")
+    check(abs(robust_traffic_ratio - dp_degree / 2) < 1e-9, "AllGather/AllReduce traffic ratio must equal N/2")
+    check(nightshade_doses == (0, 50, 100, 300), "Prose: four named doses")
+    check(nightshade_prompts == 8, "Prose: eight prompts")
+    check(node_count == 2 * dp_degree, "Prose: two nodes per replica")
+    check(surface.weight_bytes == grad_total, "Prose: weights equal gradient bytes")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    nodes_per_replica_word_str = fmt_word(nodes_per_replica)
+    dose_count_word_str = fmt_word(len(nightshade_doses))
+    prompt_count_word_str = fmt_word(nightshade_prompts)
+    first_dose_str = fmt_count(nightshade_doses[0])
+    last_dose_str = fmt_count(nightshade_doses[-1])
+    total_gpus_str = fmt_count(total_gpus)
+    node_count_str = fmt(node_count, precision=0, commas=False)
+    gpus_per_node_str = fmt(gpus_per_node, precision=0, commas=False)
+    grad_total_gb_str = fmt_memory(grad_total, unit=GB, precision=0, commas=False)
+    ckpt_total_tb_str = fmt_memory(ckpt_total, unit=TB, precision=2, commas=False)
+    dp_degree_str = fmt(dp_degree, precision=0, commas=False)
+    robust_traffic_ratio_mult_str = fmt_multiple(robust_traffic_ratio, precision=0, commas=False)
+```
+
+The dose-response matrix in @fig-poisoning charts this progressive corruption across `{python} ReferenceClusterAttackSurface.dose_count_word_str` poison doses (`{python} ReferenceClusterAttackSurface.first_dose_str` to `{python} ReferenceClusterAttackSurface.last_dose_str` samples) and `{python} ReferenceClusterAttackSurface.prompt_count_word_str` prompt concepts. As the dose increases, Stable Diffusion XL outputs morph away from source concepts (generating cows for "car" or cats for "dog") under the tested training conditions. These outputs demonstrate changed behavior without, by themselves, identifying the internal representation that caused it. The experiment demonstrates concept poisoning\index{Data poisoning!concept poisoning}, in which poisoned samples distort a model's semantic associations.
 
 ::: {#fig-poisoning fig-env="figure" fig-pos="htb" fig-cap="**Concept Poisoning Dose-Response**: Stable Diffusion XL outputs across four poison doses (clean, 50, 100, 300 samples) and eight source prompts (dog, car, handbag, hat, fantasy art, cubism, cartoon, concept art). As the dose grows, outputs morph from the intended source concept toward the attacker's destination concept, demonstrating Nightshade-style concept poisoning of a pretrained model. Source: [@shan2024]." fig-alt="4x8 grid of Stable Diffusion XL outputs. Rows are poison doses (clean, 50, 100, 300); columns are source prompts (Dog, Car, Handbag, Hat, Fantasy art, Cubism, Cartoon, Concept Art). Outputs morph toward destination concepts as dose grows."}
 
@@ -2023,71 +2164,13 @@ Model theft, output leakage, poisoning, and adversarial inputs all reach the mod
 
 ## Fleet-Internal Trust Boundaries {#sec-security-privacy-fleet-trust-boundaries}
 
-```{python}
-#| echo: false
-#| label: reference-cluster-attack-surface
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ REFERENCE CLUSTER ATTACK SURFACE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-security-privacy-fleet-trust-boundaries and the distributed
-# │          attack-surface pitfall.
-# │
-# │ Goal: Size the fleet-internal assets of the Archetype A reference job and
-# │       the traffic cost of robust gradient aggregation.
-# │ Show: "1,024 GPUs (128 nodes with 8 GPUs each)", "350 GB" of FP16 gradients
-# │       per step, a "2.45 TB" checkpoint, and a 32x AllGather/AllReduce ratio.
-# │ How: Registry cluster composition; memory_from_params with the FP16
-# │      gradient width (16 - 14 B/param) and the 14 B/param checkpoint
-# │      contract; per-worker traffic (N-1)M for AllGather vs 2(N-1)M/N for
-# │      ring AllReduce, a ratio of N/2.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_count, fmt_memory, fmt_multiple
-
-class ReferenceClusterAttackSurface:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    surface = Scenarios.ReferenceJobAttackSurface
-    nightshade_doses = (0, 50, 100, 300)  # @shan2024, poisoned samples per concept
-    nightshade_prompts = 8  # @shan2024, source concepts
-    dp_degree = surface.dp_degree
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    total_gpus = surface.accelerators
-    node_count = surface.nodes
-    gpus_per_node = surface.accelerators_per_node
-    grad_total = surface.gradient_bytes  # FP16 gradient, recomputed after restore
-    ckpt_total = surface.checkpoint_bytes
-    allreduce_factor = surface.allreduce_factor  # per-worker traffic / M, ring AllReduce
-    allgather_factor = surface.gather_factor  # per-worker traffic / M, gathering every individual gradient
-    robust_traffic_ratio = surface.gather_traffic_ratio  # = dp_degree / 2
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(node_count * gpus_per_node == total_gpus, "Node composition must multiply to the cluster size")
-    check(abs(grad_total.to(GB).magnitude - 350) < 0.5, "FP16 gradient of the 175B reference should be 350 GB")
-    check(abs(ckpt_total.to(TB).magnitude - 2.45) < 0.01, "14 B/param checkpoint of the 175B reference should be 2.45 TB")
-    check(abs(robust_traffic_ratio - dp_degree / 2) < 1e-9, "AllGather/AllReduce traffic ratio must equal N/2")
-    check(nightshade_doses == (0, 50, 100, 300), "Prose: four named doses")
-    check(nightshade_prompts == 8, "Prose: eight prompts")
-    check(node_count == 2 * dp_degree, "Prose: two nodes per replica")
-    check(surface.weight_bytes == grad_total, "Prose: weights equal gradient bytes")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    total_gpus_str = fmt_count(total_gpus)
-    node_count_str = fmt(node_count, precision=0, commas=False)
-    gpus_per_node_str = fmt(gpus_per_node, precision=0, commas=False)
-    grad_total_gb_str = fmt_memory(grad_total, unit=GB, precision=0, commas=False)
-    ckpt_total_tb_str = fmt_memory(ckpt_total, unit=TB, precision=2, commas=False)
-    dp_degree_str = fmt(dp_degree, precision=0, commas=False)
-    robust_traffic_ratio_mult_str = fmt_multiple(robust_traffic_ratio, precision=0, commas=False)
-```
-
 A training job on the reference cluster of `{python} ReferenceClusterAttackSurface.total_gpus_str` GPUs (`{python} ReferenceClusterAttackSurface.node_count_str` nodes with `{python} ReferenceClusterAttackSurface.gpus_per_node_str` GPUs each) depends on contributions from many participants. Each optimizer step of the Archetype A (GPT-4/Llama-3) reference model reduces `{python} ReferenceClusterAttackSurface.grad_total_gb_str` of FP16 gradients across the job, and each checkpoint interval produces a `{python} ReferenceClusterAttackSurface.ckpt_total_tb_str` artifact containing valuable learned state. Public inference controls do not govern these internal exchanges. Four boundaries determine how a node compromise can propagate: the gradient each worker contributes, the fabric that carries it, the accelerators and caches tenants share, and the evidence used to admit nodes into the job.
 
 ### Gradient synchronization integrity {#sec-security-privacy-gradient-sync-integrity}
 
 Because standard ring AllReduce averages worker contributions, a single compromised node submitting an arbitrarily large gradient vector can corrupt the global step for all `{python} ReferenceClusterAttackSurface.total_gpus_str` GPUs. The **breakdown point**\index{Breakdown point!definition} of an aggregation rule measures this weakness as the smallest fraction of corrupted inputs that can drive the aggregate arbitrarily far from the honest value. Weighting each of the $\DataParallelDegree$ contributions (one per model replica) by $1/\DataParallelDegree$ does not bound the corruption when the contribution's magnitude is unconstrained, so one input out of $\DataParallelDegree$ suffices, and the mean's breakdown point falls to zero as the job grows. @Sec-fault-tolerance-reliability-reliability-byzantine-failures-8a24 introduces aggregation rules such as Krum and coordinate-wise trimmed mean, whose guarantees require assumptions about the number of faulty workers and the honest updates [@blanchard2017machine; @yin2018byzantine]. Under those assumptions they keep a positive breakdown point, so a bounded number of corrupted workers cannot drive the step arbitrarily far. An intentional adversary can adapt its update to the deployed norm or distance checks and repeat the attempt across steps. Evaluation must therefore test attacks against the active control rather than rely only on evidence from random faults.
 
-Robust aggregation also changes the collective's information requirements. Ring AllReduce computes a sum with about $2(\DataParallelDegree-1)/\DataParallelDegree$ times the gradient size $\CollectivePayloadSize$ in per-worker communication as $\DataParallelDegree$ grows; its result does not provide a separate gradient for every worker. A direct implementation of a median, trimmed mean, or distance-based rule can instead gather all individual gradients. Gathering them at every worker receives $(\DataParallelDegree-1)\CollectivePayloadSize$ bytes per worker, a factor of $\DataParallelDegree/2$ relative to the ring traffic expression. Unlike the device count $\DeviceCount$ of the Fleet Law, the data-parallel degree $\DataParallelDegree$ counts replicas rather than accelerators. The comparison assumes a data-parallel degree of `{python} ReferenceClusterAttackSurface.dp_degree_str` on the reference cluster, which leaves each replica two full nodes of `{python} ReferenceClusterAttackSurface.gpus_per_node_str` GPUs (for example, tensor parallelism inside each node). At that degree $\DataParallelDegree/2$ gives `{python} ReferenceClusterAttackSurface.robust_traffic_ratio_mult_str` the ring traffic. Because the gradient synchronization is bandwidth-dominated, its share of $\CommunicationTime(\DeviceCount)$ grows by roughly that factor unless the extra traffic can be overlapped with backward computation. That ratio is the cost of the gather-based implementation, not a lower bound for every robust protocol.
+Robust aggregation also changes the collective's information requirements. Ring AllReduce computes a sum with about $2(\DataParallelDegree-1)/\DataParallelDegree$ times the gradient size $\CollectivePayloadSize$ in per-worker communication as $\DataParallelDegree$ grows; its result does not provide a separate gradient for every worker. A direct implementation of a median, trimmed mean, or distance-based rule can instead gather all individual gradients. Gathering them at every worker receives $(\DataParallelDegree-1)\CollectivePayloadSize$ bytes per worker, a factor of $\DataParallelDegree/2$ relative to the ring traffic expression. Unlike the device count $\DeviceCount$ of the Fleet Law, the data-parallel degree $\DataParallelDegree$ counts replicas rather than accelerators. The comparison assumes a data-parallel degree of `{python} ReferenceClusterAttackSurface.dp_degree_str` on the reference cluster, which leaves each replica `{python} ReferenceClusterAttackSurface.nodes_per_replica_word_str` full nodes of `{python} ReferenceClusterAttackSurface.gpus_per_node_str` GPUs (for example, tensor parallelism inside each node). At that degree $\DataParallelDegree/2$ gives `{python} ReferenceClusterAttackSurface.robust_traffic_ratio_mult_str` the ring traffic. Because the gradient synchronization is bandwidth-dominated, its share of $\CommunicationTime(\DeviceCount)$ grows by roughly that factor unless the extra traffic can be overlapped with backward computation. That ratio is the cost of the gather-based implementation, not a lower bound for every robust protocol.
 
 Worker admission through attestation (@sec-security-privacy-fleet-attestation) restricts which environments join the job, but does not prove their gradients are benign; update checks or redundant computation address different evidence. Federated deployments face heterogeneous attestation support and independently controlled clients. @Sec-edge-intelligence-federated-privacy-a1ed examines the additional conflict between inspecting individual updates and hiding them through secure aggregation.
 
@@ -3720,7 +3803,8 @@ Here $\HomomorphicPublicKey$ and $\HomomorphicSecretKey$ are the public and secr
 # │ How: total time = inference time × overhead multiplier.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_int, fmt_time
+import math
+from mlsysim.fmt import check, fmt_int, fmt_time, fmt_word
 
 class EncryptionOverhead:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -3729,12 +3813,15 @@ class EncryptionOverhead:
     overhead_aes_q = encrypted.encryption_overhead  # AES-NI accelerated encryption
     multiplier_fhe = encrypted.fhe_multiplier  # FHE overhead vs plaintext
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    fhe_orders = math.log10(multiplier_fhe)
     t_aes_q = encrypted.encrypted_transport_latency
     t_fhe_q = encrypted.fhe_latency
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(fhe_orders == 4, "Prose: four orders of magnitude of FHE overhead")
     check(t_fhe_q.to(second).magnitude == 200, f"FHE time {t_fhe_q} unexpected")
     check(round(t_aes_q.to(ms).magnitude, 1) == 20.5, "Prose: AES 20.5 ms")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fhe_orders_word_str = fmt_word(fhe_orders)
     eo_base_ms_str = fmt_time(t_inference_q, ms, precision=0, commas=False)
     eo_aes_overhead_ms_str = fmt_time(overhead_aes_q, ms, precision=1, commas=False)
     eo_aes_ms_str = fmt_time(t_aes_q, ms, precision=1, commas=False)
@@ -3745,7 +3832,7 @@ class EncryptionOverhead:
 ::: {.column-margin}
 ![](images/svg/vol2_security_privacy_margin_002.svg){width="100%" fig-alt="Three gray latency bars on a log axis with decade ticks from 10 ms to 1000 s, under assumed overheads: Plaintext 20 ms and AES 20.5 ms are nearly equal, while FHE 200 s reaches four decades further."}
 
-*Under the assumed overheads, AES adds almost nothing; FHE adds four orders of magnitude.*
+*Under the assumed overheads, AES adds almost nothing; FHE adds `{python} EncryptionOverhead.fhe_orders_word_str` orders of magnitude.*
 :::
 
 :::: {#nbk-security-privacy-tax-trusted-compute .callout-notebook title="The cost of trusted compute"}
@@ -3963,7 +4050,52 @@ $$
 \PrivatizedQuery(\NeighboringDataset) = \DatasetQuery(\NeighboringDataset) + \text{Lap}\left(\frac{\QuerySensitivity \DatasetQuery}{\PrivacyBudget}\right)
 $$
 
-The Laplace distribution has density $\ProbabilityFunction(\LaplaceNoiseSample) = \frac{\PrivacyBudget}{2\QuerySensitivity \DatasetQuery}\exp\left(-\frac{\PrivacyBudget|\LaplaceNoiseSample|}{\QuerySensitivity \DatasetQuery}\right)$, with scale parameter $\LaplaceNoiseScale= \QuerySensitivity \DatasetQuery/\PrivacyBudget$. For a fixed query and adjacency relation, tightening the bound from $\PrivacyBudget= 1.0$ to $\PrivacyBudget= 0.1$ increases the noise scale by 10$\times$. Individual noise draws remain random; the scale controls their distribution rather than fixing their magnitude.
+```{python}
+#| echo: false
+#| label: privacy-budget-examples
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PRIVACY BUDGET EXAMPLES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-security-privacy-noise-mechanisms-achieving-differential-privacy-f29c,
+# │          @sec-security-privacy-privacy-budget-composition-edbe and
+# │          @sec-security-privacy-fallacies-pitfalls-0c20.
+# │ Goal:    Compare tighter noise calibration with repeated releases.
+# │ Show:    Noise multiplier, release count and cumulative privacy budget.
+# │ How:     Take the inverse budget ratio and sum the per-release bounds.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.physics import calc_basic_composition
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_multiple, fmt_word
+
+class PrivacyBudgetExamples:
+    # ┌── 1. LOAD (Constants) ────────────────────────────────────────────────────
+    initial_epsilon = 1.0  # scenario assumption
+    tight_epsilon = 0.1  # scenario assumption
+    release_budgets = [initial_epsilon] * 10  # scenario assumption
+
+    # ┌── 2. EXECUTE (The Compute) ───────────────────────────────────────────────
+    noise_ratio = initial_epsilon / tight_epsilon
+    release_count = len(release_budgets)
+    per_release = release_budgets[0]
+    total = calc_basic_composition(release_budgets)
+
+    # ┌── 3. GUARD (Invariants) ──────────────────────────────────────────────────
+    check((initial_epsilon, tight_epsilon) == (1.0, 0.1), "Prose: epsilon tightens from 1.0 to 0.1")
+    check(noise_ratio == 10, "Prose: tightening the budget increases noise tenfold")
+    check(release_count == 10 and all(budget == 1 for budget in release_budgets), "Prose: ten unit-budget releases")
+    check(total == 10, "Prose: basic composition gives a cumulative budget of ten")
+
+    # ┌── 4. OUTPUT (Formatting) ─────────────────────────────────────────────────
+    initial_epsilon_math = fmt_math(rf"\PrivacyBudget= {initial_epsilon}")
+    tight_epsilon_math = fmt_math(rf"\PrivacyBudget= {tight_epsilon}")
+    noise_mult_str = fmt_multiple(noise_ratio, precision=0)
+    release_count_str = fmt_int(release_count)
+    release_count_word_str = fmt_word(release_count, capitalize=True)
+    per_release_math = fmt_math(rf"\PrivacyBudget={fmt_int(per_release)}")
+    per_release_decimal_math = fmt_math(rf"\PrivacyBudget={fmt_int(per_release)}.0")
+    total_math = fmt_math(rf"\PrivacyBudget={fmt_int(total)}")
+```
+
+The Laplace distribution has density $\ProbabilityFunction(\LaplaceNoiseSample) = \frac{\PrivacyBudget}{2\QuerySensitivity \DatasetQuery}\exp\left(-\frac{\PrivacyBudget|\LaplaceNoiseSample|}{\QuerySensitivity \DatasetQuery}\right)$, with scale parameter $\LaplaceNoiseScale= \QuerySensitivity \DatasetQuery/\PrivacyBudget$. For a fixed query and adjacency relation, tightening the bound from `{python} PrivacyBudgetExamples.initial_epsilon_math` to `{python} PrivacyBudgetExamples.tight_epsilon_math` increases the noise scale by `{python} PrivacyBudgetExamples.noise_mult_str`. Individual noise draws remain random; the scale controls their distribution rather than fixing their magnitude.
 
 The Laplace derivation shows why the noise scale must match sensitivity. To prove that the Laplace mechanism achieves $\PrivacyBudget$-DP, consider the ratio of output densities on adjacent datasets $\NeighboringDataset$ and $\AdjacentNeighboringDataset$. Let $\DatasetQuery(\NeighboringDataset) = \DatasetQueryResult$ and $\DatasetQuery(\AdjacentNeighboringDataset) = \AdjacentQueryResult$, where $|\DatasetQueryResult- \AdjacentQueryResult| \leq \QuerySensitivity \DatasetQuery$ by the sensitivity bound. For any output $\MechanismOutcome$, the density ratio is:
 $$
@@ -4118,12 +4250,12 @@ Gaussian noise fits the clipped-gradient mechanism because clipping explicitly b
 
 ### Privacy budget composition {#sec-security-privacy-privacy-budget-composition-edbe}
 
-Releasing 10 models trained on the same patient cohort at $\PrivacyBudget=1$ each does not maintain $\PrivacyBudget=1$ protection; under basic composition the cumulative bound reaches $\PrivacyBudget=10$. Because a full training run or a sequence of model releases applies a mechanism many times, privacy loss accumulates across every additional data-dependent DP release about the same protected population. Basic composition bounds the total by adding the per-release bounds, which is valid but often loose, while mechanism-specific accountants retain more information about each mechanism to obtain tighter bounds across noisy stochastic gradient descent (SGD) steps before expressing the result as an $(\PrivacyBudget, \PrivacyAdditiveSlack)$ budget. Repeated use of a fixed released DP model is post-processing and does not add to its training privacy loss, because a computation that reads only the release, never the protected data, cannot weaken the guarantee the release already satisfies.
+Releasing `{python} PrivacyBudgetExamples.release_count_str` models trained on the same patient cohort at `{python} PrivacyBudgetExamples.per_release_math` each does not maintain `{python} PrivacyBudgetExamples.per_release_math` protection; under basic composition the cumulative bound reaches `{python} PrivacyBudgetExamples.total_math`. Because a full training run or a sequence of model releases applies a mechanism many times, privacy loss accumulates across every additional data-dependent DP release about the same protected population. Basic composition bounds the total by adding the per-release bounds, which is valid but often loose, while mechanism-specific accountants retain more information about each mechanism to obtain tighter bounds across noisy stochastic gradient descent (SGD) steps before expressing the result as an $(\PrivacyBudget, \PrivacyAdditiveSlack)$ budget. Repeated use of a fixed released DP model is post-processing and does not add to its training privacy loss, because a computation that reads only the release, never the protected data, cannot weaken the guarantee the release already satisfies.
 
 ::: {.column-margin}
 ![](images/svg/vol2_security_privacy_margin_003.svg){width="100%" fig-alt="A bar of ten equal gray segments labeled epsilon equals 1 per release, ending at a marker labeled basic bound, epsilon equals 10."}
 
-*Ten $\PrivacyBudget=1$ releases add up to a basic bound of $\PrivacyBudget=10$.*
+*`{python} PrivacyBudgetExamples.release_count_word_str` `{python} PrivacyBudgetExamples.per_release_math` releases add up to a basic bound of `{python} PrivacyBudgetExamples.total_math`.*
 :::
 
 Privacy accounting depends on three primary composition tools. Simple composition\index{Differential privacy!simple composition} bounds the cumulative privacy loss of $\ComposedMechanismCount$ pure-DP mechanisms with bounds $\PrivacyBudget_i$ by $\sum \PrivacyBudget_i$; for approximate DP, their additive slack parameters also accumulate. In suitable parameter regimes, advanced (strong) composition\index{Differential privacy!advanced composition} improves the bound using square-root and linear terms while allocating additional slack in the probability inequality. For iterative mechanisms like DP-SGD, the moments accountant and Rényi differential privacy\index{Differential privacy!Rényi differential privacy}\index{Rényi differential privacy!composition tracking} developed next track the loss across steps before converting it to an explicit $(\PrivacyBudget, \PrivacyAdditiveSlack)$ guarantee, and no accountant is uniformly tighter than every alternative. Organizations must maintain a privacy accounting log for the protected population and halt or redesign further data-dependent releases when the allocated bound would be exceeded.
@@ -4147,7 +4279,160 @@ $$
 \PrivacyBudget(\PrivacyAdditiveSlack) = \min_{\MomentOrder>0} \left[\frac{\ComposedMechanismCount\cdot \MechanismLogMoment(\MomentOrder) + \ln(1/\PrivacyAdditiveSlack)}{\MomentOrder}\right]
 $$
 
-The numerical result depends on the sampling rule, sampling rate, noise multiplier, step count, adjacency relation, and accountant. In DP-SGD, random subsampling at rate $\LotSamplingProbability$ also shrinks $\MechanismLogMoment(\MomentOrder)$ at each step because a given record falls, on average, into only a $\LotSamplingProbability$ fraction of lots, the randomly sampled groups of examples that DP-SGD processes at each step. For example, @abadi2016deep report that with sampling rate $\LotSamplingProbability=0.01$, noise multiplier $\PrivacyNoiseMultiplier=4$, and $\PrivacyAdditiveSlack=10^{-5}$, their moments accountant gives $\PrivacyBudget=1.26$ after 100 epochs and $\PrivacyBudget=2.55$ after 400 epochs, whereas the corresponding advanced-composition bounds are 9.34 and 24.22. These values belong to that experiment and are not reusable constants for another DP-SGD run.
+```{python}
+#| echo: false
+#| label: privacy-utility-frontier-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PRIVACY-UTILITY GAPS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-security-privacy-privacy-loss-random-variable-moments-accountant-cf17,
+# │          @fig-privacy-utility-frontier and the paragraphs that read it in
+# │          @sec-security-privacy-privacy-utility-tradeoff-b3e7.
+# │ Goal:    Measure published DP results against matched-architecture non-private
+# │          baselines where reported: Abadi et al. (2016) MNIST MLP single-digit
+# │          epsilon gap, CIFAR-10 from-scratch WideResNet gaps (De et al. 2022),
+# │          CIFAR-100-pretrained 2-conv CNN gap (Abadi et al. 2016), and
+# │          ImageNet-pretrained WRN-28-10; also report the Bu et al. (2020)
+# │          2-conv MNIST CNN sweep at its moments-accountant epsilon (no
+# │          non-private baseline row in Table 1).
+# │ Show:    The DP accuracies, matched non-private baselines, and accuracy gaps
+# │          for each series, the Bu et al. epsilon range, and the NFNet-F3
+# │          ImageNet result with its (epsilon, delta) budget.
+# │ How:     data/bu_gdp_mnist_noisysgd.csv, data/abadi_dpsgd_accuracy.csv, and
+# │          data/de_dpsgd_cifar10.csv via viz.load_series().
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import viz
+import math
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_word
+
+class PrivacyUtilityGaps:
+    """Published DP-SGD accuracies and matched-architecture non-private baseline gaps."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # CSV series
+    bu = viz.load_series("vol2/13_security_privacy/data/bu_gdp_mnist_noisysgd.csv")
+    abadi = viz.load_series("vol2/13_security_privacy/data/abadi_dpsgd_accuracy.csv")
+    de = viz.load_series("vol2/13_security_privacy/data/de_dpsgd_cifar10.csv")
+
+    bu_mnist = sorted(bu.entries, key=lambda r: r["ma_epsilon"])
+    abadi_mnist = sorted((r for r in abadi.entries if r["dataset"] == "MNIST"), key=lambda r: r["epsilon"])
+    abadi_cifar = sorted((r for r in abadi.entries if r["dataset"] == "CIFAR-10"), key=lambda r: r["epsilon"])
+    de_wrn16 = sorted((r for r in de.entries if r["architecture"] == "WRN-16-4" and r["pretraining"] == "none"), key=lambda r: r["epsilon"])
+    de_wrn40 = sorted((r for r in de.entries if r["architecture"] == "WRN-40-4" and r["pretraining"] == "none"), key=lambda r: r["epsilon"])
+    de_pre = sorted((r for r in de.entries if r["pretraining"] == "ImageNet-32x32"), key=lambda r: r["epsilon"])
+    # De et al. (2022), arXiv:2204.13650, abstract (@de2022dp): a pretrained NFNet-F3 reaches
+    # 86.7 percent ImageNet top-1 under (8, 8e-7)-DP. Verified 2026-11-20 against the abstract.
+    nfnet_imagenet_top1 = 86.7
+    nfnet_epsilon, nfnet_delta_mantissa, nfnet_delta_exp = 8, 8, -7
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    abadi_delta_exp = math.log10(abadi_mnist[0]["delta"])
+    # Matched-architecture gaps
+    mnist_base = abadi_mnist[0]["nonprivate_baseline_pct"]
+    single_digit = [(r["epsilon"], r["accuracy_pct"]) for r in abadi_mnist if 1 <= r["epsilon"] < 10]
+    mnist_gap_max = mnist_base - min(a for e, a in single_digit)
+    single_digit_eps_min = min(e for e, a in single_digit)
+
+    bu_ma_min_eps = bu_mnist[0]["ma_epsilon"]
+    bu_ma_max_eps = bu_mnist[-1]["ma_epsilon"]
+    bu_acc_min = bu_mnist[0]["test_accuracy_pct"]
+    bu_acc_max = bu_mnist[-1]["test_accuracy_pct"]
+
+    cifar_eps = 8.0
+    abadi_e2 = next(r["accuracy_pct"] for r in abadi_cifar if r["epsilon"] == 2)
+    abadi_e4 = next(r["accuracy_pct"] for r in abadi_cifar if r["epsilon"] == 4)
+    abadi_e8_row = (lambda rows=abadi_cifar, eps=cifar_eps: next(r for r in rows if r["epsilon"] == eps))()
+    cifar_abadi = abadi_e8_row["accuracy_pct"]
+    abadi_cnn_base = abadi_e8_row["nonprivate_baseline_pct"]
+    abadi_cnn_gap = abadi_cnn_base - cifar_abadi
+
+    wrn16_e8_row = (lambda rows=de_wrn16, eps=cifar_eps: next(r for r in rows if r["epsilon"] == eps))()
+    wrn40_e8_row = (lambda rows=de_wrn40, eps=cifar_eps: next(r for r in rows if r["epsilon"] == eps))()
+    cifar_wrn16 = wrn16_e8_row["accuracy_pct"]
+    cifar_de = wrn40_e8_row["accuracy_pct"]
+    wrn16_base = wrn16_e8_row["nonprivate_baseline_pct"]
+    wrn40_base = wrn40_e8_row["nonprivate_baseline_pct"]
+    cifar_gap_lo = wrn40_base - cifar_de
+    cifar_gap_hi = wrn16_base - cifar_wrn16
+    eps_ratio = cifar_eps / single_digit_eps_min
+
+    pre_e1 = next(r["accuracy_pct"] for r in de_pre if r["epsilon"] == 1)
+    pre_e2 = next(r["accuracy_pct"] for r in de_pre if r["epsilon"] == 2)
+    pre_e8 = (lambda rows=de_pre, eps=cifar_eps: next(r["accuracy_pct"] for r in rows if r["epsilon"] == eps))()
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Prose claims
+    check(len(single_digit) == 2, f"Abadi single-digit MNIST MLP points {len(single_digit)}")
+    check(eps_ratio == 4, f"'a budget four times looser' needs ratio 4, got {eps_ratio}")
+    check(cifar_gap_lo / mnist_gap_max >= 3, "'several times the MNIST MLP accuracy cost'")
+    check(6 <= abadi_cnn_gap <= 8, f"Abadi matched 2-conv CNN gap should be ~7 pp, got {abadi_cnn_gap}")
+    check(1 < bu_ma_min_eps < 2 and bu_ma_max_eps > 30, f"Bu MA epsilon range unexpected: {bu_ma_min_eps}..{bu_ma_max_eps}")
+    check(
+        [round(r["accuracy_pct"]) for r in abadi_mnist if r["epsilon"] == 0.5] == [90], "Prose: 90, 95, and 97 percent across epsilon 0.5, 2, and 8"
+    )
+    check([round(r["accuracy_pct"]) for r in abadi_mnist if r["epsilon"] == 2] == [95], "Prose: 90, 95, and 97 percent across epsilon 0.5, 2, and 8")
+    check([round(r["accuracy_pct"]) for r in abadi_mnist if r["epsilon"] == 8] == [97], "Prose: 90, 95, and 97 percent across epsilon 0.5, 2, and 8")
+    check([round(r["accuracy_pct"]) for r in abadi_cifar if r["epsilon"] == 2] == [67], "Prose: 67, 70, and 73 percent across epsilon 2, 4, and 8")
+    check([round(r["accuracy_pct"]) for r in abadi_cifar if r["epsilon"] == 4] == [70], "Prose: 67, 70, and 73 percent across epsilon 2, 4, and 8")
+    check([round(r["accuracy_pct"]) for r in abadi_cifar if r["epsilon"] == 8] == [73], "Prose: 67, 70, and 73 percent across epsilon 2, 4, and 8")
+    check({round(r["nonprivate_baseline_pct"], 1) for r in abadi_mnist} == {98.3}, "Prose: 98.3 percent MNIST MLP baseline")
+    check({round(r["nonprivate_baseline_pct"], 0) for r in abadi_cifar} == {80}, "Prose: 80 percent matched CNN baseline")
+    check({round(r["nonprivate_baseline_pct"], 1) for r in de_wrn16} == {95.0}, "Prose: 95.0 to 95.5 percent WideResNet baseline")
+    check({round(r["nonprivate_baseline_pct"], 1) for r in de_wrn40} == {95.5}, "Prose: 95.0 to 95.5 percent WideResNet baseline")
+    check((min(r["epsilon"] for r in de_wrn16), max(r["epsilon"] for r in de_wrn16)) == (1, 8), "Prose: across epsilon 1 to 8")
+    check([round(r["accuracy_pct"], 1) for r in de_wrn16 if r["epsilon"] == 1] == [56.8], "Prose: rising from 56.8 to 79.5 percent")
+    check([round(r["accuracy_pct"], 1) for r in de_wrn16 if r["epsilon"] == 8] == [79.5], "Prose: rising from 56.8 to 79.5 percent")
+    check((min(r["epsilon"] for r in de_wrn40), max(r["epsilon"] for r in de_wrn40)) == (1, 8), "Prose: across epsilon 1 to 8")
+    check([round(r["accuracy_pct"], 1) for r in de_wrn40 if r["epsilon"] == 1] == [56.4], "Prose: rising from 56.4 to 81.4 percent")
+    check([round(r["accuracy_pct"], 1) for r in de_wrn40 if r["epsilon"] == 8] == [81.4], "Prose: rising from 56.4 to 81.4 percent")
+    check(round(bu_ma_min_eps, 2) == 1.19, "Prose: rising from 95 to 98 percent across moments-accountant epsilon 1.19 to 32.4")
+    check(round(bu_ma_max_eps, 1) == 32.4, "Prose: rising from 95 to 98 percent across moments-accountant epsilon 1.19 to 32.4")
+    check(round(bu_acc_min, 0) == 95, "Prose: rising from 95 to 98 percent across moments-accountant epsilon 1.19 to 32.4")
+    check(round(bu_acc_max, 0) == 98, "Prose: rising from 95 to 98 percent across moments-accountant epsilon 1.19 to 32.4")
+    check(all(x["test_accuracy_pct"] < y["test_accuracy_pct"] for x, y in zip(bu_mnist, bu_mnist[1:])), "Prose: rising from")
+    check(all(x["accuracy_pct"] < y["accuracy_pct"] for x, y in zip(de_wrn16, de_wrn16[1:])), "Prose: rising from")
+    check(all(x["accuracy_pct"] < y["accuracy_pct"] for x, y in zip(de_wrn40, de_wrn40[1:])), "Prose: rising from")
+    check(round(cifar_gap_lo) == 14, "Prose: roughly 14 to 15 points")
+    check(round(cifar_gap_hi) == 15, "Prose: roughly 14 to 15 points")
+    check(all(r["delta"] == 1e-5 for r in abadi_mnist + abadi_cifar + de_wrn16 + de_wrn40 + de_pre), "Prose: delta = 10^{-5}")
+    check("delta = 1e-5" in bu.provenance["epistemic"].split(")")[0].split("(")[-1], "Prose: delta = 10^{-5}")
+    check(all(r["pretraining"] == "public CIFAR-100 conv layers" for r in abadi_cifar), "Prose: pretrained on public CIFAR-100")
+    check(all("MLP" in r["architecture"] and r["pretraining"] == "none" for r in abadi_mnist), "Prose: single-hidden-layer MLP")
+    check(all("2-conv CNN" in r["architecture"] for r in abadi_cifar), "Prose: compact two-convolution CNN")
+    check(all(r["architecture"] == "WRN-28-10" for r in de_pre), "Prose: WRN-28-10")
+    check(pre_e1 < pre_e2 < pre_e8, "Prose: test accuracy rises to")
+    check(pre_e8 > max(cifar_de, cifar_wrn16), "Prose: test accuracy rises to")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    eps_ratio_word_str = fmt_word(eps_ratio)
+    abadi_delta_math = fmt_math(rf"\PrivacyAdditiveSlack=10^{{{fmt_int(abadi_delta_exp)}}}")
+    mnist_gap_max_str = fmt(mnist_gap_max, precision=1, commas=False)
+    mnist_base_str = fmt(mnist_base, precision=1, commas=False)
+    single_digit_eps_min_str = fmt(single_digit_eps_min, precision=0, commas=False)
+    bu_ma_min_str = fmt(bu_ma_min_eps, precision=2, commas=False)
+    bu_ma_max_str = fmt(bu_ma_max_eps, precision=1, commas=False)
+    bu_acc_min_str = fmt(bu_acc_min, precision=0, commas=False)
+    bu_acc_max_str = fmt(bu_acc_max, precision=0, commas=False)
+    cifar_eps_str = fmt(cifar_eps, precision=0, commas=False)
+    abadi_e2_str = fmt(abadi_e2, precision=0, commas=False)
+    abadi_e4_str = fmt(abadi_e4, precision=0, commas=False)
+    cifar_abadi_str = fmt(cifar_abadi, precision=0, commas=False)
+    abadi_cnn_base_str = fmt(abadi_cnn_base, precision=0, commas=False)
+    abadi_cnn_gap_str = fmt_int(round(abadi_cnn_gap), commas=False)
+    cifar_wrn16_str = fmt(cifar_wrn16, precision=1, commas=False)
+    cifar_de_str = fmt(cifar_de, precision=1, commas=False)
+    nfnet_top1_str = fmt(nfnet_imagenet_top1, precision=1, commas=False)
+    nfnet_dp_math = fmt_math(rf"({nfnet_epsilon}, {nfnet_delta_mantissa} \times 10^{{{nfnet_delta_exp}}})")
+    wrn16_base_str = fmt(wrn16_base, precision=1, commas=False)
+    wrn40_base_str = fmt(wrn40_base, precision=1, commas=False)
+    cifar_gap_lo_str = fmt_int(round(cifar_gap_lo), commas=False)
+    cifar_gap_hi_str = fmt_int(round(cifar_gap_hi), commas=False)
+    pre_e1_str = fmt(pre_e1, precision=1, commas=False)
+    pre_e2_str = fmt(pre_e2, precision=1, commas=False)
+    pre_e8_str = fmt(pre_e8, precision=1, commas=False)
+```
+
+The numerical result depends on the sampling rule, sampling rate, noise multiplier, step count, adjacency relation, and accountant. In DP-SGD, random subsampling at rate $\LotSamplingProbability$ also shrinks $\MechanismLogMoment(\MomentOrder)$ at each step because a given record falls, on average, into only a $\LotSamplingProbability$ fraction of lots, the randomly sampled groups of examples that DP-SGD processes at each step. For example, @abadi2016deep report that with sampling rate $\LotSamplingProbability=0.01$, noise multiplier $\PrivacyNoiseMultiplier=4$, and `{python} PrivacyUtilityGaps.abadi_delta_math`, their moments accountant gives $\PrivacyBudget=1.26$ after 100 epochs and $\PrivacyBudget=2.55$ after 400 epochs, whereas the corresponding advanced-composition bounds are 9.34 and 24.22. These values belong to that experiment and are not reusable constants for another DP-SGD run.
 
 #### Renyi differential privacy and composition {#sec-security-privacy-renyi-differential-privacy-composition-f69a}
 
@@ -4271,157 +4556,9 @@ Three details in @lst-security-privacy-dp-sgd-step protect the formal guarantee.
 
 ### Quantifying the privacy-utility trade-off {#sec-security-privacy-privacy-utility-tradeoff-b3e7}
 
-```{python}
-#| echo: false
-#| label: privacy-utility-frontier-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ PRIVACY-UTILITY GAPS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-privacy-utility-frontier and the paragraphs that read it in
-# │          @sec-security-privacy-privacy-utility-tradeoff-b3e7.
-# │ Goal:    Measure published DP results against matched-architecture non-private
-# │          baselines where reported: Abadi et al. (2016) MNIST MLP single-digit
-# │          epsilon gap, CIFAR-10 from-scratch WideResNet gaps (De et al. 2022),
-# │          CIFAR-100-pretrained 2-conv CNN gap (Abadi et al. 2016), and
-# │          ImageNet-pretrained WRN-28-10; also report the Bu et al. (2020)
-# │          2-conv MNIST CNN sweep at its moments-accountant epsilon (no
-# │          non-private baseline row in Table 1).
-# │ Show:    The DP accuracies, matched non-private baselines, and accuracy gaps
-# │          for each series, the Bu et al. epsilon range, and the NFNet-F3
-# │          ImageNet result with its (epsilon, delta) budget.
-# │ How:     data/bu_gdp_mnist_noisysgd.csv, data/abadi_dpsgd_accuracy.csv, and
-# │          data/de_dpsgd_cifar10.csv via viz.load_series().
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import viz
-from mlsysim.fmt import check, fmt, fmt_int, fmt_math
-
-class PrivacyUtilityGaps:
-    """Published DP-SGD accuracies and matched-architecture non-private baseline gaps."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # CSV series
-    bu = viz.load_series("vol2/13_security_privacy/data/bu_gdp_mnist_noisysgd.csv")
-    abadi = viz.load_series("vol2/13_security_privacy/data/abadi_dpsgd_accuracy.csv")
-    de = viz.load_series("vol2/13_security_privacy/data/de_dpsgd_cifar10.csv")
-
-    bu_mnist = sorted(bu.entries, key=lambda r: r["ma_epsilon"])
-    abadi_mnist = sorted((r for r in abadi.entries if r["dataset"] == "MNIST"), key=lambda r: r["epsilon"])
-    abadi_cifar = sorted((r for r in abadi.entries if r["dataset"] == "CIFAR-10"), key=lambda r: r["epsilon"])
-    de_wrn16 = sorted((r for r in de.entries if r["architecture"] == "WRN-16-4" and r["pretraining"] == "none"), key=lambda r: r["epsilon"])
-    de_wrn40 = sorted((r for r in de.entries if r["architecture"] == "WRN-40-4" and r["pretraining"] == "none"), key=lambda r: r["epsilon"])
-    de_pre = sorted((r for r in de.entries if r["pretraining"] == "ImageNet-32x32"), key=lambda r: r["epsilon"])
-    # De et al. (2022), arXiv:2204.13650, abstract (@de2022dp): a pretrained NFNet-F3 reaches
-    # 86.7 percent ImageNet top-1 under (8, 8e-7)-DP. Verified 2026-11-20 against the abstract.
-    nfnet_imagenet_top1 = 86.7
-    nfnet_epsilon, nfnet_delta_mantissa, nfnet_delta_exp = 8, 8, -7
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Matched-architecture gaps
-    mnist_base = abadi_mnist[0]["nonprivate_baseline_pct"]
-    single_digit = [(r["epsilon"], r["accuracy_pct"]) for r in abadi_mnist if 1 <= r["epsilon"] < 10]
-    mnist_gap_max = mnist_base - min(a for e, a in single_digit)
-    single_digit_eps_min = min(e for e, a in single_digit)
-
-    bu_ma_min_eps = bu_mnist[0]["ma_epsilon"]
-    bu_ma_max_eps = bu_mnist[-1]["ma_epsilon"]
-    bu_acc_min = bu_mnist[0]["test_accuracy_pct"]
-    bu_acc_max = bu_mnist[-1]["test_accuracy_pct"]
-
-    cifar_eps = 8.0
-    abadi_e2 = next(r["accuracy_pct"] for r in abadi_cifar if r["epsilon"] == 2)
-    abadi_e4 = next(r["accuracy_pct"] for r in abadi_cifar if r["epsilon"] == 4)
-    abadi_e8_row = (lambda rows=abadi_cifar, eps=cifar_eps: next(r for r in rows if r["epsilon"] == eps))()
-    cifar_abadi = abadi_e8_row["accuracy_pct"]
-    abadi_cnn_base = abadi_e8_row["nonprivate_baseline_pct"]
-    abadi_cnn_gap = abadi_cnn_base - cifar_abadi
-
-    wrn16_e8_row = (lambda rows=de_wrn16, eps=cifar_eps: next(r for r in rows if r["epsilon"] == eps))()
-    wrn40_e8_row = (lambda rows=de_wrn40, eps=cifar_eps: next(r for r in rows if r["epsilon"] == eps))()
-    cifar_wrn16 = wrn16_e8_row["accuracy_pct"]
-    cifar_de = wrn40_e8_row["accuracy_pct"]
-    wrn16_base = wrn16_e8_row["nonprivate_baseline_pct"]
-    wrn40_base = wrn40_e8_row["nonprivate_baseline_pct"]
-    cifar_gap_lo = wrn40_base - cifar_de
-    cifar_gap_hi = wrn16_base - cifar_wrn16
-    eps_ratio = cifar_eps / single_digit_eps_min
-
-    pre_e1 = next(r["accuracy_pct"] for r in de_pre if r["epsilon"] == 1)
-    pre_e2 = next(r["accuracy_pct"] for r in de_pre if r["epsilon"] == 2)
-    pre_e8 = (lambda rows=de_pre, eps=cifar_eps: next(r["accuracy_pct"] for r in rows if r["epsilon"] == eps))()
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # Prose claims
-    check(len(single_digit) == 2, f"Abadi single-digit MNIST MLP points {len(single_digit)}")
-    check(eps_ratio == 4, f"'a budget four times looser' needs ratio 4, got {eps_ratio}")
-    check(cifar_gap_lo / mnist_gap_max >= 3, "'several times the MNIST MLP accuracy cost'")
-    check(6 <= abadi_cnn_gap <= 8, f"Abadi matched 2-conv CNN gap should be ~7 pp, got {abadi_cnn_gap}")
-    check(1 < bu_ma_min_eps < 2 and bu_ma_max_eps > 30, f"Bu MA epsilon range unexpected: {bu_ma_min_eps}..{bu_ma_max_eps}")
-    check(
-        [round(r["accuracy_pct"]) for r in abadi_mnist if r["epsilon"] == 0.5] == [90], "Prose: 90, 95, and 97 percent across epsilon 0.5, 2, and 8"
-    )
-    check([round(r["accuracy_pct"]) for r in abadi_mnist if r["epsilon"] == 2] == [95], "Prose: 90, 95, and 97 percent across epsilon 0.5, 2, and 8")
-    check([round(r["accuracy_pct"]) for r in abadi_mnist if r["epsilon"] == 8] == [97], "Prose: 90, 95, and 97 percent across epsilon 0.5, 2, and 8")
-    check([round(r["accuracy_pct"]) for r in abadi_cifar if r["epsilon"] == 2] == [67], "Prose: 67, 70, and 73 percent across epsilon 2, 4, and 8")
-    check([round(r["accuracy_pct"]) for r in abadi_cifar if r["epsilon"] == 4] == [70], "Prose: 67, 70, and 73 percent across epsilon 2, 4, and 8")
-    check([round(r["accuracy_pct"]) for r in abadi_cifar if r["epsilon"] == 8] == [73], "Prose: 67, 70, and 73 percent across epsilon 2, 4, and 8")
-    check({round(r["nonprivate_baseline_pct"], 1) for r in abadi_mnist} == {98.3}, "Prose: 98.3 percent MNIST MLP baseline")
-    check({round(r["nonprivate_baseline_pct"], 0) for r in abadi_cifar} == {80}, "Prose: 80 percent matched CNN baseline")
-    check({round(r["nonprivate_baseline_pct"], 1) for r in de_wrn16} == {95.0}, "Prose: 95.0 to 95.5 percent WideResNet baseline")
-    check({round(r["nonprivate_baseline_pct"], 1) for r in de_wrn40} == {95.5}, "Prose: 95.0 to 95.5 percent WideResNet baseline")
-    check((min(r["epsilon"] for r in de_wrn16), max(r["epsilon"] for r in de_wrn16)) == (1, 8), "Prose: across epsilon 1 to 8")
-    check([round(r["accuracy_pct"], 1) for r in de_wrn16 if r["epsilon"] == 1] == [56.8], "Prose: rising from 56.8 to 79.5 percent")
-    check([round(r["accuracy_pct"], 1) for r in de_wrn16 if r["epsilon"] == 8] == [79.5], "Prose: rising from 56.8 to 79.5 percent")
-    check((min(r["epsilon"] for r in de_wrn40), max(r["epsilon"] for r in de_wrn40)) == (1, 8), "Prose: across epsilon 1 to 8")
-    check([round(r["accuracy_pct"], 1) for r in de_wrn40 if r["epsilon"] == 1] == [56.4], "Prose: rising from 56.4 to 81.4 percent")
-    check([round(r["accuracy_pct"], 1) for r in de_wrn40 if r["epsilon"] == 8] == [81.4], "Prose: rising from 56.4 to 81.4 percent")
-    check(round(bu_ma_min_eps, 2) == 1.19, "Prose: rising from 95 to 98 percent across moments-accountant epsilon 1.19 to 32.4")
-    check(round(bu_ma_max_eps, 1) == 32.4, "Prose: rising from 95 to 98 percent across moments-accountant epsilon 1.19 to 32.4")
-    check(round(bu_acc_min, 0) == 95, "Prose: rising from 95 to 98 percent across moments-accountant epsilon 1.19 to 32.4")
-    check(round(bu_acc_max, 0) == 98, "Prose: rising from 95 to 98 percent across moments-accountant epsilon 1.19 to 32.4")
-    check(all(x["test_accuracy_pct"] < y["test_accuracy_pct"] for x, y in zip(bu_mnist, bu_mnist[1:])), "Prose: rising from")
-    check(all(x["accuracy_pct"] < y["accuracy_pct"] for x, y in zip(de_wrn16, de_wrn16[1:])), "Prose: rising from")
-    check(all(x["accuracy_pct"] < y["accuracy_pct"] for x, y in zip(de_wrn40, de_wrn40[1:])), "Prose: rising from")
-    check(round(cifar_gap_lo) == 14, "Prose: roughly 14 to 15 points")
-    check(round(cifar_gap_hi) == 15, "Prose: roughly 14 to 15 points")
-    check(all(r["delta"] == 1e-5 for r in abadi_mnist + abadi_cifar + de_wrn16 + de_wrn40 + de_pre), "Prose: delta = 10^{-5}")
-    check("delta = 1e-5" in bu.provenance["epistemic"].split(")")[0].split("(")[-1], "Prose: delta = 10^{-5}")
-    check(all(r["pretraining"] == "public CIFAR-100 conv layers" for r in abadi_cifar), "Prose: pretrained on public CIFAR-100")
-    check(all("MLP" in r["architecture"] and r["pretraining"] == "none" for r in abadi_mnist), "Prose: single-hidden-layer MLP")
-    check(all("2-conv CNN" in r["architecture"] for r in abadi_cifar), "Prose: compact two-convolution CNN")
-    check(all(r["architecture"] == "WRN-28-10" for r in de_pre), "Prose: WRN-28-10")
-    check(pre_e1 < pre_e2 < pre_e8, "Prose: test accuracy rises to")
-    check(pre_e8 > max(cifar_de, cifar_wrn16), "Prose: test accuracy rises to")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    mnist_gap_max_str = fmt(mnist_gap_max, precision=1, commas=False)
-    mnist_base_str = fmt(mnist_base, precision=1, commas=False)
-    single_digit_eps_min_str = fmt(single_digit_eps_min, precision=0, commas=False)
-    bu_ma_min_str = fmt(bu_ma_min_eps, precision=2, commas=False)
-    bu_ma_max_str = fmt(bu_ma_max_eps, precision=1, commas=False)
-    bu_acc_min_str = fmt(bu_acc_min, precision=0, commas=False)
-    bu_acc_max_str = fmt(bu_acc_max, precision=0, commas=False)
-    cifar_eps_str = fmt(cifar_eps, precision=0, commas=False)
-    abadi_e2_str = fmt(abadi_e2, precision=0, commas=False)
-    abadi_e4_str = fmt(abadi_e4, precision=0, commas=False)
-    cifar_abadi_str = fmt(cifar_abadi, precision=0, commas=False)
-    abadi_cnn_base_str = fmt(abadi_cnn_base, precision=0, commas=False)
-    abadi_cnn_gap_str = fmt_int(round(abadi_cnn_gap), commas=False)
-    cifar_wrn16_str = fmt(cifar_wrn16, precision=1, commas=False)
-    cifar_de_str = fmt(cifar_de, precision=1, commas=False)
-    nfnet_top1_str = fmt(nfnet_imagenet_top1, precision=1, commas=False)
-    nfnet_dp_math = fmt_math(rf"({nfnet_epsilon}, {nfnet_delta_mantissa} \times 10^{{{nfnet_delta_exp}}})")
-    wrn16_base_str = fmt(wrn16_base, precision=1, commas=False)
-    wrn40_base_str = fmt(wrn40_base, precision=1, commas=False)
-    cifar_gap_lo_str = fmt_int(round(cifar_gap_lo), commas=False)
-    cifar_gap_hi_str = fmt_int(round(cifar_gap_hi), commas=False)
-    pre_e1_str = fmt(pre_e1, precision=1, commas=False)
-    pre_e2_str = fmt(pre_e2, precision=1, commas=False)
-    pre_e8_str = fmt(pre_e8, precision=1, commas=False)
-```
-
 Measuring the accuracy cost of those clipping and noise adjustments across benchmarks reveals that the penalty scales sharply with task difficulty, model capacity, and pretraining. A compact multilayer perceptron (MLP) on MNIST absorbs single-digit $\PrivacyBudget$ with only a minor accuracy loss, whereas larger convolutional networks trained from scratch on CIFAR-10 without external pretraining lose more than ten percentage points even at looser single-digit budgets [@abadi2016deep; @de2022dp]. That contrast shows why every differentially private accuracy claim must be compared against a matched architecture and data regime rather than a cross-architecture SOTA number.
 
-@Fig-privacy-utility-frontier collects those published MNIST and CIFAR-10 curves on a logarithmic moments-accountant and Rényi-DP $\PrivacyBudget$ axis [@abadi2016deep; @bu2020gaussian; @de2022dp]. On MNIST, the single-hidden-layer MLP of @abadi2016deep stays within `{python} PrivacyUtilityGaps.mnist_gap_max_str` percentage points of its `{python} PrivacyUtilityGaps.mnist_base_str` percent non-private baseline at every plotted single-digit budget down to $\PrivacyBudget =$ `{python} PrivacyUtilityGaps.single_digit_eps_min_str`; the two-convolution MNIST CNN of @bu2020gaussian (plotted using its reported moments-accountant $\PrivacyBudget$, with no non-private baseline row reported in its accuracy table) rises from `{python} PrivacyUtilityGaps.bu_acc_min_str` percent at $\PrivacyBudget =$ `{python} PrivacyUtilityGaps.bu_ma_min_str` to `{python} PrivacyUtilityGaps.bu_acc_max_str` percent at $\PrivacyBudget =$ `{python} PrivacyUtilityGaps.bu_ma_max_str`. On CIFAR-10, two distinct experimental regimes illustrate why architecture and pretraining must stay explicit. In @abadi2016deep, a compact two-convolution CNN whose convolutional layers were pretrained on public CIFAR-100 reaches `{python} PrivacyUtilityGaps.abadi_e2_str`, `{python} PrivacyUtilityGaps.abadi_e4_str`, and `{python} PrivacyUtilityGaps.cifar_abadi_str` percent at $\PrivacyBudget = 2, 4,$ and `{python} PrivacyUtilityGaps.cifar_eps_str`, about `{python} PrivacyUtilityGaps.abadi_cnn_gap_str` percentage points below the roughly `{python} PrivacyUtilityGaps.abadi_cnn_base_str` percent non-private baseline of that same CNN setup at $\PrivacyBudget =$ `{python} PrivacyUtilityGaps.cifar_eps_str`. Training WideResNets from scratch on CIFAR-10 without any extra public data, @de2022dp reach `{python} PrivacyUtilityGaps.cifar_wrn16_str` percent on WRN-16-4 and `{python} PrivacyUtilityGaps.cifar_de_str` percent on WRN-40-4 at $\PrivacyBudget =$ `{python} PrivacyUtilityGaps.cifar_eps_str` (with group normalization, large batches, and augmentation multiplicity), roughly `{python} PrivacyUtilityGaps.cifar_gap_lo_str` to `{python} PrivacyUtilityGaps.cifar_gap_hi_str` percentage points below their matched `{python} PrivacyUtilityGaps.wrn16_base_str` to `{python} PrivacyUtilityGaps.wrn40_base_str` percent non-private WideResNet baselines, still several times the MNIST MLP accuracy cost at a budget four times looser. Selecting a budget therefore requires specifying the architecture, pretraining boundary, adjacency relation, additive slack, and accountant alongside $\PrivacyBudget$.
+@Fig-privacy-utility-frontier collects those published MNIST and CIFAR-10 curves on a logarithmic moments-accountant and Rényi-DP $\PrivacyBudget$ axis [@abadi2016deep; @bu2020gaussian; @de2022dp]. On MNIST, the single-hidden-layer MLP of @abadi2016deep stays within `{python} PrivacyUtilityGaps.mnist_gap_max_str` percentage points of its `{python} PrivacyUtilityGaps.mnist_base_str` percent non-private baseline at every plotted single-digit budget down to $\PrivacyBudget =$ `{python} PrivacyUtilityGaps.single_digit_eps_min_str`; the two-convolution MNIST CNN of @bu2020gaussian (plotted using its reported moments-accountant $\PrivacyBudget$, with no non-private baseline row reported in its accuracy table) rises from `{python} PrivacyUtilityGaps.bu_acc_min_str` percent at $\PrivacyBudget =$ `{python} PrivacyUtilityGaps.bu_ma_min_str` to `{python} PrivacyUtilityGaps.bu_acc_max_str` percent at $\PrivacyBudget =$ `{python} PrivacyUtilityGaps.bu_ma_max_str`. On CIFAR-10, two distinct experimental regimes illustrate why architecture and pretraining must stay explicit. In @abadi2016deep, a compact two-convolution CNN whose convolutional layers were pretrained on public CIFAR-100 reaches `{python} PrivacyUtilityGaps.abadi_e2_str`, `{python} PrivacyUtilityGaps.abadi_e4_str`, and `{python} PrivacyUtilityGaps.cifar_abadi_str` percent at $\PrivacyBudget = 2, 4,$ and `{python} PrivacyUtilityGaps.cifar_eps_str`, about `{python} PrivacyUtilityGaps.abadi_cnn_gap_str` percentage points below the roughly `{python} PrivacyUtilityGaps.abadi_cnn_base_str` percent non-private baseline of that same CNN setup at $\PrivacyBudget =$ `{python} PrivacyUtilityGaps.cifar_eps_str`. Training WideResNets from scratch on CIFAR-10 without any extra public data, @de2022dp reach `{python} PrivacyUtilityGaps.cifar_wrn16_str` percent on WRN-16-4 and `{python} PrivacyUtilityGaps.cifar_de_str` percent on WRN-40-4 at $\PrivacyBudget =$ `{python} PrivacyUtilityGaps.cifar_eps_str` (with group normalization, large batches, and augmentation multiplicity), roughly `{python} PrivacyUtilityGaps.cifar_gap_lo_str` to `{python} PrivacyUtilityGaps.cifar_gap_hi_str` percentage points below their matched `{python} PrivacyUtilityGaps.wrn16_base_str` to `{python} PrivacyUtilityGaps.wrn40_base_str` percent non-private WideResNet baselines, still several times the MNIST MLP accuracy cost at a budget `{python} PrivacyUtilityGaps.eps_ratio_word_str` times looser. Selecting a budget therefore requires specifying the architecture, pretraining boundary, adjacency relation, additive slack, and accountant alongside $\PrivacyBudget$.
 
 ::: {#fig-privacy-utility-frontier fig-env="figure" fig-pos="htb" fig-cap="**Published Privacy-Utility Results**: Test accuracy across moments-accountant and Rényi-DP privacy budgets $\PrivacyBudget$ ($\PrivacyAdditiveSlack = 10^{-5}$) [@abadi2016deep; @bu2020gaussian; @de2022dp], paired with each study's matched-architecture non-private baseline where reported. On MNIST, the MLP of @abadi2016deep stays within `{python} PrivacyUtilityGaps.mnist_gap_max_str` percentage points of its `{python} PrivacyUtilityGaps.mnist_base_str` percent non-private baseline at single-digit $\PrivacyBudget \ge 2$, while the two-convolution MNIST CNN of @bu2020gaussian (plotted at its reported moments-accountant $\PrivacyBudget$, with no non-private baseline reported in its table) rises from `{python} PrivacyUtilityGaps.bu_acc_min_str` to `{python} PrivacyUtilityGaps.bu_acc_max_str` percent. On CIFAR-10 trained from scratch without external data, WideResNets reach `{python} PrivacyUtilityGaps.cifar_wrn16_str` percent (WRN-16-4) and `{python} PrivacyUtilityGaps.cifar_de_str` percent (WRN-40-4) at $\PrivacyBudget = 8$, about `{python} PrivacyUtilityGaps.cifar_gap_lo_str` to `{python} PrivacyUtilityGaps.cifar_gap_hi_str` points below their roughly 95 percent non-private WideResNet baselines; the earlier two-convolution CNN of @abadi2016deep, pretrained on public CIFAR-100, reaches `{python} PrivacyUtilityGaps.abadi_e2_str` to `{python} PrivacyUtilityGaps.cifar_abadi_str` percent against its `{python} PrivacyUtilityGaps.abadi_cnn_base_str` percent matched CNN baseline (about a `{python} PrivacyUtilityGaps.abadi_cnn_gap_str`-point gap at $\PrivacyBudget = 8$)." fig-alt="Test accuracy versus moments-accountant and Rényi-DP privacy budget epsilon on a logarithmic axis from 0.3 to 60, with vertical axis from 54 to 103.5 percent. Filled blue triangles show MNIST MLP results from Abadi 2016 at 90, 95, and 97 percent across epsilon 0.5, 2, and 8 below a matched dashed 98.3 percent MNIST MLP baseline spanning epsilon 0.35 to 9. Open blue circles connected by a solid line show MNIST two-convolution CNN results from Bu 2020 rising from 95 to 98 percent across moments-accountant epsilon 1.19 to 32.4, with no baseline line drawn above them. Orange curves show CIFAR-10 trained from scratch by De 2022 across epsilon 1 to 8: filled diamonds for WRN-40-4 rising from 56.4 to 81.4 percent and open diamonds for WRN-16-4 rising from 56.8 to 79.5 percent, with a vertical double arrow at epsilon 8 marking roughly 14 to 15 points below the dashed 95.0 to 95.5 percent WideResNet baseline. Violet squares show Abadi 2016 CIFAR-10 (2-conv CNN with CIFAR-100 pretrained conv layers) at 67, 70, and 73 percent across epsilon 2, 4, and 8 below a short dashed 80 percent matched CNN baseline."}
 
@@ -4777,7 +4914,7 @@ Hiding architectures or parameters does not establish security when an attacker 
 
 **Pitfall**: *Assuming that differential privacy automatically ensures privacy without considering implementation details.*
 
-Treating differential privacy as a universal solution without specifying adjacency, parameter selection, and budget tracking leaves the release claim incomplete. The same $\PrivacyBudget$ can describe different protections under different adjacency relations, values of $\PrivacyAdditiveSlack$, sampling schemes, and compositions, while utility depends on the model, task, and data. Privacy budgets compose across additional data-dependent releases: releasing 10 separately trained models at $\PrivacyBudget=1.0$ each gives a basic-composition bound of $\PrivacyBudget=10$, not $\PrivacyBudget=1.0$, although a mechanism-specific accountant may provide a tighter bound. Retraining, tuning, and evaluation mechanisms that access protected data must be included in the accounting boundary.
+Treating differential privacy as a universal solution without specifying adjacency, parameter selection, and budget tracking leaves the release claim incomplete. The same $\PrivacyBudget$ can describe different protections under different adjacency relations, values of $\PrivacyAdditiveSlack$, sampling schemes, and compositions, while utility depends on the model, task, and data. Privacy budgets compose across additional data-dependent releases: releasing `{python} PrivacyBudgetExamples.release_count_str` separately trained models at `{python} PrivacyBudgetExamples.per_release_decimal_math` each gives a basic-composition bound of `{python} PrivacyBudgetExamples.total_math`, not `{python} PrivacyBudgetExamples.per_release_decimal_math`, although a mechanism-specific accountant may provide a tighter bound. Retraining, tuning, and evaluation mechanisms that access protected data must be included in the accounting boundary.
 
 :::
 

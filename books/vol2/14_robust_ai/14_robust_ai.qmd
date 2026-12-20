@@ -249,6 +249,8 @@ class RobustAISetup:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     from mlsysim import Models, Hardware
 
+    from mlsysim.core.units import PRECISION_MAP
+
     m = Models.Language.GPT3
     h_a100 = Hardware.Cloud.A100
 
@@ -261,20 +263,22 @@ class RobustAISetup:
     a100_hbm_gb = int(h_a100.memory.capacity.to(GiB).magnitude)  # 80 GB (branded)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(b_param == 2 and PRECISION_MAP["bf16"] == BYTES_FP16, "Prose: FP16 and BF16 use two bytes per parameter")
     check(gpt3_params_b_val == 175, f"Expected 175B params, got {gpt3_params_b_val}")
     check(d_vol_gb == 350, f"Expected 350 GB weight footprint, got {d_vol_gb}")
     check(a100_hbm_gb == 80, f"Expected 80 GB A100 HBM, got {a100_hbm_gb}")
     check(Hardware.Cloud.H100.memory.capacity.to(GiB).magnitude == a100_hbm_gb, "Prose gives A100 and H100 the same capacity label")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    from mlsysim.fmt import fmt_int, fmt_memory, fmt_memory_capacity, fmt_params
+    from mlsysim.fmt import fmt_int, fmt_math, fmt_memory, fmt_memory_capacity, fmt_params
 
+    storage_math = fmt_math(rf"\ElementStorageSize = {fmt_int(b_param)}\text{{ bytes/param}}")
     gpt3_params_b_str = fmt_params(m.parameters, scale="B", precision=0, commas=False)
     d_vol_gb_str = fmt_memory(d_vol_gb * GB, unit=GB, precision=0)
     a100_hbm_gb_str = fmt_memory_capacity(h_a100.memory.capacity, unit=GiB, precision=0)
 ```
 
-Large dense models amplify these risks. A GPT-3-class\index{GPT-3} dense transformer, standing in here for the Archetype A (GPT-4/Llama-3) reference model, has `{python} RobustAISetup.gpt3_params_b_str` parameters and needs `{python} RobustAISetup.d_vol_gb_str` for its weights alone at FP16/BF16 serving precision ($\ElementStorageSize = 2\text{ bytes/param}$, with no optimizer state). Because that footprint exceeds the `{python} RobustAISetup.a100_hbm_gb_str` per-device memory capacity $\DeviceMemoryCapacity$ of a single A100- or H100-class accelerator, keeping these weights accelerator-resident requires distributing them across multiple devices. Each additional pipeline or tensor-parallel stage increases the fault surface compared with a monolithic deployment. A single bit flip or network partition in one stage can fail the entire inference request, and silent corruption can propagate through downstream computations that consume the affected values. Whether it changes the final prediction depends on the corrupted value, the computation, and the available detection or containment.
+Large dense models amplify these risks. A GPT-3-class\index{GPT-3} dense transformer, standing in here for the Archetype A (GPT-4/Llama-3) reference model, has `{python} RobustAISetup.gpt3_params_b_str` parameters and needs `{python} RobustAISetup.d_vol_gb_str` for its weights alone at FP16/BF16 serving precision (`{python} RobustAISetup.storage_math`, with no optimizer state). Because that footprint exceeds the `{python} RobustAISetup.a100_hbm_gb_str` per-device memory capacity $\DeviceMemoryCapacity$ of a single A100- or H100-class accelerator, keeping these weights accelerator-resident requires distributing them across multiple devices. Each additional pipeline or tensor-parallel stage increases the fault surface compared with a monolithic deployment. A single bit flip or network partition in one stage can fail the entire inference request, and silent corruption can propagate through downstream computations that consume the affected values. Whether it changes the final prediction depends on the corrupted value, the computation, and the available detection or containment.
 
 Capacity pressure also pushes teams to compress the model. Efficiency techniques such as INT8 quantization, pruning, and knowledge distillation let a model fit on fewer devices or serve more requests, but they change the deployed computation itself, so each one must be checked against the robustness evidence gathered for the uncompressed model. The quantity at stake is the model's **robustness margin**\index{Robustness margin!definition}\index{Robustness margin!quantization impact}, the amount of input perturbation, numerical error, or representation change the model can absorb before its prediction changes. Each of these techniques can shrink that headroom, so a compressed model that matches the original's clean-data accuracy has not thereby shown that its margin survived. An optimized system therefore needs reliability-engineering evidence[^fn-reliability-eng-ml] that its error detection and recovery mechanisms cover the faults in its operating model and that the resulting predictions still meet the service contract.
 
@@ -549,15 +553,13 @@ The fleet convention bands of @sec-ml-operations-scale-drift-detection-793f map 
 
 Binning and the treatment of empty bins change what PSI can see, so the bin boundaries chosen on the reference sample must be reused for the comparison population. An empty bin is handled with a smoothing constant\index{Population stability index!smoothing constant} $\PopulationStabilitySmoothingConstant$ and renormalization; because that choice can materially change PSI on sparse bins, the monitoring configuration records it alongside the reference.
 
-Monitoring population stability index over time as plotted in @fig-distribution-shift-detector reveals when the input population moves from the stable band into the warning band and then the major-shift band. That movement triggers an escalation path that may lead to retraining after performance correlation. At week 41, the service approves and versions a new input reference after validating the changed operating population. The lower PSI thereafter compares traffic with that new reference, not the original one. Changing model weights alone would not reduce input PSI against a fixed reference, and the discontinuity does not establish improved predictions.
-
 ```{python}
 #| echo: false
 #| label: robust-psi-shift-trace
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PSI SHIFT TRACE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-distribution-shift-detector caption and its plot cell.
+# │ Context: @fig-distribution-shift-detector caption and its plot cell, @sec-robust-ai-worked-example-production-fraud-detection-model-b25b, @tbl-retraining-decision-matrix
 # │
 # │ Goal:    Generate the synthetic weekly PSI trace once and locate the
 # │          escalation week and the approved reference change.
@@ -568,7 +570,7 @@ Monitoring population stability index over time as plotted in @fig-distribution-
 # └─────────────────────────────────────────────────────────────────────────────
 import numpy as np
 from mlsysim import Ops
-from mlsysim.fmt import check, fmt
+from mlsysim.fmt import check, fmt, fmt_math
 
 class PsiShiftTrace:
     """Seeded synthetic PSI trace for @fig-distribution-shift-detector (illustrative)."""
@@ -598,12 +600,17 @@ class PsiShiftTrace:
     check(list(weeks) == list(range(1, 53)), "Alt weeks 1 through 52")
     check(psi_values[0] < thresh_warning <= max(psi_values[:shift_idx]), "Prose starts stable and enters warning before escalation")
     check(w_shift == 32, "Alt escalation week 32")
+    check(thresh_warning == 0.1, "Prose: PSI warning threshold is 0.1")
     check(w_restore == 41, "Prose and alt reference change week 41")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     w_shift_str = fmt(w_shift, precision=0, commas=False)
+    warning_str = fmt(thresh_warning, precision=1, commas=False)
+    below_warning_math = fmt_math(f"< {warning_str}")
     w_restore_str = fmt(w_restore, precision=0, commas=False)
 ```
+
+Monitoring population stability index over time as plotted in @fig-distribution-shift-detector reveals when the input population moves from the stable band into the warning band and then the major-shift band. That movement triggers an escalation path that may lead to retraining after performance correlation. At week `{python} PsiShiftTrace.w_restore_str`, the service approves and versions a new input reference after validating the changed operating population. The lower PSI thereafter compares traffic with that new reference, not the original one. Changing model weights alone would not reduce input PSI against a fixed reference, and the discontinuity does not establish improved predictions.
 
 ::: {#fig-distribution-shift-detector fig-env="figure" fig-pos="htb" fig-cap="**A Calibrated Distribution-Shift Workflow**: In this synthetic service, PSI enters the warning zone as user behavior shifts and crosses the service's escalation threshold at week `{python} PsiShiftTrace.w_shift_str`. Following investigation and validation of the changed operating population, the service versions a new input reference at week `{python} PsiShiftTrace.w_restore_str`. Values on either side of that reference change use different comparison populations; the drop is not evidence of model recovery." fig-alt="Line plot of weekly PSI over 52 weeks with service-calibrated green, orange, and red alert zones labeled stable, warning, and major shift. Drift crosses the escalation threshold at week 32. A gray band from week 32 to week 41 is labeled investigation and validation, and a discontinuity at week 41 is labeled approved reference change, after which PSI uses the new reference."}
 
@@ -742,13 +749,129 @@ $$
 
 where $\JensenShannonMixtureDistribution = \frac{1}{2}(\TrainingDistribution + \CurrentDistribution)$ is the mixture distribution. **Jensen-Shannon divergence**\index{Jensen-Shannon divergence!definition} is bounded between 0 and $\ln(2)$\index{Jensen-Shannon divergence!bounded property} (approximately 0.693), making threshold selection more intuitive than unbounded KL divergence.
 
+```{python}
+#| echo: false
+#| label: continuous-drift-kl-ks-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CONTINUOUS-FEATURE DRIFT: KL DIVERGENCE + KS CRITICAL VALUE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Step 2/Step 3 of the worked example and @tbl-retraining-decision-matrix, @tbl-kl-divergence-thresholds
+# │          in @sec-robust-ai-worked-example-production-fraud-detection-model-b25b.
+# │
+# │ Goal: Evaluate transaction-amount drift via Gaussian KL divergence and the
+# │       two-sample KS critical value.
+# │ Show: KL terms (0.167, 0.385), the KL result (0.052), and the KS critical
+# │       value (0.023) at the Bonferroni-corrected alpha = 0.01 used by the
+# │       service's Level 1 rule and @tbl-retraining-decision-matrix.
+# │ How: Scenarios.FraudAmountDrift (illustrative log-dollar normals) gives the
+# │      closed-form Gaussian KL; Scenarios.FraudAmountKs (illustrative KS
+# │      statistic and sample sizes) gives c(alpha) = sqrt(-ln(alpha/2)/2) and
+# │      the KS critical value c(alpha)*sqrt((n+m)/(n*m)).
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Scenarios
+from mlsysim.physics import calc_ks_coefficient
+from mlsysim.fmt import check, fmt, fmt_math
+
+class ContinuousDriftAnalysis:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario log-dollar distributions + KS setup — illustrative
+    _kl = Scenarios.FraudAmountDrift
+    kl_significant = 0.1  # scenario assumption: upper boundary of the moderate band
+    _ks = Scenarios.FraudAmountKs
+    mu_base = _kl.reference_mean
+    sigma_base = _kl.reference_sd
+    mu_curr = _kl.current_mean
+    sigma_curr = _kl.current_sd
+    ks_statistic = _ks.observed_statistic  # observed two-sample KS statistic D
+    n_base = _ks.n_reference  # baseline sample size
+    n_curr = _ks.n_current  # current sample size
+    c_alpha_05 = Ops.Monitoring.KsTestCoefficient  # registry KS coefficient at alpha = 0.05
+    alpha_bonf = _ks.significance  # scenario assumption: Bonferroni-corrected level from the Level 1 rule
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Gaussian KL closed form + KS critical value
+    kl_term1, kl_numerator, kl_denominator = _kl.kl_terms
+    kl_term2 = _kl.kl_ratio_term
+    kl = _kl.kl
+    c_alpha_05_formula = calc_ks_coefficient(0.05)
+    c_alpha = _ks.coefficient  # ~1.63 at alpha = 0.01
+    ks_scale = _ks.scale
+    ks_crit = _ks.critical_value
+    alpha_tight = alpha_bonf / 10
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(_kl.kl_trigger <= kl < kl_significant, "Scenario KL should land in the moderate-drift band")
+    check(abs(c_alpha_05_formula - float(c_alpha_05)) < 0.01, "Asymptotic c(alpha) formula must reproduce the registry c(0.05)")
+    check(1.62 < c_alpha < 1.64, "KS coefficient at alpha = 0.01 should be about 1.63")
+    check(0.01 < ks_crit < 0.05, "KS critical value should be small for 10k+10k samples")
+    check(ks_statistic > ks_crit, "Observed KS statistic should exceed the critical value")
+    check(abs(kl_numerator - 1.30) < 0.005, "Worked KL equation shows a numerator of 1.30")
+    check(abs(kl_denominator - 3.38) < 0.005, "Worked KL equation shows a denominator of 3.38")
+    check(round(kl, 3) > 0.05, "Table displayed KL exceeds 0.05")
+    check(_kl.kl_trigger == 0.05, "Prose configured KL trigger 0.05")
+    check(alpha_bonf == 0.01, "Prose Bonferroni level 0.01")
+    check(ks_statistic >= 3 * ks_crit, "Prose several times the critical value")
+    check(kl_significant == 0.1, "Prose: significant divergence begins at 0.1")
+    check(
+        alpha_tight == 0.001 and ks_statistic > calc_ks_coefficient(alpha_tight) * ks_scale, "Prose: KS rejects at the tenfold tighter level of 0.001"
+    )
+    check(round(c_alpha, 2) == round(calc_ks_coefficient(alpha_bonf), 2), "Prose KS coefficient follows the displayed formula")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    kl_term1_str = fmt(kl_term1, precision=3, commas=False)
+    kl_term2_str = fmt(kl_term2, precision=3, commas=False)
+    kl_str = fmt(kl, precision=3, commas=False)
+    ks_crit_str = fmt(ks_crit, precision=3, commas=False)
+    c_alpha_str = fmt(c_alpha, precision=2, commas=False)
+    ks_scale_str = fmt(ks_scale, precision=4, commas=False)
+    kl_trigger_str = fmt(_kl.kl_trigger, precision=2, commas=False)
+    kl_significant_str = fmt(kl_significant, precision=1, commas=False)
+    minimal_math = fmt_math(rf"\KlDivergence< {kl_trigger_str}")
+    moderate_math = fmt_math(rf"{kl_trigger_str} \le \KlDivergence< {kl_significant_str}")
+    significant_math = fmt_math(rf"\KlDivergence\ge {kl_significant_str}")
+    above_trigger_math = fmt_math(f"> {kl_trigger_str}")
+    alpha_tight_str = fmt(alpha_tight, precision=3, commas=False)
+    tight_level_math = fmt_math(rf"\HypothesisTestSignificanceLevel = {alpha_tight_str}")
+    tight_result_math = fmt_math(rf"\ObservedSignificanceLevel < {alpha_tight_str}")
+    tight_parenthetical_math = fmt_math(rf"(\ObservedSignificanceLevel < {alpha_tight_str})")
+    alpha_bonf_str = fmt(alpha_bonf, precision=2, commas=False)
+    ks_statistic_str = fmt(ks_statistic, precision=3, commas=False)
+    n_base_str = fmt(n_base, precision=0)
+    n_curr_str = fmt(n_curr, precision=0)
+    kl_numerator_str = fmt(kl_numerator, precision=2, commas=False)
+    kl_denominator_str = fmt(kl_denominator, precision=2, commas=False)
+
+    # Display-math identities (inline {python} refs do not evaluate inside
+    # $$...$$, so the worked equations are assembled here as _math).
+    sigma_curr_str = fmt(sigma_curr, precision=1, commas=False)
+    sigma_base_str = fmt(sigma_base, precision=1, commas=False)
+    mu_base_str = fmt(mu_base, precision=1, commas=False)
+    mu_curr_str = fmt(mu_curr, precision=1, commas=False)
+    kl_worked_math = fmt_math(
+        rf"\KlDivergence = \ln\frac{{{sigma_curr_str}}}{{{sigma_base_str}}} + "
+        r"\frac{" + kl_numerator_str + r"}{" + kl_denominator_str + r"} - 0.5 = " + kl_term1_str + " + " + kl_term2_str + " - 0.5 = " + kl_str
+    )
+    ks_crit_math = fmt_math(
+        r"\KsCriticalCoefficient("
+        + alpha_bonf_str
+        + r") \sqrt{\frac{\DriftTestSampleSize+\ComparisonSampleSize}{\DriftTestSampleSize\ComparisonSampleSize}} \approx "
+        + c_alpha_str
+        + r" \times "
+        + ks_scale_str
+        + r" \approx "
+        + ks_crit_str
+    )
+```
+
 KL divergence has no conventional bands comparable to PSI's, so each service sets its own. The fraud service analyzed in @sec-robust-ai-worked-example-production-fraud-detection-model-b25b starts from the bands in @tbl-kl-divergence-thresholds and validates them against its historical traffic.
 
-| **$\KlDivergence$ value**         |   **Interpretation**   |
-|:----------------------------------|:----------------------:|
-| **$\KlDivergence< 0.05$**         |   Minimal divergence   |
-| **$0.05 \le \KlDivergence< 0.1$** |  Moderate divergence   |
-| **$\KlDivergence\ge 0.1$**        | Significant divergence |
+| **$\KlDivergence$ value**                               |   **Interpretation**   |
+|:--------------------------------------------------------|:----------------------:|
+| **`{python} ContinuousDriftAnalysis.minimal_math`**     |   Minimal divergence   |
+| **`{python} ContinuousDriftAnalysis.moderate_math`**    |  Moderate divergence   |
+| **`{python} ContinuousDriftAnalysis.significant_math`** | Significant divergence |
 
 : **Scenario-Calibrated KL Alert Bands**: The worked fraud service uses these values to assign monitoring severity, not to command retraining. Another feature, density estimator, or consequence model requires different calibration. {#tbl-kl-divergence-thresholds}
 
@@ -880,7 +1003,7 @@ When monitoring many features simultaneously, the significance test must also ac
 
 #### Production fraud detection drift analysis {#sec-robust-ai-worked-example-production-fraud-detection-model-b25b}
 
-To see how PSI, divergence, and multiple-comparison tests work together in operation, consider a fraud detection model serving an e-commerce platform with two key input features: user country (categorical) and transaction amount (continuous). After six months in production, the operations team suspects distribution drift and must decide whether to retrain. From its historical baseline, the team has configured investigation triggers that fire whenever a high-importance feature's population stability index exceeds 0.1, a continuous feature's KL divergence exceeds 0.05, or a KS test p-value falls below 0.01. That per-test level is what remains after a Bonferroni correction divides a 0.05 family-wise level across every feature the platform monitors, a larger family than the two examined here.
+To see how PSI, divergence, and multiple-comparison tests work together in operation, consider a fraud detection model serving an e-commerce platform with two key input features: user country (categorical) and transaction amount (continuous). After six months in production, the operations team suspects distribution drift and must decide whether to retrain. From its historical baseline, the team has configured investigation triggers that fire whenever a high-importance feature's population stability index exceeds `{python} PsiShiftTrace.warning_str`, a continuous feature's KL divergence exceeds `{python} ContinuousDriftAnalysis.kl_trigger_str`, or a KS test p-value falls below `{python} ContinuousDriftAnalysis.alpha_bonf_str`. That per-test level is what remains after a Bonferroni correction divides a 0.05 family-wise level across every feature the platform monitors, a larger family than the two examined here.
 
 ##### Step 1 categorical feature analysis {.unnumbered}
 
@@ -1000,107 +1123,6 @@ Summing the per-country contributions gives `{python} CountryPSIDecomposition.ps
 
 ##### Step 2 continuous feature analysis {.unnumbered}
 
-```{python}
-#| echo: false
-#| label: continuous-drift-kl-ks-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ CONTINUOUS-FEATURE DRIFT: KL DIVERGENCE + KS CRITICAL VALUE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Step 2/Step 3 of the worked example and @tbl-retraining-decision-matrix
-# │          in @sec-robust-ai-worked-example-production-fraud-detection-model-b25b.
-# │
-# │ Goal: Evaluate transaction-amount drift via Gaussian KL divergence and the
-# │       two-sample KS critical value.
-# │ Show: KL terms (0.167, 0.385), the KL result (0.052), and the KS critical
-# │       value (0.023) at the Bonferroni-corrected alpha = 0.01 used by the
-# │       service's Level 1 rule and @tbl-retraining-decision-matrix.
-# │ How: Scenarios.FraudAmountDrift (illustrative log-dollar normals) gives the
-# │      closed-form Gaussian KL; Scenarios.FraudAmountKs (illustrative KS
-# │      statistic and sample sizes) gives c(alpha) = sqrt(-ln(alpha/2)/2) and
-# │      the KS critical value c(alpha)*sqrt((n+m)/(n*m)).
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-import math
-from mlsysim import Scenarios
-from mlsysim.physics import calc_ks_coefficient
-from mlsysim.fmt import check, fmt, fmt_math
-
-class ContinuousDriftAnalysis:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Scenario log-dollar distributions + KS setup — illustrative
-    _kl = Scenarios.FraudAmountDrift
-    _ks = Scenarios.FraudAmountKs
-    mu_base = _kl.reference_mean
-    sigma_base = _kl.reference_sd
-    mu_curr = _kl.current_mean
-    sigma_curr = _kl.current_sd
-    ks_statistic = _ks.observed_statistic  # observed two-sample KS statistic D
-    n_base = _ks.n_reference  # baseline sample size
-    n_curr = _ks.n_current  # current sample size
-    c_alpha_05 = Ops.Monitoring.KsTestCoefficient  # registry KS coefficient at alpha = 0.05
-    alpha_bonf = _ks.significance  # scenario assumption: Bonferroni-corrected level from the Level 1 rule
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Gaussian KL closed form + KS critical value
-    kl_term1, kl_numerator, kl_denominator = _kl.kl_terms
-    kl_term2 = _kl.kl_ratio_term
-    kl = _kl.kl
-    c_alpha_05_formula = calc_ks_coefficient(0.05)
-    c_alpha = _ks.coefficient  # ~1.63 at alpha = 0.01
-    ks_scale = _ks.scale
-    ks_crit = _ks.critical_value
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(0.0 < kl < 0.1, "Scenario KL should land in the moderate-drift band")
-    check(abs(c_alpha_05_formula - float(c_alpha_05)) < 0.01, "Asymptotic c(alpha) formula must reproduce the registry c(0.05)")
-    check(1.62 < c_alpha < 1.64, "KS coefficient at alpha = 0.01 should be about 1.63")
-    check(0.01 < ks_crit < 0.05, "KS critical value should be small for 10k+10k samples")
-    check(ks_statistic > ks_crit, "Observed KS statistic should exceed the critical value")
-    check(abs(kl_numerator - 1.30) < 0.005, "Worked KL equation shows a numerator of 1.30")
-    check(abs(kl_denominator - 3.38) < 0.005, "Worked KL equation shows a denominator of 3.38")
-    check(round(kl, 3) > 0.05, "Table displayed KL exceeds 0.05")
-    check(_kl.kl_trigger == 0.05, "Prose configured KL trigger 0.05")
-    check(alpha_bonf == 0.01, "Prose Bonferroni level 0.01")
-    check(ks_statistic >= 3 * ks_crit, "Prose several times the critical value")
-    check(ks_statistic > calc_ks_coefficient(0.001) * ks_scale, "Prose rejects at 0.001")
-    check(round(c_alpha, 2) == round(calc_ks_coefficient(alpha_bonf), 2), "Prose KS coefficient follows the displayed formula")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    kl_term1_str = fmt(kl_term1, precision=3, commas=False)
-    kl_term2_str = fmt(kl_term2, precision=3, commas=False)
-    kl_str = fmt(kl, precision=3, commas=False)
-    ks_crit_str = fmt(ks_crit, precision=3, commas=False)
-    c_alpha_str = fmt(c_alpha, precision=2, commas=False)
-    ks_scale_str = fmt(ks_scale, precision=4, commas=False)
-    alpha_bonf_str = fmt(alpha_bonf, precision=2, commas=False)
-    ks_statistic_str = fmt(ks_statistic, precision=3, commas=False)
-    n_base_str = fmt(n_base, precision=0)
-    n_curr_str = fmt(n_curr, precision=0)
-    kl_numerator_str = fmt(kl_numerator, precision=2, commas=False)
-    kl_denominator_str = fmt(kl_denominator, precision=2, commas=False)
-
-    # Display-math identities (inline {python} refs do not evaluate inside
-    # $$...$$, so the worked equations are assembled here as _math).
-    sigma_curr_str = fmt(sigma_curr, precision=1, commas=False)
-    sigma_base_str = fmt(sigma_base, precision=1, commas=False)
-    mu_base_str = fmt(mu_base, precision=1, commas=False)
-    mu_curr_str = fmt(mu_curr, precision=1, commas=False)
-    kl_worked_math = fmt_math(
-        rf"\KlDivergence = \ln\frac{{{sigma_curr_str}}}{{{sigma_base_str}}} + "
-        r"\frac{" + kl_numerator_str + r"}{" + kl_denominator_str + r"} - 0.5 = " + kl_term1_str + " + " + kl_term2_str + " - 0.5 = " + kl_str
-    )
-    ks_crit_math = fmt_math(
-        r"\KsCriticalCoefficient("
-        + alpha_bonf_str
-        + r") \sqrt{\frac{\DriftTestSampleSize+\ComparisonSampleSize}{\DriftTestSampleSize\ComparisonSampleSize}} \approx "
-        + c_alpha_str
-        + r" \times "
-        + ks_scale_str
-        + r" \approx "
-        + ks_crit_str
-    )
-```
-
 For the transaction amount feature (log-transformed for approximate normality), fitting Gaussian distributions to the samples yields a baseline distribution of $\BaselineFeatureMean$ = `{python} ContinuousDriftAnalysis.mu_base_str` and $\BaselineFeatureStandardDeviation$ = `{python} ContinuousDriftAnalysis.sigma_base_str` log-dollars, compared with a current distribution of $\CurrentFeatureMean$ = `{python} ContinuousDriftAnalysis.mu_curr_str` and $\CurrentFeatureStandardDeviation$ = `{python} ContinuousDriftAnalysis.sigma_curr_str` log-dollars.
 
 For the fitted Gaussian distributions, KL divergence has the following closed-form solution\index{Kullback-Leibler divergence!closed-form Gaussian}. It is exact for those density models; its fidelity to the transaction populations depends on the fit.
@@ -1115,17 +1137,17 @@ The closed-form solution evaluates to `{python} ContinuousDriftAnalysis.kl_worke
 
 The KS test on `{python} ContinuousDriftAnalysis.n_base_str` baseline samples and `{python} ContinuousDriftAnalysis.n_curr_str` current samples of transaction amount returns $\KolmogorovSmirnovStatistic$ = `{python} ContinuousDriftAnalysis.ks_statistic_str`. The service tests at the Bonferroni-corrected level $\HypothesisTestSignificanceLevel$ = `{python} ContinuousDriftAnalysis.alpha_bonf_str` that the team configured. At this per-test level, the asymptotic coefficient is $\KsCriticalCoefficient(\HypothesisTestSignificanceLevel) = \sqrt{-\ln(\HypothesisTestSignificanceLevel/2)/2}$, so the critical value is `{python} ContinuousDriftAnalysis.ks_crit_math`.
 
-The observed statistic is several times that critical value. Tightening the level tenfold, to $\HypothesisTestSignificanceLevel = 0.001$, raises the coefficient $\KsCriticalCoefficient(\HypothesisTestSignificanceLevel)$ only modestly, because it grows with the square root of $\ln(2/\HypothesisTestSignificanceLevel)$, so the same statistic also rejects at that stricter level. The difference is therefore statistically significant $(\ObservedSignificanceLevel < 0.001)$. However, *statistical significance* alone does not mandate retraining; the *practical significance*, the size of the shift that the PSI and KL values measure against the configured triggers, supports investigation while monitoring continues, rather than immediate retraining.
+The observed statistic is several times that critical value. Tightening the level tenfold, to `{python} ContinuousDriftAnalysis.tight_level_math`, raises the coefficient $\KsCriticalCoefficient(\HypothesisTestSignificanceLevel)$ only modestly, because it grows with the square root of $\ln(2/\HypothesisTestSignificanceLevel)$, so the same statistic also rejects at that stricter level. The difference is therefore statistically significant `{python} ContinuousDriftAnalysis.tight_parenthetical_math`. However, *statistical significance* alone does not mandate retraining; the *practical significance*, the size of the shift that the PSI and KL values measure against the configured triggers, supports investigation while monitoring continues, rather than immediate retraining.
 
 ##### Step 4 decision framework application {.unnumbered}
 
 Set against the team's configured triggers, the three results split into one signal to monitor and two to investigate (@tbl-retraining-decision-matrix). Comparing all three metrics side by side prevents a single statistical rejection from bypassing the practical-significance check.
 
-| **Metric**                   |                    **Value**                     |                                            **Threshold**                                            | **Action level** |
-|:-----------------------------|:------------------------------------------------:|:---------------------------------------------------------------------------------------------------:|:----------------:|
-| **PSI (country)**            | `{python} CountryPSIDecomposition.psi_total_str` |                                               $< 0.1$                                               |     Monitor      |
-| **$\KlDivergence$ (amount)** |    `{python} ContinuousDriftAnalysis.kl_str`     |                                               $> 0.05$                                              |   Investigate    |
-| **KS test**                  |       $\ObservedSignificanceLevel < 0.001$       | $\HypothesisTestSignificanceLevel$ = `{python} ContinuousDriftAnalysis.alpha_bonf_str` (Bonferroni) |   Investigate    |
+| **Metric**                   |                      **Value**                       |                                            **Threshold**                                            | **Action level** |
+|:-----------------------------|:----------------------------------------------------:|:---------------------------------------------------------------------------------------------------:|:----------------:|
+| **PSI (country)**            |   `{python} CountryPSIDecomposition.psi_total_str`   |                             `{python} PsiShiftTrace.below_warning_math`                             |     Monitor      |
+| **$\KlDivergence$ (amount)** |      `{python} ContinuousDriftAnalysis.kl_str`       |                        `{python} ContinuousDriftAnalysis.above_trigger_math`                        |   Investigate    |
+| **KS test**                  | `{python} ContinuousDriftAnalysis.tight_result_math` | $\HypothesisTestSignificanceLevel$ = `{python} ContinuousDriftAnalysis.alpha_bonf_str` (Bonferroni) |   Investigate    |
 
 : **Fraud-Monitoring Decision Matrix**: Combined quantitative evidence for this worked scenario, compared with thresholds calibrated to its historical traffic and review capacity. The KL and KS results cross their investigation triggers; serving continues with increased monitoring while the team assesses the shift. Statistical significance alone does not command retraining. {#tbl-retraining-decision-matrix}
 
@@ -1253,7 +1275,96 @@ For a classifier that labels skin-lesion images, an attacker who modifies an ima
 
 :::
 
-When an attacker can inspect a model's gradients directly, a change no person can see is enough to fool an image classifier. A perturbation that follows the sign of the loss gradient ($\AdversarialPerturbationBudget = 0.007$), using the fast gradient sign method defined in @sec-robust-ai-attack-categories-mechanisms-fed5, flips GoogLeNet's prediction (@fig-adversarial-googlenet) from panda (57.7 percent confidence) to gibbon (99.3 percent confidence). The classifier is left paradoxically more confident in the erroneous label than in the ground truth.
+```{python}
+#| echo: false
+#| label: robustness-tax-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ THE ROBUSTNESS PENALTY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-robust-ai-adversarial-attack-defenses-1dc8, @sec-robust-ai-inputlevel-attacks-model-robustness-d6ea, @sec-robust-ai-physical-world-attacks, @sec-robust-ai-input-attack-detection-defense-19d3
+# │
+# │ Goal: Expose an invalid clean-versus-attacked accuracy subtraction.
+# │ Show: GoogLeNet prediction reversal (Goodfellow et al.), field success rate (Eykholt et al.), and the cross-condition gap.
+# │ How: Standard ResNet-50 clean
+# │      accuracy from data/imagenet_testbed_shift.csv (76.1%) against
+# │      an assumed robust-model attacked accuracy (~50%).
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class RobustnessTaxAnalysis:
+    """Quantify the utility-robustness trade-off."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    from mlsysim import COLOR_DEPTH_8BIT, Models, load_series
+
+    m = Models.Vision.ResNet50
+    # Scenario matches the Taori et al. testbed's adversarial training configuration.
+    attack_norm = "linf"
+    linf_levels = 4  # @taori2020measuring, ImageNet testbed budget in pixel steps
+    _testbed = load_series("vol2/14_robust_ai/data/imagenet_testbed_shift.csv").entries
+    fgsm_epsilon = 0.007  # @goodfellow2015explaining, panda example
+    fgsm_panda_pct = 57.7  # @goodfellow2015explaining, original confidence
+    fgsm_gibbon_pct = 99.3  # @goodfellow2015explaining, adversarial confidence
+    sticker_field_pct = 84.8  # @eykholt2018, moving-vehicle frames
+    robust_model_attacked_acc = 50.0  # assumed accuracy under the specified attack
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    pixel_max = COLOR_DEPTH_8BIT - 1
+    _model = m.name.lower().replace("-", "")
+    _robust = f"{_model}_{attack_norm}_eps{linf_levels}_robust"
+    _rows = {}
+    for _row in _testbed:
+        _rows.setdefault(_row["model"], []).append(_row["val"])
+    check(_model == "resnet50", "Expected the registry ResNet-50 model")
+    check(attack_norm == "linf" and linf_levels == 4 and pixel_max == 255, "ImageNet scenario requires an L-infinity budget of 4/255")
+    check(len(_rows.get(_model, ())) == 1, "Expected one standard ResNet-50 row")
+    check(len(_rows.get(_robust, ())) == 1, "Expected one matching robust ResNet-50 row")
+    (standard_clean_acc,) = _rows[_model]
+    (robust_clean_acc,) = _rows[_robust]
+    cross_condition_gap = standard_clean_acc - robust_model_attacked_acc
+    clean_penalty = standard_clean_acc - robust_clean_acc
+
+    # Use integer display units so both subtractions agree exactly at the chosen precision.
+    for _digits in range(3):
+        _scale = 10**_digits
+        _standard = round(standard_clean_acc * _scale)
+        _attacked = round(robust_model_attacked_acc * _scale)
+        _clean = round(robust_clean_acc * _scale)
+        _gap = round(cross_condition_gap * _scale)
+        _penalty = round(clean_penalty * _scale)
+        if _standard - _attacked == _gap and _standard - _clean == _penalty:
+            break
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(_standard - _attacked == _gap, "Displayed cross-condition gap must equal the displayed difference")
+    check(_standard - _clean == _penalty, "Displayed clean penalty must equal the displayed difference")
+    check(standard_clean_acc == 76.1300048828125, "Standard accuracy changed in the ImageNet testbed")
+    check(robust_clean_acc == 62.42400360107422, "Robust accuracy changed in the ImageNet testbed")
+    check(cross_condition_gap > 20, "Illustrative cross-condition gap should exceed 20 points")
+    check(fgsm_epsilon == 0.007, "Prose: FGSM perturbation 0.007")
+    check(fgsm_panda_pct == 57.7, "Prose: Panda confidence 57.7 percent")
+    check(fgsm_gibbon_pct == 99.3, "Prose: Gibbon confidence 99.3 percent")
+    check(sticker_field_pct == 84.8, "Prose: Field frames 84.8 percent")
+    check(0.45 <= clean_penalty / cross_condition_gap <= 0.55, "Prose about half the mixed comparison")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    from mlsysim.fmt import fmt_percent, fmt_pp
+
+    fgsm_str = fmt(fgsm_epsilon, precision=3, commas=False)
+    fgsm_math = fmt_math(rf"\AdversarialPerturbationBudget = {fgsm_str}")
+    panda_pct_str = fmt_percent(fgsm_panda_pct / 100, precision=1, style="prose")
+    gibbon_pct_str = fmt_percent(fgsm_gibbon_pct / 100, precision=1, style="prose")
+    field_pct_str = fmt_percent(sticker_field_pct / 100, precision=1, style="prose")
+    budget_math = fmt_math(rf"\AdversarialPerturbationBudget={fmt_int(linf_levels)}/{fmt_int(pixel_max)}")
+    clean_acc_pct_str = fmt_percent(_standard / _scale / 100, precision=0 if _standard % _scale == 0 else _digits, style="prose")
+    robust_acc_pct_str = fmt_percent(_attacked / _scale / 100, precision=0 if _attacked % _scale == 0 else _digits, style="prose")
+    cross_condition_gap_pp_str = fmt_pp(_gap / _scale, precision=0 if _gap % _scale == 0 else _digits)
+    robust_clean_pct_str = fmt_percent(_clean / _scale / 100, precision=0 if _clean % _scale == 0 else _digits, style="prose")
+    clean_penalty_pp_str = fmt_pp(_penalty / _scale, precision=0 if _penalty % _scale == 0 else _digits)
+```
+
+When an attacker can inspect a model's gradients directly, a change no person can see is enough to fool an image classifier. A perturbation that follows the sign of the loss gradient (`{python} RobustnessTaxAnalysis.fgsm_math`), using the fast gradient sign method defined in @sec-robust-ai-attack-categories-mechanisms-fed5, flips GoogLeNet's prediction (@fig-adversarial-googlenet) from panda (`{python} RobustnessTaxAnalysis.panda_pct_str` confidence) to gibbon (`{python} RobustnessTaxAnalysis.gibbon_pct_str` confidence). The classifier is left paradoxically more confident in the erroneous label than in the ground truth.
 
 ::: {#fig-adversarial-googlenet fig-env="figure" fig-pos="htb" fig-cap="**Imperceptible Misclassification in GoogLeNet**: Adding a perturbation of $\AdversarialPerturbationBudget = 0.007$ in the sign direction of the loss gradient changes GoogLeNet's prediction from panda (57.7 percent confidence) to gibbon (99.3 percent confidence), although the two images look identical to a person. The attack does not merely flip the label; it leaves the model more confident in the wrong answer than it was in the right one. Source: [@goodfellow2015explaining]." fig-alt="Three-panel demonstration: a panda photograph labeled panda, plus a faint noise pattern scaled by 0.007, equals a visually identical photograph that GoogLeNet labels gibbon."}
 
@@ -1319,7 +1430,7 @@ White-box and black-box digital attacks modify pixel tensors directly in memory,
 
 **Scenario**: The road-sign sticker attack places rectangular black-and-white stickers on a stop sign\index{Adversarial attack!autonomous driving stop sign} so that a vision model reads it as a speed limit sign across changing viewing distances and angles (@fig-adversarial-stickers) [@eykholt2018]. The robustness question is what its two reported success rates say about how an evaluation must be run.
 
-**Diagnosis**: The attack succeeded on every tested laboratory image but on 84.8 percent of frames in the moving-vehicle field test. Each number is evidence only for its own capture conditions, and the gap between them does not isolate any one factor, such as distance, viewing angle, lighting, or motion.
+**Diagnosis**: The attack succeeded on every tested laboratory image but on `{python} RobustnessTaxAnalysis.field_pct_str` of frames in the moving-vehicle field test. Each number is evidence only for its own capture conditions, and the gap between them does not isolate any one factor, such as distance, viewing angle, lighting, or motion.
 
 **Systems lesson**: A physical attack must be evaluated through the full sensor loop, not on saved benchmark images. The evaluation should optimize the attack averaged over random draws from the expected range of transformations, a method called expectation over transformation, and then test it with real captures. Any claimed mitigation, such as checking consistency across frames (spatio-temporal validation) or across sensors (sensor fusion), must be tested against attacks on the complete perception stack.
 
@@ -1355,7 +1466,7 @@ Across those access regimes, medical-imaging attacks can cause misdiagnosis [@ts
 
 ## Adversarial Defenses {#sec-robust-ai-input-attack-detection-defense-19d3}
 
-The classifier that called a panda a gibbon in @fig-adversarial-googlenet was not broken by random noise; a perturbation budget of 0.007 per pixel, spent along the gradient sign, was enough. Defending a deployed perception model against that attacker requires a threat model that names the attacker's access and a budget for testing and mitigation. The resulting robustness claim must state what the system pays in clean accuracy, training compute, inference latency, or operational coverage.
+The classifier that called a panda a gibbon in @fig-adversarial-googlenet was not broken by random noise; a perturbation budget of `{python} RobustnessTaxAnalysis.fgsm_str` per pixel, spent along the gradient sign, was enough. Defending a deployed perception model against that attacker requires a threat model that names the attacker's access and a budget for testing and mitigation. The resulting robustness claim must state what the system pays in clean accuracy, training compute, inference latency, or operational coverage.
 
 ### Defense workflow and adversarial training {#sec-robust-ai-adversarial-attack-defenses-1dc8}
 
@@ -1392,70 +1503,11 @@ In @lst-adversarial-training, the sign step bounds each coordinate's change by t
 
 Adversarial example generation increases training time because each training step requires additional forward and backward passes through the model [@madry2018towards; @bai2021]. Memory overhead depends on whether the implementation stores clean and adversarial examples together, recomputes perturbations, or reuses gradient information. Iterative attacks like PGD add multiple optimization steps, so the implementation must budget that gradient work; optimized variants reduce overhead by reusing computations\index{Adversarial training!free gradient reuse} rather than treating every attack step as a separate full training pass [@shafahi2019adversarial]. A robustness recipe that increases model capacity also adds memory and training cost. The perturbation budget and training recipe require matched clean and adversarial validation, and the perspective below shows why that matching decides what the robustness penalty actually is.
 
-```{python}
-#| echo: false
-#| label: robustness-tax-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ THE ROBUSTNESS PENALTY
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-robust-ai-adversarial-attack-defenses-1dc8
-# │
-# │ Goal: Expose an invalid clean-versus-attacked accuracy subtraction.
-# │ Show: A 26-point cross-condition gap that is not a clean-accuracy penalty.
-# │ How: Standard ResNet-50 clean
-# │      accuracy from data/imagenet_testbed_shift.csv (76.1%) against
-# │      an assumed robust-model attacked accuracy (~50%).
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt
-
-class RobustnessTaxAnalysis:
-    """Quantify the utility-robustness trade-off."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    from mlsysim import Models, load_series
-
-    m = Models.Vision.ResNet50
-    _testbed = load_series("vol2/14_robust_ai/data/imagenet_testbed_shift.csv").entries
-    fgsm_epsilon = 0.007  # @goodfellow2015explaining, panda example
-    fgsm_panda_pct = 57.7  # @goodfellow2015explaining, original confidence
-    fgsm_gibbon_pct = 99.3  # @goodfellow2015explaining, adversarial confidence
-    sticker_field_pct = 84.8  # @eykholt2018, moving-vehicle frames
-    standard_clean_acc = next(r["val"] for r in _testbed if r["model"] == "resnet50")
-    # The like-for-like clean cell: the testbed's l-inf (4/255) adversarially trained ResNet-50.
-    robust_clean_acc = next(r["val"] for r in _testbed if r["model"] == "resnet50_linf_eps4_robust")
-    robust_model_attacked_acc = 50.0  # scenario assumption: an adversarially trained ImageNet model at 4/255
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    cross_condition_gap = standard_clean_acc - robust_model_attacked_acc
-    clean_penalty = standard_clean_acc - robust_clean_acc
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    from mlsysim.fmt import check
-
-    check(75.5 <= standard_clean_acc <= 76.5, "Prose quotes 76 percent for the standard ResNet-50.")
-    check(cross_condition_gap > 20, "Illustrative cross-condition gap should exceed 20 points")
-    check(round(fgsm_epsilon, 3) == 0.007, "FGSM perturbation 0.007")
-    check(round(fgsm_panda_pct, 1) == 57.7, "Panda confidence 57.7 percent")
-    check(round(fgsm_gibbon_pct, 1) == 99.3, "Gibbon confidence 99.3 percent")
-    check(round(sticker_field_pct, 1) == 84.8, "Field frames 84.8 percent")
-    check(0.45 <= clean_penalty / cross_condition_gap <= 0.55, "Prose about half the mixed comparison")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    from mlsysim.fmt import fmt_percent, fmt_pp
-
-    clean_acc_pct_str = fmt_percent(round(standard_clean_acc) / 100, precision=0, commas=False, style='prose')
-    robust_acc_pct_str = fmt_percent(robust_model_attacked_acc / 100, precision=0, commas=False, style='prose')
-    cross_condition_gap_pp_str = fmt_pp(round(cross_condition_gap), precision=0, commas=False)
-    robust_clean_pct_str = fmt_percent(round(robust_clean_acc) / 100, precision=0, commas=False, style='prose')
-    clean_penalty_pp_str = fmt_pp(round(clean_penalty), precision=0, commas=False)
-```
-
 ::: {#psp-robust-ai-robustness-tax .callout-perspective title="Pricing the robustness penalty correctly"}
 
-Suppose a standard ResNet-50\index{ResNet-50} records `{python} RobustnessTaxAnalysis.clean_acc_pct_str` Top-1 accuracy on clean ImageNet, while an adversarially trained model records about `{python} RobustnessTaxAnalysis.robust_acc_pct_str` under a specified $\ell_\infty$ attack at $\AdversarialPerturbationBudget=4/255$, the budget conventionally used for ImageNet. Subtracting these values yields `{python} RobustnessTaxAnalysis.cross_condition_gap_pp_str`, but that gap compares different models under different evaluation conditions. It is not the clean-accuracy cost of robustness.
+Suppose a standard ResNet-50\index{ResNet-50} records approximately `{python} RobustnessTaxAnalysis.clean_acc_pct_str` Top-1 accuracy on clean ImageNet, while an adversarially trained model records about `{python} RobustnessTaxAnalysis.robust_acc_pct_str` under a specified $\ell_\infty$ attack at `{python} RobustnessTaxAnalysis.budget_math`, the budget conventionally used for ImageNet. Subtracting these values yields approximately `{python} RobustnessTaxAnalysis.cross_condition_gap_pp_str`, but that gap compares different models under different evaluation conditions. It is not the clean-accuracy cost of robustness.
 
-The clean-accuracy penalty\index{Robustness penalty!clean-accuracy trade-off} must compare standard and robust models on the same clean test set. The robustness benefit must compare those models under the same attack, perturbation budget, and attack strength. The four cells are the standard model on clean data, the standard model under attack, the robust model on clean data, and the robust model under attack. The penalty is the first minus the third, the benefit is the fourth minus the second, and the quoted pair supplies only the first and the fourth. On the same clean test set, an adversarially trained ResNet-50 at that budget records `{python} RobustnessTaxAnalysis.robust_clean_pct_str` [@taori2020measuring], so the clean-accuracy penalty is `{python} RobustnessTaxAnalysis.clean_penalty_pp_str`, about half the mixed comparison. Reporting all four cells prevents an apparent trade-off from mixing a model effect with an evaluation-condition effect.
+The clean-accuracy penalty\index{Robustness penalty!clean-accuracy trade-off} must compare standard and robust models on the same clean test set. The robustness benefit must compare those models under the same attack, perturbation budget, and attack strength. The four cells are the standard model on clean data, the standard model under attack, the robust model on clean data, and the robust model under attack. The penalty is the first minus the third, the benefit is the fourth minus the second, and the quoted pair supplies only the first and the fourth. On the same clean test set, an adversarially trained ResNet-50 at that budget records approximately `{python} RobustnessTaxAnalysis.robust_clean_pct_str` [@taori2020measuring], so the clean-accuracy penalty is approximately `{python} RobustnessTaxAnalysis.clean_penalty_pp_str`, about half the mixed comparison. Reporting all four cells prevents an apparent trade-off from mixing a model effect with an evaluation-condition effect.
 
 **Systems insight**: Robustness can reduce clean accuracy and increase compute, but each cost needs a like-for-like baseline. A deployment check should report clean accuracy, empirical robust accuracy, attack specification, and evaluation cost separately.
 
@@ -1478,7 +1530,7 @@ The robustness compute penalty (principle \ref{pri-robustness-compute-penalty}) 
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt, fmt_count, fmt_multiple
+from mlsysim.fmt import check, fmt, fmt_count, fmt_multiple, fmt_word
 
 class AdversarialPayback:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1489,10 +1541,15 @@ class AdversarialPayback:
     # Each training step requires generating an attack (7 forward/backward passes)
     # total steps per batch = 1 (std) + 7 (attack) = 8
     slowdown = _s.passes
+    fgsm_passes = 1 + 2 * std_passes
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(n_pgd_steps == 7, "Prose: PGD uses seven attack steps")
+    check(fgsm_passes == 3 and slowdown > 2 * fgsm_passes, "Prose: FGSM costs three passes and PGD costs more than twice that")
     check(slowdown == 8, f"Slowdown {slowdown} unexpected")
     check(_s.standard_passes == 1, "Prose uses a single baseline pass for the slowdown")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    steps_word_str = fmt_word(n_pgd_steps)
+    fgsm_word_str = fmt_word(fgsm_passes)
     ap_std_passes_str = fmt(std_passes, precision=0, commas=False)
     ap_n_pgd_steps_str = fmt(n_pgd_steps, precision=0, commas=False)
     ap_total_passes_str = fmt_count(slowdown, precision=0, commas=False)
@@ -1501,10 +1558,10 @@ class AdversarialPayback:
 
 ::: {#nbk-robust-ai-cost-defense .callout-notebook title="The cost of defense"}
 
-**Problem**: A team is training a robust classifier for an autonomous vehicle. Instead of the single FGSM step in @lst-adversarial-training, it uses adversarial training\index{Adversarial training!accuracy cost} with a seven-step PGD attack (PGD-7)\index{Projected gradient descent attack!multi-step training overhead} that searches for a high-loss perturbation inside a specified norm ball for every training batch. Following the standard PGD adversarial-training recipe [@madry2018towards], it trains on the adversarial batch alone rather than on the listing's doubled clean-plus-adversarial batch. How much does this extra attack-generation work slow down the training run?
+**Problem**: A team is training a robust classifier for an autonomous vehicle. Instead of the single FGSM step in @lst-adversarial-training, it uses adversarial training\index{Adversarial training!accuracy cost} with a `{python} AdversarialPayback.steps_word_str`-step PGD attack (PGD-7)\index{Projected gradient descent attack!multi-step training overhead} that searches for a high-loss perturbation inside a specified norm ball for every training batch. Following the standard PGD adversarial-training recipe [@madry2018towards], it trains on the adversarial batch alone rather than on the listing's doubled clean-plus-adversarial batch. How much does this extra attack-generation work slow down the training run?
 
 **Math**:
-In this example, generating the adversarial input uses $\AttackStepsPgd$ additional gradient steps per training sample, each a forward and backward pass with respect to the input, before the one weight-update pass on the adversarial batch. The estimate treats each attack step as equal in cost to the standard training pass, with no reuse; it is a work model rather than a measured wall-clock slowdown. By the same accounting, the FGSM listing spends one attack pass plus an update pass over a batch twice the original size, about three standard passes in all, so PGD-7 trades a further factor of more than two in training work for a stronger inner attack.
+In this example, generating the adversarial input uses $\AttackStepsPgd$ additional gradient steps per training sample, each a forward and backward pass with respect to the input, before the one weight-update pass on the adversarial batch. The estimate treats each attack step as equal in cost to the standard training pass, with no reuse; it is a work model rather than a measured wall-clock slowdown. By the same accounting, the FGSM listing spends one attack pass plus an update pass over a batch twice the original size, about `{python} AdversarialPayback.fgsm_word_str` standard passes in all, so PGD-7 trades a further factor of more than two in training work for a stronger inner attack.
 
 1. **Forward/backward passes**: `{python} AdversarialPayback.ap_std_passes_str` (Standard) + `{python} AdversarialPayback.ap_n_pgd_steps_str` (Attack Generation) = `{python} AdversarialPayback.ap_total_passes_str` total passes.
 2. **Training slowdown**\index{Training!slowdown}: `{python} AdversarialPayback.ap_slowdown_mult_str` under the equal-cost-pass assumption.
@@ -1530,7 +1587,7 @@ Computing or constraining a tight Lipschitz constant directly across a deep netw
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ RANDOMIZED SMOOTHING CERTIFIED RADIUS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-robust-ai-certified-defenses—binary smoothing example.
+# │ Context: @sec-robust-ai-certified-defenses, @sec-robust-ai-detection-techniques-0e7e, @sec-robust-ai-evaluation-testing-4b54
 # │
 # │ Goal:    Compute the binary special-case certified radius.
 # │ Show:    p_A=0.999, sigma=0.5 gives R≈1.5.
@@ -1538,27 +1595,34 @@ Computing or constraining a tight Lipschitz constant directly across a deep netw
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt
+from mlsysim.fmt import check, fmt, fmt_int
 
 class RandomizedSmoothingRadius:
     """Compute a binary randomized-smoothing radius."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    from mlsysim import COLOR_DEPTH_8BIT
+
     _s = Scenarios.SmoothingRadiusCifar10
     p_top = _s.top_class_probability
     sigma = _s.noise_sd
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     radius = _s.radius
+    pixel_max = _s.pixel_levels - 1
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     from mlsysim.fmt import check
 
+    check(COLOR_DEPTH_8BIT == 256, "Prose: feature squeezing starts with 256 levels")
+    check(_s.linf_levels == 8 and pixel_max == 255, "Prose: CIFAR-10 uses an 8/255 budget")
     check(1.54 < radius < 1.55, f"Unexpected smoothing radius: {radius}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     from mlsysim.fmt import fmt
 
+    color_levels_str = fmt_int(COLOR_DEPTH_8BIT)
+    linf_str = fmt_int(_s.linf_levels, suffix=f"/{pixel_max}")
     rs_p_top_str = fmt(p_top, precision=3, commas=False)
     rs_sigma_str = fmt(sigma, precision=1, commas=False)
     rs_radius_str = fmt(radius, precision=1, commas=False)
@@ -1580,7 +1644,7 @@ Detecting adversarial examples before they reach the model forms the first line 
 
 An attack that preserves marginal distributions can evade that signal. A complementary per-request signal asks whether a prediction survives a simplifying transformation of its input. **Feature squeezing**\index{Feature squeezing!definition}[^fn-feature-squeeze-defense] [@xu2018] reduces input-space complexity through color bit-depth reduction or spatial smoothing\index{Feature squeezing!bit-depth reduction}, then compares the model's prediction before and after the transformation. A large prediction change flags sensitivity to the transformation. It does not by itself establish malicious intent or identify which image detail caused the change; legitimate inputs can also trigger the detector.
 
-[^fn-feature-squeeze-defense]: **Feature squeezing**\index{Feature squeezing!adversarial defense}: In the original evaluation [@xu2018], squeezing 256 color levels to 16 or applying median filtering eliminated many adversarial examples while maintaining high clean accuracy. The same transformations can remove useful clean-input features and do not cover every attack mechanism, so adaptive attacks that anticipate the squeezer require separate validation before the defense is treated as production-ready.
+[^fn-feature-squeeze-defense]: **Feature squeezing**\index{Feature squeezing!adversarial defense}: In the original evaluation [@xu2018], squeezing `{python} RandomizedSmoothingRadius.color_levels_str` color levels to 16 or applying median filtering eliminated many adversarial examples while maintaining high clean accuracy. The same transformations can remove useful clean-input features and do not cover every attack mechanism, so adaptive attacks that anticipate the squeezer require separate validation before the defense is treated as production-ready.
 
 Another signal asks whether the model is uncertain about its own answer. An estimate of model uncertainty[^fn-epistemic-uncertainty-ml] can route an input for rejection\index{Uncertainty estimation!Monte Carlo dropout}, human review, or a more robust model. Bayesian neural networks\index{Bayesian neural network!uncertainty estimation} estimate uncertainty by placing a probability distribution over each weight and averaging predictions over sampled weights, so disagreement among those samples signals uncertainty. Ensemble methods\index{Deep ensemble!uncertainty estimation} compare predictions from independently trained models and use disagreement as the warning signal [@lakshminarayanan2017]. Their detection value depends on whether uncertainty distinguishes harmful inputs from legitimate ones under the chosen attack. Repeated predictions add inference work, so deployments must evaluate both missed attacks and serving cost rather than assume that a more expensive estimator detects more.
 
@@ -1615,7 +1679,7 @@ Empirical attack evaluation must be adaptive to the defense\index{Adaptive evalu
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import load_series
-from mlsysim.fmt import check, fmt_int, fmt_percent
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_word
 
 class RobustBenchProgress:
     """Best robust accuracy by year and defenses broken by AutoAttack."""
@@ -1665,6 +1729,7 @@ class RobustBenchProgress:
     check(25 <= sorted(r["autoattack_acc"] for r in rows)[len(broken)] < 35, "Alt nonbroken lower edge about 30 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    broken_word_str = fmt_word(len(broken))
     entry_count_str = fmt_int(entry_count)
     best_first_pct_str = fmt_percent(round(best_first["autoattack_acc"] / 100, 2), precision=0, style="prose")
     best_last_pct_str = fmt_percent(round(best_last["autoattack_acc"] / 100, 2), precision=0, style="prose")
@@ -1673,7 +1738,7 @@ class RobustBenchProgress:
     broken_floor_pct_str = fmt_percent(broken_floor / 100, precision=0, style="prose")
 ```
 
-RobustBench approximates that discipline at scale with one standardized, parameter-free attack ensemble, AutoAttack, applied to every published defense under one fixed threat model, which for CIFAR-10 is a perturbation of at most 8/255 per pixel in the $\ell_\infty$ norm [@croce2021robustbench; @croce2020autoattack]. Across the `{python} RobustBenchProgress.entry_count_str` dated entries not flagged as unreliable (@fig-robustbench-progress), the best accuracy under attack rose from `{python} RobustBenchProgress.best_first_pct_str` in 2018 to `{python} RobustBenchProgress.best_last_pct_str` in 2024, while the same model kept `{python} RobustBenchProgress.best_last_clean_pct_str` accuracy on clean images. Even the strongest defense therefore still fails on about `{python} RobustBenchProgress.best_last_fail_pct_str` of attacked inputs. The four entries at the bottom of the plot are published defenses that keep high clean accuracy yet fall below `{python} RobustBenchProgress.broken_floor_pct_str` accuracy under the standardized attack, the result an evaluation that is not adaptive to the defense can miss.
+RobustBench approximates that discipline at scale with one standardized, parameter-free attack ensemble, AutoAttack, applied to every published defense under one fixed threat model, which for CIFAR-10 is a perturbation of at most `{python} RandomizedSmoothingRadius.linf_str` per pixel in the $\ell_\infty$ norm [@croce2021robustbench; @croce2020autoattack]. Across the `{python} RobustBenchProgress.entry_count_str` dated entries not flagged as unreliable (@fig-robustbench-progress), the best accuracy under attack rose from `{python} RobustBenchProgress.best_first_pct_str` in 2018 to `{python} RobustBenchProgress.best_last_pct_str` in 2024, while the same model kept `{python} RobustBenchProgress.best_last_clean_pct_str` accuracy on clean images. Even the strongest defense therefore still fails on about `{python} RobustBenchProgress.best_last_fail_pct_str` of attacked inputs. The `{python} RobustBenchProgress.broken_word_str` entries at the bottom of the plot are published defenses that keep high clean accuracy yet fall below `{python} RobustBenchProgress.broken_floor_pct_str` accuracy under the standardized attack, the result an evaluation that is not adaptive to the defense can miss.
 
 ::: {#fig-robustbench-progress fig-env="figure" fig-pos="htb" fig-cap="**Standardized Robustness Evaluation of Published Defenses**: Clean accuracy (gray) and accuracy under AutoAttack (red) for CIFAR-10 defenses on the RobustBench leaderboard by publication year, at a perturbation budget of 8/255 in the $\ell_\infty$ norm. Filled red points trained only on CIFAR-10; hollow points used additional data. The line tracks the best robust accuracy published by each year. Points near zero are defenses that do not withstand the standardized attack. Data from @croce2021robustbench." fig-alt="Scatter plot of CIFAR-10 accuracy from 0 to 100 percent against publication years 2018 to 2024 across 91 defenses. Gray clean-accuracy points cluster between about 80 and 95 percent. Red robust-accuracy points spread lower, between about 30 and 75 percent, with 66 filled circles for CIFAR-10-only training and 25 hollow circles for defenses using additional data, including the 2019 through 2022 and 2024 annual leaders. A stepped line for the best so far rises from 44 percent in 2018 to about 66 percent in 2020 and 75 percent in 2024. Four filled red points sit near zero in 2019 and 2020."}
 

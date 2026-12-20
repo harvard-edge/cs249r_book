@@ -696,7 +696,7 @@ The queuing-theoretic framework provides the mathematical foundation for the bat
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import GB, Hardware, Models, Systems, byte, param
 from mlsysim.core.units import BYTES_FP16
-from mlsysim.fmt import check, fmt, fmt_display_math, fmt_int, fmt_memory, fmt_params
+from mlsysim.fmt import check, fmt, fmt_display_math, fmt_int, fmt_memory, fmt_params, fmt_word
 
 class AppdxKVCacheSizing:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -717,6 +717,7 @@ class AppdxKVCacheSizing:
     max_batch_size = int(remaining_mem_gb / kv_gb_per_req)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(num_gpus == 8, "Prose: a DGX A100 node has eight GPUs")
     check(kv_gb_per_req > 1, f"GPT-3 KV cache per request should be several GB, got {kv_gb_per_req:.2f}")
     check(max_batch_size == 30, f"640 GB - 350 GB = 290 GB residual should yield 30-request bound, got {max_batch_size}")
     check(32 * kv_gb_per_req > remaining_mem_gb, "Prose states 32 concurrent requests exhaust residual 8x A100 HBM")
@@ -743,9 +744,10 @@ class AppdxKVCacheSizing:
     total_hbm_str = fmt_memory(total_hbm_gb * GB, unit=GB, precision=0, commas=False)
     weights_mem_str = fmt_memory(weights_mem_gb * GB, unit=GB, precision=0, commas=False)
     num_gpus_str = fmt_int(num_gpus)
+    num_gpus_word_str = fmt_word(num_gpus)
 ```
 
-During a single `{python} AppdxKVCacheSizing.seq_len_prose_str`-token GPT-3 generation request, the key and value vectors accumulated across all `{python} AppdxKVCacheSizing.n_layers_str` layers consume roughly `{python} AppdxKVCacheSizing.kv_per_req_gb_str` of high-bandwidth memory. With the FP16 weights resident, 32 such requests exceed the memory budget of an eight-GPU A100 node under the nameplate convention used below. @Sec-inference-scale-kv-cache-management-04ed defines the KV cache and the paged allocation that manages it, and @sec-appdx-dam-taxonomy-transformer-arithmetic gives its per-token size. Sizing a serving node around those per-token states requires accounting for three coupled effects: how caching trades quadratic recomputation for linear memory growth, how the resulting footprint scales with sequence length and batch size, and why naive contiguous reservation fragments HBM [@kwon2023]. This section develops the first two effects, and @sec-inference-scale-fragmentation-problem-28be develops the third.
+During a single `{python} AppdxKVCacheSizing.seq_len_prose_str`-token GPT-3 generation request, the key and value vectors accumulated across all `{python} AppdxKVCacheSizing.n_layers_str` layers consume roughly `{python} AppdxKVCacheSizing.kv_per_req_gb_str` of high-bandwidth memory. With the FP16 weights resident, 32 such requests exceed the memory budget of an `{python} AppdxKVCacheSizing.num_gpus_word_str`-GPU A100 node under the nameplate convention used below. @Sec-inference-scale-kv-cache-management-04ed defines the KV cache and the paged allocation that manages it, and @sec-appdx-dam-taxonomy-transformer-arithmetic gives its per-token size. Sizing a serving node around those per-token states requires accounting for three coupled effects: how caching trades quadratic recomputation for linear memory growth, how the resulting footprint scales with sequence length and batch size, and why naive contiguous reservation fragments HBM [@kwon2023]. This section develops the first two effects, and @sec-inference-scale-fragmentation-problem-28be develops the third.
 
 For a standard attention implementation at fixed model width, autoregressive generation without caching requires $\mathcal{O}(\SequenceLength^2)$ computation per token because each transformer layer recomputes the full prefix, including attention among its tokens. The KV cache stores previously computed key and value vectors, allowing each new token to attend to the prefix in $\mathcal{O}(\SequenceLength)$ computation. For serving at scale, this compute saving creates a memory-management challenge, because KV cache memory can exceed model weights for long contexts. The cache size grows linearly with both sequence length and batch size as calculated by @eq-kv-cache-size:
 

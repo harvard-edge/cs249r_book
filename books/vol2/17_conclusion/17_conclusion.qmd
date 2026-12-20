@@ -136,7 +136,7 @@ The six principles therefore work as a decision map rather than a glossary (@tbl
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import HOURS_PER_DAY, Literature, Models, Scenarios, Systems
-from mlsysim.fmt import check, fmt_count, fmt_int, fmt_percent, fmt_time
+from mlsysim.fmt import check, fmt_count, fmt_int, fmt_multiple, fmt_percent, fmt_time
 
 class ConclusionScaleFacts:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -144,6 +144,7 @@ class ConclusionScaleFacts:
     straggler = Scenarios.SlowWorker8K  # equal-work, barrier-dominated step
     tail_servers = fanout.n_components
     tail_percentile = fanout.availability
+    ring_factor = Literature.Communication.RingAllreduceFactor
     llama_failures = Literature.TrainingRuns.Llama3_405B_UnexpectedInterruptions
     llama_days = Literature.TrainingRuns.Llama3_405B_SnapshotDays
     llama_effective_fraction = Literature.TrainingRuns.Llama3_405B_EffectiveTrainingTimeFraction
@@ -161,12 +162,14 @@ class ConclusionScaleFacts:
     check(3.0 < llama_hours_per_failure < 3.2, "Failure cadence changed")
     check(round(straggler_drop * 100) == 20, "Straggler throughput drop changed")
     check(llama_ref_ratio == 16, "Llama 3 cluster ratio changed")
+    check(ring_factor == 2, "Prose: Ring AllReduce traffic approaches twice the message size per worker")
     check(
         round(100 * tail_hit_probability, 1) == round(100 * (1 - (round(100 * tail_percentile) / 100) ** tail_servers), 1),
         "Prose: fan-out probability at the displayed percentile",
     )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tail_servers_str = fmt_count(tail_servers, commas=False, label="server")
+    ring_volume_mult_str = fmt_multiple(ring_factor, precision=0, commas=False)
     tail_percentile_str = fmt_int(tail_percentile * 100, commas=False)
     tail_hit_pct_str = fmt_percent(tail_hit_probability, precision=1, commas=False, style='prose')
     llama_failures_str = fmt_count(llama_failures, commas=False, label="unexpected interruption")
@@ -194,7 +197,7 @@ Collective algorithms such as Ring AllReduce,[^fn-ring-allreduce-collective] pop
 ↩ Ring collectives, communication overlap, and gradient compression are established in @sec-collective-communication.
 :::
 
-[^fn-ring-allreduce-collective]: **Ring AllReduce**\index{Ring AllReduce!bandwidth optimality}: A collective that sends $2(\DeviceCount-1)\CollectivePayloadSize/\DeviceCount$ bytes per worker and receives the same amount for message size $\CollectivePayloadSize$, giving $\RingAllReduceCompletionTime \approx 2(\DeviceCount-1)\MessageStartupLatency + \frac{2(\DeviceCount-1)}{\DeviceCount}\frac{\CollectivePayloadSize}{\LinkBandwidth}$ under the $\MessageStartupLatency$-$\LinkBandwidth$ communication model, with $\LinkBandwidth$ denoting bandwidth in each full-duplex direction. The coefficient approaches 2$\times$ message volume per worker as $\DeviceCount$ grows, while remaining bandwidth-optimal for large messages.
+[^fn-ring-allreduce-collective]: **Ring AllReduce**\index{Ring AllReduce!bandwidth optimality}: A collective that sends $2(\DeviceCount-1)\CollectivePayloadSize/\DeviceCount$ bytes per worker and receives the same amount for message size $\CollectivePayloadSize$, giving $\RingAllReduceCompletionTime \approx 2(\DeviceCount-1)\MessageStartupLatency + \frac{2(\DeviceCount-1)}{\DeviceCount}\frac{\CollectivePayloadSize}{\LinkBandwidth}$ under the $\MessageStartupLatency$-$\LinkBandwidth$ communication model, with $\LinkBandwidth$ denoting bandwidth in each full-duplex direction. The coefficient approaches `{python} ConclusionScaleFacts.ring_volume_mult_str` message volume per worker as $\DeviceCount$ grows, while remaining bandwidth-optimal for large messages.
 
 The third principle is that failure is routine. A job that needs many components at once can encounter interruptions frequently enough that recovery becomes normal operation. The reliability gap\index{Reliability gap!routine failure} follows from @eq-reliability-gap, analyzed in @sec-vol2-introduction-reliability-gap. Under that relation, a job that needs every one of its components at once, each independently available with probability $\ComponentAvailability$, sees its availability decay exponentially in the number of components it requires. Meta's experience training Llama 3\index{Llama 3!failure cadence} on `{python} ConclusionScaleFacts.llama_gpus_str` GPUs, `{python} ConclusionScaleFacts.llama_ref_ratio_str` times the `{python} ConclusionScaleFacts.ref_gpus_str`-GPU Archetype A (GPT-4/Llama-3) reference cluster expanded in @sec-conclusion-complete-production-system-3885, documented `{python} ConclusionScaleFacts.llama_failures_str` over `{python} ConclusionScaleFacts.llama_days_str`, averaging one unexpected interruption every `{python} ConclusionScaleFacts.llama_hours_per_failure_str` [@dubey2024llama]. A failed rank can stall every other rank in its collective. Under full-job checkpoint recovery, the affected job rolls back to its last checkpoint; other jobs in the fleet need not roll back. For a fixed amount of lost wall-clock progress, wasted accelerator-time grows with the size of the affected job, which is why checkpoint cadence\index{Checkpointing!cadence and recovery} and recovery architecture are first-order design dimensions.
 
@@ -414,6 +417,7 @@ class ConclusionExpansionOverhead:
     overhead_ref_pct_str = fmt_percent(overhead_ref, precision=1, commas=False, style='prose')
     overhead_exp_pct_str = fmt_percent(overhead_exp, precision=1, commas=False, style='prose')
     breakeven_speedup_mult_str = fmt_multiple(breakeven_speedup, precision=2, commas=False)
+    ideal_speedup_mult_str = fmt_multiple(ideal_speedup, precision=0, commas=False)
     ideal_accel_hours_extra_pct_str = fmt_percent(ideal_accel_hours_extra, precision=1, commas=False, style='prose')
 ```
 
@@ -462,7 +466,7 @@ These figures are optimistic. They count GPU failures alone, while switches, net
 
 These estimates still yield a decision rule. In this example, measured step time covers uninterrupted execution and excludes the checkpoint-and-rework overhead, so that overhead, which runtime goodput counts as lost time (@sec-performance-engineering-runtime-goodput), enters the run-time estimate as a separate factor. A step time measured over the whole run already includes recovery pauses and must not take the factor again. Because only the fraction $1 - \text{overhead}$ of each wall-clock hour produces retained training progress, total run time for fixed work is proportional to $\DistributedStepTime(\DeviceCount)/(1 - \text{overhead})$. Doubling the cluster raises the checkpoint-and-rework overhead from `{python} ConclusionExpansionOverhead.overhead_ref_pct_str` to `{python} ConclusionExpansionOverhead.overhead_exp_pct_str`, which leaves a slightly smaller productive fraction of each hour on the expanded cluster. To finish in less wall-clock time, the expanded cluster's uninterrupted step-time speedup must therefore exceed the ratio of the reference productive fraction to the expanded productive fraction, $(1 - \text{overhead}_{\text{ref}})/(1 - \text{overhead}_{\text{exp}})$. Here that break-even step speedup is about `{python} ConclusionExpansionOverhead.breakeven_speedup_mult_str`, so recovery overhead alone does not block the expansion.
 
-Short of a superlinear step speedup, however, the expansion cannot save accelerator-hours. Total accelerator-hours equal the GPU count times wall-clock run time. Even if uninterrupted step time halves at the ideal 2$\times$ speedup, the higher checkpoint-and-rework overhead keeps the expanded cluster running for slightly more than half the original wall-clock duration, so doubling the GPUs multiplies total accelerator-hours by the same ratio of productive fractions that set the break-even speedup, an increase of about `{python} ConclusionExpansionOverhead.ideal_accel_hours_extra_pct_str`. Every point of scaling efficiency lost to exposed communication raises that bill further. The measured step speedup and the recovery overhead together determine how many accelerator-hours an earlier finish costs. To compare energy for the same work, meter both runs over the same boundary, or multiply each run's average power over that boundary by its wall-clock duration.
+Short of a superlinear step speedup, however, the expansion cannot save accelerator-hours. Total accelerator-hours equal the GPU count times wall-clock run time. Even if uninterrupted step time halves at the ideal `{python} ConclusionExpansionOverhead.ideal_speedup_mult_str` speedup, the higher checkpoint-and-rework overhead keeps the expanded cluster running for slightly more than half the original wall-clock duration, so doubling the GPUs multiplies total accelerator-hours by the same ratio of productive fractions that set the break-even speedup, an increase of about `{python} ConclusionExpansionOverhead.ideal_accel_hours_extra_pct_str`. Every point of scaling efficiency lost to exposed communication raises that bill further. The measured step speedup and the recovery overhead together determine how many accelerator-hours an earlier finish costs. To compare energy for the same work, meter both runs over the same boundary, or multiply each run's average power over that boundary by its wall-clock duration.
 
 The team can use the expanded cluster to finish the planned run sooner or to do more training. If it doubles the useful training compute, the fitted scaling curve estimates how much further loss might fall. In the compute power law that @kaplan2020scaling fitted (see @sec-vol2-intro-ai-scaling-laws-a043 for the scaling framework), loss falls as compute raised to the power `{python} ConclusionScalingGain.neg_alpha_compute_math`, so doubling compute multiplies loss by `{python} ConclusionScalingGain.loss_factor_math`, a reduction of about `{python} ConclusionScalingGain.loss_reduction_pct_str`. A frontier run lies beyond the range that fit studied, so the estimate illustrates diminishing returns rather than predicting this run's gain. In the fitted model, each doubling of useful compute buys the same fractional reduction in loss, so each absolute reduction is smaller. The accelerator-hours needed for that work depend on the achieved step rate and recovery time.
 
