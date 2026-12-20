@@ -72,6 +72,9 @@ Llama3_8BInt4ChatServiceH100 = _st.SingleAcceleratorLlmServiceScenario(
     workload=_Models.Language.Llama3_8B,
     hardware=_Hardware.Cloud.H100,
     precision="int4",
+    # AWQ stores 4-bit weights and computes in FP16; the H100 has no INT4
+    # rate, so matmuls run at its FP16 rate (2026-12-20, made explicit).
+    rate_substitution="fp16",
     kv_bytes_per_value=_BYTES_FP16,
     prompt_tokens=1000,  # scenario assumption
     decode_tokens=256,  # scenario assumption

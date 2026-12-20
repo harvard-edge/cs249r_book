@@ -4199,6 +4199,7 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
     price: Quantity  # USD per accelerator-hour
     ttft_target: Optional[Quantity] = None
     tpot_target: Optional[Quantity] = None
+    rate_substitution: Optional[str] = None  # format whose registered rate stands in for `precision`; see HardwareNode.substituted_rate
 
     @property
     def total_tokens(self) -> int:
@@ -4211,14 +4212,15 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
     def _serve(self, seq_len: int):
         from ..solvers import ServingModel
 
-        return ServingModel().solve(
-            self.workload,
-            self.hardware,
-            seq_len=seq_len,
-            batch_size=1,
-            precision=self.precision,
-            efficiency=self.prefill_efficiency,
-        )
+        with self.hardware.substituted_rate(self.precision, self.rate_substitution):
+            return ServingModel().solve(
+                self.workload,
+                self.hardware,
+                seq_len=seq_len,
+                batch_size=1,
+                precision=self.precision,
+                efficiency=self.prefill_efficiency,
+            )
 
     @property
     def ttft(self) -> Quantity:
