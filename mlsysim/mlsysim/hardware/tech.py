@@ -236,8 +236,8 @@ class MovementEnergy(BaseModel):
 class TechTrend(BaseModel):
     """Technology-class scaling cadence: the period over which a quantity doubles.
 
-    Added 2026-12-20 so the transistor-density cadence that chapters compare
-    against is one registry value rather than a literal per chapter.
+    Added 2026-12-20 so the transistors-per-chip cadence (Moore) that
+    chapters compare against is one registry value, not a literal per chapter.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)

@@ -61,8 +61,8 @@ def test_horowitz_entries_are_45_nm():
     assert Hardware.Tech.Op.AddInt8.process_node.m_as("nm") == 45
 
 
-def test_transistor_density_doubles_every_two_years():
-    period = Hardware.Tech.Trend.TransistorDensity.doubling_period
+def test_transistors_per_chip_double_every_two_years():
+    period = Hardware.Tech.Trend.TransistorsPerChip.doubling_period
     assert period.m_as("year") == 2
     assert period.m_as("month") == pytest.approx(24)
 
@@ -76,4 +76,7 @@ def test_gopher_specification():
     assert gopher.parameters.m_as("param") == 280e9
     assert gopher.training_tokens.m_as("count") == 300e9
     assert gopher.layers == 80
+    assert gopher.hidden_dim == 16384
+    assert gopher.heads == 128
+    assert gopher.release_year == 2021
     assert gopher.inference_flops.m_as("flop") == 2 * gopher.parameters.m_as("param")
