@@ -1046,13 +1046,14 @@ class OptimizerScenarios:
     sgd_state_vectors = 0  # SGD: no auxiliary state
     momentum_state_vectors = 1  # velocity
     rmsprop_state_vectors = 1  # squared-gradient average
-    adam_state_vectors = 2  # first and second moments
     state_bytes = BYTES_TRAINING_STATE_MIXED_PRECISION.to("byte").magnitude
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    moment_count = (BYTES_ADAM_STATE / BYTES_FP32).to("").magnitude
+    adam_state_vectors = round(moment_count)  # first and second moments
     adam_7b_state = adam_7b.total
-    # Adam's two FP32 moment tensors alone (first and second moment)
-    adam_7b_moments = memory_from_params(adam_7b_params, 2 * BYTES_FP32 / param)
+    # Adam's FP32 moment tensors alone (first and second moment)
+    adam_7b_moments = memory_from_params(adam_7b_params, BYTES_ADAM_STATE / param)
     adam_7b_state_value = adam_7b_state.to(GB).magnitude
     # One FP32 update pass: the base accesses plus one read and one write
     # of each auxiliary state vector.
@@ -1064,7 +1065,6 @@ class OptimizerScenarios:
     momentum_factor = 1 + momentum_state_vectors
     rmsprop_factor = 1 + rmsprop_state_vectors
     adam_factor = 1 + adam_state_vectors
-    moment_count = (BYTES_ADAM_STATE / BYTES_FP32).to("").magnitude
     moment_factor = (BYTES_ADAM_STATE / BYTES_FP16).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
@@ -4275,7 +4275,7 @@ class MixedPrecisionIntro:
 # │ How:     Reads the chapter's earlier cells; ResNet-50 static state at
 # │          16 B/param and its batch-32 FP32 activation scenario.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Models, BYTES_ADAM_STATE, BYTES_FP16, BYTES_FP32
+from mlsysim import Models, BYTES_ADAM_STATE, BYTES_FP16, BYTES_FP32, BYTES_TRAINING_STATE_MIXED_PRECISION
 from mlsysim.core.units import GB, GFLOPs, TFLOPs, flop, param
 from mlsysim.fmt import check, fmt_flops, fmt_memory, fmt_int
 
@@ -4286,12 +4286,14 @@ class TrainingMemoryCompute:
     resnet = Models.Vision.ResNet50
     llama = Models.Language.Llama3_8B
     resnet_batch = ResNetMemoryScaling.resnet_batch_32
-    state_bytes = 2 * BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE
+    state_bytes = BYTES_TRAINING_STATE_MIXED_PRECISION  # the recipe OptimizerScenarios uses
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gpt2_step = StepToRunScale.gpt2_step
     resnet_step = ReferenceMachine.resnet_train_flops * resnet_batch
-    llama_step = (6 * llama.parameters.to(param).magnitude * LlamaFinetuneMemory.batch * LlamaFinetuneMemory.seq) * flop
+    llama_step = (
+        StepToRunScale.flops_per_param_example * llama.parameters.to(param).magnitude * LlamaFinetuneMemory.batch * LlamaFinetuneMemory.seq
+    ) * flop
     resnet_static = resnet.size_in_bytes(state_bytes)
     resnet_act = ResNetMemoryScaling.act_b32
     resnet_workspace = ResNetMemoryScaling.grad_b32
@@ -4301,7 +4303,10 @@ class TrainingMemoryCompute:
     check(resnet_batch == 32, "The ResNet-50 row compares compute and memory at a batch of 32 images.")
     check(llama_step > gpt2_step, "The Llama 3 8B fine-tuning step should cost more than the GPT-2 XL step.")
     check(resnet_static + resnet_act + resnet_workspace < ResNetMemoryScaling.h100_capacity, "Prose: ResNet total fits one H100")
-    check(state_bytes.to("byte").magnitude == 16, "Prose: Training table assumes 16 bytes per parameter")
+    check(
+        state_bytes.to("byte").magnitude == (2 * BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE).to("byte").magnitude == 16,
+        "Prose: 16 bytes per parameter, FP16 weights and gradients plus FP32 master and moments",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt2_step_str = fmt_flops(round(gpt2_step.to(TFLOPs).magnitude) * TFLOPs, unit=TFLOPs, precision=0, commas=False)
