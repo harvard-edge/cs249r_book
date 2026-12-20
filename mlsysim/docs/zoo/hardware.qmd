@@ -24,8 +24,8 @@ _jetson_tdp = _jetson_nx.tdp.to("W").magnitude
 ```
 
 The Silicon Zoo is the authoritative registry for physical hardware in `mlsysim`.
-Every specification is typed (`pint.Quantity`), provenance-tracked, and validated against official
-datasheets and MLPerf baselines, so a figure such as the A100's bandwidth (`{python} f"{_a100_bw:.2f} TB/s"`) has one agreed value.
+Every specification is typed (`pint.Quantity`) and carries a provenance record, so a figure such as the A100's bandwidth (`{python} f"{_a100_bw:.2f} TB/s"`) has one agreed value.
+Most entries cite a vendor datasheet; entries marked *(est.)* in the tables below are modeling profiles whose provenance kind is `estimate`, not published specifications.
 
 ::: {.callout-tip}
 ## How to use this page
@@ -39,19 +39,50 @@ technology tiers). The three columns that matter most for roofline analysis are 
 ```{python}
 #| echo: false
 #| output: asis
+def _num(m):
+    # Three significant figures without scientific notation (3.35, 21.0, 989, 2,039).
+    return f"{m:,.2f}" if m < 10 else f"{m:,.1f}" if m < 100 else f"{m:,.0f}"
+
 def auto_scale(q):
     if q is None: return "---"
     if q.is_compatible_with('flop/s'):
         for unit in ['PFLOPs/s', 'TFLOPs/s', 'GFLOPs/s', 'MFLOPs/s']:
             scaled = q.to(unit)
             if scaled.magnitude >= 1.0:
-                return f"{scaled.magnitude:,.1f} {scaled.units:~P}"
-    if q.is_compatible_with('byte'):
-        for unit in ['TB', 'GB', 'MB', 'KB']:
+                return f"{_num(scaled.magnitude)} {scaled.units:~P}"
+    if q.is_compatible_with('byte/s'):
+        for unit in ['PB/s', 'TB/s', 'GB/s', 'MB/s']:
             scaled = q.to(unit)
             if scaled.magnitude >= 1.0:
-                return f"{scaled.magnitude:,.1f} {scaled.units:~P}"
-    return f"{q.magnitude:,.1f} {q.units:~P}"
+                return f"{_num(scaled.magnitude)} {scaled.units:~P}"
+    if q.is_compatible_with('byte'):
+        # Capacities follow the registry's labeled-capacity convention (vendor "GB" stored as GiB),
+        # so they print in binary units; converting to decimal GB would show an 80 GB part as 85.9 GB.
+        for unit in ['TiB', 'GiB', 'MiB', 'KiB']:
+            scaled = q.to(unit)
+            if scaled.magnitude >= 1.0:
+                return f"{_num(scaled.magnitude)} {scaled.units:~P}"
+    return f"{_num(q.magnitude)} {q.units:~P}"
+
+def peak_label(compute):
+    # Name the format the headline rate belongs to (ComputeCore.peak_precision). The unit
+    # follows the registry: a rate the vendor quotes in operations (TOPS) stays TOPS even for
+    # a float format, as the paper's catalog prints it. "(assumed)" marks a headline whose
+    # format the vendor does not name, or that is a modeling assumption rather than a listed
+    # rate (ComputeCore.peak_precision_assumed; Jetson Orin NX's GPU+DLA aggregate).
+    prec = (compute.peak_precision or "").lower()
+    fmt = prec.replace("_sparse", " sparse").replace("_dense", "").upper().replace(" SPARSE", " sparse")
+    if compute.peak_precision_assumed:
+        fmt += " (assumed)"
+    if "flop" not in str(compute.peak_flops.units).lower():
+        rate = compute.peak_flops.to('TFLOPs/s').magnitude
+        return f"{_num(rate)} TOPS {fmt}".strip() if rate >= 1 else f"{_num(rate*1e3)} GOPS {fmt}".strip()
+    return f"{auto_scale(compute.peak_flops)} {fmt}".strip()
+
+def tdp_label(tdp):
+    if not tdp: return "---"
+    w = tdp.to('W').magnitude
+    return f"{w:,.0f} W" if w >= 1 else f"{w*1e3:,.0f} mW"
 
 def print_hardware_table(title, hardware_class):
     print(f"### {title}")
@@ -68,11 +99,12 @@ def print_hardware_table(title, hardware_class):
             items.append(attr)
     items.sort(key=lambda x: x.release_year, reverse=True)
     for item in items:
-        flops = auto_scale(item.compute.peak_flops)
+        flops = peak_label(item.compute)
         bw = auto_scale(item.memory.bandwidth)
         cap = auto_scale(item.memory.capacity)
-        tdp = f"{item.tdp.magnitude:,.0f} {item.tdp.units:~P}" if item.tdp else "---"
-        print(f"| **{item.name}** | {item.release_year} | {flops} | {bw} | {cap} | {tdp} |")
+        tdp = tdp_label(item.tdp)
+        est = " *(est.)*" if str(getattr(item.metadata.provenance, "kind", "")).lower().endswith("estimate") else ""
+        print(f"| **{item.name}**{est} | {item.release_year} | {flops} | {bw} | {cap} | {tdp} |")
     print("\n")
 
 # Use direct attribute lookup from the reloaded package

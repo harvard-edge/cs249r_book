@@ -115,6 +115,7 @@ class GradSyncSignificance:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(gradient.to(GB).magnitude - 140) < 1, "70B BF16 gradient should be ~140 GB")
     check(abs(ring_time.to(second).magnitude - 5.6) < 0.1, "Ring AllReduce time should be ~5.6 s")
+    check((cluster_size - 1) / cluster_size >= 0.95, "Prose: ring sends nearly twice its buffer (within 5%)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gradient_gb_str = fmt_memory(gradient, unit=GB, precision=0, commas=False)
@@ -452,6 +453,9 @@ class AllReduceCost:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ring_total > 5000 * ms, f"AllReduce ({ring_total.to(ms).magnitude:.0f}ms) should be significant (>5s) for 70B BF16 model.")
     check(4000 < halved_saving_gpu_hours < 6000, f"Halved-AllReduce saving = {halved_saving_gpu_hours:.0f} GPU-hours, expected ~5,000")
+    check(gradient_qty == m.size_in_bytes(BYTES_FP16), "Prose: complete BF16 gradient")
+    check(scenario.bandwidth == ib_bw.bandwidth, "Prose: substitution uses the NDR port rate")
+    check(scenario.time_saved_fraction == 0.5, "Prose: halving exposed time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gradient_size_gb_str = fmt_memory(gradient_qty, unit=GB, precision=0, commas=False)
@@ -996,6 +1000,17 @@ class InterconnectAlphaBeta:
     check(nvlink_nstar > 500 * KB, "NVLink crossover should be several hundred KB — intra-node stays latency-bound up to large messages")
     check(ndr_alpha_lo <= ndr_alpha_anchor <= ndr_alpha_hi, "Registry NDR alpha must fall inside the tabulated NDR range")
     check(max(ndr_nstar, hdr_nstar, roce_nstar) < 100 * KB, "Prose: inter-node fabrics cross over below roughly 100 KB")
+    check(round(ndr_bw.to("Gbps").magnitude) == 400, "Prose: NDR row says 400 Gbps")
+    check(round(hdr_bw.to("Gbps").magnitude) == 200, "Prose: HDR row says 200 Gbps")
+    check(round(roce_bw.to("Gbps").magnitude) == 100, "Prose: ROCE row says 100 Gbps")
+    check(nvlink_nstar < 1000 * KB, "Prose: NVLink knee still in hundreds of KB")
+    check(ndr_alpha_hi < 5 * microsecond, "Prose: 5 μs slower than NDR range")
+    check(2 * nvlink_bw == Hardware.Cloud.H100.nvlink.bandwidth, "Prose: NVLink row uses half the bidirectional total")
+    check(scenario.alphas["NVLink"] == (nvlink_alpha_lo + nvlink_alpha_hi) / 2, "Prose: NVLink crossover uses the range midpoint")
+    check(scenario.alphas["HDR"] == (hdr_alpha_lo + hdr_alpha_hi) / 2, "Prose: HDR crossover uses the range midpoint")
+    check(scenario.alphas["PCIe Gen5"] == (pcie_alpha_lo + pcie_alpha_hi) / 2, "Prose: PCIe Gen5 crossover uses the range midpoint")
+    check(scenario.alphas["RoCE"] == (roce_alpha_lo + roce_alpha_hi) / 2, "Prose: RoCE crossover uses the range midpoint")
+    check(round((nvlink_bw / ndr_bw).to("").magnitude) == 9, "Prose: roughly ninefold one-way bandwidth gap")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_alpha_range_str = fmt_qty_range(nvlink_alpha_lo, nvlink_alpha_hi, microsecond, precision=0, commas=False)
@@ -1115,6 +1130,9 @@ class ChunkRegime:
     check(chunk_large < n_star, "1,024-rank chunk should sit below n*")
     check(ring_large > 3 * ring_small, "Large-group ring should be several times slower for the same bucket")
     check(abs((bytes_large / bytes_small).to_base_units().magnitude - 1) < 0.05, "Byte term should barely change with N")
+    check(n_large == 1024, "Prose: reference cluster has 1,024 GPUs")
+    check(alpha * beta == n_star, "Prose: worked knee equals the problem link product")
+    check(200 * n_star <= bucket < 1000 * n_star, "Prose: hundreds of single-transfer knees")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bucket_mb_str = fmt_memory(bucket, unit=MB, precision=0, commas=False)
     n_small_str = fmt(n_small, precision=0, commas=False)
@@ -1524,6 +1542,7 @@ class RingTrace:
     check(sorted(val for _, val in owned) == sorted(totals), "each GPU should own one fully reduced chunk")
     check(len(sr_cells) + len(ag_cells) == total_steps, "trace rows should cover all 2(N-1) steps")
     check(ag_held == [set(range(N))] * N, "AllGather should leave every GPU holding every chunk")
+    check(vectors == [[1, 5, 3, 7], [2, 6, 4, 8], [3, 7, 5, 9], [4, 8, 6, 10]], "Prose: four local vectors in rank order")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sr1_g0_str, sr1_g1_str, sr1_g2_str, sr1_g3_str = [MarkdownStr(c) for c in sr_cells[0]]
     sr2_g0_str, sr2_g1_str, sr2_g2_str, sr2_g3_str = [MarkdownStr(c) for c in sr_cells[1]]
@@ -1589,12 +1608,13 @@ class RingRoundScale:
     steps = calc_ring_allreduce_latency_steps(n_ranks)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(steps == 2 * (n_ranks - 1), f"Ring rounds = {steps}, expected 2(N-1)")
+    check((n_ranks - 1) / n_ranks >= 0.95, "Prose: nearly two payloads sent per rank (within 5%)")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ranks_str = fmt(n_ranks, precision=0, commas=True)
     steps_str = fmt(steps, precision=0, commas=True)
 ```
 
-The bandwidth term approaches $2\CollectivePayloadSize/\LinkBandwidth$ as $\DeviceCount\to \infty$, reaching the full-duplex lower bound. Each rank sends nearly $2\CollectivePayloadSize$ bytes across the two phases and receives the same amount concurrently. In contrast, the latency term scales linearly with $\DeviceCount$. Across `{python} RingRoundScale.n_ranks_str` nodes, `{python} RingRoundScale.steps_str` sequential startup rounds accumulate substantial latency, which explains why Ring AllReduce becomes uncompetitive for small payloads.
+The bandwidth term approaches $2\CollectivePayloadSize/\LinkBandwidth$ as $\DeviceCount\to \infty$, reaching the full-duplex lower bound. Each rank sends nearly $2\CollectivePayloadSize$ bytes across the two phases and receives the same amount concurrently. In contrast, the latency term scales linearly with $\DeviceCount$. Across `{python} RingRoundScale.n_ranks_str` ranks, `{python} RingRoundScale.steps_str` sequential startup rounds accumulate substantial latency, which explains why Ring AllReduce becomes uncompetitive for small payloads.
 
 ::: {#chk-collective-communication-ring-allreduce-mechanics .callout-checkpoint title="Ring AllReduce mechanics"}
 
@@ -1692,6 +1712,7 @@ class TreeRoundCounts:
         check(2 ** int(math.log2(_n)) == _n, f"Tree model assumes a power-of-two group, got {_n}")
     check(round_ratio > 50, f"Tree should save well over an order of magnitude in rounds, got {round_ratio:.1f}")
     check(byte_ratio_small > 1, "Tree's full-message byte term should exceed ring's")
+    check(n_small == 8, "Prose: eight-GPU group")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_large_str = fmt(n_large, precision=0, commas=True)
     ring_rounds_large_str = fmt(ring_rounds_large, precision=0, commas=True)
@@ -1705,7 +1726,7 @@ class TreeRoundCounts:
     byte_ratio_small_mult_str = fmt_multiple(byte_ratio_small, precision=1, commas=False)
 ```
 
-The latency term is logarithmic ($\mathcal{O}(\log \DeviceCount)$). For `{python} TreeRoundCounts.n_large_str` nodes, Ring needs `{python} TreeRoundCounts.ring_rounds_large_str` steps while Tree needs only `{python} TreeRoundCounts.tree_rounds_large_str`. That roughly `{python} TreeRoundCounts.round_ratio_mult_str` reduction in steps makes Tree attractive for small, frequent collectives across large process groups, such as scalar reductions, control messages, or small-batch activation reductions. The bandwidth term carries the penalty, because tree-like algorithms can underutilize links or concentrate traffic on interior links, and recursive-doubling-style full-message exchanges add a $\log_2 \DeviceCount$ bandwidth factor. These penalties make naive tree variants a poor choice for data parallelism's large gradient AllReduce, where bandwidth efficiency determines whether the network is saturated or partially idle.
+The latency term is logarithmic ($\mathcal{O}(\log \DeviceCount)$). For `{python} TreeRoundCounts.n_large_str` ranks, Ring needs `{python} TreeRoundCounts.ring_rounds_large_str` steps while Tree needs only `{python} TreeRoundCounts.tree_rounds_large_str`. That roughly `{python} TreeRoundCounts.round_ratio_mult_str` reduction in steps makes Tree attractive for small, frequent collectives across large process groups, such as scalar reductions, control messages, or small-batch activation reductions. The bandwidth term carries the penalty, because tree-like algorithms can underutilize links or concentrate traffic on interior links, and recursive-doubling-style full-message exchanges add a $\log_2 \DeviceCount$ bandwidth factor. These penalties make naive tree variants a poor choice for data parallelism's large gradient AllReduce, where bandwidth efficiency determines whether the network is saturated or partially idle.
 
 For large-scale data parallelism, this bandwidth penalty decides the comparison whenever the implementation repeatedly exchanges full messages or creates root/interior bottlenecks. On the `{python} RingTreeByteGap.n_gpus_str`-GPU cluster of @sec-communication-bandwidth-lower-bound, the simple tree forwards the whole tensor once per level on the way up and once per level on the way down, `{python} TreeRoundCounts.tree_transfers_mid_math` full-message transfers. Its byte time is about `{python} RingTreeByteGap.tree_bw_ms_str` against the ring's `{python} RingTreeByteGap.ring_bw_ms_str`, or `{python} RingTreeByteGap.tree_ring_ratio_mult_str` the ring's byte time. The difference of roughly `{python} RingTreeByteGap.gap_ms_str` per step would accumulate to about `{python} RingTreeByteGap.gap_run_hours_str` hours over a `{python} RingTreeByteGap.run_steps_str`-step run if fully exposed, although actual wall-clock savings also depend on startup, placement, and overlap. For a 70B-parameter model's `{python} GradSyncSignificance.gradient_gb_str` gradient AllReduce across 1,000 GPUs, a bandwidth-inefficient tree-like variant can erase the latency advantage that motivated it. Optimized double-tree algorithms exist precisely to keep logarithmic latency without imposing that naive bandwidth penalty.
 
@@ -1738,11 +1759,11 @@ Where recursive halving-doubling requires power-of-two groups and long-distance 
 
 The complementary-tree construction balances endpoint work by making ranks that act as interior nodes in one tree act as leaves in the other. With eight ranks, build the first tree by labeling the nodes of a binary tree in the order of an in-order traversal (left subtree, then node, then right subtree). In a balanced seven-node tree labeled from 0, in-order traversal puts the leaves at the even ranks 0, 2, 4, and 6 and the interior nodes at 1, 3, and 5. In one simple construction, the eighth rank, 7, becomes the root, with rank 3, the root of the seven-node tree, as its only child. A single child is enough, because rank 7 joins the interior only so that every rank is interior in exactly one of the two trees. The odd ranks 1, 3, 5, and 7 thus form the first tree's interior and the even ranks are its leaves. The second tree shifts every rank by one position, so the even ranks become its interior and the odd ranks its leaves (@fig-double-binary-tree). Each tree carries half the tensor, $\CollectivePayloadSize/2$, and the two halves never meet.
 
-::: {#fig-double-binary-tree fig-env="figure" fig-pos="htb" fig-cap="**Complementary Roles in a Double Binary Tree**: Two reduction trees over eight ranks, each carrying half of the tensor toward its root. (a) The first tree places the odd ranks at its interior and the even ranks at its leaves. (b) The second tree shifts every rank by one, which swaps the roles. The strip below shows the result: every rank is an interior node in exactly one tree and a leaf in the other, so it forwards one combined half and sends one half of its own, about $\CollectivePayloadSize$ in the reduce phase. The broadcast phase runs the same trees in the opposite direction." fig-alt="Two tree panels side by side. Panel a, tree 1, carries the first half M over 2: rank 7 at the top, rank 3 below it, ranks 1 and 5 below that, and leaves 0, 2, 4, and 6 at the bottom, with amber arrows pointing upward from each child to its parent. Interior ranks are blue cards and leaves are white cards. Panel b, tree 2, every rank shifted by one, carries the second half: rank 0 at the top, then 4, then 2 and 6, with leaves 1, 3, 5, and 7. Below, a two-row strip lists ranks 0 to 7: in the tree 1 row the odd ranks are blue, and in the tree 2 row the even ranks are blue. A key reads interior adds its children and forwards one partial sum; leaf sends its own contribution."}
+::: {#fig-double-binary-tree fig-env="figure" fig-pos="htb" fig-cap="**Complementary Roles in a Double Binary Tree**: Two reduction trees over eight ranks, each carrying half of the tensor toward its root. (a) The first tree places the odd ranks at its interior and the even ranks at its leaves. (b) The second tree shifts every rank by one, which swaps the roles. The strip below shows the result: every rank is an interior node in exactly one tree and a leaf in the other, so each rank sends its own half as a leaf. All except the two roots also forward a combined half, sending $\CollectivePayloadSize$ in total during reduction. The broadcast phase runs the same trees in the opposite direction." fig-alt="Two tree panels side by side. Panel a, tree 1, carries the first half M over 2: rank 7 at the top, rank 3 below it, ranks 1 and 5 below that, and leaves 0, 2, 4, and 6 at the bottom, with amber arrows pointing upward from each child to its parent. Interior ranks are blue cards and leaves are white cards. Panel b, tree 2, every rank shifted by one, carries the second half: rank 0 at the top, then 4, then 2 and 6, with leaves 1, 3, 5, and 7. Below, a two-row strip lists ranks 0 to 7: in the tree 1 row the odd ranks are blue, and in the tree 2 row the even ranks are blue. A key reads interior adds its children and, unless it is a root, forwards one partial sum; leaf sends its own contribution."}
 ![](images/svg/collective_communication_double_binary_tree.svg)
 :::
 
-Two further steps bring the byte term down from the simple tree's $2\log_2 \DeviceCount\cdot \CollectivePayloadSize/\LinkBandwidth$ to about $2\CollectivePayloadSize/\LinkBandwidth$. First, each tree pipelines its half in small chunks, so while one chunk moves up from the leaves, the next is already leaving them and every level works at once. Tree depth then adds startup rounds and a short pipeline fill, not repeated full-message transfers. Second, count what one rank sends during the reduce phase. As an interior node of one tree it combines the inputs of its (at most two) children and forwards one $\CollectivePayloadSize/2$ stream to its parent. As a leaf of the other tree it sends its own $\CollectivePayloadSize/2$ contribution. It therefore sends about $\CollectivePayloadSize$ in total. The broadcast phase mirrors that traffic, for about $2\CollectivePayloadSize$ per rank across both phases, the same per-rank volume as the ring. This logical balance does not guarantee that every physical link stays busy or that both trees avoid shared fabric bottlenecks; rank placement and routing still matter.
+Two further steps bring the byte term down from the simple tree's $2\log_2 \DeviceCount\cdot \CollectivePayloadSize/\LinkBandwidth$ to about $2\CollectivePayloadSize/\LinkBandwidth$. First, each tree pipelines its half in small chunks, so while one chunk moves up from the leaves, the next is already leaving them and every level works at once. Tree depth then adds startup rounds and a short pipeline fill, not repeated full-message transfers. Second, count what one rank sends during the reduce phase. As an interior node of one tree it combines the inputs of its (at most two) children and, unless it is the root, forwards one $\CollectivePayloadSize/2$ stream to its parent. As a leaf of the other tree it sends its own $\CollectivePayloadSize/2$ contribution. Each nonroot therefore sends $\CollectivePayloadSize$ during reduction, and each root sends half that amount. During broadcast each interior node sends half the tensor to each child. Across both phases the average volume per rank matches the ring's, about $2\CollectivePayloadSize$ for large groups. This logical balance does not guarantee that every physical link stays busy or that both trees avoid shared fabric bottlenecks; rank placement and routing still matter.
 
 The combined performance is approximately:
 $$ \DoubleTreeAllReduceTime\approx 2\log_2 \DeviceCount\cdot \MessageStartupLatency+ \frac{2\CollectivePayloadSize}{\LinkBandwidth} $$
@@ -1751,7 +1772,54 @@ The ideal bandwidth term approaches $2\CollectivePayloadSize/\LinkBandwidth$ whi
 
 ### The algorithm crossover point {#sec-communication-collective-operations-algorithm-crossover}
 
-Comparing the analytical cost models across these candidate schedules turns their competing startup-round and byte-transfer terms into a concrete selection boundary. Plotting the Ring, simple Tree, and Double Binary Tree cost models for a 256-GPU group on a 200 Gbps fabric, over message sizes from 1 KB to 10 GB, shows the simple Tree and Ring curves intersecting near 1 MB (@fig-allreduce-crossover). At small sizes, fewer startup rounds favor the tree schedules; at large sizes, the simple full-message Tree pays more byte-transfer time. The Double Binary Tree curve includes illustrative overhead factors, so it approaches a comparable bandwidth-dominated regime without representing a measured library result. The candidate schedules differ in their latency and bandwidth terms, in whether they reach the bandwidth lower bound, and in the constraint each one places on the group (@tbl-allreduce-comparison).
+```{python}
+#| echo: false
+#| label: allreduce-crossover-256-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RING-TREE CROSSOVER FOR THE 256-GPU FIGURE CONFIGURATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-communication-collective-operations-algorithm-crossover
+# │          opening paragraph, the @fig-allreduce-crossover caption, the
+# │          paragraph after the figure, and the configuration comparison after
+# │          the reference-cluster substitution.
+# │
+# │ Goal:    Locate where the modeled Ring and simple Tree AllReduce costs meet
+# │          for the figure's 256-GPU group on 200 Gbps HDR with alpha = 1 us.
+# │ Show:    The crossover message size, about 1 MB (exact 0.88 MB).
+# │ How:     Both costs are linear in M: evaluate calc_ring_allreduce_time and
+# │          calc_tree_allreduce_time at 0 and 1 byte, then solve for equal cost.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Systems
+from mlsysim.core.units import MB, byte, microsecond, second
+from mlsysim.physics import calc_ring_allreduce_time, calc_tree_allreduce_time
+from mlsysim.fmt import check, fmt_memory
+
+class AllReduceCrossover256:
+    """Ring vs simple-Tree crossover size for the @fig-allreduce-crossover configuration."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    n_gpus = 256  # figure configuration: one 256-GPU group
+    bandwidth = Systems.Fabrics.InfiniBand_HDR.bandwidth.to(byte / second)  # 200 Gbps
+    alpha = 1 * microsecond  # figure configuration: startup latency
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    _ring0 = calc_ring_allreduce_time(0 * byte, n_gpus, bandwidth, alpha).to(second)
+    _ring1 = calc_ring_allreduce_time(1 * byte, n_gpus, bandwidth, alpha).to(second)
+    _tree0 = calc_tree_allreduce_time(0 * byte, n_gpus, bandwidth, alpha).to(second)
+    _tree1 = calc_tree_allreduce_time(1 * byte, n_gpus, bandwidth, alpha).to(second)
+    crossover = ((_ring0 - _tree0) / ((_tree1 - _tree0) - (_ring1 - _ring0)) * byte).to(MB)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(0.5 < crossover.to(MB).magnitude < 1.5, f"Prose and caption place the Ring/Tree crossover near 1 MB, got {crossover}")
+    check(n_gpus == 256, "Prose: 256-GPU plot")
+    check(round(bandwidth.to("Gbps").magnitude) == 200, "Prose: 200 Gbps plot")
+    check(alpha == 1 * microsecond, "Prose: plot uses 1 μs startup")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    crossover_mb_str = fmt_memory(round(crossover.to(MB).magnitude) * MB, unit=MB, precision=0, commas=False)  # "near"/"about"
+```
+
+Comparing the analytical cost models across these candidate schedules turns their competing startup-round and byte-transfer terms into a concrete selection boundary. Plotting the Ring, simple Tree, and Double Binary Tree cost models for a 256-GPU group on a 200 Gbps fabric, over message sizes from 1 KB to 10 GB, shows the simple Tree and Ring curves intersecting near `{python} AllReduceCrossover256.crossover_mb_str` (@fig-allreduce-crossover). At small sizes, fewer startup rounds favor the tree schedules; at large sizes, the simple full-message Tree pays more byte-transfer time. The Double Binary Tree curve includes illustrative overhead factors, so it approaches a comparable bandwidth-dominated regime without representing a measured library result. The candidate schedules differ in their latency and bandwidth terms, in whether they reach the bandwidth lower bound, and in the constraint each one places on the group (@tbl-allreduce-comparison).
 
 | **Algorithm**   |                      **Latency**                       |                                    **Bandwidth**                                    | **Bandwidth optimal?** |                **Constraint**                |
 |:----------------|:------------------------------------------------------:|:-----------------------------------------------------------------------------------:|:----------------------:|:--------------------------------------------:|
@@ -1762,7 +1830,7 @@ Comparing the analytical cost models across these candidate schedules turns thei
 
 : **AllReduce Algorithm Comparison**: Each algorithm occupies a different point in the latency-bandwidth trade-off space. Ring and Butterfly achieve bandwidth optimality with different latency characteristics, while Double Binary Tree combines logarithmic depth with a near-optimal byte term. The Tree row refers to the simple full-message model, not every tree implementation. {#tbl-allreduce-comparison}
 
-::: {#fig-allreduce-crossover fig-env="figure" fig-pos="htb" fig-cap="**Algorithm Crossover in Collective Communication**: Below about 1 MB the simple tree's fewer startup rounds make it faster than the ring; above that size the ring's smaller byte volume wins, and the double binary tree tracks the faster of the two across most sizes. The curves are modeled AllReduce times for a 256-GPU group on a 200 Gbps interconnect with $\MessageStartupLatency = 1\\ \MicroUnitPrefix\text{s}$, over messages from 1 KB to 10 GB. The double binary tree curve applies modest latency and bandwidth overhead factors (1.2$\times$ and 1.05$\times$) to its ideal cost, so it illustrates the model rather than a measured library result." fig-alt="Log-log plot of AllReduce time against message size from 1 KB to 10 GB, with directly labeled curves for Ring, Tree, and Double binary tree. A dotted vertical line and an open marker at about 1 MB mark where Ring and Tree cross. The region left of the crossover is tinted green and labeled Tree beats Ring; the region to the right is tinted violet and labeled Ring beats Tree, comparing only those two curves."}
+::: {#fig-allreduce-crossover fig-env="figure" fig-pos="htb" fig-cap="**Algorithm Crossover in Collective Communication**: Below about `{python} AllReduceCrossover256.crossover_mb_str` the simple tree's fewer startup rounds make it faster than the ring; above that size the ring's smaller byte volume wins, and the double binary tree tracks the faster of the two across most sizes. The curves are modeled AllReduce times for a 256-GPU group on a 200 Gbps interconnect with $\MessageStartupLatency = 1\\ \MicroUnitPrefix\text{s}$, over messages from 1 KB to 10 GB. The double binary tree curve applies modest latency and bandwidth overhead factors (1.2$\times$ and 1.05$\times$) to its ideal cost, so it illustrates the model rather than a measured library result." fig-alt="Log-log plot of AllReduce time against message size from 1 KB to 10 GB, with directly labeled curves for Ring, Tree, and Double binary tree. A dotted vertical line and an open marker at about 1 MB mark where Ring and Tree cross. The region left of the crossover is tinted green and labeled Tree beats Ring; the region to the right is tinted violet and labeled Ring beats Tree, comparing only those two curves."}
 
 ```{python}
 #| echo: false
@@ -1904,7 +1972,7 @@ plt.close()
 
 :::
 
-The intersection near 1 MB in @fig-allreduce-crossover marks where the modeled Ring and simple Tree have equal total cost. It is an algorithm crossover, distinct from the startup-versus-transfer crossover for one message. Setting $\RingAllReduceCompletionTime = \TreeAllReduceCompletionTime$ and solving for payload $\CollectivePayloadSize$ identifies the point where Ring's lower byte cost compensates for its additional startup rounds:
+The intersection near `{python} AllReduceCrossover256.crossover_mb_str` in @fig-allreduce-crossover marks where the modeled Ring and simple Tree have equal total cost. It is an algorithm crossover, distinct from the startup-versus-transfer crossover for one message. Setting $\RingAllReduceCompletionTime = \TreeAllReduceCompletionTime$ and solving for payload $\CollectivePayloadSize$ identifies the point where Ring's lower byte cost compensates for its additional startup rounds:
 
 $$ \RingAllReduceCompletionTime = 2(\DeviceCount-1)\MessageStartupLatency+ 2\frac{\DeviceCount-1}{\DeviceCount}\frac{\CollectivePayloadSize}{\LinkBandwidth} $$
 $$ \TreeAllReduceCompletionTime = 2\log_2 \DeviceCount\cdot \MessageStartupLatency+ 2\log_2 \DeviceCount\cdot \frac{\CollectivePayloadSize}{\LinkBandwidth} $$
@@ -1974,7 +2042,7 @@ class CrossoverReference:
     )
 ```
 
-On the reference cluster, with the chapter's effective NDR $\MessageStartupLatency=$ `{python} CrossoverReference.alpha_us_str` and $\LinkBandwidth=$ `{python} CrossoverReference.beta_gb_per_s_str` across all `{python} CrossoverReference.n_ranks_str` GPUs, the estimate gives $\RingTreeCrossoverPayload \approx$ `{python} CrossoverReference.crossover_sub_math` $\approx$ `{python} CrossoverReference.crossover_mb_str`. A gradient bucket of tens of megabytes or the full model gradient therefore sits on the ring side of the crossover, while a reduction of a few hundred kilobytes sits on the tree side. The section's two other configurations change the group and the fabric, which moves the crossover. A smaller 256-GPU group on a slower 200 Gbps fabric with $\MessageStartupLatency= 1\ \MicroUnitPrefix\text{s}$ moves the curves' intersection down to about 1 MB (@fig-allreduce-crossover). A 64-GPU group on a still slower, higher-latency fabric places a 1 MB buffer almost exactly on the crossover (napkin math \ref{nbk-collective-communication-ring-vs-tree-crossover}).
+On the reference cluster, with the chapter's effective NDR $\MessageStartupLatency=$ `{python} CrossoverReference.alpha_us_str` and $\LinkBandwidth=$ `{python} CrossoverReference.beta_gb_per_s_str` across all `{python} CrossoverReference.n_ranks_str` GPUs, the estimate gives $\RingTreeCrossoverPayload \approx$ `{python} CrossoverReference.crossover_sub_math` $\approx$ `{python} CrossoverReference.crossover_mb_str`. A gradient bucket of tens of megabytes or the full model gradient therefore sits on the ring side of the crossover, while a reduction of a few hundred kilobytes sits on the tree side. The section's two other configurations change the group and the fabric, which moves the crossover. A smaller 256-GPU group on a slower 200 Gbps fabric with $\MessageStartupLatency= 1\ \MicroUnitPrefix\text{s}$ moves the curves' intersection down to about `{python} AllReduceCrossover256.crossover_mb_str` (@fig-allreduce-crossover). A 64-GPU group on a still slower, higher-latency fabric places a 1 MB buffer almost exactly on the crossover (napkin math \ref{nbk-collective-communication-ring-vs-tree-crossover}).
 
 This crossover separates only Ring from the simple Tree. Butterfly pays Ring's byte term with logarithmic startup rounds (@tbl-allreduce-comparison), so for a power-of-two group on a flat network the model gives Ring no win over Butterfly. Ring's case rests on what that model leaves out. Ring runs on any group size, and its exchanges stay between neighbors, whereas Butterfly's long-distance pairings can contend on shared links (@sec-communication-butterfly).
 
@@ -2044,6 +2112,8 @@ class RingVsTree:
     check(abs(ring_bw.to(microsecond).magnitude - 200) < 5, f"Ring bw = {ring_bw.to(microsecond).magnitude}")
     check(abs(tree_bw.to(microsecond).magnitude - 1200) < 1, f"Tree bw = {tree_bw.to(microsecond).magnitude}")
     check(abs(crossover.to(MB).magnitude - 1.1) < 0.05, f"Crossover = {crossover.to(MB).magnitude}")
+    check(ring_lat + ring_bw * (ddp_bucket / M) < tree_lat + tree_bw * (ddp_bucket / M), "Prose: Ring wins at the DDP bucket")
+    check(ddp_bucket < fused_bucket_low <= fused_bucket_high, "Prose: entire fused range above DDP for a larger Ring advantage")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_us_str = fmt_time(alpha, microsecond, precision=0, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
@@ -2432,6 +2502,7 @@ class HierarchicalAllreduceCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup > 1.0, "Hierarchical should be faster than Flat AllReduce")
     check(abs(inter_time.to(ms).magnitude - 4.4) < 0.1, f"Inter-node time = {inter_time.to(ms).magnitude:.1f} ms, expected ~4.4")
+    check(n_nodes_har == 8, "Prose: eight-node worked budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     flat_time_ms_str = fmt_time(flat_time, ms, precision=0, commas=False)
@@ -2547,7 +2618,7 @@ class ArchetypeAHierarchical:
     speedup_mult_str = fmt_multiple(speedup, precision=1, commas=False)
 ```
 
-For the reference cluster, we include the exact ring traffic factor and round startups in the flat baseline as well. Archetype A's `{python} ArchetypeAHierarchical.params_b_str`-parameter model produces a `{python} ArchetypeAHierarchical.gradient_gb_str` BF16 gradient, and the reference cluster holds `{python} ArchetypeAHierarchical.n_gpus_str` as `{python} ArchetypeAHierarchical.n_nodes_str` of `{python} ArchetypeAHierarchical.gpus_per_node_str`. A single flat ring over every GPU would spend about `{python} ArchetypeAHierarchical.flat_total_s_str` per full-gradient reduction. The hierarchical schedule sends one-eighth of the gradient through each GPU's port in a shard ring that spans every node and completes in about `{python} ArchetypeAHierarchical.hier_total_s_str`, a `{python} ArchetypeAHierarchical.speedup_mult_str` improvement. The cross-node phase still accounts for about `{python} ArchetypeAHierarchical.inter_s_str` of that time. Seconds per step remain a large exposed cost even after hierarchy. That remaining multi-second transfer explains why the production layout for this instance shards the model so that each data-parallel group reduces a fraction of this payload. That residual cost also explains why the overlap and compression techniques later in the chapter still matter at this scale.
+For the reference cluster, we include the exact ring traffic factor and round startups in the flat baseline as well. Archetype A's `{python} ArchetypeAHierarchical.params_b_str`-parameter model produces a `{python} ArchetypeAHierarchical.gradient_gb_str` BF16 gradient, and the reference cluster holds `{python} ArchetypeAHierarchical.n_gpus_str` as `{python} ArchetypeAHierarchical.n_nodes_str` of `{python} ArchetypeAHierarchical.gpus_per_node_str`. A single flat ring over every GPU would spend about `{python} ArchetypeAHierarchical.flat_total_s_str` per full-gradient reduction. The hierarchical schedule sends one-eighth of the gradient through each GPU's port in a shard ring that spans every node and completes in about `{python} ArchetypeAHierarchical.hier_total_s_str`, a `{python} ArchetypeAHierarchical.speedup_mult_str` improvement. The cross-node phase still accounts for about `{python} ArchetypeAHierarchical.inter_s_str` of that time. Without overlap, the reduction still adds seconds to each step. That remaining multi-second transfer explains why the production layout for this instance shards the model so that each data-parallel group reduces a fraction of this payload. That residual cost also explains why the overlap and compression techniques later in the chapter still matter at this scale.
 
 ```{python}
 #| echo: false
@@ -2577,6 +2648,7 @@ class ThreeTierHierarchy:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_gpus == n_racks * nodes_per_rack * gpus_per_node, "Tier product mismatch")
     check(gpus_per_rack > gpus_per_node, "Rack tier should span more than one node")
+    check(n_racks >= 2, "Prose: cross-rack phase spans multiple racks")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_racks_str = fmt(n_racks, precision=0, commas=False)
     nodes_per_rack_str = fmt(nodes_per_rack, precision=0, commas=False)
@@ -3351,7 +3423,7 @@ $$\frac{1}{\TrainingStepCount}\sum_{t=1}^{\TrainingStepCount} \CompressedGradien
 
 Under that bounded-residual condition, the difference between the two averages vanishes. At a finite stopping point, untransmitted information remains in the residual. Repeated small gradients can accumulate in $\ErrorFeedbackResidual_t$ until they exceed the compression threshold, as the worked trace illustrates.
 
-The telescoping property\index{Error feedback!telescoping sum} of compression error across time is why error feedback can transform a biased compressor into a convergent training method. Theoretical analyses show convergence guarantees for sparsified SGD with memory and for EF-SGD with broad compression operators under their stated assumptions [@stich2018sparsified; @karimireddy2019error]. A rounding compressor with no residual path shows what is lost without that memory (@tbl-error-feedback-naive). It transmits each value rounded to the nearest whole unit, so any value below 0.5 is sent as zero.
+The telescoping property\index{Error feedback!telescoping sum} of compression error across time is why error feedback can transform a biased compressor into a convergent training method. Theoretical analyses show convergence guarantees for sparsified SGD with memory and for EF-SGD with broad compression operators under their stated assumptions [@stich2018sparsified; @karimireddy2019error]. A rounding compressor with no residual path shows what is lost without that memory (@tbl-error-feedback-naive). It transmits each value rounded to the nearest whole unit, so any value with magnitude below 0.5 is sent as zero.
 
 ```{python}
 #| echo: false
@@ -3411,6 +3483,7 @@ class ErrorFeedbackTrace:
     check(abs(final_error - (-0.4)) < 1e-9, f"Final error = {final_error}, expected -0.4")
     check(abs(true_cumulative - 1.6) < 1e-9, f"True cum = {true_cumulative}, expected 1.6")
     check(abs(conservation - true_cumulative) < 1e-9, "Conservation violated")
+    check(all(abs(g) < 0.5 for g in gradients), "Prose: each naive update rounds to zero")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cum_str = fmt(cum_transmitted, precision=0, commas=False)
     error_str = MarkdownStr(_ef_dec(final_error))
@@ -3445,7 +3518,7 @@ class ErrorFeedbackTrace:
 | 4        | `{python} ErrorFeedbackTrace.g4_str` |      `{python} ErrorFeedbackTrace.naive_v_str`       | `{python} ErrorFeedbackTrace.naive_cum_str` | `{python} ErrorFeedbackTrace.ct4_str` |
 | 5        | `{python} ErrorFeedbackTrace.g5_str` |      `{python} ErrorFeedbackTrace.naive_v_str`       | `{python} ErrorFeedbackTrace.naive_cum_str` | `{python} ErrorFeedbackTrace.ct5_str` |
 
-: **Naive Compression Trace (No Error Feedback)**: Five-step worked trace showing how a rounding compressor transmits zero whenever an individual gradient falls below 0.5. {#tbl-error-feedback-naive}
+: **Naive Compression Trace (No Error Feedback)**: Five-step worked trace showing how a rounding compressor transmits zero whenever an individual gradient has magnitude below 0.5. {#tbl-error-feedback-naive}
 
 A residual accumulator $\ErrorFeedbackResidualElement_t$ that re-injects the discarded remainder into the next step changes the outcome of the same sequence (@tbl-error-feedback). Instead of vanishing at each rounding step, the fractional updates accumulate locally until they cross the transmission threshold.
 
@@ -3905,7 +3978,7 @@ The overlap strategy interacts with algorithm choice from @sec-communication-col
 
 ### Bucket fusion {#sec-communication-bucket-fusion}
 
-The layer-by-layer overlap described in @sec-communication-layer-overlap assumes that each layer's gradient is communicated as a single message. In reality, a transformer layer contains dozens of individual parameter tensors (query, key, value projection matrices, output projection, layer norm parameters, feed-forward weights, and biases). Launching a separate AllReduce for every individual parameter would create thousands of small-message collectives, each paying the full per-call startup latency $\CollectiveCallStartupLatency$ across its schedule rounds. To avoid this, DDP uses bucket fusion\index{Bucket fusion}\index{Bucket fusion!trade-off} to group parameters into buckets (often configured around tens of megabytes, with 25 MB a common PyTorch reference point) and launches one AllReduce per bucket. The bucket size represents a trade-off: larger buckets amortize $\CollectiveCallStartupLatency$ overhead but delay the start of communication (because the bucket cannot be sent until all its parameters have computed gradients). Smaller buckets start communication earlier but pay more $\CollectiveCallStartupLatency$ overhead.
+The layer-by-layer overlap described in @sec-communication-layer-overlap assumes that each layer's gradient is communicated as a single message. In reality, a transformer layer contains dozens of individual parameter tensors (query, key, value projection matrices, output projection, layer norm parameters, feed-forward weights, and biases). Launching a separate AllReduce for every individual parameter would create thousands of small-message collectives, each paying the full per-call startup latency $\CollectiveCallStartupLatency$ across its schedule rounds. To avoid this, DDP uses bucket fusion\index{Bucket fusion}\index{Bucket fusion!trade-off} to group parameters into buckets (often configured around tens of megabytes, with PyTorch's default cap near 26 MB) and launches one AllReduce per bucket. The bucket size sets a trade-off. Larger buckets amortize $\CollectiveCallStartupLatency$ overhead but delay the start of communication (because the bucket cannot be sent until all its parameters have computed gradients). Smaller buckets start communication earlier but pay more $\CollectiveCallStartupLatency$ overhead.
 
 The optimal bucket size\index{Bucket fusion!size tuning} depends on gradient-ready times, tensor sizes, and network characteristics. Smaller buckets can start communication sooner when waiting for more gradients would consume the overlap window. Larger buckets can amortize startup when repeated small transfers dominate. Neither choice follows from the model family alone; the useful measure is the resulting training-step time, including the exposed final transfer. PyTorch's `bucket_cap_mb` parameter in DDP allows tuning this trade-off.
 
@@ -3940,7 +4013,7 @@ Within those limits, per-layer transfer time determines how much of a collective
 # │          T_backward_per_layer) (Scenarios.OverlapBudget7B64Gpu).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.core.units import BILLION, MB, ms
+from mlsysim.core.units import BILLION, MB, byte, ms
 
 class OverlapBudgetCalc:
     """Step-time savings from layer-by-layer AllReduce overlap for a 32-layer 7B transformer."""
@@ -3951,6 +4024,7 @@ class OverlapBudgetCalc:
     n_layers_overlap = _model.layers  # transformer layers
     backward_per_layer = scenario.backward_per_layer  # per-layer backward pass
     bucket_size = scenario.bucket_size  # per AllReduce bucket
+    pytorch_bucket_cap = 25 * 1024**2 * byte  # PyTorch DDP default bucket_cap_mb=25, in binary megabytes (torch/nn/parallel/distributed.py)
     allreduce_per_bucket = scenario.time_per_bucket  # assumed fixed charge for each bucket, including the final partial bucket
     n_gpus_overlap = scenario.n_devices
     params_overlap = _model.parameters
@@ -3969,12 +4043,16 @@ class OverlapBudgetCalc:
     exposed_per_layer = _o.exposed_per_layer
     with_overlap = _o.overlapped_time
     overlap_savings_pct = _o.savings_fraction * 100
+    bucket_vs_pytorch_default = (bucket_size / pytorch_bucket_cap).to("dimensionless").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     from mlsysim.fmt import check, fmt, fmt_count, fmt_memory, fmt_params, fmt_percent, fmt_time
 
     check(no_overlap > with_overlap, "No overlap should take longer than with overlap")
     check(abs(gradient_per_layer.to(MB).magnitude - 875) < 1e-6, "Header comment and prose assume 875 MB per layer")
+    check(3.5 < bucket_vs_pytorch_default < 4.5, "Exercise says the buckets are about four times the PyTorch default cap")
+    check(allreduce_per_layer > backward_per_layer, "Prose: reduction outlasts backward compute")
+    check(round(pytorch_bucket_cap.to(MB).magnitude) == 26, "Prose: default cap near 26 MB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_backward_ms_str = fmt_time(total_backward, ms, precision=0, commas=False)
@@ -3988,6 +4066,7 @@ class OverlapBudgetCalc:
     n_gpus_overlap_str = fmt_count(n_gpus_overlap, commas=False, label="GPU")
     gradient_per_layer_mb_str = fmt_memory(gradient_per_layer, unit=MB, precision=0, commas=False)
     bucket_size_mb_str = fmt_memory(bucket_size, unit=MB, precision=0, commas=False)
+    pytorch_bucket_cap_mb_str = fmt_memory(round(pytorch_bucket_cap.to(MB).magnitude) * MB, unit=MB, precision=0, commas=False)
     params_b_overlap_str = fmt_params(params_overlap, scale="B", precision=0, commas=False)
 ```
 
@@ -4026,6 +4105,12 @@ class OverlapIdealBucket:
     check(n_nodes == 8, "64 GPUs should be 8 DGX H100 nodes")
     check(per_bucket < OverlapBudgetCalc.allreduce_per_bucket, "Ideal bucket time should be below the notebook's assumed charge")
     check(per_layer < OverlapBudgetCalc.backward_per_layer, "At the ideal rate each layer's reduction should fit its backward window")
+    check(bucket == OverlapBudgetCalc.bucket_size, "Prose: ideal and assumed bucket sizes match")
+    check(n_nodes * gpus_per_node == OverlapBudgetCalc.n_gpus_overlap, "Prose: same GPU group on these eight nodes")
+    check(
+        abs((per_layer - OverlapBudgetCalc.buckets_per_layer * per_bucket).to(ms).magnitude) < 1e-9,
+        "Prose: ideal layer uses the quoted bucket charge",
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     per_bucket_ms_str = fmt_time(per_bucket, ms, precision=2, commas=False)
     per_layer_ms_str = fmt_time(per_layer, ms, precision=1, commas=False)
@@ -4034,7 +4119,7 @@ class OverlapIdealBucket:
 
 ::: {#nbk-collective-communication-overlap-budget-7b-transformer .callout-notebook title="Overlap budget for a 7B transformer"}
 
-**Problem**: A `{python} OverlapBudgetCalc.n_layers_str`-layer transformer model (`{python} OverlapBudgetCalc.params_b_overlap_str` parameters) is trained on `{python} OverlapBudgetCalc.n_gpus_overlap_str`. Assume the data-parallel reducer communicates FP32 gradients, about `{python} OverlapBudgetCalc.gradient_per_layer_mb_str` per layer, in `{python} OverlapBudgetCalc.bucket_size_mb_str` buckets, four times the common 25 MB default. Each layer's backward pass takes `{python} OverlapBudgetCalc.backward_per_layer_ms_str`. Assume the cluster achieves `{python} OverlapIdealBucket.assumed_bucket_ms_str` per bucket under its contention and protocol overheads, so each layer's gradients take `{python} OverlapBudgetCalc.allreduce_per_layer_ms_str`, and assume equal layers and the same charge for the final partial bucket. What is the backward-plus-communication time with and without overlap?
+**Problem**: A `{python} OverlapBudgetCalc.n_layers_str`-layer transformer model (`{python} OverlapBudgetCalc.params_b_overlap_str` parameters) is trained on `{python} OverlapBudgetCalc.n_gpus_overlap_str`. Assume the data-parallel reducer communicates FP32 gradients, about `{python} OverlapBudgetCalc.gradient_per_layer_mb_str` per layer, in `{python} OverlapBudgetCalc.bucket_size_mb_str` buckets, about four times PyTorch's default `{python} OverlapBudgetCalc.pytorch_bucket_cap_mb_str` bucket cap. Each layer's backward pass takes `{python} OverlapBudgetCalc.backward_per_layer_ms_str`. Assume the cluster achieves `{python} OverlapIdealBucket.assumed_bucket_ms_str` per bucket under its contention and protocol overheads, so each layer's gradients take `{python} OverlapBudgetCalc.allreduce_per_layer_ms_str`, and assume equal layers and the same charge for the final partial bucket. What is the backward-plus-communication time with and without overlap?
 
 **Without overlap (sequential)**:
 
@@ -4042,7 +4127,7 @@ $\SequentialBackwardCommunicationTime= \BackwardPassTime+ \CommunicationTime(\De
 
 **With overlap (pipelined)**:
 
-Each layer's AllReduce (`{python} OverlapBudgetCalc.allreduce_per_layer_ms_str`) runs in parallel with the next layer's backward pass (`{python} OverlapBudgetCalc.backward_per_layer_ms_str`). Since `{python} OverlapBudgetCalc.allreduce_per_layer_ms_str` > `{python} OverlapBudgetCalc.backward_per_layer_ms_str`, there is `{python} OverlapBudgetCalc.exposed_per_layer_ms_str` of exposed communication per layer that cannot be hidden.
+The output layer's AllReduce (`{python} OverlapBudgetCalc.allreduce_per_layer_ms_str`) overlaps the next layer's backward pass (`{python} OverlapBudgetCalc.backward_per_layer_ms_str`). Since `{python} OverlapBudgetCalc.allreduce_per_layer_ms_str` > `{python} OverlapBudgetCalc.backward_per_layer_ms_str`, each reduction requires `{python} OverlapBudgetCalc.exposed_per_layer_ms_str` more time than the interval between gradient arrivals.
 
 Communication runs back to back from the moment the output layer's gradients are ready. Each later reduction overruns its backward window by the exposed amount, so the backlog grows by that much per layer, and the last reduction adds its full duration after the backward pass ends:
 
@@ -4052,7 +4137,7 @@ $\OverlappedBackwardCommunicationTime= \BackwardPassTime+ \LayerAllReduceTime+ (
 
 :::
 
-The verdict turns on the assumed per-bucket charge. The hierarchical model of napkin math \ref{nbk-collective-communication-hierarchical-bandwidth-multiplier} prices one uncontended `{python} OverlapBudgetCalc.bucket_size_mb_str` bucket on these eight nodes at about `{python} OverlapIdealBucket.per_bucket_ms_str`, or `{python} OverlapIdealBucket.per_layer_ms_str` per layer, inside the `{python} OverlapBudgetCalc.backward_per_layer_ms_str` backward window, so at that rate every transfer except the last would hide. An overlap budget is therefore only as good as its achieved per-bucket time, which the calibration of @sec-communication-nccl-reality measures rather than assumes.
+The verdict turns on the assumed per-bucket charge. The hierarchical model of napkin math \ref{nbk-collective-communication-hierarchical-bandwidth-multiplier} prices one uncontended `{python} OverlapBudgetCalc.bucket_size_mb_str` bucket on these eight nodes at about `{python} OverlapIdealBucket.per_bucket_ms_str`, or `{python} OverlapIdealBucket.per_layer_ms_str` per layer, inside the `{python} OverlapBudgetCalc.backward_per_layer_ms_str` backward window, so at that rate every transfer except the last would hide. An overlap budget is therefore only as good as its achieved per-bucket time, which engineers can measure on the target group and fabric using the method in @sec-communication-nccl-reality.
 
 An overlap budget joins the collective's transfer cost to the model's dependency schedule. Realizing that budget requires a runtime whose asynchronous progress and device-memory path preserve the independent work available between gradient production and consumption.
 
@@ -4126,12 +4211,38 @@ class MeasuredAllReduce:
     knee_b = floor_us * 1e-6 * bw_gbps * 1e9
     _mid = (lambda rows=rows, lo=_mid_lo, hi=_mid_hi: [r for r in rows if lo <= r["size_bytes"] <= hi])()
     mid_ratio = (lambda mid=_mid, fl=floor_us, bw=bw_gbps: max(r["oop_time_us"] / (fl + r["size_bytes"] / (bw * 1e9) * 1e6) for r in mid))()
+    _window_ratios = (
+        lambda rs, fl, bw: [r["oop_time_us"] / (fl + r["size_bytes"] / (bw * 1000)) for r in rs if 2**20 <= r["size_bytes"] <= 2**30]
+    )(rows, floor_us, bw_gbps)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(largest == 16 * 2**30 * byte, "The final tick represents 16 GiB")
     check(12 <= floor_us <= 20, f"Prose quotes the measured floor (about 17 microseconds), got {floor_us:.1f}.")
     check(2e6 <= knee_b <= 6e6, f"Prose says the model knee sits at a few MB, got {knee_b / 1e6:.1f} MB.")
     check(1.5 <= mid_ratio <= 2.2, f"Prose says measured time runs up to about twice the model mid-range, got {mid_ratio:.2f}.")
+    check(min(r["size_bytes"] for r in rows) == 8, "Prose: sweep starts at 8 bytes")
+    check(max(r["size_bytes"] for r in rows) * byte == largest, "Prose: fit endpoint is the largest size")
+    check(round(floor_us) == 17, "Prose: floor rounds to 17 μs")
+    check(
+        (lambda rs, cut, fl: sum(r["oop_time_us"] > 2 * fl for r in rs if r["size_bytes"] <= cut))(rows, _cut, floor_us) == 1,
+        "Prose: one early outlier above twice the floor",
+    )
+    check(round(knee_b / 1e6) == 5, "Prose: knee rounds to 5 MB")
+    check(min(_window_ratios) > 1, "Prose: all midrange points above model")
+    check(round(max(_window_ratios), 1) == 1.7, "Prose: full-window maximum rounds to 1.7")
+    check(round(max(_window_ratios), 1) == round(mid_ratio, 1), "Prose: printed maximum covers the whole stated interval")
+    check(
+        all(abs(r["oop_busbw_GBps"] - 1.75 * r["oop_algbw_GBps"]) <= (1 + 1.75) * 0.005 for r in rows),
+        "Prose: bus bandwidth uses 1.75 times algorithm bandwidth within source rounding",
+    )
+    check(peak_busbw_gbps * GB / second > nvlink_h100_perdir, "Prose: normalized peak exceeds one-way NVLink")
+    check(round(max(r["oop_time_us"] for r in rows), -4) == 60000, "Prose: slowest point near 60,000 μs")
+    check(round(min(r["oop_time_us"] for r in rows), -1) == 10, "Prose: shortest time near 10 μs")
+    check(
+        abs(rows[-1]["oop_time_us"] / (floor_us + largest.to(byte).magnitude / (1000 * bw_gbps)) - 1) < 0.05,
+        "Prose: largest measured time within 5% of fitted line",
+    )
+    check(round(peak_busbw_gbps) == round(1.75 * bw_gbps), "Prose: reported peak matches normalized endpoint at printed precision")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     largest_str = fmt_memory(largest, unit=GB, precision=2, commas=False)
@@ -4241,6 +4352,8 @@ class CommInfraRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup > 4, "Hierarchical recap speedup should remain material")
+    check(n_nodes_har == 8, "Prose: recap assumes eight nodes")
+    check(gpus_per_node == 8, "Prose: eight shard groups per node")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_bw_beta_gb_per_s_str = fmt_bandwidth(nvlink_bw_beta, unit=GB / second, precision=0, commas=False)
@@ -4272,7 +4385,7 @@ AllReduce computes one reduction over compatible element counts and datatypes; i
 
 **Fallacy**: *Flat Ring AllReduce is good enough for multi-node training.*
 
-A single flat Ring AllReduce\index{Hierarchical AllReduce!bandwidth hierarchy} runs at the rate of its slowest edge. On a multi-node cluster, that edge is one cross-node port at `{python} CommInfraRecap.ib_ndr_bw_gb_per_s_str` over InfiniBand rather than the `{python} CommInfraRecap.nvlink_bw_beta_gb_per_s_str` per direction available within the node, however carefully the ranks are ordered. For an 8-node cluster with 8 GPUs per node, the worked hierarchical schedule assigns one-eighth of the payload to each inter-node shard group and runs the eight groups on eight ports at once. Each port's payload falls 8$\times$, but the aggregate cross-node bytes do not. The modeled gain of about `{python} CommInfraRecap.speedup_mult_str` in @sec-communication-collective-operations-collective-operations-hierarchical-allreduce-1338 therefore depends on independent port capacity. A multichannel flat schedule that also occupies several ports at once requires its own traffic accounting.
+A single flat Ring AllReduce\index{Hierarchical AllReduce!bandwidth hierarchy} runs at the rate of its slowest edge. On a multi-node cluster, that edge is one cross-node port at `{python} CommInfraRecap.ib_ndr_bw_gb_per_s_str` over InfiniBand rather than the `{python} CommInfraRecap.nvlink_bw_beta_gb_per_s_str` per direction available within the node, however carefully the ranks are ordered. For an 8-node cluster with 8 GPUs per node, the worked hierarchical schedule assigns one-eighth of the payload to each inter-node shard group and runs the eight groups on eight ports at once. Each port's payload falls 8$\times$, but the aggregate payload before the ring traffic factor stays the same. The modeled gain of about `{python} CommInfraRecap.speedup_mult_str` in @sec-communication-collective-operations-collective-operations-hierarchical-allreduce-1338 therefore depends on independent port capacity. A multichannel flat schedule that also occupies several ports at once requires its own traffic accounting.
 
 :::
 
@@ -4387,6 +4500,7 @@ class FiberDelay:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(meters_per_us - round(meters_per_us)) < 1e-9, "Meters per microsecond should be a whole number")
+    check(round((1 * km / v_fiber).to(microsecond).magnitude) == 5, "Prose: roughly 5 μs per kilometer")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_fiber_km_s_str = fmt_qty(v_fiber, unit=km / second, precision=0, commas=True)

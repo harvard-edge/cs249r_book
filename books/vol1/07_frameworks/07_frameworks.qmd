@@ -113,6 +113,11 @@ class GPT2DecodeDispatch:
     check(n_kernels == 576, f"Expected 576 kernels per decoding step, got {n_kernels}.")
     check(2.5 < launch_ratio < 3.5, f"Prose says launching alone takes about 3x the weight read, got {launch_ratio:.2f}x.")
     check(9 < host_ratio < 11, f"Prose says host time is about 10x the weight read, got {host_ratio:.2f}x.")
+    check(round(kernel_launch.to(microsecond).magnitude) == 5, "Prose: Each kernel launch costs about 5")
+    check(round(python_dispatch.to(microsecond).magnitude) == 10, "Prose: Python dispatch adds about 10")
+    check(decode.batch_size == 1, "Prose: batch-one decoding")
+    check(n_kernels == kernels_per_block * gpt2.layers, "Prose: launches across all transformer blocks")
+    check(decode.precision == "fp16", "Prose: FP16 weights")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weights_gb_str = fmt_memory(weights, unit=GB, precision=0, commas=False)
@@ -235,9 +240,6 @@ Across that history (@fig-mlfm-timeline), the milestones run from BLAS and LAPAC
 \node[Box={col6},right=of B5](B6){2016};
 \node[Box={col7},right=of B6](B7){2018};
 %%
-\foreach \x in{1,2,...,7}
-\draw[dashed,thick,-latex](B\x)--++(270:4.1);
-
 \path[red]([yshift=-7mm]B1.south west)coordinate(P)-|coordinate(K)(B7.south east);
 
 \draw[line width=2pt,-latex](P)--(K)--++(0:3mm);
@@ -250,6 +252,9 @@ Across that history (@fig-mlfm-timeline), the milestones run from BLAS and LAPAC
 \node[Box={col5!50},below=\vi of B5](BB5){TensorFlow popularizes static graphs};
 \node[Box={col6!50},below=\vi of B6](BB6){PyTorch popularizes dynamic graphs};
 \node[Box={col7!50},below=\vi of B7](BB7){JAX introduces functional paradigms};
+
+\foreach \x in {1,2,...,7}
+\draw[dashed,thick,-latex](B\x.south)--(BB\x.north);
 \end{tikzpicture}
 ```
 
@@ -890,6 +895,10 @@ class DispatchOverhead:
     # The margin SVG (frameworks_dispatch_tax_divergence.svg) and its fig-alt hard-code 94/13 percent.
     check(round(small_share * 100) == 94, f"Margin SVG says 94 percent, got {small_share:.3f}.")
     check(round(large_share * 100) == 13, f"Margin SVG says 13 percent, got {large_share:.3f}.")
+    check(
+        per_op_overhead == large.per_op_cost == Scenarios.Gpt2XlEagerDecodeDispatch.per_op_cost,
+        "Prose: same per-operation cost across sizes and decoding",
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     per_op_overhead_us_str = fmt_time(per_op_overhead, microsecond, precision=0, commas=False)
     small_kernel_us_str = fmt_time(small_kernel, microsecond, precision=0, commas=False)
@@ -1321,6 +1330,10 @@ class OperatorSurface:
     jax_latest = jax[-1]["primitives"]
     pt_ratio = pt_latest["aten_schemas"] / core_latest
     tf_ratio = tf_latest["ops"] / xla_latest
+    core = [r for r in pytorch if r["core_aten"]]
+    histories = (pytorch, tensorflow, xla, onnx, jax)
+    years = [r["date"][:4] for series in histories for r in series]
+    counts = [r[key] for series, key in ((core, "core_aten"), (xla, "opcodes"), (onnx, "operators"), (jax, "primitives")) for r in series]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
@@ -1328,6 +1341,28 @@ class OperatorSurface:
     )
     check(max(core_latest, xla_latest, onnx_latest, jax_latest) < 250, "Every compiler-facing set stays near 100-200 operators.")
     check(10 <= min(pt_ratio, tf_ratio) and max(pt_ratio, tf_ratio) <= 20, f"Expected ~13-14x gaps, got {tf_ratio:.1f} and {pt_ratio:.1f}.")
+    check(pytorch[0]["aten_schemas"] == 1064, "Prose: aten_schemas starts at 1064")
+    check(pytorch[-1]["aten_schemas"] == 2658, "Prose: aten_schemas ends at 2658")
+    check(tensorflow[0]["ops"] == 594, "Prose: ops starts at 594")
+    check(tensorflow[-1]["ops"] == 1563, "Prose: ops ends at 1563")
+    check(xla[0]["opcodes"] == 84, "Prose: opcodes starts at 84")
+    check(xla[-1]["opcodes"] == 123, "Prose: opcodes ends at 123")
+    check(onnx[0]["operators"] == 95, "Prose: operators starts at 95")
+    check(onnx[-1]["operators"] == 203, "Prose: operators ends at 203")
+    check(core[0]["core_aten"] == 129, "Prose: core_aten starts at 129")
+    check(core[-1]["core_aten"] == 192, "Prose: core_aten ends at 192")
+    check(jax[0]["primitives"] == 157, "Prose: primitives starts at 157")
+    check(jax[-1]["primitives"] == 180, "Prose: primitives ends at 180")
+    check("2018-09" <= pt_first["date"][:7] <= "2018-12", "Prose: pt_first late 2018")
+    check("2017-01" <= tf_first["date"][:7] <= "2017-04", "Prose: tf_first early 2017")
+    check(pt_latest["date"][:4] == "2025", "Prose: pt_latest 2,658 in 2025")
+    check(tf_latest["date"][:4] == "2025", "Prose: tf_latest 1,563 in 2025")
+    check((min(years), max(years)) == ("2017", "2026"), "Prose: release window 2017–2026")
+    check(
+        all([r["date"] for r in series] == sorted(r["date"] for r in series) for series in histories),
+        "Prose: release order for first and latest counts",
+    )
+    check(75 <= min(counts) <= max(counts) <= 203, "Prose: all compiler counts between about 80 and 203")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pt_first_str = fmt_int(pt_first["aten_schemas"])
@@ -1452,6 +1487,10 @@ class FusionSpeedup:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup >= 1.5, f"Fusion speedup ({speedup:.1f}x) is too small to justify compilation complexity.")
+    check(round(kernel_launch.to(microsecond).magnitude) == 5, "Prose: Each kernel launch costs about 5")
+    check(round(python_dispatch.to(microsecond).magnitude) == 10, "Prose: Python dispatch adds about 10")
+    check(fusion.unfused_launches == 2 * fusion.fused_launches, "Prose: half the launches")
+    check(bw_efficiency == 2, "Prose: half the idealized traffic")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     python_dispatch_us_str = fmt_time(python_dispatch, microsecond, precision=0, commas=False)
@@ -1491,7 +1530,7 @@ The compiler fuses this into one kernel: `FusedAddRelu`. This scenario retains o
     1.  Dispatch and launch `Fused` kernel: `{python} FusionSpeedup.compiled_overhead_str` overhead.
     2.  Read/Write Memory: $2\TensorElementCount\ElementStorageSize$ bytes (the intermediate result stays on chip).
 *   **Total overhead**: `{python} FusionSpeedup.compiled_overhead_str` (`{python} FusionSpeedup.overhead_speedup_mult_str` less launch overhead).
-*   **Total memory traffic**: $2\TensorElementCount\ElementStorageSize$ bytes (`{python} FusionSpeedup.bw_efficiency_mult_str` bandwidth efficiency).
+*   **Total memory traffic**: $2\TensorElementCount\ElementStorageSize$ bytes (`{python} FusionSpeedup.bw_efficiency_mult_str` reduction in memory traffic).
 
 **Systems insight**:
 Fusion saves on both terms at once: half the launches and, by the fused-chain traffic rule of @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8 with $\ChainedOperationCount = 2$, half the idealized traffic.
@@ -1531,6 +1570,8 @@ class PythonTaxTimeline:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(eager_idle_share > 0.90, f"Prose says idle over 90 percent, got {eager_idle_share:.3f}.")
     check(abs(fused_compute.to(microsecond).magnitude - 4) < 1e-9, "Prose says 4 us fused vs 5 us unfused.")
+    check(round(kernel_launch.to(microsecond).magnitude) == 5, "Prose: Each kernel launch costs about 5")
+    check(round(python_dispatch.to(microsecond).magnitude) == 10, "Prose: Python dispatch adds about 10")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ops_str = fmt_count(n_ops, precision=0, commas=False)  # 5
     kernel_us_str = fmt_time(kernel_time, microsecond, precision=0, commas=False)  # 1 μs
@@ -1753,6 +1794,9 @@ class CompilationBenchmark:
     check(130_000 <= resnet_breakeven_images <= 140_000, f"ResNet-50 breakeven drifted to {resnet_breakeven_images:,.0f} images.")
     check(45 <= resnet_compile_speedup_pct <= 50, f"ResNet-50 compile speedup drifted to {resnet_compile_speedup_pct:.1f}%.")
     check(min(torch_compile_speedups) > 1.3, "torch.compile examples should all improve over eager mode.")
+    check(min(tensorrt_speedups) > 1, "Prose: TensorRT improves every row")
+    check(set(throughput) == {"ResNet-50", "BERT-Base", "ViT-B/16", "GPT-2 (124M)"}, "Prose: speedup ranges cover only the displayed models")
+    check(all(row["compile_min_s"] <= row["compile_max_s"] for row in throughput.values()), "Prose: setup windows run from lower to upper")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_eager_img_per_s_str = fmt_rate(resnet["eager"], 'img/s', precision=0, commas=True)
@@ -1883,7 +1927,8 @@ fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 4))
 # =============================================================================
 
 # ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
-x = np.logspace(2, 7, 200)  # 100 to 10,000,000 executions
+x_min, x_max = 1e3, 1e8  # 1,000 to 100,000,000 executions
+x = np.logspace(np.log10(x_min), np.log10(x_max), 400)
 
 # Cost models: compile_cost + per_exec_cost * x
 M = CompilationContinuumModel
@@ -1902,46 +1947,52 @@ jit_aot_cross = M.jit_aot_cross
 
 ax.axvline(eager_jit_cross, color=COLORS['OrangeLine'], linestyle=':', linewidth=1.2)
 ax.axvline(jit_aot_cross, color=COLORS['GreenLine'], linestyle=':', linewidth=1.2)
+
+x_eager = np.sqrt(x_min * eager_jit_cross)
+x_jit = np.sqrt(eager_jit_cross * jit_aot_cross)
+x_aot = np.sqrt(jit_aot_cross * x_max)
+y_eager_label = 0.5 * ((M.eager_compile + M.eager_per_exec * x_eager) + (M.jit_compile + M.jit_per_exec * x_eager))
+y_band_label = 0.4 * (M.jit_compile + M.jit_per_exec * x_jit)
+label_bbox = dict(facecolor='white', alpha=0.85, edgecolor='none', pad=0.2)
+
 ax.text(
-    2e5,
-    8,
+    x_eager,
+    y_eager_label,
     "Eager wins",
     color=COLORS['BlueLine'],
     ha='center',
     va='center',
     fontweight='normal',
     fontsize=9,
-    bbox=dict(facecolor='white', alpha=0.8, edgecolor='none', pad=0.25),
+    bbox=label_bbox,
 )
 ax.text(
-    3.6e6,
-    14,
-    "JIT wins",
+    x_jit,
+    y_band_label,
+    "JIT\nwins",
     color=COLORS['OrangeLine'],
-    rotation=90,
     ha='center',
     va='center',
     fontweight='normal',
     fontsize=9,
-    bbox=dict(facecolor='white', alpha=0.8, edgecolor='none', pad=0.25),
+    bbox=label_bbox,
 )
 ax.text(
-    8e6,
-    22,
+    x_aot,
+    y_band_label,
     "AOT wins",
     color=COLORS['GreenLine'],
-    rotation=90,
     ha='center',
     va='center',
     fontweight='normal',
     fontsize=9,
-    bbox=dict(facecolor='white', alpha=0.8, edgecolor='none', pad=0.25),
+    bbox=label_bbox,
 )
 
 ax.set_xscale('log')
 ax.set_xlabel(r'Production Executions ($N_{\text{prod}}$)')
 ax.set_ylabel('Total Time (arbitrary units)')
-ax.set_xlim(100, 1e7)
+ax.set_xlim(x_min, x_max)
 ax.set_ylim(0, 100)
 ax.legend(loc='upper left', fontsize=9, frameon=True, facecolor='white', framealpha=0.95, edgecolor='gray', fancybox=True, borderpad=0.6)
 plt.show()
@@ -1959,7 +2010,7 @@ The breakeven arithmetic treats the per-run saving as given, but its size depend
 | **Archetype**                 | **Dominant Iron Law Term**                                               | **Candidate Framework Strategy**                | **Rationale**                                                                                                                                                                       |
 |:------------------------------|:-------------------------------------------------------------------------|:------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **ResNet-50 (compute-bound)** | $\frac{\Operations}{\PeakRate \cdot \EfficiencyHw}$ (Compute)            | Compiled dense kernels                          | Regular dense kernels benefit from layout selection, precision lowering, and backend specialization; fusion helps most in surrounding memory- or launch-bound regions               |
-| **GPT-2 (bandwidth-bound)**   | $\frac{\DataVolume}{\Bandwidth}$ (Memory Bandwidth)                      | Fused attention + graph compilation             | Fused attention eliminates intermediate activation round-trips, while compilation removes kernel launch overhead; streaming parameter and KV-cache traffic remain bandwidth-limited |
+| **GPT-2 (bandwidth-bound)**   | $\frac{\DataVolume}{\Bandwidth}$ (Memory Bandwidth)                      | Fused attention + graph compilation             | Fused attention eliminates intermediate activation round-trips, while compilation reduces kernel launch overhead; streaming parameter and KV-cache traffic remain bandwidth-limited |
 | **DLRM (capacity-bound)**     | Capacity first, then $\frac{\DataVolume}{\Bandwidth}+\Latency$ (gathers) | Specialized lookup kernels and measured capture | Irregular gathers limit some optimizations; measure compilation benefits in dense regions and surrounding dispatch                                                                  |
 | **KWS (DS-CNN, power-bound)** | Energy and memory capacity (feasibility limits)                          | Static-arena microcontroller runtime            | Fixed memory and a small native runtime must fit the target before latency can be optimized                                                                                         |
 
@@ -2026,6 +2077,12 @@ class DispatchOverheadScales:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(small_overhead_ratio >= 1.0, f"Small model ratio ({small_overhead_ratio:.1f}) implies it is NOT overhead bound.")
     check(large_overhead_ratio <= 0.01, f"Large model overhead ({large_overhead_ratio:.4f}) is too high.")
+    check(small_overhead_ratio > 1, "Prose: overhead dominates rather than ties")
+    check(small_sw_total == small_ops_count * small_dispatch, "Prose: small operation count times per-op cost")
+    check(large_hw >= 2000 * small_dispatch, "Prose: thousands of kernels to break even")
+    check(round(large_hw.to("millisecond").magnitude) * 1000 == round(large_hw.to(microsecond).magnitude), "Prose: printed ms and μs agree")
+    check(large.operations == large.launches == Scenarios.Gpt2XlEagerDecodeDispatch.ops_per_block, "Prose: one GPT-2 block of eager kernels")
+    check(large.per_op_cost == small_dispatch, "Prose: same cost per eager kernel")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dispatch_n_ops_str = fmt_count(small_ops_count, precision=0, commas=False, label="op")
@@ -2048,7 +2105,7 @@ Applying @eq-dispatch-overhead means comparing the software overhead $\HostSoftw
 
 ::: {#nbk-frameworks-dispatch-tax .callout-notebook title="Dispatch overhead at two scales"}
 
-**Problem**: Determine the threshold where host-side Python interpreter dispatch overhead bounds end-to-end execution time relative to accelerator hardware execution.
+**Problem**: Determine the threshold where host-side Python dispatch and driver launch overhead bounds end-to-end execution time relative to accelerator hardware execution.
 
 **Scenario one: Small multilayer perceptron (overhead bound)**
 
@@ -2106,6 +2163,7 @@ class KwsTinyTarget:
     check(
         mcu.memory.sram_capacity.to(KiB).magnitude == 256 and mcu.memory.flash_capacity.to(MiB).magnitude == 1, "Callout says 256 KB RAM, 1 MB flash."
     )
+    check(mcu.memory.sram_capacity < Hardware.Tiny.ESP32_S3.memory.sram_capacity, "Prose: smaller SRAM than ESP32-S3")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mcu_name_str = MarkdownStr(mcu.name)  # registry name: "Nordic nRF52840 (Cortex-M4F)"
@@ -2248,7 +2306,7 @@ A single forward pass with a seeded tangent vector $\TangentSeedVector$ evaluate
 # │          (Scenarios.Dense100kLayerJacobianFp32).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import GB, Scenarios
-from mlsysim.fmt import check, fmt_count, fmt_memory
+from mlsysim.fmt import check, fmt_count, fmt_math, fmt_memory
 
 class JacobianMemory:
     """Full Jacobian size for a 100,000-wide layer in FP32, which VJPs never materialize."""
@@ -2268,9 +2326,10 @@ class JacobianMemory:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     jacobian_gb_str = fmt_memory(jacobian_bytes, unit=GB, precision=0, commas=False)  # 40 GB
+    width_eq_math = fmt_math(f"\\FunctionInputDimension= \\FunctionOutputDimension= {format(int(width), ',').replace(',', '{,}')}")
 ```
 
-An intermediate layer that maps an input vector $\FunctionInputVector\in \mathbb{R}^{\FunctionInputDimension}$ to an output $\FunctionOutputVector\in \mathbb{R}^{\FunctionOutputDimension}$ of width $\FunctionInputDimension= \FunctionOutputDimension= 100{,}000$ has a full Jacobian $\FunctionJacobian\in \mathbb{R}^{\FunctionOutputDimension\times \FunctionInputDimension}$ of $10^{10}$ elements, which would require `{python} JacobianMemory.jacobian_gb_str` of memory in FP32 to store one layer's derivatives. Neither mode of automatic differentiation materializes this matrix. Forward mode would need one pass per input direction, while reverse-mode automatic differentiation\index{Automatic differentiation!reverse mode}\index{Automatic differentiation!reverse-mode backpropagation} needs one pass per output, a single pass for a scalar loss, which matches the many-parameters-to-one-loss shape of neural network training\index{Backpropagation!computational asymmetry}. Instead of propagating tangents forward from inputs, reverse mode propagates adjoints $\TraceIntermediateAdjoint_i = \partial \LossFunction / \partial \TraceIntermediateVariable_i$ backward from the single scalar loss $\LossFunction$ to all parameters.
+An intermediate layer that maps an input vector $\FunctionInputVector\in \mathbb{R}^{\FunctionInputDimension}$ to an output $\FunctionOutputVector\in \mathbb{R}^{\FunctionOutputDimension}$ of width `{python} JacobianMemory.width_eq_math` has a full Jacobian $\FunctionJacobian\in \mathbb{R}^{\FunctionOutputDimension\times \FunctionInputDimension}$ of $10^{10}$ elements, which would require `{python} JacobianMemory.jacobian_gb_str` of memory in FP32 to store one layer's derivatives. Neither mode of automatic differentiation materializes this matrix. Forward mode would need one pass per input direction, while reverse-mode automatic differentiation\index{Automatic differentiation!reverse mode}\index{Automatic differentiation!reverse-mode backpropagation} needs one pass per output, a single pass for a scalar loss, which matches the many-parameters-to-one-loss shape of neural network training\index{Backpropagation!computational asymmetry}. Instead of propagating tangents forward from inputs, reverse mode propagates adjoints $\TraceIntermediateAdjoint_i = \partial \LossFunction / \partial \TraceIntermediateVariable_i$ backward from the single scalar loss $\LossFunction$ to all parameters.
 
 While forward mode computes Jacobian-vector products ($\FunctionJacobian\TangentSeedVector$), reverse mode evaluates vector-Jacobian products (VJPs), $\OutputAdjointVector^T \FunctionJacobian= \sum_{j=1}^{\FunctionOutputDimension} \UpstreamGradientElement_j \, \partial \FunctionOutputElement_j / \partial \FunctionInputVector$, where the upstream gradient vector $\OutputAdjointVector= \frac{\partial \LossFunction}{\partial \FunctionOutputVector} \in \mathbb{R}^{\FunctionOutputDimension}$ has components $\UpstreamGradientElement_j = \partial \LossFunction / \partial \FunctionOutputElement_j$. Because training optimizes a single scalar loss $\LossFunction$, the backward pass only ever needs to multiply this upstream gradient vector by each local operation's derivative rule, never the `{python} JacobianMemory.jacobian_gb_str` full Jacobian matrix.
 
@@ -2412,7 +2471,7 @@ class GPT3MemoryFootprint:
 
 ### Activation memory {#sec-ml-frameworks-memory-management-strategies-b008}
 
-Retaining those forward values turns device memory capacity, rather than raw floating-point throughput, into the feasibility boundary of training. A `{python} GPT3MemoryFootprint.gpt3_params_b_str`-parameter model in FP16 already requires `{python} GPT3MemoryFootprint.gpt3_fp16_gb_str` for weights alone, exceeding the physical memory of any single accelerator before a single forward activation is saved, and reverse-mode AD compounds that pressure by retaining operation-dependent activations for backward derivative rules. Saved activations weigh just as heavily on models whose weights fit easily: in a batch-64 ResNet-50 (worked in @sec-ml-frameworks-principle-2-memorycompute-tradeoff-19f2), saved activations exceed the FP32 weights by roughly two orders of magnitude, on top of weights, gradients, and optimizer states.
+Retaining those forward values turns device memory capacity, rather than raw floating-point throughput, into the feasibility boundary of training. A `{python} GPT3MemoryFootprint.gpt3_params_b_str`-parameter model in FP16 already requires `{python} GPT3MemoryFootprint.gpt3_fp16_gb_str` for weights alone, exceeding the memory capacity of a single H100 before a single forward activation is saved, and reverse-mode AD compounds that pressure by retaining operation-dependent activations for backward derivative rules. Saved activations weigh just as heavily on models whose weights fit easily: in a batch-64 ResNet-50 (worked in @sec-ml-frameworks-principle-2-memorycompute-tradeoff-19f2), saved activations exceed the FP32 weights by roughly two orders of magnitude, on top of weights, gradients, and optimizer states.
 
 ```{python}
 #| echo: false
@@ -2651,6 +2710,10 @@ class ResNetMemory:
     # vol1_frameworks_margin_001.svg and its fig-alt hard-code these values.
     check(8.3 < training_min.to(GB).magnitude < 8.5 and 12.3 < training_max.to(GB).magnitude < 12.5, "Margin SVG says 8.4-12.4 GB.")
     check(82.2 < training_ratio_min < 82.4 and 121.3 < training_ratio_max < 121.5, "Margin SVG says 82.3-121.4x.")
+    check(low.batch_size == high.batch_size == 64, "Prose: batch 64 at both endpoints")
+    check(round(fp32.to(MB).magnitude, 1) == 102.2, "Prose: 102.2 MB of FP32 weights")
+    check(round(training_ratio_min, 1) == 82.3, "Prose: training ratio min 82.3")
+    check(round(training_ratio_max, 1) == 121.4, "Prose: training ratio max 121.4")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_params_m_str = fmt_count(params_m * MILLION, scale='M', precision=1, commas=False)
@@ -2892,6 +2955,7 @@ class TensorFootprint:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(4.1 < footprint.to(MB).magnitude < 4.2, f"Expected about 4.2 MB, got {footprint.to(MB).magnitude}.")
+    check((rows, cols) == (1024, 1024), "Prose: 1024 by 1024 tensor")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tensor_1024_fp32_bytes_str = fmt_count(footprint.to(byte).magnitude, precision=0, commas=True)
@@ -3129,6 +3193,13 @@ class DeviceBandwidthHierarchy:
     check(6.5 <= nvlink_to_pcie_bidir <= 7.5, f"Footnote says ~7x NVLink over PCIe, got {nvlink_to_pcie_bidir:.1f}x.")
     check(abs(tensor_bytes.to(MB).magnitude - 4.0) < 1e-9, "Prose says a 1000x1000 FP32 tensor is 4 MB.")
     check(pcie_tensor > nvlink_tensor > hbm_tensor, "Table must order PCIe > NVLink > HBM transfer time.")
+    check(round(hbm_bw.to(TB / second).magnitude, 2) == 3.35, "Prose: 3.35 TB/s")
+    check(round(pcie.to(GB / second).magnitude) == 64, "Prose: 64 GB/s")
+    check(round(pcie_to_hbm_gap, 1) == 52.3, "Prose: 52.3 times")
+    check(pcie_tensor > 10 * hbm_tensor, "Prose: host transfer over ten times HBM")
+    check(tensor.links["PCIe"] == pcie, "Prose: PCIe transfer uses table rate")
+    check(tensor.links["NVLink"] == nvlink_per_direction, "Prose: NVLink transfer uses directional rate")
+    check(tensor.links["HBM"] == hbm_bw, "Prose: HBM transfer uses table rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pcie_name_str = MarkdownStr(h100.interconnect.name)  # "PCIe Gen5 x16"
@@ -3185,7 +3256,7 @@ These numbers connect directly to the iron law of ML systems. Every cross-device
 
 Device placement discipline protects the bandwidth hierarchy from accidental PCIe traffic. Every tensor carries a device attribute, and frameworks enforce a strict invariant: operations can only combine tensors on the same device, raising a `RuntimeError` when `cuda:0` and `cuda:1` tensors mix so that cross-device transfers remain explicit. Calling `.to()` on a tensor returns the original tensor when its data type and device already match the request (unless `copy=True` forces a copy) and otherwise returns a converted copy.
 
-The performance discipline that follows from this bandwidth gap is to allocate tensors on the target device from the start rather than on the host, to reuse GPU memory across iterations rather than reallocate it, and to keep inputs, labels, and model parameters on one device so that no implicit transfers occur. At `{python} DeviceBandwidthHierarchy.pcie_gb_per_s_str`, violating any of these principles inserts PCIe transfers into the critical path that can dominate a training iteration that otherwise runs at `{python} DeviceBandwidthHierarchy.hbm_tb_per_s_str` on-device.
+The performance discipline that follows from this bandwidth gap is to allocate tensors on the target device from the start rather than on the host, to reuse GPU memory across iterations rather than reallocate it, and to keep inputs, labels, and model parameters on one device so that no implicit transfers occur. At `{python} DeviceBandwidthHierarchy.pcie_gb_per_s_str`, an implicit host-device transfer on the critical path can dominate a training iteration that otherwise runs at `{python} DeviceBandwidthHierarchy.hbm_tb_per_s_str` on-device.
 
 When transfers are unavoidable, the next optimization is to hide their latency\index{Asynchronous execution!hiding transfer latency} by executing them concurrently with computation\index{CUDA!stream overlap}. GPUs contain separate hardware units for computation (streaming multiprocessors) and data transfer (copy engines), and the framework exposes them through the CUDA stream\index{CUDA!stream definition}, an execution queue whose operations run in order within the stream but concurrently with other streams. When copies and computation share one stream, they execute serially. Placing the next batch's transfer on one stream while the current batch computes on another can make the steady-state batch interval approach $\max(\IronLawComputeTime, \BatchTransferTime)$, the larger stage time rather than their sum. Each batch still requires its own transfer to finish before its consumer runs. With sufficient independent work and hardware resources, stream-based overlap can hide much of the $\DataVolume/\Bandwidth$ penalty when computation is the longer stage (see @lst-overlap-compute-transfer).
 
@@ -3294,6 +3365,10 @@ class DataloaderThroughput:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(150 < dataloader.to(MB / second).magnitude < 151, f"Prose says ~150.5 MB/s, got {dataloader}.")
     check(0.55 < batch_transfer.to(millisecond).magnitude < 0.65, f"Prose says ~0.6 ms per batch, got {batch_transfer}.")
+    check(feed.raw_sample.to("byte").magnitude == img_res**2 * 3, "Prose: raw uint8 RGB at printed resolution")
+    check(feed.model_sample.to("byte").magnitude == 224 * 224 * 3 * 4, "Prose: 224 by 224 RGB FP32 image")
+    check(feed.host_link == host_link.bandwidth, "Prose: copy uses H100 host peak")
+    check(batch_size == 64, "Prose: listing batch 64")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     img_per_sec_str = fmt_count(img_per_sec.to(1 / second).magnitude, precision=0, commas=True)
@@ -3553,7 +3628,7 @@ class PrecisionBytes:
     reduction_mult_str = fmt_multiple(reduction, precision=0, commas=False)  # 4×
 ```
 
-Each of these numerical operation families requires separate kernel implementations for every supported precision format. Storing weights and activations in FP32 uses `{python} PrecisionBytes.fp32_bytes_str` per value, whereas quantizing to INT8 reduces this to `{python} PrecisionBytes.int8_bytes_str`, cutting memory traffic by `{python} PrecisionBytes.reduction_mult_str` and enabling 2--4$\times$ throughput gains on hardware with INT8 matrix units. Because a single forward pass often mixes narrow-precision GEMMs with higher-precision accumulations and norms, the kernel library must dispatch per-precision routines layer by layer.
+Each of these numerical operation families requires separate kernel implementations for every supported precision format. Storing weights and activations in FP32 uses `{python} PrecisionBytes.fp32_bytes_str` per value, whereas quantizing to INT8 reduces this to `{python} PrecisionBytes.int8_bytes_str`, cutting the bytes per value by `{python} PrecisionBytes.reduction_mult_str` and often raising throughput on hardware with INT8 matrix units. Because a single forward pass often mixes narrow-precision GEMMs with higher-precision accumulations and norms, the kernel library must dispatch per-precision routines layer by layer.
 
 #### System-level operations {#sec-ml-frameworks-systemlevel-operations-6a1c}
 
@@ -3595,6 +3670,7 @@ class ResNetModuleParams:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(25 <= resnet_params_m <= 26, "ResNet-50 parameter count should be about 25.6M.")
+    check(resnet50.layers == 50, "Prose: fifty-layer ResNet-50")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resnet_params_m_str = fmt_params(resnet50.parameters, scale="M", precision=1, commas=False)
@@ -3867,6 +3943,10 @@ class TrainingStepDims:
     output_classes = step.output_width
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(input_features == 784 and output_classes == 10, "Listing hard-codes 784 inputs and 10 classes.")
+    check(
+        batch == 32 and hidden_units == 128,
+        "Listing and the code-span shapes (32, 784), (784, 128), (128, 10) and their backward transposes hard-code batch 32 and hidden width 128.",
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     train_batch_str = fmt_count(batch, precision=0, commas=False)
     train_input_str = fmt_count(input_features, precision=0, commas=False)
@@ -4024,6 +4104,8 @@ class TrainingStepCalc:
     check(dw1_flops == mm1_flops and dw2_flops == dh_flops == mm2_flops, "Backward GEMMs must match the requested weight and hidden gradients.")
     check(dense_training_flops == 3 * dense_forward_flops - mm1_flops, "Omit the first input-gradient GEMM from the three-product rule.")
     check(2.012 < dense_training_ratio < 2.013, f"Expected about 2.013x dense work, got {dense_training_ratio}.")
+    check(TrainingStepDims.step.bytes_per_value == 4 * byte, "Prose: FP32 traffic width")
+    check(max(relu_flops / relu_mem, ce_flops / ce_mem) < 1 * flop / byte, "Prose: ReLU and loss below one FLOP per byte")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     train_mm1_dims_math = fmt_math(f"2 \\times {_batch} \\times {_input} \\times {_hidden}")
@@ -4131,6 +4213,10 @@ class MnistTrainingStepCalc:
     check(n_params == 101_770, f"784-128-10 MLP should have 101,770 parameters, got {n_params}.")
     check(adam_bytes_per_param == 28, f"Prose says 28 bytes per parameter (7 values x 4 bytes), got {adam_bytes_per_param}.")
     check(adam_step_bytes > mem_traffic, "The prose says the Adam step moves more bytes than the modeled step.")
+    check(round(driver_launch.to(microsecond).magnitude) == 5, "Prose: Each kernel launch costs about 5")
+    check(round(python_dispatch.to(microsecond).magnitude) == 10, "Prose: Python dispatch adds about 10")
+    check(max(t_compute, t_memory) < 0.5 * microsecond, "Prose: well under a microsecond (half as margin)")
+    check(step.precision == "fp32", "Prose: FP32 ridge")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mnist_t_compute_us_str = fmt_time(t_compute, microsecond, precision=1, commas=False)
@@ -4490,7 +4576,7 @@ Engineers assume the most popular framework works for any project and that migra
 
 **Fallacy**: *Framework abstractions eliminate the need for systems knowledge.*
 
-Engineers assume high-level APIs handle all optimization automatically. The training step of @sec-ml-frameworks-putting-together-anatomy-training-step-c7f1 shows otherwise. Its ReLU has an arithmetic intensity (FLOPs performed per byte moved) of `{python} TrainingStepCalc.train_relu_ai_str`, about `{python} MnistTrainingStepCalc.relu_below_ridge_mult_str` below the H100's FP32 ridge of roughly `{python} MnistTrainingStepCalc.h100_fp32_ridge_str` FLOP/byte (the arithmetic intensity below which an operation is memory bound), and the whole step spends about `{python} MnistTrainingStepCalc.mnist_t_overhead_us_str` in host dispatch against well under a microsecond of ideal device time. No API call reveals either fact. Engineers must identify the limiting resource before choosing fusion, batching, layout, or precision optimizations.
+Engineers assume high-level APIs handle all optimization automatically. The training step of @sec-ml-frameworks-putting-together-anatomy-training-step-c7f1 shows otherwise. Its ReLU has an arithmetic intensity (FLOPs performed per byte moved) of `{python} TrainingStepCalc.train_relu_ai_str`, about `{python} MnistTrainingStepCalc.relu_below_ridge_mult_str` below the H100's FP32 ridge of roughly `{python} MnistTrainingStepCalc.h100_fp32_ridge_str` FLOP/byte (the arithmetic intensity below which an operation is memory bound), and the selected forward and backward operations incur about `{python} MnistTrainingStepCalc.mnist_t_overhead_us_str` of host dispatch overhead against well under a microsecond of ideal device time. No API call reveals either fact. Engineers must identify the limiting resource before choosing fusion, batching, layout, or precision optimizations.
 
 :::
 
@@ -4608,7 +4694,7 @@ class CompilationOverheadCalc:
 
 **Fallacy**: *Compilation overhead is negligible.*
 
-Engineers assume compilation overhead is a one-time cost that pays off quickly. The hypothetical values in @tbl-training-benchmark assign ResNet-50 higher compiled throughput and a compile window of `{python} CompilationOverheadCalc.compile_min_s_str` to `{python} CompilationOverheadCalc.compile_max_s_str` per graph change. Under those assumptions, evaluated at the `{python} CompilationOverheadCalc.compile_max_s_str` upper end of that compile window and timed with the table's inference throughputs, a `{python} CompilationOverheadCalc.n_images_str`-image experiment that compiles `{python} CompilationOverheadCalc.n_recompilations_str` times, once per code change, completes in `{python} CompilationOverheadCalc.eager_total_s_str` in eager mode and `{python} CompilationOverheadCalc.compiled_total_s_str` in compiled mode, including recompilation overhead. The compiled workflow is therefore about `{python} CompilationOverheadCalc.compiled_slowdown_mult_str` slower in this illustrative rapid-prototyping scenario; a training loop would add backward work to every pass but pay the same recompilation cost. Teams that enable compilation during rapid prototyping can waste time waiting for recompilations that negate throughput gains.
+Engineers assume compilation overhead is a one-time cost that pays off quickly. The hypothetical values in @tbl-training-benchmark assign ResNet-50 higher compiled throughput and a compile window of `{python} CompilationOverheadCalc.compile_min_s_str` to `{python} CompilationOverheadCalc.compile_max_s_str` per graph change. Under those assumptions, evaluated at the `{python} CompilationOverheadCalc.compile_max_s_str` upper end of that compile window and timed with the table's inference throughputs, a `{python} CompilationOverheadCalc.n_images_str`-image experiment that compiles `{python} CompilationOverheadCalc.n_recompilations_str` times, once per code change, completes in `{python} CompilationOverheadCalc.eager_total_s_str` in eager mode and `{python} CompilationOverheadCalc.compiled_total_s_str` in compiled mode, including recompilation overhead. The compiled workflow is therefore about `{python} CompilationOverheadCalc.compiled_slowdown_mult_str` slower in this illustrative rapid-prototyping scenario; a training loop would add backward work to every pass and would also compile a backward graph, changing its recompilation cost. Teams that enable compilation during rapid prototyping can waste time waiting for recompilations that negate throughput gains.
 
 :::
 
@@ -4616,7 +4702,7 @@ Engineers assume compilation overhead is a one-time cost that pays off quickly. 
 
 **Pitfall**: *Using one execution policy for exploration and production.*
 
-The right framework mode depends on the loop. During exploration, eager execution and small tests shorten feedback by avoiding repeated graph captures and recompilations. During production serving or long training runs, compilation can amortize setup across many requests or samples. The deciding factors are workload duration and stability: compilation pays when graph structure and shapes recur, whereas changing control flow or input shapes can invalidate cached artifacts and restart the amortization. In the hypothetical ResNet-50 scenario, one `{python} CompilationBenchmark.compile_time_ref_s_str` compilation pays for itself only after about `{python} CompilationBenchmark.resnet_breakeven_images_str`. A prototyping loop that recompiles every few minutes never reaches that point, while a serving system passes it within minutes of steady traffic. One policy for both phases either slows research iteration or leaves production throughput unused.
+The right framework mode depends on the loop. During exploration, eager execution and small tests shorten feedback by avoiding repeated graph captures and recompilations. During production serving or long training runs, compilation can amortize setup across many requests or samples. The deciding factors are workload duration and stability: compilation pays when graph structure and shapes recur, whereas changing control flow or input shapes can invalidate cached artifacts and restart the amortization. In the hypothetical ResNet-50 scenario, one `{python} CompilationBenchmark.compile_time_ref_s_str` compilation pays for itself only after about `{python} CompilationBenchmark.resnet_breakeven_images_str`. A prototyping loop that recompiles before processing that many images never reaches that point, while a serving system can pass it within minutes at the assumed compiled rate. One policy for both phases either slows research iteration or leaves production throughput unused.
 
 :::
 

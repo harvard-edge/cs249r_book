@@ -71,6 +71,7 @@ class NumbersToKnow:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     h_h100 = Hardware.Cloud.H100
     # Energy hierarchy: sourced from Hardware.Tech (taxonomy refactor; energy-as-property).
+    horowitz_node_nm = 45  # @horowitz2014, reference process for the energy estimates
     ENERGY_DRAM_ACCESS_PJ = Hardware.Tech.Memory.DRAM.energy_per_access
     ENERGY_FLOP_FP16_PJ = Hardware.Tech.Op.FlopFp16.energy
     ENERGY_FLOP_FP32_PJ = Hardware.Tech.Op.FlopFp32.energy
@@ -116,6 +117,18 @@ class NumbersToKnow:
     check(round(training_state_footprint.to(GB).magnitude) == 128, f"Expected 128 GB training state footprint, got {training_state_footprint}")
     check(round(inference_fp16_footprint.to(GB).magnitude) == 16, f"Expected 16 GB FP16 weights, got {inference_fp16_footprint}")
     check(40 < gpu_bw_vs_pcie < 60, f"Expected HBM/PCIe bandwidth ratio near 50x, got {gpu_bw_vs_pcie}")
+    check(horowitz_node_nm == 45, "Prose: 45 nm reference")
+    check(training_state_footprint > h_h100.memory.capacity, "Prose: training state exceeds H100 memory")
+    check(round(speed_of_light.to(km / ms).magnitude) == 200, "Prose: fiber speed rounds to 200 km/ms")
+    check(fp32_vs_int8 > 1, "Prose: FP32 costs more than INT8")
+    check(fp32_vs_fp16 > 1, "Prose: FP16 costs less than FP32")
+    check(l1_vs_reg > 1, "Prose: L1 costs more than a register")
+    check(inference_flops_per_token == 2 * flop / param * sizing_model_params, "Prose: two FLOPs per parameter per token")
+    check(
+        training_flops == 6 * sizing_model_params.to(param).magnitude * sizing_training_tokens * flop,
+        "Prose: six FLOPs per parameter per training token",
+    )
+    check(sizing_training_tokens == round(sizing_training_tokens / TRILLION) * TRILLION, "Prose: whole-trillion token label matches the FLOP budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     speed_of_light_km_per_ms_str = fmt_qty(speed_of_light, unit=km / ms, precision=0, commas=False)
@@ -190,17 +203,17 @@ Moving data across wires costs far more energy than computing on it once it arri
 
 Memory and compute requirements for training and inference follow from a few arithmetic relationships (@tbl-scaling-rules-ref).[^fn-training-memory-footprint] The examples use Llama 3 8B. @Sec-model-training-optimization-algorithm-system-implications-f9f2 derives the `{python} NumbersToKnow.training_state_bytes_per_param_str` per parameter of training state and why switching to 16-bit arithmetic does not shrink it.
 
-| **Rule**                          |                                  **Formula**                                   |                                              **Example (Llama 3 8B)**                                              |
-|:----------------------------------|:------------------------------------------------------------------------------:|:------------------------------------------------------------------------------------------------------------------:|
-| **Inference memory (FP16)**       |      `{python} NumbersToKnow.fp16_bytes_per_param_str`$\times$ parameters      |                              `{python} NumbersToKnow.inference_fp16_footprint_gb_str`                              |
-| **Inference memory (INT8)**       |      `{python} NumbersToKnow.int8_bytes_per_param_str`$\times$ parameters      |                              `{python} NumbersToKnow.inference_int8_footprint_gb_str`                              |
-| **Training memory (Adam)**        | `{python} NumbersToKnow.training_state_bytes_per_param_str`$\times$ parameters |                              `{python} NumbersToKnow.training_state_footprint_gb_str`                              |
-| **Inference FLOPs (transformer)** |                        ~2$\times$ parameters per token                         |                      `{python} NumbersToKnow.inference_flops_per_token_gflops_str` per token                       |
-| **Training FLOPs**                |                      ~6$\times$ parameters$\times$ tokens                      | `{python} NumbersToKnow.training_flops_math` FLOPs on `{python} NumbersToKnow.sizing_training_tokens_t_str` tokens |
+| **Rule**                           |                                  **Formula**                                   |                                              **Example (Llama 3 8B)**                                              |
+|:-----------------------------------|:------------------------------------------------------------------------------:|:------------------------------------------------------------------------------------------------------------------:|
+| **Inference weight memory (FP16)** |      `{python} NumbersToKnow.fp16_bytes_per_param_str`$\times$ parameters      |                              `{python} NumbersToKnow.inference_fp16_footprint_gb_str`                              |
+| **Inference weight memory (INT8)** |      `{python} NumbersToKnow.int8_bytes_per_param_str`$\times$ parameters      |                              `{python} NumbersToKnow.inference_int8_footprint_gb_str`                              |
+| **Training memory (Adam)**         | `{python} NumbersToKnow.training_state_bytes_per_param_str`$\times$ parameters |                              `{python} NumbersToKnow.training_state_footprint_gb_str`                              |
+| **Inference FLOPs (transformer)**  |                        ~2$\times$ parameters per token                         |                      `{python} NumbersToKnow.inference_flops_per_token_gflops_str` per token                       |
+| **Training FLOPs**                 |                      ~6$\times$ parameters$\times$ tokens                      | `{python} NumbersToKnow.training_flops_math` FLOPs on `{python} NumbersToKnow.sizing_training_tokens_t_str` tokens |
 
 : **Scaling Rules**: These are arithmetic, not hardware-specific. Training memory includes FP16 weights (`{python} NumbersToKnow.fp16_bytes_per_param_str`), FP16 gradients (`{python} NumbersToKnow.fp16_bytes_per_param_str`), FP32 master weights (`{python} NumbersToKnow.fp32_bytes_per_param_str`), and Adam optimizer states (`{python} NumbersToKnow.adam_state_bytes_per_param_str` for momentum + variance). {#tbl-scaling-rules-ref tbl-colwidths="[34,33,33]"}
 
-[^fn-training-memory-footprint]: **Training memory (Adam)**\index{Training memory!Adam storage model}: The `{python} NumbersToKnow.training_state_bytes_per_param_str`/parameter rule assumes mixed-precision training with Adam. ZeRO optimization can reduce per-accelerator memory by sharding optimizer states across accelerators, but the total memory across all accelerators remains ~`{python} NumbersToKnow.training_state_bytes_mult_str` parameters.
+[^fn-training-memory-footprint]: **Training memory (Adam)**\index{Training memory!Adam storage model}: The `{python} NumbersToKnow.training_state_bytes_per_param_str`/parameter rule assumes mixed-precision training with Adam. ZeRO optimization can reduce per-accelerator memory by sharding optimizer states across accelerators, but one copy of the training state still occupies ~`{python} NumbersToKnow.training_state_bytes_mult_str` as many bytes as there are parameters.
 
 ### The latency hierarchy {#sec-appdx-machine-foundations-latencies-every-programmer-know-e89f}
 
@@ -283,6 +296,18 @@ class LatencyHierarchy:
     )
     check(hbm_ratio == 900, f"Expected HBM ~900x a register access, got {hbm_ratio}")
     check(ssd_ratio == 300000, f"Expected SSD ~300,000x a register access, got {ssd_ratio}")
+    check(analogy_register_seconds == 10, "Prose: ten-second register analogy (also 318 and 329)")
+    check(
+        max(
+            LATENCY_HBM3 / LATENCY_L2,
+            LATENCY_NVLINK / LATENCY_HBM3,
+            LATENCY_PCIE_GEN5 / LATENCY_NVLINK,
+            LATENCY_INFINIBAND / LATENCY_PCIE_GEN5,
+            LATENCY_NVME_SSD / LATENCY_INFINIBAND,
+        )
+        > max(LATENCY_L1 / LATENCY_REGISTER_REF, LATENCY_L2 / LATENCY_L1),
+        "Prose: largest multiplicative jump crosses a physical boundary",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     register_decade_str = fmt_time_range(register_lo, register_hi, unit=_decade_unit(register_lo), commas=True)
@@ -325,9 +350,9 @@ Distance costs time. Each step away from the arithmetic units, from registers th
 | **Network fabric**                  |    `{python} LatencyHierarchy.ib_decade_str`    |   `{python} LatencyHierarchy.ib_ratio_mult_str`   |    `{python} LatencyHierarchy.ib_distance_str`    |
 | **Local flash storage (NVMe)**      |    `{python} LatencyHierarchy.ssd_decade_str`   |   `{python} LatencyHierarchy.ssd_ratio_mult_str`  |    `{python} LatencyHierarchy.ssd_distance_str`   |
 
-: **The Latency Hierarchy**: Access latency by tier, as the decade that contains it, as a multiple of a register access (rounded to one significant figure), and on a human time scale where one register access takes ten seconds. The largest gaps come from crossing physical boundaries: off-chip memory, device and host links, network fabric, and storage. {#tbl-memory-ratios-ref tbl-colwidths="[30,22,22,26]"}
+: **The Latency Hierarchy**: Access latency by tier, as the decade that contains it, as a multiple of a register access (rounded to one significant figure), and on a human time scale where one register access takes ten seconds. The human times use the underlying access latencies before the register multiples are rounded; representative latencies appear in @sec-appdx-assumptions-latency-bandwidth-tier-c1a2. The largest gaps come from crossing physical boundaries: off-chip memory, device and host links, network fabric, and storage. {#tbl-memory-ratios-ref tbl-colwidths="[30,22,22,26]"}
 
-Bandwidth falls along the same path. On the reference accelerator, high-bandwidth memory delivers about `{python} NumbersToKnow.gpu_bw_vs_pcie_ratio_mult_str` the bandwidth of the host link, and a network access costs about `{python} NumbersToKnow.network_vs_local_ratio_mult_str` the latency of an accelerator-memory access. Data that must cross the host link or the network should cross it once and be reused many times on the device.
+Bandwidth falls along the same path. On the reference accelerator, high-bandwidth memory has about `{python} NumbersToKnow.gpu_bw_vs_pcie_ratio_mult_str` the peak bandwidth of the host link. Using the underlying access latencies, a network access costs about `{python} NumbersToKnow.network_vs_local_ratio_mult_str` the latency of an accelerator-memory access. Data that must cross the host link or the network should cross it once and be reused many times on the device.
 
 ### Illustrative latency budgets {.unnumbered}
 
@@ -486,6 +511,8 @@ class H100RooflineExample:
     check(abs(relu_intensity.magnitude - 0.25) < 1e-9, f"Prose says ReLU intensity is 1/4 OP/byte, got {relu_intensity}")
     check(0.0005 < relu_peak_ratio < 0.001, f"Unexpected ReLU bandwidth ceiling relative to FP16 peak: {relu_peak_ratio:.5f}")
     check(1.9 < (int8_ridge / ridge_point).to("").magnitude < 2.1, "INT8 should double the H100 ridge point")
+    check(abs((int8_ridge / ridge_point).to("").magnitude - 2) < 0.01, "Prose: an all-8-bit layer doubles its intensity as the ridge does")
+    check(h100_fp16 == h100.compute.precision_flops["fp16_dense"], "Prose: generic peak equals dense FP16")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h100_fp16, unit=TFLOPs / second, precision=0)
@@ -508,7 +535,7 @@ Consider an NVIDIA H100\index{H100!roofline analysis}, the book's reference mach
 
 Two common operations fall on opposite sides of that ridge. General matrix multiply (GEMM)\index{GEMM!arithmetic intensity} on two square matrices of size `{python} H100RooflineExample.n_gemm_str` by `{python} H100RooflineExample.n_gemm_str` has arithmetic intensity of approximately `{python} H100RooflineExample.gemm_intensity_str`, so `{python} H100RooflineExample.gemm_intensity_str` > `{python} H100RooflineExample.ridge_point_flops_per_byte_str` and the operation is compute bound. An element-wise ReLU\index{ReLU!arithmetic intensity} on an FP16 tensor performs one comparison per element, reading `{python} H100RooflineExample.relu_read_bytes_str` and writing `{python} H100RooflineExample.relu_write_bytes_str` (`{python} H100RooflineExample.relu_bytes_str` total), yielding an arithmetic intensity of only `{python} H100RooflineExample.relu_intensity_frac_math` `{python} H100RooflineExample.relu_intensity_str`. Multiplying this intensity by the peak transfer rate of high-bandwidth memory (HBM) gives an upper bound of `{python} H100RooflineExample.relu_ceiling_str` (billions of comparisons per second) for a standalone ReLU that reads and writes HBM. That ceiling is numerically about `{python} H100RooflineExample.relu_util_pct_str` of the dense FP16 Tensor Core peak. The numerator counts comparisons and the denominator counts tensor arithmetic. Measuring GPU utilization requires a kernel profile. Fusing ReLU into the preceding matrix multiply avoids the intermediate round trip through HBM. @Sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8 develops fusion and the launch overhead it removes.
 
-Precision moves the ridge. At INT8 the H100's peak rate doubles to `{python} H100RooflineExample.h100_int8_tops_str` while its memory bandwidth stays fixed, so the ridge rises to about `{python} H100RooflineExample.int8_ridge_value_str` operations per byte. A convolution layer that sits above the FP16 ridge and whose activations also move at 8 bits doubles its own intensity and stays above the INT8 ridge, but a layer whose INT8 kernel still reads and writes FP16 activations gains less intensity than the ridge rises and can turn bandwidth bound on the same chip. @Sec-hardware-acceleration-calculating-memory-bandwidth-bounds-7fc0 works this crossing for a ResNet-50 convolution.
+Precision moves the ridge. At INT8 the H100's peak rate doubles to `{python} H100RooflineExample.h100_int8_tops_str` while its memory bandwidth stays fixed, so the ridge rises to about `{python} H100RooflineExample.int8_ridge_value_str` operations per byte. A convolution layer that sits clearly above the FP16 ridge and whose activations also move at 8 bits doubles its own intensity, as the ridge does, and stays above the INT8 ridge, but a layer whose INT8 kernel still reads and writes FP16 activations gains less intensity than the ridge rises and can turn bandwidth bound on the same chip. @Sec-hardware-acceleration-calculating-memory-bandwidth-bounds-7fc0 works this crossing for a ResNet-50 convolution.
 
 ### Dimensional analysis {#sec-appdx-machine-foundations-dimensional-analysis-76b3}
 
@@ -571,6 +598,8 @@ class AmdahlSetup:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(serial_pct + parallel_pct == 100, "Serial and parallel percentages must sum to 100")
     check(round(serial_fraction + parallel_fraction, 6) == 1.0, "Fractions must sum to 1.0")
+    check(serial_fraction == 0.05, "Prose: same five percent serial fraction as the capped and weak-scaling examples")
+    check(processor_count == 8, "Prose: eight processors in the paired speedup calculation")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     s_pct_str = fmt_percent(serial_pct / 100, precision=0, commas=False, style='prose')
@@ -614,6 +643,7 @@ class AmdahlExample:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(amdahl_inf == 20.0, f"Narrative Violation: 5% serial fraction cap should be exactly 20x, got {amdahl_inf}x")
+    check(processor_count == 8, "Prose: same eight processors as the displayed denominator")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     amdahl_8_speedup_mult_str = fmt_multiple(amdahl_8, precision=1, commas=False)
@@ -699,6 +729,7 @@ class GustafsonExample:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gustafson_8 > 1, "8-way Gustafson speedup should exceed serial speedup.")
     check(gustafson_1000 > gustafson_8, "Larger n should increase scaled speedup.")
+    check(serial_fraction == 0.05, "Prose: same five percent overhead as the displayed substitutions at 715–716")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gustafson_8_speedup_mult_str = fmt_multiple(gustafson_8, precision=2, commas=False)
@@ -772,6 +803,9 @@ class TrainingTimeRef:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3 < t_days_value < 4, f"Expected a 3-4 day single-H100 run, got {t_days_value:.2f} days")
+    check(total_flops == 6 * p_params * d_tokens * flop, "Prose: six FLOPs per parameter per token")
+    check(float(f"{p_params:.0e}") == p_params, "Prose: printed parameter factor equals the model size")
+    check(float(f"{d_tokens:.0e}") == d_tokens, "Prose: printed token factor equals the token budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     T_days_str = fmt_time(t_seconds, "day", precision=1, commas=False, style="word")
@@ -988,6 +1022,7 @@ class HierarchyEnergy:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ENERGY_DRAM_ACCESS_PJ > ENERGY_SRAM_L2_PJ > ENERGY_SRAM_L1_PJ > ENERGY_REG_PJ, "Energy hierarchy violation")
+    check(dram_vs_reg >= 2000, "Prose: DRAM costs thousands of times the register energy")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     reg_pj_str = fmt_energy(ENERGY_REG_PJ, unit=pJ, precision=1, commas=False)
@@ -1006,7 +1041,7 @@ The memory hierarchy\index{Memory hierarchy!appendix refresher} limits ML system
 | **Register**        |   Flip-flops   | `{python} HierarchyEnergy.reg_pj_str`  |                    1$\times$                    |
 | **L1 cache**        |      SRAM      |  `{python} HierarchyEnergy.l1_pj_str`  |  `{python} HierarchyEnergy.l1_vs_reg_mult_str`  |
 | **L2 cache**        |      SRAM      |  `{python} HierarchyEnergy.l2_pj_str`  |  `{python} HierarchyEnergy.l2_vs_reg_mult_str`  |
-| **Off-chip memory** |    DRAM/HBM    | `{python} HierarchyEnergy.dram_pj_str` | `{python} HierarchyEnergy.dram_vs_reg_mult_str` |
+| **Off-chip memory** |      DRAM      | `{python} HierarchyEnergy.dram_pj_str` | `{python} HierarchyEnergy.dram_vs_reg_mult_str` |
 
 : **Energy Across the Memory Hierarchy**: Energy per 32-bit access in the cited 45 nm reference technology. The DRAM value is the Horowitz measurement; the register and SRAM values are illustrative hierarchy anchors. Absolute values fall with each process node, but the ordering and the gap between on-chip and off-chip access persist. {#tbl-hierarchy-energy-ref tbl-colwidths="[25,20,30,25]"}
 
@@ -1050,6 +1085,7 @@ class BandwidthLatencySetup:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(crossover_data.to(MB).magnitude, 1) == 12.5, f"Expected 12.5 MB crossover data, got {crossover_data}")
+    check(data == 1 * KB, "Prose: packet size matches the one KB used for transmission time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bw_gbit_per_s_str = fmt_bandwidth(link_bandwidth, unit=Gbps, precision=0, commas=False)
@@ -1223,6 +1259,17 @@ class AcceleratorClasses:
     check(peak_span_orders >= 6, f"Expected at least six orders of magnitude in peak rate, got {peak_span_orders}")
     check(mobile_power_lo == mobile_power_hi, "Mobile power is a single class value; the table shows one number")
     check(power_span_orders >= 5, f"Expected at least five orders of magnitude in power, got {power_span_orders}")
+    check(700 * watt in dc_power, "Prose: representative data center accelerator at 700 W")
+    check(max(dc_ridge) < 1000 * flop / byte, "Prose: all data center ridges stay below 1000 FLOP/byte")
+    check(
+        all(h.compute.peak_precision in ("fp16", "bf16") for h in datacenter), "Prose: datacenter rates use FP16 or BF16 for data center accelerators"
+    )
+    check(
+        all("int8" in h.compute.precision_flops or h.compute.peak_precision == "int8" for h in edge),
+        "Prose: edge rates use INT8 for edge modules and mobile SoCs",
+    )
+    check(all(h.compute.peak_precision == "int8" for h in mobile), "Prose: mobile rates use INT8 for edge modules and mobile SoCs")
+    check(all(h.compute.peak_precision == "fp32" for h in mcu), "Prose: mcu rates use FP32 for microcontrollers")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dc_peak_str = fmt_qty_range(dc_peak_lo, dc_peak_hi, unit=TFLOPs / second, commas=True)
@@ -1262,7 +1309,7 @@ A model trained on a 700 W data center accelerator cannot be dropped onto a batt
 | **Mobile SoC**             | `{python} AcceleratorClasses.mobile_peak_str` | `{python} AcceleratorClasses.mobile_bw_str` | `{python} AcceleratorClasses.mobile_cap_str` | `{python} AcceleratorClasses.mobile_power_str` | `{python} AcceleratorClasses.mobile_ridge_str` |
 | **Microcontroller**        |   `{python} AcceleratorClasses.mcu_peak_str`  |   `{python} AcceleratorClasses.mcu_bw_str`  |  `{python} AcceleratorClasses.mcu_cap_str`   |  `{python} AcceleratorClasses.mcu_power_str`   |  `{python} AcceleratorClasses.mcu_ridge_str`   |
 
-: **Accelerator Classes**: Ranges bracketing representative devices in each class, using vendor nameplate capacities (and on-chip SRAM for microcontrollers). Peak rate is the dense rate at each class's native ML precision (FP16 or BF16 for data center accelerators, INT8 for edge modules and mobile SoCs, and FP32 for microcontrollers), so compare rates within a class rather than across classes. The ridge point is peak rate divided by memory bandwidth (in FLOP/byte for floating-point rows and OP/byte for INT8 rows). {#tbl-accelerator-classes-ref tbl-colwidths="[20,16,16,16,14,18]"}
+: **Accelerator Classes**: Ranges bracketing representative devices in each class, using vendor nameplate capacities (and on-chip SRAM for microcontrollers). The mobile peak rate bounds and some microcontroller rates are estimates. The table uses dense peak rates at the precision assumed for each class (FP16 or BF16 for data center accelerators, INT8 for edge modules and mobile SoCs, and FP32 for microcontrollers), so compare rates within a class rather than across classes. The ridge point is peak rate divided by memory bandwidth (in FLOP/byte for floating-point rows and OP/byte for INT8 rows). {#tbl-accelerator-classes-ref tbl-colwidths="[20,16,16,16,14,18]"}
 
 Two patterns stand out across these classes. First, they span roughly `{python} AcceleratorClasses.peak_span_orders_str` orders of magnitude in peak rate and `{python} AcceleratorClasses.power_span_orders_str` in power, so a model sized for one class rarely runs unchanged on another. Second, ridge points sit in the hundreds of operations per byte from data center to mobile, which leaves the same low-intensity operations bandwidth bound on all three. A microcontroller's ridge, by contrast, sits within a few FLOP per byte, which makes nearly every layer of a keyword-spotting model compute bound and shifts the limiting constraint to the power budget. @Sec-hardware-acceleration-choosing-accelerator-6b2d applies these classes to the choice of accelerator. Moving between classes also changes which numerical formats the hardware supports natively, and numerical precision\index{Precision!numerical format trade-offs} directly controls *how much* data must move.
 
@@ -1272,15 +1319,53 @@ Storing a tensor in FP16 instead of FP32 halves its footprint and the bytes tran
 
 ### Floating-point formats {#sec-appdx-machine-foundations-floatingpoint-format-comparison-1836}
 
-A gradient of magnitude $10^{-6}$ is an ordinary normal value in 16-bit brain floating point (BF16) but falls below the smallest normal value of standard 16-bit IEEE floating point (FP16), even though both formats occupy two bytes. In FP16 it survives only as a low-precision subnormal, or flushes to zero on hardware that does not keep subnormals. IEEE 754 standards and AI-specific floating-point representations divide a fixed bit budget between a sign bit, an exponent field that sets **dynamic range** (the span of representable magnitudes), and a mantissa field that sets **precision** (the granularity of values within that range). Operational ranges and typical uses differ by format (@tbl-numerical-formats), and the bit partitions of FP32, BF16, FP16, and INT8 show where each format spends its bits (@fig-float-formats). BF16 retains FP32's full 8-bit exponent field, preserving the same dynamic range while truncating the mantissa to 7 bits, whereas FP16 widens the mantissa to 10 bits at the cost of a narrower 5-bit exponent.
+A gradient of magnitude $10^{-6}$ is an ordinary normal value in 16-bit brain floating point (BF16) but falls below the smallest normal value of standard 16-bit IEEE floating point (FP16), even though both formats occupy two bytes. In FP16 it survives only as a low-precision subnormal, or flushes to zero on hardware that does not keep subnormals. IEEE 754 standards and AI-specific floating-point representations divide a fixed bit budget between a sign bit, an exponent field that sets **dynamic range** (the span of representable magnitudes), and a mantissa field that sets **precision** (the granularity of values within that range). Operational ranges and typical uses differ by format (@tbl-numerical-formats), and the bit partitions of FP32, BF16, FP16, and INT8 show where each format spends its bits (@fig-float-formats). BF16 retains FP32's full 8-bit exponent field, preserving FP32's normal exponent range while truncating the mantissa to 7 bits, whereas FP16 widens the mantissa to 10 bits at the cost of a narrower 5-bit exponent.
 
-| **Format** | **Bits** | **Exponent** | **Mantissa** |                  **Dynamic Range**                  | **Typical Use Case**                           |
-|:-----------|:--------:|:------------:|:------------:|:---------------------------------------------------:|:-----------------------------------------------|
-| **FP32**   |    32    |      8       |      23      |             $\sim 10^{-38}$ to $10^{38}$            | Training (full precision), reference inference |
-| **FP16**   |    16    |      5       |      10      | Normal: $6.10 \times 10^{-5}$--$6.55 \times 10^{4}$ | Training often with loss scaling, inference    |
-| **BF16**   |    16    |      8       |      7       |              FP32 normal exponent range             | Training, usually without loss scaling         |
-| **FP8**    |    8     |    4 or 5    |    3 or 2    |                        Varies                       | Training/inference on supported hardware       |
-| **INT8**   |    8     |     N/A      |     N/A      |                     -128 to 127                     | Inference after quantization                   |
+```{python}
+#| echo: false
+#| label: fp32-dynamic-range
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FP32 DYNAMIC RANGE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-numerical-formats (FP32 row, Dynamic Range column).
+# │
+# │ Goal:    Tie the FP32 range to the format's bit layout.
+# │ Show:    ~10^-38 to 10^38 (normal magnitudes 1.18e-38 to 3.40e38).
+# │ How:     calc_float_range on FLOAT_FORMAT_BITS['fp32']; decimal orders
+# │          of the smallest normal and largest finite values.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.core.units import FLOAT_FORMAT_BITS
+from mlsysim.physics import calc_float_range
+from mlsysim.fmt import check, fmt_math
+
+class Fp32DynamicRange:
+    """Orders of magnitude spanned by FP32 normal values."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fp32_bits = FLOAT_FORMAT_BITS["fp32"]  # (exponent, fraction) = (8, 23)
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    fp32_max, fp32_min_normal = calc_float_range(*fp32_bits)[:2]
+    min_order = math.floor(math.log10(fp32_min_normal))
+    max_order = math.floor(math.log10(fp32_max))
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(fp32_bits == (8, 23), f"Table lists 8 exponent and 23 mantissa bits for FP32, got {fp32_bits}.")
+    check((min_order, max_order) == (-38, 38), f"Table says ~10^-38 to 10^38, got 10^{min_order} to 10^{max_order}.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    min_order_math = fmt_math(f"\\sim 10^{{{min_order}}}")
+    max_order_math = fmt_math(f"10^{{{max_order}}}")
+```
+
+| **Format** | **Bits** | **Exponent** | **Mantissa** |                                    **Dynamic Range**                                     | **Typical Use Case**                           |
+|:-----------|:--------:|:------------:|:------------:|:----------------------------------------------------------------------------------------:|:-----------------------------------------------|
+| **FP32**   |    32    |      8       |      23      | `{python} Fp32DynamicRange.min_order_math` to `{python} Fp32DynamicRange.max_order_math` | Training (full precision), reference inference |
+| **FP16**   |    16    |      5       |      10      |                   Normal: $6.10 \times 10^{-5}$--$6.55 \times 10^{4}$                    | Training often with loss scaling, inference    |
+| **BF16**   |    16    |      8       |      7       |                                FP32 normal exponent range                                | Training, usually without loss scaling         |
+| **FP8**    |    8     |    4 or 5    |    3 or 2    |                                          Varies                                          | Training/inference on supported hardware       |
+| **INT8**   |    8     |     N/A      |     N/A      |                                       -128 to 127                                        | Inference after quantization                   |
 
 : **Numerical Format Comparison**: Each format trades off precision, dynamic range, memory footprint, and compute throughput. {#tbl-numerical-formats tbl-colwidths="[8,8,11,9,20,44]"}
 
@@ -1347,7 +1432,7 @@ The choice of numerical format is a direct application of the iron law of ML sys
 
 ### Integer quantization {#sec-appdx-machine-foundations-integer-quantization-5442}
 
-Storing weights and activations in 32-bit floating point spends four bytes per value and drives wide floating-point multipliers when 256 discrete levels often suffice for inference accuracy. Quantization\index{Quantization!appendix refresher} cuts that cost by mapping continuous floating-point values to discrete integers, typically INT8, using either a symmetric or an asymmetric mapping to assign the floating-point range to 256 integer codes.
+Storing weights and activations in 32-bit floating point spends four bytes per value and drives wide floating-point multipliers when 256 discrete levels often suffice for inference accuracy. Quantization\index{Quantization!appendix refresher} cuts that cost by mapping continuous floating-point values to discrete integers, typically INT8, using either a symmetric or an asymmetric mapping. Only the asymmetric mapping below can assign the floating-point range to 256 integer codes.
 
 For symmetric quantization\index{Quantization!symmetric}, let $\SymmetricClippingThreshold= \max |\QuantizerInput|$ over the calibrated range, assume $\QuantizerInput$ is clipped to $[-\SymmetricClippingThreshold, \SymmetricClippingThreshold]$, and set the scale $\QuantizationScale= \SymmetricClippingThreshold/127$. The signed INT8 code is:
 $$ \QuantizedIntegerCode = \text{round}\left(\frac{\QuantizerInput}{\QuantizationScale}\right) $$

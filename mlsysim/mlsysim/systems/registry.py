@@ -29,7 +29,7 @@ TCP_LATENCY_US = sourced(50, pc.FABRIC_LATENCY_ASSUMPTIONS, name="TCP latency (Î
 _INFINIBAND_HDR_BW = 200 * Gbps
 _INFINIBAND_NDR_BW = 400 * Gbps
 _INFINIBAND_XDR_BW = 800 * Gbps
-_INFINIBAND_GXDR_BW = 1600 * Gbps
+_INFINIBAND_GDR_BW = 1600 * Gbps
 
 _FABRIC_PROV = {
     "hdr": pc.INFINIBAND_HDR_GBS,
@@ -37,6 +37,8 @@ _FABRIC_PROV = {
     "xdr": pc.INFINIBAND_XDR_GBS,
     "eth400": pc.ETHERNET_400G_GBS,
     "eth800": pc.ETHERNET_800G_GBS,
+    "eth1p6t": pc.ETHERNET_1P6T_GBS,
+    "gdr": pc.INFINIBAND_GDR_GBS,
     "roce": pc.ROCE_100G_GBS,
 }
 
@@ -194,7 +196,7 @@ class Fabrics(Registry):
     )
     Ethernet_1P6T = NetworkFabric(
         name="1.6TbE", bandwidth=1600 * Gbps, latency=Q_(TCP_LATENCY_US, "us"),
-        metadata=Metadata(provenance=_FABRIC_PROV["eth800"], description="Next-generation 1.6 Tb/s Ethernet fabric."),
+        metadata=Metadata(provenance=_FABRIC_PROV["eth1p6t"], description="1.6 Tb/s Ethernet fabric (IEEE 802.3dj)."),
     )
     RoCE_100G = NetworkFabric(
         name="100GbE RoCE", bandwidth=100 * Gbps, latency=Q_(ROCE_LATENCY_US, "us"),
@@ -210,11 +212,12 @@ class Fabrics(Registry):
     )
     InfiniBand_XDR = NetworkFabric(
         name="IB XDR", bandwidth=_INFINIBAND_XDR_BW, latency=Q_(IB_NDR_LATENCY_US, "us"),
-        metadata=Metadata(provenance=_FABRIC_PROV["xdr"], description="800 Gb/s InfiniBand XDR fabric."),
+        metadata=Metadata(provenance=_FABRIC_PROV["xdr"], description="800 Gb/s InfiniBand XDR fabric (latency assumed equal to NDR; not specified)."),
     )
-    InfiniBand_GXDR = NetworkFabric(
-        name="IB GXDR", bandwidth=_INFINIBAND_GXDR_BW, latency=Q_(IB_NDR_LATENCY_US, "us"),
-        metadata=Metadata(provenance=_FABRIC_PROV["xdr"], description="1.6 Tb/s InfiniBand GXDR fabric."),
+    # IBTA names the 1.6 Tb/s generation GDR (renamed from "GXDR" 2026-12-17).
+    InfiniBand_GDR = NetworkFabric(
+        name="IB GDR", bandwidth=_INFINIBAND_GDR_BW, latency=Q_(IB_NDR_LATENCY_US, "us"),
+        metadata=Metadata(provenance=_FABRIC_PROV["gdr"], description="1.6 Tb/s InfiniBand GDR fabric (IBTA roadmap; latency assumed equal to NDR; not specified)."),
     )
     # --- Added 2026-09-28 ---
     InfiniBand_EDR = NetworkFabric(

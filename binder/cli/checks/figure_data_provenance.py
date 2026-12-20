@@ -129,7 +129,8 @@ NOT_A_CITEKEY_RE = re.compile(
 )
 REPO_SCRIPT_PREFIXES = ("binder/", "shared/", "mlsysim/", "books/", "slides/", "scripts/")
 DATAPACKAGE_REL_PATH = Path("books/datapackage.json")
-EPOCH_RECEIPT_REL_PATH = Path("binder/tools/audits/epoch_sustainability_manifest.json")
+# The extraction record sits beside the data it describes (moved 2026-12-19).
+EPOCH_RECEIPT_REL_PATH = Path("books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json")
 
 
 @dataclass(frozen=True)

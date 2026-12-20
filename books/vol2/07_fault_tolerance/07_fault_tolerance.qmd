@@ -121,6 +121,8 @@ class FleetReliabilityRates:
     check(abs(gpu_fit * gpu_mttf_h - BILLION) < 1, "FIT definition: FIT x MTTF must equal 10^9")
     check(abs(hours_between * fleet_rate_per_h - 1) < 1e-9, "interval must be reciprocal of fleet rate")
     check(0 < fleet_rate_per_h < fleet_gpus, "fleet failure rate must be positive and below the GPU count")
+    check(round(gpu_mttf_h) == 50_000, "Prose: ladder single GPU hours")
+    check(fleet_gpus == 10_000, "Prose: ladder fleet size")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     _fleet_tex = fmt(fleet_gpus, precision=0).replace(",", "{,}")
@@ -191,6 +193,8 @@ class FaultToleranceIntroRecap:
     check(1.0 < vit_ckpt.to(GB).magnitude < 2.0, "ViT-Large checkpoint row is a single-digit-GB 'middle ground'")
     check(100 < idle_cost_per_min < 1000, "one idle minute of the 10,000-GPU cluster costs hundreds of dollars")
     check(3e5 < daily_cost < 7e5, "opening hook: an idle day of the 10,000-GPU cluster costs about half a million dollars")
+    check(gpus_example == 10_000, "Prose: lost day fleet size")
+    check(round(m.parameters.magnitude / 1e9) == 175, "Prose: running model billions of parameters")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ckpt_bpp_str = fmt(ckpt_bpp.magnitude, precision=0)
@@ -306,6 +310,7 @@ class NinesReliability:
     check(0 < cluster_prob < 1, "Probability must be in (0,1)")
     check(cluster_prob < 0.5, "Cluster survival must be low at scale")
     check(0 < slow_availability < fast_availability < 1, "Faster repair must improve availability")
+    check(n_gpus == 10_000, "Prose: chapter fleet size used for MTBF")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(n_gpus, precision=0)
@@ -367,7 +372,7 @@ class HbmSerBudget:
 
 ::: {#lhs-fault-tolerance-archetype-a-gpt-4-llama-3-memory-soft-error .callout-lighthouse title="Archetype A (GPT-4/Llama-3): Memory soft-error scale"}
 
-Composition makes the distinction between raw faults and job interruptions essential. Memory soft-error rates are quoted per megabit of storage rather than per device, so the exposure grows with memory capacity. As an illustrative raw-bit-error budget, assume `{python} HbmSerBudget.fit_per_mbit_str` FIT per megabit across `{python} HbmSerBudget.cluster_gpus_str` GPUs in the Archetype A reference cluster. Each GPU has a nameplate capacity of `{python} HbmSerBudget.nameplate_str`. To count exposed bits, the model uses the underlying binary capacity, about `{python} HbmSerBudget.hbm_per_gpu_gb_str` in decimal units per GPU. The resulting interval between raw memory errors is roughly `{python} HbmSerBudget.time_to_error_str`. This figure is not a measured job-failure interval. Error-correcting code (ECC) protection can correct covered error patterns before they affect computation, while detected uncorrectable errors and escaped corruption require different recovery paths. At that raw rate, unprotected memory in the reference cluster would corrupt training state many times per hour, so ECC is a precondition for large-scale training rather than an option. A fleet reliability budget therefore needs the residual job-interrupting and silent-corruption rates under its actual protection scheme; raw bit-error rates alone cannot establish whether memory, logic, or interconnect dominates.
+Composition makes the distinction between raw faults and job interruptions essential. Memory soft-error rates are quoted per megabit of storage rather than per device, so the exposure grows with memory capacity. As an illustrative raw-bit-error budget, assume `{python} HbmSerBudget.fit_per_mbit_str` FIT per megabit across `{python} HbmSerBudget.cluster_gpus_str` GPUs in the Archetype A reference cluster. Each GPU has a nameplate capacity of `{python} HbmSerBudget.nameplate_str`. To count exposed bits, the model uses the underlying binary capacity, about `{python} HbmSerBudget.hbm_per_gpu_gb_str` in decimal units per GPU. The resulting interval between raw memory errors is roughly `{python} HbmSerBudget.time_to_error_str`. This figure is not a measured job-failure interval. Error-correcting code (ECC) protection can correct covered error patterns before they affect computation, while detected uncorrectable errors and escaped corruption require different recovery paths. At that rate, unprotected memory in the reference cluster would experience many raw bit errors per hour. A bit flip in a gradient can corrupt training state if the optimizer uses the altered value, which is why the reference cluster needs ECC. A fleet reliability budget therefore needs the residual job-interrupting and silent-corruption rates under its actual protection scheme; raw bit-error rates alone cannot establish whether memory, logic, or interconnect dominates.
 
 :::
 
@@ -446,6 +451,15 @@ class FailureCascadeExample:
     check(0 < rail_mtbf_h < mtbf_h, "rail-optimized 8-NIC DGX H100 model must yield a shorter MTBF than the shared-path model")
     check(per_week > per_day > 1, "weekly failures must exceed daily, both above one")
     check(9 < fleet_gpus / ref_gpus < 11, "prose says 'roughly ten times' the reference cluster")
+    check(fleet_gpus == 10_000, "Prose: cascade fleet size")
+    check(gpus_per_node == 8, "Prose: eight GPUs share one path")
+    check(scn.per_node["network"] == 1, "Prose: one shared network path")
+    check(nics_per_node == gpus_per_node, "Prose: one dedicated NIC per GPU")
+    check(0.9 * mtbf_h < rail_mtbf_h < mtbf_h, "Prose: slightly shorter MTBF within ten percent")
+    check(
+        round(round(l_gpu * 1e5, 1) + round(l_pcie * 1e5, 1) + round(l_net * 1e5, 3), 3) == round(l_total * 1e5, 3),
+        "Prose: printed addends give printed total",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fleet_gpus_str = fmt(fleet_gpus, precision=0)
@@ -584,6 +598,7 @@ class ClusterMtbfScaling:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(cluster_mtbf_h[3] - 50.0) < 1e-9 and abs(cluster_mtbf_h[5] - 5.0) < 1e-9, "1,000-GPU MTBF must be 50h and 10,000-GPU MTBF must be 5h")
     check(abs(failures_per_day[5] - 4.8) < 0.01, "10,000-GPU failure rate must be 4.8 failures/day")
+    check(sizes[0] == 8, "Prose: first row is the eight-GPU job")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpu_mttf_hrs_str = fmt_time(round(gpu_mttf_h) * hour, hour, precision=0, commas=True, style="word")
@@ -637,6 +652,10 @@ class PublishedFailureRates:
         abs(16384.0 - llama_gpus) < 1, "Kokolis projection and Llama 3 run must share a job size"
     )  # Kokolis et al. (2025), Revisiting Reliability in Large-Scale Machin...
     check(1.5 < kokolis_16k_mttf_h < 2.0 and 2.5 < llama_mttf_h < 3.5, "prose brackets the cadence at 'roughly two to three hours'")
+    check(round(kokolis_16k_mttf_h, 1) == 1.8, "Prose: Kokolis band starts at 1.8 hours")
+    check(round(llama_mttf_h, 1) == 3.1, "Prose: Llama band ends at 3.1 hours")
+    check(llama_mttf_h >= 50_000 / llama_gpus, "Prose: Llama measurement not below the stated 50000 h per N curve")
+    check(abs(llama_mttf_h * llama_gpus / 50_000 - 1) < 0.10, "Prose: close to plotted line within ten percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kokolis_16k_mttf_attr_str = fmt_time(kokolis_16k_mttf_h, "hour", precision=1, style="word", attributive=True)
@@ -881,6 +900,7 @@ class InterruptionCauses:
     software = _component(rows, "Software Bug")
     dependency = _component(rows, "Dependency")
     sdc = _component(rows, "Silent Data Corruption")
+    source_info = viz.load_series("vol2/07_fault_tolerance/data/llama3_interruptions.csv").provenance
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total == total_ref, f"Table 5 counts must sum to the registry total {total_ref}, got {total}.")
@@ -894,6 +914,36 @@ class InterruptionCauses:
     )
     check(sum(cats.values()) == total, "The categories named in prose must account for every interruption.")
     check(software + dependency == cats["Dependency"], "Prose splits software into bugs and dependency failures.")
+    check(len(rows) == 18, "Prose: 18 component rows")
+    check(len({r["component"] for r in rows}) == len(rows), "Prose: distinct root causes")
+    check(source_info["locator"].split(" (")[0] == "Table 5", "Prose: Table 5 provenance")
+    check(f" {days:.0f}-day " in source_info["epistemic"], "Prose: snapshot days match CSV")
+    check(f" {gpus:,.0f}-GPU " in source_info["epistemic"], "Prose: snapshot GPUs match CSV")
+    check(
+        {r["component"] for r, n in zip(rows, [total] * len(rows)) if round(100 * r["interruption_count"] / n, 1) != r["published_pct"]}
+        == {"Faulty GPU"},
+        "Prose: only Faulty GPU percentage disagrees",
+    )
+    check(cats["Unknown"] == _component(rows, "NCCL Watchdog Timeouts"), "Prose: unknowns all watchdog timeouts")
+    check(faulty_gpu > max(r["interruption_count"] for r in rows if r["component"] != "Faulty GPU"), "Prose: unique Faulty GPU lead")
+    check(sorted(r["interruption_count"] for r in rows)[-8] <= 7, "Prose: eighth and lower counts at most seven")
+    check(_component(rows, "Faulty GPU") == 148, "Prose: Faulty GPU leads with 148 interruptions")
+    check(_component(rows, "GPU HBM3 Memory") == 72, "Prose: GPU HBM3 memory 72")
+    check(_component(rows, "Software Bug") == 54, "Prose: software bug 54")
+    check(_component(rows, "Network Switch/Cable") == 35, "Prose: network switch or cable 35")
+    check(_component(rows, "Host Maintenance") == 32, "Prose: host maintenance 32")
+    check(_component(rows, "GPU SRAM Memory") == 19, "Prose: GPU SRAM memory 19")
+    check(_component(rows, "GPU System Processor") == 17, "Prose: GPU system processor 17")
+    check(_component(rows, "NIC") == 7, "Prose: NIC 7")
+    check(_component(rows, "NCCL Watchdog Timeouts") == 7, "Prose: NCCL watchdog timeouts 7")
+    check(_component(rows, "Silent Data Corruption") == 6, "Prose: silent data corruption 6")
+    check(_component(rows, "GPU Thermal Interface + Sensor") == 6, "Prose: GPU thermal interface and sensor 6")
+    check(
+        hbm > max(r["interruption_count"] for r in rows if r["component"] not in ("Faulty GPU", "GPU HBM3 Memory")),
+        "Prose: HBM strictly ahead of every remaining component",
+    )
+    check(cats["Network"] == _component(rows, "Network Switch/Cable"), "Prose: network total represents switches and cables")
+    check(cats["Unplanned Maintenance"] == _component(rows, "Host Maintenance"), "Prose: maintenance total represents host maintenance")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     total_str = fmt_int(total)
@@ -1048,6 +1098,7 @@ class TpuV4WarStoryScale:
     # No derived values: the output formats the registry chip count directly.
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(pod_chips > 1000, "war story describes a multi-thousand-chip pod")
+    check(pod_chips == 4096, "Prose: TPUv4 chip count")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pod_chips_str = fmt(pod_chips, precision=0)
 ```
@@ -1313,6 +1364,8 @@ class SdcChapterCluster:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(90 < hours_between < 110, "10,000-GPU SDC interval should be about 100 hours")
     check(15 < run_events < 30, "a three-month run should see about twenty events")
+    check(89 <= scn.run_duration.to("day").magnitude <= 92, "Prose: three calendar months")
+    check(n_gpus == 10_000, "Prose: chapter SDC fleet")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(n_gpus, precision=0)
@@ -1359,6 +1412,8 @@ class SDCCollective:
     check(p_step_sdc > 0.00005, f"Prob {p_step_sdc:.6f} unexpected")
     check(abs(exposure_gpu_hr - 55.56) < 0.1, f"Expected ~55.6 GPU-hours exposure, got {exposure_gpu_hr:.2f}")
     check(abs(float(p_sdc_per_gpu_hr) / 10**_sdc_exp - 1) < 1e-9, "SDC rate must be an exact power of ten to render as 10^k")
+    check(n_gpus == 10 * Scenarios.SdcExposure10K.n_devices, "Prose: tenfold SDC fleet")
+    check(p_sdc_per_gpu_hr == Scenarios.SdcExposure10K.event_rate, "Prose: same per-GPU rate")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     prob_pct_str = fmt_percent(p_step_sdc, precision=4, commas=False, style='prose')
     n_gpus_str = fmt(n_gpus, precision=0, commas=True)
@@ -1511,10 +1566,13 @@ class HotSpareBreakeven:
     spare_cost_day = scn.spare_cost_per_day.to(USD).magnitude  # one node held idle all day
     value_per_min_day = scn.value_per_minute.to(USD).magnitude  # one minute shaved per failure
     breakeven_s = scn.breakeven.to(second).magnitude
+    spare_rate = scn.failures.result.system_rate
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(breakeven_s < 60, "at fleet scale a spare should pay back within a minute saved per failure")
     check(value_per_min_day > spare_cost_day, "one minute saved per failure must outweigh one idle node")
+    check(gpus_per_node == scn.failures.devices_per_node, "Prose: one spare node")
+    check(round(spare_rate, 4) == round(Scenarios.FullSystemFailures10K.result.system_rate, 4), "Prose: same cascade for spare pricing")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpus_per_node_str = fmt(gpus_per_node, precision=0)
@@ -1584,10 +1642,13 @@ class YoungDalyCheckpointState:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ckpt_70b_tb = (params_70b * ckpt_bpp).to(TB).magnitude
     ckpt_175b_tb = (params_175b * ckpt_bpp).to(TB).magnitude
+    optimizer_bytes = ReferenceStats.MixedPrecisionAdam.OptimizerStateBytesPerParameter
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.9 < ckpt_70b_tb < 1.0, "70B checkpoint must 'approach a terabyte'")
     check(ckpt_175b_tb > 2.0, "175B checkpoint must 'exceed two terabytes'")
+    check(round(params_175b.magnitude / 1e9) == 175, "Prose: 175B checkpoint model")
+    check(optimizer_bytes > ckpt_bpp / 2, "Prose: optimizer state majority")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ckpt_bpp_str = fmt(ckpt_bpp.magnitude, precision=0)
@@ -1683,6 +1744,10 @@ class CheckpointTradeoffInputs:
     check(22 < t_write_h * 3600 < 27, "175B checkpoint write should be ~24.5 s")
     check(3.5 < mtbf_h < 4.2, "full-system MTBF should match the worked cascade (~3.87 h)")
     check(12 < tau_opt_h * 60 < 15, "tau_opt should match the Young-Daly notebook (~13.8 min)")
+    check(round(tau_opt_h * 60) == 14, "Prose: figure optimum 14 minutes")
+    check(round(100 * (t_write_h / tau_opt_h + tau_opt_h / (2 * mtbf_h)), 1) == 5.9, "Prose: figure minimum waste 5.9 percent")
+    check(round(scn.workload.parameters.magnitude / 1e9) == 175, "Prose: tradeoff workload 175B")
+    check(round(mtbf_h, 2) == round(1 / round(Scenarios.FullSystemFailures10K.result.system_rate, 4), 2), "Prose: same MTBF as worked cascade")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_write_s_str = fmt_time(t_write_h * 3600, "second", precision=1, commas=False)
@@ -1724,6 +1789,7 @@ class YoungDalyOptimal:
     check(12 < tau_opt.to(minute).magnitude < 15, f"Interval {tau_opt.to(minute).magnitude:.1f}m outside expected range")
     check(hourly_overhead_pct > overhead_pct, "Hourly checkpointing should waste more than optimal")
     check(abs(tau_opt.to(hour).magnitude / CheckpointTradeoffInputs.tau_opt_h - 1) < 0.01, "notebook interval must match @fig-checkpoint-tradeoff")
+    check(hourly_interval == 1 * hour, "Prose: hourly comparison")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_write_s_str = fmt_time(t_write, second, precision=None, commas=False)
     mtbf_h_str = fmt_time(mtbf, hour, precision=2, commas=False, style='word')
@@ -1963,6 +2029,7 @@ class CheckpointOverheadCalc:
     archB_overhead_ratio = (archB_write / archB_interval).to_base_units().magnitude
     resnet_overhead_ratio = (resnet_write / resnet_interval).to_base_units().magnitude
     vision_transformer_overhead_ratio = (vision_transformer_write / vision_transformer_interval).to_base_units().magnitude
+    embedding_floor = ReferenceStats.RecommenderAtScaleProfile.EmbeddingTableSize
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(920 * second < archA_interval < 960 * second, "Archetype A interval should be ~15.7 minutes")
@@ -1977,6 +2044,7 @@ class CheckpointOverheadCalc:
     check(archB_overhead_ratio < 0.10, "Archetype B overhead must be < 10%")
     check(resnet_overhead_ratio < 0.10, "ResNet-50 overhead must be < 10%")
     check(vision_transformer_overhead_ratio < 0.10, "Vision transformer overhead must be < 10%")
+    check(archB_size < embedding_floor, "Prose: smaller than DLRM embedding tables")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # -- Checkpoint sizes
@@ -2181,9 +2249,13 @@ class FaultToleranceShardRecap:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gpt3_ckpt_bytes = calc_checkpoint_size(m.parameters)  # 14 B/param default
+    node_width, local_bw = Systems.Clusters.Training_1K.node.accelerators_per_node, Systems.Storage.LocalNvmeTrainingTypical.bandwidth
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant to guard: sizes follow from the registry checkpoint helper without a prose bound here.
+    check(
+        (gpt3_ckpt_bytes / n_workers * node_width / local_bw).to("second").magnitude < 60, "Prose: parallel shards per shared drive finish in seconds"
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_b_str = fmt_params(m.parameters, scale="B", precision=0, commas=False)
@@ -2473,6 +2545,13 @@ class RecoveryBudget:
     check(abs(daily_loss_1k.to(minute).magnitude - 3.0) < 0.5, f"1k daily loss ({daily_loss_1k.to(minute).magnitude:.1f} min)")
     check(22 < t_load.to(second).magnitude < 27, f"Aggregate checkpoint load should be ~24.5 s, got {t_load.to(second).magnitude:.1f}")
     check(abs(daily_loss_10k.to(minute).magnitude - 31.0) < 2.0, f"10k daily loss ({daily_loss_10k.to(minute).magnitude:.1f} min)")
+    check(
+        round(t_load.to(second).magnitude, 1)
+        == round((calc_checkpoint_size(Models.Language.GPT3.parameters) / aggregate_ckpt_bw).to(second).magnitude, 1),
+        "Prose: reload time matches full checkpoint and stated bandwidth",
+    )
+    check(r_10k.total == t_total, "Prose: same per-event restart budget at both scales")
+    check(n_gpus_1k == Systems.Clusters.Training_1K.total_accelerators, "Prose: reference job size used in recovery")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_total_min_str = fmt_time(t_total, unit=minute, precision=1, commas=False)
@@ -2526,6 +2605,7 @@ class FaultToleranceRecoveryRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant to guard: sizes follow from the registry checkpoint helper without a prose bound here.
+    check(gpt3_ckpt_bytes / n_workers / Systems.Storage.LocalNvmeTrainingTypical.bandwidth < 1 * second, "Prose: isolated GPU shard under one second")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(m.parameters, scale="B", precision=0, commas=False)
@@ -2693,6 +2773,7 @@ class StragglerTax:
     check(straggler_step_s > normal_step_s, "Straggler must be slower")
     check(abs(throughput_loss_pct - 50.0) < 0.01, f"Expected 50% throughput loss, got {throughput_loss_pct}")
     check(abs(wasted_cost_per_hour - 1024.0) < 0.1, f"Expected $1024/hr wasted cost, got {wasted_cost_per_hour}")
+    check(normal_step_s == 1, "Prose: singular one second step")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(n_gpus, precision=0)
@@ -3126,6 +3207,9 @@ class ReplicaAvailability:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(52.5 < down2_h * 60 < 52.7 and 31.4 < down3_h * 3600 < 31.6, "margin ladder shows 52.6 minutes and 31.5 s for two and three replicas")
     check(3.6 < down1_h / 24 < 3.7, "margin ladder shows 3.65 days for one replica")
+    check(round(down1_h / 24, 2) == 3.65, "Prose: one replica 3.65 days")
+    check(round(down2_h * 60, 1) == 52.6, "Prose: two replicas 52.6 minutes")
+    check(round(down3_h * 3600, 1) == 31.5, "Prose: three replicas 31.5 seconds")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a1_pct_str = fmt_percent(a_single, precision=0, commas=False, style="prose")
@@ -3212,6 +3296,7 @@ class HealthCheckDetection:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(detect_min_s == 12, f"Expected 12 s earliest removal, got {detect_min_s}")
     check(detect_max_s == 17, f"Expected 17 s latest removal, got {detect_max_s}")
+    check(success_threshold >= 2, "Prose: repeated successes before readmission")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     interval_str = fmt_time(interval_s, second, precision=0, commas=False)
@@ -3283,6 +3368,7 @@ class KvCacheLiveState:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(40 < kv_gqa.to(GB).magnitude < 45, "footnote quotes about 43 GB per conversation")
+    check(round(kv_gqa.to(GB).magnitude) == 43, "Prose: KV ladder 43 GB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     context_k_str = fmt_text(fmt_int(m.context_length // 1024), "K")
@@ -3596,7 +3682,7 @@ Among those four patterns, cascade failures are hardest to diagnose because seco
 
 **Scenario**: A recommendation system experiences sudden latency spikes.
 
-**Diagnosis**: The three observability pillars narrow the failure path. Metrics\index{Metric!observability} reveal the symptom: p99 latency jumped from 65 ms to 800 ms at 14:32, with error rate increasing from 0.1 percent to 15 percent. Traces\index{Trace!observability} locate the delay in the feature-service span, which consumes 700 ms instead of the normal 12 ms, while model inference remains at 40 ms. Logs\index{Log!observability} show repeated connection timeouts to the user embedding cache at 14:31, followed by requests bypassing the cache and reaching the embedding database directly. That evidence identifies cache unavailability and increased downstream demand; it does not yet distinguish a failed cache process from a network or resource problem.
+**Diagnosis**: The three observability pillars narrow the failure path. Metrics\index{Metric!observability} reveal the symptom: p99 latency jumped from 80 ms to 800 ms at 14:32, with error rate increasing from 0.1 percent to 15 percent. Traces\index{Trace!observability} locate the delay in the feature-service span, which consumes 700 ms instead of the normal 15 ms, while model inference remains at 40 ms. Logs\index{Log!observability} show repeated connection timeouts to the user embedding cache at 14:31, followed by requests bypassing the cache and reaching the embedding database directly. That evidence identifies cache unavailability and increased downstream demand; it does not yet distinguish a failed cache process from a network or resource problem.
 
 **Systems lesson**: Cache unavailability can transfer enough demand to overwhelm the embedding database. A circuit breaker and a validated default-embedding path can limit that cascade while diagnosis continues. The fallback must also respect the quality budget and avoid sending the rejected demand to another saturated dependency.
 
@@ -3694,6 +3780,8 @@ class TpuV4PodCubes:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_cubes * cube_chips == pod_chips, "pod must be a whole number of cubes")
+    check(pod_chips == 4096, "Prose: TPUv4 scale")
+    check(cube_chips == 4**3, "Prose: four by four by four mesh")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pod_chips_str = fmt(pod_chips, precision=0)
@@ -3770,6 +3858,12 @@ class YoungDalyIntuitionFallacy:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(165 < tau_fast_min < 180, "5-minute write at 50 h MTBF should give a ~173-minute interval")
     check(tau_slow_min > tau_fast_min, "slower storage must lengthen the optimal interval")
+    check(slow.mtbf == fast.mtbf, "Prose: same MTBF when varying write time")
+    check(round(math.sqrt(arg_fast)) == round(tau_fast_min), "Prose: displayed radicand gives displayed minutes")
+    check(
+        fast.mtbf.to(minute).magnitude == 60 * Systems.Reliability.Gpu.mttf_hours / Scenarios.GpuFailureLadder.sizes[3],
+        "Prose: thousand GPU ladder MTBF",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tau_opt_fast_eq_math = fmt_display_math(
@@ -3870,6 +3964,7 @@ class CorrelatedFailurePitfall:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(4.0 < effective_mtbf_h < 5.0, "prose says the effective incident MTBF drops to 'about 5 hours'")
+    check(hazard_multiple == 10, "Prose: tenfold added hazard")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cluster_gpus_str = fmt(cluster_gpus, precision=0)

@@ -21,7 +21,6 @@ Individual tools:
 |--------|---------|
 | `book_check_registry_sources.py` | Ban legacy flat constants / alias paths in QMD LEGO cells |
 | `generate_appendix_constants.py --verify` | Execute appendix assumption-table cells against live registries |
-| `refresh_mlsysim_constants_yamls.py --finalize` | Mark audit YAML inventory `should_change: false` |
 | `audit_mlsysim_drift.py` | Detect hand-coded canonical constant drift |
 
 ---

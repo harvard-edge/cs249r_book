@@ -140,6 +140,8 @@ A common diagnostic question is why Storage does not appear as a fourth explicit
 
 When storage latency stalls a training run, profilers identify the symptom not as raw disk latency, but either as a network communication bottleneck ($\FleetCommunicationTaxonomyAxis$, dataset starvation) or as a blocking coordination barrier ($\FleetCoordinationTaxonomyAxis$, synchronous checkpoint flush). Storage is the persistent substrate supporting all three dimensions, rather than a separate term in the step execution budget.
 
+## Rules of Thumb {#sec-appdx-c3-taxonomy-rules-of-thumb}
+
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -158,17 +160,25 @@ from mlsysim.fmt import fmt
 
 class C3TrafficLight:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    comm_low_pct, comm_high_pct = 20, 40  # assumption for communication screening
+    goodput_low_pct, goodput_high_pct = 75, 90  # assumption for runtime goodput screening
     # No separate loads: OUTPUT reads the registry fields directly.
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # No derived values: the outputs format registry fields directly.
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: registry fields are displayed without arithmetic.
+    check(
+        round(100 * Literature.Training.MfuLow) < round(100 * Literature.Training.MfuHigh),
+        "Prose: the yellow MFU interval has distinct ordered endpoints",
+    )
+    check(round(comm_low_pct) == 20, "Prose: comm_low_pct sets the printed 20% boundary")
+    check(round(comm_high_pct) == 40, "Prose: comm_high_pct sets the printed 40% boundary")
+    check(round(goodput_low_pct) == 75, "Prose: goodput_low_pct sets the printed 75% boundary")
+    check(round(goodput_high_pct) == 90, "Prose: goodput_high_pct sets the printed 90% boundary")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mfu_low_pct_str = fmt_percent(Literature.Training.MfuLow, precision=0, commas=False, style='symbol')
     mfu_high_pct_str = fmt_percent(Literature.Training.MfuHigh, precision=0, commas=False, style='symbol')
 ```
-
-## Rules of Thumb {#sec-appdx-c3-taxonomy-rules-of-thumb}
 
 In the middle of a production incident, fast heuristics narrow the search space before a profiler is needed. The traffic-light thresholds and priority rules that follow provide that first line of defense.
 
@@ -253,6 +263,17 @@ class C3CaseStudies:
     check(abs(case3_failure_interval_hours - 5) < 1e-9, "Case 3 failure cadence should be 5 hours")
     check(abs(case3_retained_share - 0.60) < 1e-9, "Case 3 retained wall-time share should be 60 percent (1 minus the five overheads)")
     check(heartbeat_target_s < heartbeat_timeout_s, "Detection target must be faster than the current heartbeat timeout")
+    check(case1_mfu < Literature.Training.MfuLow, "Prose: Case 1 starts below the low MFU threshold")
+    check(case1_target_mfu / case1_mfu > 3, "Prose: Case 1 useful throughput exceeds triple the baseline")
+    check(case2_compute_phase_efficiency > case1_mfu, "Prose: Case 2 kernel efficiency exceeds the starved Case 1 MFU")
+    check(case2_wall_mfu < Literature.Training.MfuLow, "Prose: Case 2 full-step MFU falls in the low band")
+    check(case2_observed_speedup < case2_ideal_speedup, "Prose: Case 2 falls short of ideal scaling")
+    check(case2_comm_fraction > 0.5, "Prose: Case 2 gradient synchronization takes a majority of the step")
+    check(
+        case2_scaling_efficiency * (1 - 0.20) / case2_compute_fraction > (1 + case2_scaling_efficiency) / 2,
+        "Prose: Case 2 at 20% communication regains over half the scaling gap",
+    )
+    check(case3_comm_fraction < 0.20, "Prose: Case 3 communication stays below the yellow threshold")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     case1_n_gpus_str = fmt(case1_n_gpus, precision=0)
@@ -301,13 +322,13 @@ The **Compute**\index{C³ taxonomy!compute} axis is the leading hypothesis to in
 
 #### The fix {.unnumbered}
 
-If traces confirm inefficient local execution, target the compute axis across `{python} C3CaseStudies.case1_n_gpus_str` accelerators to raise per-device kernel utilization. Three adjustments recover most of the missing arithmetic throughput:
+If traces confirm inefficient local execution, target the compute axis across `{python} C3CaseStudies.case1_n_gpus_str` accelerators to raise per-device kernel utilization. Three adjustments target the sources of lost arithmetic throughput:
 
 - **Mixed precision**: Ensure BF16/FP8 Tensor Cores are engaged. A common culprit is FP32 fallback in normalization layers or loss computation.
 - **Operator fusion**: Use `torch.compile` or similar just-in-time (JIT) compilation to fuse element-wise operations and reduce kernel launch overhead.
 - **Batch size tuning**: If per-GPU batch size is too small, the matrix multiplications have insufficient arithmetic intensity to saturate the Tensor Cores.
 
-Raising MFU from `{python} C3CaseStudies.case1_mfu_pct_str` to `{python} C3CaseStudies.case1_target_mfu_pct_str` on the same hardware delivers `{python} C3CaseStudies.case1_target_mfu_pct_str`/`{python} C3CaseStudies.case1_mfu_pct_str` = `{python} C3CaseStudies.case1_target_gain_mult_str` more useful work, the equivalent of tripling the fleet without buying a single GPU. Because communication is already below 10 percent of step time, most of that per-device gain reaches step completion, although the fixed communication time becomes a larger share of the shorter step.
+Raising full-step MFU from `{python} C3CaseStudies.case1_mfu_pct_str` to `{python} C3CaseStudies.case1_target_mfu_pct_str` on the same hardware at a fixed peak rate delivers `{python} C3CaseStudies.case1_target_mfu_pct_str`/`{python} C3CaseStudies.case1_mfu_pct_str` = `{python} C3CaseStudies.case1_target_gain_mult_str` as much useful work per unit time, the equivalent of more than tripling the fleet without buying a single GPU. Full-step MFU already includes exposed communication, which accounts for a larger share of the shorter step if its duration stays fixed.
 
 ### Case 2 on the communication wall {#sec-appdx-c3-taxonomy-case-2}
 
@@ -333,17 +354,17 @@ If communication were eliminated entirely, throughput would increase by `{python
 
 #### Symptom {.unnumbered}
 
-Even when both per-device compute and collective transfers are healthy, a shared-fleet `{python} C3CaseStudies.case3_n_gpus_str`-GPU training run shows `{python} C3CaseStudies.case3_mfu_pct_str` compute-phase model FLOPs utilization per device, measured only while kernels execute, and communication accounts for only `{python} C3CaseStudies.case3_comm_pct_str` of step time. Neither figure falls in the red band of @tbl-c3-traffic-light. Yet only `{python} C3CaseStudies.case3_retained_pct_str` of wall time is left after the run's coordination overheads. That share is not a goodput factor, because it mixes losses that belong to different factors. Pipeline bubbles lie inside retained steps and are a program goodput loss, while checkpoints, recovery, maintenance, and preemption fall outside the steps (@sec-performance-engineering-goodput-boundaries). The remaining `{python} C3CaseStudies.case3_coord_pct_str` of wall time adds shared-fleet scheduler preemptions (`{python} C3CaseStudies.case3_oh_scheduler_pct_str` of wall time) on top of the four dedicated-cluster overhead categories in @tbl-fleet-overhead: checkpoint writes, failure recovery restarts, pipeline bubble idle time, and maintenance windows.
+Even when both per-device compute and collective transfers are healthy, a shared-fleet `{python} C3CaseStudies.case3_n_gpus_str`-GPU training run shows `{python} C3CaseStudies.case3_mfu_pct_str` compute-phase model FLOPs utilization per device, measured only while kernels execute, and communication accounts for only `{python} C3CaseStudies.case3_comm_pct_str` of step time. The communication fraction falls in the green band of @tbl-c3-traffic-light. Grading MFU requires measuring the full step, including exposed communication and pipeline bubbles. Yet only `{python} C3CaseStudies.case3_retained_pct_str` of wall time is left after the run's coordination overheads. That share is not a goodput factor, because it mixes losses that belong to different factors. Pipeline bubbles lie inside retained steps and are a program goodput loss, while checkpoints, recovery, maintenance, and preemption fall outside the steps (@sec-performance-engineering-goodput-boundaries). The remaining `{python} C3CaseStudies.case3_coord_pct_str` of wall time adds shared-fleet scheduler preemptions (`{python} C3CaseStudies.case3_oh_scheduler_pct_str` of wall time) on top of the four dedicated-cluster overhead categories in @tbl-fleet-overhead: checkpoint writes, failure recovery restarts, pipeline bubble idle time, and maintenance windows.
 
 #### Diagnosis {.unnumbered}
 
-The **Coordination**\index{C³ taxonomy!coordination} axis dominates. Although per-GPU computation and inter-node communication are both efficient, nonproductive overhead consumes `{python} C3CaseStudies.case3_coord_pct_str` of wall time. Scheduler preemptions take `{python} C3CaseStudies.case3_oh_scheduler_pct_str`, and failure recovery takes `{python} C3CaseStudies.oh_failure_pct_str` (because at `{python} C3CaseStudies.case3_n_gpus_str` GPUs, GPU failures occur about every `{python} C3CaseStudies.case3_failure_interval_hours_str`). Pipeline bubbles take `{python} C3CaseStudies.oh_pipeline_pct_str`, checkpoint writes take `{python} C3CaseStudies.oh_checkpoint_pct_str`, and maintenance windows take `{python} C3CaseStudies.oh_maintenance_pct_str`. Because faster arithmetic alone cannot recover this lost time, checkpoint bandwidth, recovery mechanisms, and scheduling must be evaluated against the specific overhead each can reduce.
+The **Coordination**\index{C³ taxonomy!coordination} axis dominates. Although per-GPU computation and inter-node communication are both efficient, nonproductive overhead consumes `{python} C3CaseStudies.case3_coord_pct_str` of wall time. Scheduler preemptions take `{python} C3CaseStudies.case3_oh_scheduler_pct_str`, and failure recovery takes `{python} C3CaseStudies.oh_failure_pct_str` by assumption. Across `{python} C3CaseStudies.case3_n_gpus_str` GPUs, the mean interval between GPU failures is `{python} C3CaseStudies.case3_failure_interval_hours_str`. Pipeline bubbles take `{python} C3CaseStudies.oh_pipeline_pct_str`, checkpoint writes take `{python} C3CaseStudies.oh_checkpoint_pct_str`, and maintenance windows take `{python} C3CaseStudies.oh_maintenance_pct_str`. Because faster arithmetic alone cannot recover this lost time, checkpoint bandwidth, recovery mechanisms, and scheduling must be evaluated against the specific overhead each can reduce.
 
 #### The fix {.unnumbered}
 
 Target the coordination axis so that orchestration and fault-recovery events stop idling the healthy accelerators. Four operational changes attack both the in-step bubble losses and the out-of-step downtime:
 
-- **Asynchronous checkpointing**: Overlap checkpoint writes with the next training step, reducing visible checkpoint overhead from `{python} C3CaseStudies.oh_checkpoint_pct_str` to near zero.
+- **Asynchronous checkpointing**: Overlap checkpoint writes with the next training step, reducing visible checkpoint overhead from `{python} C3CaseStudies.oh_checkpoint_pct_str` to the short pause needed to snapshot the state.
 - **Elastic training**: When a node fails, shrink the job and continue rather than halting all `{python} C3CaseStudies.case3_n_gpus_str` GPUs for recovery. Continuing on the surviving nodes converts the `{python} C3CaseStudies.oh_failure_pct_str` failure recovery cost into a smaller throughput reduction.
 - **Pipeline schedule optimization**: Switch from GPipe to an interleaved 1F1B schedule to reduce bubble fraction, or increase microbatch count per pipeline flush.
 - **Faster failure detection**: Reduce heartbeat timeout from `{python} C3CaseStudies.heartbeat_timeout_str` to `{python} C3CaseStudies.heartbeat_target_str` with hardware-level health monitoring, cutting the idle time between failure occurrence and recovery initiation.
@@ -399,6 +420,14 @@ class C3Scorecard:
     # No derived values: the outputs format registry fields directly.
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: registry fields are displayed without arithmetic.
+    check(
+        round(100 * Literature.Training.MfuLow) < round(100 * Literature.Training.MfuHigh),
+        "Prose: the failing MFU cutoff is below the passing cutoff",
+    )
+    check(
+        round(100 * ReferenceStats.TrainingScaleProfiles.Eff8192Gpu) < round(100 * ReferenceStats.TrainingScaleProfiles.Eff256Gpu),
+        "Prose: the failing scaling cutoff is below the passing cutoff",
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mfu_low_pct_str = fmt_percent(Literature.Training.MfuLow, precision=0, commas=False, style='symbol')
     mfu_high_pct_str = fmt_percent(Literature.Training.MfuHigh, precision=0, commas=False, style='symbol')
@@ -524,6 +553,9 @@ class C3EffectiveFlops:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(dedicated_goodput - 0.82) < 1e-9, "Dedicated-cluster runtime goodput must equal 82 percent")
     check(abs(operational_goodput - 0.65) < 1e-9, "Shared-fleet runtime goodput must equal 65 percent")
+    check(n_gpus_eff == 100_000, "Prose: the callout models one hundred thousand accelerators")
+    check(fleet.node.accelerator.name == Hardware.Cloud.H100.name, "Prose: the fleet peak uses H100 hardware")
+    check(Systems.Clusters.Frontier_8K.total_accelerators == 8192, "Prose: the proxy fleet size matches Eff8192Gpu")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     peak_pflop_per_s_str = fmt_flop_rate(peak_flops, unit=PFLOPs / second, precision=0, commas=True)

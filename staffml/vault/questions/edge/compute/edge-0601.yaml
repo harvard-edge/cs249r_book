@@ -12,31 +12,32 @@ taxonomy_concepts:
   - mlsys.roofline
   - mlsys.utilization
 title: The Integer Roofline
-scenario: You're profiling a YOLOv8 detection model on a Jetson Orin NX. The Orin's DLA is rated at 100 TOPS INT8 with 102 GB/s of memory bandwidth. Your model achieves 18 TOPS.
-question: How do you construct the integer roofline for YOLOv8 on the Orin DLA, and why might 18 TOPS not mean compute underutilization?
+scenario: You're profiling a dense YOLOv8 detection model on a Jetson Orin NX 16 GB. The module (combined GPU and DLA) is rated at 50 TOPS dense INT8 (100 TOPS sparse INT8) with 102 GB/s of memory bandwidth. Your model achieves 18 TOPS.
+question: How do you construct the integer roofline for YOLOv8 on the Jetson Orin NX 16 GB, and why is dividing 18 TOPS by the 100 TOPS sparse headline misleading?
 details:
-  realistic_solution: Constructing a roofline model reveals the hardware ridge point. Next, calculate the model's Arithmetic Intensity (Ops/Byte) using the same INT8 op-count convention as the advertised DLA TOPS. Because the YOLOv8 arithmetic intensity is below the DLA's ridge point, the workload sits on the sloped memory-bound side of the roofline. Hitting 18 TOPS is below the 100 TOPS compute peak because memory bandwidth sets a lower attainable ceiling, so low peak-TOPS utilization is not by itself proof that the INT8 math kernels are poorly utilized. To improve performance, increase arithmetic intensity with layer fusion, tiling, and reduced DRAM traffic.
+  realistic_solution: Constructing a roofline model requires matching both axes to the same op-count convention (standard 2 ops per INT8 MAC, matching NVIDIA TOPS) and selecting the applicable compute ceiling. On the Jetson Orin NX 16 GB, 100 TOPS is the sparse GPU+DLA aggregate rating, while the dense aggregate ceiling is 50 TOPS (and running on a single subsystem such as the DLA alone lowers the ceiling further). With 102 GB/s memory bandwidth, the dense ridge point is 490.2 Ops/Byte and the sparse ridge point is 980.4 Ops/Byte. At roughly 516.4 Ops/Byte arithmetic intensity, YOLOv8 sits just above the dense ridge point (ideal memory roof of 52.7 TOPS versus 50 TOPS dense compute peak), so the theoretical dense ceiling is 50 TOPS (36.0% utilization at 18 TOPS), while even a 2:4 sparse workload would hit the 52.7 TOPS memory roof (34.2% utilization) rather than 100 TOPS. Dividing 18 TOPS by 100 TOPS (18.0%) therefore uses an unattainable sparse aggregate denominator. Because 516.4 Ops/Byte is only about 5% above the dense ridge point, realistic DRAM efficiency losses or single-engine execution immediately lower the attainable ceiling further, so optimization should profile both DRAM traffic (layer fusion and tiling) and engine utilization.
   common_mistake: |
-    **The Pitfall:** Using peak theoretical hardware TOPS as the denominator for calculating utilization efficiency.
-    **The Rationale:** Engineers assume that low TOPS utilization implies inefficiently written compute kernels, failing to construct a roofline model that identifies the true memory ceiling.
-    **The Consequence:** Months are wasted optimizing matrix-multiply code that is already sitting completely idle waiting for data fetches from DRAM.
+    **The Pitfall:** Using the headline 100 TOPS sparse aggregate specification as the denominator for calculating utilization efficiency.
+    **The Rationale:** Engineers divide observed TOPS by the marketed sparse GPU+DLA peak without checking dense versus sparse ceilings, subsystem scope, or the roofline memory bound.
+    **The Consequence:** Misdiagnosing utilization and wasting months tuning matrix-multiply kernels when the true bottleneck is the lower dense or single-engine compute roof or practical DRAM bandwidth.
   napkin_math: |
     **Assumptions & Constraints:**
-    - Count one INT8 multiply-accumulate as one reported "op" for this roofline. If using two ops per MAC, use the same convention for both model ops and peak TOPS.
-    - DLA peak compute: 100 TOPS = 100e12 INT8 ops/s.
-    - DLA memory bandwidth: 102 GB/s = 102e9 bytes/s.
-    - YOLOv8-S INT8 ops: ~28.4e9 ops. Total memory traffic (weights + activations): ~55e6 bytes.
+    - Use the standard 2 ops per INT8 MAC convention on both axes so model ops and NVIDIA TOPS match.
+    - Jetson Orin NX 16 GB aggregate peak compute (combined GPU + DLA): 50 TOPS dense INT8 (50e12 ops/s); 100 TOPS sparse INT8 (100e12 ops/s).
+    - Memory bandwidth: 102 GB/s = 102e9 bytes/s.
+    - YOLOv8-S INT8 ops (at 2 ops/MAC): ~28.4e9 ops. Total memory traffic (weights + activations): ~55e6 bytes.
 
     **Calculations:**
-    - Hardware ridge point = 100e12 ops/s / 102e9 bytes/s = 980 Ops/Byte.
-    - Model Arithmetic Intensity (AI) = 28.4e9 Ops / 55e6 Bytes ≈ 516 Ops/Byte.
-    - Compare: 516 Ops/Byte < 980 Ops/Byte (Model is memory-bound).
-    - Memory-bound attainable ceiling = 102e9 bytes/s * 516 ops/byte = 52.6e12 ops/s = 52.6 TOPS.
-    - Utilization of memory-bound ceiling = 18 actual TOPS / 52.6 attainable TOPS = ~34%.
-    - Utilization of compute peak alone = 18 actual TOPS / 100 peak TOPS = 18%, but that is the wrong denominator for a memory-bound workload.
+    - Dense hardware ridge point = 50e12 ops/s / 102e9 bytes/s = 490.2 Ops/Byte.
+    - Sparse hardware ridge point = 100e12 ops/s / 102e9 bytes/s = 980.4 Ops/Byte.
+    - Model Arithmetic Intensity (AI) = 28.4e9 Ops / 55e6 Bytes = 516.4 Ops/Byte.
+    - Ideal memory-bandwidth roof = 102e9 bytes/s * (28.4e9 / 55e6) ops/byte = 52.7e12 ops/s = 52.7 TOPS.
+    - Dense roofline check: 516.4 Ops/Byte > 490.2 Ops/Byte, so dense execution sits just on the compute-bound side with a 50 TOPS ceiling (min(50, 52.7) = 50 TOPS).
+    - Sparse roofline check: 516.4 Ops/Byte < 980.4 Ops/Byte, so even with 2:4 sparsity enabled, memory bandwidth caps attainable throughput at 52.7 TOPS.
+    - Observed utilization: 18 / 50 = 36.0% of the dense module peak (18 / 52.7 = 34.2% of the ideal memory roof), versus 18 / 100 = 18.0% of the sparse headline.
 
     **Conclusion & Interpretation:**
-    - **Result: Memory-Bandwidth-Bound Roofline.** The model's attainable ceiling under these assumptions is about 52.6 TOPS, not the 100 TOPS compute peak. The observed 18 TOPS may indicate bandwidth, locality, or tiling inefficiency relative to that memory roof; it does not automatically mean the DLA's INT8 arithmetic units are the limiting resource.
+    - **Result: Near-Ridge Dense Compute-Bound (50 TOPS dense ceiling vs. 52.7 TOPS ideal memory roof).** For a dense model on the Jetson Orin NX 16 GB aggregate (GPU + DLA), the theoretical ceiling is 50 TOPS (36.0% utilization at 18 TOPS), not 100 TOPS; even with sparsity, bandwidth caps throughput at 52.7 TOPS. Because the model sits only about 5% above the dense ridge point and 50 TOPS requires both GPU and DLA together, practical DRAM efficiency losses or single-engine (e.g., DLA-only) execution lower the attainable ceiling further.
 status: published
 provenance: imported
 requires_explanation: false

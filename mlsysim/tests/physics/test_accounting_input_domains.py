@@ -123,16 +123,21 @@ def test_vla_solvers_resolve_canonical_fp16_peak(rate_key):
     processor = Hardware.Cloud.H100
     expected_peak = processor.compute.peak_flops
     if rate_key is not None:
-        expected_peak /= 2
+        registered = expected_peak / 2
         processor = processor.model_copy(
             update={
                 "compute": processor.compute.model_copy(
                     update={
-                        "precision_flops": {rate_key: expected_peak},
+                        "precision_flops": {rate_key: registered},
                     }
                 )
             }
         )
+        # A registered FP16 rate answers an FP16 request. A BF16-only entry does
+        # not: the headline is declared FP16 (peak_precision), so it answers
+        # before any BF16 proxy (2026-12-17, Codex WP3 audit B01).
+        if rate_key != "bf16":
+            expected_peak = registered
     utilization = 0.5
     evaluation = VlaEvaluationModel().solve(
         Models.Language.Llama3_8B,

@@ -104,6 +104,9 @@ class ServingRef:
     check(int(m_token) == 327_680, "KV bytes per token must equal 2 * 80 * 8 * 128 * 2")
     check(conc_agent == 48, f"Node concurrency at 32k must match the KV chapter, got {conc_agent}")
     check(s_cross > s_agent, "Attention arithmetic should stay below weight arithmetic at the agent context length")
+    check(accel == Hardware.Cloud.H100, "Prose: Time floors use the H100")
+    check(weight_bytes == 1, "Prose: Time floors assume one byte per weight")
+    check(peak == accel.compute.precision_flops["fp8"].to(flop / second).magnitude, "Prose: Roofline uses the FP8 peak")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_name_str = MarkdownStr(model.name)
@@ -252,7 +255,7 @@ The number of key-value heads is a design choice that changes $\KvCacheBytesPerT
 | **Grouped-query attention** |          `{python} ServingRef.n_kv_heads_str`          |   `{python} ServingRef.m_token_str`   |    `{python} ServingRef.kv_agent_str` GB    |
 | **Multi-query attention**   |                           1                            | `{python} ServingRef.m_token_mqa_str` |  `{python} ServingRef.kv_agent_mqa_str` GB  |
 
-: **Attention State by Attention Design**: Bytes of keys and values per token, and for one long agent context, for the reference model's layers and head dimension under three attention designs. Storing keys and values at 8 bits halves every entry. {#tbl-appdx-kv-cache-scaling tbl-colwidths="[28,24,24,24]"}
+: **Attention State by Attention Design**: Bytes of keys and values per token, and for one long agent context, for the reference model's layers and head dimension under three attention designs. Storing keys and values at 8 bits halves both storage requirements. {#tbl-appdx-kv-cache-scaling tbl-colwidths="[28,24,24,24]"}
 
 In @tbl-appdx-kv-cache-scaling, one `{python} ServingRef.s_agent_str`-token context occupies `{python} ServingRef.kv_agent_mha_str` GB under full multi-head attention, whereas grouped-query attention shrinks that footprint to `{python} ServingRef.kv_agent_str` GB and multi-query attention shrinks it to `{python} ServingRef.kv_agent_mqa_str` GB. Orthogonally to head sharing, storing each key and value element at 8 rather than 16 bits halves the element payload, to `{python} ServingRef.m_token8_str` bytes per token for the grouped design, before scale, metadata, or layout overhead. Lower precision and selective removal of entries require task-quality and implementation validation. The remaining cache alone does not recover a discarded entry, although retained inputs and compatible configuration may permit recomputation. These storage approximations are distinct from changing the model architecture (@sec-vol3-kvcache-geometry).
 
@@ -358,6 +361,19 @@ class QueueKnee:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(w90 > 3 * w70, "Wait must rise steeply between 70 and 90 percent utilization")
+    check(fmt(var, precision=1) == fmt((round(ca2) + round(cs2)) / 2, precision=1), "Prose: Displayed variability inputs reproduce the factor")
+    check(len({fmt_int(rho50 * 100), fmt_int(rho70 * 100), fmt_int(rho90 * 100)}) == 3, "Prose: Three distinct utilization percentages are shown")
+    check(
+        all(
+            fmt(w, precision=1) == fmt(v * p / (100 - p), precision=1)
+            for w, p, v in (
+                (w50, round(100 * rho50), round(var, 1)),
+                (w70, round(100 * rho70), round(var, 1)),
+                (w90, round(100 * rho90), round(var, 1)),
+            )
+        ),
+        "Prose: Displayed loads and factor reproduce the wait estimates",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ca2_str = fmt_int(ca2)

@@ -79,7 +79,7 @@ def hardware_roofline_profile(
     precision: str | None = None,
 ) -> RooflineHardwareProfile:
     """Build a source-traced roofline profile from MLSysIM hardware."""
-    peak = hardware.compute.precision_flops.get(precision, hardware.compute.peak_flops) if precision else hardware.compute.peak_flops
+    peak = hardware.peak_for_precision(precision, warn_on_fallback=True) if precision else hardware.compute.peak_flops
     peak_tflops = _quantity_to_float(peak, "TFLOPs/s", 0.0)
     bandwidth_gbs = _quantity_to_float(hardware.memory.bandwidth, "GB/s", 0.0)
     memory_capacity_gb = _quantity_to_float(hardware.memory.capacity, "GB", 0.0)

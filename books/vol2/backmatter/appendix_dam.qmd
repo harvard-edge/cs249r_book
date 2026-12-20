@@ -89,6 +89,10 @@ class DAMTaxonomy:
     check(ex2_util < 10, f"Batch-1 utilization ({ex2_util:.1f}%) unexpectedly high.")
     check(290 < h100_ridge_flop_per_byte < 300, f"H100 ridge point changed: {h100_ridge_flop_per_byte:.1f}")
     check(roof_decode_ratio < 0.01, f"Batch-1 decode roofline fraction ({roof_decode_ratio:.4f}) unexpectedly high.")
+    check(round(ex2_params.to(param).magnitude / 1e9) == 7, "Prose: Seven billion parameters in the decode example")
+    check(ex2_flops_per_pass.to(flop).magnitude == 2 * ex2_params.to(param).magnitude, "Prose: One multiply and one addition per decoded weight")
+    check(ex2_model_size == ex2_params.to(param).magnitude * 2 * byte, "Prose: One FP16 read per weight")
+    check(h100_fp16_peak == h.compute.precision_flops["fp16_dense"], "Prose: Peak must use dense FP16 throughput")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_ridge_str = fmt_arithmetic_intensity(h100_ridge_q, precision=1, commas=False)
@@ -181,7 +185,7 @@ A workload whose arithmetic intensity sits left of $\PeakRate/\Bandwidth$ cannot
 - **Batch size of 1**: Treat this as a warning that latency or launch overhead may matter. For large language model (LLM) decode, batch-1 execution is often memory-bandwidth bound unless traces show dispatch gaps.
 - **Arithmetic intensity below the ridge point** (about `{python} DAMTaxonomy.h100_ridge_str` on H100): The workload is likely memory bound (Data/Machine boundary).
 
-Once these signals identify the bottleneck regime, an optimization pays only when it shortens the iron-law term that dominates. Adding peak FLOP/s to a memory-bound kernel, adding memory bandwidth to a compute-bound kernel, or adding either resource to a latency-bound kernel leaves step time unchanged while wasting engineering effort (@tbl-v2-bottleneck-actions).
+When computation and memory transfers overlap fully, an optimization pays only when it shortens the iron-law term that binds, so adding peak FLOP/s to a memory-bound kernel, adding memory bandwidth to a compute-bound kernel, or adding either resource to a latency-bound kernel leaves step time unchanged while wasting engineering effort (@tbl-v2-bottleneck-actions).
 
 | **If the workload is...** |               **Dominant term**               | **Optimization that works**                                             | **Optimization that is wasted**                           |
 |:--------------------------|:---------------------------------------------:|:------------------------------------------------------------------------|:----------------------------------------------------------|
@@ -262,6 +266,10 @@ class SingleMachineRecap:
     check(min_devices == 35, "2.8 TB divided by the 80 GB H100 nameplate must give 35 devices")
     check(abs(layer_params_ratio - 1) < 0.02, "12 N_L d^2 should match GPT-3 within 2 percent")
     check(abs((train_flops_q / registry_flops_q).to("").magnitude - 1) < 0.01, "6PD should match registry training FLOPs")
+    check(h.interconnect.direction == "per_direction", "Prose: PCIe rate counts one direction")
+    check(round(hbm_pcie_ratio) > 1, "Prose: Displayed PCIe factor must show slower transfers than HBM")
+    check(h.nvlink.direction == "bidirectional_total", "Prose: Halving NVLink assumes a two-way total")
+    check(round(hbm_budget.to(GB).magnitude) == 80, "Prose: H100 nameplate rounds to eighty GB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     hbm_cap_str = fmt_memory_capacity(hbm_cap, precision=0)
@@ -340,7 +348,7 @@ Whether a large model fits in an 80 GB H100 memory bank or must be partitioned a
 
 : **Mixed-Precision Adam Memory per Parameter**: Persistent training state before activations, framework metadata, and communication buffers. The checkpoint omits gradients because a resumed run recomputes them in its first step. {#tbl-appdx-dam-training-state}
 
-For Archetype A, the `{python} SingleMachineRecap.params_b_str`-parameter dense model the chapters use as their running instance, the training state is `{python} SingleMachineRecap.train_state_str` and a resumable checkpoint is `{python} SingleMachineRecap.ckpt_str`. A single H100 offers `{python} SingleMachineRecap.hbm_cap_str` of HBM, so budgeting against that published nameplate capacity requires at least `{python} SingleMachineRecap.min_devices_str` devices for the persistent state alone before a single activation is stored. That floor is why the model state must be partitioned across devices, which @sec-distributed-training-systems develops. Serving the same model needs only the 16-bit weights, `{python} SingleMachineRecap.weights_str`, plus the key-value cache.
+For Archetype A, the `{python} SingleMachineRecap.params_b_str`-parameter dense model the chapters use as their running instance, the training state is `{python} SingleMachineRecap.train_state_str` and a resumable checkpoint is `{python} SingleMachineRecap.ckpt_str`. A single H100 offers `{python} SingleMachineRecap.hbm_cap_str` of HBM, so budgeting against that published nameplate capacity requires at least `{python} SingleMachineRecap.min_devices_str` devices for the persistent state alone before a single activation is stored. That floor is why the model state must be partitioned across devices, which @sec-distributed-training-systems develops. Serving the same model needs the 16-bit weights, `{python} SingleMachineRecap.weights_str`, plus the key-value cache.
 
 Activations are the other large consumer of training memory. The intermediate tensors that the backward pass needs grow with batch size, sequence length, hidden width, and depth, and for long sequences they can exceed the parameter state. **Activation checkpointing**\index{Activation checkpointing!appendix refresher} stores only selected activations and recomputes the rest during the backward pass, trading additional compute for memory.
 
@@ -354,7 +362,7 @@ Every weight contributes one multiply and one add per token, so a forward pass c
 
 $$ \TrainingCompute \approx 6\Parameters \DatasetSize$$ {#eq-appdx-dam-training-flops}
 
-in total. For GPT-3, trained on `{python} SingleMachineRecap.tokens_b_str` billion tokens, @eq-appdx-dam-training-flops gives `{python} SingleMachineRecap.train_flops_str`, within 1 percent of the reported `{python} SingleMachineRecap.registry_flops_str`. The rule omits the attention-score products, which add at most about $\SequenceLength/(6\HiddenDimension)$ to the weight FLOPs, or `{python} SingleMachineRecap.attn_pct_str` for GPT-3 at $\SequenceLength=$ `{python} SingleMachineRecap.seq_len_str`. That fraction stays small while the context is short compared with the hidden width and grows with long contexts.
+in total. For GPT-3, trained on `{python} SingleMachineRecap.tokens_b_str` billion tokens, @eq-appdx-dam-training-flops gives `{python} SingleMachineRecap.train_flops_str`, within 1 percent of the reported `{python} SingleMachineRecap.registry_flops_str`. The rule omits the two attention matrix products that form scores and mix values, which add at most about $\SequenceLength/(6\HiddenDimension)$ to the weight FLOPs, or `{python} SingleMachineRecap.attn_pct_str` for GPT-3 at $\SequenceLength=$ `{python} SingleMachineRecap.seq_len_str`. That fraction stays small while the context is short compared with the hidden width and grows with long contexts.
 
 Serving an autoregressive model has two phases with different physics. *Prefill* processes the whole prompt at once as matrix-matrix products, so its arithmetic intensity is high and it tends to be compute bound. *Decode* generates one token per step for each sequence as matrix-vector products; at batch size 1 it reads every weight to perform two FLOPs per weight, the memory-bound regime that the H100 roofline example quantifies. To avoid recomputing attention over the whole prefix at every step, decode stores each layer's keys and values in a **key-value (KV) cache**\index{KV cache!appendix refresher} of $2 \LayerCount \HiddenDimension\, \ElementStorageSize$ bytes per token for standard multihead attention (where $\ElementStorageSize$ is the storage width per element in bytes), or `{python} SingleMachineRecap.kv_per_token_str` per token for GPT-3 in FP16. Grouped-query attention, which shares each key-value head across several query heads, shrinks the cache by the ratio of query heads to key-value heads (@eq-kv-bytes-per-token). @Sec-appdx-inference-scale-kv-cache-fundamentals-2ccd sizes that cache against device memory.
 
