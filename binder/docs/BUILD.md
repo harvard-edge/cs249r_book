@@ -601,12 +601,12 @@ Once everything is set up, you'll be able to:
 ### Tools and Scripts
 The `binder/tools/scripts/` directory contains supporting automation:
 - **`content/`** - Content and formatting helpers
-- **`images/`** - Image compression and figure helpers
-- **`infrastructure/`** - CI and workflow cleanup scripts
+- **`images/`** - Image background-removal and size-analysis helpers
 - **`maintenance/`** - Baseline regeneration helpers (`regen_captions_baseline.py`, supports `--dry-run`)
-- **`publish/`** - Release and deployment tools
+- **`publish/`** - Release and media-deployment helpers (`extract_figures.py`, `fetch_audio_overviews.py`)
 - **`utilities/`** - Pipe-table alignment utility (`prettify_pipe_tables.py`)
 
+CI workflow and GHCR container cleanup helpers live under [`scripts/infra/`](../../scripts/infra/README.md).
 See [binder/tools/scripts/README.md](../tools/scripts/README.md) or run `./binder/binder --help` to see all available commands.
 
 ---

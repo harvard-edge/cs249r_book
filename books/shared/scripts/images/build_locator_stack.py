@@ -9,7 +9,7 @@ Pure native SVG generator adhering to the Volume IV (Figure 3.7) Design System:
 - Dynamic active-tier and active-chapter "THIS CH" hero cards
 - Strict orthogonal routing for feedback loops and command flows
 
-Usage: python3 binder/tools/scripts/images/build_locator_stack.py [slug ...]
+Usage: python3 books/shared/scripts/images/build_locator_stack.py [slug ...]
 """
 
 import os
@@ -375,6 +375,10 @@ def build(slug):
     return True
 
 if __name__ == "__main__":
+    if "-h" in sys.argv[1:] or "--help" in sys.argv[1:]:
+        print((__doc__ or "").strip())
+        print("\nChapters:", ", ".join(CHAPTERS))
+        sys.exit(0)
     targets = sys.argv[1:] or list(CHAPTERS)
     bad = [s for s in targets if s not in CHAPTERS]
     if bad:

@@ -27,7 +27,7 @@ Contract enforced here:
   • one canonical shape per concept (the "lite" margin form of the body figure)
 
 Usage:
-    from binder.tools.figures.margin.devices import new_fig, ladder, knee, sparkline, roofline, \
+    from books.shared.scripts.margin_figures.devices import new_fig, ladder, knee, sparkline, roofline, \
         ironbar, dam, taxonomy, blast, budget_envelope, sequence_strip, \
         causal_chain, all_to_all_topology, save
     fig, ax = new_fig('hierarchy-ladder')

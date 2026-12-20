@@ -4,7 +4,7 @@
 Volume IV uses two kinds of margin figures in books/vol4/<chapter>/images/svg.
 Generated figures must match the SVG rendered from the chapter's LEGO cells.
 Illustrations redrawn for print have reviewed SHA-256 digests in
-books/config/binder/baselines/reviewed_art.json.
+books/shared/scripts/margin_figures/reviewed_art.json.
 Ordinary regeneration preserves these files. To revise one, compare the new art
 with its chapter and accessible description before updating that digest.
 
@@ -16,12 +16,12 @@ belongs to tools/generate_stack_margin_figures.py.
 
 Usage (from the repository root, with the MLSysIM venv on PATH):
 
-    python3 binder/tools/scripts/margin_figures/generate_margin_figures.py            # generated SVGs
-    python3 binder/tools/scripts/margin_figures/generate_margin_figures.py --chapter 04_nervous
-    python3 binder/tools/scripts/margin_figures/generate_margin_figures.py --only margin_kv_history_memory_ladder
-    python3 binder/tools/scripts/margin_figures/generate_margin_figures.py --preview /tmp/margins   # + PNGs to inspect
-    python3 binder/tools/scripts/margin_figures/generate_margin_figures.py --check     # stale SVG / alt drift / unowned refs
-    python3 binder/tools/scripts/margin_figures/generate_margin_figures.py --list
+    python3 books/shared/scripts/margin_figures/generate_margin_figures.py            # generated SVGs
+    python3 books/shared/scripts/margin_figures/generate_margin_figures.py --chapter 04_nervous
+    python3 books/shared/scripts/margin_figures/generate_margin_figures.py --only margin_kv_history_memory_ladder
+    python3 books/shared/scripts/margin_figures/generate_margin_figures.py --preview /tmp/margins   # + PNGs to inspect
+    python3 books/shared/scripts/margin_figures/generate_margin_figures.py --check     # stale SVG / alt drift / unowned refs
+    python3 books/shared/scripts/margin_figures/generate_margin_figures.py --list
 
 Status of a registered figure:
     placed     referenced from a chapter .column-margin block
@@ -54,8 +54,7 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "mlsysim"))
 
-from binder.cli.core.project_config import resolve_baseline_path  # noqa: E402
-from binder.tools.figures.margin.devices import (  # noqa: E402
+from books.shared.scripts.margin_figures.devices import (  # noqa: E402
     MEM, COMP, DATA, NET, RED, REDFILL, GRID, INK, TIME, MECHANICAL,
     new_fig, ladder, sparkline, budget_envelope, sequence_strip, save, _clean,
 )
@@ -128,7 +127,7 @@ class MarginFigure:
 
 REGISTRY: dict[str, MarginFigure] = {}
 REVIEWED_ART = json.loads(
-    resolve_baseline_path(ROOT, "reviewed_art.json").read_text(encoding="utf-8")
+    (Path(__file__).resolve().parent / "reviewed_art.json").read_text(encoding="utf-8")
 )
 
 
@@ -1069,7 +1068,7 @@ def ch09_bias_drift_sparkline():
 @margin("09_memory", "margin_frozen_transform_chain", "causal-chain",
         sources=("MemoryFrozenTransform.t_loss", ".f_repub", ".tau_max", ".err", ".t_window"))
 def ch09_frozen_transform_chain():
-    from binder.tools.figures.margin.devices import causal_chain
+    from books.shared.scripts.margin_figures.devices import causal_chain
     F = lego("09_memory", "MemoryFrozenTransform")
     t_loss, f_rep = mag(F.t_loss, "millisecond"), mag(F.f_repub, "hertz")
     tau, err, win = mag(F.tau_max, "millisecond"), mag(F.err, "millimeter"), mag(F.t_window, "millisecond")
@@ -1134,7 +1133,7 @@ def ch10_latch_stall_ladder():
 def ch10_wrong_object_chain():
     # The wrong-object premise: a confident grounding to the wrong entity passes
     # every geometric check and fails only at closure. Shape only, no values.
-    from binder.tools.figures.margin.devices import causal_chain
+    from books.shared.scripts.margin_figures.devices import causal_chain
     fig, ax = new_fig("causal-chain")
     causal_chain(ax, labels=("confident\nwrong\nobject", "passes\ngeometric\nchecks", "mug-rated\nsqueeze"),
                  colors=[COMP, NEUTRAL, RED])

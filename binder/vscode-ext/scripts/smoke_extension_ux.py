@@ -190,7 +190,7 @@ def build_cases(repo_root: Path) -> list[Case]:
         Case("fix glossary paths", "./binder/binder fix glossary paths", 120),
         Case("fix images compress", "./binder/binder fix images compress --all --smart-compression", 120),
         Case("fix repo-health", "./binder/binder fix repo-health", 120),
-        Case("publish script help vol1", "bash binder/tools/scripts/publish/mit-press-release.sh --help", 30, allow_nonzero_exit=True),
+        Case("publish script help vol1", "bash books/shared/scripts/mit_press/mit-press-release.sh --help", 30, allow_nonzero_exit=True),
         Case("extract figures help", "python3 binder/tools/scripts/publish/extract_figures.py --help", 30),
     ]
 

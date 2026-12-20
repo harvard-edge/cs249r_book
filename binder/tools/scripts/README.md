@@ -43,29 +43,38 @@ registries, manifests, or review artifacts unless a check/dry-run flag is passed
 | `build_figure_art_index.py` | Index canonical rendered figure assets for local visual authoring and QA. |
 | `build_original_figure_fixture.py` | Build an isolated QA-only chapter fixture for original-art figure checks. |
 | `check_original_figures.py` | Verify original-art endpoints, local SVG references, keys, and print fidelity in chapter builds. |
-| `check_original_convolution.py` | Exercise the convolution checkpoint through shared player controls. |
 | `check_original_player.py` | Synthetic Playwright playback-contract checks for the shared figure player. |
 | `check_original_player_speed.py` | Deterministic browser checks for per-figure playback speed. |
 | `review_original_figure.py` | Record hash-bound original-figure review sign-offs or collect readiness. |
 | `export_figure_animation.py` | Export finite, captioned GIF previews of a shared-player figure's committed states. |
 | `check_static_figure_calcs.py` | Recompute declared toy quantities and provenance checks in static figure additions. |
 | `build_citation_reference_packets.py` | Build per-chapter packets for semantic citation-reference audits. |
-| `extract_epoch_sustainability_data.py` | Extract reproducible Epoch AI compute/energy series and `epoch_sustainability_manifest.json`. |
-| `lint_lego_units.py` | Thin compatibility wrapper forwarding to `binder/cli/checks/lego_units.py`. |
 
 ## Subfolders
 
 | Area | Contents / Documentation |
 | --- | --- |
-| `images/` | [`images/README.md`](images/README.md) — `compress_images.py`, `remove_bg.py`, `build_locator_stack.py`, `analyze_image_sizes.py` |
-| `infrastructure/` | [`infrastructure/README.md`](infrastructure/README.md) — GitHub workflow cleanup and container cleanup helpers |
+| `images/` | [`images/README.md`](images/README.md) — `remove_bg.py`, `analyze_image_sizes.py` |
 | `content/` | Manuscript formatting and editing helpers (`format_div_spacing.py`, `format_python_in_qmd.py`, `format_tables.py`, `section_splitter.py`) |
 | `utilities/` | Pipe-table alignment utility (`prettify_pipe_tables.py`) |
 | `audit/` | [`audit/citation_reference_workflow.md`](audit/citation_reference_workflow.md) — citation-claim audit packet workflow |
 | `maintenance/` | `regen_captions_baseline.py` — regenerate `books/config/binder/baselines/captions_baseline.json` (supports `--dry-run` and `--help`) |
-| `margin_figures/` | `generate_margin_figures.py` — generate margin figures tracked against `books/config/binder/baselines/reviewed_art.json` |
-| `publish/` | `extract_figures.py`, `fetch_audio_overviews.py`, `mit-press-release.sh`, `modify_dev_announcement.py` |
+| `publish/` | `extract_figures.py`, `fetch_audio_overviews.py` |
 | `structure/` | `build_volume_bib.py`, `gen_structure.py` (regenerates `books/shared/STRUCTURE.md`) |
+
+## Relocated Scripts
+
+Cross-site CI helpers, chapter/volume-specific book generators, and GitHub/GHCR operations helpers live outside `binder/tools/scripts/`:
+
+| Former Path | Current Home |
+| --- | --- |
+| `publish/modify_dev_announcement.py` | [`shared/scripts/modify_dev_announcement.py`](../../../shared/scripts/modify_dev_announcement.py) |
+| `publish/mit-press-release.sh` | [`books/shared/scripts/mit_press/mit-press-release.sh`](../../../books/shared/scripts/mit_press/mit-press-release.sh) |
+| `extract_epoch_sustainability_data.py` | [`books/shared/scripts/extract_epoch_sustainability_data.py`](../../../books/shared/scripts/extract_epoch_sustainability_data.py) |
+| `check_original_convolution.py` | [`books/shared/scripts/check_original_convolution.py`](../../../books/shared/scripts/check_original_convolution.py) |
+| `margin_figures/generate_margin_figures.py` | [`books/shared/scripts/margin_figures/generate_margin_figures.py`](../../../books/shared/scripts/margin_figures/generate_margin_figures.py) (with `devices.py` and `reviewed_art.json`) |
+| `images/build_locator_stack.py` | [`books/shared/scripts/images/build_locator_stack.py`](../../../books/shared/scripts/images/build_locator_stack.py) |
+| `infrastructure/` | [`scripts/infra/`](../../../scripts/infra/README.md) |
 
 ## Safe Usage Examples
 
@@ -75,5 +84,5 @@ Run from the repository root and check `--help` / `--dry-run` first:
 python3 binder/tools/scripts/maintenance/regen_captions_baseline.py --help
 python3 binder/tools/scripts/maintenance/regen_captions_baseline.py --dry-run
 python3 binder/tools/scripts/publish/extract_figures.py --help
-./binder/tools/scripts/publish/mit-press-release.sh --help
+bash books/shared/scripts/mit_press/mit-press-release.sh --help
 ```

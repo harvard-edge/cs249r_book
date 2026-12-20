@@ -47,9 +47,9 @@ export const PRECOMMIT_QMD_FILE_FIXERS: PrecommitFileFixer[] = [
 // =============================================================================
 
 export const PUBLISH_ACTIONS: ActionDef[] = [
-  { id: 'mit-press-vol1', label: 'MIT Press Vol1', command: 'bash binder/tools/scripts/publish/mit-press-release.sh --vol1', icon: 'rocket' },
-  { id: 'mit-press-vol2', label: 'MIT Press Vol2', command: 'bash binder/tools/scripts/publish/mit-press-release.sh --vol2', icon: 'rocket' },
-  { id: 'mit-press-vol1-copyedit', label: 'MIT Press Vol1 (Copy-edit)', command: 'bash binder/tools/scripts/publish/mit-press-release.sh --vol1 --copyedit', icon: 'rocket' },
+  { id: 'mit-press-vol1', label: 'MIT Press Vol1', command: 'bash books/shared/scripts/mit_press/mit-press-release.sh --vol1', icon: 'rocket' },
+  { id: 'mit-press-vol2', label: 'MIT Press Vol2', command: 'bash books/shared/scripts/mit_press/mit-press-release.sh --vol2', icon: 'rocket' },
+  { id: 'mit-press-vol1-copyedit', label: 'MIT Press Vol1 (Copy-edit)', command: 'bash books/shared/scripts/mit_press/mit-press-release.sh --vol1 --copyedit', icon: 'rocket' },
   { id: 'extract-figures-vol1', label: 'Extract Figures Vol1', command: './binder/binder info figures --vol1 --format markdown', icon: 'file-media' },
   { id: 'extract-figures-vol2', label: 'Extract Figures Vol2', command: './binder/binder info figures --vol2 --format markdown', icon: 'file-media' },
   { id: 'extract-figures-vol3', label: 'Extract Figures Vol3', command: './binder/binder info figures --vol3 --format markdown', icon: 'file-media' },

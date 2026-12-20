@@ -270,6 +270,7 @@ def test_no_stale_book_paths_and_smoke_script_valid():
         "contains book/",
         "book-prettify-pipe-tables",
         "./binder/binder ${format} reset",
+        "binder/tools/scripts/publish/mit-press-release.sh",
     )
     files_to_scan = [
         *sorted((VSCODE_EXT_DIR / "src").rglob("*.ts")),
@@ -282,6 +283,11 @@ def test_no_stale_book_paths_and_smoke_script_valid():
             if tok in content:
                 hits.append(f"{path.relative_to(REPO_ROOT)}: {tok}")
     assert hits == [], f"Stale VS Code extension strings found: {hits}"
+
+    constants_text = (VSCODE_EXT_DIR / "src" / "constants.ts").read_text(encoding="utf-8")
+    publish_block = _extract_ts_block(constants_text, "PUBLISH_ACTIONS")
+    for script_rel in re.findall(r"command:\s*'bash\s+([^\s']+)", publish_block):
+        assert (REPO_ROOT / script_rel).is_file(), f"Missing PUBLISH_ACTIONS script: {script_rel}"
 
     smoke_script = VSCODE_EXT_DIR / "scripts" / "smoke_extension_ux.py"
     smoke_text = smoke_script.read_text(encoding="utf-8")

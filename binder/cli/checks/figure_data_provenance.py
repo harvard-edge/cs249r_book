@@ -137,6 +137,15 @@ except ImportError:
         from binder.cli.core.project_config import resolve_bib_path, resolve_manifest_path
 
 REPO_SCRIPT_PREFIXES = ("binder/", "shared/", "mlsysim/", "books/", "slides/", "scripts/")
+# Sealed SHA-256 CSV headers in books/datapackage.json and
+# epoch_sustainability_manifest.json record historical generator paths from
+# before the binder/ vs. books/ split; resolve them to their relocated targets
+# without mutating the sealed CSV bytes.
+_RELOCATED_GENERATOR_SCRIPTS: dict[str, str] = {
+    "binder/tools/scripts/extract_epoch_sustainability_data.py": (
+        "books/shared/scripts/extract_epoch_sustainability_data.py"
+    ),
+}
 DATAPACKAGE_REL_PATH = Path("books/datapackage.json")
 
 
@@ -1189,8 +1198,12 @@ def check_csv_file(
             tokens = generator.split()
         for tok in tokens:
             if tok.startswith(REPO_SCRIPT_PREFIXES) and tok.endswith((".py", ".sh", ".R")):
+                resolved_rel = tok
                 script_path = repo_root / tok
-                if not script_path.exists():
+                if not script_path.is_file():
+                    resolved_rel = _RELOCATED_GENERATOR_SCRIPTS.get(tok, tok)
+                    script_path = repo_root / resolved_rel
+                if not script_path.is_file():
                     violations.append(
                         ProvenanceViolation(
                             file=rel,
@@ -1214,7 +1227,7 @@ def check_csv_file(
                                 code="series_missing_generator_script",
                                 message=(
                                     f"{csv_path.name} names generator script '{tok}', "
-                                    f"but '{tok}' does not reference '{csv_path.name}'."
+                                    f"but '{resolved_rel}' does not reference '{csv_path.name}'."
                                 ),
                                 context=f"# Generator: {generator}",
                                 suggestion="Reference the actual script that writes this CSV, not an unrelated script.",
@@ -1660,7 +1673,7 @@ def check_datapackage(
                                 ),
                                 context=epoch_receipt_rel,
                                 suggestion=(
-                                    "Re-run binder/tools/scripts/extract_epoch_sustainability_data.py "
+                                    "Re-run books/shared/scripts/extract_epoch_sustainability_data.py "
                                     "instead of hand-editing scripted CSV outputs."
                                 ),
                             )

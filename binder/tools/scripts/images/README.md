@@ -4,12 +4,11 @@ Scripts for compressing, analyzing, and generating images in MLSysBook. For rout
 
 ## Image Processing
 
-- `compress_images.py` — Compress images to reduce file size (also invoked by `./binder/binder fix images compress`).
 - `remove_bg.py` — Remove backgrounds from raster images.
 
 ## Figure Generation
 
-- `build_locator_stack.py` — Regenerate the Volume IV chapter locator stack figures (`fig_locator.svg`); requires `lualatex` and `pdftocairo`.
+- Volume IV chapter locator stack generation moved to [`books/shared/scripts/images/build_locator_stack.py`](../../../../books/shared/scripts/images/build_locator_stack.py).
 
 ## Analysis
 

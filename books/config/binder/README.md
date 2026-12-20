@@ -21,9 +21,14 @@ separation and verifies every path declared in `binder.yaml`.
 | File | Binder check(s) that read it | How to edit or verify |
 | --- | --- | --- |
 | `rules/abbreviations.yaml` | `./binder/binder check prose --scope abbreviation-first-use` | Edit `exempt_baselines` or `canonical_expansions` directly; verify with `./binder/binder check prose --scope abbreviation-first-use`. |
+| `rules/bib_terms.yaml` | `./binder/binder check bib --scope key-content` and `--scope key-year` | Edit `corporate_author_tokens` or `standards_key_prefixes`; verify with `./binder/binder check bib --scope key-content --scope key-year`. |
 | `rules/concept_terms.yaml` | `./binder/binder check prose --scope concept-caps` | Edit concept terms directly; verify with `./binder/binder check prose --scope concept-caps`. |
 | `rules/footnote_caps_allowlist.txt` | `./binder/binder check footnotes --scope capitalization` | Add one footnote ID per line (without `[^` / `]`) for intentional lowercase starts; verify with `./binder/binder check footnotes --scope capitalization`. |
-| `rules/heading_rules.yaml` | `./binder/binder check headers --scope case` and `./binder/binder headings` | Edit acronyms, proper nouns, or exemptions directly; preview changes with `./binder/binder headings dry-run`. |
+| `rules/heading_rules.yaml` | `./binder/binder check headers --scope case`, `markup --scope callout-title-case`, and `./binder/binder headings` | Edit acronyms, proper nouns, or exemptions directly; preview changes with `./binder/binder headings dry-run`. |
+| `rules/index_allowlist.yaml` | `./binder/binder check index --scope anti-patterns` and `./binder/binder check prose --scope sentence-start` | Edit `index_lowercase_ok`, `index_generic_bare`, `index_parenthetical_ok`, or `prose_lowercase_ok`; verify with `./binder/binder check index --scope anti-patterns` and `./binder/binder check prose --scope sentence-start`. |
+| `rules/mitpress_terms.yaml` | `./binder/binder check prose --scope spelling-dict` and `./binder/binder format mitpress-terms` | Edit `spelling_terms`, `case_terms`, or `exempt_patterns`; verify with `./binder/binder check prose --scope spelling-dict`. |
+| `rules/spelling_prose_allowlist.txt` | `./binder/binder check spelling --scope prose` | Add one lowercase term per line (matched case-insensitively against `aspell`); verify with `./binder/binder check spelling --scope prose --path <file>`. |
+| `rules/spelling_tikz_allowlist.txt` | `./binder/binder check spelling --scope tikz` | Add one lowercase TikZ macro or label term per line (matched case-insensitively against `aspell`); verify with `./binder/binder check spelling --scope tikz`. |
 | `rules/unit_token_allowlist.txt` | `./binder/binder check numbers --scope unit-spacing` | Add one case-sensitive whole-word token per line for non-unit alphanumeric identifiers (for example `2D`, `L1`); verify with `./binder/binder check numbers --scope unit-spacing`. |
 
 ## Ratchet Baselines and Accept-Lists (`baselines/`)
@@ -43,15 +48,26 @@ without editorial review.
 | `baselines/lego_units_baseline.json` | `./binder/binder check code --scope lego-units` | Shrink after fixing warnings via `python3 binder/cli/checks/lego_units.py --write-baseline books/config/binder/baselines/lego_units_baseline.json`. |
 | `baselines/notation_strict_baseline.json` | `./binder/binder check notation --scope strict` | Currently zero debt (only `_description` metadata). Keep empty; register or apply macros (`./binder/binder notation report <file>`). |
 | `baselines/registry_migration_manifest.json` | `./binder/binder check registry` (`tests`, `sources`) and `test_no_legacy_constant_refs.py` | Regenerate after `mlsysim` registry updates with `python3 binder/tools/audit/generate_registry_migration_manifest.py`. |
-| `baselines/reviewed_art.json` | `binder/tools/scripts/margin_figures/generate_margin_figures.py` | Update SHA-256 digests only after visually inspecting regenerated margin figures. |
 | `baselines/scaffold_citation_baseline.json` | `./binder/binder check refs --scope scaffold-citations` | Currently `"allowed": []` (zero debt). Keep empty; move citations out of Purpose, learning objectives, and takeaways. |
+
+Margin-figure art review digests (`reviewed_art.json`) now live beside
+[`books/shared/scripts/margin_figures/generate_margin_figures.py`](../../shared/scripts/margin_figures/generate_margin_figures.py).
 
 ## Pre-Commit Escalation
 
 Changes under `books/config/binder/` automatically trigger the matching
 pre-commit hooks: `binder.yaml`, `rules/*`, and content baselines trigger
 `book-check-all` (via `StagedPartition` escalation in
-`binder/cli/commands/_precommit_runner.py`), and `bib_lint*_baseline.json`
-triggers `book-check-bib`. (`epubcheck-baseline.json` is enforced in CI and
-during `build epub` post-flight via
-`./binder/binder check epub --scope epubcheck --baseline ...`.)
+`binder/cli/commands/_precommit_runner.py`), and `bib_lint*_baseline.json` or
+`rules/bib_terms.yaml` triggers `book-check-bib`. Notes on scope routing:
+
+- `rules/spelling_prose_allowlist.txt` and `rules/spelling_tikz_allowlist.txt`
+  back opt-in (`default=False`) `./binder/binder check spelling` scopes, so
+  editing them sets their `StagedPartition` flags without invoking `aspell`
+  during default pre-commit (verify explicitly with
+  `./binder/binder check spelling --scope prose` or `--scope tikz`).
+- `books/config/shared/base/custom-numbered-blocks.yml` also triggers
+  `book-check-all` and escalates `markup:callouts` and `refs:callout-ref-form`
+  across all chapters whenever callout classes or reference prefixes change.
+- `baselines/epubcheck-baseline.json` is enforced in CI and during `build epub`
+  post-flight via `./binder/binder check epub --scope epubcheck --baseline ...`.

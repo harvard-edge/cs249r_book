@@ -36,7 +36,7 @@ socratiq/         SocratiQ AI learning widget
 shared/           assets several sites use: brand styles, navbar and footer config,
                   redirects, cross-site scripts, the release pill
 docs/             repository-level docs: this file, CI variables, versioning
-scripts/          standalone utilities outside the binder CLI (versioning, cross-reference audits, release smoke tests)
+scripts/          standalone utilities outside the binder CLI (versioning, CI/container infra cleanup, release smoke tests)
 README/           translated READMEs
 .github/          workflows, workflow scripts, issue templates, the dev landing page
 ```

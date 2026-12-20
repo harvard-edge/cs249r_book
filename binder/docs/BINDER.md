@@ -508,7 +508,7 @@ See [BUILD.md](BUILD.md) and [ARCHITECTURE.md](ARCHITECTURE.md) for full build w
 | `doctor` | Tooling health check |
 | `help` / `--help` / `-h` | Command reference |
 
-**Note:** `publish` is not a Binder subcommand. Release publishing uses GitHub Actions (`.github/workflows/book-publish-live.yml`) and scripts under `binder/tools/scripts/publish/`.
+**Note:** `publish` is not a Binder subcommand. Release publishing uses GitHub Actions (`.github/workflows/book-publish-live.yml`), scripts under `binder/tools/scripts/publish/`, and MIT Press submission helpers under `books/shared/scripts/mit_press/`.
 
 ---
 
@@ -539,7 +539,7 @@ Book build outputs land under `books/_build/`, which is gitignored (layout table
 
 ## Publishing
 
-Release publishing is **not** a Binder subcommand. Production releases run through GitHub Actions (`.github/workflows/book-publish-live.yml`) and helper scripts under `binder/tools/scripts/publish/`. For pre-release verification, use `./binder/binder release --dry-run`.
+Release publishing is **not** a Binder subcommand. Production releases run through GitHub Actions (`.github/workflows/book-publish-live.yml`), helper scripts under `binder/tools/scripts/publish/`, and MIT Press submission helpers under `books/shared/scripts/mit_press/`. For pre-release verification, use `./binder/binder release --dry-run`.
 
 ## Advanced Features
 

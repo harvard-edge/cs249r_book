@@ -2,6 +2,16 @@
 
 Scripts and generated files for MIT Press submission.
 
+## Release PDF Builder
+
+`mit-press-release.sh` builds regular or double-spaced copy-edit PDFs for Volume I or Volume II from the repository root:
+
+```bash
+bash books/shared/scripts/mit_press/mit-press-release.sh --help
+bash books/shared/scripts/mit_press/mit-press-release.sh --vol1
+bash books/shared/scripts/mit_press/mit-press-release.sh --vol1 --copyedit
+```
+
 ## Figure List Generator
 
 Extracts figure metadata from QMD source files and combines it with the

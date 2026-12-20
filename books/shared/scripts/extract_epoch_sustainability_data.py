@@ -38,7 +38,7 @@ EPOCH_PAGE_URL = "https://epoch.ai/data/notable-ai-models"
 COMPUTE_START_DATE = "2012-01-01"
 ENERGY_START_DATE = "2016-01-01"
 PEAK_PRODUCT_WARNING = "cannot multiply the hardware quantity by training time"
-GENERATOR_CMD = "python3 binder/tools/scripts/extract_epoch_sustainability_data.py --download"
+GENERATOR_CMD = "python3 books/shared/scripts/extract_epoch_sustainability_data.py --download"
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_ENERGY_OUT = REPO_ROOT / "books/vol2/15_sustainable_ai/data/notable_model_training_energy.csv"
@@ -534,7 +534,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cmd_args = [
         "python3",
-        "binder/tools/scripts/extract_epoch_sustainability_data.py",
+        "books/shared/scripts/extract_epoch_sustainability_data.py",
         "--download" if args.download else f"--input {args.input.name if args.input else ''}".strip(),
     ]
     if args.write_compute_csv:

@@ -437,6 +437,33 @@ def test_rejects_auxiliary_orphan_parking_and_unrelated_generator(tmp_path: Path
     }
 
 
+def test_relocated_generator_script_resolves_and_still_validates_target(tmp_path: Path):
+    historical_path = "binder/tools/scripts/extract_epoch_sustainability_data.py"
+    relocated_path = fdp._RELOCATED_GENERATOR_SCRIPTS[historical_path]
+    csv_with_historical_generator = VALID_V1_CSV.replace(
+        "# Method: transcribed (manual extraction of Table 2 rows)\n",
+        f"# Method: scripted (generated)\n# Generator: python3 {historical_path} --download\n",
+    )
+    repo_root, _, csv_path = _make_mini_repo(tmp_path, csv_content=csv_with_historical_generator)
+
+    # Fails if the relocated target script does not exist on disk
+    assert "series_missing_generator_script" in {
+        v.code for v in fdp.check_csv_file(csv_path, repo_root=repo_root)
+    }
+
+    # Fails if the relocated target exists but does not reference the CSV filename
+    relocated_script = repo_root / relocated_path
+    relocated_script.parent.mkdir(parents=True, exist_ok=True)
+    relocated_script.write_text("# does not mention target csv\n", encoding="utf-8")
+    assert "series_missing_generator_script" in {
+        v.code for v in fdp.check_csv_file(csv_path, repo_root=repo_root)
+    }
+
+    # Resolves cleanly once the relocated target references the CSV filename
+    relocated_script.write_text('OUT_CSV = "books/vol1/01_intro/data/demo.csv"\n', encoding="utf-8")
+    assert fdp.check_csv_file(csv_path, repo_root=repo_root) == []
+
+
 def test_blocks_qmd_direct_readers_dynamic_load_series_and_stray_datasets(tmp_path: Path):
     repo_root, qmd, _ = _make_mini_repo(tmp_path)
     _seal_initial(repo_root)
