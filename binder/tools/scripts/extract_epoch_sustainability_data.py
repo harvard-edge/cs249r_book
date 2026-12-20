@@ -43,7 +43,22 @@ GENERATOR_CMD = "python3 binder/tools/scripts/extract_epoch_sustainability_data.
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_ENERGY_OUT = REPO_ROOT / "books/vol2/15_sustainable_ai/data/notable_model_training_energy.csv"
 DEFAULT_COMPUTE_CSV = REPO_ROOT / "books/vol2/01_introduction/data/notable_model_training_runs.csv"
-DEFAULT_MANIFEST_OUT = REPO_ROOT / "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json"
+
+
+def _default_manifest_out() -> Path:
+    """Resolve the Epoch sustainability manifest path from ``binder.yaml`` with safe fallback."""
+    fallback = REPO_ROOT / "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json"
+    try:
+        if str(REPO_ROOT) not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT))
+        from binder.cli.core.project_config import resolve_manifest_path
+
+        return resolve_manifest_path(REPO_ROOT, "epoch_sustainability_manifest", for_write=True)
+    except Exception:
+        return fallback
+
+
+DEFAULT_MANIFEST_OUT = _default_manifest_out()
 
 
 def _sha256_bytes(data: bytes) -> str:

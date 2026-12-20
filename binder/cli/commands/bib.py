@@ -25,14 +25,48 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from ..core.bib_mechanical import run_mechanical_fixes
-from ..core.cli_args import (
-    add_volume_flags,
-    canonical_volumes,
-    parse_exit_ok,
-    selected_volumes,
-)
-from ..core.discovery import display_path, qmd_files_under
+try:
+    from ..core.bib_mechanical import run_mechanical_fixes
+    from ..core.cli_args import (
+        add_volume_flags,
+        canonical_volumes,
+        parse_exit_ok,
+        selected_volumes,
+    )
+    from ..core.discovery import display_path, qmd_files_under
+    from ..core.project_config import resolve_bib_path
+except ImportError:  # pragma: no cover - alternate import layouts
+    try:
+        from core.bib_mechanical import run_mechanical_fixes
+        from core.cli_args import (
+            add_volume_flags,
+            canonical_volumes,
+            parse_exit_ok,
+            selected_volumes,
+        )
+        from core.discovery import display_path, qmd_files_under
+        from core.project_config import resolve_bib_path
+    except ImportError:
+        from binder.cli.core.bib_mechanical import run_mechanical_fixes
+        from binder.cli.core.cli_args import (
+            add_volume_flags,
+            canonical_volumes,
+            parse_exit_ok,
+            selected_volumes,
+        )
+        from binder.cli.core.discovery import display_path, qmd_files_under
+        from binder.cli.core.project_config import resolve_bib_path
+
+
+def _import_bib_gateway():
+    try:
+        from ..core import bib_gateway
+    except ImportError:
+        try:
+            from core import bib_gateway
+        except ImportError:
+            from binder.cli.core import bib_gateway
+    return bib_gateway
 
 console = Console()
 
@@ -101,7 +135,11 @@ class BibCommand:
         parser.add_argument("--author", default=None, help="Custom author override for --url")
         parser.add_argument("--year", default=None, help="Custom year override for --url")
         parser.add_argument("--venue", default=None, help="Custom venue override for --url")
-        parser.add_argument("--inbox", default="bibs/inbox.bib", help="Inbox path for 'ingest' subcommand")
+        parser.add_argument(
+            "--inbox",
+            default=None,
+            help="Inbox path for 'ingest' subcommand (defaults to project.bibliography.inbox in binder.yaml)",
+        )
 
         try:
             # Pre-commit appends filenames after the hook entry, so the public
@@ -633,7 +671,7 @@ class BibCommand:
         dry_run: bool = False,
     ) -> bool:
         """Authenticate, format, and seal a new reference into the master bibliography."""
-        from cli.core import bib_gateway
+        bib_gateway = _import_bib_gateway()
 
         repo = self.config_manager.root_dir
         console.print("[bold cyan]Resolving reference via authoritative gateway...[/bold cyan]")
@@ -713,7 +751,7 @@ class BibCommand:
         """
         import json as _json
 
-        from cli.core import bib_gateway
+        bib_gateway = _import_bib_gateway()
 
         if not key or not note:
             console.print("[red]Error:[/red] reseal needs --key and --note (what was edited after the seal).")
@@ -721,19 +759,23 @@ class BibCommand:
 
         repo = self.config_manager.root_dir
         record = {}
-        manifest_path = repo / "bibs" / "manifest.json"
+        manifest_path = resolve_bib_path("manifest", repo)
         if manifest_path.is_file():
             record = _json.loads(manifest_path.read_text(encoding="utf-8")).get(key) or {}
         details = record.get("details") or {}
 
+        bib_path = resolve_bib_path("master", repo)
+        if not bib_path.is_file():
+            console.print(f"[red]Error:[/red] master bibliography not found at {bib_path}.")
+            return False
         entry_fields: Dict[str, str] = {}
-        bib_text = (repo / "bibs" / "references.bib").read_text(encoding="utf-8")
+        bib_text = bib_path.read_text(encoding="utf-8")
         for entry in bib_gateway.bib_parser.parse_bib(bib_text)[0]:
             if entry.key == key:
                 entry_fields = {n: (entry.get(n).value if entry.get(n) else "") for n in ("doi", "url")}
                 break
         if not entry_fields:
-            console.print(f"[red]Error:[/red] @{{{key}}} not found in bibs/references.bib.")
+            console.print(f"[red]Error:[/red] @{{{key}}} not found in {bib_path.name}.")
             return False
 
         if not (doi or arxiv or url):
@@ -772,12 +814,16 @@ class BibCommand:
     # Ingest (staging inbox)
     # ------------------------------------------------------------------
 
-    def _run_ingest(self, inbox: str = "bibs/inbox.bib", dry_run: bool = False) -> bool:
+    def _run_ingest(self, inbox: Optional[str] = None, dry_run: bool = False) -> bool:
         """Scan staging inbox file, authenticate each entry online, promote verified entries."""
-        from cli.core import bib_gateway
+        bib_gateway = _import_bib_gateway()
 
         repo = self.config_manager.root_dir
-        inbox_path = repo / inbox
+        if inbox:
+            p = Path(inbox)
+            inbox_path = p if p.is_absolute() else repo / p
+        else:
+            inbox_path = resolve_bib_path("inbox", repo)
         if not inbox_path.is_file():
             console.print(f"[yellow]Inbox file not found: {inbox_path}[/yellow]")
             return True

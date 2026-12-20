@@ -5,9 +5,9 @@ Enforces the canonical schema and formatting rules documented in
 the project prose style guide §5 Bibliography Hygiene.
 
 Usage:
-    python3 binder/tools/bib_lint.py <file.bib> [--check|--fix|--report]
-    python3 binder/tools/bib_lint.py --all [--check|--fix|--report]
-    ./binder/binder check bib
+    python3 binder/cli/checks/bib_lint.py <file.bib> [--check|--fix|--report]
+    python3 binder/cli/checks/bib_lint.py --all [--check|--fix|--report]
+    ./binder/binder check bib --scope hygiene
 
 Modes:
     --check   Exit 1 if any violations found; no output rewrites.
@@ -72,18 +72,18 @@ from pathlib import Path
 # blocks the commit. The baseline is regenerated via --baseline /
 # --style-baseline mode and committed to the repo so it's auditable.
 try:
-    from ..core.project_config import resolve_baseline_path
+    from ..core.project_config import resolve_baseline_path, resolve_bib_path
 except ImportError:
     try:
-        from core.project_config import resolve_baseline_path
+        from core.project_config import resolve_baseline_path, resolve_bib_path
     except ImportError:
         try:
-            from binder.cli.core.project_config import resolve_baseline_path
+            from binder.cli.core.project_config import resolve_baseline_path, resolve_bib_path
         except ImportError:
             _cli_dir = str(Path(__file__).resolve().parents[1])
             if _cli_dir not in sys.path:
                 sys.path.insert(0, _cli_dir)
-            from core.project_config import resolve_baseline_path
+            from core.project_config import resolve_baseline_path, resolve_bib_path
 
 BOOK_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = BOOK_DIR.parent
@@ -104,18 +104,24 @@ def baseline_file_key(path: str | Path, repo_root: Path | None = None) -> str:
     return p.as_posix()
 
 
+def _master_bib_rel(repo_root: Path | None = None) -> str:
+    root = (repo_root or REPO_ROOT).resolve()
+    return baseline_file_key(resolve_bib_path("master", root), root)
+
+
 def load_baseline() -> set[tuple[str, str, str]]:
     """Load the baseline allow-list as a set of (file, key, rule) tuples."""
     if not ALLOW_LIST_PATH.exists():
         return set()
     data = json.loads(ALLOW_LIST_PATH.read_text())
+    master_rel = _master_bib_rel()
     base = set()
     for e in data.get("allowed", []):
         f = e["file"]
         base.add((f, e["key"], e["rule"]))
         if f == "books/references.bib":
-            base.add(("bibs/references.bib", e["key"], e["rule"]))
-        elif f == "bibs/references.bib":
+            base.add((master_rel, e["key"], e["rule"]))
+        elif f == master_rel:
             base.add(("books/references.bib", e["key"], e["rule"]))
     return base
 
@@ -125,13 +131,14 @@ def load_style_baseline() -> set[tuple[str, str, str]]:
     if not STYLE_ALLOW_LIST_PATH.exists():
         return set()
     data = json.loads(STYLE_ALLOW_LIST_PATH.read_text())
+    master_rel = _master_bib_rel()
     base = set()
     for e in data.get("allowed", []):
         f = e["file"]
         base.add((f, e["key"], e["rule"]))
         if f == "books/references.bib":
-            base.add(("bibs/references.bib", e["key"], e["rule"]))
-        elif f == "bibs/references.bib":
+            base.add((master_rel, e["key"], e["rule"]))
+        elif f == master_rel:
             base.add(("books/references.bib", e["key"], e["rule"]))
     return base
 
@@ -154,8 +161,8 @@ def save_baseline(violations: list[tuple[str, "Violation"]]) -> None:
                 "description": (
                     "bib_lint allow-list: pre-existing violations grandfathered "
                     "at the time of the baseline. New violations NOT in this file "
-                    "will block commits. Regenerate via: "
-                    "python3 binder/tools/bib_lint.py --all --baseline"
+                    "will block commits (`./binder/binder check bib --scope hygiene`). "
+                    "Regenerate via: python3 binder/cli/checks/bib_lint.py --all --baseline"
                 ),
                 "generated": "2026-04-08",
                 "allowed": entries,
@@ -190,10 +197,10 @@ def save_style_baseline(violations: list[tuple[str, "Violation"]]) -> None:
                     "bib_lint style allow-list: pre-existing warning/info "
                     "metadata debt grandfathered when the Binder bib style "
                     "ratchet was enabled. New warning/info issues NOT in this "
-                    "file will block `./binder/binder check bib` with actionable "
-                    "suggestions. Regenerate only after reviewing or accepting "
-                    "current debt via: python3 binder/tools/bib_lint.py --all "
-                    "--style-baseline"
+                    "file will block `./binder/binder check bib --scope style` with "
+                    "actionable suggestions. Regenerate only after reviewing or "
+                    "accepting current debt via: "
+                    "python3 binder/cli/checks/bib_lint.py --all --style-baseline"
                 ),
                 "generated": "2026-06-14",
                 "allowed": entries,

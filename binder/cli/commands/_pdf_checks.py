@@ -55,6 +55,14 @@ except ImportError:
             load_pdf_chapter_map,
         )
 
+try:
+    from ..core.project_config import resolve_volume_names, resolve_volume_pdf
+except ImportError:
+    try:
+        from core.project_config import resolve_volume_names, resolve_volume_pdf
+    except ImportError:
+        from binder.cli.core.project_config import resolve_volume_names, resolve_volume_pdf
+
 XREF_KINDS = r"(?:sec|fig|tbl|eq|lst|algo?)"
 RESIDUAL_XREF = re.compile(rf"\?@({XREF_KINDS}-[\w.-]+)")
 BARE_XREF = re.compile(rf"(?<![?\w])@({XREF_KINDS}-[\w.-]+)")
@@ -515,16 +523,16 @@ def scan_build_log(log_path: Path | None) -> list[PdfIssue]:
     tex_path = None
     if log_path:
         # Try the common names for the generated .tex alongside the log
-        for candidate in (
-            log_path.with_suffix(".tex"),
-            log_path.parent / "Machine-Learning-Systems-Vol1.tex",
-            log_path.parent / "Machine-Learning-Systems-Vol2.tex",
-        ):
+        tex_candidates = [log_path.with_suffix(".tex")] + [
+            log_path.parent / Path(resolve_volume_pdf(vol)).with_suffix(".tex").name
+            for vol in resolve_volume_names()
+        ]
+        for candidate in tex_candidates:
             if candidate.is_file():
                 tex_path = candidate
                 break
     if tex_path and tex_path.is_file():
-        cover_re = re.compile(r"vol[12]/([^/]+)/images/png/cover_")
+        cover_re = re.compile(r"vol[1-4]/([^/]+)/images/png/cover_")
         try:
             for i, line in enumerate(tex_path.read_text(errors="replace").splitlines(), 1):
                 m = cover_re.search(line)

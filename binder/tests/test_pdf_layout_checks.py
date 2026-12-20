@@ -10,6 +10,9 @@ and are exercised indirectly here only where they intersect severity handling.
 """
 
 from pathlib import Path
+import shutil
+
+import pytest
 
 from binder.cli.commands._pdf_checks import (
     PdfCheckItem,
@@ -1177,6 +1180,7 @@ def test_volume_verification_uses_preserved_log_without_explicit_argument(tmp_pa
     assert any(issue.code == "missing-glyph" for issue in result.issues)
 
 
+@pytest.mark.skipif(not shutil.which("quarto"), reason="Quarto CLI is required")
 def test_inline_code_wrap_preserves_escaping_and_html_literal_text():
     import html
     import re
@@ -1232,6 +1236,7 @@ def test_build_postflight_does_not_substitute_console_output_for_latex_log(tmp_p
     assert not command._postflight_pdf_validation("vol2", log_path=console_log)
 
 
+@pytest.mark.skipif(not shutil.which("lualatex"), reason="lualatex is required")
 def test_unnumbered_chapter_preserves_objects_and_numbered_chapter_resets_them(tmp_path):
     import subprocess
 

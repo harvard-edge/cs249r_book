@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import List, Optional, Dict, Any
 from rich.console import Console
 
+from .project_config import resolve_volume_names
 from .qmd import iter_qmd_files
 
 console = Console()
@@ -28,7 +29,8 @@ def discover_volumes(book_dir: Path) -> List[str]:
     as well as standalone named volumes like ``tinytorch``. Sorts volume names
     numerically (e.g., vol1, vol2, vol3, vol4), followed by non-numeric volumes.
     If the directory does not exist or yields no volume folders, returns the
-    canonical default list (``["vol1", "vol2", "vol3", "vol4"]``).
+    configured default list from ``books/config/binder/binder.yaml`` (or
+    ``["vol1", "vol2", "vol3", "vol4"]`` when absent).
 
     Args:
         book_dir: Path to the books root directory containing volume folders.
@@ -37,7 +39,7 @@ def discover_volumes(book_dir: Path) -> List[str]:
         Sorted list of volume directory names.
     """
     if not book_dir.exists():
-        return ["vol1", "vol2", "vol3", "vol4"]
+        return resolve_volume_names(book_dir)
     vols = [
         d.name for d in book_dir.iterdir()
         if d.is_dir() and re.match(r"^vol\d+$", d.name)
@@ -45,7 +47,7 @@ def discover_volumes(book_dir: Path) -> List[str]:
     if (book_dir / "tinytorch").is_dir():
         vols.append("tinytorch")
     if not vols:
-        return ["vol1", "vol2", "vol3", "vol4"]
+        return resolve_volume_names(book_dir)
     return sorted(
         vols,
         key=lambda v: (0, int(v[3:])) if v.startswith("vol") and v[3:].isdigit() else (1, v)
@@ -87,8 +89,8 @@ def display_path(path: Path, base: Path) -> str:
         return str(path)
 
 
-# Default volume directories; dynamic discovery should be preferred via ChapterDiscovery or discover_volumes()
-VOLUME_DIRS = ["vol1", "vol2", "vol3", "vol4"]
+# Default volume directories from binder.yaml; dynamic discovery should be preferred via ChapterDiscovery or discover_volumes()
+VOLUME_DIRS = resolve_volume_names()
 
 # Shared content directory (sibling to vol1/, vol2/ under contents/)
 SHARED_DIR = "shared"

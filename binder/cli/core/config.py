@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Sequence
 from rich.console import Console
 from .discovery import VOLUME_DIRS, discover_volumes
+from .project_config import resolve_books_dir
 from .volume_index import volume_index_bytes, write_volume_index
 
 console = Console()
@@ -109,14 +110,30 @@ class ConfigManager:
         # this lived at books/ with the volumes under contents/,
         # and books/ held a second, drifting copy that fed nothing. See
         # docs/REPO_LAYOUT.md.
-        if (self.root_dir / "books" / "config").exists():
-            # Running from the repository root
+        try:
+            configured_books = resolve_books_dir(self.root_dir)
+        except Exception:
+            configured_books = self.root_dir / "books"
+
+        try:
+            configured_parent_books = resolve_books_dir(self.root_dir.parent)
+        except Exception:
+            configured_parent_books = self.root_dir.parent / "books"
+
+        if (configured_books / "config").exists():
+            # Running from the repository root (or configured books_dir via binder.yaml)
+            self.book_dir = configured_books
+        elif (self.root_dir / "books" / "config").exists():
+            # Running from the repository root (default fallback)
             self.book_dir = self.root_dir / "books"
         elif (self.root_dir / "config").exists() and (self.root_dir / "vol1").exists():
             # Already inside books/
             self.book_dir = self.root_dir
-        elif (self.root_dir.parent / "books" / "config").exists():
+        elif (configured_parent_books / "config").exists():
             # Running from a sibling directory such as binder/
+            self.book_dir = configured_parent_books
+        elif (self.root_dir.parent / "books" / "config").exists():
+            # Running from a sibling directory such as binder/ (default fallback)
             self.book_dir = self.root_dir.parent / "books"
         else:
             # Fallback
@@ -126,6 +143,12 @@ class ConfigManager:
         # mlsysim/), so normalize it when binder runs from books/ or binder/.
         if self.book_dir.name == "books" and self.book_dir != self.root_dir / "books":
             self.root_dir = self.book_dir.parent
+        elif (
+            self.book_dir == configured_parent_books
+            and self.book_dir != self.root_dir
+            and self.book_dir.parent == self.root_dir.parent.resolve()
+        ):
+            self.root_dir = self.root_dir.parent
 
         # Configuration file paths (default to vol1 configs since combined configs don't exist)
         self.html_config = self.get_volume_config("vol1", "html")

@@ -129,16 +129,15 @@ NOT_A_CITEKEY_RE = re.compile(
     r"^(fig|sec|tbl|eq|lst|thm|def|dfn|pri|nbk|exm|exmp|cs|ws|chk|psp|lhs)-", re.IGNORECASE
 )
 try:
-    from ..core.project_config import resolve_manifest_path
+    from ..core.project_config import resolve_bib_path, resolve_manifest_path
 except ImportError:
     try:
-        from core.project_config import resolve_manifest_path
+        from core.project_config import resolve_bib_path, resolve_manifest_path
     except ImportError:
-        from binder.cli.core.project_config import resolve_manifest_path
+        from binder.cli.core.project_config import resolve_bib_path, resolve_manifest_path
 
 REPO_SCRIPT_PREFIXES = ("binder/", "shared/", "mlsysim/", "books/", "slides/", "scripts/")
 DATAPACKAGE_REL_PATH = Path("books/datapackage.json")
-EPOCH_RECEIPT_REL_PATH = Path("books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json")
 
 
 @dataclass(frozen=True)
@@ -197,7 +196,7 @@ def _is_book_csv(csv_path: Path, repo_root: Path) -> bool:
 
 
 def _load_bib_context(repo_root: Path) -> BibVerificationContext:
-    manifest_path = repo_root / "bibs" / "manifest.json"
+    manifest_path = resolve_bib_path("manifest", repo_root)
     manifest: dict[str, dict[str, Any]] = {}
     has_manifest = manifest_path.is_file()
     if has_manifest:
@@ -230,7 +229,7 @@ def _bib_text_and_keys(vol_name: str | None, repo_root: Path, ctx: BibVerificati
     candidates: list[Path] = []
     if vol_name:
         candidates.append(repo_root / "books" / f"references-{vol_name}.bib")
-    candidates.extend([repo_root / "books" / "references.bib", repo_root / "bibs" / "references.bib"])
+    candidates.extend([repo_root / "books" / "references.bib", resolve_bib_path("master", repo_root)])
     for cand in candidates:
         if cand.exists():
             resolved = cand.resolve()
@@ -1631,6 +1630,7 @@ def check_datapackage(
 
     # Cross-verify upstream extraction receipt manifests when present
     epoch_receipt_path = resolve_manifest_path(repo_root, "epoch_sustainability_manifest")
+    epoch_receipt_rel = _rel(epoch_receipt_path, repo_root)
     if check_orphans and epoch_receipt_path.is_file():
         try:
             receipt = json.loads(epoch_receipt_path.read_text(encoding="utf-8"))
@@ -1656,9 +1656,9 @@ def check_datapackage(
                                 code="series_receipt_mismatch",
                                 message=(
                                     f"{disk_file.name} SHA-256 ({actual_sha[:12]}...) disagrees with "
-                                    f"{EPOCH_RECEIPT_REL_PATH} ({out_sha[:12]}...)."
+                                    f"{epoch_receipt_rel} ({out_sha[:12]}...)."
                                 ),
-                                context=str(EPOCH_RECEIPT_REL_PATH),
+                                context=epoch_receipt_rel,
                                 suggestion=(
                                     "Re-run binder/tools/scripts/extract_epoch_sustainability_data.py "
                                     "instead of hand-editing scripted CSV outputs."
@@ -1668,11 +1668,11 @@ def check_datapackage(
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             violations.append(
                 ProvenanceViolation(
-                    file=str(EPOCH_RECEIPT_REL_PATH),
+                    file=epoch_receipt_rel,
                     line=1,
                     code="series_receipt_mismatch",
-                    message=f"Receipt manifest {EPOCH_RECEIPT_REL_PATH} could not be parsed ({exc}).",
-                    context=str(EPOCH_RECEIPT_REL_PATH),
+                    message=f"Receipt manifest {epoch_receipt_rel} could not be parsed ({exc}).",
+                    context=epoch_receipt_rel,
                     suggestion="Restore valid JSON in the extraction receipt manifest.",
                 )
             )

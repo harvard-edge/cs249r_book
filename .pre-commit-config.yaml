@@ -39,14 +39,17 @@
 # Run manual hook:   pre-commit run --hook-stage manual <hook-id>
 #
 # Sections (in execution order):
-#   1. GENERIC          — third-party file-level hygiene (whitespace, JSON, ...)
-#   2. BIBLIOGRAPHY     — .bib mechanical fix → tidy → semantic lint
-#   3. REPO GUARDS      — cross-cutting checks (mirror drift, internal links)
-#   4. BOOK FORMATTERS  — auto-fix mutators (mdformat + binder format ...)
-#   5. BOOK VALIDATORS  — one hook per binder check group
-#   6. MANUAL           — heavy / on-demand-only hooks
-#   7. CI HYGIENE       — workflow safety
-#   8. VAULT / STAFFML  — vault-cli schema + ruff
+#   1.  GENERIC          — third-party file-level hygiene (whitespace, JSON, ...)
+#   2.  BIBLIOGRAPHY     — .bib mechanical fix → tidy → semantic lint + case studies
+#   3.  REPO GUARDS      — cross-cutting checks (mirror drift, stray files, taxonomy, links)
+#   4.  BOOK FORMATTERS  — auto-fix mutators (mdformat + binder format pre-commit)
+#   5.  BOOK VALIDATORS  — batched binder check runner + specialized book hooks
+#   6.  MLSYSIM          — MLSys·im accounting, docs, lint, StaffML export, registry, units
+#   7.  MANUAL           — heavy / on-demand-only hooks
+#   8.  CI HYGIENE       — workflow fork safety + volume badge evidence
+#   9.  VAULT / STAFFML  — vault-cli schema + ruff + StaffML worker checks
+#   10. TINYTORCH        — source-built reference, solution leak, CLI doc checks
+#   11. LABS             — browser wheel sync check
 #
 # =============================================================================
 
@@ -100,7 +103,7 @@ repos:
       - id: codespell
         name: "Generic: Check for common misspellings"
         args: ["--toml", "pyproject.toml"]
-        exclude: "^(_site/|_book/|htmlcov/|site/assets/games/vendor/|binder/tools/bib_verification_manifest\\.json|bibs/manifest\\.json|bibs/canonical_provenance\\.json|.*\\.js$|.*\\.pdf$)"
+        exclude: "^(_site/|_book/|htmlcov/|site/assets/games/vendor/|bibs/manifest\\.json|bibs/canonical_provenance\\.json|.*\\.js$|.*\\.pdf$)"
 
   # ===========================================================================
   # SECTION 2: BIBLIOGRAPHY — .bib mechanical fix → tidy → semantic lint
@@ -136,6 +139,7 @@ repos:
       # book entry stays first so readers who copy the top entry cite the book
       # (2026-12-17).
       - id: bibtex-tidy
+        alias: bibtex-tidy-citation
         name: "Bib: Tidy CITATION.bib (format, keep entry order)"
         args: [
           "--align=space", "--curly", "--sort-fields",
@@ -169,7 +173,16 @@ repos:
         entry: ./binder/binder check bib --scope verify --offline
         language: system
         pass_filenames: false
-        files: ^(books|bibs)/.*\.bib$
+        files: ^(books|bibs)/.*\.bib$|^bibs/manifest\.json$
+
+      - id: book-check-case-studies
+        name: "Book: check case studies name a source that resolves (bib edits)"
+        # Scoped to bibliography edits; changed Vol 4 .qmd files are checked
+        # incrementally by book-check-all (sources:case-studies, pass_filenames: true).
+        entry: ./binder/binder check sources --scope case-studies
+        language: system
+        pass_filenames: false
+        files: ^(books|bibs)/references(-vol4)?\.bib$
 
   # ===========================================================================
   # SECTION 3: REPO GUARDS — cross-cutting checks not tied to one binder group
@@ -197,15 +210,6 @@ repos:
         # but one laptop could run them.
         entry: python3 shared/scripts/check-stray-files.py
         language: system
-
-      - id: book-check-case-studies
-        name: "Book: check case studies name a source that resolves (bib edits)"
-        # Scoped to bibliography edits; changed Vol 4 .qmd files are checked
-        # incrementally by book-check-all (sources:case-studies, pass_filenames: true).
-        entry: ./binder/binder check sources --scope case-studies
-        language: system
-        pass_filenames: false
-        files: ^(books|bibs)/references(-vol4)?\.bib$
 
       - id: taxonomy-check
         name: "Taxonomy: Validate LinkML metamodel, graph, coverage, and agreement"
@@ -282,12 +286,13 @@ repos:
 
       - id: book-check-cli-contract
         name: "Book: check Binder CLI command contract"
-        # Scoped to Binder CLI, pre-commit config, and volume build configs so
-        # unrelated manuscript prose edits skip spawning the CLI contract suite.
+        # Scoped to Binder CLI, forbidden root .binder/, pre-commit config, and
+        # volume build configs so unrelated manuscript prose edits skip spawning
+        # the CLI contract suite.
         entry: ./binder/binder check cli
         language: system
         pass_filenames: false
-        files: ^(binder/|\.pre-commit-config\.yaml|books/config/)
+        files: ^(binder/|\.binder(/|$)|\.pre-commit-config\.yaml|books/config/)
 
       # ---- Consolidated book-content validators (24 groups/hooks → 1) ----
 
@@ -298,9 +303,9 @@ repos:
         pass_filenames: true
         require_serial: true
         files: >-
-          ^(books/.*\.(qmd|json|csv|tsv|parquet|feather|npy|npz|pkl|xlsx)|books/.*_concepts\.yml|books/_extensions/mlsysbook-ext/figure-explore/.*|binder/cli/checks/(figure_data_provenance|currency_style)\.py|books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest\.json|books/config/binder/(binder\.yaml|rules/.*|baselines/(captions_baseline|notation_strict_baseline|accepted_fps.*|registry_migration_manifest|scaffold_citation_baseline|lego_units_baseline)\.json)|binder/(tools/scripts/compile_figure_explore|tests/test_figure_explore_compiler)\.py)$
+          ^(books/.*\.(qmd|csv|tsv|parquet|feather|npy|npz|pkl|xlsx)|books/(?!config/).*\.json|books/.*_concepts\.yml|books/_extensions/mlsysbook-ext/figure-explore/.*|binder/cli/checks/(figure_data_provenance|currency_style)\.py|books/config/binder/(binder\.yaml|rules/.*|baselines/(captions_baseline|notation_strict_baseline|accepted_fps.*|registry_migration_manifest|scaffold_citation_baseline|lego_units_baseline)\.json)|binder/(tools/scripts/compile_figure_explore|tests/test_figure_explore_compiler)\.py)$
 
-      # ---- Specialized non-QMD / cross-package hooks ------------------
+      # ---- Specialized non-QMD book hooks -----------------------------
 
       - id: book-check-images
         name: "Book: check image files (formats, SVG XML)"
@@ -318,29 +323,46 @@ repos:
         pass_filenames: false
         files: ^mlsysim/mlsysim/viz/.*\.py$|^binder/cli/checks/figure_print_scale\.py$|^binder/tools/figures/style\.py$
 
+      - id: book-check-epub
+        name: "Book: check EPUB source hygiene"
+        # smoke + epubcheck scopes are default=False (require a built
+        # EPUB / JRE). Run them in CI or manually with --all-scopes.
+        # Triggers on source files the check inspects + the checker
+        # implementation files.
+        entry: ./binder/binder check epub
+        language: system
+        pass_filenames: false
+        files: ^books/.*\.(svg|bib)$|^binder/cli/commands/_epub_checks\.py$|^binder/cli/commands/validate\.py$
+
       # NOTE: no book-check-json hook. JSON *syntax* validation is generic file
       # hygiene owned by the third-party `check-json` hook in SECTION 1 (runs
       # repo-wide, same json.load parser, identical file:line error output).
       # A book-scoped Binder duplicate added nothing. The `check json` Binder
       # scope still exists for ad-hoc/CI use. Retired 2026-06-10.
 
+  # ===========================================================================
+  # SECTION 6: MLSYSIM — accounting, modeling docs, lint, exports, registry, units
+  # ===========================================================================
+
+  - repo: local
+    hooks:
       - id: mlsysim-accounting-contracts
         name: "MLSysIM: accounting and executable documentation"
-        entry: env PYTHONPATH=mlsysim python -m pytest mlsysim/tests/solvers/test_release_accounting.py mlsysim/tests/solvers/test_teaching_api_inputs.py mlsysim/tests/scenarios/test_textbook_accounting.py mlsysim/tests/validation/test_calibration_report.py mlsysim/tests/docs/test_modeling_documentation.py -q
+        entry: env PYTHONPATH=mlsysim python3 -m pytest mlsysim/tests/solvers/test_release_accounting.py mlsysim/tests/solvers/test_teaching_api_inputs.py mlsysim/tests/scenarios/test_textbook_accounting.py mlsysim/tests/validation/test_calibration_report.py mlsysim/tests/docs/test_modeling_documentation.py -q
         language: system
         pass_filenames: false
         files: ^mlsysim/(mlsysim/|scripts/|tests/|docs/empirical-calibration\.md)
 
       - id: mlsysim-modeling-docs
         name: "MLSysIM: modeling documentation and formatting"
-        entry: python mlsysim/scripts/check_modeling_docs.py
+        entry: python3 mlsysim/scripts/check_modeling_docs.py
         language: system
         pass_filenames: false
         files: ^mlsysim/(mlsysim/|scripts/|pyproject\.toml|paper/references\.bib)
 
       - id: mlsysim-package-lint
         name: "MLSysIM: package and development script lint"
-        entry: python -m ruff check mlsysim/mlsysim mlsysim/scripts
+        entry: python3 -m ruff check mlsysim/mlsysim mlsysim/scripts
         language: system
         pass_filenames: false
         files: ^mlsysim/(mlsysim/|scripts/|pyproject\.toml)
@@ -372,19 +394,8 @@ repos:
         pass_filenames: false
         files: ^(mlsysim/|binder/tests/test_units\.py)
 
-      - id: book-check-epub
-        name: "Book: check EPUB source hygiene"
-        # smoke + epubcheck scopes are default=False (require a built
-        # EPUB / JRE). Run them in CI or manually with --all-scopes.
-        # Triggers on source files the check inspects + the checker
-        # implementation files.
-        entry: ./binder/binder check epub
-        language: system
-        pass_filenames: false
-        files: ^books/.*\.(svg|bib)$|^binder/cli/commands/_epub_checks\.py$|^binder/cli/commands/validate\.py$
-
   # ===========================================================================
-  # SECTION 6: MANUAL — heavy / on-demand hooks (do NOT run on every commit)
+  # SECTION 7: MANUAL — heavy / on-demand hooks (do NOT run on every commit)
   # Invoke explicitly:
   #   pre-commit run --hook-stage manual <hook-id>
   # ===========================================================================
@@ -424,7 +435,7 @@ repos:
         stages: [manual]
 
   # ===========================================================================
-  # SECTION 7: CI HYGIENE — GitHub Actions workflow safety
+  # SECTION 8: CI HYGIENE — GitHub Actions workflow safety & badge evidence
   # ===========================================================================
 
   - repo: local
@@ -436,8 +447,15 @@ repos:
         pass_filenames: false
         files: ^\.github/workflows/.*\.(yml|yaml)$
 
+      - id: volume-status-evidence
+        name: "CI: Volume badges require completed successful jobs"
+        entry: python3 -m pytest site/scripts/test_volume_status.py site/scripts/test_book_scope.py -q
+        language: system
+        pass_filenames: false
+        files: ^(site/scripts/(update_volume_status|test_volume_status|book_scope|test_book_scope)\.py|\.github/workflows/book-validate-dev\.yml)$
+
   # ===========================================================================
-  # SECTION 8: VAULT / STAFFML — vault-cli schema + ruff
+  # SECTION 9: VAULT / STAFFML — vault-cli schema + ruff + Worker checks
   # ===========================================================================
 
   - repo: local
@@ -461,6 +479,29 @@ repos:
       - id: ruff
         name: "Vault: Lint vault-cli (ruff)"
         files: ^staffml/vault-cli/.*\.py$
+
+  - repo: local
+    hooks:
+      # 2026-11-06: protect public Worker authentication, input, and error privacy.
+      - id: staffml-analytics-security
+        name: "StaffML: Analytics authentication and hostile input"
+        entry: node --test staffml/app/analytics-worker/test/worker.test.mjs
+        language: system
+        pass_filenames: false
+        files: ^staffml/app/analytics-worker/(worker\.js|test/)
+
+      - id: staffml-provider-privacy
+        name: "StaffML: Provider errors do not disclose response bodies"
+        entry: node --test staffml/app/worker/test/provider-privacy.test.mjs
+        language: node
+        language_version: 22.14.0
+        additional_dependencies: ['typescript@6.0.3']
+        pass_filenames: false
+        files: ^staffml/app/worker/(src/|test/)
+
+  # ===========================================================================
+  # SECTION 10: TINYTORCH — reference solutions, leak checks, CLI docs
+  # ===========================================================================
 
   - repo: local
     hooks:
@@ -496,6 +537,9 @@ repos:
         pass_filenames: false
         files: ^tinytorch/(guide/.*\.qmd|tito/|guide/tools/check-documented-commands\.py)
 
+  # ===========================================================================
+  # SECTION 11: LABS — browser wheel sync
+  # ===========================================================================
 
   - repo: local
     hooks:
@@ -506,29 +550,3 @@ repos:
         language: system
         pass_filenames: false
         files: ^(mlsysim/(mlsysim/|pyproject\.toml)|labs/(mlsysbook_labs/|wheels/|pyproject\.toml|tools/check_browser_wheels\.py))
-
-  - repo: local
-    hooks:
-      # 2026-11-06: protect public Worker authentication, input, and error privacy.
-      - id: staffml-analytics-security
-        name: "StaffML: Analytics authentication and hostile input"
-        entry: node --test staffml/app/analytics-worker/test/worker.test.mjs
-        language: system
-        pass_filenames: false
-        files: ^staffml/app/analytics-worker/(worker\.js|test/)
-
-      - id: staffml-provider-privacy
-        name: "StaffML: Provider errors do not disclose response bodies"
-        entry: node --test staffml/app/worker/test/provider-privacy.test.mjs
-        language: node
-        language_version: 22.14.0
-        additional_dependencies: ['typescript@6.0.3']
-        pass_filenames: false
-        files: ^staffml/app/worker/(src/|test/)
-
-      - id: volume-status-evidence
-        name: "CI: Volume badges require completed successful jobs"
-        entry: python3 -m pytest site/scripts/test_volume_status.py site/scripts/test_book_scope.py -q
-        language: system
-        pass_filenames: false
-        files: ^(site/scripts/(update_volume_status|test_volume_status|book_scope|test_book_scope)\.py|\.github/workflows/book-validate-dev\.yml)$

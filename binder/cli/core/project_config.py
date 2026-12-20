@@ -15,6 +15,14 @@ from typing import Any, Mapping
 import yaml
 
 PROJECT_CONFIG_REL_PATH = Path("books/config/binder/binder.yaml")
+DEFAULT_PROJECT_TITLE = "Machine Learning Systems"
+DEFAULT_BOOKS_DIR = Path("books")
+DEFAULT_VOLUME_NAMES: tuple[str, ...] = ("vol1", "vol2", "vol3", "vol4")
+DEFAULT_BIBLIOGRAPHY_PATHS: dict[str, Path] = {
+    "master": Path("bibs/references.bib"),
+    "manifest": Path("bibs/manifest.json"),
+    "inbox": Path("bibs/inbox.bib"),
+}
 DEFAULT_RULES_DIR = Path("books/config/binder/rules")
 DEFAULT_BASELINES_DIR = Path("books/config/binder/baselines")
 
@@ -23,9 +31,19 @@ DEFAULT_MANIFEST_PATHS: dict[str, Path] = {
     "epoch_sustainability_manifest": Path(
         "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json"
     ),
-    "mit_press_au_queries": Path(
-        "books/shared/scripts/mit_press/AU_QUERY_RESPONSES.md"
-    ),
+}
+
+_ROMAN_NUMERALS: dict[int, str] = {
+    1: "I",
+    2: "II",
+    3: "III",
+    4: "IV",
+    5: "V",
+    6: "VI",
+    7: "VII",
+    8: "VIII",
+    9: "IX",
+    10: "X",
 }
 
 # Legacy relative locations checked ONLY inside an explicit repo_root (e.g.
@@ -56,7 +74,6 @@ _LEGACY_BASELINE_PATHS: dict[str, Path] = {
 _LEGACY_MANIFEST_PATHS: dict[str, Path] = {
     "lycheeignore": Path("binder/config/linting/.lycheeignore"),
     "epoch_sustainability_manifest": Path("binder/tools/audits/epoch_sustainability_manifest.json"),
-    "mit_press_au_queries": Path("binder/tools/scripts/mit_press/AU_QUERY_RESPONSES.md"),
 }
 
 
@@ -71,6 +88,11 @@ class ProjectConfig:
     manifest_paths: Mapping[str, Path] = field(default_factory=lambda: dict(DEFAULT_MANIFEST_PATHS))
     volumes: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     raw: Mapping[str, Any] = field(default_factory=dict)
+    project_title: str = DEFAULT_PROJECT_TITLE
+    books_dir: Path = DEFAULT_BOOKS_DIR
+    bibliography_paths: Mapping[str, Path] = field(
+        default_factory=lambda: dict(DEFAULT_BIBLIOGRAPHY_PATHS)
+    )
 
 
 def default_repo_root() -> Path:
@@ -103,6 +125,30 @@ def _load_cached(resolved_root: Path) -> ProjectConfig:
     if not isinstance(data, dict):
         data = {}
 
+    project_section = data.get("project") if isinstance(data.get("project"), dict) else {}
+    raw_title = project_section.get("title")
+    project_title = (
+        raw_title.strip()
+        if isinstance(raw_title, str) and raw_title.strip()
+        else DEFAULT_PROJECT_TITLE
+    )
+    raw_books_dir = project_section.get("books_dir")
+    books_dir = (
+        Path(raw_books_dir.strip())
+        if isinstance(raw_books_dir, str) and raw_books_dir.strip()
+        else DEFAULT_BOOKS_DIR
+    )
+    bib_section = (
+        project_section.get("bibliography")
+        if isinstance(project_section.get("bibliography"), dict)
+        else {}
+    )
+    bibliography_paths = dict(DEFAULT_BIBLIOGRAPHY_PATHS)
+    for key in DEFAULT_BIBLIOGRAPHY_PATHS:
+        val = bib_section.get(key)
+        if isinstance(val, str) and val.strip():
+            bibliography_paths[key] = Path(val.strip())
+
     paths_section = data.get("paths") if isinstance(data.get("paths"), dict) else {}
     rules_dir = Path(paths_section.get("rules_dir", DEFAULT_RULES_DIR))
     baselines_dir = Path(paths_section.get("baselines_dir", DEFAULT_BASELINES_DIR))
@@ -122,6 +168,9 @@ def _load_cached(resolved_root: Path) -> ProjectConfig:
         manifest_paths=manifest_paths,
         volumes=volumes,
         raw=data,
+        project_title=project_title,
+        books_dir=books_dir,
+        bibliography_paths=bibliography_paths,
     )
 
 
@@ -133,6 +182,69 @@ def load_project_config(repo_root: Path | str | None = None) -> ProjectConfig:
 def clear_project_config_cache() -> None:
     """Clear the cached project configs (useful in tests that edit binder.yaml)."""
     _load_cached.cache_clear()
+
+
+def resolve_books_dir(repo_root: Path | str | None = None) -> Path:
+    """Resolve the configured book content directory (default ``<repo_root>/books``)."""
+    cfg = load_project_config(repo_root)
+    return cfg.repo_root / cfg.books_dir
+
+
+def resolve_volume_names(repo_root: Path | str | None = None) -> list[str]:
+    """Return configured volume directory names from ``binder.yaml`` in declaration order.
+
+    Falls back to ``["vol1", "vol2", "vol3", "vol4"]`` when ``binder.yaml`` is
+    absent or declares no ``volumes`` entries.
+    """
+    cfg = load_project_config(repo_root)
+    if cfg.volumes:
+        return [str(vol) for vol in cfg.volumes.keys()]
+    return list(DEFAULT_VOLUME_NAMES)
+
+
+def resolve_volume_pdf(vol: str, repo_root: Path | str | None = None) -> str:
+    """Return the PDF artifact filename for *vol* from ``binder.yaml`` with dynamic fallback."""
+    cfg = load_project_config(repo_root)
+    vol_cfg = cfg.volumes.get(vol)
+    if isinstance(vol_cfg, Mapping):
+        pdf_name = vol_cfg.get("pdf")
+        if isinstance(pdf_name, str) and pdf_name.strip():
+            return pdf_name.strip()
+    if vol == "tinytorch":
+        return "TinyTorch.pdf"
+    if vol.startswith("vol") and vol[3:].isdigit():
+        return f"Machine-Learning-Systems-Vol{vol[3:]}.pdf"
+    return f"{vol.capitalize()}.pdf"
+
+
+def resolve_volume_title(vol: str, repo_root: Path | str | None = None) -> str:
+    """Return the human-readable volume title for *vol* from ``binder.yaml`` with safe fallback."""
+    cfg = load_project_config(repo_root)
+    vol_cfg = cfg.volumes.get(vol)
+    if isinstance(vol_cfg, Mapping):
+        title = vol_cfg.get("title")
+        if isinstance(title, str) and title.strip():
+            return title.strip()
+    if vol.startswith("vol") and vol[3:].isdigit():
+        num = int(vol[3:])
+        return f"Volume {_ROMAN_NUMERALS.get(num, str(num))}"
+    if vol == "tinytorch":
+        return "TinyTorch"
+    return vol.capitalize()
+
+
+def resolve_bib_path(key: str, repo_root: Path | str | None = None) -> Path:
+    """Resolve a configured bibliography path (``master``, ``manifest``, or ``inbox``)."""
+    cfg = load_project_config(repo_root)
+    rel = cfg.bibliography_paths.get(key)
+    if rel is None:
+        raise KeyError(f"Unknown bibliography path key: {key!r}")
+    return cfg.repo_root / rel
+
+
+def resolve_lycheeignore_path(repo_root: Path | str | None = None) -> Path:
+    """Resolve the configured ``.lycheeignore`` path (default ``books/config/.lycheeignore``)."""
+    return resolve_manifest_path(repo_root, "lycheeignore")
 
 
 def resolve_rule_path(

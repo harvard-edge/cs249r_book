@@ -73,22 +73,24 @@ def test_scope_specs_covers_every_default_scope_and_optin_precommit_scopes() -> 
         for sc in scopes
         if sc.default
     }
-    assert live_defaults.issubset(set(SCOPE_SPECS))
-    assert ("figures", "print-scale") in SCOPE_SPECS
-    assert ("figures", "explore-bindings") in SCOPE_SPECS
-    assert len(live_defaults) == 149
-    assert len(SCOPE_SPECS) == 151
+    opt_in_precommit = {
+        ("figures", "print-scale"),
+        ("figures", "explore-bindings"),
+    }
+    assert set(SCOPE_SPECS) == live_defaults | opt_in_precommit
+    assert ("cli", "boundary") in SCOPE_SPECS
+    assert SCOPE_SPECS[("cli", "boundary")].locality is Locality.SPECIALIZED_HOOK
+    for key in opt_in_precommit:
+        assert SCOPE_SPECS[key].opt_in_precommit is True
 
-    by_locality = {loc: 0 for loc in Locality}
-    for spec in SCOPE_SPECS.values():
-        by_locality[spec.locality] += 1
-    assert by_locality[Locality.FILE_LOCAL] == 120
-    assert by_locality[Locality.VOLUME_LOCAL] == 4
-    assert by_locality[Locality.CORPUS_GLOBAL] == 8
-    assert by_locality[Locality.SPECIALIZED_HOOK] == 19
-
+    non_specialized = {
+        key
+        for key, spec in SCOPE_SPECS.items()
+        if spec.locality is not Locality.SPECIALIZED_HOOK
+    }
     ordered = ordered_consolidated_specs(ValidateCommand.GROUPS)
-    assert len(ordered) == 132
+    assert {(spec.group, spec.scope) for spec in ordered} == non_specialized
+    assert len(ordered) == len(non_specialized)
     assert all(spec.locality is not Locality.SPECIALIZED_HOOK for spec in ordered)
 
 
@@ -1214,4 +1216,38 @@ def test_volume_of_ignores_ancestor_dirs_and_concept_maps_validate_taxonomy_poli
     runner.run(ns, [], force_full=True, selected_groups=["structure"], selected_scopes=["concept-maps"])
 
     assert observed_flags == [False, True, True]
+
+
+def test_cross_volume_epub_refs_catches_vol3_and_vol4_targets(
+    tmp_path: Path, capsys
+) -> None:
+    books = tmp_path / "books"
+    vol3_ch = books / "vol3" / "01_agents" / "01_agents.qmd"
+    vol4_ch = books / "vol4" / "01_boundary" / "01_boundary.qmd"
+    for p in (vol3_ch, vol4_ch):
+        p.parent.mkdir(parents=True, exist_ok=True)
+
+    vol3_ch.write_text(
+        "# Agents\n\n## Overview {#sec-agent-overview}\n\nSee @sec-physical-loop.\n",
+        encoding="utf-8",
+    )
+    vol4_ch.write_text(
+        "# Boundary\n\n## Control Loop {#sec-physical-loop}\n\nClean prose.\n",
+        encoding="utf-8",
+    )
+
+    ok, summary = _run_precommit_json(
+        tmp_path,
+        capsys,
+        "--group", "refs",
+        "--scope", "cross-volume-epub-refs",
+        str(vol3_ch),
+    )
+    assert ok is False
+    by_name = _run_by_name(summary)
+    issues = by_name["cross-volume-epub-refs"]["issues"]
+    assert len(issues) == 1
+    assert issues[0]["code"] == "cross_volume_epub_ref"
+    assert "Volume 3" in issues[0]["message"]
+    assert "Volume 4" in issues[0]["message"]
 

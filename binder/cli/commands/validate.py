@@ -59,6 +59,8 @@ try:
     from ..core.project_config import (
         default_repo_root,
         resolve_baseline_path,
+        resolve_bib_path,
+        resolve_manifest_path,
         resolve_rule_path,
     )
 except ImportError:
@@ -66,12 +68,16 @@ except ImportError:
         from core.project_config import (
             default_repo_root,
             resolve_baseline_path,
+            resolve_bib_path,
+            resolve_manifest_path,
             resolve_rule_path,
         )
     except ImportError:
         from binder.cli.core.project_config import (
             default_repo_root,
             resolve_baseline_path,
+            resolve_bib_path,
+            resolve_manifest_path,
             resolve_rule_path,
         )
 
@@ -504,6 +510,8 @@ class ValidateCommand:
             Scope("binder-canonical", "_run_binder_canonical",
                   note="book-content pre-commit hooks must dispatch through ./binder/binder",
                   default=True),
+            Scope("boundary", "_run_binder_boundary", default=True,
+                  note="verify binder/ contains no book data, legacy paths, or repo2docker collisions"),
         ],
         "refs": [
             # All Volume IV Python cells are syntax-checked in the curated refs gate.
@@ -543,7 +551,7 @@ class ValidateCommand:
             Scope("unlinked-prose-refs", "_run_unlinked_prose_refs",
                   note="hardcoded Appendix A / Section 3.1 / Chapter 2 in prose must use @sec- cross-references"),
             Scope("cross-volume-epub-refs", "_run_cross_volume_epub_refs",
-                  note="cross-volume targets defined in Vol 1 but missing from Vol 2 TOC break EPUB builds"),
+                  note="cross-volume targets defined in another volume but missing from this volume's TOC break EPUB builds"),
         ],
         "labels": [
             # duplicates and orphans are both curated. Without type flags,
@@ -1891,6 +1899,35 @@ class ValidateCommand:
         issues = self._issues_from_records(binder_canonical.run_canonical(repo_root))
         return self._result("binder-canonical", "Book-content hooks must route through Binder",
                             1, issues, start)
+
+    def _run_binder_boundary(self, root: Path) -> ValidationRunResult:
+        """Verify binder/ contains no book data, legacy paths, or repo2docker collisions."""
+        start = time.time()
+        try:
+            from ..checks import binder_boundary
+        except ImportError:
+            try:
+                from checks import binder_boundary
+            except ImportError:
+                try:
+                    from cli.checks import binder_boundary
+                except ImportError:
+                    from binder.cli.checks import binder_boundary
+
+        repo_root = (
+            Path(self.config_manager.root_dir).resolve()
+            if getattr(self.config_manager, "root_dir", None)
+            else Path(__file__).resolve().parents[3]
+        )
+        violations, checked = binder_boundary.run_boundary_with_count(repo_root)
+        issues = self._issues_from_records(violations)
+        return self._result(
+            "binder-boundary",
+            "Verify binder/ contains no book data, legacy paths, or repo2docker collisions",
+            checked,
+            issues,
+            start,
+        )
 
     def _run_python_syntax(self, root: Path) -> ValidationRunResult:
         """Compile every ```{python} code block to catch syntax errors."""
@@ -8983,9 +9020,10 @@ class ValidateCommand:
     def _run_cross_volume_epub_refs(self, root: Path) -> ValidationRunResult:
         """Flag cross-volume reference targets that will break single-volume EPUB/HTML builds.
 
-        References in Volume II chapters pointing ONLY to Volume I section/table IDs
-        (which are not present in Volume II's TOC) will fail epubcheck because
-        the Volume I HTML target is missing from Volume II's EPUB package.
+        References in any volume (Vol I–IV) pointing ONLY to section, figure, or
+        table IDs defined in another volume (which are not present in the
+        citing volume's TOC) will fail epubcheck because the external volume's
+        HTML target is missing from that volume's EPUB package.
         """
         start = time.time()
         files = self._qmd_files(root)
@@ -8997,17 +9035,22 @@ class ValidateCommand:
         # early return below fired every time and the check reported success
         # having scanned 0 files. Two cross-volume table refs reached the EPUB
         # build behind that silent pass. (2026-08-18)
+        volumes = tuple(VOLUME_DIRS)
+        volume_set = frozenset(volumes)
+
         def _volume_of(path: Path) -> str | None:
-            """Return ``vol1`` or ``vol2`` when a path contains that directory, else None."""
-            parts = path.parts
-            if "vol1" in parts:
-                return "vol1"
-            if "vol2" in parts:
-                return "vol2"
+            """Return the volume name (``vol1``–``vol4``) when a path contains that directory, else None."""
+            for part in path.parts:
+                if part in volume_set:
+                    return part
             return None
 
-        vol1_ids = set()
-        vol2_ids = set()
+        def _vol_label(vol: str) -> str:
+            if vol.startswith("vol") and vol[3:].isdigit():
+                return f"Volume {vol[3:]}"
+            return vol
+
+        ids_by_vol: Dict[str, Set[str]] = {v: set() for v in volumes}
 
         for qmd in files:
             vol = _volume_of(qmd)
@@ -9018,14 +9061,14 @@ class ValidateCommand:
             #   {#tbl-foo tbl-colwidths="[20,80]"}
             # so do NOT require "}" immediately after the id.
             for m in re.finditer(r"\{#([a-zA-Z0-9_-]+)", text):
-                (vol1_ids if vol == "vol1" else vol2_ids).add(m.group(1).lower())
+                ids_by_vol[vol].add(m.group(1).lower())
 
         for file in files:
             vol = _volume_of(file)
             if vol is None:
                 continue
-            is_vol1 = vol == "vol1"
-            is_vol2 = vol == "vol2"
+            own_ids = ids_by_vol[vol]
+            src_label = _vol_label(vol)
 
             text = self._read_text(file)
             lines = text.splitlines()
@@ -9041,7 +9084,13 @@ class ValidateCommand:
                 for m in re.finditer(r"@([a-zA-Z0-9]+-[a-zA-Z0-9_-]+)", line):
                     ref_id = m.group(1).lower()
                     if ref_id.startswith(("sec-", "tbl-", "fig-", "eq-", "lst-")):
-                        if is_vol2 and ref_id in vol1_ids and ref_id not in vol2_ids:
+                        if ref_id in own_ids:
+                            continue
+                        other_vols = [
+                            ov for ov in volumes if ov != vol and ref_id in ids_by_vol[ov]
+                        ]
+                        if other_vols:
+                            dst_label = "/".join(_vol_label(ov) for ov in other_vols)
                             context = stripped[:100]
                             issues.append(
                                 ValidationIssue(
@@ -9049,23 +9098,8 @@ class ValidateCommand:
                                     line=idx,
                                     code="cross_volume_epub_ref",
                                     message=(
-                                        f"Cross-volume reference '{m.group(0)}' in Volume 2 points to a Volume 1 target missing from Volume 2 TOC "
-                                        f"-- use Volume 2 target ID (e.g. '@sec-appdx-fleet-system-assumptions') to prevent broken EPUB links"
-                                    ),
-                                    severity="error",
-                                    context=context,
-                                )
-                            )
-                        elif is_vol1 and ref_id in vol2_ids and ref_id not in vol1_ids:
-                            context = stripped[:100]
-                            issues.append(
-                                ValidationIssue(
-                                    file=self._relative_file(file),
-                                    line=idx,
-                                    code="cross_volume_epub_ref",
-                                    message=(
-                                        f"Cross-volume reference '{m.group(0)}' in Volume 1 points to a Volume 2 target missing from Volume 1 TOC "
-                                        f"-- use Volume 1 target ID to prevent broken EPUB links"
+                                        f"Cross-volume reference '{m.group(0)}' in {src_label} points to a {dst_label} target missing from {src_label} TOC "
+                                        f"-- use a {src_label} target ID to prevent broken EPUB links"
                                     ),
                                     severity="error",
                                     context=context,
@@ -9935,7 +9969,7 @@ class ValidateCommand:
         )
 
     # ------------------------------------------------------------------
-    # Footnote Capitalization  (delegates to check_footnote_caps.py)
+    # Footnote Capitalization  (delegates to binder/cli/checks/footnote_caps.py)
     # ------------------------------------------------------------------
     # MIT Press body prose lowercases concept terms ("memory wall",
     # "scaling laws") per §10.3, but the first letter of a footnote
@@ -9945,9 +9979,10 @@ class ValidateCommand:
     # (brand names like cuDNN/gRPC/vLLM, math variables like k-Center,
     # SI units like pJ/MAC) are declared in
     # books/config/binder/rules/footnote_caps_allowlist.txt.
-    # The standalone script (with a --fix flag) remains the single
-    # source of truth; this method imports and reuses its core
-    # logic so the check and the fixer cannot drift apart.
+    # The shared scanner module (binder/cli/checks/footnote_caps.py,
+    # also runnable with --fix) remains the single source of truth;
+    # this method imports and reuses its core logic so the check and
+    # the fixer cannot drift apart.
 
     def _run_footnote_capitalization(self, root: Path) -> ValidationRunResult:
         """footnotes --scope capitalization: flag lowercase footnote openings.
@@ -11749,7 +11784,7 @@ class ValidateCommand:
         if cached is not None:
             return cached
         contents = self.config_manager.book_dir
-        shared_bib = self.config_manager.root_dir / "bibs" / "references.bib"
+        shared_bib = resolve_bib_path("master", self.config_manager.root_dir)
         if not shared_bib.exists():
             shared_bib = contents / "references.bib"
         from cli.core.discovery import discover_volumes
@@ -12806,9 +12841,9 @@ class ValidateCommand:
                 elapsed_ms=int((time.time() - t0) * 1000),
             )
 
-        # Locate manifest: check canonical tracked bibs/manifest.json first
+        # Locate manifest: check configured bibliography manifest path first
         issues: List[ValidationIssue] = []
-        ledger_path = self.config_manager.root_dir / "bibs" / "manifest.json"
+        ledger_path = resolve_bib_path("manifest", self.config_manager.root_dir)
         if not ledger_path.exists():
             legacy = self.config_manager.root_dir / "binder" / "tools" / "bib_verification_manifest.json"
             if legacy.exists():
@@ -13939,7 +13974,11 @@ class ValidateCommand:
             violations += ns.scan_path(f, repo, reg)
         current = ns.baseline_of(violations)
         base_path = resolve_baseline_path(repo, "notation_strict_baseline.json")
-        baseline = json.loads(base_path.read_text(encoding="utf-8")) if base_path.exists() else {}
+        raw_baseline = json.loads(base_path.read_text(encoding="utf-8")) if base_path.exists() else {}
+        baseline = {
+            k: v for k, v in raw_baseline.items()
+            if not k.startswith("_") and isinstance(v, dict)
+        }
         worse = ns.ratchet(current, baseline)
         issues: List[ValidationIssue] = []
         by_fp = {}
@@ -14200,7 +14239,7 @@ class ValidateCommand:
             csvs = [p.resolve() for p in resolved if p.suffix == ".csv" and p.is_file() and fdp._is_book_csv(p, repo_root)]
             manifest_paths = {
                 (repo_root / fdp.DATAPACKAGE_REL_PATH).resolve(),
-                (repo_root / fdp.EPOCH_RECEIPT_REL_PATH).resolve(),
+                resolve_manifest_path(repo_root, "epoch_sustainability_manifest").resolve(),
             }
             manifest_staged = any(p.resolve() in manifest_paths for p in resolved)
             checked, violations = fdp.collect_data_provenance(

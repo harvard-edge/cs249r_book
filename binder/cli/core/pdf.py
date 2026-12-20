@@ -11,6 +11,8 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from .project_config import resolve_volume_names, resolve_volume_pdf
+
 # A log written well before the PDF it would vouch for is describing a
 # different render. Allow a small window because LuaLaTeX writes the log moments
 # before the PDF is finalized and copied into _build.
@@ -23,15 +25,13 @@ class _PdfVolumeMap(dict):
     def __getitem__(self, volume: str) -> str:
         """Resolve PDF artifact filename for volume key.
 
-        Returns explicit dictionary mapping if present; otherwise dynamically formats
-        numeric volumes (e.g. ``'vol5'`` -> ``'Machine-Learning-Systems-Vol5.pdf'``)
-        or capitalized fallbacks.
+        Returns explicit dictionary mapping if present; otherwise delegates to
+        ``resolve_volume_pdf`` (backed by ``books/config/binder/binder.yaml``
+        with dynamic numeric/capitalized fallbacks).
         """
         if volume in self:
             return super().__getitem__(volume)
-        if volume.startswith("vol") and volume[3:].isdigit():
-            return f"Machine-Learning-Systems-Vol{volume[3:]}.pdf"
-        return f"{volume.capitalize()}.pdf"
+        return resolve_volume_pdf(volume)
 
     def get(self, volume: str, default: Optional[str] = None) -> str:
         """Resolve PDF artifact filename for volume key with dynamic fallback."""
@@ -39,17 +39,14 @@ class _PdfVolumeMap(dict):
 
 
 PDF_BY_VOLUME = _PdfVolumeMap({
-    "vol1": "Machine-Learning-Systems-Vol1.pdf",
-    "vol2": "Machine-Learning-Systems-Vol2.pdf",
-    "vol3": "Machine-Learning-Systems-Vol3.pdf",
-    "vol4": "Machine-Learning-Systems-Vol4.pdf",
-    "tinytorch": "TinyTorch.pdf",
+    **{vol: resolve_volume_pdf(vol) for vol in resolve_volume_names()},
+    "tinytorch": resolve_volume_pdf("tinytorch"),
 })
 
 
 def default_pdf_path(quarto_dir: Path, volume: str) -> Path:
     """Return the expected built PDF path, ``<quarto_dir>/_build/pdf-<volume>/<filename>``."""
-    return quarto_dir / "_build" / f"pdf-{volume}" / PDF_BY_VOLUME[volume]
+    return quarto_dir / "_build" / f"pdf-{volume}" / resolve_volume_pdf(volume, quarto_dir)
 
 
 def default_log_path(quarto_dir: Path, volume: str) -> Path | None:
@@ -63,7 +60,7 @@ def default_log_path(quarto_dir: Path, volume: str) -> Path | None:
     pdf_path = default_pdf_path(quarto_dir, volume)
     candidates = (
         pdf_path.parent / "latex-build.log",
-        quarto_dir / Path(PDF_BY_VOLUME[volume]).with_suffix(".log").name,
+        quarto_dir / Path(resolve_volume_pdf(volume, quarto_dir)).with_suffix(".log").name,
     )
     candidate = max(
         (path for path in candidates if path.is_file()),

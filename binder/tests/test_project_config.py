@@ -11,15 +11,25 @@ import pytest
 
 from binder.cli.core.project_config import (
     DEFAULT_BASELINES_DIR,
+    DEFAULT_BIBLIOGRAPHY_PATHS,
+    DEFAULT_BOOKS_DIR,
     DEFAULT_MANIFEST_PATHS,
+    DEFAULT_PROJECT_TITLE,
     DEFAULT_RULES_DIR,
+    DEFAULT_VOLUME_NAMES,
     PROJECT_CONFIG_REL_PATH,
     clear_project_config_cache,
     default_repo_root,
     load_project_config,
     resolve_baseline_path,
+    resolve_bib_path,
+    resolve_books_dir,
+    resolve_lycheeignore_path,
     resolve_manifest_path,
     resolve_rule_path,
+    resolve_volume_names,
+    resolve_volume_pdf,
+    resolve_volume_title,
 )
 
 EXPECTED_RULE_FILES = (
@@ -51,10 +61,14 @@ def test_load_project_config_from_live_repo() -> None:
     assert cfg.repo_root == repo
     assert cfg.config_path == repo / PROJECT_CONFIG_REL_PATH
     assert cfg.config_path.is_file()
+    assert cfg.project_title == DEFAULT_PROJECT_TITLE
+    assert resolve_books_dir(repo) == repo / DEFAULT_BOOKS_DIR
     assert cfg.rules_dir == DEFAULT_RULES_DIR
     assert cfg.baselines_dir == DEFAULT_BASELINES_DIR
     assert set(cfg.volumes.keys()) == {"vol1", "vol2", "vol3", "vol4"}
     assert set(cfg.manifest_paths.keys()) == set(DEFAULT_MANIFEST_PATHS.keys())
+    assert "mit_press_au_queries" not in cfg.manifest_paths
+    assert "mit_press_au_queries" not in (cfg.raw.get("paths") or {})
     assert not (repo / ".binder").exists()
 
 
@@ -85,6 +99,8 @@ def test_load_project_config_defaults_without_manifest(tmp_path: Path) -> None:
     cfg = load_project_config(tmp_path)
     assert cfg.repo_root == tmp_path.resolve()
     assert cfg.config_path is None
+    assert cfg.project_title == DEFAULT_PROJECT_TITLE
+    assert resolve_books_dir(tmp_path) == tmp_path.resolve() / DEFAULT_BOOKS_DIR
     assert cfg.rules_dir == DEFAULT_RULES_DIR
     assert cfg.baselines_dir == DEFAULT_BASELINES_DIR
     assert cfg.volumes == {}
@@ -220,3 +236,109 @@ def test_standalone_pythonpath_binder_tools_bridge() -> None:
         "books/config/binder/rules/abbreviations.yaml",
         "books/config/binder/baselines/accepted_fps.json",
     ]
+
+
+def test_project_config_resolvers_live_repo() -> None:
+    repo = default_repo_root()
+    assert resolve_books_dir(repo) == repo / DEFAULT_BOOKS_DIR
+    assert resolve_volume_names(repo) == list(DEFAULT_VOLUME_NAMES)
+    assert resolve_volume_pdf("vol1", repo) == "Machine-Learning-Systems-Vol1.pdf"
+    assert resolve_volume_pdf("vol4", repo) == "Machine-Learning-Systems-Vol4.pdf"
+    assert resolve_volume_pdf("tinytorch", repo) == "TinyTorch.pdf"
+    assert resolve_volume_pdf("vol5", repo) == "Machine-Learning-Systems-Vol5.pdf"
+    assert resolve_volume_title("vol1", repo) == "Volume I: Introduction to Machine Learning Systems"
+    assert resolve_volume_title("vol4", repo) == "Volume IV: Physical AI Systems"
+    for key, rel in DEFAULT_BIBLIOGRAPHY_PATHS.items():
+        assert resolve_bib_path(key, repo) == repo / rel
+    assert resolve_lycheeignore_path(repo) == repo / "books/config/.lycheeignore"
+    assert resolve_lycheeignore_path(repo).is_file()
+
+
+def test_project_config_resolvers_defaults_and_custom_yaml(tmp_path: Path) -> None:
+    clear_project_config_cache()
+    # Safe defaults when binder.yaml is absent
+    assert resolve_books_dir(tmp_path) == tmp_path.resolve() / "books"
+    assert resolve_volume_names(tmp_path) == ["vol1", "vol2", "vol3", "vol4"]
+    assert resolve_volume_pdf("vol2", tmp_path) == "Machine-Learning-Systems-Vol2.pdf"
+    assert resolve_volume_title("vol3", tmp_path) == "Volume III"
+    assert resolve_bib_path("master", tmp_path) == tmp_path.resolve() / "bibs/references.bib"
+    assert resolve_bib_path("manifest", tmp_path) == tmp_path.resolve() / "bibs/manifest.json"
+    assert resolve_bib_path("inbox", tmp_path) == tmp_path.resolve() / "bibs/inbox.bib"
+    assert resolve_lycheeignore_path(tmp_path) == tmp_path.resolve() / "books/config/.lycheeignore"
+    with pytest.raises(KeyError):
+        resolve_bib_path("unknown", tmp_path)
+
+    # Custom binder.yaml overrides every declared section cleanly
+    cfg_file = tmp_path / PROJECT_CONFIG_REL_PATH
+    cfg_file.parent.mkdir(parents=True)
+    cfg_file.write_text(
+        "schema_version: 1\n"
+        "project:\n"
+        "  title: Custom Book\n"
+        "  books_dir: content\n"
+        "  bibliography:\n"
+        "    master: refs/main.bib\n"
+        "    manifest: refs/seal.json\n"
+        "    inbox: refs/queue.bib\n"
+        "volumes:\n"
+        "  vol1:\n"
+        "    title: Custom Volume One\n"
+        "    pdf: Custom-Vol1.pdf\n"
+        "  vol2:\n"
+        "    title: Custom Volume Two\n"
+        "    pdf: Custom-Vol2.pdf\n"
+        "paths:\n"
+        "  lycheeignore: content/config/.lycheeignore\n",
+        encoding="utf-8",
+    )
+    clear_project_config_cache()
+    cfg = load_project_config(tmp_path)
+    assert cfg.project_title == "Custom Book"
+    assert resolve_books_dir(tmp_path) == tmp_path.resolve() / "content"
+    assert resolve_volume_names(tmp_path) == ["vol1", "vol2"]
+    assert resolve_volume_pdf("vol1", tmp_path) == "Custom-Vol1.pdf"
+    assert resolve_volume_title("vol1", tmp_path) == "Custom Volume One"
+    assert resolve_bib_path("master", tmp_path) == tmp_path.resolve() / "refs/main.bib"
+    assert resolve_bib_path("manifest", tmp_path) == tmp_path.resolve() / "refs/seal.json"
+    assert resolve_bib_path("inbox", tmp_path) == tmp_path.resolve() / "refs/queue.bib"
+    assert resolve_lycheeignore_path(tmp_path) == tmp_path.resolve() / "content/config/.lycheeignore"
+    clear_project_config_cache()
+
+
+def test_config_manager_uses_resolved_books_dir_and_boundary_checks_project_paths(
+    tmp_path: Path,
+) -> None:
+    from binder.cli.checks.binder_boundary import _yaml_key_line, run_boundary
+    from binder.cli.core.config import ConfigManager
+
+    clear_project_config_cache()
+    (tmp_path / "content" / "config").mkdir(parents=True)
+    cfg_file = tmp_path / PROJECT_CONFIG_REL_PATH
+    cfg_file.parent.mkdir(parents=True)
+    cfg_text = (
+        "schema_version: 1\n"
+        "project:\n"
+        "  title: Custom Book\n"
+        "  books_dir: content\n"
+        "  bibliography:\n"
+        "    master: refs/missing.bib\n"
+        "    manifest: refs/missing.json\n"
+        "paths: invalid-not-a-mapping\n"
+    )
+    cfg_file.write_text(cfg_text, encoding="utf-8")
+
+    # ConfigManager resolves custom project.books_dir cleanly
+    mgr = ConfigManager(tmp_path)
+    assert mgr.book_dir == tmp_path.resolve() / "content"
+
+    # _yaml_key_line returns the actual line of `paths:` rather than falling back to 1
+    assert _yaml_key_line(cfg_text.splitlines(), "paths") == 8
+
+    # Invariant (e) checks project.books_dir and project.bibliography.{master,manifest}
+    violations = run_boundary(tmp_path)
+    by_msg = {v.message: v for v in violations if v.code == "BINDER-BOUND-005"}
+    assert any("'paths' section" in m and v.line == 8 for m, v in by_msg.items())
+    assert any("project.bibliography.master" in m and v.line == 6 for m, v in by_msg.items())
+    assert any("project.bibliography.manifest" in m and v.line == 7 for m, v in by_msg.items())
+    assert not any("project.books_dir" in m for m in by_msg)
+    clear_project_config_cache()

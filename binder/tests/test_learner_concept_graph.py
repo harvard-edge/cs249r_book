@@ -93,6 +93,7 @@ def edit_contract(root, change):
     path.write_text(yaml.safe_dump(value))
 
 
+@pytest.mark.skipif(not shutil.which("dot"), reason="Graphviz is needed for rendering")
 def test_chapter_viewers_use_volume_template_when_explorer_has_its_own_page(curriculum):
     site = curriculum / "taxonomy"
     (site / "index.qmd").write_text('```{=html}\n<div id="study-root">Field explorer</div>\n```\n')
@@ -108,6 +109,7 @@ def test_chapter_viewers_use_volume_template_when_explorer_has_its_own_page(curr
     assert "taxonomy_subjects" not in manifest["vol1"]["01_intro"]
 
 
+@pytest.mark.skipif(not shutil.which("dot"), reason="Graphviz is needed for rendering")
 def test_chapter_subjects_and_node_links_have_independent_sources(curriculum, monkeypatch):
     site = curriculum / "taxonomy"
     rows = [

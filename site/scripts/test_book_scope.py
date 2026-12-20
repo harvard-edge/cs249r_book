@@ -35,6 +35,9 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/book-validat
     ("staffml/app/x.ts", False),
     ("tinytorch/tito/main.py", False),
     ("mlsysim/vscode-ext/package.json", False),
+    ("binder/vscode-ext/package.json", False),
+    ("binder/postBuild", False),
+    ("binder/requirements.txt", False),
     (".github/workflows/staffml-validate-dev.yml", False),
     ("README.md", False),
     ("binder/README.md", False),        # the contributors bot edits these in

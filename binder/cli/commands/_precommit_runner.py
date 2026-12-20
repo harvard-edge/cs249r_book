@@ -391,39 +391,38 @@ class StagedPartition:
             suffix = path.suffix.lower()
             vol = _volume_of(path, resolved_book, resolved_repo) if in_books else None
 
-            # Escalation triggers (support both canonical Wave A paths and legacy paths)
+            # Escalation triggers (canonical books/config/binder/ and books/ paths)
             if rel_repo == "books/config/binder/binder.yaml" or rel_book == "config/binder/binder.yaml":
                 binder_yaml_changed = True
                 full_corpus = True
-            if rel_repo in (
-                "books/config/binder/rules/abbreviations.yaml",
-                "binder/cli/data/abbreviations.yaml",
-            ) or rel_book == "config/binder/rules/abbreviations.yaml":
+            if (
+                rel_repo == "books/config/binder/rules/abbreviations.yaml"
+                or rel_book == "config/binder/rules/abbreviations.yaml"
+            ):
                 abbreviations_rule_changed = True
-            if rel_repo in (
-                "books/config/binder/rules/concept_terms.yaml",
-                "binder/cli/data/concept_terms.yaml",
-            ) or rel_book == "config/binder/rules/concept_terms.yaml":
+            if (
+                rel_repo == "books/config/binder/rules/concept_terms.yaml"
+                or rel_book == "config/binder/rules/concept_terms.yaml"
+            ):
                 concept_terms_rule_changed = True
-            if rel_repo in (
-                "books/config/binder/rules/heading_rules.yaml",
-                "binder/cli/data/heading_rules.yaml",
-            ) or rel_book == "config/binder/rules/heading_rules.yaml":
+            if (
+                rel_repo == "books/config/binder/rules/heading_rules.yaml"
+                or rel_book == "config/binder/rules/heading_rules.yaml"
+            ):
                 heading_rules_changed = True
-            if rel_repo in (
-                "books/config/binder/rules/footnote_caps_allowlist.txt",
-                "binder/cli/data/footnote_caps_allowlist.txt",
-            ) or rel_book == "config/binder/rules/footnote_caps_allowlist.txt":
+            if (
+                rel_repo == "books/config/binder/rules/footnote_caps_allowlist.txt"
+                or rel_book == "config/binder/rules/footnote_caps_allowlist.txt"
+            ):
                 footnote_caps_allowlist_changed = True
-            if rel_repo in (
-                "books/config/binder/rules/unit_token_allowlist.txt",
-                "binder/cli/data/unit_token_allowlist.txt",
-            ) or rel_book == "config/binder/rules/unit_token_allowlist.txt":
+            if (
+                rel_repo == "books/config/binder/rules/unit_token_allowlist.txt"
+                or rel_book == "config/binder/rules/unit_token_allowlist.txt"
+            ):
                 unit_token_allowlist_changed = True
             if rel_repo in (
                 "books/datapackage.json",
                 "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
-                "binder/tools/audits/epoch_sustainability_manifest.json",
                 "binder/cli/checks/figure_data_provenance.py",
             ) or rel_book in (
                 "datapackage.json",
@@ -432,40 +431,40 @@ class StagedPartition:
                 datapackage_or_manifest = True
             if rel_repo == "binder/cli/checks/figure_data_provenance.py":
                 figure_data_provenance_checker_changed = True
-            if rel_repo in (
-                "books/config/binder/baselines/captions_baseline.json",
-                "binder/tools/audit/baselines/captions_baseline.json",
-            ) or rel_book == "config/binder/baselines/captions_baseline.json":
+            if (
+                rel_repo == "books/config/binder/baselines/captions_baseline.json"
+                or rel_book == "config/binder/baselines/captions_baseline.json"
+            ):
                 captions_baseline_changed = True
-            if rel_repo in (
-                "books/config/binder/baselines/notation_strict_baseline.json",
-                "binder/tools/audit/data/notation_strict_baseline.json",
-            ) or rel_book == "config/binder/baselines/notation_strict_baseline.json":
+            if (
+                rel_repo == "books/config/binder/baselines/notation_strict_baseline.json"
+                or rel_book == "config/binder/baselines/notation_strict_baseline.json"
+            ):
                 notation_baseline_changed = True
-            if rel_repo in (
-                "books/config/binder/baselines/accepted_fps.json",
-                "binder/tools/audit/accepted_fps.json",
-            ) or rel_book == "config/binder/baselines/accepted_fps.json":
+            if (
+                rel_repo == "books/config/binder/baselines/accepted_fps.json"
+                or rel_book == "config/binder/baselines/accepted_fps.json"
+            ):
                 accepted_fps_changed = True
-            if rel_repo in (
-                "books/config/binder/baselines/accepted_fps_notation.json",
-                "binder/tools/audit/accepted_fps_notation.json",
-            ) or rel_book == "config/binder/baselines/accepted_fps_notation.json":
+            if (
+                rel_repo == "books/config/binder/baselines/accepted_fps_notation.json"
+                or rel_book == "config/binder/baselines/accepted_fps_notation.json"
+            ):
                 accepted_fps_notation_changed = True
-            if rel_repo in (
-                "books/config/binder/baselines/scaffold_citation_baseline.json",
-                "binder/tools/audit/baselines/scaffold_citation_baseline.json",
-            ) or rel_book == "config/binder/baselines/scaffold_citation_baseline.json":
+            if (
+                rel_repo == "books/config/binder/baselines/scaffold_citation_baseline.json"
+                or rel_book == "config/binder/baselines/scaffold_citation_baseline.json"
+            ):
                 scaffold_baseline_changed = True
-            if rel_repo in (
-                "books/config/binder/baselines/lego_units_baseline.json",
-                "binder/tools/audit/lego_units_baseline.json",
-            ) or rel_book == "config/binder/baselines/lego_units_baseline.json":
+            if (
+                rel_repo == "books/config/binder/baselines/lego_units_baseline.json"
+                or rel_book == "config/binder/baselines/lego_units_baseline.json"
+            ):
                 lego_units_baseline_changed = True
-            if rel_repo in (
-                "books/config/binder/baselines/registry_migration_manifest.json",
-                "binder/tools/audit/artifacts/registry_migration_manifest.json",
-            ) or rel_book == "config/binder/baselines/registry_migration_manifest.json":
+            if (
+                rel_repo == "books/config/binder/baselines/registry_migration_manifest.json"
+                or rel_book == "config/binder/baselines/registry_migration_manifest.json"
+            ):
                 registry_manifest_changed = True
             if rel_repo == "binder/cli/checks/currency_style.py":
                 currency_checker_changed = True
@@ -624,15 +623,15 @@ def _spec(
 
 
 # Exhaustive registry covering every active default=True scope in
-# ValidateCommand.GROUPS (149 scopes after retiring registry:yaml-pending)
-# plus the 2 opt-in pre-commit scopes (figures:print-scale,
-# figures:explore-bindings) = 151 scopes total.
+# ValidateCommand.GROUPS plus the opt-in pre-commit scopes
+# (figures:print-scale, figures:explore-bindings).
 SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
     [
-        # ---- SPECIALIZED_HOOK (19 scopes; kept in dedicated hooks / post-build) ----
+        # ---- SPECIALIZED_HOOK (kept in dedicated hooks / post-build) ----
         _spec("cli", "contract", Locality.SPECIALIZED_HOOK, "none"),
         _spec("cli", "volume-entrypoints", Locality.SPECIALIZED_HOOK, "none"),
         _spec("cli", "binder-canonical", Locality.SPECIALIZED_HOOK, "none"),
+        _spec("cli", "boundary", Locality.SPECIALIZED_HOOK, "none"),
         _spec("bib", "hygiene", Locality.SPECIALIZED_HOOK, "none"),
         _spec("bib", "style", Locality.SPECIALIZED_HOOK, "none"),
         _spec("bib", "integrity", Locality.SPECIALIZED_HOOK, "none"),
@@ -706,7 +705,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("refs", "callout-ref-form", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("refs", "redundant-xref-prefix", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("refs", "unlinked-prose-refs", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "cross-volume-epub-refs", Locality.CORPUS_GLOBAL, "vol12_chapter_qmds"),
+        _spec("refs", "cross-volume-epub-refs", Locality.CORPUS_GLOBAL, "chapter_qmds"),
 
         # ---- footnotes (8 scopes) ----
         _spec("footnotes", "placement", Locality.FILE_LOCAL, "chapter_qmds"),
@@ -1042,10 +1041,6 @@ def _should_run_corpus_global(spec: ScopeSpec, partition: StagedPartition) -> bo
     kind = spec.target_kind
     if kind == "chapter_qmds":
         return bool(partition.chapter_qmds)
-    if kind == "vol12_chapter_qmds":
-        return bool(partition.chapter_qmds) and any(
-            v in _VOL12_SET for v in partition.touched_volumes
-        )
     if kind == "notation_qmds":
         return bool(partition.notation_qmds)
     if kind == "notation_conventions_files":
