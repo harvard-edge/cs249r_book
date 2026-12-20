@@ -15,8 +15,8 @@ Invoked by::
 
     ./binder/binder check math --scope canonical
 
-The standalone CLI ``binder/tools/audit/audit_math_canonical.py`` is a thin
-wrapper around this module for ad-hoc runs.
+Also runnable directly via ``python3 binder/cli/checks/math_canonical.py`` for
+ad-hoc runs.
 """
 
 from __future__ import annotations

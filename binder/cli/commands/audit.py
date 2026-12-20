@@ -82,11 +82,11 @@ class AuditCommand:
         console.print("[bold cyan]binder audit[/bold cyan] — per-chapter build audits\n")
         console.print(
             "  [green]chapter-pdf[/green]  Build + audit chapter PDFs "
-            "(ledger under binder/tools/audit/artifacts/)"
+            "(ledger under books/_build/audit/)"
         )
         console.print(
             "  [green]chapter-html[/green] Build + audit chapter HTML "
-            "(ledger under binder/tools/audit/artifacts/)\n"
+            "(ledger under books/_build/audit/)\n"
         )
         console.print("[dim]Options (passed to chapter-pdf / chapter-html):[/dim]")
         console.print("  [cyan]--vol1..--vol4 [CHAPTER ...][/cyan]  Scope to a volume and optional chapter(s)")

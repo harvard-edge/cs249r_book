@@ -13,7 +13,7 @@ Approach:
   3. Report drift.
 
 This is a one-time audit (a recurring lint can be added separately to
-audit_math_canonical if drift is significant).
+binder/cli/checks/math_canonical.py if drift is significant).
 """
 
 from __future__ import annotations

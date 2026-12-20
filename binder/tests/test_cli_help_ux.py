@@ -118,7 +118,7 @@ def test_audit_help_documents_flags_and_real_ledger_path():
             "--all",
             "--list",
             "--report",
-            "binder/tools/audit/artifacts/",
+            "books/_build/audit/",
         ):
             assert expected in out
 

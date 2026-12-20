@@ -9,8 +9,8 @@ Usage (repo root)::
     python3 binder/tools/audit/chapter_html_verify.py --volume vol4 01_boundary
     python3 binder/tools/audit/chapter_html_verify.py --report
 
-Ledger: binder/tools/audit/artifacts/chapter_html_audit.json
-Table:   binder/tools/audit/artifacts/chapter_html_audit.md
+Ledger: books/_build/audit/chapter_html_audit.json
+Table:   books/_build/audit/chapter_html_audit.md
 """
 
 from __future__ import annotations
@@ -29,8 +29,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BOOK_DIR = REPO_ROOT / "books"
 AUDIT_HTML = REPO_ROOT / "binder/tools/audit/fmt/audit_html.py"
-LEDGER_JSON = REPO_ROOT / "binder/tools/audit/artifacts/chapter_html_audit.json"
-LEDGER_MD = REPO_ROOT / "binder/tools/audit/artifacts/chapter_html_audit.md"
+LEDGER_JSON = REPO_ROOT / "books/_build/audit/chapter_html_audit.json"
+LEDGER_MD = REPO_ROOT / "books/_build/audit/chapter_html_audit.md"
 
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))

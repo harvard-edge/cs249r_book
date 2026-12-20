@@ -218,11 +218,11 @@ def main():
             print(f'Run compression on {len(results["recommendations"])} images:')
             print()
             for img in results['recommendations']:
-                print(f'python3 tools/scripts/maintenance/compress_images.py -f "{img["path"]}" --apply')
+                print(f'./binder/binder fix images compress -f "{img["path"]}" --apply')
             print()
             print('Or compress all at once:')
-            files = [f'"{img["path"]}"' for img in results['recommendations']]
-            print(f'python3 tools/scripts/maintenance/compress_images.py {" ".join(files)} --apply')
+            files = [f'-f "{img["path"]}"' for img in results['recommendations']]
+            print(f'./binder/binder fix images compress {" ".join(files)} --apply')
 
     except Exception as e:
         print(f'❌ Error: {e}')

@@ -139,7 +139,7 @@ Use this pass before chapter sign-off or pre-push `/precheck`.
 export PYTHONPATH=mlsysim
 python3 binder/tools/audit/lego_focal_verify.py books/vol1 books/vol2 books/vol3 books/vol4
 python3 binder/tools/audit/fmt/audit_fmt_usage.py --root books
-python3 binder/tools/audit/fmt/fmt_prose_contract.py --root books
+./binder/binder check math --scope prose-contract
 ```
 
 Rank chapters by focal-verify failures and `{python}` reference density from the tool output above.
@@ -150,16 +150,15 @@ Rank chapters by focal-verify failures and `{python}` reference density from the
 CH=books/vol1/01_introduction/01_introduction.qmd
 ./binder/binder check code --scope lego-dead-code --path "$CH"
 ./binder/binder check code --scope lego-prose-units --path "$CH"
-python3 binder/tools/audit/book_check_lego_prose_units.py "$CH"
-python3 binder/tools/audit/fmt/fmt_prose_contract.py "$CH"
-python3 binder/tools/audit/audit_math_canonical.py "$CH"
+./binder/binder check math --scope prose-contract --path "$CH"
 ./binder/binder check math --scope canonical --path "$CH"
 ./binder/binder check refs --scope inline --path "$CH"
 ```
 
-**Prose-unit contract (two lanes):** `lego-prose-units` / `book_check_lego_prose_units.py`
+**Prose-unit contract (two lanes):** `lego-prose-units` (`binder/cli/checks/lego_prose_units.py`)
 flags domain glyphs (`FLOP/byte`, `TFLOP/s`, `g/kWh`, `GB`, …) immediately after a
-**closed** `` `{python} *_str` `` output. `fmt_prose_contract.py` flags `%`, `$`, scale,
+**closed** `` `{python} *_str` `` output. `prose-contract` (`check math --scope prose-contract`,
+`binder/cli/checks/fmt_prose_contract.py`) flags `%`, `$`, scale,
 and `×` duplication. Open `fmt()` outputs intentionally keep units in prose.
 
 ### Phase 2 — Naming contract

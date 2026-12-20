@@ -6,7 +6,7 @@ against every .qmd file, and writes an audit-ledger.json.
 
 Usage:
     python3 binder/tools/audit/scan.py --scope vol1
-    python3 binder/tools/audit/scan.py --scope vol2 --categories vs-period,percent-symbol
+    python3 binder/tools/audit/scan.py --scope vol2 --categories compound-prefix-closeup,abbreviation-first-use
     python3 binder/tools/audit/scan.py --scope vol2 --output my-ledger.json
 
 The scanner is READ-ONLY. It never modifies files. It is the SCAN stage
@@ -44,30 +44,13 @@ from audit.accept_list import (
 # The category name is used for the ledger category field, --categories
 # filter, and the fix-script routing.
 CHECK_REGISTRY: list[tuple[str, str]] = [
-    ("audit.checks.vs_period", "vs-period"),
     ("audit.checks.compound_prefix", "compound-prefix-closeup"),
-    ("audit.checks.percent_symbol", "percent-symbol"),
-    ("audit.checks.lowercase_prose_references", "lowercase-prose-references"),
-    ("audit.checks.acknowledgements_spelling", "acknowledgements-spelling"),
-    ("audit.checks.binary_units", "binary-units-in-prose"),
-    ("audit.checks.table_caption", "table-without-caption"),
-    ("audit.checks.h3_titlecase", "h3-titlecase"),
     ("audit.checks.concept_term_capitalization", "concept-term-capitalization"),
     ("audit.checks.abbreviation_first_use", "abbreviation-first-use"),
     ("audit.checks.latin_running_text", "latin-running-text"),
     ("audit.checks.alt_text_style", "alt-text-style"),
-    ("audit.checks.bibliography_hygiene", "bibliography-hygiene"),
     ("audit.checks.notation_consistency", "notation-consistency"),
     ("audit.checks.index_placement", "index-placement"),
-    # Wave 7 — release-gate defect catalog (run via binder/tools/audit/scan.py)
-    ("audit.checks.bare_attribution", "bare-attribution"),
-    ("audit.checks.duplicate_citation", "duplicate-citation"),
-    ("audit.checks.math_notation_render", "math-notation-render"),
-    ("audit.checks.unresolved_xref", "unresolved-xref"),
-    ("audit.checks.longtable_continuity", "longtable-candidate"),
-    ("audit.checks.sec_slug_placement", "sec-slug-end-of-paragraph"),
-    ("audit.checks.footnote_numbering", "footnote-numbering"),
-    ("audit.checks.layout_proxies", "layout-proxy"),
 ]
 
 
@@ -94,9 +77,7 @@ CONTENTS_ROOT = REPO_ROOT  / "books"
 
 # File extensions the scanner walks. Per-check modules may declare a
 # narrower subset via the `FILE_EXTENSIONS` module attribute; by default
-# (absent the attribute) a check runs on `.qmd` files only. The
-# bibliography-hygiene check declares `FILE_EXTENSIONS = (".bib",)` so
-# it sees the `.bib` files and existing `.qmd`-only checks skip them.
+# (absent the attribute) a check runs on `.qmd` files only.
 _SCANNED_EXTENSIONS = ("*.qmd", "*.bib")
 DEFAULT_CHECK_EXTENSIONS = (".qmd",)
 

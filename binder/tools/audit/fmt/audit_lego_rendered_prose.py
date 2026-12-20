@@ -14,7 +14,7 @@ Usage (repo root, after HTML archive exists)::
 
     PYTHONPATH=mlsysim python3 binder/tools/audit/fmt/audit_lego_rendered_prose.py
     PYTHONPATH=mlsysim python3 binder/tools/audit/fmt/audit_lego_rendered_prose.py \\
-        --markdown binder/tools/audit/artifacts/lego_rendered_prose_audit.md
+        --markdown books/_build/audit/lego_rendered_prose_audit.md
 """
 
 from __future__ import annotations
@@ -370,7 +370,7 @@ def main() -> int:
     """Run the audit over all chapters (or ``--chapter``) and write reports.
 
     Writes the JSON report, the markdown failure digest, and one full
-    per-chapter review under ``artifacts/lego_chapter_reports/`` (skipping
+    per-chapter review under ``books/_build/audit/lego_chapter_reports/`` (skipping
     ``NO_QMD``/``NO_HTML`` chapters); the corpus-wide
     ``lego_rendered_prose_full.md`` is written only when ``--chapter`` is not
     given. Any incomplete chapter or failed reference produces a nonzero exit.
@@ -391,14 +391,14 @@ def main() -> int:
 
     report = [audit_chapter(vol, name, qmd, html) for vol, name, qmd, html in paths]
 
-    json_path = args.json or root / "binder/tools/audit/artifacts/lego_rendered_prose_audit.json"
+    json_path = args.json or root / "books/_build/audit/lego_rendered_prose_audit.json"
     json_path.parent.mkdir(parents=True, exist_ok=True)
     json_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
-    md_path = args.markdown or root / "binder/tools/audit/artifacts/lego_rendered_prose_audit.md"
+    md_path = args.markdown or root / "books/_build/audit/lego_rendered_prose_audit.md"
     md_path.parent.mkdir(parents=True, exist_ok=True)
     _write_markdown(md_path, report)
-    reports_dir = root / "binder/tools/audit/artifacts/lego_chapter_reports"
+    reports_dir = root / "books/_build/audit/lego_chapter_reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
     for row in report:
         if row.get("status") in ("NO_QMD", "NO_HTML"):

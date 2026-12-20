@@ -12,7 +12,7 @@ checks.
 End-to-end gate for the completed `mlsysim` registry migration:
 
 ```bash
-python3 binder/tools/audit/check_registry_migration_build.py
+./binder/binder check registry
 ```
 
 Individual tools:
@@ -36,20 +36,18 @@ binder/tools/audit/
 ├── ledger.py                      — Issue + Ledger JSON model
 ├── scan.py                        — scanner CLI
 ├── accept_list.py                 — persistent false-positive accept-list
-├── verify.py                      — structural verification checks
 ├── fmt/                           — inline {python} fmt / precision audit suite (see fmt/README.md)
 ├── math_render/                   — rendered HTML/PDF math-leak audits (see math_render/README.md)
-└── checks/                        — editorial, notation, bibliography, and layout check modules
-    ├── vs_period.py               — bare 'vs' → 'vs.'
+└── checks/                        — editorial, notation, and citation check modules
     ├── compound_prefix.py         — pre-/non- close-up (strict 6-term list)
-    ├── percent_symbol.py          — '%' → 'percent' in body prose
-    ├── lowercase_prose_references.py  — 'Chapter 12' → 'chapter 12'
-    ├── acknowledgements_spelling.py   — British → American
-    ├── binary_units.py            — GiB/TiB in prose (detection only)
-    ├── h3_titlecase.py            — H3+ headings in title case (detection only)
     ├── concept_term_capitalization.py — §10.3 concept-term capitalization
     ├── abbreviation_first_use.py  — §10.6 first-use abbreviation expansion
-    └── …                          — additional editorial/notation/citation checks
+    ├── latin_running_text.py      — Latin abbreviations in running text
+    ├── alt_text_style.py          — figure alt-text editorial conventions
+    ├── notation_consistency.py    — canonical notation consistency
+    ├── index_placement.py         — index marker placement
+    ├── source_citations.py        — source citation patterns
+    └── notation_macros.py         — centralized notation macro usage
 ```
 
 Book-owned editorial rules (`abbreviations.yaml`, `concept_terms.yaml`, `heading_rules.yaml`) and accept-lists (`accepted_fps.json`, `accepted_fps_notation.json`) live under [`books/config/binder/`](../../../books/config/binder/README.md).
@@ -93,59 +91,30 @@ Produces `audit-ledger.json` (or the path given by `--output`).
 
 ## Check categories
 
-| Category | Rule | Notes |
+Checks registered in `scan.py` (duplicate checks that moved natively into
+`binder/cli/` are enforced directly via `./binder/binder check`):
+
+| Category | Module | Notes |
 |---|---|---|
-| `vs-period` | §10.10 | Bare `vs` in prose |
-| `compound-prefix-closeup` | §10.8 | Strict 6-term list, no extrapolation |
-| `percent-symbol` | §10.2 | HTML attribute filter (width=N%) |
-| `lowercase-prose-references` | §10.4 | Hand-written "Chapter 12" |
-| `acknowledgements-spelling` | §10.7 | British → American |
-| `binary-units-in-prose` | §1 | Detection only |
-| `h3-titlecase` | §10.9 | Per-heading judgment required |
+| `compound-prefix-closeup` | `compound_prefix.py` | Strict 6-term list, no extrapolation (§10.8) |
+| `concept-term-capitalization` | `concept_term_capitalization.py` | Concept-term capitalization (§10.3) |
+| `abbreviation-first-use` | `abbreviation_first_use.py` | First-use abbreviation expansion (§10.6) |
+| `latin-running-text` | `latin_running_text.py` | Latin abbreviations in running prose |
+| `alt-text-style` | `alt_text_style.py` | Figure alt-text style |
+| `notation-consistency` | `notation_consistency.py` | Canonical notation conventions |
+| `index-placement` | `index_placement.py` | Index marker placement |
 
 ---
 
-## Validation anchors
+## Self-tests
 
-Scan times on a cold run from the repo root:
-
-```
-$ python3 binder/tools/audit/scan.py --scope vol1 -v
-Total: 629 issues across 34 files (0.4s)
-
-$ python3 binder/tools/audit/scan.py --scope vol2 -v
-Total: 969 issues across 39 files (0.4s)
-```
-
-### Steady-state anchor (2026-04-08)
-
-| Category | vol1 open | vol1 accepted | vol2 open | vol2 accepted |
-|---|---:|---:|---:|---:|
-| vs-period | 0 | 0 | 0 | 0 |
-| compound-prefix-closeup | 0 | 0 | 0 | 0 |
-| percent-symbol | 0 | 0 | 0 | 0 |
-| lowercase-prose-references | 0 | 0 | 0 | 0 |
-| acknowledgements-spelling | 0 | 0 | 0 | 0 |
-| binary-units-in-prose | 0 | 0 | 0 | 0 |
-| h3-titlecase | **61** | 0 | **29** | 0 |
-| concept-term-capitalization | **19** | 0 | **62** | 0 |
-| abbreviation-first-use | **163** | 0 | **111** | 0 |
-| **TOTAL** | **243** | 0 | **202** | 0 |
-
-Item D uses file-level exclusions for `glossary.qmd` (glossaries are
-definitions, not first uses) and excludes the `SIFT` homonym (CV meaning vs
-fault-tolerance meaning).
-
-Reproduce with `python3 binder/tools/audit/scan.py --scope vol1 -v`.
+Reproduce a scan with `python3 binder/tools/audit/scan.py --scope vol1 -v`.
 Run the detector self-tests with:
 
 ```bash
-PYTHONPATH=binder/tools python3 binder/tools/audit/checks/h3_titlecase.py
 PYTHONPATH=binder/tools python3 binder/tools/audit/checks/concept_term_capitalization.py
 PYTHONPATH=binder/tools python3 binder/tools/audit/checks/abbreviation_first_use.py
 ```
-
-Expect `41/41 passed`, `32/32 passed`, and `17/17 passed`.
 
 ---
 

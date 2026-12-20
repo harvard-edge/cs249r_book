@@ -12,7 +12,7 @@ own unit glyph. Prose must not repeat that unit after the ref.
 ``style='number'``) intentionally leave the unit to prose — ``32 GPUs``,
 ``95 percent``, ``10 ms``, ``295 FLOP/byte`` are valid when the export is open.
 
-Complements ``fmt/fmt_prose_contract.py`` (percent/USD/scale/mult glyph rules).
+Complements ``binder/cli/checks/fmt_prose_contract.py`` (percent/USD/scale/mult glyph rules).
 This checker owns **domain-unit** duplication: bandwidth, FLOP rate, arithmetic
 intensity, memory, carbon intensity, length, power, latency, etc.
 

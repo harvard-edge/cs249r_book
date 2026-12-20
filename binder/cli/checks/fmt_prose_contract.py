@@ -22,8 +22,8 @@ Read-only. Exit 0 = clean, 1 = violations.
 
 Usage::
 
-    python3 binder/tools/audit/fmt/fmt_prose_contract.py books/vol1/training/training.qmd
-    python3 binder/tools/audit/fmt/fmt_prose_contract.py --root books
+    ./binder/binder check math --scope prose-contract --path books/vol1/08_training/08_training.qmd
+    python3 binder/cli/checks/fmt_prose_contract.py --root books
 """
 from __future__ import annotations
 

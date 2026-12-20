@@ -30,7 +30,6 @@ release scripts, documentation, and generated-asset workflows.
 | `audit/` | Durable audit helpers, style/LEGO/registry scanners, and rendered HTML/PDF verification tools. |
 | `dependencies/` | Dependency manifests (`requirements.txt`, `requirements.lock.txt`, R and TeX Live package lists). |
 | `figures/` | Re-export of `mlsysim.viz.style` (`style.py`) imported by chapter cells. |
-| `git-hooks/` | Repository hook documentation and migration notes (hooks are managed via `.pre-commit-config.yaml`). |
 | `notation/` | KaTeX rendering helper (`render_math.js`) and built-in macro list (`katex_builtins.json`) used by `notation_strict.py`. |
 | `tests/` | Pytest unit tests for standalone tooling under `binder/tools/`. |
 

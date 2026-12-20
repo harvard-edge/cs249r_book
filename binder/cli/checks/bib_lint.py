@@ -42,7 +42,7 @@ What it does NOT do:
 Integration points:
     - Binder: imported by `./binder/binder check bib`, which owns the
       publication gate and emits structured JSON.
-    - Compatibility CLI: `binder/tools/bib_lint.py` is a thin wrapper for
+    - Standalone CLI: run `python3 binder/cli/checks/bib_lint.py` for
       ad-hoc reports, formatting, and baseline regeneration.
     - Apply pipeline: the batch review sweep calls `apply_fields()` on
       each .bib file after verified metadata is returned. This
