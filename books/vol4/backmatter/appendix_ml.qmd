@@ -128,23 +128,6 @@ In spatial tracking and state estimation, small pose uncertainties are modeled b
 
 ### Visual patch tokenization, attention, and 3D metric lifting {#sec-appendix-ml-patch-embedding}
 
-A vision transformer that slices three $224 \times 224$ camera frames into $14 \times 14$-pixel patches produces 768 visual tokens per control step. Yet none of those tokens carries metric 3D distance until camera intrinsics and depth measurements lift the 2D image plane into Euclidean space. Embodied vision-language-action (VLA) models and spatial transformers convert continuous sensory streams into discrete tokens for neural attention, then lift candidate spatial predictions into 3D coordinates for physical reasoning.\index{Patch tokenization!vision transformers}\index{Metric unprojection!camera intrinsics} @Sec-brain-learned-representations and @sec-brain-cognitive-pipeline use the token counts derived here to size the application processor's memory traffic.
-
-#### Convolutional encoders versus vision transformer tokenization
-
-Physical AI architectures employ two primary paradigms for encoding raw camera observations into visual features:
-
-1. **Convolutional encoders (ConvNets):** Classical visuomotor backbones (such as ResNet-18/34/50 or modern ConvNeXt variants) process images through hierarchical sliding-window convolutions. Convolutions possess an intrinsic inductive bias: **translational equivariance** ($\text{Conv}(\text{Shift}(\CameraImage)) = \text{Shift}(\text{Conv}(\CameraImage))$) and local spatial compactness. Because small $3 \times 3$ filter weights are repeatedly applied across thousands of image pixel locations, convolutional feature extraction achieves high arithmetic intensity (FLOPs per byte transferred from DRAM) in early layers. Intermediate feature activations stream through on-chip SRAM line buffers, minimizing off-chip memory bandwidth consumption and reducing traffic when the accelerator mapping and buffer capacity permit reuse. Deterministic latency still requires a timing analysis under contention. However, local receptive fields require deep network stacks to capture global scene context, limiting their ability to resolve long-range semantic relationships (such as attending from a robot gripper to a distant receptacle).
-2. **Vision transformers (ViTs):** Vision transformers discard local sliding windows in favor of non-overlapping patch tokenization and global multi-head self-attention. While ViTs lack hardwired translational equivariance, they establish global receptive fields across the entire image at layer 1. The operational trade-off is computational complexity and memory bandwidth: self-attention scales quadratically ($\mathcal{O}(\PatchTokenCount^2)$) in token count $\PatchTokenCount$. On embedded edge accelerators operating at single-frame batch sizes, materializing full $\PatchTokenCount \times \PatchTokenCount$ attention matrices generates substantial activation memory traffic that stresses shared system memory buses.
-
-#### 2D vision transformer patch tokenization
-
-Consider an RGB image $\CameraImage \in \mathbb{R}^{\ImageHeight \times \ImageWidth \times \ImageChannelCount}$ captured by an onboard camera with spatial resolution $\ImageHeight \times \ImageWidth$ and $\ImageChannelCount$ color channels. Feeding raw pixels to a multilayer perceptron would discard spatial locality and inflate the parameter count. A vision transformer frontend therefore partitions the image into a non-overlapping sequence of $\PatchTokenCount$ patches of $\VitPatchSize \times \VitPatchSize$ pixels, with $\ImageHeight$ and $\ImageWidth$ divisible by $\VitPatchSize$ after any chosen crop or padding:
-$$ \PatchTokenCount = \frac{\ImageHeight \cdot \ImageWidth}{\VitPatchSize^2} $$
-Each patch, indexed by its row and column $(\PatchRowIndex, \PatchColumnIndex)$ in the camera plane, is flattened into a vector $\VitImagePatch^{(\PatchRowIndex, \PatchColumnIndex)} \in \mathbb{R}^{\VitPatchSize^2 \ImageChannelCount}$. A trainable linear projection $\VitPatchProjectionWeights \in \mathbb{R}^{(\VitPatchSize^2 \ImageChannelCount) \times \HiddenDimension}$ maps each flattened patch into the transformer's hidden dimension $\HiddenDimension$. Without positional information or position-dependent masks, self-attention is permutation-equivariant: permuting the input rows permutes the output rows. Therefore the model knows nothing of spatial proximity unless position is added explicitly:
-$$ \VitPatchTokenEmbedding_0^{(\PatchRowIndex, \PatchColumnIndex)} = \VitImagePatch^{(\PatchRowIndex, \PatchColumnIndex)} \VitPatchProjectionWeights + \PlanarPositionEmbedding(\PatchRowIndex, \PatchColumnIndex) + \CameraIdentifierEmbedding $$
-The 2D position embedding $\PlanarPositionEmbedding(\PatchRowIndex, \PatchColumnIndex)$ decomposes along the vertical axis $\PatchRowIndex$ and the horizontal axis $\PatchColumnIndex$, using sinusoidal frequency bands or learned coordinate embeddings. It encodes position in the image plane and carries no metric 3D distance. When several cameras feed one model, such as an overhead camera for scene context and a wrist camera for millimeter-scale alignment, a learned camera identifier $\CameraIdentifierEmbedding \in \{\OverheadCameraEmbedding, \WristCameraEmbedding\}$ distinguishes their reference frames. Some architectures also prepend a summary token $\SummaryTokenEmbedding \in \mathbb{R}^{\HiddenDimension}$ to the sequence.
-
 ```{python}
 #| echo: false
 #| label: calc-appendix-ml-patch-tokens
@@ -162,6 +145,7 @@ The 2D position embedding $\PlanarPositionEmbedding(\PatchRowIndex, \PatchColumn
 # │ How: N = (H/P)^2 for a square frame; flattened length P^2 C.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_word
 
 class AppxPatchTokens:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -179,6 +163,9 @@ class AppxPatchTokens:
     visual_tokens = cameras * n_patches  # visual tokens across all cameras
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(side_px == 224, "Prose: each frame is 224 pixels on a side")
+    check(patch_px == 14, "Prose: each patch is 14 pixels on a side")
+    check(cameras == 3, "Prose: three cameras supply frames")
     check(side_px % patch_px == 0, "the patch size must tile the frame exactly")
     check(grid == 16, f"patch grid {grid}")
     check(n_patches == 256, f"patches per frame {n_patches}")
@@ -195,8 +182,28 @@ class AppxPatchTokens:
     patch_len_str = fmt_int(patch_len)
     d_model_str = fmt_int(d_model, commas=False)
     cameras_str = fmt_int(cameras)
+    cameras_word_str = fmt_word(cameras)
+    frame_math = fmt_math(rf"{side_str} \times {side_str}")
+    patch_math = fmt_math(rf"{patch_str} \times {patch_str}")
     visual_tokens_str = fmt_int(visual_tokens)
 ```
+
+A vision transformer that slices `{python} AppxPatchTokens.cameras_word_str` `{python} AppxPatchTokens.frame_math` camera frames into `{python} AppxPatchTokens.patch_math`-pixel patches produces `{python} AppxPatchTokens.visual_tokens_str` visual tokens per control step. Yet none of those tokens carries metric 3D distance until camera intrinsics and depth measurements lift the 2D image plane into Euclidean space. Embodied vision-language-action (VLA) models and spatial transformers convert continuous sensory streams into discrete tokens for neural attention, then lift candidate spatial predictions into 3D coordinates for physical reasoning.\index{Patch tokenization!vision transformers}\index{Metric unprojection!camera intrinsics} @Sec-brain-learned-representations and @sec-brain-cognitive-pipeline use the token counts derived here to size the application processor's memory traffic.
+
+#### Convolutional encoders versus vision transformer tokenization
+
+Physical AI architectures employ two primary paradigms for encoding raw camera observations into visual features:
+
+1. **Convolutional encoders (ConvNets):** Classical visuomotor backbones (such as ResNet-18/34/50 or modern ConvNeXt variants) process images through hierarchical sliding-window convolutions. Convolutions possess an intrinsic inductive bias: **translational equivariance** ($\text{Conv}(\text{Shift}(\CameraImage)) = \text{Shift}(\text{Conv}(\CameraImage))$) and local spatial compactness. Because small $3 \times 3$ filter weights are repeatedly applied across thousands of image pixel locations, convolutional feature extraction achieves high arithmetic intensity (FLOPs per byte transferred from DRAM) in early layers. Intermediate feature activations stream through on-chip SRAM line buffers, minimizing off-chip memory bandwidth consumption and reducing traffic when the accelerator mapping and buffer capacity permit reuse. Deterministic latency still requires a timing analysis under contention. However, local receptive fields require deep network stacks to capture global scene context, limiting their ability to resolve long-range semantic relationships (such as attending from a robot gripper to a distant receptacle).
+2. **Vision transformers (ViTs):** Vision transformers discard local sliding windows in favor of non-overlapping patch tokenization and global multi-head self-attention. While ViTs lack hardwired translational equivariance, they establish global receptive fields across the entire image at layer 1. The operational trade-off is computational complexity and memory bandwidth: self-attention scales quadratically ($\mathcal{O}(\PatchTokenCount^2)$) in token count $\PatchTokenCount$. On embedded edge accelerators operating at single-frame batch sizes, materializing full $\PatchTokenCount \times \PatchTokenCount$ attention matrices generates substantial activation memory traffic that stresses shared system memory buses.
+
+#### 2D vision transformer patch tokenization
+
+Consider an RGB image $\CameraImage \in \mathbb{R}^{\ImageHeight \times \ImageWidth \times \ImageChannelCount}$ captured by an onboard camera with spatial resolution $\ImageHeight \times \ImageWidth$ and $\ImageChannelCount$ color channels. Feeding raw pixels to a multilayer perceptron would discard spatial locality and inflate the parameter count. A vision transformer frontend therefore partitions the image into a non-overlapping sequence of $\PatchTokenCount$ patches of $\VitPatchSize \times \VitPatchSize$ pixels, with $\ImageHeight$ and $\ImageWidth$ divisible by $\VitPatchSize$ after any chosen crop or padding:
+$$ \PatchTokenCount = \frac{\ImageHeight \cdot \ImageWidth}{\VitPatchSize^2} $$
+Each patch, indexed by its row and column $(\PatchRowIndex, \PatchColumnIndex)$ in the camera plane, is flattened into a vector $\VitImagePatch^{(\PatchRowIndex, \PatchColumnIndex)} \in \mathbb{R}^{\VitPatchSize^2 \ImageChannelCount}$. A trainable linear projection $\VitPatchProjectionWeights \in \mathbb{R}^{(\VitPatchSize^2 \ImageChannelCount) \times \HiddenDimension}$ maps each flattened patch into the transformer's hidden dimension $\HiddenDimension$. Without positional information or position-dependent masks, self-attention is permutation-equivariant: permuting the input rows permutes the output rows. Therefore the model knows nothing of spatial proximity unless position is added explicitly:
+$$ \VitPatchTokenEmbedding_0^{(\PatchRowIndex, \PatchColumnIndex)} = \VitImagePatch^{(\PatchRowIndex, \PatchColumnIndex)} \VitPatchProjectionWeights + \PlanarPositionEmbedding(\PatchRowIndex, \PatchColumnIndex) + \CameraIdentifierEmbedding $$
+The 2D position embedding $\PlanarPositionEmbedding(\PatchRowIndex, \PatchColumnIndex)$ decomposes along the vertical axis $\PatchRowIndex$ and the horizontal axis $\PatchColumnIndex$, using sinusoidal frequency bands or learned coordinate embeddings. It encodes position in the image plane and carries no metric 3D distance. When several cameras feed one model, such as an overhead camera for scene context and a wrist camera for millimeter-scale alignment, a learned camera identifier $\CameraIdentifierEmbedding \in \{\OverheadCameraEmbedding, \WristCameraEmbedding\}$ distinguishes their reference frames. Some architectures also prepend a summary token $\SummaryTokenEmbedding \in \mathbb{R}^{\HiddenDimension}$ to the sequence.
 
 To make the dimensions concrete, take a square RGB frame `{python} AppxPatchTokens.side_str` pixels on a side (illustrative; see the Reader Guide) with patch size $\VitPatchSize =$ `{python} AppxPatchTokens.patch_str`. The frame divides into `{python} AppxPatchTokens.grid_str` patches on a side, `{python} AppxPatchTokens.n_patches_str` in all. Each patch holds `{python} AppxPatchTokens.patch_pixels_str` pixels across `{python} AppxPatchTokens.channels_str` color channels, a flattened vector of `{python} AppxPatchTokens.patch_len_str` values, and $\VitPatchProjectionWeights$ maps each such vector into a `{python} AppxPatchTokens.d_model_str`-dimensional model space. One frame therefore becomes `{python} AppxPatchTokens.n_patches_str` tokens of width `{python} AppxPatchTokens.d_model_str`. A robot with `{python} AppxPatchTokens.cameras_str` cameras (two wrist cameras and one overhead) supplies `{python} AppxPatchTokens.cameras_str` $\times$ `{python} AppxPatchTokens.n_patches_str` = `{python} AppxPatchTokens.visual_tokens_str` visual tokens per step before any text or proprioceptive token is added.
 
@@ -777,9 +784,133 @@ Each weight $\TemporalEnsemblingWeight$ decays exponentially with the offset $\C
 
 ## Continuous Trajectory Diffusion and Flow Matching {#sec-appendix-ml-diffusion}
 
-Sampling one distinct trajectory around an obstacle avoids the collision caused by averaging two paths, but in the worked budget below, visual encoding followed by 16 sequential denoising passes through a 48-million-parameter U-Net takes $40.4\text{ ms}$ in total and overruns a $25\text{ ms}$ synchronous setpoint deadline. Continuous trajectory diffusion treats policy synthesis as generative denoising over continuous multi-step action trajectory chunks $\ActionChunk \in \mathbb{R}^{\ActionChunkHorizon \times \ActionDimension}$ conditioned on visual and proprioceptive observation histories $\ObservationHistory$ [@chi2024diffusionpolicy]. Here $\ActionChunkHorizon$ counts physical action steps, $\ActionDimension$ counts action dimensions, and the later $\DecoderEvaluationCount$ counts inference evaluations; diffusion time is not physical execution time. Rather than predicting an unconstrained point estimate via mean squared error, diffusion models represent complex multimodal action distributions without collapsing into mode averaging.\index{Diffusion policy!score-matching derivation}\index{Continuous flow matching!vector field regression}
+```{python}
+#| echo: false
+#| label: calc-appendix-ml-denoising-cadence
+#| warning: false
+#| message: false
 
-The closed-loop visuomotor diffusion pipeline has three coordinated architectural columns (@fig-diffusion-policy-architecture). First, the left observation column encodes visual camera streams and proprioceptive joint history into a conditioning vector; conditioned on that vector, the center denoising column applies a noise network across $\DecoderEvaluationCount$ sequential reverse-diffusion steps to refine Gaussian noise into a candidate action chunk. The right dispatch column then extracts an execution prefix from the prediction horizon, routes those candidate actions across the proposal boundary into the $1\text{ kHz}$ permission path, and discards the unexecuted tail before re-planning. The noise-prediction backbone $\NoisePredictionNetwork$ is typically implemented using either a 1D temporal convolutional (Conv1D) U-Net or a diffusion transformer (DiT):
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DENOISING CADENCE AGAINST THE SETPOINT PERIOD
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Standalone illustrative decoder-cost template in
+# │          @sec-appendix-ml-diffusion (alongside @sec-training-decoder-costs).
+# │ Goal:    Show that a sixteen-step DDIM sampler overruns the chosen setpoint
+# │          period when run synchronously, while two Euler evaluations fit, and
+# │          that asynchronous generation at a lower rate leaves slack.
+# │ Show:    weight size, lower-bound transfer time, arithmetic intensity, both
+# │          sampler latencies, overrun, slack, asynchronous slack.
+# │ How:     t_infer = t_vis + N_eval * t_step; deadline = RM.chunk_step.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+from mlsysim.core.units import BYTES_FP16, kHz
+from mlsysim.fmt import (
+    check,
+    fmt_arithmetic_intensity,
+    fmt_bandwidth,
+    fmt_count,
+    fmt_flops,
+    fmt_frequency,
+    fmt_int,
+    fmt_latency,
+    fmt_magnitude,
+    fmt_math,
+    fmt_memory,
+    fmt_percent,
+    fmt_word,
+)
+
+class AppxDenoisingCadence:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    permission_rate = RM.permission_rate
+    t_deadline = RM.chunk_step  # scenario assumption: setpoint period used as the deadline
+    h_chunk = RM.chunk_horizon  # scenario assumption: setpoints per chunk
+    n_weights = 48e6  # scenario assumption: U-Net noise-prediction parameters
+    bytes_per_weight = BYTES_FP16
+    _soc_mem = Embodied.MobileManipulator.WarehouseMobileManipulator.brain_soc.memory
+    bw_peak = (_soc_mem.bus_width * _soc_mem.pin_data_rate / Q_("1 bit")).to(GB / second)  # category: datasheet (registry bus width x pin rate)
+    flop_per_step = 14.2e9 * flop  # scenario assumption: work per denoising evaluation
+    t_vis = 14.0 * millisecond  # scenario assumption: perception backbone per chunk
+    t_step = 1.65 * millisecond  # scenario assumption: time per network evaluation
+    k_ddim = 16  # scenario assumption: DDIM sampling steps
+    n_flow_euler_evaluations = 2  # scenario assumption: one network evaluation per Euler step
+    f_async = 15.0 * Hz  # scenario assumption: asynchronous chunk-generation rate
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    weight_bytes = (n_weights * bytes_per_weight).to(MB)
+    t_stream = (weight_bytes / bw_peak).to(millisecond)  # lower-bound weight transfer
+    intensity = (flop_per_step / weight_bytes).to(flop / byte)
+    t_horizon = (h_chunk * t_deadline).to(millisecond)
+    f_sync = (1 / t_deadline).to(Hz)
+
+    t_denoise_ddim = k_ddim * t_step
+    tau_inf_ddim = t_vis + t_denoise_ddim
+    t_flow = n_flow_euler_evaluations * t_step
+    tau_inf_flow = t_vis + t_flow
+
+    ddim_overrun = ((tau_inf_ddim - t_deadline) / t_deadline).to("dimensionless")
+    flow_slack = (t_deadline - tau_inf_flow).to(millisecond)
+    t_period_async = (1 / f_async).to(millisecond)
+    async_slack = (t_period_async - tau_inf_ddim).to(millisecond)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(permission_rate.to(kHz).magnitude == 1, "Prose: the permission path runs at 1 kHz")
+    check(abs(t_deadline.to(millisecond).magnitude - 25.0) < 1e-9, f"setpoint period {t_deadline}")  # M5 (2026-09-28): was 20 ms
+    check(h_chunk == 16, f"chunk horizon {h_chunk}")
+    check(n_weights == 48000000, "Prose: U-Net has 48 million weights")
+    check(k_ddim == 16, "Prose: DDIM uses 16 steps")
+    check(n_flow_euler_evaluations == 2, "Prose: flow uses two Euler evaluations")
+    check(abs(bw_peak.to(GB / second).magnitude - 204.8) < 1e-9, "Prose: peak bandwidth is 204.8 GB/s")
+    check(flop_per_step.to(flop).magnitude == 14200000000, "Prose: each evaluation costs 14.2 GFLOP")
+    check(abs(t_vis.to(millisecond).magnitude - 14.0) < 1e-9, "Prose: perception takes 14 ms")
+    check(abs(t_step.to(millisecond).magnitude - 1.65) < 1e-9, "Prose: each evaluation takes 1.65 ms")
+    check(abs(t_stream.to(millisecond).magnitude - 0.46875) < 1e-9, "Prose: weight transfer takes at least 0.46875 ms")
+    check(abs(intensity.magnitude - 147.91666666666666) < 1e-9, "Prose: arithmetic intensity is about 148 FLOP per byte")
+    check(abs(tau_inf_ddim.to(millisecond).magnitude - 40.4) < 1e-9, f"DDIM latency {tau_inf_ddim}")
+    check(abs(tau_inf_flow.to(millisecond).magnitude - 17.3) < 1e-9, f"flow latency {tau_inf_flow}")
+    check(tau_inf_ddim > t_deadline, "DDIM must overrun the synchronous deadline")
+    check(tau_inf_flow < t_deadline, "two Euler evaluations must fit the synchronous deadline")
+    check(abs(t_period_async.to(millisecond).magnitude - 66.66666666666667) < 1e-9, "Prose: asynchronous period is about 66.7 ms")
+    check(abs(async_slack.to(millisecond).magnitude - 26.266666666666673) < 1e-9, "Prose: asynchronous slack is about 26.3 ms")
+    check(abs(f_async.to(Hz).magnitude - 15.0) < 1e-9, "appx_ml_diffusion_dual_rate.svg draws 15 Hz; update the SVG label")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    permission_rate_str = fmt_frequency(permission_rate, unit=kHz, precision=0)
+    permission_rate_math = fmt_math(rf"{fmt_magnitude(permission_rate, unit=kHz, precision=0)}\text{{ kHz}}")
+    t_deadline_math = fmt_math(rf"{fmt_magnitude(t_deadline, unit=millisecond, precision=0)}\text{{ ms}}")
+    tau_inf_ddim_math = fmt_math(rf"{fmt_magnitude(tau_inf_ddim, unit=millisecond, precision=1)}\text{{ ms}}")
+    t_deadline_str = fmt_latency(t_deadline, unit=millisecond, precision=0)
+    f_sync_str = fmt_frequency(f_sync, unit=Hz, precision=0)
+    h_chunk_str = fmt_int(h_chunk)
+    t_horizon_str = fmt_latency(t_horizon, unit=millisecond, precision=0)
+    n_weights_str = fmt_count(n_weights, scale="M", scale_style="word")
+    weight_bytes_str = fmt_memory(weight_bytes, unit=MB, precision=0)
+    bw_peak_str = fmt_bandwidth(bw_peak, unit=GB / second, precision=1)
+    flop_per_step_str = fmt_flops(flop_per_step, unit=GFLOP, precision=1)
+    t_stream_str = fmt_latency(t_stream, unit=millisecond, precision=3)
+    intensity_str = fmt_arithmetic_intensity(intensity, precision=1)
+    t_vis_str = fmt_latency(t_vis, unit=millisecond, precision=0)
+    t_step_str = fmt_latency(t_step, unit=millisecond, precision=2)
+    k_ddim_str = fmt_int(k_ddim)
+    n_flow_str = fmt_int(n_flow_euler_evaluations)
+    n_flow_word_str = fmt_word(n_flow_euler_evaluations)
+    n_weights_millions_str = fmt_int(n_weights / 1e6)
+    t_denoise_ddim_str = fmt_latency(t_denoise_ddim, unit=millisecond, precision=1)
+    tau_inf_ddim_str = fmt_latency(tau_inf_ddim, unit=millisecond, precision=1)
+    t_flow_str = fmt_latency(t_flow, unit=millisecond, precision=1)
+    tau_inf_flow_str = fmt_latency(tau_inf_flow, unit=millisecond, precision=1)
+    ddim_overrun_pct_str = fmt_percent(ddim_overrun.magnitude, precision=1, style="prose")
+    flow_slack_str = fmt_latency(flow_slack, unit=millisecond, precision=1)
+    flow_slack_pct_str = fmt_percent(flow_slack / t_deadline, precision=1, style="prose")
+    f_async_str = fmt_frequency(f_async, unit=Hz, precision=0)
+    t_period_async_str = fmt_latency(t_period_async, unit=millisecond, precision=1)
+    async_slack_str = fmt_latency(async_slack, unit=millisecond, precision=1)
+```
+
+Sampling one distinct trajectory around an obstacle avoids the collision caused by averaging two paths, but in the worked budget below, visual encoding followed by `{python} AppxDenoisingCadence.k_ddim_str` sequential denoising passes through a `{python} AppxDenoisingCadence.n_weights_millions_str`-million-parameter U-Net takes `{python} AppxDenoisingCadence.tau_inf_ddim_math` in total and overruns a `{python} AppxDenoisingCadence.t_deadline_math` synchronous setpoint deadline. Continuous trajectory diffusion treats policy synthesis as generative denoising over continuous multi-step action trajectory chunks $\ActionChunk \in \mathbb{R}^{\ActionChunkHorizon \times \ActionDimension}$ conditioned on visual and proprioceptive observation histories $\ObservationHistory$ [@chi2024diffusionpolicy]. Here $\ActionChunkHorizon$ counts physical action steps, $\ActionDimension$ counts action dimensions, and the later $\DecoderEvaluationCount$ counts inference evaluations; diffusion time is not physical execution time. Rather than predicting an unconstrained point estimate via mean squared error, diffusion models represent complex multimodal action distributions without collapsing into mode averaging.\index{Diffusion policy!score-matching derivation}\index{Continuous flow matching!vector field regression}
+
+The closed-loop visuomotor diffusion pipeline has three coordinated architectural columns (@fig-diffusion-policy-architecture). First, the left observation column encodes visual camera streams and proprioceptive joint history into a conditioning vector; conditioned on that vector, the center denoising column applies a noise network across $\DecoderEvaluationCount$ sequential reverse-diffusion steps to refine Gaussian noise into a candidate action chunk. The right dispatch column then extracts an execution prefix from the prediction horizon, routes those candidate actions across the proposal boundary into the `{python} AppxDenoisingCadence.permission_rate_math` permission path, and discards the unexecuted tail before re-planning. The noise-prediction backbone $\NoisePredictionNetwork$ is typically implemented using either a 1D temporal convolutional (Conv1D) U-Net or a diffusion transformer (DiT):
 
 - **1D temporal convolutional U-Net:** Convolutions across the action horizon reuse filters at many positions. Feature-wise linear modulation (FiLM) supplies observation and diffusion-step conditioning. Layer widths, intermediate tensors, and accelerator tiling determine whether activations stay on chip.
 - **Diffusion transformer (DiT):** Attention connects action tokens and visual conditioning. The action horizon and conditioning length determine attention work, while kernel fusion determines how much intermediate storage reaches DRAM. Neither backbone implies a fixed parameter count or per-step latency; the worked budget below declares one illustrative configuration.
@@ -862,9 +993,9 @@ A setpoint producer that must finish synchronously within $\ControlSetpointPerio
 
 1. **Action chunking:** The policy predicts a multi-step trajectory chunk $\ActionChunk \in \mathbb{R}^{\ActionChunkHorizon \times \ActionDimension}$ spanning prediction horizon $\ActionChunkHorizon$. Executing an execution horizon $\ChunkExecutionHorizon \le \ActionChunkHorizon$ amortizes the $\DecoderEvaluationCount$-step generation latency over $\ChunkExecutionHorizon \ControlSetpointPeriod$ of physical robot motion.
 2. **Fewer solver evaluations:** Flow matching, improved solvers, or distillation can reduce sequential evaluations when validation shows that the resulting action quality remains adequate. Reduced compute buys timing slack at the cost of a new approximation and validation obligation.
-3. **Dual-rate asynchronous decoupling:** The application processor runs the generative denoising loop asynchronously at a relaxed rate ($10\text{--}20\text{ Hz}$), sending each action chunk across the proposal boundary over a black-channel link that carries a checksum and sequence number. A discrete safety microcontroller, which shares no memory with the application processor, receives the chunk into its own double buffer and executes synchronously at $1\text{ kHz}$. It interpolates spline knots, enforces slew-rate limits, and filters commands through deterministic control barrier functions (@sec-enforcement-kinetic-barrier-certificates).
+3. **Dual-rate asynchronous decoupling:** The application processor runs the generative denoising loop asynchronously at a relaxed rate ($10\text{--}20\text{ Hz}$), sending each action chunk across the proposal boundary over a black-channel link that carries a checksum and sequence number. A discrete safety microcontroller, which shares no memory with the application processor, receives the chunk into its own double buffer and executes synchronously at `{python} AppxDenoisingCadence.permission_rate_math`. It interpolates spline knots, enforces slew-rate limits, and filters commands through deterministic control barrier functions (@sec-enforcement-kinetic-barrier-certificates).
 
-The numerical execution of this dual-rate pipeline spans both processors (@algo-diffusion-policy-trajectory), and its geometry, denoising trajectory, and hardware split appear across the three panels of @fig-diffusion-denoising-process. Panel (a) demonstrates multimodal action selection by contrasting direct MSE regression, which averages divergent paths into an obstacle collision, against conditional diffusion, which samples distinct valid trajectory modes. Panel (b) then traces the reverse-diffusion denoising sequence from isotropic Gaussian noise $\ActionChunk^{\DecoderEvaluationCount}$ to a coherent action chunk $\ActionChunk^0$, while panel (c) shows the asynchronous dual-rate hardware split in which the application processor streams candidate chunks over a black-channel serial link to a discrete $1\text{ kHz}$ safety microcontroller running double-buffering, freshness checks, and spline interpolation. The worked timing budget below illustrates that deadline calculation on a standalone arm configuration; @sec-training-decoder-costs applies the same arithmetic using the running machine's latch-task renewal parameters. In the pseudocode, the microcontroller's receive path is assumed to have already validated the proposal's capture epoch, clock conversion, configuration, validity interval, and handoff continuity. An absent, expired, or rejected chunk selects the defined fallback; spline interpolation and slew clamping alone do not implement that permission decision. The staged kinematic setpoint must also pass the drive's inner current loop and inverter stage before producing motor torque.
+The numerical execution of this dual-rate pipeline spans both processors (@algo-diffusion-policy-trajectory), and its geometry, denoising trajectory, and hardware split appear across the three panels of @fig-diffusion-denoising-process. Panel (a) demonstrates multimodal action selection by contrasting direct MSE regression, which averages divergent paths into an obstacle collision, against conditional diffusion, which samples distinct valid trajectory modes. Panel (b) then traces the reverse-diffusion denoising sequence from isotropic Gaussian noise $\ActionChunk^{\DecoderEvaluationCount}$ to a coherent action chunk $\ActionChunk^0$, while panel (c) shows the asynchronous dual-rate hardware split in which the application processor streams candidate chunks over a black-channel serial link to a discrete `{python} AppxDenoisingCadence.permission_rate_math` safety microcontroller running double-buffering, freshness checks, and spline interpolation. The worked timing budget below illustrates that deadline calculation on a standalone arm configuration; @sec-training-decoder-costs applies the same arithmetic using the running machine's latch-task renewal parameters. In the pseudocode, the microcontroller's receive path is assumed to have already validated the proposal's capture epoch, clock conversion, configuration, validity interval, and handoff continuity. An absent, expired, or rejected chunk selects the defined fallback; spline interpolation and slew clamping alone do not implement that permission decision. The staged kinematic setpoint must also pass the drive's inner current loop and inverter stage before producing motor torque.
 
 [^fn-ml-denoising-latency]: **Diffusion denoising latency budget**\index{Diffusion sampling latency!sequential evaluation}: Sequential reverse diffusion cannot parallelize across sampling steps because each input requires the previous step's output. Total inference time $\ProposerInferenceTime = \ObservationEncodingTime + \DecoderEvaluationCount \DecoderPassTime$ scales linearly with step count $\DecoderEvaluationCount$, making step reduction or asynchronous chunking essential for real-time actuation.
 
@@ -908,105 +1039,11 @@ The numerical execution of this dual-rate pipeline spans both processors (@algo-
 ![](images/svg/appx_ml_diffusion_dual_rate.svg){width="100%"}
 :::
 
-```{python}
-#| echo: false
-#| label: calc-appendix-ml-denoising-cadence
-#| warning: false
-#| message: false
-
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ DENOISING CADENCE AGAINST THE SETPOINT PERIOD
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Standalone illustrative decoder-cost template in
-# │          @sec-appendix-ml-diffusion (alongside @sec-training-decoder-costs).
-# │ Goal:    Show that a sixteen-step DDIM sampler overruns the chosen setpoint
-# │          period when run synchronously, while two Euler evaluations fit, and
-# │          that asynchronous generation at a lower rate leaves slack.
-# │ Show:    weight size, lower-bound transfer time, arithmetic intensity, both
-# │          sampler latencies, overrun, slack, asynchronous slack.
-# │ How:     t_infer = t_vis + N_eval * t_step; deadline = RM.chunk_step.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import *
-
-class AppxDenoisingCadence:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-    t_deadline = RM.chunk_step  # category: chosen (setpoint period used as the deadline)
-    h_chunk = RM.chunk_horizon  # category: chosen (setpoints per chunk)
-    n_weights = 48e6  # category: illustrative (U-Net noise-prediction parameters)
-    bytes_per_weight = 2 * byte  # category: chosen (FP16 weights)
-    bw_peak = 204.8 * GB / second  # category: illustrative (peak memory bandwidth)
-    flop_per_step = 14.2e9 * flop  # category: illustrative (work per denoising evaluation)
-    t_vis = 14.0 * millisecond  # category: illustrative (perception backbone per chunk)
-    t_step = 1.65 * millisecond  # category: illustrative (time per network evaluation)
-    k_ddim = 16  # category: illustrative (DDIM sampling steps)
-    n_flow_euler_evaluations = 2  # category: illustrative (one network evaluation per Euler step)
-    f_async = 15.0 * Hz  # category: chosen (asynchronous chunk-generation rate)
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    weight_bytes = (n_weights * bytes_per_weight).to(MB)
-    t_stream = (weight_bytes / bw_peak).to(millisecond)  # lower-bound weight transfer
-    intensity = (flop_per_step / weight_bytes).to(flop / byte)
-    t_horizon = (h_chunk * t_deadline).to(millisecond)
-    f_sync = (1 / t_deadline).to(Hz)
-
-    t_denoise_ddim = k_ddim * t_step
-    tau_inf_ddim = t_vis + t_denoise_ddim
-    t_flow = n_flow_euler_evaluations * t_step
-    tau_inf_flow = t_vis + t_flow
-
-    ddim_overrun = ((tau_inf_ddim - t_deadline) / t_deadline).to("dimensionless")
-    flow_slack = (t_deadline - tau_inf_flow).to(millisecond)
-    t_period_async = (1 / f_async).to(millisecond)
-    async_slack = (t_period_async - tau_inf_ddim).to(millisecond)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(t_deadline.to(millisecond).magnitude - 25.0) < 1e-9, f"setpoint period {t_deadline}")  # M5 (2026-09-28): was 20 ms
-    check(h_chunk == 16, f"chunk horizon {h_chunk}")
-    check(abs(t_stream.to(millisecond).magnitude - 0.46875) < 1e-6, f"weight transfer {t_stream}")
-    check(abs(intensity.magnitude - 147.9167) < 1e-3, f"arithmetic intensity {intensity}")
-    check(abs(tau_inf_ddim.to(millisecond).magnitude - 40.4) < 1e-9, f"DDIM latency {tau_inf_ddim}")
-    check(abs(tau_inf_flow.to(millisecond).magnitude - 17.3) < 1e-9, f"flow latency {tau_inf_flow}")
-    check(tau_inf_ddim > t_deadline, "DDIM must overrun the synchronous deadline")
-    check(tau_inf_flow < t_deadline, "two Euler evaluations must fit the synchronous deadline")
-    check(
-        abs(async_slack.to(millisecond).magnitude - 26.2667) < 1e-3,
-        f"Prose: asynchronous DDIM refreshes the buffer with about 26.3 ms to spare, got {async_slack}",
-    )
-    check(abs(f_async.to(Hz).magnitude - 15.0) < 1e-9, "appx_ml_diffusion_dual_rate.svg draws 15 Hz; update the SVG label")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    t_deadline_str = fmt_latency(t_deadline, unit=millisecond, precision=0)
-    f_sync_str = fmt_frequency(f_sync, unit=Hz, precision=0)
-    h_chunk_str = fmt_int(h_chunk)
-    t_horizon_str = fmt_latency(t_horizon, unit=millisecond, precision=0)
-    n_weights_str = fmt_count(n_weights, scale="M", scale_style="word")
-    weight_bytes_str = fmt_memory(weight_bytes, unit=MB, precision=0)
-    bw_peak_str = fmt_bandwidth(bw_peak, unit=GB / second, precision=1)
-    flop_per_step_str = fmt_flops(flop_per_step, unit=GFLOP, precision=1)
-    t_stream_str = fmt_latency(t_stream, unit=millisecond, precision=3)
-    intensity_str = fmt_arithmetic_intensity(intensity, precision=1)
-    t_vis_str = fmt_latency(t_vis, unit=millisecond, precision=0)
-    t_step_str = fmt_latency(t_step, unit=millisecond, precision=2)
-    k_ddim_str = fmt_int(k_ddim)
-    n_flow_str = fmt_int(n_flow_euler_evaluations)
-    t_denoise_ddim_str = fmt_latency(t_denoise_ddim, unit=millisecond, precision=1)
-    tau_inf_ddim_str = fmt_latency(tau_inf_ddim, unit=millisecond, precision=1)
-    t_flow_str = fmt_latency(t_flow, unit=millisecond, precision=1)
-    tau_inf_flow_str = fmt_latency(tau_inf_flow, unit=millisecond, precision=1)
-    ddim_overrun_pct_str = fmt_percent(ddim_overrun.magnitude, precision=1, style="prose")
-    flow_slack_str = fmt_latency(flow_slack, unit=millisecond, precision=1)
-    flow_slack_pct_str = fmt_percent(flow_slack / t_deadline, precision=1, style="prose")
-    f_async_str = fmt_frequency(f_async, unit=Hz, precision=0)
-    t_period_async_str = fmt_latency(t_period_async, unit=millisecond, precision=1)
-    async_slack_str = fmt_latency(async_slack, unit=millisecond, precision=1)
-```
-
 Consider a 7-DoF arm with a two-finger gripper ($\ActionDimension = 8$) whose policy generates chunks of `{python} AppxDenoisingCadence.h_chunk_str` setpoints at a chosen `{python} AppxDenoisingCadence.t_deadline_str` setpoint period (`{python} AppxDenoisingCadence.f_sync_str`), a `{python} AppxDenoisingCadence.t_horizon_str` horizon. The noise-prediction network is a 1D temporal convolutional U-Net with `{python} AppxDenoisingCadence.n_weights_str` parameters, `{python} AppxDenoisingCadence.weight_bytes_str` at FP16. Its timings below are illustrative inputs, not measurements of any device. The budget has three parts.
 
 1. **Perception.** A visual encoder processes two synchronized RGB streams (wrist-mounted and over-the-shoulder) into the conditioning embedding $\VisualConditioningEmbedding_t$ in $\ObservationEncodingTime =$ `{python} AppxDenoisingCadence.t_vis_str` per chunk. Because the features are extracted once per chunk before denoising begins, $\ObservationEncodingTime$ is a fixed cost whatever the sampling schedule.
-2. **Denoising.** Each reverse step evaluates $\NoisePredictionNetwork$ at `{python} AppxDenoisingCadence.flop_per_step_str`. At a peak bandwidth of `{python} AppxDenoisingCadence.bw_peak_str`, streaming the weights once takes at least `{python} AppxDenoisingCadence.t_stream_str`, and the arithmetic intensity counting only weight traffic is about `{python} AppxDenoisingCadence.intensity_str`. With kernel launch overhead and activation spills, the time per evaluation is $\DecoderPassTime =$ `{python} AppxDenoisingCadence.t_step_str`, and the sampler then sets the cost. A standard denoising diffusion implicit models (DDIM) sampler, which subsamples the reverse trajectory deterministically in fewer steps than the $\DiffusionStepCount$-step training schedule, runs `{python} AppxDenoisingCadence.k_ddim_str` steps in `{python} AppxDenoisingCadence.t_denoise_ddim_str`, for a total inference latency of `{python} AppxDenoisingCadence.tau_inf_ddim_str`. A flow-matching decoder integrated with `{python} AppxDenoisingCadence.n_flow_str` Euler evaluations, assuming two steps meet the task's action-quality criterion, needs `{python} AppxDenoisingCadence.t_flow_str`, for a total of `{python} AppxDenoisingCadence.tau_inf_flow_str`.
-3. **The deadline.** Run synchronously against the `{python} AppxDenoisingCadence.t_deadline_str` period, the DDIM sampler overruns by `{python} AppxDenoisingCadence.ddim_overrun_pct_str` before any scheduling overhead. The two-evaluation flow decoder fits with `{python} AppxDenoisingCadence.flow_slack_str` (`{python} AppxDenoisingCadence.flow_slack_pct_str`) of compute-only slack, and it may run in lockstep only if its measured tail latency, bus transfer, and operating-system scheduling also fit. Run asynchronously at `{python} AppxDenoisingCadence.f_async_str` (a `{python} AppxDenoisingCadence.t_period_async_str` period), the DDIM sampler refreshes the chunk buffer with `{python} AppxDenoisingCadence.async_slack_str` to spare. The permission path, at 1 kHz in the two-processor implementation, meanwhile interpolates the `{python} AppxDenoisingCadence.t_horizon_str` chunk and checks its freshness, falling back when the chunk expires.
+2. **Denoising.** Each reverse step evaluates $\NoisePredictionNetwork$ at `{python} AppxDenoisingCadence.flop_per_step_str`. At a peak bandwidth of `{python} AppxDenoisingCadence.bw_peak_str`, the lower bound on the time to stream the weights once is about `{python} AppxDenoisingCadence.t_stream_str`, and the arithmetic intensity counting only weight traffic is about `{python} AppxDenoisingCadence.intensity_str`. With kernel launch overhead and activation spills, the time per evaluation is $\DecoderPassTime =$ `{python} AppxDenoisingCadence.t_step_str`, and the sampler then sets the cost. A standard denoising diffusion implicit models (DDIM) sampler, which subsamples the reverse trajectory deterministically in fewer steps than the $\DiffusionStepCount$-step training schedule, runs `{python} AppxDenoisingCadence.k_ddim_str` steps in `{python} AppxDenoisingCadence.t_denoise_ddim_str`, for a total inference latency of `{python} AppxDenoisingCadence.tau_inf_ddim_str`. A flow-matching decoder integrated with `{python} AppxDenoisingCadence.n_flow_str` Euler evaluations, assuming `{python} AppxDenoisingCadence.n_flow_word_str` steps meet the task's action-quality criterion, needs `{python} AppxDenoisingCadence.t_flow_str`, for a total of `{python} AppxDenoisingCadence.tau_inf_flow_str`.
+3. **The deadline.** Run synchronously against the `{python} AppxDenoisingCadence.t_deadline_str` period, the DDIM sampler overruns by `{python} AppxDenoisingCadence.ddim_overrun_pct_str` before any scheduling overhead. The `{python} AppxDenoisingCadence.n_flow_word_str`-evaluation flow decoder fits with `{python} AppxDenoisingCadence.flow_slack_str` (`{python} AppxDenoisingCadence.flow_slack_pct_str`) of compute-only slack, and it may run in lockstep only if its measured tail latency, bus transfer, and operating-system scheduling also fit. Run asynchronously at `{python} AppxDenoisingCadence.f_async_str` (a period of about `{python} AppxDenoisingCadence.t_period_async_str`), the DDIM sampler refreshes the chunk buffer with about `{python} AppxDenoisingCadence.async_slack_str` to spare. The permission path, at `{python} AppxDenoisingCadence.permission_rate_str` in the two-processor implementation, meanwhile interpolates the `{python} AppxDenoisingCadence.t_horizon_str` chunk and checks its freshness, falling back when the chunk expires.
 
 ## Closed-Loop Trajectory Distributions and Evaluation Estimands {#sec-appendix-ml-trajectory-distribution}
 
@@ -1273,15 +1310,17 @@ Unlike the discrete Bernoulli derivation which required a Taylor approximation f
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.physics.robotics import calc_empirical_testing_exposure
-from mlsysim.core.units import hour
+from mlsysim.core.units import DAYS_PER_YEAR, HOURS_PER_DAY, hour
+from mlsysim.fmt import check, fmt, fmt_int, fmt_sci, fmt_percent
 
 class AppxExposure:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    confidence = 0.95  # category: chosen (one-sided confidence)
-    rate_strict = 1e-9 / hour  # category: illustrative (hypothetical target)
-    rate_moderate = 1e-6 / hour  # category: illustrative (hypothetical target)
-    robot_fleet = 1000  # category: illustrative (independent equivalent robots)
-    operating_year = 365 * 24 * hour  # category: chosen (continuous 365-day year)
+    _wall = Scenarios.HazardExposureWall  # the release chapter's exposure scenario
+    confidence = _wall.confidence  # scenario assumption (registry): one-sided confidence
+    rate_strict = _wall.rates[2].to(1 / hour)  # scenario assumption (registry): aviation catastrophic band
+    rate_moderate = _wall.rates[1].to(1 / hour)  # scenario assumption (registry): teaching target
+    robot_fleet = 1000  # scenario assumption: independent equivalent robots
+    operating_year = DAYS_PER_YEAR * HOURS_PER_DAY * hour  # scenario assumption: continuous 365-day year
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     strict = calc_empirical_testing_exposure(rate_strict, confidence)
@@ -1289,13 +1328,20 @@ class AppxExposure:
     calendar_years = (strict / robot_fleet / operating_year).to('dimensionless').magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(confidence == 0.95, "Prose: the one-sided bound uses 95 percent confidence")
+    check(rate_strict.to(1 / hour).magnitude == 1e-9, "Prose: the stricter target is 1e-9 failures per operating hour")
+    check(rate_moderate.to(1 / hour).magnitude == 1e-6, "Prose: the moderate target is 1e-6 failures per operating hour")
     check(abs(strict.to(hour).magnitude - 2.99573227355399e9) < 1, 'Poisson inversion')
     check(abs((strict / moderate).magnitude - 1000) < 1e-6, 'inverse rate scaling')
-    check(calendar_years > 300, 'parallelism still leaves centuries in this scenario')
+    check(DAYS_PER_YEAR == 365, "Prose: calendar years have 365 days")
+    check(HOURS_PER_DAY == 24, "Prose: continuous operation spans 24 hours a day")
+    check(robot_fleet == 1000, "Prose: the fleet has 1,000 robots")
+    check(abs(calendar_years - 341.9785700404098) < 1e-9, "Prose: the stricter target requires about 342 calendar years")
     check(operating_year == 365 * 24 * hour, "Prose: continuous years use 365 days")
-    check(robot_fleet > 1, "Prose: parallel testing shortens calendar time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    confidence_pct_str = fmt_percent(confidence, precision=0, style="prose")
+    days_per_year_str = fmt_int(DAYS_PER_YEAR)
     strict_rate_str = fmt_sci(rate_strict.to(1 / hour).magnitude, precision=0)
     moderate_rate_str = fmt_sci(rate_moderate.to(1 / hour).magnitude, precision=0)
     strict_hours_str = fmt_sci(strict.to(hour).magnitude, precision=3)
@@ -1304,9 +1350,9 @@ class AppxExposure:
     calendar_years_str = fmt(calendar_years, precision=1)
 ```
 
-For an illustrative target of `{python} AppxExposure.strict_rate_str` failures per operating hour, the one-sided 95 percent bound requires `{python} AppxExposure.strict_hours_str` zero-failure operating hours. At the less stringent hypothetical target of `{python} AppxExposure.moderate_rate_str` per hour, it still requires `{python} AppxExposure.moderate_hours_str` hours. These are scenario targets, not rates assigned by a software assurance level or a functional-safety classification.\index{Exposure wall!mathematical derivation}
+For an illustrative target of `{python} AppxExposure.strict_rate_str` failures per operating hour, the one-sided `{python} AppxExposure.confidence_pct_str` bound requires about `{python} AppxExposure.strict_hours_str` zero-failure operating hours. At the less stringent hypothetical target of `{python} AppxExposure.moderate_rate_str` per hour, it still requires about `{python} AppxExposure.moderate_hours_str` hours. These are scenario targets, not rates assigned by a software assurance level or a functional-safety classification.\index{Exposure wall!mathematical derivation}
 
-Parallelism reduces calendar time but not total exposure. Even `{python} AppxExposure.fleet_str` independent, configuration-equivalent robots operating continuously need `{python} AppxExposure.calendar_years_str` 365-day calendar years at the stricter target. Shared environmental hazards and common software faults can invalidate that independence assumption. Pooling fleet hours requires a justified common rate and representative exposure.
+Parallelism reduces calendar time but not total exposure. Even `{python} AppxExposure.fleet_str` independent, configuration-equivalent robots operating continuously need about `{python} AppxExposure.calendar_years_str` `{python} AppxExposure.days_per_year_str`-day calendar years at the stricter target. Shared environmental hazards and common software faults can invalidate that independence assumption. Pooling fleet hours requires a justified common rate and representative exposure.
 
 The **Poisson exposure wall** limits what zero-event testing alone can establish. A change to policy weights, firmware, sensors, or the operating domain can alter the event process, so earlier hours do not automatically qualify the changed configuration. Reuse requires evidence that the relevant event rate and conditions remain applicable.
 

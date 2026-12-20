@@ -146,13 +146,15 @@ The intervention ladder is a diagnostic discipline rather than a rigid queue. Wh
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import second, hour
-from mlsysim.fmt import check, fmt, fmt_int, fmt_percent, fmt_qty, fmt_sci_flops, fmt_time, fmt_usd
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_percent, fmt_qty, fmt_sci_flops, fmt_time, fmt_usd
 
 class InterventionOrderTradeoff:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # The triage scenario (registry model, accelerator, MFU, and
     #    GPU-hour rate; hypothetical failure mix and corpus shape).
     scenario = Scenarios.RepairAgentFailureTriage
+    training = Literature.Chinchilla.ComputeConstant
+    forward = Literature.Chinchilla.DecodeConstant
     model = scenario.workload
     accel = scenario.hardware
     n_accel = scenario.devices
@@ -167,6 +169,7 @@ class InterventionOrderTradeoff:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Failures removed below the weights, then training work.
+    backward = training - forward
     triage = scenario.result
     n_fail = triage.failures
     n_system = triage.system_failures
@@ -186,6 +189,7 @@ class InterventionOrderTradeoff:
         sum(triage.removed.values()) == n_system and n_system + n_residual == n_fail,
         "Disjoint probe counts and residual must account for every failure",
     )
+    check(training == 6 and forward == 2 and backward == 4, "Prose: training FLOPs split into forward and backward passes")
     check(n_fail == 3_000 and n_residual == 300, "Failure split")
     check(abs(system_share - 0.9) < 1e-12, "System-rung share")
     check(abs(10 * flops_res.to(flop).magnitude - flops_all.to(flop).magnitude) < 1e6, "Residual corpus is one tenth")
@@ -195,6 +199,13 @@ class InterventionOrderTradeoff:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Every export is consumed in the notebook below.
+    training_str = fmt_int(training)
+    forward_str = fmt_int(forward)
+    backward_str = fmt_int(backward)
+    training_math = fmt_math(rf"{training_str}\Parameters \DatasetSize")
+    training_compact_math = fmt_math(rf"{training_str}\Parameters\DatasetSize")
+    forward_math = fmt_math(rf"{forward_str}\Parameters")
+    backward_math = fmt_math(rf"{backward_str}\Parameters")
     runs_str = fmt_int(n_runs)
     fail_pct_str = fmt_percent(fail_rate, precision=0, style="prose")
     fail_str = fmt_int(n_fail)
@@ -223,10 +234,10 @@ class InterventionOrderTradeoff:
 
 **Problem**: A hypothetical maintenance agent executes `{python} InterventionOrderTradeoff.runs_str` trajectories per month, with `{python} InterventionOrderTradeoff.fail_pct_str` failing (`{python} InterventionOrderTradeoff.fail_str` total failures). Counterfactual probes attribute `{python} InterventionOrderTradeoff.interface_pct_str` of the failures to a tool schema that omits a required field and `{python} InterventionOrderTradeoff.runtime_pct_str` to sandbox startup timeouts; only the remaining failures survive every probe. One engineering team repairs the tool schema and scales the sandbox pool before considering training. A second team bypasses system repairs and fine-tunes the base model on all failing trajectories using corrected demonstration targets, training on `{python} InterventionOrderTradeoff.seq_str`-token sequences across `{python} InterventionOrderTradeoff.epochs_str` epochs. What failure modes does each path eliminate, and what is the direct compute cost of the training run?
 
-**Variables**: The dense model uses `{python} InterventionOrderTradeoff.params_str` billion parameters ($\Parameters$) on every token. The training estimate counts approximately 6 floating-point operations (FLOPs) per active parameter per token ($6\Parameters \DatasetSize$, roughly $2\Parameters$ for the forward pass and $4\Parameters$ for the backward pass across $\DatasetSize$ training tokens). A dedicated cluster node of `{python} InterventionOrderTradeoff.n_accel_str` accelerators provides a dense 16-bit compute peak of `{python} InterventionOrderTradeoff.peak_str` per device while sustaining `{python} InterventionOrderTradeoff.mfu_pct_str` model FLOPs utilization (MFU), the fraction of theoretical peak dense FLOP/s realized in useful model arithmetic. Accelerator rental costs `{python} InterventionOrderTradeoff.rate_usd_str` per accelerator-hour. Both paths assume that diagnostic attribution is correct and exclude data curation, annotation, and software engineering labor.
+**Variables**: The dense model uses `{python} InterventionOrderTradeoff.params_str` billion parameters ($\Parameters$) on every token. The training estimate counts approximately `{python} InterventionOrderTradeoff.training_str` floating-point operations (FLOPs) per active parameter per token (`{python} InterventionOrderTradeoff.training_math`, roughly `{python} InterventionOrderTradeoff.forward_math` for the forward pass and `{python} InterventionOrderTradeoff.backward_math` for the backward pass across $\DatasetSize$ training tokens). A dedicated cluster node of `{python} InterventionOrderTradeoff.n_accel_str` accelerators provides a dense 16-bit compute peak of `{python} InterventionOrderTradeoff.peak_str` per device while sustaining `{python} InterventionOrderTradeoff.mfu_pct_str` model FLOPs utilization (MFU), the fraction of theoretical peak dense FLOP/s realized in useful model arithmetic. Accelerator rental costs `{python} InterventionOrderTradeoff.rate_usd_str` per accelerator-hour. Both paths assume that diagnostic attribution is correct and exclude data curation, annotation, and software engineering labor.
 
 **Math**: System-level repairs eliminate the `{python} InterventionOrderTradeoff.system_str` failures attributed to interface and runtime defects (`{python} InterventionOrderTradeoff.system_pct_str` of all failures), deploying and reverting cleanly as versioned configuration updates.
-In contrast, fine-tuning indiscriminately across all `{python} InterventionOrderTradeoff.fail_str` failures trains on `{python} InterventionOrderTradeoff.fail_str` $\times$ `{python} InterventionOrderTradeoff.seq_str` $\times$ `{python} InterventionOrderTradeoff.epochs_str` = `{python} InterventionOrderTradeoff.tokens_all_str` tokens. Evaluating $6\Parameters\DatasetSize$ yields `{python} InterventionOrderTradeoff.flops_all_str` of total training compute. At the node's sustained cluster throughput of `{python} InterventionOrderTradeoff.sustained_str` (`{python} InterventionOrderTradeoff.n_accel_str` $\times$ `{python} InterventionOrderTradeoff.peak_str` at `{python} InterventionOrderTradeoff.mfu_pct_str` MFU), this workload requires `{python} InterventionOrderTradeoff.wall_all_str` of wall-clock time (`{python} InterventionOrderTradeoff.accel_hours_str` accelerator-hours), resulting in an accelerator invoice of `{python} InterventionOrderTradeoff.cost_all_usd_str`. Fine-tuning exclusively on the `{python} InterventionOrderTradeoff.residual_str` residual failures that survived diagnostic probing costs only `{python} InterventionOrderTradeoff.cost_res_usd_str`.
+In contrast, fine-tuning indiscriminately across all `{python} InterventionOrderTradeoff.fail_str` failures trains on `{python} InterventionOrderTradeoff.fail_str` $\times$ `{python} InterventionOrderTradeoff.seq_str` $\times$ `{python} InterventionOrderTradeoff.epochs_str` = `{python} InterventionOrderTradeoff.tokens_all_str` tokens. Evaluating `{python} InterventionOrderTradeoff.training_compact_math` yields `{python} InterventionOrderTradeoff.flops_all_str` of total training compute. At the node's sustained cluster throughput of `{python} InterventionOrderTradeoff.sustained_str` (`{python} InterventionOrderTradeoff.n_accel_str` $\times$ `{python} InterventionOrderTradeoff.peak_str` at `{python} InterventionOrderTradeoff.mfu_pct_str` MFU), this workload requires `{python} InterventionOrderTradeoff.wall_all_str` of wall-clock time (`{python} InterventionOrderTradeoff.accel_hours_str` accelerator-hours), resulting in an accelerator invoice of `{python} InterventionOrderTradeoff.cost_all_usd_str`. Fine-tuning exclusively on the `{python} InterventionOrderTradeoff.residual_str` residual failures that survived diagnostic probing costs only `{python} InterventionOrderTradeoff.cost_res_usd_str`.
 
 **Result**: The direct accelerator invoice of `{python} InterventionOrderTradeoff.cost_all_usd_str` is modest, so raw compute expenditure does not govern intervention ordering. The decisive factor is the architectural debt and reliability profile left in production. Under premature fine-tuning, the tool schema still omits the required field and the sandbox pool still times out under load; consequently, those operational failures return whenever the model guesses incorrectly or cluster load spikes. Teaching the model to work around missing fields also creates fragile behavioral compensations that collapse as soon as the interface changes. Its training corpus also squanders curation and review effort on incidents whose proper remedy was never behavioral. In this failure mix, the probes attribute `{python} InterventionOrderTradeoff.system_pct_str` of failures to the two system defects. The remaining `{python} InterventionOrderTradeoff.residual_str` failures warrant a closer look for behavioral causes before they enter a training corpus.
 
@@ -602,26 +613,6 @@ When evaluating non-deterministic tasks, verification harnesses enforce a declar
 
 ### Cascade economics {#sec-vol3-verifier-economics}
 
-Running an eight-second sandboxed test suite before a 200-millisecond process audit burns seconds of verifier slot time on candidates that a fast check would have rejected immediately. To price and optimize the order in which checks run for a given admission route, let $\text{chk}_1,\ldots,\text{chk}_{\AdmissionCheckCount}$ represent the sequence of admission predicates in execution order. Define $\CheckPassProbability_i=\Pr(\text{chk}_i\text{ passes}\mid \text{chk}_1,\ldots,\text{chk}_{i-1}\text{ pass})$ as the conditional pass probability of predicate $\text{chk}_i$, with $\CheckPassProbability_1$ denoting the unconditional pass probability of the initial check. Let $\CheckSlotTime_i$ represent the expected verifier slot time conditional on reaching that check, measured in seconds. Under short-circuit evaluation, which stops at the first non-passing predicate, the expected verification time per attempted record is:
-
-$$\ExpectedCheckingTime=\sum_{i=1}^{\AdmissionCheckCount} \CheckSlotTime_i\prod_{j=1}^{\AdmissionCheckIndex-1}\CheckPassProbability_j,$$ {#eq-verifier-cost-cascade}
-
-where the empty product evaluates to one. The overall route yield $\AdmissionRouteYield$ represents the joint probability that a candidate passes all $\AdmissionCheckCount$ predicates:
-
-$$\AdmissionRouteYield=\Pr(\text{chk}_1\land\cdots\land \text{chk}_{\AdmissionCheckCount})=\prod_{i=1}^{\AdmissionCheckCount}\CheckPassProbability_i.$$
-
-For routes with nonzero yield ($\AdmissionRouteYield > 0$), the ratio $\ExpectedCheckingTime/\AdmissionRouteYield$ is the expected verification slot time spent per admitted trajectory. The yield $\AdmissionRouteYield$ plays the role of acceptance probability in the cost-per-accepted-task formula (@eq-vol3-cost-per-accepted-task). Because this ratio is an expectation across large samples, a batch with zero admitted records reports total slot time consumed rather than an undefined ratio. Upstream rollout generation, retry loops, and downstream storage costs are accounted for outside this verifier cascade.
-
-Reordering these predicates preserves the exact admitted set as long as their definitions, inputs, and evaluations remain unchanged. When predicates are correlated, however, conditional pass probabilities must be re-measured for each order, because each check sees a different pre-filtered subset. Operational dependencies and containment rules also constrain permissible orders; data governance and containment checks, for instance, must always precede running untrusted code in a sandbox.
-
-When two adjacent predicates $\text{chk}_{\FirstAdjacentCheckIndex}$ and $\text{chk}_{\SecondAdjacentCheckIndex}$ are statistically independent, an exchange argument yields the cheaper execution order in closed form. Swapping an adjacent pair leaves every earlier check unchanged and passes the exact same joint fraction $\FirstAdjacentCheckPassProbability \SecondAdjacentCheckPassProbability$ of candidates to every later check, so only the pair's own two terms in @eq-verifier-cost-cascade change. Conditional on reaching the pair, running $\text{chk}_{\FirstAdjacentCheckIndex}$ before $\text{chk}_{\SecondAdjacentCheckIndex}$ incurs an expected local cost of $\FirstAdjacentCheckSlotTime + \FirstAdjacentCheckPassProbability \SecondAdjacentCheckSlotTime$, whereas running $\text{chk}_{\SecondAdjacentCheckIndex}$ before $\text{chk}_{\FirstAdjacentCheckIndex}$ incurs $\SecondAdjacentCheckSlotTime + \SecondAdjacentCheckPassProbability \FirstAdjacentCheckSlotTime$. Running $\text{chk}_{\FirstAdjacentCheckIndex}$ first is cheaper whenever $\FirstAdjacentCheckSlotTime + \FirstAdjacentCheckPassProbability \SecondAdjacentCheckSlotTime < \SecondAdjacentCheckSlotTime + \SecondAdjacentCheckPassProbability \FirstAdjacentCheckSlotTime$. Collecting $\FirstAdjacentCheckSlotTime(1-\SecondAdjacentCheckPassProbability)$ on the left and $\SecondAdjacentCheckSlotTime(1-\FirstAdjacentCheckPassProbability)$ on the right and dividing by both rejection probabilities gives:
-
-$$\frac{\FirstAdjacentCheckSlotTime}{1-\FirstAdjacentCheckPassProbability} < \frac{\SecondAdjacentCheckSlotTime}{1-\SecondAdjacentCheckPassProbability}.$$ {#eq-vol3-trajectory-curation-order-rule}
-
-Because any schedule in which an adjacent pair violates this inequality can be improved by swapping that pair, the optimal schedule orders all independent predicates by ascending *cost per rejection*, $\CheckSlotTime_i / (1 - \CheckPassProbability_i)$, running the cheapest rejection filter first. This rule matches the predicate-ranking algorithm developed for relational database query optimizers with expensive user-defined filters [@hellerstein1993predicate].[^fn-predicate-rank-curation]
-
-[^fn-predicate-rank-curation]: **Predicate Rank**: Relational database query optimizers faced the same scheduling problem when selection predicates began calling expensive user-defined functions. Ordering filters by selectivity alone ran heavy functions on rows that a fast check would have dropped. Sorting independent filters by rank, defined as per-row cost divided by rejection probability $(1 - \CheckPassProbability_i)$, minimizes expected work, matching the exchange argument in @eq-vol3-trajectory-curation-order-rule [@hellerstein1993predicate]. In agent curation cascades, where checks range from sub-millisecond AST scans to multi-minute integration tests and human reviews, rank ordering decides where most of the verification budget goes. \index{Predicate rank!query optimization}
-
 ```{python}
 #| echo: false
 #| label: lego-14-verification-cascade-economics-and-throughput
@@ -638,7 +629,7 @@ Because any schedule in which an adjacent pair violates this inequality can be i
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import second
-from mlsysim.fmt import check, fmt, fmt_int, fmt_percent, fmt_qty
+from mlsysim.fmt import check, fmt, fmt_int, fmt_percent, fmt_qty, fmt_word
 
 class VerificationCascadeEconomicsThroughput:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -676,6 +667,10 @@ class VerificationCascadeEconomicsThroughput:
     alt_ratio_p = variant.result.cost_per_rejection["process"].to(second).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(pass_rates[0] - 0.95) < 1e-12, "Prose: record pass probability")
+    check(abs(pass_rates[1] - 0.90) < 1e-12, "Prose: use pass probability")
+    check(abs(costs_s[0] - 0.01) < 1e-12, "Prose: record slot cost in seconds")
+    check(abs(costs_s[1] - 0.04) < 1e-12, "Prose: use slot cost in seconds")
     # The paragraph before @fig-vol3-verifier-cascade names the outcome suite and process audit by duration.
     check(
         costs_s[checks.index("outcome")] == 8 and abs(costs_s[checks.index("process")] - 0.2) < 1e-12,
@@ -720,14 +715,22 @@ class VerificationCascadeEconomicsThroughput:
         "Prose: Both schedule rows must match the evaluated routes",
     )
     check(2 * ratio_p <= ratio_o, "Prose: Process rejection must have a substantial cost advantage")
-    check(round(pass_rates[2], 1) == pass_rates[2], "Prose: Process denominator must survive one-decimal display")
-    check(round(pass_rates[3], 1) == pass_rates[3], "Prose: Outcome denominator must survive one-decimal display")
+    check(expected_admitted == 20520, "Prose: expected demonstrations admitted")
+    check(n_rollouts == 100_000, "Prose: 100,000 candidate rollouts")
+    check(abs(pass_rates[4] - 0.75) < 1e-12, "Prose: target pass probability")
+    check(abs(pass_rates[2] - 0.8) < 1e-12, "Prose: process pass probability")
+    check(abs(pass_rates[3] - 0.4) < 1e-12, "Prose: outcome pass probability")
+    check(abs(ratio_o - 13.333333333333334) < 1e-12, "Prose: seconds per outcome rejection")
+    check(abs(swap_gain_s - 1.2654) < 1e-12, "Prose: seconds saved per attempt")
+    check(abs(saved_fraction - 0.16863905325443773) < 1e-12, "Prose: fraction of verifier time saved")
     check(ratio_t < ratio_o, "Prose: Target review costs less per rejection than outcome testing")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    process_ms_str = fmt_int(scenario.checks["process"][1].to("ms").magnitude)
+    outcome_word_str = fmt_word(costs_s[checks.index("outcome")])
     n_str = fmt_int(n_rollouts)
     yield_pct_str = fmt_percent(yield_rate, precision=2, style="prose")
-    admitted_str = fmt_int(round(expected_admitted))
+    admitted_str = fmt_int(expected_admitted)
     savings_pct_str = fmt_percent(saved_fraction, precision=1, style="prose")
     r_pass_pct_str = fmt_percent(pass_rates[0], precision=0, style="symbol")
     u_pass_pct_str = fmt_percent(pass_rates[1], precision=0, style="symbol")
@@ -755,6 +758,26 @@ class VerificationCascadeEconomicsThroughput:
     o_pass_prose_pct_str = fmt_percent(pass_rates[3], precision=0, style="prose")
 ```
 
+Running an `{python} VerificationCascadeEconomicsThroughput.outcome_word_str`-second sandboxed test suite before a `{python} VerificationCascadeEconomicsThroughput.process_ms_str`-millisecond process audit burns seconds of verifier slot time on candidates that a fast check would have rejected immediately. To price and optimize the order in which checks run for a given admission route, let $\text{chk}_1,\ldots,\text{chk}_{\AdmissionCheckCount}$ represent the sequence of admission predicates in execution order. Define $\CheckPassProbability_i=\Pr(\text{chk}_i\text{ passes}\mid \text{chk}_1,\ldots,\text{chk}_{i-1}\text{ pass})$ as the conditional pass probability of predicate $\text{chk}_i$, with $\CheckPassProbability_1$ denoting the unconditional pass probability of the initial check. Let $\CheckSlotTime_i$ represent the expected verifier slot time conditional on reaching that check, measured in seconds. Under short-circuit evaluation, which stops at the first non-passing predicate, the expected verification time per attempted record is:
+
+$$\ExpectedCheckingTime=\sum_{i=1}^{\AdmissionCheckCount} \CheckSlotTime_i\prod_{j=1}^{\AdmissionCheckIndex-1}\CheckPassProbability_j,$$ {#eq-verifier-cost-cascade}
+
+where the empty product evaluates to one. The overall route yield $\AdmissionRouteYield$ represents the joint probability that a candidate passes all $\AdmissionCheckCount$ predicates:
+
+$$\AdmissionRouteYield=\Pr(\text{chk}_1\land\cdots\land \text{chk}_{\AdmissionCheckCount})=\prod_{i=1}^{\AdmissionCheckCount}\CheckPassProbability_i.$$
+
+For routes with nonzero yield ($\AdmissionRouteYield > 0$), the ratio $\ExpectedCheckingTime/\AdmissionRouteYield$ is the expected verification slot time spent per admitted trajectory. The yield $\AdmissionRouteYield$ plays the role of acceptance probability in the cost-per-accepted-task formula (@eq-vol3-cost-per-accepted-task). Because this ratio is an expectation across large samples, a batch with zero admitted records reports total slot time consumed rather than an undefined ratio. Upstream rollout generation, retry loops, and downstream storage costs are accounted for outside this verifier cascade.
+
+Reordering these predicates preserves the exact admitted set as long as their definitions, inputs, and evaluations remain unchanged. When predicates are correlated, however, conditional pass probabilities must be re-measured for each order, because each check sees a different pre-filtered subset. Operational dependencies and containment rules also constrain permissible orders; data governance and containment checks, for instance, must always precede running untrusted code in a sandbox.
+
+When two adjacent predicates $\text{chk}_{\FirstAdjacentCheckIndex}$ and $\text{chk}_{\SecondAdjacentCheckIndex}$ are statistically independent, an exchange argument yields the cheaper execution order in closed form. Swapping an adjacent pair leaves every earlier check unchanged and passes the exact same joint fraction $\FirstAdjacentCheckPassProbability \SecondAdjacentCheckPassProbability$ of candidates to every later check, so only the pair's own two terms in @eq-verifier-cost-cascade change. Conditional on reaching the pair, running $\text{chk}_{\FirstAdjacentCheckIndex}$ before $\text{chk}_{\SecondAdjacentCheckIndex}$ incurs an expected local cost of $\FirstAdjacentCheckSlotTime + \FirstAdjacentCheckPassProbability \SecondAdjacentCheckSlotTime$, whereas running $\text{chk}_{\SecondAdjacentCheckIndex}$ before $\text{chk}_{\FirstAdjacentCheckIndex}$ incurs $\SecondAdjacentCheckSlotTime + \SecondAdjacentCheckPassProbability \FirstAdjacentCheckSlotTime$. Running $\text{chk}_{\FirstAdjacentCheckIndex}$ first is cheaper whenever $\FirstAdjacentCheckSlotTime + \FirstAdjacentCheckPassProbability \SecondAdjacentCheckSlotTime < \SecondAdjacentCheckSlotTime + \SecondAdjacentCheckPassProbability \FirstAdjacentCheckSlotTime$. Collecting $\FirstAdjacentCheckSlotTime(1-\SecondAdjacentCheckPassProbability)$ on the left and $\SecondAdjacentCheckSlotTime(1-\FirstAdjacentCheckPassProbability)$ on the right and dividing by both rejection probabilities gives:
+
+$$\frac{\FirstAdjacentCheckSlotTime}{1-\FirstAdjacentCheckPassProbability} < \frac{\SecondAdjacentCheckSlotTime}{1-\SecondAdjacentCheckPassProbability}.$$ {#eq-vol3-trajectory-curation-order-rule}
+
+Because any schedule in which an adjacent pair violates this inequality can be improved by swapping that pair, the optimal schedule orders all independent predicates by ascending *cost per rejection*, $\CheckSlotTime_i / (1 - \CheckPassProbability_i)$, running the cheapest rejection filter first. This rule matches the predicate-ranking algorithm developed for relational database query optimizers with expensive user-defined filters [@hellerstein1993predicate].[^fn-predicate-rank-curation]
+
+[^fn-predicate-rank-curation]: **Predicate Rank**: Relational database query optimizers faced the same scheduling problem when selection predicates began calling expensive user-defined functions. Ordering filters by selectivity alone ran heavy functions on rows that a fast check would have dropped. Sorting independent filters by rank, defined as per-row cost divided by rejection probability $(1 - \CheckPassProbability_i)$, minimizes expected work, matching the exchange argument in @eq-vol3-trajectory-curation-order-rule [@hellerstein1993predicate]. In agent curation cascades, where checks range from sub-millisecond AST scans to multi-minute integration tests and human reviews, rank ordering decides where most of the verification budget goes. \index{Predicate rank!query optimization}
+
 ::: {#nbk-14-verification-cascade-economics-and-throughput .callout-notebook title="Admission ordering with the same accepted set"}
 
 **Problem**: A batch of `{python} VerificationCascadeEconomicsThroughput.n_str` candidate trajectory records enters an end-to-end demonstration admission route evaluated under predicates $\text{chk}_{\text{record}}, \text{chk}_{\text{use}}, \text{chk}_{\text{proc}}, \text{chk}_{\text{out}}, \text{chk}_{\text{target}}$. Record fidelity ($\text{chk}_{\text{record}}$) and permitted-use ($\text{chk}_{\text{use}}$) checks must execute first due to data dependencies. Target suitability ($\text{chk}_{\text{target}}$) executes last because its review reads the test artifacts that $\text{chk}_{\text{out}}$ produces. The process audit ($\text{chk}_{\text{proc}}$) and outcome verification ($\text{chk}_{\text{out}}$) can execute in either order. Which evaluation sequence minimizes verifier slot time, and how much total compute does it save?
@@ -771,7 +794,7 @@ class VerificationCascadeEconomicsThroughput:
 
 : **Inputs for one hypothetical admission route**: Independence and fixed durations make order changes comparable without reusing incompatible conditional measurements. {#tbl-vol3-cascade-cost-inputs}
 
-**Math**: Applying @eq-vol3-trajectory-curation-order-rule, the cost per rejection is `{python} VerificationCascadeEconomicsThroughput.p_cost_str` / (1 − `{python} VerificationCascadeEconomicsThroughput.p_pass_dec_str`) = `{python} VerificationCascadeEconomicsThroughput.ratio_p_str` for process audit $\text{chk}_{\text{proc}}$, compared to `{python} VerificationCascadeEconomicsThroughput.o_cost_str` / (1 − `{python} VerificationCascadeEconomicsThroughput.o_pass_dec_str`) = `{python} VerificationCascadeEconomicsThroughput.ratio_o_str` for outcome verification $\text{chk}_{\text{out}}$. Because $\text{chk}_{\text{proc}}$ yields rejections far more cost-effectively than $\text{chk}_{\text{out}}$, scheduling $\text{chk}_{\text{proc}}$ ahead of $\text{chk}_{\text{out}}$ minimizes expected compute. Writing $\RecordAdequacyPassProbability, \PermittedUsePassProbability, \ProcessConditionPassProbability, \OutcomeCheckPassProbability$ for the predicate pass probabilities and $\ProcessConditionCheckTime, \OutcomeCheckSlotTime$ for the process and outcome slot times from @tbl-vol3-cascade-cost-inputs, a record reaches the first of these two predicates with probability `{python} VerificationCascadeEconomicsThroughput.reach_po_str` ($\RecordAdequacyPassProbability \PermittedUsePassProbability$). Swapping the sequence saves $\RecordAdequacyPassProbability \PermittedUsePassProbability [\OutcomeCheckSlotTime(1-\ProcessConditionPassProbability) - \ProcessConditionCheckTime(1-\OutcomeCheckPassProbability)]$, yielding `{python} VerificationCascadeEconomicsThroughput.swap_gain_str` saved per attempted record. Evaluating @eq-verifier-cost-cascade across the parameters in @tbl-vol3-cascade-cost-inputs produces the overall slot durations in @tbl-vol3-cascade-cost-results, verified through exhaustive state-space enumeration.
+**Math**: Applying @eq-vol3-trajectory-curation-order-rule, the cost per rejection is `{python} VerificationCascadeEconomicsThroughput.p_cost_str` / (1 − `{python} VerificationCascadeEconomicsThroughput.p_pass_dec_str`) = `{python} VerificationCascadeEconomicsThroughput.ratio_p_str` for process audit $\text{chk}_{\text{proc}}$, compared to `{python} VerificationCascadeEconomicsThroughput.o_cost_str` / (1 − `{python} VerificationCascadeEconomicsThroughput.o_pass_dec_str`) ≈ `{python} VerificationCascadeEconomicsThroughput.ratio_o_str` for outcome verification $\text{chk}_{\text{out}}$. Because $\text{chk}_{\text{proc}}$ yields rejections far more cost-effectively than $\text{chk}_{\text{out}}$, scheduling $\text{chk}_{\text{proc}}$ ahead of $\text{chk}_{\text{out}}$ minimizes expected compute. Writing $\RecordAdequacyPassProbability, \PermittedUsePassProbability, \ProcessConditionPassProbability, \OutcomeCheckPassProbability$ for the predicate pass probabilities and $\ProcessConditionCheckTime, \OutcomeCheckSlotTime$ for the process and outcome slot times from @tbl-vol3-cascade-cost-inputs, a record reaches the first of these two predicates with probability `{python} VerificationCascadeEconomicsThroughput.reach_po_str` ($\RecordAdequacyPassProbability \PermittedUsePassProbability$). Swapping the sequence saves $\RecordAdequacyPassProbability \PermittedUsePassProbability [\OutcomeCheckSlotTime(1-\ProcessConditionPassProbability) - \ProcessConditionCheckTime(1-\OutcomeCheckPassProbability)]$, yielding about `{python} VerificationCascadeEconomicsThroughput.swap_gain_str` saved per attempted record. Evaluating @eq-verifier-cost-cascade across the parameters in @tbl-vol3-cascade-cost-inputs produces the overall slot durations in @tbl-vol3-cascade-cost-results, verified through exhaustive state-space enumeration.
 
 | Order                                                                                                                                        |                               Expected slot time per attempted record |                                 Expected slot time per admitted record |
 |:---------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------:|-----------------------------------------------------------------------:|
@@ -780,9 +803,9 @@ class VerificationCascadeEconomicsThroughput:
 
 : **Equal-criterion ordering comparison**: Both orders stop this route at its first failure. Other uses of rejected records require separate work accounting. {#tbl-vol3-cascade-cost-results}
 
-**Result**: Both schedules in @tbl-vol3-cascade-cost-results achieve an identical expected yield of `{python} VerificationCascadeEconomicsThroughput.yield_pct_str`, admitting approximately `{python} VerificationCascadeEconomicsThroughput.admitted_str` valid demonstrations from the batch. Evaluating process compliance $\text{chk}_{\text{proc}}$ prior to sandbox testing $\text{chk}_{\text{out}}$ reduces total verifier slot time by `{python} VerificationCascadeEconomicsThroughput.savings_pct_str`, without discarding a single valid trajectory or lowering any quality threshold.
+**Result**: Both schedules in @tbl-vol3-cascade-cost-results achieve an identical expected yield of `{python} VerificationCascadeEconomicsThroughput.yield_pct_str`, admitting approximately `{python} VerificationCascadeEconomicsThroughput.admitted_str` valid demonstrations from the batch. Evaluating process compliance $\text{chk}_{\text{proc}}$ prior to sandbox testing $\text{chk}_{\text{out}}$ reduces total verifier slot time by about `{python} VerificationCascadeEconomicsThroughput.savings_pct_str`, without discarding a single valid trajectory or lowering any quality threshold.
 
-**Systems insight**: Sequence independent, fixed-cost admission verifiers within permissible orders by cost per rejection, $\CheckSlotTime_i / (1 - \CheckPassProbability_i)$, rather than by raw duration alone. Ordering by cost per rejection places fast, selective filters ahead of expensive, permissive verifiers while guaranteeing an identical admitted set. These compute savings require neither cutting validation corners nor loosening thresholds. The dependency fixed in the problem is what keeps target suitability $\text{chk}_{\text{target}}$ last here. Its cost per rejection is `{python} VerificationCascadeEconomicsThroughput.ratio_t_str`, below the outcome check's `{python} VerificationCascadeEconomicsThroughput.ratio_o_str`, so a target review that did not read the test artifacts would belong ahead of $\text{chk}_{\text{out}}$ as well. Data dependencies, container cold-start amortization, and compliance boundaries constrain permissible schedules. Correlated checks require comparing admissible orders with measured conditional pass rates and reached-check costs in @eq-verifier-cost-cascade.
+**Systems insight**: Sequence independent, fixed-cost admission verifiers within permissible orders by cost per rejection, $\CheckSlotTime_i / (1 - \CheckPassProbability_i)$, rather than by raw duration alone. Ordering by cost per rejection places fast, selective filters ahead of expensive, permissive verifiers while guaranteeing an identical admitted set. These compute savings require neither cutting validation corners nor loosening thresholds. The dependency fixed in the problem is what keeps target suitability $\text{chk}_{\text{target}}$ last here. Its cost per rejection is `{python} VerificationCascadeEconomicsThroughput.ratio_t_str`, below the outcome check's roughly `{python} VerificationCascadeEconomicsThroughput.ratio_o_str`, so a target review that did not read the test artifacts would belong ahead of $\text{chk}_{\text{out}}$ as well. Data dependencies, container cold-start amortization, and compliance boundaries constrain permissible schedules. Correlated checks require comparing admissible orders with measured conditional pass rates and reached-check costs in @eq-verifier-cost-cascade.
 
 :::
 
@@ -1835,6 +1858,54 @@ For further reading, start with these:
 
 ## Exercises {#sec-vol3-14_trajectory_curation-exercises}
 
+```{python}
+#| echo: false
+#| label: trajectory-curation-exercise-attempts
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ATTEMPT BUDGETS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Sampling and review exercises in @sec-vol3-14_trajectory_curation-exercises.
+# │ Goal:    Compute the attempts available under each proposed change.
+# │ Show:    Freed attempts and revised attempts per fixture or task.
+# │ How:     Redistribute the easy band's budget or halve the review cohort's rate.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_math
+
+class ExerciseAttempts:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    easy = 200  # scenario assumption: easy fixtures
+    hard = 400  # scenario assumption: hard fixtures
+    medium = 400  # scenario assumption: medium fixtures
+    initial = 8  # scenario assumption: attempts per fixture
+    review = 10  # scenario assumption: attempts per task before review changes
+    divisor = 2  # scenario assumption: halve the attempts per task
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    fixtures = easy + medium + hard
+    attempts = fixtures * initial
+    freed = easy * initial
+    revised = initial + freed / hard
+    reduced = review / divisor
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(easy == 200 and hard == 400 and medium == 400 and initial == 8, "Prose: sampling band sizes and attempts per fixture")
+    check(fixtures == 1_000 and attempts == 8_000, "Prose: 8,000 attempts for 1,000 fixtures")
+    check(freed == 1_600 and revised == 12, "Prose: easy attempts move evenly to hard fixtures")
+    check(review == 10 and divisor == 2 and reduced == 5, "Prose: the second proposal halves attempts per task")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    easy_str = fmt_int(easy)
+    hard_str = fmt_int(hard)
+    medium_str = fmt_int(medium)
+    fixtures_str = fmt_int(fixtures)
+    attempts_str = fmt_int(attempts)
+    freed_str = fmt_int(freed)
+    reduced_str = fmt_int(reduced)
+    initial_math = fmt_math(rf"\IndependentAttemptCount={fmt_int(initial)}")
+    revised_math = fmt_math(rf"\IndependentAttemptCount={fmt_int(revised)}")
+    review_math = fmt_math(rf"\IndependentAttemptCount={fmt_int(review)}")
+```
+
 Every given in these exercises is a hypothetical problem input chosen for round arithmetic, not a measurement of any system. Each problem asks for a calculation and the curation or collection decision it supports.
 
 1. **Sizing a protected split (Basic).** A collection job makes $\IndependentAttemptCount=5$ attempts on each of 2,000 repair tasks. A colleague proposes assigning individual traces to training with probability $\TrainingSplitFraction=0.9$ and to the final test otherwise.
@@ -1855,17 +1926,17 @@ Every given in these exercises is a hypothetical problem input chosen for round 
     b. The team wants recovery to supply half of the selected targets. Holding total selected targets at the current value, compute the presentations each class needs, how many recovery records must repeat, and the change in processed tokens.
     c. Holding processed tokens at the current value instead, compute the total selected targets at the same half-and-half mixture. State which budget this team should fix when training time is the scarce resource, and what the arithmetic cannot decide.
 
-4. **Spending a sampling budget on contrast (Intermediate).** A collector has 8,000 attempts for 1,000 repair fixtures in three difficulty bands: 400 fixtures with per-attempt pass rate $\AttemptPassProbability=0.1$, 400 with $\AttemptPassProbability=0.5$, and 200 with $\AttemptPassProbability=0.9$. Attempts are independent, and each fixture receives $\IndependentAttemptCount=8$.
+4. **Spending a sampling budget on contrast (Intermediate).** A collector has `{python} ExerciseAttempts.attempts_str` attempts for `{python} ExerciseAttempts.fixtures_str` repair fixtures in three difficulty bands: `{python} ExerciseAttempts.hard_str` fixtures with per-attempt pass rate $\AttemptPassProbability=0.1$, `{python} ExerciseAttempts.medium_str` with $\AttemptPassProbability=0.5$, and `{python} ExerciseAttempts.easy_str` with $\AttemptPassProbability=0.9$. Attempts are independent, and each fixture receives `{python} ExerciseAttempts.initial_math`.
 
     a. For each band and in total, compute the expected number of fixtures that yield at least one success and the expected number of mixed groups (@eq-vol3-trajectory-curation-informative). Compute the attempts spent per mixed group.
-    b. A colleague proposes dropping the easy band and spending its 1,600 attempts on the hard band at $\IndependentAttemptCount=12$. Compute the new expected number of mixed groups and state what the imitation corpus loses.
+    b. A colleague proposes dropping the easy band and spending its `{python} ExerciseAttempts.freed_str` attempts on the hard band at `{python} ExerciseAttempts.revised_math`. Compute the new expected number of mixed groups and state what the imitation corpus loses.
     c. Decide whether to adopt the proposal for preference-pair harvesting and for an imitation artifact, and explain why the easy band's all-success groups are not wasted attempts.
 
-5. **Reviewing after selection (Intermediate).** A cohort makes $\IndependentAttemptCount=10$ independent attempts on each of 200 tasks. Each attempt succeeds with probability 0.2 and costs \$0.50 for generation, verification, and storage. Every successful attempt goes to human target review at \$6, which passes 75 percent of the successes it sees, independently. The selector emits at most one artifact per task, the first passing success in attempt order.
+5. **Reviewing after selection (Intermediate).** A cohort makes `{python} ExerciseAttempts.review_math` independent attempts on each of 200 tasks. Each attempt succeeds with probability 0.2 and costs \$0.50 for generation, verification, and storage. Every successful attempt goes to human target review at \$6, which passes 75 percent of the successes it sees, independently. The selector emits at most one artifact per task, the first passing success in attempt order.
 
     a. Compute the expected number of emitted artifacts, the cohort cost, and $\CostPerEmittedArtifact$ (@eq-cost-usable).
     b. The team instead reviews a task's successes in attempt order and stops at its first pass. Show that the set of emitting tasks is unchanged, and compute the expected reviews per task, the new cohort cost, and $\CostPerEmittedArtifact$.
-    c. A second proposal halves $\IndependentAttemptCount$ to 5 with the stopping review in place. Compute $\CostPerEmittedArtifact$ and the emitted count, and decide between the two proposals, naming what the cheaper unit price costs the corpus.
+    c. A second proposal halves $\IndependentAttemptCount$ to `{python} ExerciseAttempts.reduced_str` with the stopping review in place. Compute $\CostPerEmittedArtifact$ and the emitted count, and decide between the two proposals, naming what the cheaper unit price costs the corpus.
 
 6. **The research agent's collector (Intermediate).** The research agent reads untrusted sources, so each collection record keeps the retrieved pages that its claims cite, and the permitted-use review of that retained content is expensive. A collector runs 32 accelerators at 40 accelerator-seconds per attempt, checks attempts on 16 verifier slots, and writes records of at most 1 GB to a store that sustains 500 MB/s (decimal units). The independent predicates take and pass as follows: record adequacy $\text{chk}_{\text{record}}$, 0.02 s and 98 percent; permitted use $\text{chk}_{\text{use}}$, 6 s and 60 percent; citation grounding $\text{chk}_{\text{out}}$, 3 s and 70 percent; target review $\text{chk}_{\text{target}}$, 2 s and 90 percent. No predicate depends on another's result. Use the saturated planning model with sufficient end-to-end credits, no additional shared service bottleneck, and each write charged at its record ceiling; the calculated rate is not a measurement of actual collector throughput.
 

@@ -11,6 +11,11 @@ in engine/solvers/retrieval.py compose these.
 
 import math as _math
 
+# Reciprocal rank fusion offset (added 2026-12-20). Fusion scores a candidate
+# as the sum over ranked lists of 1 / (k + rank); k damps the weight of the top
+# ranks. Source: Cormack, Clarke and Buettcher (2009), SIGIR, which fixes k = 60.
+RRF_RANK_OFFSET = 60
+
 
 def calc_records_that_fit(allowance: int, envelope: int, record: int) -> int:
     """Count whole serialized records within a token allowance.

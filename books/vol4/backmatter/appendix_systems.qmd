@@ -59,10 +59,13 @@ Consult this appendix when diagnosing physical systems bottlenecks, timing jitte
 # │          footprint over sustained bandwidth, and test hours by the rule of
 # │          three.
 # └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.physics import RULE_OF_THREE_NUMERATOR
 from mlsysim import *
 from mlsysim.core.units import *
 from mlsysim.fmt import (
     fmt,
+    fmt_math,
     fmt_int,
     fmt_frequency,
     fmt_latency,
@@ -91,6 +94,9 @@ class PhysicalNumbersToKnow:
     S = ReferenceStats.PhysicalAISafety
     B = ReferenceStats.PhysicalAIBuses
     C = ReferenceStats.PhysicalAICompute
+    blind_speed = K.BlindTravelRate1mps
+    delay = 1 * millisecond  # scenario assumption: single millisecond of latency
+    jitter = B.EtherCatJitter
     tf32_compute_bits = 19  # NVIDIA, Accelerating AI Training with TF32 Tensor Cores (sign, exponent, fraction)
 
     # Rates
@@ -109,11 +115,12 @@ class PhysicalNumbersToKnow:
     _MPS2 = meter / second**2
     hum_v = 1.0 * _MPS
     hum_a = 4.0 * _MPS2
-    rm_v = 1.5 * _MPS
-    rm_a = 2.0 * _MPS2
+    _RM_BASE = Embodied.MobileManipulator.WarehouseMobileManipulator.base
+    rm_v = _RM_BASE.max_velocity.to(_MPS)  # category: datasheet (registry; base cruise speed)
+    rm_a = _RM_BASE.max_acceleration.to(_MPS2)  # category: datasheet (registry; base acceleration)
     bot_v = 6.0 * _MPS
     bot_a = 4.5 * _MPS2
-    av_v = 30.0 * _MPS
+    av_v = K.BlindTravelRate30mps.to(_MPS)
     av_a = 7.0 * _MPS2
 
     tau_50 = 50 * millisecond
@@ -126,12 +133,15 @@ class PhysicalNumbersToKnow:
     chunk_horizon = C.VlaChunkHorizon
 
     # Safety
-    rule_of_three = S.RuleOfThreeMultiplier
+    rule_of_three = RULE_OF_THREE_NUMERATOR
     lambda_asild = S.TargetFailureRateASILD
     lambda_sil3 = S.TargetFailureRateSIL3
-    lambda_robotaxi = 1e-6 / hour
+    lambda_robotaxi = 1e-6 / hour  # scenario assumption: target failure rate for the illustrative robotaxi exposure row
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    blind_distance = (blind_speed * delay).to(millimeter)
+    highway_distance = (av_v * delay).to("cm")
+    params_billions = vla_params_7b / 1e9
     # Rates & Periods
     intent_t_lo = (1 / intent_hi).to(millisecond)
     intent_t_hi = (1 / intent_lo).to(millisecond)
@@ -142,6 +152,15 @@ class PhysicalNumbersToKnow:
     curr_t_hi = (1 / current_lo).to(microsecond)
     sw_t_lo = (1 / switching_hi).to(microsecond)
     sw_t_hi = (1 / switching_lo).to(microsecond)
+    intent_blind_lo = (blind_speed * intent_t_lo).to(millimeter)
+    intent_blind_hi = (blind_speed * intent_t_hi).to(millimeter)
+    chunk_blind_lo = (blind_speed * chunk_t_lo).to(millimeter)
+    chunk_blind_hi = (blind_speed * chunk_t_hi).to(millimeter)
+    perm_blind = (blind_speed * perm_t).to(millimeter)
+    curr_blind_lo = (blind_speed * curr_t_lo).to("µm")
+    curr_blind_hi = (blind_speed * curr_t_hi).to("µm")
+    sw_blind_lo = (blind_speed * sw_t_lo).to("µm")
+    sw_blind_hi = (blind_speed * sw_t_hi).to("µm")
 
     # Kinematics
     hum_blind_50 = (hum_v * tau_50).to(millimeter)
@@ -196,6 +215,16 @@ class PhysicalNumbersToKnow:
     hours_robotaxi = (rule_of_three / lambda_robotaxi).to(hour)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(blind_speed == 1 * _MPS and delay == 1 * millisecond, "Prose: nominal travel uses 1 m/s for 1 ms")
+    check(blind_distance == 1 * millimeter, "Prose: nominal blind travel is 1 mm")
+    check(av_v == 30 * _MPS and highway_distance.magnitude == 3, "Prose: at 30 m/s each millisecond adds 3 cm")
+    check(permission == 1 * kilohertz, "Prose: permission runs at 1 kHz")
+    check(perm_blind == 1 * millimeter, "Permission cycle covers 1 mm at nominal speed.")
+    check(dram_bw == 140 * (GB / second), "Prose: sustained DRAM reads reach 140 GB/s")
+    check(params_billions == 7, "Prose: all three precisions use seven billion parameters")
+    check(rule_of_three == 3, "Prose: zero failures use a numerator of three")
+    check(lambda_asild == 1e-8 / hour, "Prose: ASIL D row assumes 1e-8 failures per hour")
+    check(jitter == 1 * microsecond, "Prose: illustrative EtherCAT jitter limit is one microsecond")
     check(intent_hi < chunk_lo, "Intent band sits below chunk band.")
     check(chunk_hi < permission < current_lo, "Permission loop sits between chunk policy and current loop.")
     check(current_lo <= switching_lo and current_hi <= switching_hi, "Current loop runs at or below the inverter switching rate.")
@@ -209,13 +238,29 @@ class PhysicalNumbersToKnow:
         (T.TauMotorStator / T.TauSiliconJunction).to("").magnitude > 1e4,
         "Thermal divergence: stator tau is over four orders of magnitude slower than the junction.",
     )
-    check((round(intent_lo.to(hertz).magnitude), round(intent_hi.to(hertz).magnitude)) == (1, 5), "Prose: deliberation spans 1 to 5 Hz")
-    check((round(chunk_lo.to(hertz).magnitude), round(chunk_hi.to(hertz).magnitude)) == (10, 50), "Prose: chunk production spans 10 to 50 Hz")
-    check(10 * kilohertz <= current_lo <= current_hi <= 100 * kilohertz, "Prose: current control runs in the tens of kHz")
+    check((intent_lo.to(hertz).magnitude, intent_hi.to(hertz).magnitude) == (1, 5), "Prose: deliberation spans 1 to 5 Hz")
+    check((chunk_lo.to(hertz).magnitude, chunk_hi.to(hertz).magnitude) == (10, 50), "Prose: chunk production spans 10 to 50 Hz")
     check(
-        (round(switching_lo.to(kilohertz).magnitude), round(switching_hi.to(kilohertz).magnitude)) == (20, 100),
+        (current_lo.to(kilohertz).magnitude, current_hi.to(kilohertz).magnitude) == (10, 25),
+        "Prose: current control spans 10 to 25 kHz",
+    )
+    check(
+        math.isclose(curr_blind_lo.to("µm").magnitude, 40, rel_tol=1e-9) and math.isclose(curr_blind_hi.to("µm").magnitude, 100, rel_tol=1e-9),
+        "Prose: current-loop blind travel spans 40 to 100 µm",
+    )
+    check(
+        (switching_lo.to(kilohertz).magnitude, switching_hi.to(kilohertz).magnitude) == (20, 100),
         "Prose: bridge switching spans 20 to 100 kHz",
     )
+    for _lo, _hi, _unit, _want, _what in (
+        (intent_blind_lo, intent_blind_hi, "mm", (200, 1000), "deliberation"),
+        (chunk_blind_lo, chunk_blind_hi, "mm", (20, 100), "chunk production"),
+        (sw_blind_lo, sw_blind_hi, "µm", (10, 50), "bridge switching"),
+    ):
+        check(
+            math.isclose(_lo.to(_unit).magnitude, _want[0], rel_tol=1e-9) and math.isclose(_hi.to(_unit).magnitude, _want[1], rel_tol=1e-9),
+            f"Prose: {_what} blind travel spans {_want[0]} to {_want[1]} {_unit}",
+        )
     check(round(tau_50.to(millisecond).magnitude) == 50, "Prose: travel column assumes 50 ms")
     check(round(tau_200.to(millisecond).magnitude) == 200, "Prose: travel column assumes 200 ms")
     check(chunk_horizon == 16, "Prose: one pass emits sixteen waypoints")
@@ -225,6 +270,28 @@ class PhysicalNumbersToKnow:
     check(lambda_robotaxi == 1e-6 / hour, "Prose: exposure assumes 1e-6 failures per hour")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    highway_speed_math = fmt_math(rf"{fmt_int(av_v.to(_MPS).magnitude)}\text{{ m/s}}")
+    highway_distance_math = fmt_math(rf"{fmt_int(highway_distance.magnitude)}\text{{ cm}}")
+    delay_math = fmt_math(rf"{fmt_int(delay.magnitude)}\text{{ ms}}")
+    blind_speed_math = fmt_math(rf"{fmt_int(blind_speed.to(_MPS).magnitude)}\text{{ m/s}}")
+    blind_speed_str = fmt_velocity(blind_speed, unit=_MPS, precision=0)
+    blind_distance_math = fmt_math(rf"{fmt_int(blind_distance.magnitude)}\text{{ mm}}")
+    equivalence_math = fmt_math(rf"{fmt_int(delay.magnitude)}\text{{ ms}} = {fmt_int(blind_distance.magnitude)}\text{{ mm}}")
+    wall_math = fmt_math(rf"\FailureObservationInterval = {fmt_int(rule_of_three)} / \ConstantHazardRate")
+    upper_rate_math = fmt_math(rf"{fmt_int(rule_of_three)}/\FailureObservationInterval")
+    exposure_math = fmt_math(rf"\FailureObservationInterval \approx {fmt_int(rule_of_three)}/\ConstantHazardRate")
+    intent_math = fmt_math(rf"{fmt_int(intent_lo.to(hertz).magnitude)}\text{{--}}{fmt_int(intent_hi.to(hertz).magnitude)}\text{{ Hz}}")
+    chunk_math = fmt_math(rf"{fmt_int(chunk_lo.to(hertz).magnitude)}\text{{--}}{fmt_int(chunk_hi.to(hertz).magnitude)}\text{{ Hz}}")
+    permission_math = fmt_math(rf"{fmt_int(permission.to(kilohertz).magnitude)}\text{{ kHz}}")
+    switching_lo_math = fmt_math(rf"{fmt_int(switching_lo.to(kilohertz).magnitude)}\text{{ kHz}}")
+    switching_hi_math = fmt_math(rf"{fmt_int(switching_hi.to(kilohertz).magnitude)}\text{{ kHz}}")
+    dram_math = fmt_math(rf"{fmt_int(dram_bw.to(GB / second).magnitude)}\text{{ GB/s}}")
+    horizon_math = fmt_math(rf"\ActionChunkHorizon={fmt_int(chunk_horizon)}")
+    params_str = fmt_text(fmt_int(params_billions), ".0B")  # retain the table's fixed decimal place
+    asild_math = fmt_math(rf"10^{{{fmt_int(math.log10(lambda_asild.to(1 / hour).magnitude))}}}/\text{{hour}}")
+    sil3_math = fmt_math(rf"10^{{{fmt_int(math.log10(lambda_sil3.to(1 / hour).magnitude))}}}/\text{{hour}}")
+    robotaxi_math = fmt_math(rf"10^{{{fmt_int(math.log10(lambda_robotaxi.to(1 / hour).magnitude))}}}/\text{{hour}}")
+    jitter_math = fmt_math(rf"< {fmt_int(jitter.to(microsecond).magnitude)}\,\MicroUnitPrefix\text{{s}}")
     intent_freq_str = fmt_qty_range(intent_lo, intent_hi, hertz, precision=0)
     chunk_freq_str = fmt_qty_range(chunk_lo, chunk_hi, hertz, precision=0)
     perm_freq_str = fmt_frequency(permission, unit=kilohertz, precision=0)
@@ -237,11 +304,11 @@ class PhysicalNumbersToKnow:
     curr_period_str = fmt_range(curr_t_lo.magnitude, curr_t_hi.magnitude, precision=0, unit="µs")
     sw_period_str = fmt_range(sw_t_lo.magnitude, sw_t_hi.magnitude, precision=0, unit="µs")
 
-    intent_blind_str = fmt_range(intent_t_lo.magnitude, intent_t_hi.magnitude, precision=0, unit="mm")
-    chunk_blind_str = fmt_range(chunk_t_lo.magnitude, chunk_t_hi.magnitude, precision=0, unit="mm")
-    perm_blind_str = fmt_length(1 * millimeter, unit=millimeter, precision=0)
-    curr_blind_str = fmt_range(curr_t_lo.magnitude, curr_t_hi.magnitude, precision=0, unit="µm")
-    sw_blind_str = fmt_range(sw_t_lo.magnitude, sw_t_hi.magnitude, precision=0, unit="µm")
+    intent_blind_str = fmt_range(intent_blind_lo.magnitude, intent_blind_hi.magnitude, precision=0, unit="mm")
+    chunk_blind_str = fmt_range(chunk_blind_lo.magnitude, chunk_blind_hi.magnitude, precision=0, unit="mm")
+    perm_blind_str = fmt_length(perm_blind, unit=millimeter, precision=0)
+    curr_blind_str = fmt_range(curr_blind_lo.magnitude, curr_blind_hi.magnitude, precision=0, unit="µm")
+    sw_blind_str = fmt_range(sw_blind_lo.magnitude, sw_blind_hi.magnitude, precision=0, unit="µm")
 
     hum_v_str = fmt_text(fmt_velocity(hum_v, unit=_MPS), " (", fmt_velocity(hum_v, unit=kilometer / hour), ")")
     rm_v_str = fmt_text(fmt_velocity(rm_v, unit=_MPS), " (", fmt_velocity(rm_v, unit=kilometer / hour), ")")
@@ -312,25 +379,25 @@ The fastest events are transistor switching and local memory access. Operating-s
 
 ::: {#psp-appendix-systems-three-numbers .callout-perspective title="Three physical numbers that matter most"}
 
-* **Kinetic equivalence: $1\text{ ms} = 1\text{ mm}$ (at $1\text{ m/s}$)**: At a nominal robotic speed of $1\text{ m/s}$, every millisecond of perception, inference, or fieldbus latency translates into exactly $1\text{ mm}$ of blind travel before retarding torque can be applied. At highway velocity ($30\text{ m/s}$), each millisecond is $3\text{ cm}$. In physical systems, software latency is not waiting time; it is physical displacement.
+* **Kinetic equivalence: `{python} PhysicalNumbersToKnow.equivalence_math` (at `{python} PhysicalNumbersToKnow.blind_speed_math`)**: At a nominal robotic speed of `{python} PhysicalNumbersToKnow.blind_speed_math`, every millisecond of perception, inference, or fieldbus latency translates into exactly `{python} PhysicalNumbersToKnow.blind_distance_math` of blind travel before retarding torque can be applied. At highway velocity (`{python} PhysicalNumbersToKnow.highway_speed_math`), each millisecond is `{python} PhysicalNumbersToKnow.highway_distance_math`. In physical systems, software latency is not waiting time; it is physical displacement.
 * **Thermal divergence: $\SiliconThermalTimeConstant \sim$ `{python} PhysicalNumbersToKnow.junction_tau_str` vs. $\ThermalTimeConstant \sim$ `{python} PhysicalNumbersToKnow.stator_tau_str`**: Semiconductor junctions heat adiabatically within milliseconds during deep neural network bursts, potentially triggering thermal throttling before heat spreaders react. Electrical rail droop is a separate response to changing current demand. In contrast, electromagnetic stator windings heat over tens to hundreds of seconds, tolerating transient overcurrent for aggressive maneuvers but accumulating thermal energy that eventually limits sustained torque.
-* **The exposure wall: $\FailureObservationInterval = 3 / \ConstantHazardRate$**: Under a stationary Poisson model, zero observed failures gives an approximate one-sided 95 percent upper rate bound of $3/\FailureObservationInterval$ after $\FailureObservationInterval$ operational hours [@hanley1983nothing]. Very small target rates demand correspondingly large exposure. Runtime barriers can support a broader assurance argument, but neither a barrier nor a finite test proves the absence of failure.
+* **The exposure wall: `{python} PhysicalNumbersToKnow.wall_math`**: Under a stationary Poisson model, zero observed failures gives an approximate one-sided 95 percent upper rate bound of `{python} PhysicalNumbersToKnow.upper_rate_math` after $\FailureObservationInterval$ operational hours [@hanley1983nothing]. Very small target rates demand correspondingly large exposure. Runtime barriers can support a broader assurance argument, but neither a barrier nor a finite test proves the absence of failure.
 
 :::
 
 ### Rate and latency hierarchy across machine levels
 
-Control rates in physical AI rise steeply from the deliberative brain down to the physical body (@tbl-numbers-rate-hierarchy). Deliberative multimodal models (VLAs) operate at human reaction scales ($1\text{--}5\text{ Hz}$), while action chunking models emit chunks of future trajectory waypoints at $10\text{--}50\text{ Hz}$. Beneath the proposal boundary, the permission path enforces safety barriers at $1\text{ kHz}$. At the lowest levels, power electronic current loops and PWM switching operate at tens of kilohertz, up to about a hundred, to maintain electromagnetic flux and drive torque. For real-time timer schedulability and response-time analysis, see @sec-appendix-systems-timers; for inverter gate switching and dead-time modeling, see @sec-appendix-systems-inverters.
+Control rates in physical AI rise steeply from the deliberative brain down to the physical body (@tbl-numbers-rate-hierarchy). Deliberative multimodal models (VLAs) operate at human reaction scales (`{python} PhysicalNumbersToKnow.intent_math`), while action chunking models emit chunks of future trajectory waypoints at `{python} PhysicalNumbersToKnow.chunk_math`. Beneath the proposal boundary, the permission path enforces safety barriers at `{python} PhysicalNumbersToKnow.permission_math`. At the lowest levels, power electronic current loops and PWM switching operate at tens of kilohertz, up to about a hundred, to maintain electromagnetic flux and drive torque. For real-time timer schedulability and response-time analysis, see @sec-appendix-systems-timers; for inverter gate switching and dead-time modeling, see @sec-appendix-systems-inverters.
 
-| Machine Level                   | Frequency Band                                   | Cycle Period                                       | Blind Travel at 1 m/s                             | Architectural Mechanism & Bound                                                     |
-|:--------------------------------|:-------------------------------------------------|:---------------------------------------------------|:--------------------------------------------------|:------------------------------------------------------------------------------------|
-| **Brain (Deliberation)**        | `{python} PhysicalNumbersToKnow.intent_freq_str` | `{python} PhysicalNumbersToKnow.intent_period_str` | `{python} PhysicalNumbersToKnow.intent_blind_str` | Multimodal VLA reasoning; memory- and compute-bound                                 |
-| **Brain (Action Chunking)**     | `{python} PhysicalNumbersToKnow.chunk_freq_str`  | `{python} PhysicalNumbersToKnow.chunk_period_str`  | `{python} PhysicalNumbersToKnow.chunk_blind_str`  | Action chunk diffusion/transformer decoding; amortized                              |
-| **Nervous System (Permission)** | `{python} PhysicalNumbersToKnow.perm_freq_str`   | `{python} PhysicalNumbersToKnow.perm_period_str`   | `{python} PhysicalNumbersToKnow.perm_blind_str`   | Control barrier certificates, stopping envelopes, lease watchdog                    |
-| **Body (Current Loop)**         | `{python} PhysicalNumbersToKnow.curr_freq_str`   | `{python} PhysicalNumbersToKnow.curr_period_str`   | `{python} PhysicalNumbersToKnow.curr_blind_str`   | Field-oriented current control (FOC), torque tracking, stator flux                  |
-| **Body (Inverter Switching)**   | `{python} PhysicalNumbersToKnow.sw_freq_str`     | `{python} PhysicalNumbersToKnow.sw_period_str`     | `{python} PhysicalNumbersToKnow.sw_blind_str`     | Power MOSFET gate drive, dead-time insertion ($\InverterDeadTime$), inductive droop |
+| Machine Level                   | Frequency Band                                   | Cycle Period                                       | Blind Travel at `{python} PhysicalNumbersToKnow.blind_speed_str` | Architectural Mechanism & Bound                                                     |
+|:--------------------------------|:-------------------------------------------------|:---------------------------------------------------|:-----------------------------------------------------------------|:------------------------------------------------------------------------------------|
+| **Brain (Deliberation)**        | `{python} PhysicalNumbersToKnow.intent_freq_str` | `{python} PhysicalNumbersToKnow.intent_period_str` | `{python} PhysicalNumbersToKnow.intent_blind_str`                | Multimodal VLA reasoning; memory- and compute-bound                                 |
+| **Brain (Action Chunking)**     | `{python} PhysicalNumbersToKnow.chunk_freq_str`  | `{python} PhysicalNumbersToKnow.chunk_period_str`  | `{python} PhysicalNumbersToKnow.chunk_blind_str`                 | Action chunk diffusion/transformer decoding; amortized                              |
+| **Nervous System (Permission)** | `{python} PhysicalNumbersToKnow.perm_freq_str`   | `{python} PhysicalNumbersToKnow.perm_period_str`   | `{python} PhysicalNumbersToKnow.perm_blind_str`                  | Control barrier certificates, stopping envelopes, lease watchdog                    |
+| **Body (Current Loop)**         | `{python} PhysicalNumbersToKnow.curr_freq_str`   | `{python} PhysicalNumbersToKnow.curr_period_str`   | `{python} PhysicalNumbersToKnow.curr_blind_str`                  | Field-oriented current control (FOC), torque tracking, stator flux                  |
+| **Body (Inverter Switching)**   | `{python} PhysicalNumbersToKnow.sw_freq_str`     | `{python} PhysicalNumbersToKnow.sw_period_str`     | `{python} PhysicalNumbersToKnow.sw_blind_str`                    | Power MOSFET gate drive, dead-time insertion ($\InverterDeadTime$), inductive droop |
 
-: **Rate and Latency Hierarchy Across Five Control-Rate Tiers**: Representative rates from inverter switching to foundation-model deliberation. The reciprocal period and travel during that period at nominal speed ($1\text{ m/s}$) are scale comparisons, not independently established deadlines or evidence-age bounds. {#tbl-numbers-rate-hierarchy tbl-colwidths="[18,16,16,18,32]"}
+: **Rate and Latency Hierarchy Across Five Control-Rate Tiers**: Representative rates from inverter switching to foundation-model deliberation. The reciprocal period and travel during that period at nominal speed (`{python} PhysicalNumbersToKnow.blind_speed_math`) are scale comparisons, not independently established deadlines or evidence-age bounds. {#tbl-numbers-rate-hierarchy tbl-colwidths="[18,16,16,18,32]"}
 
 ### Kinetic translation and safe stopping envelopes
 
@@ -351,12 +418,12 @@ For $\Operations$ operations and $\DataVolume$ bytes transferred from memory, an
 
 At small batch sizes, autoregressive generation can be limited by memory bandwidth. @Tbl-numbers-edge-compute divides weight storage by the assumed sustained bandwidth to obtain a streaming-only lower bound on execution time. A chunk decoder that produces all $\ActionChunkHorizon$ waypoints in one weight pass can amortize that transfer; one that makes multiple denoising or token-generation passes cannot claim the same amortization. The resulting waypoint rate is an output-throughput ceiling, not a fresh-observation feedback rate. @Sec-appendix-systems-dram explains how competing traffic reduces the bandwidth available to the decoder.
 
-| Model & Precision  | Parameters | Memory Footprint                                 | DRAM Read Time ($140\text{ GB/s}$)              | Single-Step Max Rate                                 | Waypoint Rate ($\ActionChunkHorizon=16$)                        |
-|:-------------------|:-----------|:-------------------------------------------------|:------------------------------------------------|:-----------------------------------------------------|:----------------------------------------------------------------|
-| **VLA-7B (FP16)**  | 7.0B       | `{python} PhysicalNumbersToKnow.fp_7b_fp16_str`  | `{python} PhysicalNumbersToKnow.t_7b_fp16_str`  | `{python} PhysicalNumbersToKnow.rate_s_7b_fp16_str`  | `{python} PhysicalNumbersToKnow.rate_c_7b_fp16_str` equivalent  |
-| **VLA-7B (INT8)**  | 7.0B       | `{python} PhysicalNumbersToKnow.fp_7b_int8_str`  | `{python} PhysicalNumbersToKnow.t_7b_int8_str`  | `{python} PhysicalNumbersToKnow.rate_s_7b_int8_str`  | `{python} PhysicalNumbersToKnow.rate_c_7b_int8_str` equivalent  |
-| **VLA-7B (INT4)**  | 7.0B       | `{python} PhysicalNumbersToKnow.fp_7b_int4_str`  | `{python} PhysicalNumbersToKnow.t_7b_int4_str`  | `{python} PhysicalNumbersToKnow.rate_s_7b_int4_str`  | `{python} PhysicalNumbersToKnow.rate_c_7b_int4_str` equivalent  |
-| **VLA-14B (INT8)** | 14.0B      | `{python} PhysicalNumbersToKnow.fp_14b_int8_str` | `{python} PhysicalNumbersToKnow.t_14b_int8_str` | `{python} PhysicalNumbersToKnow.rate_s_14b_int8_str` | `{python} PhysicalNumbersToKnow.rate_c_14b_int8_str` equivalent |
+| Model & Precision  | Parameters                                  | Memory Footprint                                 | DRAM Read Time (`{python} PhysicalNumbersToKnow.dram_math`) | Single-Step Max Rate                                 | Waypoint Rate (`{python} PhysicalNumbersToKnow.horizon_math`)   |
+|:-------------------|:--------------------------------------------|:-------------------------------------------------|:------------------------------------------------------------|:-----------------------------------------------------|:----------------------------------------------------------------|
+| **VLA-7B (FP16)**  | `{python} PhysicalNumbersToKnow.params_str` | `{python} PhysicalNumbersToKnow.fp_7b_fp16_str`  | `{python} PhysicalNumbersToKnow.t_7b_fp16_str`              | `{python} PhysicalNumbersToKnow.rate_s_7b_fp16_str`  | `{python} PhysicalNumbersToKnow.rate_c_7b_fp16_str` equivalent  |
+| **VLA-7B (INT8)**  | `{python} PhysicalNumbersToKnow.params_str` | `{python} PhysicalNumbersToKnow.fp_7b_int8_str`  | `{python} PhysicalNumbersToKnow.t_7b_int8_str`              | `{python} PhysicalNumbersToKnow.rate_s_7b_int8_str`  | `{python} PhysicalNumbersToKnow.rate_c_7b_int8_str` equivalent  |
+| **VLA-7B (INT4)**  | `{python} PhysicalNumbersToKnow.params_str` | `{python} PhysicalNumbersToKnow.fp_7b_int4_str`  | `{python} PhysicalNumbersToKnow.t_7b_int4_str`              | `{python} PhysicalNumbersToKnow.rate_s_7b_int4_str`  | `{python} PhysicalNumbersToKnow.rate_c_7b_int4_str` equivalent  |
+| **VLA-14B (INT8)** | 14.0B                                       | `{python} PhysicalNumbersToKnow.fp_14b_int8_str` | `{python} PhysicalNumbersToKnow.t_14b_int8_str`             | `{python} PhysicalNumbersToKnow.rate_s_14b_int8_str` | `{python} PhysicalNumbersToKnow.rate_c_14b_int8_str` equivalent |
 
 : **Edge Memory Bandwidth and Action Chunk Amortization**: Weight-only streaming estimates under the stated bandwidth and precision assumptions. The chunk column assumes one weight pass produces the whole chunk; activations, decoder passes, and contention add work. More waypoints do not imply more frequent observation or replanning. {#tbl-numbers-edge-compute tbl-colwidths="[18,14,16,18,16,18]"}
 
@@ -376,28 +443,86 @@ For a constant heat input and a single thermal node initially at ambient, the te
 
 ### Statistical safety bounds and exposure walls
 
-For zero observed failures in stationary Poisson exposure, the one-sided 95 percent upper rate bound is approximately $3/\FailureObservationInterval$, where $\FailureObservationInterval$ is total operating time [@hanley1983nothing]. @Tbl-numbers-safety shows the exposure needed to put that bound at three illustrative target rates. These are statistical calculations, not a mapping from a whole-system accident rate to a safety integrity level. In particular, ISO 26262 random-hardware-failure metrics do not describe every cause of a learned system's failure [@iso26262]. Correlated trials, changing operating conditions, and unobserved failures invalidate a naive accumulation of hours.
+For zero observed failures in stationary Poisson exposure, the one-sided 95 percent upper rate bound is approximately `{python} PhysicalNumbersToKnow.upper_rate_math`, where $\FailureObservationInterval$ is total operating time [@hanley1983nothing]. @Tbl-numbers-safety shows the exposure needed to put that bound at three illustrative target rates. These are statistical calculations, not a mapping from a whole-system accident rate to a safety integrity level. In particular, ISO 26262 random-hardware-failure metrics do not describe every cause of a learned system's failure [@iso26262]. Correlated trials, changing operating conditions, and unobserved failures invalidate a naive accumulation of hours.
 
-| Illustrative target rate $\ConstantHazardRate$ | Required failure-free exposure $\FailureObservationInterval \approx 3/\ConstantHazardRate$ | Interpretation                                          |
-|:-----------------------------------------------|:-------------------------------------------------------------------------------------------|:--------------------------------------------------------|
-| $10^{-8}/\text{hour}$                          | `{python} PhysicalNumbersToKnow.hours_asild_str`                                           | Upper rate bound under the declared Poisson model       |
-| $10^{-7}/\text{hour}$                          | `{python} PhysicalNumbersToKnow.hours_sil3_str`                                            | Same confidence level and observation assumptions       |
-| $10^{-6}/\text{hour}$                          | `{python} PhysicalNumbersToKnow.hours_robotaxi_str`                                        | A rate alone does not establish a safety classification |
+| Illustrative target rate $\ConstantHazardRate$ | Required failure-free exposure `{python} PhysicalNumbersToKnow.exposure_math` | Interpretation                                          |
+|:-----------------------------------------------|:------------------------------------------------------------------------------|:--------------------------------------------------------|
+| `{python} PhysicalNumbersToKnow.asild_math`    | `{python} PhysicalNumbersToKnow.hours_asild_str`                              | Upper rate bound under the declared Poisson model       |
+| `{python} PhysicalNumbersToKnow.sil3_math`     | `{python} PhysicalNumbersToKnow.hours_sil3_str`                               | Same confidence level and observation assumptions       |
+| `{python} PhysicalNumbersToKnow.robotaxi_math` | `{python} PhysicalNumbersToKnow.hours_robotaxi_str`                           | A rate alone does not establish a safety classification |
 
 : **Statistical Testing Exposure**: Approximate exposure for a one-sided 95 percent upper rate bound after zero observed failures. A system assurance argument also needs evidence about failure mechanisms and operating conditions. {#tbl-numbers-safety tbl-colwidths="[25,35,40]"}
 
 ### Fieldbus latencies, jitter, and determinism
 
-Communication buses differ sharply in latency and jitter (@tbl-numbers-buses). Whereas distributed cluster fabrics (such as RoCEv2 or InfiniBand) prioritize aggregate bandwidth using link-level flow control (credit-based in InfiniBand, priority flow control in RoCEv2) and statistical multiplexing, onboard physical AI buses must guarantee bounded delivery times. Industrial fieldbuses such as EtherCAT combine hardware forwarding with scheduled exchange and clock synchronization. A specific jitter claim requires the configured system's evidence. Classical serial buses like Controller Area Network (CAN) 2.0B provide low-overhead bitwise arbitration for up to 8 bytes, but saturate rapidly under multi-joint control traffic. The Flexible Data-Rate variant, CAN FD, expands payloads to 64 bytes with accelerated data bit rates. Meanwhile, switched IEEE Time-Sensitive Networking (TSN) uses scheduled transmission gates to multiplex gigabit vision streams with hard real-time actuator commands. In contrast, non-deterministic best-effort Ethernet and shared wireless channels introduce tail latencies that exceed the reaction deadlines of high-speed electromechanical machines. For IEEE 1588 PTP hardware timestamping bounds, see @sec-appendix-systems-ptp; for CAN 2.0B vs. CAN FD priority arbitration and EtherCAT cycle budgets, see @sec-appendix-systems-fieldbus.
+```{python}
+#| echo: false
+#| label: appendix-systems-canfd-stuffing
+#| warning: false
+#| message: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CAN FD WORST-CASE STUFFING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appendix-systems-numbers-to-know, @tbl-numbers-buses, @sec-appendix-systems-fieldbus, @tbl-fieldbus-comparative-synthesis
+# │ Goal:    Bound how many bits worst-case dynamic stuffing adds to a frame.
+# │ Show:    CAN and CAN FD payload limits, arbitration and data rates, and stuffing shares.
+# │ How:     calc_canfd_frame_bits with and without worst-case stuffing,
+# │          standard identifiers.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.physics import CANFD_DATA_FIELD_SIZES
+from mlsysim.fmt import fmt_math
+from mlsysim.fmt import check, fmt_int, fmt_percent
+from mlsysim.physics.robotics.control import calc_canfd_frame_bits
 
-| Bus / Network Technology       | Nominal Transit Latency                             | Illustrative Jitter                         | Determinism Mechanism                               | Primary Machine Role                                                |
-|:-------------------------------|:----------------------------------------------------|:--------------------------------------------|:----------------------------------------------------|:--------------------------------------------------------------------|
-| **EtherCAT (ETG.1000)**        | $100\,\MicroUnitPrefix\text{s}\text{--}1\text{ ms}$ | $< 1\,\MicroUnitPrefix\text{s}$             | Hardware cut-through on-the-fly frame processing    | Synchronous joint servo drive & sensor feedback (Body/Nervous)      |
-| **CAN FD (ISO 11898-1)**       | $100\text{--}500\,\MicroUnitPrefix\text{s}$         | $50\text{--}200\,\MicroUnitPrefix\text{s}$  | Bitwise non-destructive priority arbitration (64 B) | Distributed sensors, multi-axis actuator controllers (Nervous/Body) |
-| **CAN 2.0B (ISO 11898-1)**     | $200\,\MicroUnitPrefix\text{s}\text{--}1\text{ ms}$ | $100\text{--}400\,\MicroUnitPrefix\text{s}$ | Bitwise non-destructive priority arbitration (8 B)  | Legacy sensors, low-rate auxiliary controllers (Nervous/Body)       |
-| **TSN Ethernet (802.1Qbv)**    | $10\text{--}100\,\MicroUnitPrefix\text{s}$          | $< 5\,\MicroUnitPrefix\text{s}$             | Time-aware shaper with scheduled transmission gates | High-bandwidth sensor ingress (lidar/cameras) to SoC (Boundary)     |
-| **Standard IP / UDP Ethernet** | $0.5\text{--}5\text{ ms}$                           | $1\text{--}20\text{ ms}$                    | Switched full-duplex links; best-effort queueing    | Asynchronous logging, inter-node telemetry (Brain)                  |
-| **Shared Wi-Fi telemetry**     | $5\text{--}20\text{ ms}$                            | $10\text{--}500\text{ ms}$ (RF fade)        | Wireless packet retransmission, contention window   | High-level fleet dispatch, cloud mission updates (World/Governance) |
+class CanFdStuffing:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    arbitration = Scenarios.WarehouseServoCanFdOneBus.baud_arbitration
+    small_payload = 8  # ISO 11898-1, maximum classical CAN data field in bytes
+    full_payload = max(CANFD_DATA_FIELD_SIZES)  # bytes, the CAN FD maximum
+    canfd_data_low_mbps = 2  # scenario assumption: typical CAN FD data-phase range in the comparison
+    canfd_data_high_mbps = 8  # scenario assumption: upper end of the same operating range
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    def _inflation(n):
+        w = calc_canfd_frame_bits(n, worst_case_stuffing=True)
+        u = calc_canfd_frame_bits(n, worst_case_stuffing=False)
+        return ((w["bits_nominal"] + w["bits_data"]) - (u["bits_nominal"] + u["bits_data"])) / (u["bits_nominal"] + u["bits_data"])
+
+    small_inflation = _inflation(small_payload)
+    full_inflation = _inflation(full_payload)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(small_payload == 8, "Prose: classical CAN carries eight bytes")
+    check(arbitration.to("megabit/s").magnitude == 1, "Prose: nominal arbitration runs at 1 Mbps")
+    check(small_inflation < full_inflation < 0.25, "Prose: the worst-case share grows with payload and stays under a quarter")
+    check(small_inflation == 21 / 126, "8-byte frame adds 21 bits to 126 unstuffed bits.")
+    check(full_inflation == 133 / 579, "64-byte frame adds 133 bits to 579 unstuffed bits.")
+    check(full_payload == 64, "Prose: full FD frame carries 64 payload bytes")
+    check((canfd_data_low_mbps, canfd_data_high_mbps) == (2, 8), "Prose: FD data phase spans 2 to 8 Mbps")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    limit_math = fmt_math(rf"\FramePayloadSize \le {fmt_int(small_payload)}\text{{ bytes}}")
+    small_math = fmt_math(rf"{fmt_int(small_payload)}\text{{ bytes}}")
+    full_math = fmt_math(rf"{fmt_int(full_payload)}\text{{ bytes}}")
+    arbitration_math = fmt_math(rf"{fmt_int(arbitration.to('megabit/s').magnitude)}\text{{ Mbps}}")
+    data_math = fmt_math(rf"{fmt_int(canfd_data_low_mbps)}\text{{--}}{fmt_int(canfd_data_high_mbps)}\text{{ Mbps}}")
+    small_payload_str = fmt_int(small_payload)
+    full_payload_str = fmt_int(full_payload)
+    small_inflation_pct_str = fmt_percent(small_inflation, precision=1, style="prose")  # "about" in prose
+    full_inflation_pct_str = fmt_percent(full_inflation, precision=1, style="prose")  # "about" in prose
+```
+
+Communication buses differ sharply in latency and jitter (@tbl-numbers-buses). Whereas distributed cluster fabrics (such as RoCEv2 or InfiniBand) prioritize aggregate bandwidth using link-level flow control (credit-based in InfiniBand, priority flow control in RoCEv2) and statistical multiplexing, onboard physical AI buses must guarantee bounded delivery times. Industrial fieldbuses such as EtherCAT combine hardware forwarding with scheduled exchange and clock synchronization. A specific jitter claim requires the configured system's evidence. Classical serial buses like Controller Area Network (CAN) 2.0B provide low-overhead bitwise arbitration for up to `{python} CanFdStuffing.small_payload_str` bytes, but saturate rapidly under multi-joint control traffic. The Flexible Data-Rate variant, CAN FD, expands payloads to `{python} CanFdStuffing.full_payload_str` bytes with accelerated data bit rates. Meanwhile, switched IEEE Time-Sensitive Networking (TSN) uses scheduled transmission gates to multiplex gigabit vision streams with hard real-time actuator commands. In contrast, non-deterministic best-effort Ethernet and shared wireless channels introduce tail latencies that exceed the reaction deadlines of high-speed electromechanical machines. For IEEE 1588 PTP hardware timestamping bounds, see @sec-appendix-systems-ptp; for CAN 2.0B vs. CAN FD priority arbitration and EtherCAT cycle budgets, see @sec-appendix-systems-fieldbus.
+
+| Bus / Network Technology       | Nominal Transit Latency                             | Illustrative Jitter                          | Determinism Mechanism                                                                       | Primary Machine Role                                                |
+|:-------------------------------|:----------------------------------------------------|:---------------------------------------------|:--------------------------------------------------------------------------------------------|:--------------------------------------------------------------------|
+| **EtherCAT (ETG.1000)**        | $100\,\MicroUnitPrefix\text{s}\text{--}1\text{ ms}$ | `{python} PhysicalNumbersToKnow.jitter_math` | Hardware cut-through on-the-fly frame processing                                            | Synchronous joint servo drive & sensor feedback (Body/Nervous)      |
+| **CAN FD (ISO 11898-1)**       | $100\text{--}500\,\MicroUnitPrefix\text{s}$         | $50\text{--}200\,\MicroUnitPrefix\text{s}$   | Bitwise non-destructive priority arbitration (`{python} CanFdStuffing.full_payload_str` B)  | Distributed sensors, multi-axis actuator controllers (Nervous/Body) |
+| **CAN 2.0B (ISO 11898-1)**     | $200\,\MicroUnitPrefix\text{s}\text{--}1\text{ ms}$ | $100\text{--}400\,\MicroUnitPrefix\text{s}$  | Bitwise non-destructive priority arbitration (`{python} CanFdStuffing.small_payload_str` B) | Legacy sensors, low-rate auxiliary controllers (Nervous/Body)       |
+| **TSN Ethernet (802.1Qbv)**    | $10\text{--}100\,\MicroUnitPrefix\text{s}$          | $< 5\,\MicroUnitPrefix\text{s}$              | Time-aware shaper with scheduled transmission gates                                         | High-bandwidth sensor ingress (lidar/cameras) to SoC (Boundary)     |
+| **Standard IP / UDP Ethernet** | $0.5\text{--}5\text{ ms}$                           | $1\text{--}20\text{ ms}$                     | Switched full-duplex links; best-effort queueing                                            | Asynchronous logging, inter-node telemetry (Brain)                  |
+| **Shared Wi-Fi telemetry**     | $5\text{--}20\text{ ms}$                            | $10\text{--}500\text{ ms}$ (RF fade)         | Wireless packet retransmission, contention window                                           | High-level fleet dispatch, cloud mission updates (World/Governance) |
 
 : **Communication Bus Latencies, Jitter, and Real-Time Determinism**: Representative scales for configured networks, not protocol-level worst-case guarantees. Required jitter follows the plant and deadline; bounded control does not universally require sub-microsecond jitter. Delivery guarantees require a traffic model, topology, arbitration analysis, and measured implementation behavior. {#tbl-numbers-buses tbl-colwidths="[18,16,16,22,28]"}
 
@@ -459,7 +584,7 @@ On a heterogeneous robotics system on chip (SoC), the nervous system and safety 
 
 Linux fair scheduling balances CPU service among runnable tasks. Its historical CFS implementation accounts for weighted execution time; newer kernels use [EEVDF](https://docs.kernel.org/scheduler/sched-eevdf.html), which also considers eligibility and virtual deadlines. Neither policy establishes the physical deadline guarantee needed by the permission task. In physical AI systems, real-time control threads must instead be configured with POSIX static priority scheduling policies (`SCHED_FIFO` or `SCHED_RR`) across priority levels 1 to 99 (or `SCHED_DEADLINE` implementing earliest deadline first). Under `SCHED_FIFO`, the highest-priority runnable thread executes immediately and runs until it blocks on I/O, yields voluntarily, or is preempted by a strictly higher-priority real-time thread.
 
-In mainline Linux kernels, disabling preemption during spinlock acquisition (`preempt_disable()`), executing non-preemptible softirqs, and servicing asynchronous workqueues can delay user-space execution by tens of milliseconds. When an unprivileged machine learning process or device driver holds an in-kernel spinlock, a high-priority 1 kHz real-time safety task cannot preempt the CPU, even if its timer has expired. A kernel configured with `PREEMPT_RT` reduces non-preemptible execution through four mechanisms, while hardware, drivers, and remaining critical sections still require timing qualification:
+In mainline Linux kernels, disabling preemption during spinlock acquisition (`preempt_disable()`), executing non-preemptible softirqs, and servicing asynchronous workqueues can delay user-space execution by tens of milliseconds. When an unprivileged machine learning process or device driver holds an in-kernel spinlock, a high-priority `{python} PhysicalNumbersToKnow.perm_freq_str` real-time safety task cannot preempt the CPU, even if its timer has expired. A kernel configured with `PREEMPT_RT` reduces non-preemptible execution through four mechanisms, while hardware, drivers, and remaining critical sections still require timing qualification:
 
 1. *Sleeping Spinlocks (`rt_mutex`)*: Standard in-kernel spinlocks (`spinlock_t` and `rwlock_t`) are replaced by sleeping mutexes backed by `rt_mutex` with priority inheritance protocol (PIP) support. When a high-priority thread waits for an `rt_mutex`, the waiter sleeps and the lock owner inherits its priority until it can release the lock. Raw spinlocks remain non-preemptible; interrupt masking depends on the primitive used. Their maximum hold times must be included in the platform timing analysis.
 2. *Preemptible Read-Copy Update (`CONFIG_PREEMPT_RCU`)*: RCU read-side critical sections (`rcu_read_lock()` / `rcu_read_unlock()`) become preemptible, preventing deferred memory reclamation from stalling real-time threads.
@@ -470,10 +595,10 @@ When an external hardware peripheral (such as an IMU, joint encoder counter, or 
 $$ \WorstCaseInterruptLatency = \LongestInterruptMaskTime + \PipelineFlushDelay + \ContextSaveTime + \sum_{j \in \HigherPriorityTasks(\text{irq})} {\IsrExecutionTime}_{j} $$
 This expression does not include threaded-handler work or the subsequent scheduling delay before a user-space task runs. Here $\LongestInterruptMaskTime$ is the longest duration during which CPU interrupts were disabled across the kernel, $\PipelineFlushDelay$ is the processor pipeline flush delay, $\ContextSaveTime$ is the hardware register preservation time, and $\sum {\IsrExecutionTime}_{j}$ represents the execution duration of higher-priority ISRs.
 
-To prevent high-bandwidth sensor streams (such as GigE Vision cameras or 3D lidars streaming gigabits of packet traffic) from generating an *interrupt storm* that starves the 1 kHz permission path, real-time architectures strictly enforce top-half and bottom-half partitioning:
+To prevent high-bandwidth sensor streams (such as GigE Vision cameras or 3D lidars streaming gigabits of packet traffic) from generating an *interrupt storm* that starves the `{python} PhysicalNumbersToKnow.perm_freq_str` permission path, real-time architectures strictly enforce top-half and bottom-half partitioning:
 
 * **Top-half (Hardware ISR)**: Executes in hard-interrupt context with CPU interrupts masked. It executes the absolute minimum hardware operations: reading the peripheral interrupt status register, clearing the physical interrupt line, latching high-resolution hardware counter timestamps, and waking the associated threaded IRQ. The handler's maximum execution time must be bounded on the target.
-* **Bottom-half (Threaded IRQ)**: In `PREEMPT_RT` and RTOS environments, complex packet deserialization, frame CRC verification, and data copies are deferred to dedicated kernel threads (`irq/<irq>-<name>`). Configuring these threaded IRQs under `SCHED_FIFO` with priorities lower than the 1 kHz safety monitor (e.g., setting camera IRQ threads to priority 50 and the motor permission thread to priority 90) prevents those lower-priority threads from preempting the control task. Hard-interrupt top halves and shared-memory traffic still contribute interference.
+* **Bottom-half (Threaded IRQ)**: In `PREEMPT_RT` and RTOS environments, complex packet deserialization, frame CRC verification, and data copies are deferred to dedicated kernel threads (`irq/<irq>-<name>`). Configuring these threaded IRQs under `SCHED_FIFO` with priorities lower than the `{python} PhysicalNumbersToKnow.perm_freq_str` safety monitor (e.g., setting camera IRQ threads to priority 50 and the motor permission thread to priority 90) prevents those lower-priority threads from preempting the control task. Hard-interrupt top halves and shared-memory traffic still contribute interference.
 
 Heterogeneous multi-core robotics SoCs must also isolate deterministic control threads from background operating-system disturbances. Kernel boot parameters and memory layout rules establish strict CPU shielding and cache locality:
 
@@ -599,9 +724,9 @@ void run_periodic_control_loop(void) {
 
 Three mechanics in this sketch keep allocation and timing stalls out of the cyclic loop. Steps 4 and 5 disable `glibc` heap trimming (`M_TRIM_THRESHOLD`) and anonymous `mmap` fallback (`M_MMAP_MAX`), then touch every 4 KB page of a pre-allocated heap arena once at initialization, so the arena is resident before the control loop uses it and its pages cannot trigger demand-paging faults. Step 6 marks `stack_buffer` `volatile` so the compiler cannot optimize away the zero-writes that force physical stack pages into RAM and populate TLB entries. Inside `run_periodic_control_loop`, incrementing an absolute `next_period` timestamp and retrying `clock_nanosleep(..., TIMER_ABSTIME, ...)` across `EINTR` interruptions prevents wake-time drift from accumulating across ticks.
 
-Beyond address space locking and stack prefaulting, the cyclic 1 kHz control loop operates under a strict **zero dynamic allocation invariant**. In general-purpose systems programming, developers routinely rely on dynamic memory managers (`malloc`, `free`, C++ `new`, `delete`) or standard container expansions (`std::vector::push_back`). In a real-time control loop, however, dynamic allocation introduces three catastrophic failure modes:
+Beyond address space locking and stack prefaulting, the cyclic `{python} PhysicalNumbersToKnow.perm_freq_str` control loop operates under a strict **zero dynamic allocation invariant**. In general-purpose systems programming, developers routinely rely on dynamic memory managers (`malloc`, `free`, C++ `new`, `delete`) or standard container expansions (`std::vector::push_back`). In a real-time control loop, however, dynamic allocation introduces three catastrophic failure modes:
 
-1. *Arena Mutex Contention*: Modern allocators (such as `ptmalloc` in `glibc`) partition memory into multiple heap arenas protected by mutual-exclusion mutexes. If another thread in the same process acquires an arena lock, a high-priority 1 kHz real-time control thread calling `malloc` blocks on that mutex, suffering from priority inversion and waiting milliseconds.
+1. *Arena Mutex Contention*: Modern allocators (such as `ptmalloc` in `glibc`) partition memory into multiple heap arenas protected by mutual-exclusion mutexes. If another thread in the same process acquires an arena lock, a high-priority `{python} PhysicalNumbersToKnow.perm_freq_str` real-time control thread calling `malloc` blocks on that mutex, suffering from priority inversion and waiting milliseconds.
 2. *Kernel Syscall Invocations*: When an allocator exhausts its active arena chunk, it issues `brk()` or anonymous `mmap()` system calls. These kernel entries acquire the process's `mmap_lock` (or `mmap_sem`), which is shared with background kernel threads such as `khugepaged` performing transparent huge page compaction or memory defragmentation, stalling user-space execution for tens of milliseconds.
 3. *Heap Fragmentation*: Repeated cyclic allocations and deallocations fragment the heap, degrading allocation search times across segregated free lists into non-deterministic search loops.
 
@@ -624,7 +749,7 @@ If software attempts to refresh the watchdog too early ($\TimeInstant_k < \Watch
 Feeding the watchdog directly from a periodic timer interrupt is an unsafe anti-pattern, because the timer interrupt may continue firing even if the primary motion planning and safety monitor threads are deadlocked. To check completion of the expected software checkpoints, control software can implement **multi-stage token-passing checkpointing** using rolling polynomial accumulators:
 $$ \WatchdogToken_{k+1} = \text{CRC32}\left( \WatchdogToken_k \oplus \text{Signature}_k \right) $$
 
-1. At the beginning of the 1 kHz tick, a watchdog token $\WatchdogToken_0$ is generated from the hardware monotonic cycle counter.
+1. At the beginning of the `{python} PhysicalNumbersToKnow.perm_freq_str` tick, a watchdog token $\WatchdogToken_0$ is generated from the hardware monotonic cycle counter.
 2. Stage 1 (Sensor Ingress): Validates camera, IMU, and joint telemetry timestamps, updating the token: $\WatchdogToken_1 = \text{CRC32}(\WatchdogToken_0 \oplus \text{sensor\_valid\_signature})$.
 3. Stage 2 (State Estimation & Tracking): Computes joint tracking errors, updating $\WatchdogToken_2 = \text{CRC32}(\WatchdogToken_1 \oplus \text{tracking\_valid\_signature})$.
 4. Stage 3 (Permission Enforcer): Validates Control Barrier Functions and stopping distance envelopes, computing $\WatchdogToken_3 = \text{CRC32}(\WatchdogToken_2 \oplus \text{enforce\_valid\_signature})$.
@@ -638,7 +763,7 @@ A watchdog timeout must reach a validated hardware fail-safe response path indep
 
 ## Inverter Timers and Power Electronics Gate Drive {#sec-appendix-systems-inverters}
 
-In machine learning control frameworks (such as reinforcement learning policies, imitation learning, or model predictive control pipelines), actuator actions are formulated as continuous numerical setpoints, such as commanded joint torques $\JointTorque^*$ or angular velocities $\GeneralizedVelocities^*$. In physical realization, however, torque is generated by synthesizing rotating electromagnetic stator flux through high-frequency switching of power semiconductor bridges (typically at $20\text{ kHz}$ to $100\text{ kHz}$). Actuator motor drives employ three-phase half-bridge inverters to convert DC bus voltage into alternating stator currents.
+In machine learning control frameworks (such as reinforcement learning policies, imitation learning, or model predictive control pipelines), actuator actions are formulated as continuous numerical setpoints, such as commanded joint torques $\JointTorque^*$ or angular velocities $\GeneralizedVelocities^*$. In physical realization, however, torque is generated by synthesizing rotating electromagnetic stator flux through high-frequency switching of power semiconductor bridges (typically at `{python} PhysicalNumbersToKnow.switching_lo_math` to `{python} PhysicalNumbersToKnow.switching_hi_math`). Actuator motor drives employ three-phase half-bridge inverters to convert DC bus voltage into alternating stator currents.
 
 ### Microcontroller timer dead-time insertion
 
@@ -720,16 +845,17 @@ class PdnTarget:
     check(round(rail.to(volt).magnitude, 1) == 0.9, "Prose: nominal rail is 0.9 V")
     check(round(step.to(ampere).magnitude) == 50, "Prose: load increases by 50 A")
     check(round(100 * ripple) == 5, "Prose: ripple allowance is five percent")
-    check(round(excursion.to(millivolt).magnitude) == 45, "Prose: allowed excursion rounds to 45 mV")
+    check(abs(excursion.magnitude - 45) < 1e-12, "Prose: allowed excursion is 45 mV")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    excursion_math = fmt_math(rf"{fmt_int(excursion.magnitude)}\text{{ mV}}")
     target_math = fmt_math(
         rf"\PdnTargetImpedance = {fmt_int(excursion.magnitude)}\text{{ mV}} / "
         rf"{fmt_int(step.to(ampere).magnitude)}\text{{ A}} = {fmt(target.magnitude, precision=2)}\text{{ m}}\OhmUnit"
     )
 ```
 
-To prevent rail excursions from exceeding allowable voltage tolerances $\pm \AllowableRailExcursion = \NominalSupplyVoltage \times \RailVoltageTolerance$ (typically $\pm 5\text{ percent}$, or $45\text{ mV}$ on a $0.9\text{ V}$ digital core rail), the power delivery network must maintain an impedance profile strictly below the **target impedance** $\PdnTargetImpedance$ across the entire operational frequency band:
+To prevent rail excursions from exceeding allowable voltage tolerances $\pm \AllowableRailExcursion = \NominalSupplyVoltage \times \RailVoltageTolerance$ (typically $\pm 5\text{ percent}$, or `{python} PdnTarget.excursion_math` on a $0.9\text{ V}$ digital core rail), the power delivery network must maintain an impedance profile strictly below the **target impedance** $\PdnTargetImpedance$ across the entire operational frequency band:
 $$ \PdnTargetImpedance = \frac{\NominalSupplyVoltage \cdot \RailVoltageTolerance}{\MaximumLoadCurrentStep} $$
 For a $0.9\text{ V}$ accelerator drawing a $50\text{ A}$ step transient with $5\text{ percent}$ allowable ripple, `{python} PdnTarget.target_math` from DC up to gigahertz frequencies. Exceeding this impedance at any excitation frequency permits transient load steps to pull the supply rail outside its timing-qualified window.
 
@@ -825,18 +951,29 @@ In cloud machine learning clusters, GPUs use high-bandwidth memory (HBM) physica
 from mlsysim import *
 from mlsysim.core.units import nanosecond
 from mlsysim.fmt import fmt, check
+from mlsysim.fmt import fmt_int, fmt_math
 
 class AppendixDramTiming:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     lpddr5 = Hardware.Tech.Memory.LPDDR5_6400  # category: datasheet (registry)
+    axi_incr_beats = Hardware.Tech.Interconnect.AXI4.max_incr_burst_beats  # category: datasheet (registry; AMBA AXI4 INCR limit)
+    lpddr5_banks = lpddr5.banks  # category: datasheet (registry; bank-group mode, @steiner2022lpddr5)
+    lpddr5_groups = lpddr5.bank_groups  # category: datasheet (registry; bank-group mode)
+    merged_banks = lpddr5.banks_8b_mode  # category: datasheet (registry; 8-bank mode)
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_rp = lpddr5.t_rp.to(nanosecond)
     t_rcd = lpddr5.t_rcd.to(nanosecond)
     t_conflict = (t_rp + t_rcd).to(nanosecond)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(axi_incr_beats == 256, "Prose: AXI INCR bursts allow 256 beats")
+    check((lpddr5_banks, lpddr5_groups, merged_banks) == (16, 4, 8), "Prose: 16 banks in four groups or eight merged banks")
     check(abs(t_rp.magnitude - 18.75) < 1e-9 and abs(t_rcd.magnitude - 18.75) < 1e-9, "LPDDR5-6400 t_RP = t_RCD = 18.75 ns.")
     check(abs(t_conflict.magnitude - 37.5) < 1e-9, "A row conflict costs 37.5 ns.")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    lpddr5_banks_str = fmt_int(lpddr5_banks)
+    lpddr5_groups_str = fmt_int(lpddr5_groups)
+    merged_banks_str = fmt_int(merged_banks)
+    burst_math = fmt_math(rf"\AxiBurstLength = {fmt_int(axi_incr_beats)}")
     t_rp_str = fmt(t_rp.magnitude, precision=2)
     t_rcd_str = fmt(t_rcd.magnitude, precision=2)
     t_conflict_str = fmt(t_conflict.magnitude, precision=1)
@@ -848,13 +985,13 @@ DRAM organizes storage into channels, ranks, **bank groups**, and banks; their c
 2. **Row activate** ($\RowActivationDelay$): Reads an entire page of storage cells (e.g., 2 KB to 8 KB) across wordlines into the bank's open row buffer (`{python} AppendixDramTiming.t_rcd_str` ns at LPDDR5-6400).
 3. **Column access** (read latency, $\ColumnAccessLatency$): Reads or writes data beats from the open row buffer onto the memory data bus. LPDDR5 specifies this latency in clock cycles that depend on the data rate, so a row hit pays only this step.
 
-To sustain high data rates, modern DRAM organizes banks into bank groups. An LPDDR5 channel offers three bank organizations: 16 banks divided into 4 bank groups for the higher data rates, 16 independent banks, or 8 larger banks formed by merging pairs [@steiner2022lpddr5]. In bank-group mode, consecutive column commands to the same bank group must wait a longer column-to-column delay $\IntraGroupColumnDelay$ than commands to different groups, which need only $\InterGroupColumnDelay$, because banks in one group share internal data paths. An address mapping that interleaves consecutive bursts across bank groups hides the longer spacing; one that keeps a stream inside a single group exposes it.
+To sustain high data rates, modern DRAM organizes banks into bank groups. An LPDDR5 channel offers three bank organizations: `{python} AppendixDramTiming.lpddr5_banks_str` banks divided into `{python} AppendixDramTiming.lpddr5_groups_str` bank groups for the higher data rates, `{python} AppendixDramTiming.lpddr5_banks_str` independent banks, or `{python} AppendixDramTiming.merged_banks_str` larger banks formed by merging pairs [@steiner2022lpddr5]. In bank-group mode, consecutive column commands to the same bank group must wait a longer column-to-column delay $\IntraGroupColumnDelay$ than commands to different groups, which need only $\InterGroupColumnDelay$, because banks in one group share internal data paths. An address mapping that interleaves consecutive bursts across bank groups hides the longer spacing; one that keeps a stream inside a single group exposes it.
 
 When consecutive memory operations target different rows within the same physical bank (a **bank conflict**), the memory controller cannot immediately access the column. It must execute a precharge followed by an activate before issuing the column command, introducing a compulsory stall:
 $$ \BankConflictPenalty \approx \RowPrechargeTime + \RowActivationDelay $$
 At LPDDR5-6400 that stall is `{python} AppendixDramTiming.t_conflict_str` ns. The minimum time between consecutive row activations to the same bank is also governed by the row cycle time $\RowCycleTime = \RowActiveTime + \RowPrechargeTime$, where $\RowActiveTime$ is the minimum time a row must stay open. Repeated conflicts in one bank are therefore spaced at least $\RowCycleTime$ apart.
 
-Memory controllers select between an *open-page* or *closed-page* policy to balance row-buffer locality against thrashing. Under an open-page policy, row buffers remain active after access in anticipation of spatial locality. While this maximizes bandwidth for sequential streaming (such as dense general matrix multiplication (GEMM) weight fetching or linear camera DMA writes), sporadic random accesses (such as sensor fusion state lookups or 1 kHz safety monitor checks) frequently hit different rows in active banks. When a continuous camera DMA stream writes video frames to the same DRAM bank that holds real-time safety buffers, repeated row-buffer conflicts transform low-latency reads into multi-hundred-nanosecond stalls.[^fn-sys-dram-conflicts]
+Memory controllers select between an *open-page* or *closed-page* policy to balance row-buffer locality against thrashing. Under an open-page policy, row buffers remain active after access in anticipation of spatial locality. While this maximizes bandwidth for sequential streaming (such as dense general matrix multiplication (GEMM) weight fetching or linear camera DMA writes), sporadic random accesses (such as sensor fusion state lookups or `{python} PhysicalNumbersToKnow.perm_freq_str` safety monitor checks) frequently hit different rows in active banks. When a continuous camera DMA stream writes video frames to the same DRAM bank that holds real-time safety buffers, repeated row-buffer conflicts transform low-latency reads into multi-hundred-nanosecond stalls.[^fn-sys-dram-conflicts]
 
 Modern DRAM controllers employ **first-ready first-come-first-served (FR-FCFS)** command scheduling. FR-FCFS prioritizes column read/write requests that hit currently open row buffers over older requests that require row precharge and activation, maximizing overall DRAM bus throughput. However, under high cognitive load, a continuous flood of vision DMA requests or matrix multiplication memory bursts will repeatedly hit open rows. FR-FCFS schedulers then systematically postpone isolated, latency-critical read requests issued by real-time safety threads, potentially starving those requests unless the controller enforces age or service bounds.
 
@@ -862,7 +999,7 @@ Modern DRAM controllers employ **first-ready first-come-first-served (FR-FCFS)**
 
 ### Interconnect crossbars and burst contention
 
-On-chip interconnect fabrics (such as ARM CoreLink AXI4 crossbars or network-on-chip (NoC) meshes) split high-bandwidth accelerator and camera DMA transactions into bounded bursts of up to $\AxiBurstLength = 256$ beats. In a shared crossbar without real-time prioritization, transactions enter a FIFO or weighted round-robin queue. For $\QueuedTransactionCount$ competing accelerator transactions admitted ahead of a safety-critical permission request, the queuing transfer latency is:
+On-chip interconnect fabrics (such as ARM CoreLink AXI4 crossbars or network-on-chip (NoC) meshes) split high-bandwidth accelerator and camera DMA transactions into bounded bursts of up to `{python} AppendixDramTiming.burst_math` beats. In a shared crossbar without real-time prioritization, transactions enter a FIFO or weighted round-robin queue. For $\QueuedTransactionCount$ competing accelerator transactions admitted ahead of a safety-critical permission request, the queuing transfer latency is:
 $$ \IdealMemoryQueueDelay = \frac{\sum_{k=1}^{\QueuedTransactionCount} {\DataVolume}_{k}}{\SharedBusBandwidth} $$
 Adding physical bank-switch penalties $\sum \BankConflictPenalty$, device-specific refresh overhead, and bus turnaround penalties increases the safety read latency. Refresh mode, temperature, address mapping, and controller policy determine the bound. To protect real-time control paths against memory contention, embedded systems implement three structural defenses:
 
@@ -872,7 +1009,7 @@ Adding physical bank-switch penalties $\sum \BankConflictPenalty$, device-specif
 
 ## Clock Synchronization and Network Timestamps {#sec-appendix-systems-ptp}
 
-In distributed machine learning clusters, nodes synchronize system clocks via Network Time Protocol (NTP) primarily for coarse event logging and telemetry, while parallel training algorithms synchronize execution through communication barriers (such as NCCL AllReduce). In physical AI systems, however, time directly maps to physical space: when a robot moves at $30\text{ m/s}$, a $1\text{ ms}$ synchronization error produces $3\text{ cm}$ of spatial displacement, warping sensor fusion point clouds and invalidating safety clearance buffers. Distributed perception pipelines must convert sensor timestamps into a common clock domain with a measured conversion-error bound.
+In distributed machine learning clusters, nodes synchronize system clocks via Network Time Protocol (NTP) primarily for coarse event logging and telemetry, while parallel training algorithms synchronize execution through communication barriers (such as NCCL AllReduce). In physical AI systems, however, time directly maps to physical space: when a robot moves at `{python} PhysicalNumbersToKnow.highway_speed_math`, a `{python} PhysicalNumbersToKnow.delay_math` synchronization error produces `{python} PhysicalNumbersToKnow.highway_distance_math` of spatial displacement, warping sensor fusion point clouds and invalidating safety clearance buffers. Distributed perception pipelines must convert sensor timestamps into a common clock domain with a measured conversion-error bound.
 
 ### Precision time protocol message exchange
 
@@ -897,7 +1034,7 @@ Here $\ServoFrequencyCorrection$ is added to the follower frequency, $\PidPropor
 
 If forward and reverse path delays are asymmetric ($\PathDelayAsymmetry = \PtpForwardPathDelay - \PtpReversePathDelay \ne 0$), the calculated offset incurs an unobservable systematic bias of $\PathDelayAsymmetry / 2$. Residual clock uncertainty $\ClockConversionBound$, combining asymmetric propagation, oscillator frequency drift between sync intervals, and hardware timestamp quantization, is explicitly bounded:
 $$ \ClockConversionBound \le \frac{|\PathDelayAsymmetry|}{2} + \SyncMessageInterval \cdot \left| \frac{\ResidualFrequencyError}{\NominalOscillatorFrequency} \right| + 2 \TimestampQuantizationBound $$
-Here $\ResidualFrequencyError$ bounds residual frequency error after servo correction, rather than the applied correction itself; $\TimestampQuantizationBound$ bounds timestamp quantization. Additional timestamp-reference and servo errors must be included if they are not covered by these terms. This conversion bound is stored directly in the proposal header's `sync_error_ns` field (@tbl-appendix-systems-wire-header) and added to every evidence-age calculation in the 1 kHz permission path:
+Here $\ResidualFrequencyError$ bounds residual frequency error after servo correction, rather than the applied correction itself; $\TimestampQuantizationBound$ bounds timestamp quantization. Additional timestamp-reference and servo errors must be included if they are not covered by these terms. This conversion bound is stored directly in the proposal header's `sync_error_ns` field (@tbl-appendix-systems-wire-header) and added to every evidence-age calculation in the `{python} PhysicalNumbersToKnow.perm_freq_str` permission path:
 $$ \ObservationAge = (\CurrentWallClockTime - \EvidenceEpoch) + \ClockConversionBound $$
 
 ### Physical layer hardware timestamping
@@ -1031,7 +1168,46 @@ Separating the indices onto different cache lines avoids false sharing between t
 
 ### Multi-rate synchronization: Double-buffering versus triple-buffering
 
-In cyber-physical machines, producer and consumer tasks rarely execute at the same frequency. A multimodal vision-language-action policy may produce candidate trajectory chunks at $20\text{ Hz}$ ($50\text{ ms}$ period) with variable inference jitter ($\pm 15\text{ ms}$). The downstream safety permission filter and motor tracking loop, by contrast, execute strictly at $1\text{ kHz}$ ($1\text{ ms}$ period).\index{Concurrency!double-buffering}\index{Concurrency!triple-buffering}\index{Multi-rate synchronization!wait-free buffers} Double-buffering separates a buffer being written from one being read, but it also needs an ownership protocol. If the producer finishes while the consumer still owns the old front buffer, the producer must wait, drop an update, or acquire another buffer. Rate mismatch alone does not make double-buffering incorrect. Allowing a writer to reuse a reader-owned buffer does.
+```{python}
+#| echo: false
+#| label: appendix-systems-warehouse-cadence
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ WAREHOUSE CONTROL CADENCE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appendix-systems-ipc, @sec-appendix-systems-fieldbus,
+# │          @sec-appendix-systems-authority-protocol
+# │ Goal:    Compare trajectory production with permission and bus timing.
+# │ Show:    Rates and periods for the warehouse machine.
+# │ How:     Invert each frequency to obtain its period.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Embodied
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_latency
+from mlsysim.core.units import millisecond, hertz, kilohertz
+
+class WarehouseCadence:
+    """Warehouse machine producer and consumer clocks."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    machine = Embodied.MobileManipulator.WarehouseMobileManipulator
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    chunk_period = (1 / machine.chunk_rate).to(millisecond)
+    permission_period = (1 / machine.permission_rate).to(millisecond)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(machine.chunk_rate == 20 * hertz and chunk_period.magnitude == 50, "Prose: chunks arrive at 20 Hz every 50 ms")
+    check(machine.permission_rate == 1 * kilohertz and permission_period.magnitude == 1, "Prose: 1 kHz permission has a 1 ms period")
+    check(machine.fieldbus_cycle == 1 * millisecond, "Prose: the fieldbus deadline is 1 ms")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    chunk_math = fmt_math(rf"{fmt_int(machine.chunk_rate.to(hertz).magnitude)}\text{{ Hz}}")
+    chunk_period_math = fmt_math(rf"{fmt_int(chunk_period.magnitude)}\text{{ ms}}")
+    permission_math = fmt_math(rf"{fmt_int(machine.permission_rate.to(kilohertz).magnitude)}\text{{ kHz}}")
+    permission_period_math = fmt_math(rf"{fmt_int(permission_period.magnitude)}\text{{ ms}}")
+    deadline_str = fmt_latency(machine.fieldbus_cycle, unit=millisecond, precision=0)
+```
+
+In cyber-physical machines, producer and consumer tasks rarely execute at the same frequency. A multimodal vision-language-action policy may produce candidate trajectory chunks at `{python} WarehouseCadence.chunk_math` (`{python} WarehouseCadence.chunk_period_math` period) with variable inference jitter ($\pm 15\text{ ms}$). The downstream safety permission filter and motor tracking loop, by contrast, execute strictly at `{python} WarehouseCadence.permission_math` (`{python} WarehouseCadence.permission_period_math` period).\index{Concurrency!double-buffering}\index{Concurrency!triple-buffering}\index{Multi-rate synchronization!wait-free buffers} Double-buffering separates a buffer being written from one being read, but it also needs an ownership protocol. If the producer finishes while the consumer still owns the old front buffer, the producer must wait, drop an update, or acquire another buffer. Rate mismatch alone does not make double-buffering incorrect. Allowing a writer to reuse a reader-owned buffer does.
 
 Triple-buffering provides a private producer buffer, a private consumer buffer, and an intermediate buffer holding the latest completed update. Publication atomically exchanges the producer buffer with the intermediate buffer. At a tick boundary, the consumer may exchange its private buffer with the intermediate buffer, then read its new private buffer without concurrent writes. The exchanged state must include the new-data flag so that publication and ownership remain one atomic operation.
 
@@ -1130,6 +1306,7 @@ As rotor speed $\RotorAngularSpeed$ rises, back-EMF $\ElectricalAngularSpeed \Pe
 from mlsysim.physics.constants import COPPER_TEMPERATURE_COEFFICIENT, COPPER_COEFFICIENT_REFERENCE_TEMPERATURE
 from mlsysim.core.units import Q_, degC, kelvin
 from mlsysim.fmt import check, fmt_int, fmt_percent
+from mlsysim.fmt import fmt, fmt_math
 from mlsysim.physics.motors import calc_copper_resistance_factor
 
 class CopperResistanceRise:
@@ -1144,6 +1321,7 @@ class CopperResistanceRise:
     check(0.45 < rise < 0.5, "Prose: copper resistance, and the I^2 R loss at fixed current, rises by just under half")
     check(abs(alpha.to(1 / kelvin).magnitude - 0.00393) < 1e-9, "Prose math prints the copper coefficient as 0.00393 per kelvin")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    alpha_math = fmt_math(rf"\CopperTemperatureCoefficient \approx {fmt(alpha.to(1 / kelvin).magnitude, precision=5)}\text{{ K}}^{{-1}}")
     t_room_str = fmt_int(t_room.magnitude)
     t_hot_str = fmt_int(t_hot.magnitude)
     rise_pct_str = fmt_percent(rise, precision=1, style="prose")
@@ -1153,7 +1331,7 @@ With balanced phase currents and $\DirectAxisCurrent=0$, the total Joule heating
 $$ \WindingLossPower(\TimeInstant) = \frac{3}{2} \TorqueProducingCurrent^2(\TimeInstant) \PhaseResistance(\WindingTemperature) $$
 where $\PhaseResistance(\WindingTemperature)$ denotes the temperature-dependent resistance of one phase, which increases approximately linearly with winding temperature:
 $$ \PhaseResistance(\WindingTemperature) = \ReferenceWindingResistance \left[ 1 + \CopperTemperatureCoefficient (\WindingTemperature - \CopperReferenceTemperature) \right] $$
-where $\ReferenceWindingResistance$ is the single-phase resistance at reference temperature $\CopperReferenceTemperature$ and $\CopperTemperatureCoefficient \approx 0.00393\text{ K}^{-1}$ is the temperature coefficient of copper. At an operating temperature of `{python} CopperResistanceRise.t_hot_str` °C, stator copper resistance is `{python} CopperResistanceRise.rise_pct_str` higher than at room temperature (`{python} CopperResistanceRise.t_room_str` °C). To sustain the same commanded torque $\MotorTorque = \MotorTorqueConstant \TorqueProducingCurrent$, the motor requires identical current $\TorqueProducingCurrent$ but generates `{python} CopperResistanceRise.rise_pct_str` more resistive heat in the windings. This creates positive feedback between winding temperature and Joule heating that accelerates thermal degradation.
+where $\ReferenceWindingResistance$ is the single-phase resistance at reference temperature $\CopperReferenceTemperature$ and `{python} CopperResistanceRise.alpha_math` is the temperature coefficient of copper. At an operating temperature of `{python} CopperResistanceRise.t_hot_str` °C, stator copper resistance is `{python} CopperResistanceRise.rise_pct_str` higher than at room temperature (`{python} CopperResistanceRise.t_room_str` °C). To sustain the same commanded torque $\MotorTorque = \MotorTorqueConstant \TorqueProducingCurrent$, the motor requires identical current $\TorqueProducingCurrent$ but generates `{python} CopperResistanceRise.rise_pct_str` more resistive heat in the windings. This creates positive feedback between winding temperature and Joule heating that accelerates thermal degradation.
 
 In a physical motor, **multi-node lumped thermal networks** span multiple physical interfaces with disparate thermal masses:\index{Actuator!stator thermal dynamics}\index{Actuator!thermal ladder network}
 
@@ -1243,95 +1421,6 @@ with a thermal cooldown time constant that prevents cumulative thermal failure d
 
 ## Real-Time Fieldbuses and Lock-Free Synchronization {#sec-appendix-systems-fieldbus}
 
-In distributed machine learning clusters, networks are built on high-bandwidth fabrics (such as 100/400 Gbps RoCEv2 or InfiniBand) optimized for aggregate data-parallel throughput via link-level flow control (credits in InfiniBand, priority flow control with ECN-based congestion control in RoCEv2). In physical AI systems, however, the onboard communication fabric must simultaneously multiplex two diametrically opposed traffic classes:
-
-1. *High-bandwidth best-effort perception streams*: Multi-gigabit video from high-resolution GMSL2/GigE Vision cameras ($2\text{--}8\text{ Gbps}$) and 3D lidar point clouds ($100\text{--}1000\text{ Mbps}$) streaming into the AI accelerator's unified memory for foundation model inference.
-2. *Hard real-time periodic control traffic*: Deterministic 1 kHz joint setpoint commands and high-resolution torque/position feedback ($100\text{--}500\text{ kbps}$) exchanged with distributed motor inverters.
-
-If these two traffic classes share a naive best-effort Ethernet fabric with first-in, first-out (FIFO) queueing, multi-megabyte perception bursts cause severe queue congestion and buffer bloat. A burst of video frames can delay a motor control packet by $5\text{--}20\text{ ms}$, violating the 1 ms control deadline, starving the inverter current loop, and tripping hardware emergency stops. Coordinating distributed drives while ingesting perception streams requires an architectural separation of fabrics, deterministic bus schedules, and bounded lock-free publication protocols.
-
-### Fieldbus serialization and schedulability
-
-On shared physical buses, $\ActuatorAxisCount$ actuator drives transmit telemetry and receive setpoints cyclically. To prevent perception traffic from corrupting motor timing, physical AI architectures use dedicated deterministic fieldbuses (CAN 2.0B, CAN FD, or EtherCAT) or time-scheduled switched Ethernet (IEEE TSN).\index{Fieldbus!CAN 2.0B arbitration}\index{Fieldbus!CAN FD arbitration}\index{Fieldbus!CAN FD WCRT}\index{Fieldbus!EtherCAT on-the-fly}\index{Fieldbus!TSN perception-control multiplexing}
-
-Classical **Controller Area Network (CAN 2.0B, ISO 11898-1)** uses differential signaling over a shielded twisted pair ($\CanHighLineVoltage - \CanLowLineVoltage \approx 2.0\text{ V}$ for dominant logic 0, and $0\text{ V}$ for recessive logic 1):
-
-* *Arbitration Mechanics*: Nodes access the physical medium using non-destructive bitwise arbitration. When two nodes transmit simultaneously, a dominant bit overrides a recessive bit. A node transmitting a recessive bit that samples a dominant bit on the physical bus immediately ceases transmission and yields the bus to the higher-priority frame without message corruption.
-* *Framing and Payload Constraints*: Standard CAN 2.0B frames support either an 11-bit standard or 29-bit extended identifier, with payload length strictly capped at $\FramePayloadSize \le 8\text{ bytes}$ via a 4-bit data length code (DLC).
-* *Bit-Stuffing and Latency*: Classical CAN inserts an opposite bit after a run of five identical bits in the stuffed region. Serialization time includes the identifier format, payload, CRC, stuffing, and interframe spacing. Let $\FrameWireBitCount$ be that complete bit count for frame $\FrameIndex$; then $\FrameTransmissionTime_i=\FrameWireBitCount/\BusBitRate$. Extended identifiers consume more bits than standard identifiers.
-* *The Scalability Bottleneck*: The necessary load condition is $\sum_i \FrameTransmissionTime_i/\FramePeriod_i\le1$, but meeting deadlines also requires priority and blocking analysis. There is no universal utilization threshold at which CAN queueing diverges. Axis capacity depends on command and feedback packing, periods, identifiers, and tolerated retransmissions; one frame per axis is a workload assumption.
-
-```{python}
-#| echo: false
-#| label: appendix-systems-canfd-stuffing
-#| warning: false
-#| message: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ CAN FD WORST-CASE STUFFING
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-appendix-systems CAN FD bit-stuffing bullet
-# │ Goal:    Bound how many bits worst-case dynamic stuffing adds to a frame.
-# │ Show:    Added bits as a share of the unstuffed frame, 8-byte and 64-byte.
-# │ How:     calc_canfd_frame_bits with and without worst-case stuffing,
-# │          standard identifiers.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_int, fmt_percent
-from mlsysim.physics.robotics.control import calc_canfd_frame_bits
-
-class CanFdStuffing:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    small_payload = 8  # bytes, a classical-CAN-sized payload
-    full_payload = 64  # bytes, the CAN FD maximum
-    canfd_data_low_mbps = 2  # assumption, typical CAN FD data-phase range in the comparison
-    canfd_data_high_mbps = 8  # assumption, upper end of the same operating range
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    def _inflation(n):
-        w = calc_canfd_frame_bits(n, worst_case_stuffing=True)
-        u = calc_canfd_frame_bits(n, worst_case_stuffing=False)
-        return ((w["bits_nominal"] + w["bits_data"]) - (u["bits_nominal"] + u["bits_data"])) / (u["bits_nominal"] + u["bits_data"])
-
-    small_inflation = _inflation(small_payload)
-    full_inflation = _inflation(full_payload)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(small_inflation < full_inflation < 0.25, "Prose: the worst-case share grows with payload and stays under a quarter")
-    check(full_payload == 64, "Prose: full FD frame carries 64 payload bytes")
-    check((canfd_data_low_mbps, canfd_data_high_mbps) == (2, 8), "Prose: FD data phase spans 2 to 8 Mbps")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    small_payload_str = fmt_int(small_payload)
-    full_payload_str = fmt_int(full_payload)
-    small_inflation_pct_str = fmt_percent(round(small_inflation, 2), precision=0, style="prose")  # "about" in prose
-    full_inflation_pct_str = fmt_percent(round(full_inflation, 2), precision=0, style="prose")  # "about" in prose
-```
-
-Controller Area Network with Flexible Data-Rate (**CAN FD**, ISO 11898-1:2015) overcomes the payload and bandwidth limits of classical CAN through dual bit-rate switching and payload expansion up to 64 bytes:
-
-* *Arbitration Phase*: Transmitted at the nominal bit rate $\NominalBitRate$ (typically $500\text{ kbps}$ or $1\text{ Mbps}$). The bit time $\NominalBitTime = 1/\NominalBitRate$ must accommodate physical cable propagation delays across the robot chassis and transceiver delays ($2 \SignalPropagationDelay + \TransceiverDelay$), allowing non-destructive bitwise priority arbitration. Nodes drive the bus using dominant or recessive states. If two nodes transmit simultaneously, the lower numerical message identifier (higher logical priority) overwrites recessive bits, winning the bus without collision or frame destruction.
-* *Data Phase*: Once arbitration is established, the winning node asserts the Bit Rate Switch (BRS) bit, accelerating transmission to the data bit rate $\DataPhaseBitRate$ (typically $2\text{--}8\text{ Mbps}$). The data phase no longer needs round-trip arbitration within each bit. Signal integrity, receiver sampling, and transceiver delay compensation still constrain its rate.
-* *Bit-Stuffing Overhead*: Dynamic stuff bits are inserted after 5 consecutive identical bits from the start of frame through the data field, in both the arbitration and data phases, while the CRC field incorporates fixed stuff bits with an explicit stuff count. In the worst-case bit pattern, dynamic stuffing adds about `{python} CanFdStuffing.small_inflation_pct_str` to the bit count of a frame with standard identifiers and a payload of `{python} CanFdStuffing.small_payload_str` bytes and about `{python} CanFdStuffing.full_inflation_pct_str` at the full `{python} CanFdStuffing.full_payload_str` bytes. The added duration depends on how those bits divide between the two bit rates.
-
-The serialization duration for frame $\FrameIndex$ is:
-$$ \FrameSerializationTime \approx \frac{\ArbitrationFieldBitCount}{\NominalBitRate} + \frac{\DataFieldBitCount}{\DataPhaseBitRate} + \StuffBitTime + \InterframeSpacingTime $$
-where $\ArbitrationFieldBitCount$ counts nominal-rate bits through BRS and from the CRC delimiter through end of frame, $\DataFieldBitCount$ counts data-phase control, payload, stuff count and CRC bits, $\StuffBitTime$ accounts for all fixed and dynamic stuff bits excluded from both counts, and $\InterframeSpacingTime$ is the minimum 3-bit inter-frame spacing.
-
-In a **CAN FD response-time budget**, a higher-priority release cannot preempt a frame already transmitting. For a simplified error-free fixed-priority message set with no prior instance of frame $\FrameIndex$ pending, the following conservative recurrence charges higher-priority interference across the whole response window:
-$$ \FrameResponseTime_i = \FrameTransmissionTime_i + \FrameBlockingTime_i + \sum_{j \in \HigherPriorityFrames(i)} \left\lceil \frac{\FrameResponseTime_i + \FrameReleaseJitter_j + \BitTime}{\FramePeriod_j} \right\rceil \FrameTransmissionTime_j $$
-Here $\FrameTransmissionTime_i=\FrameSerializationTime$, $\FrameReleaseJitter_j$ is higher-priority release jitter, and $\BitTime$ accounts for arbitration at the boundary. Iterate from $\FrameTransmissionTime_i+\FrameBlockingTime_i$ to convergence or a deadline overrun. Add the message's own release jitter if its deadline starts before it becomes ready. The lower-priority blocking term is:
-$$ \FrameBlockingTime_i = \max_{k \in \LowerPriorityFrames(i)} \FrameTransmissionTime_k $$
-Set $\FrameBlockingTime_i=0$ when no lower-priority frame exists. This simplified test is not an exact general CAN schedulability test: queued prior instances, controller transmit-buffer behavior, errors, and retransmissions require a matching busy-period analysis. A long CAN FD payload improves packing efficiency but can also increase the non-preemptive blocking seen by a short urgent command.
-
-For high-axis-count systems (such as humanoids with 30 to 50 degrees of freedom), **EtherCAT** (ETG.1000) achieves deterministic 1 kHz to 10 kHz cycle times over standard 100BASE-TX full-duplex Ethernet ($\LinkBitRate = 100\text{ Mbps}$). Rather than transmitting individual frames per axis, EtherCAT structures communication as an active logical ring:
-
-1. The real-time master (executing on the safety microcontroller or `PREEMPT_RT` Linux host) transmits a single standard Ethernet frame (EtherType `0x88A4`) traversing all slave drives in a physical daisy chain.
-2. Each drive integrates an EtherCAT slave controller (ESC) application-specific integrated circuit (ASIC) (such as Beckhoff ET1100 or field-programmable gate array (FPGA) IP). As the frame's bits pass through the ESC's physical shift registers, the ESC **processes data on the fly**:
-   - It reads commanded setpoints (joint target position, velocity, and feedforward torque) directly from its allocated byte offset in the datagram.
-   - It writes actual measured feedback (encoder position, phase current, and drive status flags) into the moving frame.
-3. Each slave contributes a forwarding delay that depends on its controller and ports; the frame returns from the final slave along the return path. The example below assigns an illustrative delay per slave.
-
-The cycle must accommodate the following round-trip budget for $\SlaveDriveCount$ slave drives, with $\FrameBitCount$ measured in bits and each delay bounded for the topology:
-$$ \FieldbusCycleTime \ge \frac{\FrameBitCount}{\LinkBitRate} + \MasterProcessingTime + \sum_{\SlaveDriveIndex=1}^{\SlaveDriveCount} \SlaveForwardingDelay + \SignalPropagationDelay + \CycleGuardTime $$
 ```{python}
 #| echo: false
 #| label: appendix-systems-fieldbus-budget
@@ -1347,29 +1436,61 @@ $$ \FieldbusCycleTime \ge \frac{\FrameBitCount}{\LinkBitRate} + \MasterProcessin
 # │          is frame size over link rate; forwarding is axes times the
 # │          per-node delay.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios, Systems
+from mlsysim.core.units import byte, bit, second, microsecond, megabit
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_memory, fmt_bandwidth, fmt_latency
+
 class FieldbusBudget:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fabrics = Systems.Fabrics
+    tsn_low = 1  # IEEE 802.3ab 1000BASE-T, Gbps
     # Illustrative frame and node-delay assumptions, not measured bounds.
-    axes = 30
-    command = 8 * byte
-    feedback = 12 * byte
-    frame = 750 * byte
-    link = 100e6 * bit / second
+    axes = 30  # scenario assumption: controlled axes
+    command = 8 * byte  # scenario assumption: command per axis
+    feedback = 12 * byte  # scenario assumption: feedback per axis
+    frame = 750 * byte  # scenario assumption: serialized frame size
+    link = Scenarios.WarehouseServoEtherCat.baud_rate.to(bit / second)
     ethernet_mtu_bytes = 1500  # IEEE 802.3, standard Ethernet payload
     ethercat_overhead_bytes = 2 + 12  # Beckhoff ESC Section I §2.2, frame header plus one datagram overhead
-    node_delay = 1 * microsecond
+    node_delay = 1 * microsecond  # scenario assumption: forwarding delay per slave
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    roce_low = fabrics.RoCE_100G.bandwidth.to("Gbps").magnitude
+    roce_high = fabrics.RoCE_400G.bandwidth.to("Gbps").magnitude
+    tsn_high = fabrics.Ethernet_10G.bandwidth.to("Gbps").magnitude
+    datagram_bytes = ethernet_mtu_bytes - ethercat_overhead_bytes
     payload = axes * (command + feedback)
     serialization = (frame / link).to(microsecond)
     forwarding = axes * node_delay
     subtotal = serialization + forwarding
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(link.to("megabit/s").magnitude == 100, "Prose: EtherCAT runs at 100 Mbps")
+    check((tsn_low, tsn_high) == (1, 10), "Prose: TSN links span 1 to 10 Gbps")
+    check((roce_low, roce_high) == (100, 400), "Prose: RoCE fabrics support 100 and 400 Gbps")
+    check(
+        fabrics.InfiniBand_EDR.bandwidth.to("Gbps").magnitude == roce_low and fabrics.InfiniBand_NDR.bandwidth.to("Gbps").magnitude == roce_high,
+        "Prose: InfiniBand matches both RoCE rates",
+    )
+    check(axes == 30, "Unexpected EtherCAT axes in the worked example.")
+    check(command == 8 * byte, "Unexpected EtherCAT command in the worked example.")
+    check(feedback == 12 * byte, "Unexpected EtherCAT feedback in the worked example.")
+    check(frame == 750 * byte, "Unexpected EtherCAT frame in the worked example.")
+    check(node_delay == 1 * microsecond, "Unexpected EtherCAT node delay in the worked example.")
+    check(payload == 600 * byte, "Unexpected EtherCAT payload in the worked example.")
+    check(abs(serialization.to(microsecond).magnitude - 60) < 1e-9, "Unexpected EtherCAT serialization in the worked example.")
+    check(forwarding == 30 * microsecond, "Unexpected EtherCAT forwarding in the worked example.")
     check(payload <= frame, "Process data fits the illustrative frame.")
     check(abs(subtotal.to(microsecond).magnitude - 90) < 1e-9, "Serialization plus forwarding alone takes ninety microseconds.")
     check(ethernet_mtu_bytes == 1500, "Prose: standard Ethernet MTU is 1500 bytes")
-    check(ethernet_mtu_bytes - ethercat_overhead_bytes == 1486, "Prose: single EtherCAT datagram allows 1486 data bytes")
+    check(datagram_bytes == 1486, "Prose: single EtherCAT datagram allows 1486 data bytes")
     check(payload + ethercat_overhead_bytes * byte <= frame, "Prose: process data and EtherCAT headers fit the frame")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    roce_low_str = fmt_int(roce_low)
+    roce_high_str = fmt_int(roce_high)
+    link_rate_math = fmt_math(rf"\LinkBitRate = {fmt_int(link.to(megabit / second).magnitude)}\text{{ Mbps}}")
+    link_math = fmt_math(rf"{fmt_int(link.to(megabit / second).magnitude)}\text{{ Mbps}}")
+    datagram_math = fmt_math(rf"{fmt_int(datagram_bytes, commas=False)}\text{{ bytes}}")
+    mtu_math = fmt_math(rf"{fmt_int(ethernet_mtu_bytes, commas=False)}\text{{ bytes}}")
+    tsn_math = fmt_math(rf"{fmt_int(tsn_low)}\text{{--}}{fmt_int(tsn_high)}\text{{ Gbps}}")
     axes_str = fmt_int(axes)
     command_str = fmt_memory(command, unit=byte, precision=0)
     feedback_str = fmt_memory(feedback, unit=byte, precision=0)
@@ -1381,6 +1502,51 @@ class FieldbusBudget:
     forwarding_str = fmt_latency(forwarding, unit=microsecond, precision=0)
     subtotal_str = fmt_latency(subtotal, unit=microsecond, precision=0)
 ```
+
+In distributed machine learning clusters, networks are built on high-bandwidth fabrics (such as `{python} FieldbusBudget.roce_low_str`/`{python} FieldbusBudget.roce_high_str` Gbps RoCEv2 or InfiniBand) optimized for aggregate data-parallel throughput via link-level flow control (credits in InfiniBand, priority flow control with ECN-based congestion control in RoCEv2). In physical AI systems, however, the onboard communication fabric must simultaneously multiplex two diametrically opposed traffic classes:
+
+1. *High-bandwidth best-effort perception streams*: Multi-gigabit video from high-resolution GMSL2/GigE Vision cameras ($2\text{--}8\text{ Gbps}$) and 3D lidar point clouds ($100\text{--}1000\text{ Mbps}$) streaming into the AI accelerator's unified memory for foundation model inference.
+2. *Hard real-time periodic control traffic*: Deterministic `{python} PhysicalNumbersToKnow.perm_freq_str` joint setpoint commands and high-resolution torque/position feedback ($100\text{--}500\text{ kbps}$) exchanged with distributed motor inverters.
+
+If these two traffic classes share a naive best-effort Ethernet fabric with first-in, first-out (FIFO) queueing, multi-megabyte perception bursts cause severe queue congestion and buffer bloat. A burst of video frames can delay a motor control packet by $5\text{--}20\text{ ms}$, violating the `{python} WarehouseCadence.deadline_str` control deadline, starving the inverter current loop, and tripping hardware emergency stops. Coordinating distributed drives while ingesting perception streams requires an architectural separation of fabrics, deterministic bus schedules, and bounded lock-free publication protocols.
+
+### Fieldbus serialization and schedulability
+
+On shared physical buses, $\ActuatorAxisCount$ actuator drives transmit telemetry and receive setpoints cyclically. To prevent perception traffic from corrupting motor timing, physical AI architectures use dedicated deterministic fieldbuses (CAN 2.0B, CAN FD, or EtherCAT) or time-scheduled switched Ethernet (IEEE TSN).\index{Fieldbus!CAN 2.0B arbitration}\index{Fieldbus!CAN FD arbitration}\index{Fieldbus!CAN FD WCRT}\index{Fieldbus!EtherCAT on-the-fly}\index{Fieldbus!TSN perception-control multiplexing}
+
+Classical **Controller Area Network (CAN 2.0B, ISO 11898-1)** uses differential signaling over a shielded twisted pair ($\CanHighLineVoltage - \CanLowLineVoltage \approx 2.0\text{ V}$ for dominant logic 0, and $0\text{ V}$ for recessive logic 1):
+
+* *Arbitration Mechanics*: Nodes access the physical medium using non-destructive bitwise arbitration. When two nodes transmit simultaneously, a dominant bit overrides a recessive bit. A node transmitting a recessive bit that samples a dominant bit on the physical bus immediately ceases transmission and yields the bus to the higher-priority frame without message corruption.
+* *Framing and Payload Constraints*: Standard CAN 2.0B frames support either an 11-bit standard or 29-bit extended identifier, with payload length strictly capped at `{python} CanFdStuffing.limit_math` via a 4-bit data length code (DLC).
+* *Bit-Stuffing and Latency*: Classical CAN inserts an opposite bit after a run of five identical bits in the stuffed region. Serialization time includes the identifier format, payload, CRC, stuffing, and interframe spacing. Let $\FrameWireBitCount$ be that complete bit count for frame $\FrameIndex$; then $\FrameTransmissionTime_i=\FrameWireBitCount/\BusBitRate$. Extended identifiers consume more bits than standard identifiers.
+* *The Scalability Bottleneck*: The necessary load condition is $\sum_i \FrameTransmissionTime_i/\FramePeriod_i\le1$, but meeting deadlines also requires priority and blocking analysis. There is no universal utilization threshold at which CAN queueing diverges. Axis capacity depends on command and feedback packing, periods, identifiers, and tolerated retransmissions; one frame per axis is a workload assumption.
+
+Controller Area Network with Flexible Data-Rate (**CAN FD**, ISO 11898-1:2015) overcomes the payload and bandwidth limits of classical CAN through dual bit-rate switching and payload expansion up to `{python} CanFdStuffing.full_payload_str` bytes:
+
+* *Arbitration Phase*: Transmitted at the nominal bit rate $\NominalBitRate$ (typically $500\text{ kbps}$ or `{python} CanFdStuffing.arbitration_math`). The bit time $\NominalBitTime = 1/\NominalBitRate$ must accommodate physical cable propagation delays across the robot chassis and transceiver delays ($2 \SignalPropagationDelay + \TransceiverDelay$), allowing non-destructive bitwise priority arbitration. Nodes drive the bus using dominant or recessive states. If two nodes transmit simultaneously, the lower numerical message identifier (higher logical priority) overwrites recessive bits, winning the bus without collision or frame destruction.
+* *Data Phase*: Once arbitration is established, the winning node asserts the Bit Rate Switch (BRS) bit, accelerating transmission to the data bit rate $\DataPhaseBitRate$ (typically `{python} CanFdStuffing.data_math`). The data phase no longer needs round-trip arbitration within each bit. Signal integrity, receiver sampling, and transceiver delay compensation still constrain its rate.
+* *Bit-Stuffing Overhead*: Dynamic stuff bits are inserted after 5 consecutive identical bits from the start of frame through the data field, in both the arbitration and data phases, while the CRC field incorporates fixed stuff bits with an explicit stuff count. In the worst-case bit pattern, dynamic stuffing adds about `{python} CanFdStuffing.small_inflation_pct_str` to the bit count of a frame with standard identifiers and a payload of `{python} CanFdStuffing.small_payload_str` bytes and about `{python} CanFdStuffing.full_inflation_pct_str` at the full `{python} CanFdStuffing.full_payload_str` bytes. The added duration depends on how those bits divide between the two bit rates.
+
+The serialization duration for frame $\FrameIndex$ is:
+$$ \FrameSerializationTime \approx \frac{\ArbitrationFieldBitCount}{\NominalBitRate} + \frac{\DataFieldBitCount}{\DataPhaseBitRate} + \StuffBitTime + \InterframeSpacingTime $$
+where $\ArbitrationFieldBitCount$ counts nominal-rate bits through BRS and from the CRC delimiter through end of frame, $\DataFieldBitCount$ counts data-phase control, payload, stuff count and CRC bits, $\StuffBitTime$ accounts for all fixed and dynamic stuff bits excluded from both counts, and $\InterframeSpacingTime$ is the minimum 3-bit inter-frame spacing.
+
+In a **CAN FD response-time budget**, a higher-priority release cannot preempt a frame already transmitting. For a simplified error-free fixed-priority message set with no prior instance of frame $\FrameIndex$ pending, the following conservative recurrence charges higher-priority interference across the whole response window:
+$$ \FrameResponseTime_i = \FrameTransmissionTime_i + \FrameBlockingTime_i + \sum_{j \in \HigherPriorityFrames(i)} \left\lceil \frac{\FrameResponseTime_i + \FrameReleaseJitter_j + \BitTime}{\FramePeriod_j} \right\rceil \FrameTransmissionTime_j $$
+Here $\FrameTransmissionTime_i=\FrameSerializationTime$, $\FrameReleaseJitter_j$ is higher-priority release jitter, and $\BitTime$ accounts for arbitration at the boundary. Iterate from $\FrameTransmissionTime_i+\FrameBlockingTime_i$ to convergence or a deadline overrun. Add the message's own release jitter if its deadline starts before it becomes ready. The lower-priority blocking term is:
+$$ \FrameBlockingTime_i = \max_{k \in \LowerPriorityFrames(i)} \FrameTransmissionTime_k $$
+Set $\FrameBlockingTime_i=0$ when no lower-priority frame exists. This simplified test is not an exact general CAN schedulability test: queued prior instances, controller transmit-buffer behavior, errors, and retransmissions require a matching busy-period analysis. A long CAN FD payload improves packing efficiency but can also increase the non-preemptive blocking seen by a short urgent command.
+
+For high-axis-count systems (such as humanoids with 30 to 50 degrees of freedom), **EtherCAT** (ETG.1000) achieves deterministic 1 kHz to 10 kHz cycle times over standard 100BASE-TX full-duplex Ethernet (`{python} FieldbusBudget.link_rate_math`). Rather than transmitting individual frames per axis, EtherCAT structures communication as an active logical ring:
+
+1. The real-time master (executing on the safety microcontroller or `PREEMPT_RT` Linux host) transmits a single standard Ethernet frame (EtherType `0x88A4`) traversing all slave drives in a physical daisy chain.
+2. Each drive integrates an EtherCAT slave controller (ESC) application-specific integrated circuit (ASIC) (such as Beckhoff ET1100 or field-programmable gate array (FPGA) IP). As the frame's bits pass through the ESC's physical shift registers, the ESC **processes data on the fly**:
+   - It reads commanded setpoints (joint target position, velocity, and feedforward torque) directly from its allocated byte offset in the datagram.
+   - It writes actual measured feedback (encoder position, phase current, and drive status flags) into the moving frame.
+3. Each slave contributes a forwarding delay that depends on its controller and ports; the frame returns from the final slave along the return path. The example below assigns an illustrative delay per slave.
+
+The cycle must accommodate the following round-trip budget for $\SlaveDriveCount$ slave drives, with $\FrameBitCount$ measured in bits and each delay bounded for the topology:
+$$ \FieldbusCycleTime \ge \frac{\FrameBitCount}{\LinkBitRate} + \MasterProcessingTime + \sum_{\SlaveDriveIndex=1}^{\SlaveDriveCount} \SlaveForwardingDelay + \SignalPropagationDelay + \CycleGuardTime $$
 
 Assume each axis carries `{python} FieldbusBudget.command_str` of command data and `{python} FieldbusBudget.feedback_str` of feedback. Across `{python} FieldbusBudget.axes_str` axes, the process data total `{python} FieldbusBudget.payload_str`. An illustrative frame of `{python} FieldbusBudget.frame_str` takes `{python} FieldbusBudget.serialization_str` to serialize at `{python} FieldbusBudget.link_str`. Charging `{python} FieldbusBudget.node_str` per slave adds `{python} FieldbusBudget.forwarding_str`, so the subtotal is already `{python} FieldbusBudget.subtotal_str`. Master processing, propagation, omitted wire overhead, and guard time must still fit the cycle. This partial sum is not a measured round-trip bound. EtherCAT distributed clocks align local device timers through measured offsets and propagation compensation. The qualified synchronization error and arrival deadline determine when a drive may use the frame. Clock synchronization does not remove frame transit time.
 
@@ -1398,17 +1564,17 @@ IEEE 802.1Qbu and IEEE 802.3br frame preemption reduce blocking by interrupting 
 
 The four primary real-time communication protocols differ in framing, arbitration, clock synchronization, and axis-count scaling (@tbl-fieldbus-comparative-synthesis).
 
-| Attribute/metric           | CAN 2.0B (ISO 11898-1)                   | CAN FD (ISO 11898-1:2015)                            | EtherCAT (ETG.1000)                           | IEEE TSN (802.1Qbv / 802.1Qbu)               |
-|:---------------------------|:-----------------------------------------|:-----------------------------------------------------|:----------------------------------------------|:---------------------------------------------|
-| **Physical layer**         | Differential twisted pair                | Differential twisted pair                            | 100BASE-TX full-duplex Ethernet               | 1000BASE-T / 10GBASE-T switched Eth          |
-| **Physical topology**      | Linear multidrop bus                     | Linear multidrop bus                                 | Daisy-chain / logical ring                    | Switched star / tree / mesh                  |
-| **Raw line bit rate**      | $1\text{ Mbps}$ max                      | $1\text{ Mbps}$ arb / $2\text{--}8\text{ Mbps}$ data | $100\text{ Mbps}$ full-duplex                 | $1\text{--}10\text{ Gbps}$ full-duplex       |
-| **Maximum payload (MTU)**  | $8\text{ bytes}$                         | $64\text{ bytes}$                                    | Up to $1486\text{ bytes}$ per datagram        | $1500\text{ bytes}$ ($9000\text{ B}$ jumbo)  |
-| **Arbitration mechanism**  | Bitwise non-destructive priority         | Bitwise non-destructive with bit-rate switch         | Hardware on-the-fly ESC processing            | Time-Aware Shaper (GCL) + frame preemption   |
-| **Delay qualification**    | Frame priorities, load, blocking, errors | Nominal/data rates, packing, blocking, errors        | Frame size, topology, slave and master delays | Gate schedule, path, clock error, preemption |
-| **Hardware clock sync**    | No network clock service in CAN framing  | No network clock service in CAN FD framing           | Distributed Clocks; qualified residual error  | IEEE 802.1AS; qualified residual error       |
-| **Axis-count scaling**     | Per-axis frame count and period          | Payload packing and response deadlines               | Process-data bytes and number of slaves       | Reserved traffic windows and link capacity   |
-| **Primary robotic domain** | Auxiliary sensors, low-rate IO           | Quadruped leg clusters, gripper drives               | Multi-axis humanoids, surgical arms           | Sensor fusion ingress + safety backbone      |
+| Attribute/metric           | CAN 2.0B (ISO 11898-1)                   | CAN FD (ISO 11898-1:2015)                                                               | EtherCAT (ETG.1000)                                        | IEEE TSN (802.1Qbv / 802.1Qbu)                             |
+|:---------------------------|:-----------------------------------------|:----------------------------------------------------------------------------------------|:-----------------------------------------------------------|:-----------------------------------------------------------|
+| **Physical layer**         | Differential twisted pair                | Differential twisted pair                                                               | 100BASE-TX full-duplex Ethernet                            | 1000BASE-T / 10GBASE-T switched Eth                        |
+| **Physical topology**      | Linear multidrop bus                     | Linear multidrop bus                                                                    | Daisy-chain / logical ring                                 | Switched star / tree / mesh                                |
+| **Raw line bit rate**      | $1\text{ Mbps}$ max                      | `{python} CanFdStuffing.arbitration_math` arb / `{python} CanFdStuffing.data_math` data | `{python} FieldbusBudget.link_math` full-duplex            | `{python} FieldbusBudget.tsn_math` full-duplex             |
+| **Maximum payload (MTU)**  | `{python} CanFdStuffing.small_math`      | `{python} CanFdStuffing.full_math`                                                      | Up to `{python} FieldbusBudget.datagram_math` per datagram | `{python} FieldbusBudget.mtu_math` ($9000\text{ B}$ jumbo) |
+| **Arbitration mechanism**  | Bitwise non-destructive priority         | Bitwise non-destructive with bit-rate switch                                            | Hardware on-the-fly ESC processing                         | Time-Aware Shaper (GCL) + frame preemption                 |
+| **Delay qualification**    | Frame priorities, load, blocking, errors | Nominal/data rates, packing, blocking, errors                                           | Frame size, topology, slave and master delays              | Gate schedule, path, clock error, preemption               |
+| **Hardware clock sync**    | No network clock service in CAN framing  | No network clock service in CAN FD framing                                              | Distributed Clocks; qualified residual error               | IEEE 802.1AS; qualified residual error                     |
+| **Axis-count scaling**     | Per-axis frame count and period          | Payload packing and response deadlines                                                  | Process-data bytes and number of slaves                    | Reserved traffic windows and link capacity                 |
+| **Primary robotic domain** | Auxiliary sensors, low-rate IO           | Quadruped leg clusters, gripper drives                                                  | Multi-axis humanoids, surgical arms                        | Sensor fusion ingress + safety backbone                    |
 
 : **Comprehensive Architectural Synthesis of Real-Time Fieldbus Protocols**: Comparison of CAN 2.0B, CAN FD, EtherCAT, and IEEE TSN across physical layer, framing, arbitration, jitter, and multi-axis control capacity. {#tbl-fieldbus-comparative-synthesis tbl-colwidths="[18,20,20,21,21]"}
 
@@ -1592,10 +1758,12 @@ Every calculation on the running machine draws its inputs from one registry entr
 # │ THE RUNNING MACHINE'S DATA SHEET
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @tbl-appendix-systems-data-sheet in
-# │          @sec-appendix-systems-machine-data-sheet.
+# │          @sec-appendix-systems-machine-data-sheet and the cadence in
+# │          @sec-appendix-systems-authority-protocol.
 # │ Goal:    Print every running-machine input the chapters' calculations use,
 # │          with its evidence category and the MLSysIM field that holds it.
 # │ Show:    140 rows in eight subsystem groups; four values still need a source.
+# │          The permission loop runs at 1 kHz with a 1.0 ms period.
 # │ How:     machine_data_sheet() reads each value from the registry (or computes
 # │          it with the registry's own functions) and carries the category of
 # │          its provenance; nothing is retyped here. A value added to the
@@ -1604,19 +1772,28 @@ Every calculation on the running machine draws its inputs from one registry entr
 from mlsysim import *
 from mlsysim.embodied.datasheet import CATEGORIES, machine_data_sheet
 from mlsysim.fmt import MarkdownStr, check
+from mlsysim.fmt import fmt, fmt_word, fmt_int, fmt_math, fmt_text
 
 class MachineDataSheet:
     """Every running-machine input, with its category and registry field."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    machine = Embodied.MobileManipulator.WarehouseMobileManipulator
+    tick = Embodied.Scenario.WarehouseAisle.t_tick
     rows = machine_data_sheet()  # category: per row, from the registry and its provenance
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    sampling = (1 / tick).to(kilohertz)
+    drive = machine.drive_bus_nominal.to(volt)
+    control = machine.control_rail_nominal.to(volt)
     n_rows = len(rows)
     n_needs_source = sum(1 for r in rows if r.value is None)
     v = {r.key: r.value for r in rows}
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(machine.arm.dofs == 7 and machine.drive_wheel_count == 2, "Prose: seven joints and two drive wheels")
+    check(drive.magnitude == 47.7 and control.magnitude == 24, "Prose: the converter steps a 47.7 V nominal supply down to 24 V")
+    check(tick == 1 * millisecond and sampling.magnitude == 1, "Prose: the aisle tick is 1 ms at 1 kHz")
     check(n_rows == 140, f"The data sheet table lists 140 rows; the registry sheet has {n_rows}.")
     check(n_needs_source == 4, f"Four inputs still need a source; the sheet has {n_needs_source}.")
     check(all(r.category in CATEGORIES for r in rows), "Every row carries one of the five categories.")
@@ -1637,6 +1814,13 @@ class MachineDataSheet:
     check(v["f_perm"] == 1000 * hertz, "Prose: authority transfer runs at one kilohertz")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    arm_str = fmt_word(machine.arm.dofs, capitalize=True)
+    wheels_str = fmt_word(machine.drive_wheel_count)
+    drive_str = fmt_int(drive.magnitude)
+    control_str = fmt_int(control.magnitude)
+    sampling_math = fmt_math(rf"\SamplingRate = {fmt_int(sampling.magnitude)}\text{{ kHz}}")
+    tick_str = fmt_text(fmt_int(tick.to(millisecond).magnitude), ".0")  # retain the stated decimal place
+    tick_math = fmt_math(rf"\PermissionLoopPeriod = {tick_str}\text{{ ms}}")
     value_str = {r.key: MarkdownStr(r.value_str) for r in rows}
     category_str = {r.key: MarkdownStr(r.category_str) for r in rows}
 ```
@@ -1669,13 +1853,13 @@ Each running-machine input carries its evidence category in the reader guide's v
 | Hub-motor rotor inertia                                                       | `{python} MachineDataSheet.value_str["rotor_inertia"]`      | `{python} MachineDataSheet.category_str["rotor_inertia"]`      | `RM.drive_unit.rotor_inertia`                                          | *needs source*: not published; motor mass bounds $\RotorInertia/\WheelRadius^2$                                                                                                             |
 | Arm repeatable peak joint torque                                              | `{python} MachineDataSheet.value_str["arm_torque"]`         | `{python} MachineDataSheet.category_str["arm_torque"]`         | `RM.arm.max_torque`                                                    |                                                                                                                                                                                             |
 | Arm free-space TCP speed limit                                                | `{python} MachineDataSheet.value_str["tcp_limit"]`          | `{python} MachineDataSheet.category_str["tcp_limit"]`          | `RM.tcp_speed_limit`                                                   |                                                                                                                                                                                             |
-| Servo axes on the fieldbus                                                    | `{python} MachineDataSheet.value_str["servo_axes"]`         | `{python} MachineDataSheet.category_str["servo_axes"]`         | `RM.servo_axes`                                                        | Seven arm joints and two drive wheels                                                                                                                                                       |
+| Servo axes on the fieldbus                                                    | `{python} MachineDataSheet.value_str["servo_axes"]`         | `{python} MachineDataSheet.category_str["servo_axes"]`         | `RM.servo_axes`                                                        | `{python} MachineDataSheet.arm_str` arm joints and `{python} MachineDataSheet.wheels_str` drive wheels                                                                                      |
 | **Body: drive bus and permission rail**                                       |                                                             |                                                                |                                                                        |                                                                                                                                                                                             |
-| Drive bus, full charge                                                        | `{python} MachineDataSheet.value_str["v_bus_full"]`         | `{python} MachineDataSheet.category_str["v_bus_full"]`         | `RM.drive_bus_full_charge`                                             | 48 V-class pack                                                                                                                                                                             |
+| Drive bus, full charge                                                        | `{python} MachineDataSheet.value_str["v_bus_full"]`         | `{python} MachineDataSheet.category_str["v_bus_full"]`         | `RM.drive_bus_full_charge`                                             | `{python} MachineDataSheet.drive_str` V-class pack                                                                                                                                          |
 | Drive bus, nominal                                                            | `{python} MachineDataSheet.value_str["v_bus_nom"]`          | `{python} MachineDataSheet.category_str["v_bus_nom"]`          | `RM.drive_bus_nominal`                                                 |                                                                                                                                                                                             |
 | Drive bus, depleted                                                           | `{python} MachineDataSheet.value_str["v_bus_low"]`          | `{python} MachineDataSheet.category_str["v_bus_low"]`          | `RM.drive_bus_battery_low`                                             |                                                                                                                                                                                             |
 | Drive-bus source resistance $\PowerRailResistance$                            | `{python} MachineDataSheet.value_str["r_bus"]`              | `{python} MachineDataSheet.category_str["r_bus"]`              | `RM.drive_bus_resistance`                                              | Needs a measured cell, BMS, fuse, and harness value                                                                                                                                         |
-| Converter input lockout                                                       | `{python} MachineDataSheet.value_str["v_uvlo"]`             | `{python} MachineDataSheet.category_str["v_uvlo"]`             | `RM.drive_bus_uvlo`                                                    | 48-to-24 V converter feeding the application processor                                                                                                                                      |
+| Converter input lockout                                                       | `{python} MachineDataSheet.value_str["v_uvlo"]`             | `{python} MachineDataSheet.category_str["v_uvlo"]`             | `RM.drive_bus_uvlo`                                                    | `{python} MachineDataSheet.drive_str`-to-`{python} MachineDataSheet.control_str` V converter feeding the application processor                                                              |
 | Converter continuous input maximum                                            | `{python} MachineDataSheet.value_str["v_conv_max"]`         | `{python} MachineDataSheet.category_str["v_conv_max"]`         | `RM.drive_bus_converter_max`                                           |                                                                                                                                                                                             |
 | Converter efficiency                                                          | `{python} MachineDataSheet.value_str["eff_conv"]`           | `{python} MachineDataSheet.category_str["eff_conv"]`           | `RM.drive_bus_converter_efficiency`                                    |                                                                                                                                                                                             |
 | Brake-chopper clamp                                                           | `{python} MachineDataSheet.value_str["v_clamp"]`            | `{python} MachineDataSheet.category_str["v_clamp"]`            | `RM.drive_bus_clamp`                                                   |                                                                                                                                                                                             |
@@ -2042,15 +2226,15 @@ That compact per-tick layout is the fixed decision trace, not the complete incid
 
 ### Authority-transfer protocol {#sec-appendix-systems-authority-protocol}
 
-The authority-transfer protocol of @sec-intervention-authority-transitions and @sec-intervention-bumpless-transfer runs in the enforcer's $1\text{ kHz}$ loop on the safety microcontroller, where the four-phase handshake, integrator pre-biasing, and the $\TwiceDifferentiableClass$ quintic blend become one sequence of per-state steps. Each tick writes the authority-log entry of @tbl-appendix-systems-wire-authority under the state names used below. The cadence and jitter below are illustrative design targets; the target implementation must qualify them before actuator permission is granted.
+The authority-transfer protocol of @sec-intervention-authority-transitions and @sec-intervention-bumpless-transfer runs in the enforcer's `{python} WarehouseCadence.permission_math` loop on the safety microcontroller, where the four-phase handshake, integrator pre-biasing, and the $\TwiceDifferentiableClass$ quintic blend become one sequence of per-state steps. Each tick writes the authority-log entry of @tbl-appendix-systems-wire-authority under the state names used below. The cadence and jitter below are illustrative design targets; the target implementation must qualify them before actuator permission is granted.
 
 Three cadence and memory invariants govern the loop:
 
-- *Execution cadence:* Hard real-time periodic timer interrupt ($\SamplingRate = 1\text{ kHz}$, period $\PermissionLoopPeriod = 1.0\text{ ms}$, hardware timing jitter $< 1.0\,\MicroUnitPrefix\text{s}$).
+- *Execution cadence:* Hard real-time periodic timer interrupt (`{python} MachineDataSheet.sampling_math`, period `{python} MachineDataSheet.tick_math`, hardware timing jitter $< 1.0\,\MicroUnitPrefix\text{s}$).
 - *Memory invariant:* Zero dynamic heap allocation (`malloc`/`free` forbidden; all state variables, mailboxes, and circular log buffers statically pre-allocated in DTCM SRAM).
 - *Hardware authority:* Exclusive write of the admitted setpoints staged for the next EtherCAT frame to the drives, and of the safe torque off (STO)\index{Safe torque off} hardware cutoffs.
 
-Each $1\text{ kHz}$ tick executes five state-machine steps:
+Each `{python} WarehouseCadence.permission_math` tick executes five state-machine steps:
 
 1. Sample and validate plant state, available stopping reserve, independent protective inputs, and the current execution lease. An independent protective input selects its validated, state-matched stop path of @sec-enforcement-fallback-ladder.
 2. In `AUTO`, a manual request or policy handover request enters `PEND`; the policy may propose only while its existing permission remains valid. Set $\HandoverTimeout$ to the smaller of the protocol ceiling and clearance-derived deadline. No later than the last permission tick before $\HandoverTimeout$, transfer to the state-matched fallback. An invalid network packet is rejected and logged, not interpreted as a stop request.
@@ -2101,7 +2285,7 @@ Sample baseline environmental sensors via $\TruthInstrumentSet$ (temperature, ra
 
 #### Stage 2: Synchronization and steady-state arming
 
-Arm the FPGA plant simulator, power up the target two-processor system, and start the periodic control loop ($1\text{ kHz}$). Establish a synchronized reference clock across the logic analyzer, FPGA plant, and truth digitizers via a $10\text{ MHz}$ PXI clock. Allow the physical plant state $\MechanicalPlantState(\TimeInstant)$ to stabilize in the nominal operating envelope for $\ArmingSettleDuration = 2.000\text{ s}$. If baseline tracking error $\lvert \BaselineTrackingError \rvert > \NominalTrackingTolerance$, assert `ERR_BENCH_INSTABILITY`, set the verdict to `INVALID`, and abort.
+Arm the FPGA plant simulator, power up the target two-processor system, and start the periodic control loop (`{python} WarehouseCadence.permission_math`). Establish a synchronized reference clock across the logic analyzer, FPGA plant, and truth digitizers via a $10\text{ MHz}$ PXI clock. Allow the physical plant state $\MechanicalPlantState(\TimeInstant)$ to stabilize in the nominal operating envelope for $\ArmingSettleDuration = 2.000\text{ s}$. If baseline tracking error $\lvert \BaselineTrackingError \rvert > \NominalTrackingTolerance$, assert `ERR_BENCH_INSTABILITY`, set the verdict to `INVALID`, and abort.
 
 #### Stage 3: Fault injection trigger
 

@@ -307,14 +307,6 @@ When $\PositionLossMask_{t}=0$, the prediction at position $\TokenIndex-1$ contr
 
 ### Selected targets and compute {#sec-vol3-fine-tuning-selected-targets}
 
-::: {.column-margin}
-![](images/svg/vol3_sft_margin_targets.svg){width="100%" fig-alt="One horizontal stacked bar. A long green segment labeled observations 77.1% fills most of it, a gray segment labeled ctx follows, and a thin dark segment at the right end is labeled targets 4.9%."}
-
-*Observations fill 77.1 percent of the input; the loss sits on 4.9 percent.*
-:::
-
-Because every masked observation token still passes through self-attention, zeroing its loss term removes almost none of the forward-pass compute. The number of selected positions $\ActiveTargetTokenCount$ sets the denominator of the loss and the gradient weight on each target token, whereas the full stored sequence length $\SequenceLength$ sets the attention and projection FLOPs. Comparing $\ActiveTargetTokenCount$ against the $\SequenceLength-1$ causal prediction terms gives the dilution factor an unmasked loss would suffer, while $\ActiveTargetTokenCount/\SequenceLength$ gives the fraction of stored positions that carry a target. Napkin math \ref{nbk-15-gradient-budget-and-compute-allocation} computes both quantities under two target policies on the same serialized trajectory.
-
 ```{python}
 #| echo: false
 #| label: lego-15-selected-target-accounting
@@ -382,8 +374,8 @@ class SelectedTargetAccounting:
     check(dilution_without > dilution_with > 1, "masking concentrates weight")
     check(dilution_double_obs > dilution_without, "longer observations dilute more")
     check(checkpoint_observation > observation, "checkpoint grows the observations")
-    check(round(100 * observation_share, 1) == 77.1, "Prose: Observation segment rounds to 77.1%")
-    check(round(100 * without_share, 1) == 4.9, "Prose: Response-only mask rounds to 4.9%")
+    check(observation_share == 0.771484375, "Prose: Observation segment rounds to 77.1%")
+    check(without_share == 0.048828125, "Prose: Response-only mask rounds to 4.9%")
     check(Scenarios.RecoveryRecordTargetMaskDoubledObservations.observation == 2 * observation, "Prose: Observation count doubles")
     check(Scenarios.RecoveryRecordTargetMaskDoubledObservations.response == response, "Prose: Response length stays fixed")
 
@@ -400,6 +392,7 @@ class SelectedTargetAccounting:
     with_str = fmt_int(with_rationale)
     without_str = fmt_int(without_rationale)
     with_share_pct_str = fmt_percent(with_share, precision=1, style="symbol")
+    without_prose_pct_str = fmt_percent(without_share, precision=1, style="prose")
     without_share_pct_str = fmt_percent(without_share, precision=1, style="symbol")
     selected_response_str = fmt_int(selected_response)
     dilution_without_mult_str = fmt_multiple(dilution_without, precision=1)
@@ -408,6 +401,14 @@ class SelectedTargetAccounting:
     unselected_vs_selected_pct_str = fmt_percent(unselected_vs_selected, precision=0, style="prose")
     checkpoint_observation_str = fmt_int(checkpoint_observation)
 ```
+
+::: {.column-margin}
+![](images/svg/vol3_sft_margin_targets.svg){width="100%" fig-alt="One horizontal stacked bar. A long green segment labeled observations 77.1% fills most of it, a gray segment labeled ctx follows, and a thin dark segment at the right end is labeled targets 4.9%."}
+
+*Observations fill about `{python} SelectedTargetAccounting.observation_share_pct_str` of the input; the loss sits on about `{python} SelectedTargetAccounting.without_prose_pct_str`.*
+:::
+
+Because every masked observation token still passes through self-attention, zeroing its loss term removes almost none of the forward-pass compute. The number of selected positions $\ActiveTargetTokenCount$ sets the denominator of the loss and the gradient weight on each target token, whereas the full stored sequence length $\SequenceLength$ sets the attention and projection FLOPs. Comparing $\ActiveTargetTokenCount$ against the $\SequenceLength-1$ causal prediction terms gives the dilution factor an unmasked loss would suffer, while $\ActiveTargetTokenCount/\SequenceLength$ gives the fraction of stored positions that carry a target. Napkin math \ref{nbk-15-gradient-budget-and-compute-allocation} computes both quantities under two target policies on the same serialized trajectory.
 
 ::: {#nbk-15-gradient-budget-and-compute-allocation .callout-notebook title="Stored tokens and selected targets"}
 
@@ -440,22 +441,20 @@ class SelectedTargetAccounting:
 
 :::
 
-Beyond that hypothetical token inventory, recorded repair trajectories show that its observation-heavy proportions are realistic. @Fig-vol3-trajectory-composition splits the transcripts of five published agent configurations on the same repository-repair benchmark [@jimenez2024swebench] by the role that produced each message.
-
 ```{python}
 #| echo: false
 #| label: calc-vol3-trajectory-composition
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ MEASURED TRAJECTORY COMPOSITION
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-vol3-trajectory-composition and the paragraph after it.
+# │ Context: @fig-vol3-trajectory-composition and the paragraphs around it.
 # │ Goal: Ground the hypothetical mask inventory in recorded trajectories.
 # │ Show: Range of observation and model-output shares across configurations.
 # │ How:  Local vol3/10_agent_harness/data/swe_bench_verified_trajectories.csv;
 # │       characters pooled per configuration, each message counted once.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import load_series
-from mlsysim.fmt import check, fmt_int, fmt_percent
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_word
 
 class TrajectoryComposition:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -489,12 +488,15 @@ class TrajectoryComposition:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_configs_str = fmt_int(len(configs))
+    n_configs_word_str = fmt_word(len(configs))
     n_runs_str = fmt_int(len(runs))
     obs_lo_str = fmt_int(round(100 * obs_shares[0]))
     obs_hi_pct_str = fmt_percent(round(obs_shares[-1], 2), precision=0, style="prose")
     model_lo_str = fmt_int(round(100 * model_shares[0]))
     model_hi_pct_str = fmt_percent(round(model_shares[-1], 2), precision=0, style="prose")
 ```
+
+Beyond that hypothetical token inventory, recorded repair trajectories show that its observation-heavy proportions are realistic. @Fig-vol3-trajectory-composition splits the transcripts of `{python} TrajectoryComposition.n_configs_word_str` published agent configurations on the same repository-repair benchmark [@jimenez2024swebench] by the role that produced each message.
 
 ::: {#fig-vol3-trajectory-composition fig-env="figure" fig-pos="htb" fig-cap="**Observations Dominate Recorded Trajectories**: Share of transcript characters by the role that produced them, pooled over every run of each configuration and counting each message once. Prompt covers the system message, demonstrations, and task statement; observations are tool and environment output; model output is everything the model generated, the only region from which training targets can be selected. Characters stand in for tokens because the configurations use different tokenizers. Trajectories from @jimenez2024swebench submissions." fig-alt="Five horizontal stacked bars, one per agent configuration, each spanning 0 to 100 percent of transcript characters. Each bar has a gray prompt segment, a long green observation segment between about 56 and 72 percent, and a dark model-output segment between about 12 and 31 percent, with the percentage printed inside each wide segment."}
 
@@ -658,14 +660,6 @@ Under an ordinary causal mask, every query in a later example can score keys in 
 
 Loss computation needs the same boundary isolation. Shifting next-token labels across a concatenated buffer without resetting at example boundaries trains the final token of one example to predict the initial prompt token of the next. Each packed example's initial prompt context must stay unselected ($\PositionLossMask_{t} = 0$), and every shifted prediction-target pair must stay inside its own example. The block-diagonal attention mask isolates visible context, while the per-example target mask isolates the loss gradient.
 
-::: {.column-margin}
-![](images/svg/vol3_sft_margin_occupancy.svg){width="100%" fig-alt="Two horizontal bars. The upper bar, labeled packed 76.6%, is about four times longer than the lower bar, labeled padded 19.1%."}
-
-*One long trajectory holds padded occupancy to 19.1 percent; packing reaches 76.6 percent.*
-:::
-
-With both masks enforcing example boundaries, packing reclaims the buffer positions that uniform padding wastes whenever one long repair trajectory shares a batch with short lookups. Napkin math \ref{nbk-vol3-packing-occupancy} prices that occupancy gain alongside the independent choice between token and example averaging.
-
 ```{python}
 #| echo: false
 #| label: calc-vol3-packing-occupancy
@@ -685,7 +679,7 @@ With both masks enforcing example boundaries, packing reclaims the buffer positi
 # │          buffers.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt_int, fmt_multiple, fmt_percent, check
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_multiple, fmt_percent, fmt_word
 
 class PackingOccupancy:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -701,6 +695,8 @@ class PackingOccupancy:
     # The longest example occupies one buffer; all others fit another.
     p = batch.result
     w = weighting.result
+    row_count = len(lengths)
+    buffer_count = len(p.buffer_loads)
     stored = p.stored
     padded = p.padded_positions
     second_buffer = p.buffer_loads[1]
@@ -725,9 +721,11 @@ class PackingOccupancy:
         "Worked calculation: 256 and 8,192 targets give a 32x coefficient ratio",
     )
     check(abs(padded_occupancy - mean_length / max(lengths)) < 1e-12, "Padded occupancy is mean/max")
-    check(sorted(lengths) == [512, 512, 1024, 1024, 2048, 4096, 8192, 32768], "Prose: Batch matches the stated length inventory")
-    check(round(100 * padded_occupancy, 1) == 19.1, "Prose: Padded bar rounds to 19.1%")
-    check(round(100 * packed_occupancy, 1) == 76.6, "Prose: Packed bar rounds to 76.6%")
+    check(tuple(lengths) == (32768, 8192, 4096, 2048, 1024, 1024, 512, 512), "Prose: Stored lengths match in order")
+    check(row_count == 8 and max(lengths) == 32768, "Prose: Padding uses eight rows at the maximum length")
+    check(buffer_count == 2 and capacity == 32768, "Prose: Packing uses two buffers of 32,768 positions")
+    check(padded_occupancy == 0.19140625, "Prose: Padded bar rounds to 19.1%")
+    check(packed_occupancy == 0.765625, "Prose: Packed bar rounds to 76.6%")
     check(round(packed_occupancy / padded_occupancy) == 4, "Prose: Occupancy ratio rounds to four")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -742,19 +740,44 @@ class PackingOccupancy:
     coefficient_ratio_mult_str = fmt_multiple(coefficient_ratio, precision=0)
     mean_str = fmt_int(mean_length)
     max_str = fmt_int(max(lengths))
+    rows_word_str = fmt_word(row_count)
+    rows_initial_str = fmt_word(row_count, capitalize=True)
+    buffers_word_str = fmt_word(buffer_count)
+    _lengths = r",\ ".join(fmt_int(n).replace(",", "{,}") for n in lengths)
+    _capacity = fmt_int(capacity).replace(",", "{,}")
+    _maximum = max_str.replace(",", "{,}")
+    lengths_math = fmt_math(rf"[{_lengths}]")
+    capacity_math = fmt_math(_capacity)
+    _short = fmt_int(active_short).replace(",", "{,}")
+    _long = fmt_int(active_long).replace(",", "{,}")
+    short_math = fmt_math(_short)
+    long_math = fmt_math(_long)
+    short_share_math = fmt_math(f"{_short}/({_short}+{_long})")
+    long_share_math = fmt_math(f"{_long}/({_short}+{_long})")
+    target_ratio_math = fmt_math(f"{_long}/{_short}")
+    padded_math = fmt_math(rf"{fmt_int(row_count)}\times{_maximum}")
+    packed_math = fmt_math(rf"{fmt_int(buffer_count)}\times{_capacity}")
     short_pct_str = fmt_percent(short_weight, precision=2, style="prose")
     long_pct_str = fmt_percent(long_weight, precision=2, style="prose")
 ```
+
+::: {.column-margin}
+![](images/svg/vol3_sft_margin_occupancy.svg){width="100%" fig-alt="Two horizontal bars. The upper bar, labeled packed 76.6%, is about four times longer than the lower bar, labeled padded 19.1%."}
+
+*One long trajectory holds padded occupancy to about `{python} PackingOccupancy.padded_pct_str`; packing reaches about `{python} PackingOccupancy.packed_pct_str`.*
+:::
+
+With both masks enforcing example boundaries, packing reclaims the buffer positions that uniform padding wastes whenever one long repair trajectory shares a batch with short lookups. Napkin math \ref{nbk-vol3-packing-occupancy} prices that occupancy gain alongside the independent choice between token and example averaging.
 
 ::: {#nbk-vol3-packing-occupancy .callout-notebook title="Stored occupancy and target weighting"}
 
 **Problem**: A batch holds one long trajectory among short ones. How much allocated sequence space does packing save over uniform padding, and how differently do the two loss normalizations weight a long and a short example?
 
-**Variables**: Eight hypothetical examples have stored lengths $[32{,}768,\ 8{,}192,\ 4{,}096,\ 2{,}048,\ 1{,}024,\ 1{,}024,\ 512,\ 512]$. Each packed buffer holds $32{,}768$ positions. Separately, two examples have $256$ and $8{,}192$ selected targets.
+**Variables**: `{python} PackingOccupancy.rows_initial_str` hypothetical examples have stored lengths `{python} PackingOccupancy.lengths_math`. Each packed buffer holds `{python} PackingOccupancy.capacity_math` positions. Separately, two examples have `{python} PackingOccupancy.short_math` and `{python} PackingOccupancy.long_math` selected targets.
 
-**Math**: Padding eight rows to the maximum allocates $8\times32{,}768$ positions, or `{python} PackingOccupancy.padded_str`, for `{python} PackingOccupancy.stored_str` stored tokens. Packing places the longest example alone in one buffer and the remaining `{python} PackingOccupancy.second_buffer_str` tokens in a second buffer. The two buffers allocate $2\times32{,}768$ positions, or `{python} PackingOccupancy.packed_str`. Dividing stored tokens by allocated positions gives an occupancy of `{python} PackingOccupancy.padded_pct_str` with padding (the mean length of `{python} PackingOccupancy.mean_str` divided by the maximum of `{python} PackingOccupancy.max_str`) and `{python} PackingOccupancy.packed_pct_str` with packing. Packing allocates `{python} PackingOccupancy.ratio_mult_str` fewer positions.
+**Math**: Padding `{python} PackingOccupancy.rows_word_str` rows to the maximum allocates `{python} PackingOccupancy.padded_math` positions, or `{python} PackingOccupancy.padded_str`, for `{python} PackingOccupancy.stored_str` stored tokens. Packing places the longest example alone in one buffer and the remaining `{python} PackingOccupancy.second_buffer_str` tokens in a second buffer. The `{python} PackingOccupancy.buffers_word_str` buffers allocate `{python} PackingOccupancy.packed_math` positions, or `{python} PackingOccupancy.packed_str`. Dividing stored tokens by allocated positions gives an occupancy of `{python} PackingOccupancy.padded_pct_str` with padding (the mean length of `{python} PackingOccupancy.mean_str` divided by the maximum of `{python} PackingOccupancy.max_str`) and `{python} PackingOccupancy.packed_pct_str` with packing. Packing allocates `{python} PackingOccupancy.ratio_mult_str` fewer positions.
 
-For the separate target-count illustration, token averaging gives coefficients $256/(256+8{,}192)$ and $8{,}192/(256+8{,}192)$, or `{python} PackingOccupancy.short_pct_str` and `{python} PackingOccupancy.long_pct_str` on the example means. Their ratio, $8{,}192/256$, is `{python} PackingOccupancy.coefficient_ratio_mult_str`. Example averaging instead assigns each mean $1/2$.
+For the separate target-count illustration, token averaging gives coefficients `{python} PackingOccupancy.short_share_math` and `{python} PackingOccupancy.long_share_math`, or `{python} PackingOccupancy.short_pct_str` and `{python} PackingOccupancy.long_pct_str` on the example means. Their ratio, `{python} PackingOccupancy.target_ratio_math`, is `{python} PackingOccupancy.coefficient_ratio_mult_str`. Example averaging instead assigns each mean $1/2$.
 
 **Systems insight**: Padded occupancy is the ratio of mean to maximum length, so the single longest trajectory sets the waste: one `{python} PackingOccupancy.max_str`-token example holds this batch to `{python} PackingOccupancy.padded_pct_str`, and packing raises it to `{python} PackingOccupancy.packed_pct_str`. Occupancy counts context and targets together, so the throughput it buys is measured on the actual attention kernel. Normalization is a separate knob with an equally large effect. Token averaging gives the long example `{python} PackingOccupancy.coefficient_ratio_mult_str` the short one's weight, and example averaging gives them equal weight. Choose token averaging when every selected token should count equally, and example averaging when a few long trajectories should not dominate the update.
 
@@ -1285,14 +1308,6 @@ Freezing $\WeightMatrix_0$ eliminates the memory required for base gradients and
 
 ### Parameter-state inventory {#sec-vol3-fine-tuning-state-inventory}
 
-::: {.column-margin}
-![](images/svg/vol3_sft_margin_adapter.svg){width="100%" fig-alt="Two horizontal bars. The upper bar, labeled full fine-tuning 128 GB, is about eight times longer than the lower bar, labeled LoRA run 16.1 GB, almost all of it frozen base weights."}
-
-*Training 0.10 percent of the parameters still keeps 12.6 percent of the state.*
-:::
-
-Because $\WeightMatrix_0$ participates in every forward and backward pass, freezing the base model does not shrink GPU memory in proportion to the trainable parameter count: training 0.1 percent of the parameters still keeps 100 percent of the frozen base weights in device memory. Engineers size training hardware by counting the bytes of each resident array (frozen base weights, adapter weights, gradients, master weights, and optimizer moments), as napkin math \ref{nbk-15-adapter-state-inventory} does for a full fine-tuning run versus a LoRA run under mixed precision. Dynamic activations and temporary kernel workspaces are budgeted separately, because their size scales with sequence length, batch layout, and attention implementation rather than parameter count.
-
 ```{python}
 #| echo: false
 #| label: lego-15-adapter-state-inventory
@@ -1323,7 +1338,7 @@ class AdapterStateInventory:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Exact illustrative inputs, not a named model or measured run.
     run = Scenarios.Rank16AdaptersOnHypothetical8B
-    base_parameters = int(run.workload.parameters.to("count").magnitude)
+    base_parameters = run.workload.parameters.to("count").magnitude
     layers = run.workload.layers
     matrices_per_layer = run.adapted_matrices
     input_width = run.adapter_in_dim
@@ -1357,6 +1372,10 @@ class AdapterStateInventory:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Bytes, not an invented device-capacity or throughput claim.
+    check(frozen_state_per_parameter.to(byte).magnitude == 2, "Prose: Each frozen weight uses two bytes")
+    check(parameter_fraction == 0.001048576, "Prose: Adapter parameter share rounds to 0.10 percent")
+    check(base_parameters == 8_000_000_000, "Prose: Base model has eight billion parameters")
+    check(lora_fraction_of_full == 0.126048576, "Prose: Adapter state share rounds to 12.6 percent")
     check(adapter_parameters == 8_388_608, "adapter_parameters")
     check(state_per_parameter.to(byte).magnitude == 16, "state_per_parameter")
     check(adapter_weights.to(byte).magnitude == 16_777_216, "adapter_weights")
@@ -1396,12 +1415,21 @@ class AdapterStateInventory:
     full_str = fmt_memory(full_state, unit=GB, precision=0)
     saved_str = fmt_memory(saved_state, unit=GB, precision=2)
     parameter_fraction_pct_str = fmt_percent(parameter_fraction, precision=2, style="prose")
+    parameter_fraction_prose_pct_str = fmt_percent(parameter_fraction, precision=1, style="prose")
     lora_fraction_pct_str = fmt_percent(lora_fraction_of_full, precision=1, style="prose")
     reduction_mult_str = fmt_multiple(state_reduction, precision=1)
     base_share_pct_str = fmt_percent(base_share, precision=1, style="prose")
     rank_increment_str = fmt_memory(rank_doubling_increment, unit=MB, precision=2)
     frozen_bytes_str = fmt_qty(frozen_state_per_parameter, byte, precision=0)
 ```
+
+::: {.column-margin}
+![](images/svg/vol3_sft_margin_adapter.svg){width="100%" fig-alt="Two horizontal bars. The upper bar, labeled full fine-tuning 128 GB, is about eight times longer than the lower bar, labeled LoRA run 16.1 GB, almost all of it frozen base weights."}
+
+*Training about `{python} AdapterStateInventory.parameter_fraction_pct_str` of the parameters still keeps about `{python} AdapterStateInventory.lora_fraction_pct_str` of the state.*
+:::
+
+Because $\WeightMatrix_0$ participates in every forward and backward pass, freezing the base model does not shrink GPU memory in proportion to the trainable parameter count: training about `{python} AdapterStateInventory.parameter_fraction_prose_pct_str` of the parameters still keeps 100 percent of the frozen base weights in device memory. Engineers size training hardware by counting the bytes of each resident array (frozen base weights, adapter weights, gradients, master weights, and optimizer moments), as napkin math \ref{nbk-15-adapter-state-inventory} does for a full fine-tuning run versus a LoRA run under mixed precision. Dynamic activations and temporary kernel workspaces are budgeted separately, because their size scales with sequence length, batch layout, and attention implementation rather than parameter count.
 
 ::: {#nbk-15-adapter-state-inventory .callout-notebook title="What adapter training removes from the inventory"}
 
@@ -1683,11 +1711,11 @@ Every value in these exercises is a hypothetical problem input chosen for round 
     b. Show that including the shared prefix leaves every quantity in part (a) unchanged.
     c. A team proposes promoting checkpoint B because its pair loss is lower. Critique the proposal from the scores, and name the measurement that decides between the checkpoints.
 
-7. **Sizing an adapter run on a fixed memory budget (Intermediate).** A hypothetical base model has 20 billion parameters. The run attaches rank-32 adapters to four matrices in each of 48 layers, and each adapted matrix has 6,144 input and 6,144 output coordinates. Use the chapter's convention of 16 bytes of state per trainable parameter and 2 bytes per frozen parameter, with decimal GB. The accelerator offers 48 GB, of which 16 GB is reserved for activations and workspace.
+7. **Sizing an adapter run on a fixed memory budget (Intermediate).** A hypothetical base model has 20 billion parameters. The run attaches rank-32 adapters to four matrices in each of 48 layers, and each adapted matrix has 6,144 input and 6,144 output coordinates. Use the chapter's convention of `{python} AdapterStateInventory.per_parameter_str` of state per trainable parameter and `{python} AdapterStateInventory.frozen_bytes_str` per frozen parameter, with decimal GB. The accelerator offers 48 GB, of which 16 GB is reserved for activations and workspace.
 
     a. Compute the adapter parameter count, its fraction of the base, and the parameter state of full fine-tuning and of the adapter run. Decide whether either fits the remaining budget.
     b. Store the frozen base at 4 bits per parameter plus 0.5 bits per parameter of quantization metadata. Recompute the adapter run's parameter state, decide whether it fits, and compute what doubling the rank would add.
-    c. Five agent roles each need their own adaptation. With every weight stored at 2 bytes per parameter, compare five full-weight copies with one shared base plus five adapters, and state what the shared base does not provide between roles.
+    c. Five agent roles each need their own adaptation. With every weight stored at `{python} AdapterStateInventory.frozen_bytes_str` per parameter, compare five full-weight copies with one shared base plus five adapters, and state what the shared base does not provide between roles.
 
 8. **Context distillation for the support agent (Advanced).** The support agent runs short sessions under concurrency, so its limiting constraint is per-turn input and response latency rather than the long observations that dominate the repair corpus. Each turn's input carries a 3,000-token procedural checklist, a 1,500-token refund policy that changes weekly, and about 1,500 tokens of conversation and customer record. Sessions average four turns, and the deployment serves 2 million sessions per month. Input tokens cost \$2 per million, and a cached prefix is billed at one tenth of that rate. Each redistillation, a training run plus the release evaluation, costs \$15,000, and the checklist is revised once a month.
 

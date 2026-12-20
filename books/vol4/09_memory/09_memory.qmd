@@ -880,7 +880,9 @@ Transform expiration becomes spatial displacement at the plant interface. At the
 # │          the lever-arm arc, and their sum with E0 against the slot.
 # │ How:     e_tool ~ E0 + v_drift dt + l omega dt, dt one wrist-camera frame.
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim import *
+from mlsysim.fmt import check, fmt_word
 from mlsysim.core.units import dimensionless, meter, millimeter, radian, second
 
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
@@ -902,6 +904,7 @@ class LatchTransformStaleness:
     dt = R.interval
     e_trans = R.drift_term
     e_rot = R.lever_term
+    lever_ratio = (e_rot / e_trans).to("").magnitude
     e_tool = R.total
     ratio = 1 + R.over_tolerance
 
@@ -910,6 +913,7 @@ class LatchTransformStaleness:
     check(abs(e_trans.magnitude - 0.2) < 1e-6, f"Lateral drift over one frame should be 0.20 mm, got {e_trans}.")
     check(abs(e_rot.magnitude - 0.75) < 1e-6, f"Lever-arm arc should be 0.75 mm, got {e_rot}.")
     check(e_rot > e_trans, "The lever arm must contribute more than the lateral drift.")
+    check(3 < lever_ratio < 4, "Prose: lever displacement exceeds three times the drift.")
     check(e_tool > e_max, "The stale-chain error bound must exceed the slot tolerance.")
     check(abs(e_tool.magnitude - 1.05) < 1e-6, f"Total finger error should be 1.05 mm, got {e_tool}.")
 
@@ -921,6 +925,7 @@ class LatchTransformStaleness:
     omega_str = fmt_angular_velocity(omega, precision=2)
     e_trans_str = fmt_length(e_trans, unit=millimeter, precision=2)
     e_rot_str = fmt_length(e_rot, unit=millimeter, precision=2)
+    lever_ratio_word_str = fmt_word(math.floor(lever_ratio))
     e_tool_str = fmt_length(e_tool, unit=millimeter, precision=2)
     e_max_str = fmt_length(e_max, unit=millimeter, precision=0)
     ratio_pct_str = fmt_percent(ratio - 1, precision=0, style="prose")
@@ -930,7 +935,7 @@ The vulnerability of high-precision manipulation to transform staleness becomes 
 
 The kinematic lever arm magnifies this displacement substantially. With the fingertip positioned at a distance $\LeverArmLength =$ `{python} LatchTransformStaleness.lever_str` beyond the wrist joint, an alignment rotation at angular rate $\JointAngularSpeed =$ `{python} LatchTransformStaleness.omega_str` sweeps the tip through an arc of $\LeverArmSweepError \approx \LeverArmLength\,\JointAngularSpeed\,\FiniteChange \TimeInstant =$ `{python} LatchTransformStaleness.e_rot_str`. The optical encoders register the wrist rotation correctly; the error comes from what the rotation is applied to. The cached camera-to-slot transform states where the slot sat relative to the camera at the previous frame, and the camera rides on the wrist. Application code that chains that cached transform with the current wrist pose therefore swings the computed slot along with the wrist, while the real slot, fixed in the door, stays where it was. The result is a hybrid pose that the arm never occupied.
 
-If the initial offset, lateral drift, and lever-arm displacement all point in the same direction, the stale transform permits a finger-position error of $\ToolPositionError \approx \InitialTrackingError + \TranslationalDriftError + \LeverArmSweepError =$ `{python} LatchTransformStaleness.e_tool_str`, which exceeds the mechanical tolerance by `{python} LatchTransformStaleness.ratio_pct_str` (@fig-frame-staleness-error). The lever arm contributes over three times as much error as translational drift alone. Because the matrix multiplications complete without raising a runtime exception, the control loop can accept the invalid target and drive the finger into the surrounding strike plate.
+If the initial offset, lateral drift, and lever-arm displacement all point in the same direction, the stale transform permits a finger-position error of $\ToolPositionError \approx \InitialTrackingError + \TranslationalDriftError + \LeverArmSweepError =$ `{python} LatchTransformStaleness.e_tool_str`, which exceeds the mechanical tolerance by `{python} LatchTransformStaleness.ratio_pct_str` (@fig-frame-staleness-error). The lever arm contributes over `{python} LatchTransformStaleness.lever_ratio_word_str` times as much error as translational drift alone. Because the matrix multiplications complete without raising a runtime exception, the control loop can accept the invalid target and drive the finger into the surrounding strike plate.
 
 ::: {#fig-frame-staleness-error data-explore="original-v4-frame-staleness-error" data-explore-key="vol4:fig-frame-staleness-error" fig-env="figure" fig-pos="t" fig-cap="**Transform staleness and lever-arm error at the latch-release slot**: Illustrative finger error over one frame period, with zero ingestion delay assumed to isolate this contribution. A deployed calculation must use full capture-to-use age. The camera-to-slot edge ages by duration $\\FiniteChange \\TimeInstant$. Lateral drift at the velocity bound $\\DriftVelocityBound$ moves the finger by $\\TranslationalDriftError = \\DriftVelocityBound\\,\\FiniteChange \\TimeInstant$, while the wrist turning at $\\JointAngularSpeed$ swings the fingertip, a lever arm $\\LeverArmLength$ beyond it, by $\\LeverArmSweepError \\approx \\LeverArmLength\\,\\JointAngularSpeed\\,\\FiniteChange \\TimeInstant$. With all three offsets aligned, composing the stale edge with the current wrist pose adds both displacements to the initial error $\\InitialTrackingError$, so the finger error $\\ToolPositionError \\approx \\InitialTrackingError + \\TranslationalDriftError + \\LeverArmLength\\,\\FiniteChange\\JointAngle$ exceeds the slot tolerance $\\PositionalTaskTolerance$." fig-alt="Transform staleness at the latch-release slot. A dashed ghost arm shows the wrist and finger as dated by the stale edge at t0, with a dashed circle marking the slot tolerance r_tol around the finger. The current arm at t0 + Δt shows the wrist shifted laterally by e_trans = v_drift Δt and the link of length r_arm turned by Δθ_joint = ω Δt, which swings the finger by e_rot ≈ r_arm Δθ_joint. A red vector from the stale finger position to the current finger, labeled e_tool ≈ e_0 + e_trans + r_arm Δθ_joint, ends well outside the r_tol circle."}
 ![](images/svg/fig09_frame_staleness_error.svg){width="62%"}
@@ -1129,8 +1134,6 @@ plt.show()
 
 :::
 
-Those laboratory calibration rates isolate the systematic part of wheel-odometry error on a slow square path. Camera and lidar odometry are measured differently, by total error at road speed over long runs. A public driving benchmark scores each submitted method by its translation error averaged over every subsequence of 100 to 800 m in held-out sequences, in percent of distance traveled [@geiger2012are]. @Fig-09-kitti-drift places every ranked method against the distance at which its drift rate would spend the machine's localization bound.
-
 ```{python}
 #| echo: false
 #| label: calc-memory-kitti-drift
@@ -1145,6 +1148,7 @@ Those laboratory calibration rates isolate the systematic part of wheel-odometry
 # │ How:  data/kitti_odometry_leaderboard.csv; delta_loc and aisle length from
 # │       Embodied.Scenario.WarehouseAisle; d = delta_loc / eps.
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 import numpy as np
 from mlsysim import Embodied
 from mlsysim.core.units import meter
@@ -1172,14 +1176,29 @@ class KittiDrift:
     d_laser_med = delta_loc_m / (laser_med / 100.0)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(len(rows) == 127, "KITTI snapshot must contain 127 ranked submissions.")
+    check(len({r["rank"] for r in rows}) == len(rows), "KITTI ranks must be unique.")
+    check(
+        len(
+            {(r["method"], r["sensor_group"], r["loop_closure"], r["translation_err_pct"], r["rotation_err_deg_per_m"], r["runtime_s"]) for r in rows}
+        )
+        == len(rows),
+        "KITTI submission records must be unique independent of rank.",
+    )
     check(d_best < aisle_m, "Prose says even the best method spends the bound within one aisle")
     check(d_stereo_med < d_laser_med < d_best, "Prose orders the median stereo, median lidar, and best distances")
     check(d_best < aisle_m / 3, "Prose says the best method spends the bound within a third of one aisle")
     check(best / 100 > OdometryDrift.eps_cal, "Prose says the total-error rates sit above the calibrated UMBmark rate")
     check(abs(worst - 90.05) < 1e-6, "Worst ranked KITTI submission (SLL) should sit at 90.05% drift")
     check((subsequence_min_m, subsequence_max_m) == (100, 800), "Prose: KITTI segment range is 100 through 800 meters")
-    check(round(delta_loc_m * 1000) == 50, "Prose: plot uses a 50 mm limit")
-    check(round(aisle_m) == 30, "Prose: plot assumes a 30 m aisle")
+    check(math.isclose(delta_loc_m, 0.05, rel_tol=1e-9), "delta_loc_m must match 0.05 m")
+    check(math.isclose(aisle_m, 30, rel_tol=1e-9), "aisle_m must match 30 m")
+    check(math.isclose(best, 0.53, rel_tol=1e-9), "best must match 0.53 percent")
+    check(math.isclose(stereo_med, 1.235, rel_tol=1e-9), "stereo_med must match 1.235 percent")
+    check(math.isclose(laser_med, 0.68, rel_tol=1e-9), "laser_med must match 0.68 percent")
+    check(math.isclose(d_best, 9.433962264150944, rel_tol=1e-9), "d_best must match 9.433962264150944 m")
+    check(math.isclose(d_stereo_med, 4.048582995951418, rel_tol=1e-9), "d_stereo_med must match 4.048582995951418 m")
+    check(math.isclose(d_laser_med, 7.352941176470588, rel_tol=1e-9), "d_laser_med must match 7.352941176470588 m")
     check(np.count_nonzero(_err == best) == 1, "Prose: one method alone has the lowest error")
     check(np.count_nonzero(np.round(_laser, -1) == 90) == 1, "Prose: a single laser entry rounds to 90 percent at tens precision")
     check(
@@ -1189,16 +1208,20 @@ class KittiDrift:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ranked_str = fmt_int(len(rows))
+    subsequence_min_str = fmt_int(subsequence_min_m)
+    subsequence_max_str = fmt_int(subsequence_max_m)
     best_pct_str = fmt(best, precision=2)
     worst_pct_str = fmt(worst, precision=2)
-    stereo_med_str = fmt(round(float(stereo_med), 2), precision=2)
-    laser_med_str = fmt(round(float(laser_med), 2), precision=2)
-    d_best_str = fmt_int(round(d_best))
-    d_stereo_med_str = fmt_int(round(d_stereo_med))
-    d_laser_med_str = fmt_int(round(d_laser_med))
-    aisle_str = fmt_int(round(aisle_m))
-    delta_loc_mm_str = fmt_int(round(delta_loc_m * 1000))
+    stereo_med_str = fmt(stereo_med, precision=2)
+    laser_med_str = fmt(laser_med, precision=2)
+    d_best_str = fmt_int(d_best)
+    d_stereo_med_str = fmt_int(d_stereo_med)
+    d_laser_med_str = fmt_int(d_laser_med)
+    aisle_str = fmt_int(aisle_m)
+    delta_loc_mm_str = fmt_int(delta_loc_m * 1000)
 ```
+
+Those laboratory calibration rates isolate the systematic part of wheel-odometry error on a slow square path. Camera and lidar odometry are measured differently, by total error at road speed over long runs. A public driving benchmark scores each submitted method by its translation error averaged over every subsequence of `{python} KittiDrift.subsequence_min_str` to `{python} KittiDrift.subsequence_max_str` m in held-out sequences, in percent of distance traveled [@geiger2012are]. @Fig-09-kitti-drift places every ranked method against the distance at which its drift rate would spend the machine's localization bound.
 
 :::: {#fig-09-kitti-drift fig-env="figure" fig-pos="htb" fig-cap="**Travel to the localization limit at constant KITTI error rates**: Each dot is one of the `{python} KittiDrift.n_ranked_str` ranked submissions on the KITTI road benchmark, placed by its mean translation error (percent of distance, averaged over 100 to 800 m subsequences) and grouped by leaderboard sensor icon: stereo camera, lidar (whose upstream laser icon includes hybrid lidar-camera methods), and mixed or untagged inputs (dual-icon stereo-lidar, monocular, inertial, and event cameras), extending to a single failure-mode submission (SLL) at `{python} KittiDrift.worst_pct_str` percent drift. The top axis shows how far the machine could travel before reaching its `{python} KittiDrift.delta_loc_mm_str` mm localization bound if each road error accumulated at its reported mean rate. On that assumption every method falls in the shaded region, short of one `{python} KittiDrift.aisle_str` m aisle. Data from the KITTI leaderboard [@geiger2012are]." fig-alt="Strip plot with three rows labeled stereo camera, lidar including lidar-camera, and mixed or untagged against translation error from 0.1 to 105 percent on a logarithmic axis. Stereo and lidar rows cluster between 0.5 and 3 percent with one lidar failure-mode outlier near 90 percent; the mixed or untagged row spreads up to about 21 percent. A secondary top axis converts a constant error rate to meters of travel before a 50 millimeter bound is spent, decreasing to the right. A shaded band covers all distances shorter than one 30 meter aisle and contains every dot."}
 
@@ -1270,7 +1293,7 @@ plt.close()
 
 ::::
 
-On KITTI, the lowest mean translation error among the `{python} KittiDrift.n_ranked_str` ranked methods is `{python} KittiDrift.best_pct_str` percent of distance. The median errors among the stereo and lidar methods are `{python} KittiDrift.stereo_med_str` and `{python} KittiDrift.laser_med_str` percent. If those errors accumulated at constant rates, the `{python} KittiDrift.delta_loc_mm_str` mm bound would last about `{python} KittiDrift.d_best_str` m for the best method, `{python} KittiDrift.d_laser_med_str` m for the median lidar method, and `{python} KittiDrift.d_stereo_med_str` m for the median stereo method. Even the longest of those distances covers less than a third of one `{python} KittiDrift.aisle_str` m aisle. The road scores include errors from motion and scene geometry, while the calibrated laboratory figure of `{python} OdometryDrift.eps_cal_pct_str` isolates systematic wheel error. On the warehouse floor, the machine needs its own drift envelope to set the distance it can travel between external corrections.
+On KITTI, the lowest mean translation error among the `{python} KittiDrift.n_ranked_str` ranked methods is `{python} KittiDrift.best_pct_str` percent of distance. The median errors among the stereo and lidar methods are about `{python} KittiDrift.stereo_med_str` and `{python} KittiDrift.laser_med_str` percent. If those errors accumulated at constant rates, the `{python} KittiDrift.delta_loc_mm_str` mm bound would last about `{python} KittiDrift.d_best_str` m for the best method, `{python} KittiDrift.d_laser_med_str` m for the median lidar method, and `{python} KittiDrift.d_stereo_med_str` m for the median stereo method. Even the longest of those distances covers less than a third of one `{python} KittiDrift.aisle_str` m aisle. The road scores include errors from motion and scene geometry, while the calibrated laboratory figure of `{python} OdometryDrift.eps_cal_pct_str` isolates systematic wheel error. On the warehouse floor, the machine needs its own drift envelope to set the distance it can travel between external corrections.
 
 When those external corrections arrive as a SLAM loop closure, they introduce a consistency challenge that timestamp-based age tracking alone cannot resolve. An occupancy cell anchored in the global map frame retains its original capture epoch (the photons reflected from that obstacle are no newer), yet its spatial coordinates shift whenever the SLAM backend re-optimizes the underlying pose graph. Although the sensor evidence has not been refreshed, its spatial position changes discontinuously. Any local memory snapshot constructed prior to the loop closure now misplaces the obstacle by the magnitude of the graph correction, even while every timestamp within the snapshot passes validation. Robust spatial memory architectures must therefore tag spatial beliefs with the generation or revision identifier of the pose graph alongside individual cell epochs. When a loop closure shifts supporting trajectory poses, the system must either re-anchor dependent snapshots or invalidate them immediately.
 
@@ -1320,8 +1343,8 @@ At the metric layer, a clearance query along a warehouse aisle demands a single,
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import *
-from mlsysim.fmt import MarkdownStr, fmt_qty, fmt_qty_int
-from mlsysim.core.units import byte, centimeter, dimensionless, kilobyte, kilohertz, megabyte, megahertz, meter, millimeter
+from mlsysim.fmt import check, fmt_int, fmt_qty, fmt_qty_int, fmt_word
+from mlsysim.core.units import bit, byte, centimeter, dimensionless, gigabyte, kilobyte, kilohertz, megabyte, megahertz, meter, millimeter, second
 
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 AISLE = Embodied.Scenario.WarehouseAisle
@@ -1355,6 +1378,9 @@ class RepresentationQuery:
     reads_budget = R.reads_budget
     cycles_budget = (t_query * mcu_clock).to(dimensionless).magnitude
     bytes_budget = (t_query * sram_bw).to(kilobyte)
+    word_bytes = (sram_bw / mcu_clock).to(byte)
+    word_bits = word_bytes.to(bit).magnitude
+    cells_per_word = word_bytes.magnitude / s_occ.to(byte).magnitude
     reach = R.reach
     v_slab = R.slab_volume
     rows = {
@@ -1387,10 +1413,22 @@ class RepresentationQuery:
     check(n_trilinear < reads_budget, "The geometric ESDF reads must stay below the bandwidth ceiling at every pitch.")
     check(r5["esdf_bytes"] < sram_cap < r2["esdf_bytes"], "The 5 cm voxel payload must lie below SRAM capacity and the 2 cm payload above it.")
     check(r10["quant"] > delta_margin / 2, "At 10 cm, quantization alone must exceed half the protective clearance.")
+    check(r10["quant"] < delta_margin, "Prose: quantization consumes most, not all, of the protective clearance at 10 cm.")
+    check(
+        math.isclose(r10["quant"].to(millimeter).magnitude, math.sqrt(3) * 100 / 2, rel_tol=1e-12),
+        "Prose: the 10 cm error is half the diagonal of a 10 cm cubic voxel",
+    )
+    check(math.isclose(mcu_clock.to(megahertz).magnitude, 400, rel_tol=1e-9), "mcu_clock must match 400 MHz")
+    check(math.isclose(sram_bw.to(gigabyte / second).magnitude, 3.2, rel_tol=1e-9), "sram_bw must match 3.2 GB/s")
+    check(math.isclose(bytes_budget.to(kilobyte).magnitude, 6.4, rel_tol=1e-9), "bytes_budget must match 6.4 kB")
+    check(math.isclose(r5["occ_reads"], 1436.7550402417314, rel_tol=1e-9), "occ5_reads must match 1436.7550402417314 cells")
+    check(math.isclose(occ5_scan_bytes.to(kilobyte).magnitude, 5.747020160966926, rel_tol=1e-9), "occ5_scan_bytes must match 5.747020160966926 kB")
     check(occ5_scan_bytes >= 0.8 * bytes_budget, "Prose: 5 cm scan uses at least four fifths of the byte ceiling")
     check(pitches_cm == (2, 5, 10), "Prose: plot compares exactly the three stated pitches")
     check(h_slab == 2 * meter, "Prose: snapshot height is two meters")
     check(s_occ == 4 * byte, "Prose: occupancy packs two cells per bus word")
+    check(word_bytes == 8 * byte and word_bits == 64, "Prose: one 8-byte (64-bit) SRAM word per cycle")
+    check(s_esdf == word_bytes and cells_per_word == 2, "Prose: one ESDF or two occupancy cells per word")
     check(all(row["esdf_reads"] == 8 for row in rows.values()), "Prose: each interpolated lookup reads eight corners")
     check(round(r2["oct_reads"], -4) == 200000, "Prose: octree scan at 2 cm rounds to 200000 reads")
     check(round(r10["oct_reads"], -2) == 1300, "Prose: octree scan at 10 cm rounds to 1300 reads")
@@ -1405,7 +1443,6 @@ class RepresentationQuery:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_query_str = fmt_latency(t_query, unit=microsecond, precision=0)
-    caption_query_str = MarkdownStr(t_query_str.replace("μ", "µ"))
     f_tick_str = fmt_frequency(f_tick, unit=kilohertz, precision=0)
     t_tick_str = fmt_latency(t_tick, unit=microsecond, precision=0, commas=True)
     t_reflex_str = fmt_latency(t_reflex, unit=microsecond, precision=0)
@@ -1417,7 +1454,11 @@ class RepresentationQuery:
     sram_cap_str = fmt_memory(sram_cap, unit=megabyte, precision=2)
     reads_budget_str = fmt_int(reads_budget)
     cycles_budget_str = fmt_int(cycles_budget)
-    transaction_bytes_str = fmt_int(s_esdf.to(byte).magnitude)
+    transaction_bytes_str = fmt_int(word_bytes.magnitude)
+    occ_bytes_str = fmt_int(s_occ.to(byte).magnitude)
+    esdf_bytes_str = fmt_int(s_esdf.to(byte).magnitude)
+    word_bits_str = fmt_int(word_bits)
+    cells_per_word_str = fmt_word(cells_per_word)
     bytes_budget_str = fmt_memory(bytes_budget, unit=kilobyte, precision=1)
     occ5_scan_bytes_str = fmt_memory(occ5_scan_bytes, unit=kilobyte, precision=1)
     r_hull_str = fmt_length(r_hull, unit=meter, precision=2)
@@ -1482,7 +1523,7 @@ To bound the total collision workload in @eq-mem-query-latency-budget, the worke
 $$\ClearanceQueryTime \le \frac{\ReflexCollisionBudget}{\CollisionHullCount},$$
 which for the worked case is `{python} RepresentationQuery.t_reflex_str` over `{python} RepresentationQuery.n_hulls_str` hulls, or `{python} RepresentationQuery.t_query_str` per query.
 
-A latency allocation becomes a concrete architectural constraint only when translated into hardware resources: clock cycles and memory bus transactions. The permission controller runs at `{python} RepresentationQuery.mcu_clock_str` and streams its local SRAM at `{python} RepresentationQuery.sram_bw_str` (one 8-byte word per cycle), so the `{python} RepresentationQuery.t_query_str` allocation covers at most `{python} RepresentationQuery.reads_budget_str` clock cycles and `{python} RepresentationQuery.reads_budget_str` 8-byte SRAM transactions (`{python} RepresentationQuery.bytes_budget_str` of raw transfer) per hull query, before any arithmetic, cache effect, or contention; qualification on the deployed controller must still measure the real bound. Against that ceiling, the candidate representations differ less in execution speed than in the physical question a single read answers (@tbl-09-representation-queries).
+A latency allocation becomes a concrete architectural constraint only when translated into hardware resources: clock cycles and memory bus transactions. The permission controller runs at `{python} RepresentationQuery.mcu_clock_str` and streams its local SRAM at `{python} RepresentationQuery.sram_bw_str` (one `{python} RepresentationQuery.transaction_bytes_str`-byte word per cycle), so the `{python} RepresentationQuery.t_query_str` allocation covers at most `{python} RepresentationQuery.cycles_budget_str` clock cycles and `{python} RepresentationQuery.reads_budget_str` `{python} RepresentationQuery.transaction_bytes_str`-byte SRAM transactions (`{python} RepresentationQuery.bytes_budget_str` of raw transfer) per hull query, before any arithmetic, cache effect, or contention; qualification on the deployed controller must still measure the real bound. Against that ceiling, the candidate representations differ less in execution speed than in the physical question a single read answers (@tbl-09-representation-queries).
 
 An **occupancy grid**\index{Occupancy grid}[^fn-occupancy-grid-sonar] stores, per cell, whether that cell is occupied [@elfes1989using; @moravec1985high]. Certifying that a sphere hull of radius `{python} RepresentationQuery.r_hull_str` keeps its protective clearance means reading every cell within `{python} RepresentationQuery.reach_str` of its center. Dividing the sphere volume by the voxel volume gives an estimate of $\frac{4}{3}\pi\left((\HullSphereRadius+\ProtectiveClearanceMargin)/\VoxelPitch\right)^3$ cells at pitch $\VoxelPitch$. The exact number of cells intersecting the sphere depends on its alignment with the grid. A hierarchical **octree** such as OctoMap [@hornung2013octomap] answers the same point query after descending the tree, one dependent read per level, so near surfaces, where pruning cannot merge cells, the scan costs its cell count times the tree depth. A **truncated signed distance field (TSDF)**\index{Truncated signed distance field} stores a projective distance to an observed surface along the sensor ray, clamped at a truncation distance of a few voxels [@curless1996volumetric]. This ray-based construction does not give the nearest-obstacle distance in all directions, even within the truncation band; hull clearance requires a separately validated occupancy or Euclidean-distance conversion. A **Euclidean signed distance field (ESDF)**\index{Euclidean signed distance field} stores the straight-line distance to the nearest obstacle [@oleynikova2017voxblox; @millane2024nvblox], so one interpolated geometric lookup, `{python} RepresentationQuery.esdf_reads_str` corner reads together with the snapshot validity checks developed in the paragraphs that follow, supplies conservative clearance for an entire sphere. The hull passes when the distance at its center exceeds $\HullSphereRadius + \ProtectiveClearanceMargin$ plus the geometric error.
 
@@ -1502,11 +1543,11 @@ Rendering representations answer the second question. A 3D Gaussian splatting (3
 | ESDF                   | How far is the nearest obstacle?              | `{python} RepresentationQuery.esdf_reads_str` | Yes, under a validated conservative snapshot certificate       |
 | 3DGS or radiance field | What would a camera at this pose see?         |                                             — | No; requires a separately qualified geometric conversion       |
 
-: **What one lookup answers, and what clearance costs**: Reads for a sphere hull of radius `{python} RepresentationQuery.r_hull_str` plus the protective clearance, at a 5 cm pitch, against a ceiling of `{python} RepresentationQuery.reads_budget_str` clock cycles and 8-byte SRAM transactions per query on the `{python} RepresentationQuery.mcu_clock_str` permission controller. ESDF counts are geometric corner reads; fixed header checks also consume the allocation. The octree estimate assumes a full descent near surfaces, a tree depth of `{python} RepresentationQuery.depth5_str` levels per cell. Both scan estimates use the unrounded volume ratio. Pruning reduces the octree cost in open space. {#tbl-09-representation-queries tbl-colwidths="[20,32,16,32]"}
+: **What one lookup answers, and what clearance costs**: Reads for a sphere hull of radius `{python} RepresentationQuery.r_hull_str` plus the protective clearance, at a 5 cm pitch, against a ceiling of `{python} RepresentationQuery.cycles_budget_str` clock cycles and `{python} RepresentationQuery.transaction_bytes_str`-byte SRAM transactions per query on the `{python} RepresentationQuery.mcu_clock_str` permission controller. ESDF counts are geometric corner reads; fixed header checks also consume the allocation. The octree estimate assumes a full descent near surfaces, a tree depth of `{python} RepresentationQuery.depth5_str` levels per cell. Both scan estimates use the unrounded volume ratio. Pruning reduces the octree cost in open space. {#tbl-09-representation-queries tbl-colwidths="[20,32,16,32]"}
 
-Sweeping voxel pitch across 2, 5, and 10 cm against the `{python} RepresentationQuery.reads_budget_str`-cycle and 8-byte transaction ceiling (@fig-09-memory-3d-representation-pareto, panel a) shows why that per-lookup difference decides admissibility. The estimated cost of a dense occupancy scan exceeds that ceiling at 2 cm and 5 cm and fits only at 10 cm, where spatial quantization error alone, up to half the voxel diagonal or `{python} RepresentationQuery.quant10_str`, consumes most of the protective clearance. Even with compact 4-byte occupancy cells (panel b), packing two cells per 64-bit word keeps the raw `{python} RepresentationQuery.occ5_scan_bytes_str` transfer at 5 cm just below the `{python} RepresentationQuery.bytes_budget_str` byte ceiling, yet the `{python} RepresentationQuery.mcu_clock_str` scalar safety controller still has only `{python} RepresentationQuery.reads_budget_str` clock cycles to unpack, epoch-check, and mask `{python} RepresentationQuery.occ5_str` individual cells. Assuming the controller checks at most one cell per cycle, the 5 cm scan exceeds the cycle budget even before loop or bounding-cube overhead. The estimated cost of a full-depth octree scan exceeds the ceiling at every pitch, because each cell lookup first descends a chain of dependent tree pointers. An ESDF needs `{python} RepresentationQuery.esdf_reads_str` geometric reads for one trilinear interpolation regardless of pitch, plus fixed snapshot-header validity checks. Both the metadata checks and the geometric lookup must fit inside the query allocation. The fixed geometric cost favors an ESDF for real-time safety snapshots, while memory capacity constrains the voxel pitch.
+Sweeping voxel pitch across 2, 5, and 10 cm against the `{python} RepresentationQuery.cycles_budget_str`-cycle and `{python} RepresentationQuery.transaction_bytes_str`-byte transaction ceiling (@fig-09-memory-3d-representation-pareto, panel a) shows why that per-lookup difference decides admissibility. The estimated cost of a dense occupancy scan exceeds that ceiling at 2 cm and 5 cm and fits only at 10 cm, where spatial quantization error alone, up to half the voxel diagonal or about `{python} RepresentationQuery.quant10_str`, consumes most of the protective clearance. Even with compact `{python} RepresentationQuery.occ_bytes_str`-byte occupancy cells (panel b), packing `{python} RepresentationQuery.cells_per_word_str` cells per `{python} RepresentationQuery.word_bits_str`-bit word keeps the roughly `{python} RepresentationQuery.occ5_scan_bytes_str` raw transfer at 5 cm just below the `{python} RepresentationQuery.bytes_budget_str` byte ceiling, yet the `{python} RepresentationQuery.mcu_clock_str` scalar safety controller still has only `{python} RepresentationQuery.cycles_budget_str` clock cycles to unpack, epoch-check, and mask about `{python} RepresentationQuery.occ5_str` individual cells. Assuming the controller checks at most one cell per cycle, the 5 cm scan exceeds the cycle budget even before loop or bounding-cube overhead. The estimated cost of a full-depth octree scan exceeds the ceiling at every pitch, because each cell lookup first descends a chain of dependent tree pointers. An ESDF needs `{python} RepresentationQuery.esdf_reads_str` geometric reads for one trilinear interpolation regardless of pitch, plus fixed snapshot-header validity checks. Both the metadata checks and the geometric lookup must fit inside the query allocation. The fixed geometric cost favors an ESDF for real-time safety snapshots, while memory capacity constrains the voxel pitch.
 
-::: {#fig-09-memory-3d-representation-pareto fig-env="figure" fig-pos="htb" fig-cap="**Clearance query cost and snapshot storage by representation family**: (a) Estimated cell reads to certify one sphere hull's clearance, computed from voxel pitch, hull radius plus protective clearance, and tree depth, against the per-query ceiling that the `{python} RepresentationQuery.caption_query_str` allocation allows on the 400 MHz, 3.2 GB/s permission controller (`{python} RepresentationQuery.cycles_budget_str` clock cycles and `{python} RepresentationQuery.reads_budget_str` `{python} RepresentationQuery.transaction_bytes_str`-byte SRAM transactions, or `{python} RepresentationQuery.bytes_budget_str` of raw transfer). The octree worst case assumes a full descent for every lookup. Even with 4-byte occupancy cells (`{python} RepresentationQuery.occ5_scan_bytes_str` raw at 5 cm), checking about `{python} RepresentationQuery.occ5_str` cells one per cycle exceeds the `{python} RepresentationQuery.cycles_budget_str`-cycle ceiling, so dense occupancy scans fit only at the coarsest pitch; an ESDF answers with one interpolated lookup at every pitch. (b) Voxel payload for a dense snapshot of the stopping corridor (aisle width by clear distance by a chosen 2 m height) against the controller's SRAM. Fixed header checks also consume the query allocation, and metadata, active buffers, binary, and validation workspace add to resident storage. Counts, not measured latencies; rendering representations are absent because they do not answer a clearance query." fig-alt="Two stacked log-scale panels against voxel pitch of 2, 5, and 10 cm. Top panel a, cell reads per sphere-hull clearance query: worst-case octree scan from about 200,000 to about 1,300 reads, dense occupancy scan from about 22,000 to 180 reads, and ESDF lookup flat at 8 reads, with a dashed red ceiling at 800 cycles and 8-byte reads per query, shaded above, that only the ESDF clears at every pitch and the occupancy scan clears only at 10 cm. Bottom panel b, voxel payload in kilobytes: ESDF at 8 bytes per cell falls from about 2,900 kB to 23 kB and occupancy at 4 bytes per cell from about 1,400 kB to 11 kB, with a dashed red line at the permission MCU SRAM of about 1 MB, shaded above, that both voxel payloads exceed at 2 cm and lie below at 5 and 10 cm."}
+::: {#fig-09-memory-3d-representation-pareto fig-env="figure" fig-pos="htb" fig-cap="**Clearance query cost and snapshot storage by representation family**: (a) Estimated cell reads to certify one sphere hull's clearance, computed from voxel pitch, hull radius plus protective clearance, and tree depth, against the per-query ceiling that the 2 µs allocation allows on the 400 MHz, 3.2 GB/s permission controller (800 clock cycles and 800 8-byte SRAM transactions, or 6.4 kB of raw transfer). The octree worst case assumes a full descent for every lookup. Even with 4-byte occupancy cells (about 5.7 kB raw at 5 cm), checking about 1,437 cells one per cycle exceeds the 800-cycle ceiling, so dense occupancy scans fit only at the coarsest pitch; an ESDF answers with one interpolated lookup at every pitch. (b) Voxel payload for a dense snapshot of the stopping corridor (aisle width by clear distance by a chosen 2 m height) against the controller's SRAM. Fixed header checks also consume the query allocation, and metadata, active buffers, binary, and validation workspace add to resident storage. Counts, not measured latencies; rendering representations are absent because they do not answer a clearance query." fig-alt="Two stacked log-scale panels against voxel pitch of 2, 5, and 10 cm. Top panel a, cell reads per sphere-hull clearance query: worst-case octree scan from about 200,000 to about 1,300 reads, dense occupancy scan from about 22,000 to 180 reads, and ESDF lookup flat at 8 reads, with a dashed red ceiling at 800 cycles and 8-byte reads per query, shaded above, that only the ESDF clears at every pitch and the occupancy scan clears only at 10 cm. Bottom panel b, voxel payload in kilobytes: ESDF at 8 bytes per cell falls from about 2,900 kB to 23 kB and occupancy at 4 bytes per cell from about 1,400 kB to 11 kB, with a dashed red line at the permission MCU SRAM of about 1 MB, shaded above, that both voxel payloads exceed at 2 cm and lie below at 5 and 10 cm."}
 
 ```{python}
 #| echo: false
@@ -1558,7 +1599,15 @@ ax1.plot(PITCH, OCC, marker="o", ms=4, lw=1.6, color=C["primary"], label="dense 
 ax1.plot(PITCH, ESDF, marker="^", ms=4, lw=1.6, color=C["BlueLine"], label="ESDF lookup (trilinear)")
 ax1.axhline(BUDGET, color=C["RedLine"], lw=1.2, ls=(0, (5, 4)))
 ax1.axhspan(BUDGET, 3e6, color=C["RedFill"], alpha=0.35, lw=0, zorder=0)
-ax1.text(1.7, BUDGET * 0.6, f"ceiling: {BUDGET:.0f} cycles (8 B bus)", ha="left", va="top", fontsize=FS, color=C["RedLine"])
+ax1.text(
+    1.7,
+    BUDGET * 0.6,
+    f"ceiling: {RQ.cycles_budget_str} cycles ({RQ.transaction_bytes_str} B bus)",
+    ha="left",
+    va="top",
+    fontsize=FS,
+    color=C["RedLine"],
+)
 ax1.set_yscale("log")
 ax1.set_xticks(PITCH)
 ax1.set_xlim(1.5, 10.5)
@@ -1569,8 +1618,8 @@ ax1.set_title("(a) Clearance query cost", loc="left", fontsize=9)
 ax1.legend(loc="upper right", fontsize=9)
 ax1.tick_params(labelsize=FS)
 
-ax2.plot(PITCH, ESDF_KB, marker="^", ms=4, lw=1.6, color=C["BlueLine"], label="ESDF payload, 8 B per cell")
-ax2.plot(PITCH, OCC_KB, marker="o", ms=4, lw=1.6, color=C["primary"], ls=(0, (6, 3)), label="occupancy payload, 4 B per cell")
+ax2.plot(PITCH, ESDF_KB, marker="^", ms=4, lw=1.6, color=C["BlueLine"], label=f"ESDF payload, {RQ.esdf_bytes_str} B per cell")
+ax2.plot(PITCH, OCC_KB, marker="o", ms=4, lw=1.6, color=C["primary"], ls=(0, (6, 3)), label=f"occupancy payload, {RQ.occ_bytes_str} B per cell")
 ax2.axhline(SRAM_KB, color=C["RedLine"], lw=1.2, ls=(0, (5, 4)))
 ax2.axhspan(SRAM_KB, 6e4, color=C["RedFill"], alpha=0.35, lw=0, zorder=0)
 ax2.text(10.1, SRAM_KB * 1.25, "permission MCU SRAM", ha="right", va="bottom", fontsize=FS, color=C["RedLine"])
@@ -1623,7 +1672,20 @@ The local snapshot decision leaves the host compute platform with capacity and u
 # │          (B r)^3; payload = N_blocks x B^3 x S.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import fmt_memory, fmt_qty, fmt_qty_int, fmt_sci, sci_latex, check
+from mlsysim.fmt import (
+    check,
+    fmt_display_math,
+    fmt_int,
+    fmt_length,
+    fmt_magnitude,
+    fmt_math,
+    fmt_memory,
+    fmt_percent,
+    fmt_qty,
+    fmt_qty_int,
+    fmt_sci,
+    sci_latex,
+)
 from mlsysim.core.units import byte, centimeter, dimensionless, gigabyte, megabyte, meter
 
 class HashedVoxelPayload:
@@ -1631,7 +1693,7 @@ class HashedVoxelPayload:
     HOST = Scenarios.WorkcellHostMapSizing  # category: illustrative (workcell, pitch, band; MLSysIM scenario)
     l_x, l_y, l_z = HOST.extent  # category: illustrative (workcell length, width, height)
     pitch = HOST.pitch  # category: chosen (manipulation resolution)
-    voxel_bytes = HOST.voxel_bytes  # category: illustrative (distance, weight, epoch payload)
+    voxel_bytes = HOST.voxel_bytes.to(byte)  # category: illustrative (distance, weight, epoch payload)
     a_surface = HOST.surface_area  # category: illustrative (obstacle surface area in the workcell)
     delta_band = HOST.band_half_width  # category: chosen (truncation band half-width)
     block_side = HOST.block_edge  # category: illustrative (voxels per block edge, the nvblox layout)
@@ -1645,15 +1707,25 @@ class HashedVoxelPayload:
     blocks = R.blocks
     payload = R.hashed_bytes
     block_bytes = R.block_bytes
+    dimensions = len(HOST.extent)
+    block_voxels = block_side**dimensions
     band_fraction = R.band_share
     ratio = R.ratio
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(l_x.to(meter).magnitude - 10) < 1e-9, "l_x must match 10 meter.")
+    check(abs(l_y.to(meter).magnitude - 10) < 1e-9, "l_y must match 10 meter.")
+    check(abs(l_z.to(meter).magnitude - 3) < 1e-9, "l_z must match 3 meter.")
+    check(abs(a_surface.to(meter**2).magnitude - 120) < 1e-9, "a_surface must match 120 meter**2.")
+    check(abs(delta_band.to(meter).magnitude - 0.04) < 1e-9, "delta_band must match 0.04 meter.")
+    check(abs(pitch.to(meter).magnitude - 0.01) < 1e-12, "Prose and equations: a 1 cm (0.01 m) voxel pitch.")
     check(abs(m_dense.magnitude - 2.4) < 1e-9, f"Dense grid should be 2.4 GB, got {m_dense}.")
     check(abs(v_band.magnitude - 9.6) < 1e-9, f"Band volume should be 9.6 m^3, got {v_band}.")
     check(abs(blocks - 18_750) < 1e-6, f"Block count should be 18,750, got {blocks}.")
     check(abs(payload.magnitude - 76.8) < 1e-9, "Voxel payload is 76.8 MB before overhead.")
     check(abs(block_bytes.magnitude - 4096) < 1e-9, "One 8^3 block of 8 B voxels is 4,096 B.")
+    check(block_side == 8 and dimensions == 3, "Prose: a cubic block spans eight voxels per edge")
+    check(block_voxels == 512 and voxel_bytes == 8 * byte, "Prose: a block contains 512 eight-byte voxels")
     check(30 < ratio < 32, f"Dense-to-hashed payload ratio should be about 31x, got {ratio}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1667,6 +1739,10 @@ class HashedVoxelPayload:
     blocks_str = fmt_int(blocks)
     payload_str = fmt_memory(payload, unit=megabyte, precision=1)
     block_bytes_str = fmt_int(block_bytes.magnitude)
+    block_side_str = fmt_int(block_side)
+    block_edge_math = fmt_math(rf"\BlockEdgeVoxelCount = {block_side_str}")
+    dimensions_str = fmt_int(dimensions)
+    block_voxels_math = fmt_math(rf"{block_side_str}^{dimensions_str} = {fmt_int(block_voxels)}")
     band_pct_str = fmt_percent(band_fraction, precision=1, style="prose")
 
     # visible arithmetic for notebook nbk-memory-empty-air-tax
@@ -1677,13 +1753,13 @@ class HashedVoxelPayload:
     l_z_str = fmt_qty_int(l_z, meter)
     _m = lambda q, p=2: fmt_magnitude(q, meter, precision=p)
     dense_math = fmt_display_math(
-        rf"\DenseVoxelGridMemory = \frac{{{fmt_magnitude(v_ws, meter**3, precision=0)}\ \text{{m}}^3}}{{({_m(pitch)}\ \text{{m}})^3}} \times {fmt_int(voxel_bytes.magnitude)}\ \text{{B}} = {sci_latex(n_dense, precision=0)} \times {fmt_int(voxel_bytes.magnitude)}\ \text{{B}} = {fmt_magnitude(m_dense, gigabyte, precision=1)}\ \text{{GB}}"
+        rf"\DenseVoxelGridMemory = \frac{{{fmt_magnitude(v_ws, meter**3, precision=0)}\ \text{{m}}^{dimensions_str}}}{{({_m(pitch)}\ \text{{m}})^{dimensions_str}}} \times {voxel_bytes_str}\ \text{{B}} = {sci_latex(n_dense, precision=0)} \times {voxel_bytes_str}\ \text{{B}} = {fmt_magnitude(m_dense, gigabyte, precision=1)}\ \text{{GB}}"
     )
     band_math = fmt_display_math(
         rf"\TruncationBandVolume = 2 \times {_m(delta_band)}\ \text{{m}} \times {fmt_magnitude(a_surface, meter**2, precision=0)}\ \text{{m}}^2 = {fmt_magnitude(v_band, meter**3, precision=1)}\ \text{{m}}^3"
     )
     hashed_math = fmt_display_math(
-        rf"\AllocatedBlockCount = \frac{{{fmt_magnitude(v_band, meter**3, precision=1)}\ \text{{m}}^3}}{{({block_side} \times {_m(pitch)}\ \text{{m}})^3}} = \text{{{fmt_int(blocks)}}}, \qquad \text{{{fmt_int(blocks)}}} \times {block_side}^3 \times {fmt_int(voxel_bytes.magnitude)}\ \text{{B}} = {fmt_magnitude(payload, megabyte, precision=1)}\ \text{{MB}}"
+        rf"\AllocatedBlockCount = \frac{{{fmt_magnitude(v_band, meter**3, precision=1)}\ \text{{m}}^{dimensions_str}}}{{({block_side_str} \times {_m(pitch)}\ \text{{m}})^{dimensions_str}}} = \text{{{fmt_int(blocks)}}}, \qquad \text{{{fmt_int(blocks)}}} \times {block_side_str}^{dimensions_str} \times {voxel_bytes_str}\ \text{{B}} = {fmt_magnitude(payload, megabyte, precision=1)}\ \text{{MB}}"
     )
 ```
 
@@ -1697,7 +1773,7 @@ where $\AllocatedBlockCount \approx \lceil 2\TsdfTruncationBand \ObstacleSurface
 
 Sparse volumetric storage requires an indexing mechanism that resolves 3D coordinates without the sequential pointer traversals of an octree. **Voxel block hashing**\index{Voxel block hashing} discretizes continuous world coordinates $\CartesianPosition = [\CartesianXCoordinate, \CartesianYCoordinate, \CartesianZCoordinate]^\top \in \mathbb{R}^3$ into an integer block coordinate vector $\VoxelBlockCoordinate = [\BlockCoordinateX, \BlockCoordinateY, \BlockCoordinateZ]^\top \in \mathbb{Z}^3$:
 $$\VoxelBlockCoordinate(\CartesianPosition) = \left\lfloor \frac{\CartesianPosition}{\BlockEdgeVoxelCount \cdot \VoxelPitch} \right\rfloor$$ {#eq-mem-block-index}
-A spatial hash function then maps the block index $\VoxelBlockCoordinate$ from @eq-mem-block-index to a specific hash table bucket index $\SpatialHashFunction(\VoxelBlockCoordinate) \in \{0, \dots, \HashBucketCount-1\}$. The scheme comes from real-time surface reconstruction [@niessner2013real], built on the spatial hashing of @teschner2003optimized, and underlies the Voxblox and nvblox mapping frameworks [@oleynikova2017voxblox; @millane2024nvblox]. In an architecture packing $8^3 = 512$ voxels per block with an 8-byte payload per voxel, each allocated block forms a contiguous `{python} HashedVoxelPayload.block_bytes_str`-byte memory buffer. A single hash resolution locates an entire contiguous local 3D neighborhood, which the processor can then stream into cache. While average-case access time is $\mathcal{O}(1)$, worst-case retrieval latency depends on hash bucket collisions, probe sequence lengths, cache misses, and lock contention during concurrent sensor updates. Because hard-real-time safety guarantees require deterministic execution bounds rather than average-case performance, the local permission snapshot avoids pointer chasing and hashing overhead altogether by organizing its bounded stopping corridor as a dense, pre-allocated array in microcontroller SRAM. Napkin math \ref{nbk-memory-empty-air-tax} applies both footprint equations to one warehouse workcell.
+A spatial hash function then maps the block index $\VoxelBlockCoordinate$ from @eq-mem-block-index to a specific hash table bucket index $\SpatialHashFunction(\VoxelBlockCoordinate) \in \{0, \dots, \HashBucketCount-1\}$. The scheme comes from real-time surface reconstruction [@niessner2013real], built on the spatial hashing of @teschner2003optimized, and underlies the Voxblox and nvblox mapping frameworks [@oleynikova2017voxblox; @millane2024nvblox]. In an architecture packing `{python} HashedVoxelPayload.block_voxels_math` voxels per block with an `{python} HashedVoxelPayload.voxel_bytes_str`-byte payload per voxel, each allocated block forms a contiguous `{python} HashedVoxelPayload.block_bytes_str`-byte memory buffer. A single hash resolution locates an entire contiguous local 3D neighborhood, which the processor can then stream into cache. While average-case access time is $\mathcal{O}(1)$, worst-case retrieval latency depends on hash bucket collisions, probe sequence lengths, cache misses, and lock contention during concurrent sensor updates. Because hard-real-time safety guarantees require deterministic execution bounds rather than average-case performance, the local permission snapshot avoids pointer chasing and hashing overhead altogether by organizing its bounded stopping corridor as a dense, pre-allocated array in microcontroller SRAM. Napkin math \ref{nbk-memory-empty-air-tax} applies both footprint equations to one warehouse workcell.
 
 ::: {#nbk-memory-empty-air-tax .callout-notebook title="The empty-air tax"}
 
@@ -1707,7 +1783,7 @@ A spatial hash function then maps the block index $\VoxelBlockCoordinate$ from @
 
 * Workcell volume $\WorkspaceVolume =$ `{python} HashedVoxelPayload.v_ws_str` (illustrative) at pitch $\VoxelPitch =$ `{python} HashedVoxelPayload.pitch_str` (chosen), with $\VoxelStorageSize =$ `{python} HashedVoxelPayload.voxel_bytes_str` B per voxel (illustrative).
 * Obstacle surface $\ObstacleSurfaceArea =$ `{python} HashedVoxelPayload.a_surface_str` (illustrative) and band half-width $\TsdfTruncationBand =$ `{python} HashedVoxelPayload.delta_band_str` (chosen).
-* Block edge $\BlockEdgeVoxelCount = 8$ voxels, the nvblox layout (datasheet).
+* Block edge `{python} HashedVoxelPayload.block_edge_math` voxels, the nvblox layout (datasheet).
 
 **Math**: The dense grid, by @eq-mem-footprint-dense:
 `{python} HashedVoxelPayload.dense_math`

@@ -1234,7 +1234,89 @@ System load further reshapes this comparison. Waiting for an overloaded model ti
 
 ## Capacity for Trajectories {#sec-vol3-agent-economics-capacity}
 
-Suppose each repair trajectory holds a sandbox for its entire duration. Admitting one 20-minute repair trajectory per minute holds 20 sandboxes open concurrently on average while sending 60 model calls per minute to the inference pool. Sizing an agent platform therefore differs from sizing a stateless web service. Work enters the platform as a multi-step trajectory, but the operations that saturate hardware consist of individual model calls, tool executions, and resource leases, each with its own arrival rate, holding interval, and concurrency limit. A routing policy shapes the traffic arriving at each downstream model, tool sandbox, and external API, and capacity planning determines whether those services can sustain the offered load within strict latency and resource budgets.
+```{python}
+#| echo: false
+#| label: calc-vol3-agent-economics-trajectory-capacity
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TRAJECTORY RESIDENCE AND QUOTA
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @nbk-18-trajectory-residence-and-quota in
+# │          @sec-vol3-agent-economics-residence-service-quota.
+# │ Goal:    Size mean trajectory concurrency and token demand against a
+# │          provider quota.
+# │ Show:    Arrival rate, residence, calls and tokens per call, concurrency,
+# │          call rate, token demand, quota share, admission ceiling, and the
+# │          acceptance margin.
+# │ How:     Little's law (concurrency = arrival times residence) and mean token
+# │          demand from Scenarios.RepairTrajectoryQuotaAdmission.
+# │ Note:    Mean resource demand only, not burst or deadline feasibility.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+from mlsysim.core.units import dimensionless
+import math
+from mlsysim.fmt import check, fmt, fmt_int, fmt_percent, fmt_time, fmt_word
+
+class TrajectoryCapacity:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical stationary admitted population (Scenarios.
+    # RepairTrajectoryQuotaAdmission); token counts include all input/output
+    # tokens charged against this scenario's quota.
+    admission = Scenarios.RepairTrajectoryQuotaAdmission
+    arrival = admission.arrival
+    residence = admission.residence
+    calls = admission.calls
+    tokens_per_call = admission.tokens_per_call
+    quota = admission.quota
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Mean resource demand, not burst or deadline feasibility.
+    _r = admission.result
+    concurrent = _r.concurrent
+    call_rate = _r.call_rate
+    tokens_per_trajectory = _r.tokens_per_trajectory
+    demand = _r.demand
+    quota_share = _r.quota_share
+    arrival_ceiling = _r.arrival_ceiling
+    # At fixed goodput, admissions scale as 1/alpha; this relative drop in
+    # acceptance raises admissions to the quota ceiling.
+    acceptance_margin = _r.acceptance_margin
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(arrival.to("1/min").magnitude == 1, "Prose: one repair trajectory per minute")
+    check(residence.to("min").magnitude == 20, "Prose: each repair holds a sandbox for 20 minutes")
+    check(
+        abs(concurrent - (arrival * residence).to(dimensionless).magnitude) < 1e-9 and abs(concurrent - 20) < 1e-9,
+        "Little's law: one admission per minute for 20 minutes holds 20 trajectories",
+    )
+    check(calls > 0 and tokens_per_call > 0 and quota > 0 / minute, "Positive demand inputs")
+    check(calls == 60, "Expected 60 calls per trajectory")
+    check(tokens_per_call == 30_000, "Expected 30,000 tokens per call")
+    check(quota.to("1/min").magnitude == 2_000_000, "Expected quota of 2,000,000 tokens per minute")
+    check(
+        math.isclose(arrival_ceiling.to("1/min").magnitude, 10 / 9, rel_tol=1e-9),
+        "Expected admission ceiling of 10/9 trajectories per minute",
+    )
+    check(0 < quota_share < 1, "This scenario fits the mean token quota only")
+    check((call_rate * minute).to(dimensionless).magnitude == 60, "Prose: opening call rate per minute")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    arrival_word_str = fmt_word(arrival.to("1/min").magnitude)
+    residence_modifier_str = fmt_time(residence, minute, precision=0, style="word", attributive=True)
+    arrival_str = fmt((arrival * minute).to(dimensionless).magnitude, precision=0)
+    residence_str = fmt_time(residence, minute, precision=0, style="word")
+    calls_str = fmt_int(calls)
+    tokens_per_call_str = fmt_int(tokens_per_call)
+    quota_str = fmt_int((quota * minute).to(dimensionless).magnitude)
+    concurrent_str = fmt(concurrent, precision=0)
+    call_rate_str = fmt_int((call_rate * minute).to(dimensionless).magnitude)
+    tokens_per_trajectory_str = fmt_int(tokens_per_trajectory)
+    demand_str = fmt_int((demand * minute).to(dimensionless).magnitude)
+    quota_share_pct_str = fmt_percent(quota_share, precision=0, style="prose")
+    arrival_ceiling_str = fmt((arrival_ceiling * minute).to(dimensionless).magnitude, precision=2)
+    acceptance_margin_pct_str = fmt_percent(acceptance_margin, precision=0, style="prose")
+```
+
+Suppose each repair trajectory holds a sandbox for its entire duration. Admitting `{python} TrajectoryCapacity.arrival_word_str` `{python} TrajectoryCapacity.residence_modifier_str` repair trajectory per minute holds `{python} TrajectoryCapacity.concurrent_str` sandboxes open concurrently on average while sending `{python} TrajectoryCapacity.call_rate_str` model calls per minute to the inference pool. Sizing an agent platform therefore differs from sizing a stateless web service. Work enters the platform as a multi-step trajectory, but the operations that saturate hardware consist of individual model calls, tool executions, and resource leases, each with its own arrival rate, holding interval, and concurrency limit. A routing policy shapes the traffic arriving at each downstream model, tool sandbox, and external API, and capacity planning determines whether those services can sustain the offered load within strict latency and resource budgets.
 
 ### Residence, service, and quota {#sec-vol3-agent-economics-residence-service-quota}
 
@@ -1274,82 +1356,13 @@ for a pool of $\WorkerCount$ model workers, each completing $\ServiceRate$ calls
 
 Sizing a concrete fleet from its trajectory admission rate means checking each resource boundary on its own unit of demand rather than looking for a single bottleneck counter. An admitted stream that fits comfortably inside its sandbox pool can still saturate its model workers or exhaust a provider's token-per-minute allowance, as the next steady-state fleet calculation shows.
 
-```{python}
-#| echo: false
-#| label: calc-vol3-agent-economics-trajectory-capacity
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ TRAJECTORY RESIDENCE AND QUOTA
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @nbk-18-trajectory-residence-and-quota in
-# │          @sec-vol3-agent-economics-residence-service-quota.
-# │ Goal:    Size mean trajectory concurrency and token demand against a
-# │          provider quota.
-# │ Show:    Arrival rate, residence, calls and tokens per call, concurrency,
-# │          call rate, token demand, quota share, admission ceiling, and the
-# │          acceptance margin.
-# │ How:     Little's law (concurrency = arrival times residence) and mean token
-# │          demand from Scenarios.RepairTrajectoryQuotaAdmission.
-# │ Note:    Mean resource demand only, not burst or deadline feasibility.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import *
-from mlsysim.core.units import dimensionless
-
-class TrajectoryCapacity:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Hypothetical stationary admitted population (Scenarios.
-    # RepairTrajectoryQuotaAdmission); token counts include all input/output
-    # tokens charged against this scenario's quota.
-    admission = Scenarios.RepairTrajectoryQuotaAdmission
-    arrival = admission.arrival
-    residence = admission.residence
-    calls = admission.calls
-    tokens_per_call = admission.tokens_per_call
-    quota = admission.quota
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Mean resource demand, not burst or deadline feasibility.
-    _r = admission.result
-    concurrent = _r.concurrent
-    call_rate = _r.call_rate
-    tokens_per_trajectory = _r.tokens_per_trajectory
-    demand = _r.demand
-    quota_share = _r.quota_share
-    arrival_ceiling = _r.arrival_ceiling
-    # At fixed goodput, admissions scale as 1/alpha; this relative drop in
-    # acceptance raises admissions to the quota ceiling.
-    acceptance_margin = _r.acceptance_margin
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(
-        abs(concurrent - (arrival * residence).to(dimensionless).magnitude) < 1e-9 and abs(concurrent - 20) < 1e-9,
-        "Little's law: one admission per minute for 20 minutes holds 20 trajectories",
-    )
-    check(calls > 0 and tokens_per_call > 0 and quota > 0 / minute, "Positive demand inputs")
-    check(0 < quota_share < 1, "This scenario fits the mean token quota only")
-    check((call_rate * minute).to(dimensionless).magnitude == 60, "Prose: opening call rate per minute")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    arrival_str = fmt((arrival * minute).to(dimensionless).magnitude, precision=0)
-    residence_str = fmt_time(residence, minute, precision=0, style="word")
-    calls_str = fmt_int(calls)
-    tokens_per_call_str = fmt_int(tokens_per_call)
-    quota_str = fmt_int((quota * minute).to(dimensionless).magnitude)
-    concurrent_str = fmt(concurrent, precision=0)
-    call_rate_str = fmt_int((call_rate * minute).to(dimensionless).magnitude)
-    tokens_per_trajectory_str = fmt_int(tokens_per_trajectory)
-    demand_str = fmt_int((demand * minute).to(dimensionless).magnitude)
-    quota_share_pct_str = fmt_percent(quota_share, precision=0, style="prose")
-    arrival_ceiling_str = fmt((arrival_ceiling * minute).to(dimensionless).magnitude, precision=2)
-    acceptance_margin_pct_str = fmt_percent(acceptance_margin, precision=0, style="prose")
-```
-
 ::: {#nbk-18-trajectory-residence-and-quota .callout-notebook title="One arrival rate, different resource demands"}
 
 **Problem**: A hypothetical fleet has a trajectory admission rate of `{python} TrajectoryCapacity.arrival_str` per minute; an admitted trajectory remains present for `{python} TrajectoryCapacity.residence_str` on average. It makes `{python} TrajectoryCapacity.calls_str` calls on average, each consuming `{python} TrajectoryCapacity.tokens_per_call_str` quota-accounted tokens on average across calls. In this scenario the provider counts input and output tokens, including cached input, toward a shared token-rate allowance of `{python} TrajectoryCapacity.quota_str` tokens per minute. What mean concurrency and token demand does this imply?
 
 **Math**: Apply @eq-vol3-trajectory-concurrency to admitted trajectories, and multiply the long-run call rate by mean tokens per call. The token average is call-weighted, not the unweighted mean of per-task averages.
 
-**Result**: Mean trajectory concurrency is `{python} TrajectoryCapacity.concurrent_str`, while the mean call arrival rate is `{python} TrajectoryCapacity.call_rate_str` calls per minute. The mean token demand is `{python} TrajectoryCapacity.tokens_per_trajectory_str` per trajectory, giving a token rate of `{python} TrajectoryCapacity.demand_str` tokens per minute and using `{python} TrajectoryCapacity.quota_share_pct_str` of the allowance. The quota alone permits a trajectory admission rate of at most `{python} TrajectoryCapacity.arrival_ceiling_str` per minute at this workload mix in the long run.
+**Result**: Mean trajectory concurrency is `{python} TrajectoryCapacity.concurrent_str`, while the mean call arrival rate is `{python} TrajectoryCapacity.call_rate_str` calls per minute. The mean token demand is `{python} TrajectoryCapacity.tokens_per_trajectory_str` per trajectory, giving a token rate of `{python} TrajectoryCapacity.demand_str` tokens per minute and using `{python} TrajectoryCapacity.quota_share_pct_str` of the allowance. The quota alone limits the trajectory admission rate to about `{python} TrajectoryCapacity.arrival_ceiling_str` per minute at this workload mix in the long run.
 
 **Systems insight**: The token quota sets the admission ceiling calculated here; concurrency, memory, sandbox, reviewer, and model-service limits still require their own checks. Holding goodput fixed, admissions scale as $1/\AcceptanceFraction$, so a relative drop in acceptance of `{python} TrajectoryCapacity.acceptance_margin_pct_str` pushes mean demand to the full allowance, leaving no headroom for bursts. A model or prompt change that lowers acceptance is therefore also a capacity change. Analyzing burst fit, deadline feasibility, and sandbox residency requires validating the quota's actual window semantics against production traces on top of these steady-state means.
 
@@ -1475,8 +1488,9 @@ Extending beyond an isolated server requires care, because correlated agent burs
 # │ Note: Scenario call count; p is the definition of a 99th percentile
 # │       (Scenarios.ThirtyCallTailExposure).
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt, fmt_int
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
 
 class TailCompounding:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1492,11 +1506,15 @@ class TailCompounding:
     check(0 < p_tail < 1 and n_calls >= 1, "Valid tail probability and call count")
     check(p_tail < p_hit < n_calls * p_tail, "Compounding exceeds one call and stays below the union bound")
     check(n_calls == 30, "Prose: marked serial horizon")
-    check(round(p_hit, 2) == 0.26, "Prose: marked probability to hundredths")
+    check(
+        math.isclose(p_hit, 1 - (1 - p_tail) ** n_calls, rel_tol=1e-9),
+        "Tail probability must match independent serial calls",
+    )
     check(p_tail == 0.01, "Prose: per-call upper one percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_calls_str = fmt_int(n_calls)
+    n_calls_math = fmt_math(n_calls_str)
     p_tail_str = fmt(p_tail, precision=2)
     p_hit_str = fmt(p_hit, precision=2)
 ```
@@ -1507,7 +1525,7 @@ class TailCompounding:
 *A one-in-a-hundred delay per call becomes routine across a long trajectory.*
 :::
 
-Mean metrics also obscure how tail latency compounds across multi-step execution. If each of $\SerialCallCount$ serial calls independently exceeds its 99th-percentile latency with probability $\CallTailProbability$, the trajectory encounters at least one such delay with probability $1-(1-\CallTailProbability)^{\SerialCallCount}$, which is the horizon compounding of @eq-vol3-horizon-compounding applied to latency rather than to correctness. For a trajectory of `{python} TailCompounding.n_calls_str` serial calls, each with tail probability `{python} TailCompounding.p_tail_str`, the probability of experiencing at least one tail delay reaches `{python} TailCompounding.p_hit_str`. This is the probability of encountering a per-call tail event, not the probability of missing a trajectory deadline; the latter requires the complete duration distribution and the declared deadline. As the serial counterpart of the fan-out straggler effect in distributed systems [@dean2013tail], this compounding means that sizing a fleet only for acceptable per-call latency still leaves end-to-end trajectories exposed to routine delays. Correlated delays, such as a shared queue that remains backlogged across successive steps, alter the exact probability without changing the operational rule, which is to provision and schedule against trajectory-level percentiles rather than per-call means (principle \ref{pri-vol3-trajectory-goodput})\index{Principle!trajectory goodput and the accepted task}.
+Mean metrics also obscure how tail latency compounds across multi-step execution. If each of $\SerialCallCount$ serial calls independently exceeds its 99th-percentile latency with probability $\CallTailProbability$, the trajectory encounters at least one such delay with probability $1-(1-\CallTailProbability)^{\SerialCallCount}$, which is the horizon compounding of @eq-vol3-horizon-compounding applied to latency rather than to correctness. For a trajectory of `{python} TailCompounding.n_calls_str` serial calls, each with tail probability `{python} TailCompounding.p_tail_str`, the probability of experiencing at least one tail delay is about `{python} TailCompounding.p_hit_str`. This is the probability of encountering a per-call tail event, not the probability of missing a trajectory deadline; the latter requires the complete duration distribution and the declared deadline. As the serial counterpart of the fan-out straggler effect in distributed systems [@dean2013tail], this compounding means that sizing a fleet only for acceptable per-call latency still leaves end-to-end trajectories exposed to routine delays. Correlated delays, such as a shared queue that remains backlogged across successive steps, alter the exact probability without changing the operational rule, which is to provision and schedule against trajectory-level percentiles rather than per-call means (principle \ref{pri-vol3-trajectory-goodput})\index{Principle!trajectory goodput and the accepted task}.
 
 ::: {.column-margin .margin-pointer}
 ↩ The parallel counterpart, an all-results barrier exposed to fan-out stragglers, is established in @sec-vol3-multiagent-hedged-requests.
@@ -2533,7 +2551,7 @@ The analysis in napkin math \ref{nbk-18-prefix-cache-dollars} shows that ideal c
 
 Maximizing cluster utilization to amortize server hardware yields diminishing economic returns once queueing effects take hold. While throughput scales linearly with load, queue wait times surge hyperbolically as utilization approaches saturation. For multi-turn agents, this latency penalty does not occur in isolation. It compounds sequentially across every turn in the trajectory.
 
-In napkin math \ref{nbk-18-sizing-queue-capacity-and-tail}, driving utilization from `{python} QueuePrice.rho_low_pct_str` to `{python} QueuePrice.rho_high_pct_str` delivers `{python} QueuePrice.throughput_gain_pct_str` more throughput, but it multiplies the mean queue wait by `{python} QueuePrice.wait_ratio_mult_str`, and a serial trajectory pays that longer wait on every step. Under the independent per-call tail model, a run of `{python} TailCompounding.n_calls_str` serial calls meets at least one call slower than its own 99th percentile with probability `{python} TailCompounding.p_hit_str`. This probability does not specify a trajectory deadline-miss rate. Near saturation, the single-server heavy-traffic approximation also predicts longer queue-delay percentiles. Correlated delays and shared serving pools require their own trajectory-level measurements. Infrastructure engineers should provision reserve headroom to satisfy end-to-end trajectory percentiles rather than optimizing for average single-call server utilization (@sec-vol3-agent-economics-capacity).
+In napkin math \ref{nbk-18-sizing-queue-capacity-and-tail}, driving utilization from `{python} QueuePrice.rho_low_pct_str` to `{python} QueuePrice.rho_high_pct_str` delivers `{python} QueuePrice.throughput_gain_pct_str` more throughput, but it multiplies the mean queue wait by `{python} QueuePrice.wait_ratio_mult_str`, and a serial trajectory pays that longer wait on every step. Under the independent per-call tail model, a run of `{python} TailCompounding.n_calls_str` serial calls meets at least one call slower than its own 99th percentile with probability about `{python} TailCompounding.p_hit_str`. This probability does not specify a trajectory deadline-miss rate. Near saturation, the single-server heavy-traffic approximation also predicts longer queue-delay percentiles. Correlated delays and shared serving pools require their own trajectory-level measurements. Infrastructure engineers should provision reserve headroom to satisfy end-to-end trajectory percentiles rather than optimizing for average single-call server utilization (@sec-vol3-agent-economics-capacity).
 
 :::
 
@@ -2650,7 +2668,7 @@ Every value in these exercises is a hypothetical problem input rather than a pri
    a. Compute $\TrajectoryAdmissionRate$, the mean session concurrency, the call arrival rate $\ArrivalRate$, $\ServingUtilization$, and the mean response per call. Decide whether the target is met.
    b. Find the largest $\ServingUtilization$ that meets the target, and the goodput it permits at $\AcceptanceFraction=0.75$.
    c. Evaluate three levers: smoothing admissions to $\InterarrivalVariationCoefficient^2=1$; smoothing plus raising acceptance to $\AcceptanceFraction=0.85$; and a second, independent endpoint that takes half the sessions with unchanged variability. State which meet the target, and what happens to $\ServingUtilization$ if acceptance instead falls to $\AcceptanceFraction=0.60$ at the same goodput.
-   d. Compute $\CostPerAcceptedTask$ and the probability that a session meets at least one per-call tail delay when each call exceeds its 99th percentile independently with probability $0.01$, and compare with a $30$-call repair trajectory. Explain why this workload's limiting constraint differs from the repair agent's, and why a design that meets a mean target can still miss a percentile target.
+   d. Compute $\CostPerAcceptedTask$ and the probability that a session meets at least one per-call tail delay when each call exceeds its 99th percentile independently with probability $0.01$, and compare with a `{python} TailCompounding.n_calls_math`-call repair trajectory. Explain why this workload's limiting constraint differs from the repair agent's, and why a design that meets a mean target can still miss a percentile target.
 
 8. **Renting or owning capacity for research fan-out (Advanced, critique and redesign).** The research agent reads $20$ input tokens per output token, and only $30$ percent of its input is billed at the cached rate because its sources vary. The API charges $\$3$ per million uncached input tokens, $\$0.30$ per million cached input tokens, and $\$15$ per million output tokens. A matched dedicated deployment costs $\DedicatedHourlyFixedCost=\$40$ per hour plus $\DedicatedVariableTokenCost=\$4$ per million output tokens, with a feasible reference output rate $\FeasibleOutputTokenRate=800$ tokens per second at the latency target. The workload runs at $\DeliveredCapacityFraction=0.6$ for $8$ hours a day and is idle otherwise.
    a. Compute $\EffectiveApiOutputTokenPrice$ per output token including its associated input, and $\BreakEvenUtilization$ from @eq-vol3-breakeven-utilization.

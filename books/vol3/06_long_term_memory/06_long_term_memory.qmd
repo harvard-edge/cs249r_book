@@ -632,9 +632,21 @@ The resource requirements of an exact scan follow directly from dimensional arit
 # │ Show: 1 FLOP/byte at FP16 vs a 20 FLOP/byte host ridge; 307.2 ms floor.
 # │ How: Hypothetical corpus; host bandwidth and peak rate from the registry.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
+import math
+from mlsysim import BYTES_FP16, Scenarios
 from mlsysim.core.units import GB, GFLOP, byte, millisecond, second
-from mlsysim.fmt import check, fmt_arithmetic_intensity, fmt_bandwidth, fmt_flop_rate, fmt_flops, fmt_int, fmt_memory, fmt_time
+from mlsysim.fmt import (
+    check,
+    fmt_arithmetic_intensity,
+    fmt_bandwidth,
+    fmt_display_math,
+    fmt_flop_rate,
+    fmt_flops,
+    fmt_int,
+    fmt_math,
+    fmt_memory,
+    fmt_time,
+)
 
 class VectorScanLatencyFloor:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -644,12 +656,14 @@ class VectorScanLatencyFloor:
     n_vectors = scenario.vectors
     d_dim = scenario.dimension
     bytes_per_val = scenario.bytes_per_value
+    fp16_bytes = BYTES_FP16.to(byte).magnitude
     n_probes = scenario.searches  # stipulated searches in one trajectory
     n_filtered = scenario.filtered_vectors  # stipulated eligible set after a selective scope filter
     t_budget = scenario.budget  # stipulated per-search latency budget
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Bytes, FLOPs, intensity, and the two time floors
+    vector_exponent = math.log10(n_vectors)
     r = scenario.result
     bw = host.memory.bandwidth
     peak = host.compute.peak_flops
@@ -665,6 +679,9 @@ class VectorScanLatencyFloor:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(footprint.to(GB).magnitude - 15.36) < 1e-9, "vector bytes")
+    check(n_vectors == 10_000_000 and vector_exponent == 7, "Prose: ten million eligible vectors")
+    check(d_dim == 768, "Prose: each vector has 768 elements")
+    check(bytes_per_val == BYTES_FP16 and fp16_bytes == 2, "Prose: each FP16 element occupies two bytes")
     check(abs(flops_total.to(GFLOP).magnitude - 15.36) < 1e-9, "scan FLOPs")
     check(abs(intensity.magnitude - 1.0) < 1e-12, "one FLOP per byte at FP16")
     check(ridge > 10 * intensity, "scan sits far below the host ridge")
@@ -681,6 +698,11 @@ class VectorScanLatencyFloor:
     n_vectors_str = fmt_int(n_vectors)
     d_dim_str = fmt_int(d_dim)
     width_str = fmt_memory(bytes_per_val, unit=byte, precision=0)
+    fp16_width_math = fmt_math(rf"\ElementStorageSize = {fmt_int(fp16_bytes)}")
+    scan_bytes_math = fmt_display_math(
+        rf"\EligibleVectorCount \EmbeddingDimension\ElementStorageSize = 10^{fmt_int(vector_exponent)}"
+        rf" \times {d_dim_str} \times {fmt_int(fp16_bytes)}\ \text{{bytes}}."
+    )
     footprint_str = fmt_memory(footprint, unit=GB, precision=2)
     work_str = fmt_flops(flops_total, unit=GFLOP, precision=2)
     intensity_str = fmt_arithmetic_intensity(intensity, precision=0)
@@ -702,9 +724,7 @@ class VectorScanLatencyFloor:
 
 **Math**: Multiply the vector count by the dimension and component width:
 
-$$
-\EligibleVectorCount \EmbeddingDimension\ElementStorageSize = 10^7 \times 768 \times 2\ \text{bytes}.
-$$
+`{python} VectorScanLatencyFloor.scan_bytes_math`
 
 The raw vectors occupy `{python} VectorScanLatencyFloor.footprint_str`. Counting two FLOPs per multiply-add gives $2\EligibleVectorCount \EmbeddingDimension$, or `{python} VectorScanLatencyFloor.work_str` per scan. Arithmetic intensity, the FLOPs performed per byte moved from memory, is therefore $2\EligibleVectorCount \EmbeddingDimension/(\EligibleVectorCount \EmbeddingDimension\ElementStorageSize) = 2/\ElementStorageSize$, which is `{python} VectorScanLatencyFloor.intensity_str` at FP16 whatever the corpus size or dimension. The reference host has a peak compute rate of `{python} VectorScanLatencyFloor.peak_str` and a memory bandwidth of `{python} VectorScanLatencyFloor.bw_str`, a ridge point of `{python} VectorScanLatencyFloor.ridge_str`, the intensity below which memory bandwidth rather than arithmetic limits the rate. The scan sits far below the ridge, so bandwidth sets its floor. Streaming the vectors takes at least `{python} VectorScanLatencyFloor.t_mem_str`, while the arithmetic alone would take `{python} VectorScanLatencyFloor.t_arith_str`. A trajectory that issues `{python} VectorScanLatencyFloor.n_probes_str` such searches spends at least `{python} VectorScanLatencyFloor.t_probes_str` moving vectors. Because the floor is linear in the eligible count, a scope filter that leaves `{python} VectorScanLatencyFloor.n_filtered_str` vectors has a streaming floor of `{python} VectorScanLatencyFloor.t_filtered_str`. A `{python} VectorScanLatencyFloor.t_budget_str` search budget sets an optimistic maximum of `{python} VectorScanLatencyFloor.n_budget_str` vectors on this host before accounting for the rest of the request.
 
@@ -743,24 +763,20 @@ $$ {#eq-vol3-pq-adc}
 
 @Eq-vol3-pq-adc transforms a bandwidth-bound $\EmbeddingDimension$-component distance computation into $\PqSubvectorCount$ single-byte reads and table lookups (the same additive decomposition replaces a $\EmbeddingDimension$-component dot product when the lookup table stores subvector inner products instead of squared distances). Because the lookup table is small enough to stay in processor cache, each scored vector costs $\PqSubvectorCount$ bytes of memory traffic instead of $\EmbeddingDimension\ElementStorageSize$, a reduction by the factor $\EmbeddingDimension\ElementStorageSize/\PqSubvectorCount$ in exactly the term that bounded the exact scan. The parameter $\ProbedCellCount$ balances recall against the number of cells scanned, while the subvector count $\PqSubvectorCount$ trades distance fidelity against bytes per code. Systems commonly recover distance accuracy by re-scoring a short candidate list against full-precision vectors stored on secondary media or remote memory. The same design scales to billions of vectors on accelerators [@johnson2019billion]. The quantization codebooks and coarse centroids, however, are calibrated on the vector distribution present during index construction. As the corpus drifts or the embedding model changes, quantization error grows until the index is retrained.
 
-::: {#fig-vol3-ivf-pq fig-env="figure" fig-pos="htb" fig-cap="**IVF-PQ Build and Query**: At build time each stored vector is split into $\PqSubvectorCount = 64$ subvectors, each replaced by the one-byte index of its nearest centroid in that subspace's codebook, and the code is appended to the inverted list of its nearest coarse cell. At query time the full-precision query selects the $\ProbedCellCount$ nearest cells, fills a table of squared distances to every subspace centroid, and scores each stored code with $\PqSubvectorCount$ table lookups. Sizes follow the 10-million-vector corpus of napkin math \ref{nbk-06-memory-bandwidth-and-latency-floor}." fig-alt="Three tiers. The top band, labeled build, shows the stored vector x of 768 FP16 dimensions as a bar of 64 subvector segments with segment j highlighted; an arrow leads down to codebook j, a row of centroid squares with one highlighted, and a second arrow labeled c j leads down to the matching cell of the code for x, a short, thin row of 64 one-byte indices, much smaller than the vector bar, whose cell j sits directly below subvector j, noted as 24 times fewer bytes than the FP16 vector. An arrow appends the code to cell C. The middle row shows inverted lists for cells 1 through 4 and cell C, each holding short code entries, with cells 3 and C shaded blue; a key swatch below the cells labels the blue shading probed: n probe nearest to q. The bottom band, labeled query, shows query q in full precision, choose cells, a lookup-table grid labeled LUT j, c of 64 by 256 squared distances with one cell highlighted per row, and score each code as the sum over j of LUT j, c j with 64 lookups and adds; an arrow labeled scan codes runs from cell C into the scoring box."}
-![](images/svg/episodic_ivf_pq.svg)
-:::
-
 ```{python}
 #| echo: false
 #| label: lego-06-ann-footprint
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ ANN INDEX FOOTPRINT
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-vol3-ann-tradeoffs and the cost line before it.
+# │ Context: @fig-vol3-ivf-pq caption, @tbl-vol3-ann-tradeoffs, and the cost line before it.
 # │ Goal: Size HNSW links and PQ codes for the exact-scan notebook's corpus.
 # │ Show: 2.56 GB of links beside 15.36 GB of vectors; 0.64 GB of codes (24x).
 # │ How: Stipulated M=32 links of 8 bytes; m=64 one-byte PQ subcodes.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import GB, KB
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_multiple
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_memory, fmt_multiple, fmt_word
 
 class AnnFootprint:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -783,26 +799,39 @@ class AnnFootprint:
     ratio = r.compression
     lut = r.lookup_table
     sub_dim = r.sub_dim
+    vectors_millions = n / 1e6
+    link_width = link_bytes.to("byte").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(d % pq_subvectors == 0, "subvectors tile the dimension")
+    check(n == VectorScanLatencyFloor.n_vectors and vectors_millions == 10, "Prose: the same ten million vectors")
+    check(link_width == 8, "Prose: eight bytes per graph link")
     check(abs(graph.to(GB).magnitude - 2.56) < 1e-9, "graph links")
     check(abs(codes.to(GB).magnitude - 0.64) < 1e-9, "PQ codes")
     check(ratio == 24, "FP16 vectors to PQ codes")
+    check(pq_subvectors == 64 and code_bytes_per_sub.to("byte").magnitude == 1, "Caption and alt: 64 one-byte subcodes")
     check(abs(lut.magnitude - 65.536) < 1e-9, "lookup table size (64 x 256 x 4 bytes)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     links_str = fmt_int(links_per_node)
     graph_str = fmt_memory(graph, unit=GB, precision=2)
+    vectors_millions_str = fmt_int(vectors_millions)
+    link_width_word_str = fmt_word(link_width)
     total_hnsw_str = fmt_memory(raw + graph, unit=GB, precision=2)
     code_str = fmt_int(pq_subvectors)
+    pq_count_math = fmt_math(rf"\PqSubvectorCount = {pq_subvectors}")
+    code_byte_word_str = fmt_word(code_bytes_per_sub.to("byte").magnitude)
     sub_dim_str = fmt_int(sub_dim)
     codes_str = fmt_memory(codes, unit=GB, precision=2)
     ratio_mult_str = fmt_multiple(ratio, precision=0)
     lut_str = fmt_memory(lut, unit=KB, precision=1)
 ```
 
-Sizing both designs for the 10-million-vector corpus of napkin math \ref{nbk-06-memory-bandwidth-and-latency-floor} shows what each one costs in memory. With `{python} AnnFootprint.links_str` eight-byte links per node, an HNSW graph adds `{python} AnnFootprint.graph_str` of edge topology to `{python} VectorScanLatencyFloor.footprint_str` of vectors. Because greedy routing traverses arbitrary graph links, memory access patterns are dominated by dependent random reads, requiring both the graph and the vectors to remain memory-resident. Product quantization with `{python} AnnFootprint.code_str` subvectors of `{python} AnnFootprint.sub_dim_str` dimensions stores `{python} AnnFootprint.codes_str` of codes, `{python} AnnFootprint.ratio_mult_str` smaller than the FP16 vectors, and its per-query lookup table occupies only `{python} AnnFootprint.lut_str`. @Tbl-vol3-ann-tradeoffs sets the three designs side by side.
+::: {#fig-vol3-ivf-pq fig-env="figure" fig-pos="htb" fig-cap="**IVF-PQ Build and Query**: At build time each stored vector is split into `{python} AnnFootprint.pq_count_math` subvectors, each replaced by the `{python} AnnFootprint.code_byte_word_str`-byte index of its nearest centroid in that subspace's codebook, and the code is appended to the inverted list of its nearest coarse cell. At query time the full-precision query selects the $\ProbedCellCount$ nearest cells, fills a table of squared distances to every subspace centroid, and scores each stored code with $\PqSubvectorCount$ table lookups. Sizes follow the 10-million-vector corpus of napkin math \ref{nbk-06-memory-bandwidth-and-latency-floor}." fig-alt="Three tiers. The top band, labeled build, shows the stored vector x of 768 FP16 dimensions as a bar of 64 subvector segments with segment j highlighted; an arrow leads down to codebook j, a row of centroid squares with one highlighted, and a second arrow labeled c j leads down to the matching cell of the code for x, a short, thin row of 64 one-byte indices, much smaller than the vector bar, whose cell j sits directly below subvector j, noted as 24 times fewer bytes than the FP16 vector. An arrow appends the code to cell C. The middle row shows inverted lists for cells 1 through 4 and cell C, each holding short code entries, with cells 3 and C shaded blue; a key swatch below the cells labels the blue shading probed: n probe nearest to q. The bottom band, labeled query, shows query q in full precision, choose cells, a lookup-table grid labeled LUT j, c of 64 by 256 squared distances with one cell highlighted per row, and score each code as the sum over j of LUT j, c j with 64 lookups and adds; an arrow labeled scan codes runs from cell C into the scoring box."}
+![](images/svg/episodic_ivf_pq.svg)
+:::
+
+Sizing both designs for the `{python} AnnFootprint.vectors_millions_str`-million-vector corpus of napkin math \ref{nbk-06-memory-bandwidth-and-latency-floor} shows what each one costs in memory. With `{python} AnnFootprint.links_str` `{python} AnnFootprint.link_width_word_str`-byte links per node, an HNSW graph adds `{python} AnnFootprint.graph_str` of edge topology to `{python} VectorScanLatencyFloor.footprint_str` of vectors. Because greedy routing traverses arbitrary graph links, memory access patterns are dominated by dependent random reads, requiring both the graph and the vectors to remain memory-resident. Product quantization with `{python} AnnFootprint.code_str` subvectors of `{python} AnnFootprint.sub_dim_str` dimensions stores `{python} AnnFootprint.codes_str` of codes, `{python} AnnFootprint.ratio_mult_str` smaller than the FP16 vectors, and its per-query lookup table occupies only `{python} AnnFootprint.lut_str`. @Tbl-vol3-ann-tradeoffs sets the three designs side by side.
 
 | **Property**                    | **Exact scan**                                  | **IVF-PQ**                                                               | **HNSW**                                                                 |
 |:--------------------------------|:------------------------------------------------|:-------------------------------------------------------------------------|:-------------------------------------------------------------------------|
@@ -852,14 +881,14 @@ A candidate absent from a given list contributes zero from that source. Increasi
 # │          candidate ID.
 # └─────────────────────────────────────────────────────────────────────────────
 from fractions import Fraction
-from mlsysim.fmt import check, fmt_int, fmt_ratio
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_ratio
+from mlsysim.physics import RRF_RANK_OFFSET
 
 class HybridRankFusion:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Assumed input ranks, not measurements of either retriever's quality.
-    k = 60
-    lexical = {"B": 1, "A": 2, "D": 3}
-    dense = {"C": 1, "A": 2, "E": 3}
+    k = RRF_RANK_OFFSET  # @cormack2009reciprocal (registry): RRF rank offset
+    lexical = {"B": 1, "A": 2, "D": 3}  # scenario assumption: lexical ranks for the repair query
+    dense = {"C": 1, "A": 2, "E": 3}  # scenario assumption: dense ranks for the repair query
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Missing candidates contribute zero.
@@ -874,6 +903,7 @@ class HybridRankFusion:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Check agreement benefit and explicitly deterministic tied pairs.
+    check(k == 60, "Prose: rank fusion uses a smoothing constant of 60")
     check(scores["A"] == Fraction(1, 31), "two second-place contributions")
     check(scores["B"] == scores["C"], "first-place tie")
     check(scores["D"] == scores["E"], "third-place tie")
@@ -884,6 +914,15 @@ class HybridRankFusion:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Derived scores and final positions feed the table directly.
     k_str = fmt_int(k)
+    smoothing_math = fmt_math(rf"\RankFusionSmoothingConstant = {k_str}")
+    a_lexical_rank_str = fmt_int(lexical["A"])
+    a_dense_rank_str = fmt_int(dense["A"])
+    b_lexical_rank_str = fmt_int(lexical["B"])
+    c_dense_rank_str = fmt_int(dense["C"])
+    d_lexical_rank_str = fmt_int(lexical["D"])
+    e_dense_rank_str = fmt_int(dense["E"])
+    a_terms_math = fmt_math(rf"1/({k_str}+{a_lexical_rank_str}) + 1/({k_str}+{a_dense_rank_str})")
+    b_term_math = fmt_math(rf"1/({k_str}+{b_lexical_rank_str})")
     a_score_str = fmt_ratio(float(scores["A"]), precision=5)
     b_score_str = fmt_ratio(float(scores["B"]), precision=5)
     c_score_str = fmt_ratio(float(scores["C"]), precision=5)
@@ -896,15 +935,15 @@ class HybridRankFusion:
     e_rank_str = fmt_int(fused_ranks["E"])
 ```
 
-To see how RRF rewards consensus across divergent retrieval mechanisms, consider an illustrative repair query evaluated on the authorized `r18` snapshot. Let A be the return-and-notify implementation span, B the reproducer test, and C, D, and E three additional candidate records. Suppose lexical search produces the ranking B, A, D, while dense retrieval produces C, A, E. With the standard choice $\RankFusionSmoothingConstant =$ `{python} HybridRankFusion.k_str`, @eq-vol3-reciprocal-rank-fusion assigns candidate A two second-place contributions, $1/(60+2) + 1/(60+2)$, whereas candidate B receives only a single first-place contribution of $1/(60+1)$. Summing every candidate's contributions in @tbl-vol3-rrf-scoring puts candidate A at the top fused rank on consensus across both retrieval paths, even though neither individual retriever ranked it first.
+To see how RRF rewards consensus across divergent retrieval mechanisms, consider an illustrative repair query evaluated on the authorized `r18` snapshot. Let A be the return-and-notify implementation span, B the reproducer test, and C, D, and E three additional candidate records. Suppose lexical search produces the ranking B, A, D, while dense retrieval produces C, A, E. With the standard choice $\RankFusionSmoothingConstant =$ `{python} HybridRankFusion.k_str`, @eq-vol3-reciprocal-rank-fusion assigns candidate A two second-place contributions, `{python} HybridRankFusion.a_terms_math`, whereas candidate B receives only a single first-place contribution of `{python} HybridRankFusion.b_term_math`. Summing every candidate's contributions in @tbl-vol3-rrf-scoring puts candidate A at the top fused rank on consensus across both retrieval paths, even though neither individual retriever ranked it first.
 
-| Candidate | Lexical rank | Dense rank |                               RRF score |                         Fused position |
-|:----------|-------------:|-----------:|----------------------------------------:|---------------------------------------:|
-| A         |            2 |          2 | `{python} HybridRankFusion.a_score_str` | `{python} HybridRankFusion.a_rank_str` |
-| B         |            1 |          — | `{python} HybridRankFusion.b_score_str` | `{python} HybridRankFusion.b_rank_str` |
-| C         |            — |          1 | `{python} HybridRankFusion.c_score_str` | `{python} HybridRankFusion.c_rank_str` |
-| D         |            3 |          — | `{python} HybridRankFusion.d_score_str` | `{python} HybridRankFusion.d_rank_str` |
-| E         |            — |          3 | `{python} HybridRankFusion.e_score_str` | `{python} HybridRankFusion.e_rank_str` |
+| Candidate |                                   Lexical rank |                                   Dense rank |                               RRF score |                         Fused position |
+|:----------|-----------------------------------------------:|---------------------------------------------:|----------------------------------------:|---------------------------------------:|
+| A         | `{python} HybridRankFusion.a_lexical_rank_str` | `{python} HybridRankFusion.a_dense_rank_str` | `{python} HybridRankFusion.a_score_str` | `{python} HybridRankFusion.a_rank_str` |
+| B         | `{python} HybridRankFusion.b_lexical_rank_str` |                                            — | `{python} HybridRankFusion.b_score_str` | `{python} HybridRankFusion.b_rank_str` |
+| C         |                                              — | `{python} HybridRankFusion.c_dense_rank_str` | `{python} HybridRankFusion.c_score_str` | `{python} HybridRankFusion.c_rank_str` |
+| D         | `{python} HybridRankFusion.d_lexical_rank_str` |                                            — | `{python} HybridRankFusion.d_score_str` | `{python} HybridRankFusion.d_rank_str` |
+| E         |                                              — | `{python} HybridRankFusion.e_dense_rank_str` | `{python} HybridRankFusion.e_score_str` | `{python} HybridRankFusion.e_rank_str` |
 
 : **Fusion of hypothetical candidate rankings**: A benefits from appearing in both lists. A dash means absence from that truncated list and contributes zero. Equal scores are ordered by candidate ID, not by inferred relevance. {#tbl-vol3-rrf-scoring}
 
@@ -1004,7 +1043,7 @@ Depth, more than node size, decides whether a neighborhood fits the context budg
 # │          budget (Scenarios.TypedTraversalDepthThree).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt_int
+from mlsysim.fmt import check, fmt_int, fmt_math
 
 class GraphNeighborhoodExpansion:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1020,6 +1059,10 @@ class GraphNeighborhoodExpansion:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Integer token accounting
+    levels = depth + 1
+    seed = children**0
+    second_level = children**2
+    leaves = children**depth
     r = scenario.result
     allowance = r.allowance
     nodes = r.nodes
@@ -1032,6 +1075,9 @@ class GraphNeighborhoodExpansion:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(allowance == 6_144, "Match the chapter's retrieval allowance")
     check(nodes == 40 and required == 7_300, "Include seed and every level")
+    check(children == 3 and levels == 4, "Prose: three children per internal node across four levels")
+    check((seed, second_level, leaves) == (1, 9, 27), "Prose: seed, second level and leaf counts")
+    check(edge_envelope_tokens == 100 and node_tokens == 180, "Prose: reserve 100 tokens and charge 180 per node")
     check(fit == 33 and packed <= allowance, "Packing must fit")
     check(packed + node_tokens > allowance, "One more complete node cannot fit")
     check(required > allowance, "Full neighborhood exceeds the payload budget")
@@ -1049,6 +1095,11 @@ class GraphNeighborhoodExpansion:
     shallow_depth_str = fmt_int(depth - 1)
     shallow_nodes_str = fmt_int(shallow_nodes)
     shallow_required_str = fmt_int(shallow_required)
+    geometric_sum_math = fmt_math(
+        rf"{fmt_int(seed)} + {children_str} + {fmt_int(second_level)} + {fmt_int(leaves)}"
+        rf" = ({children_str}^{{{fmt_int(levels)}}}-1)/({children_str}-1) ="
+    )
+    packing_math = fmt_math(rf"\lfloor({allowance_str.replace(',', '{,}')} - {edge_tokens_str})/{node_tokens_str}\rfloor =")
 ```
 
 ::: {#nbk-06-graph-neighborhood-expansion-vs-context .callout-notebook title="Graph expansion and the evidence budget"}
@@ -1057,7 +1108,7 @@ class GraphNeighborhoodExpansion:
 
 **Variables**: Suppose the neighborhood is a tree with exactly `{python} GraphNeighborhoodExpansion.children_str` children per internal node, explored through depth `{python} GraphNeighborhoodExpansion.depth_str`, with the seed at depth zero and no repeated nodes. Each complete node record occupies `{python} GraphNeighborhoodExpansion.node_tokens_str` serialized tokens, including its local provenance. Reserve `{python} GraphNeighborhoodExpansion.edge_tokens_str` tokens total for edge descriptions and the result envelope. All counts are hypothetical fixed serialization sizes.
 
-**Math**: Counting the seed and all levels gives the geometric sum $1 + 3 + 9 + 27 = (3^{4}-1)/(3-1) =$ `{python} GraphNeighborhoodExpansion.nodes_str` nodes. With more than one child per internal node, the general count is $(\text{children}^{\text{depth}+1}-1)/(\text{children}-1)$. With one child, the count is the depth plus one. Staging the example requires `{python} GraphNeighborhoodExpansion.nodes_str` $\times$ `{python} GraphNeighborhoodExpansion.node_tokens_str` $+$ `{python} GraphNeighborhoodExpansion.edge_tokens_str` $=$ `{python} GraphNeighborhoodExpansion.required_str` tokens, exceeding the allowance. With the same envelope reservation, the maximum number of complete equal-sized nodes is $\lfloor(6{,}144 - 100)/180\rfloor =$ `{python} GraphNeighborhoodExpansion.fit_str`.
+**Math**: Counting the seed and all levels gives the geometric sum `{python} GraphNeighborhoodExpansion.geometric_sum_math` `{python} GraphNeighborhoodExpansion.nodes_str` nodes. With more than one child per internal node, the general count is $(\text{children}^{\text{depth}+1}-1)/(\text{children}-1)$. With one child, the count is the depth plus one. Staging the example requires `{python} GraphNeighborhoodExpansion.nodes_str` $\times$ `{python} GraphNeighborhoodExpansion.node_tokens_str` $+$ `{python} GraphNeighborhoodExpansion.edge_tokens_str` $=$ `{python} GraphNeighborhoodExpansion.required_str` tokens, exceeding the allowance. With the same envelope reservation, the maximum number of complete equal-sized nodes is `{python} GraphNeighborhoodExpansion.packing_math` `{python} GraphNeighborhoodExpansion.fit_str`.
 
 Stopping one level earlier, at depth `{python} GraphNeighborhoodExpansion.shallow_depth_str`, stages all `{python} GraphNeighborhoodExpansion.shallow_nodes_str` nodes in `{python} GraphNeighborhoodExpansion.shallow_required_str` tokens.
 
@@ -1722,7 +1773,7 @@ Every quantity in these exercises is a hypothetical given chosen for round arith
 (c) The task owner wants 13 records staged. Metadata cannot be dropped, because the version labels are what let the model tell `r17` from `r18`. What is the largest body excerpt per record that meets the request?
 (d) Two more tool results adding 512 tokens of other input arrive before the call. How many complete records fit now, and which reservation should the runtime recompute before dispatch?
 
-**2. Where the exact scan stops paying (Basic).** A tenant's store holds $\EligibleVectorCount = 2{,}000{,}000$ vectors of dimension $\EmbeddingDimension = 1{,}024$ in FP16 ($\ElementStorageSize = 2$ bytes). The host sustains 100 GB/s of memory bandwidth and 2 TFLOP/s of peak arithmetic, and each search has a 5 ms latency budget.
+**2. Where the exact scan stops paying (Basic).** A tenant's store holds $\EligibleVectorCount = 2{,}000{,}000$ vectors of dimension $\EmbeddingDimension = 1{,}024$ in FP16 (`{python} VectorScanLatencyFloor.fp16_width_math` bytes). The host sustains 100 GB/s of memory bandwidth and 2 TFLOP/s of peak arithmetic, and each search has a 5 ms latency budget.
 
 (a) Compute the bytes, FLOPs, and arithmetic intensity of one exact scan, and compare the intensity with the host's ridge point.
 (b) What is the bandwidth floor for one full scan, and what optimistic eligible-vector ceiling does that floor set under the budget?
@@ -1731,9 +1782,9 @@ Every quantity in these exercises is a hypothetical given chosen for round arith
 
 **3. How much agreement buys (Basic).** Lexical search returns P, Q, R, S in that order, and dense search returns S, T, P, U. Every candidate is fully scoped to the same `r18` snapshot, ties break by candidate identifier, and the runtime stages three records.
 
-(a) With $\RankFusionSmoothingConstant = 60$, compute every fused score with @eq-vol3-reciprocal-rank-fusion and the staged set.
-(b) Find the largest rank $\FusionInputRank$ at which a candidate appearing at rank $\FusionInputRank$ in both lists still outscores a candidate at rank 1 in only one list, for $\RankFusionSmoothingConstant = 60$ and for $\RankFusionSmoothingConstant = 1$.
-(c) Candidate Q is the reproducer test the agent must read. Is there any positive $\RankFusionSmoothingConstant$ at which Q outranks P? How does Q reach the staged set at $\RankFusionSmoothingConstant = 60$, and what should the runtime do instead of relying on that?
+(a) With `{python} HybridRankFusion.smoothing_math`, compute every fused score with @eq-vol3-reciprocal-rank-fusion and the staged set.
+(b) Find the largest rank $\FusionInputRank$ at which a candidate appearing at rank $\FusionInputRank$ in both lists still outscores a candidate at rank 1 in only one list, for `{python} HybridRankFusion.smoothing_math` and for $\RankFusionSmoothingConstant = 1$.
+(c) Candidate Q is the reproducer test the agent must read. Is there any positive $\RankFusionSmoothingConstant$ at which Q outranks P? How does Q reach the staged set at `{python} HybridRankFusion.smoothing_math`, and what should the runtime do instead of relying on that?
 
 **4. How much the task names (Intermediate).** Transfer the choice of retrieval policy (@sec-vol3-long-term-memory-agentic-retrieval) to the research agent, whose store holds notes distilled from fetched pages. Every model round takes 4 s, and retrieval operations are fast enough to ignore. Each note serializes to 600 tokens with its metadata, the retrieval allowance is 6,144 tokens, and everything retrieved stays in context until the answer. Three policies are available. A *direct read* stages exactly the records the task names, with no extra round. *Pre-staging* stages the top 8 ranked notes before the first call; when that set lacks needed evidence, the model falls back to probing for what is missing. A *model-directed probe* costs one model round and returns 2 notes. Every policy ends with one answer round. Three tasks arrive:
 

@@ -1491,6 +1491,19 @@ ENERGY_HIERARCHY_CONVENTIONS = _conv(
     notes="Order-of-magnitude teaching figures; effective system-level energy, consistent with the Horowitz (2014) energy trend.",
 )
 
+AMBA_AXI4_SPEC = _ds(
+    "prov:amba-axi4-spec",
+    "Arm AMBA AXI and ACE Protocol Specification (IHI 0022): AXI4 INCR bursts of "
+    "1 to 256 transfers (AxLEN + 1); a burst must not cross a 4 KB address boundary",
+    "https://developer.arm.com/documentation/ihi0022/latest",
+    verified="2026-12-20",
+    notes=(
+        "Confirmed 2026-12-20 against secondary sources quoting the specification "
+        "(Arm Community forum thread 8138; ZipCPU, AXI address limits, 2020); the Arm "
+        "document itself was not read directly."
+    ),
+)
+
 LPDDR5_6400_TIMINGS = _ds(
     "prov:lpddr5-6400-timings",
     "JEDEC JESD209-5C LPDDR5-6400 timings as encoded in the Ramulator 2.0 "
@@ -1498,6 +1511,9 @@ LPDDR5_6400_TIMINGS = _ds(
     "https://github.com/CMU-SAFARI/ramulator2/blob/main/python/ramulator/dram/lpddr5.py",
     verified="2026-09-29",
     notes=(
+        "Bank organization (added 2026-12-20): bank-group mode has 4 bank groups of 4 "
+        "banks, the 8-bank mode 8 banks (Synopsys, Key Features Designers Should Know "
+        "About LPDDR5; Steiner et al. 2022, MEMSYS, doi 10.1145/3565053.3565062). "
         "Checked at ramulator2 main 72427a1bba (2026-09-02). BG mode, CKR 4:1: "
         "t_RCD = t_RP(per bank) = 15 x 1.25 ns = 18.75 ns. The JEDEC standard is "
         "not read directly (jedec.org access), so the values rest on the "

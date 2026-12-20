@@ -669,13 +669,16 @@ Without that private-snapshot separation, operating multiple agents within a sin
 # │      (Scenarios.ThousandFileSharedWrites).
 # │ Note: Hypothetical repository and write-set sizes, not measured workloads.
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt_int, fmt_percent
+from mlsysim.core.units import DAYS_PER_YEAR
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_percent, fmt_word
 
 class WriteCollision:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Hypothetical repository and write sets
     workspace = Scenarios.ThousandFileSharedWrites
+    birthday_days = DAYS_PER_YEAR
     files = workspace.files
     writes_per_worker = workspace.writes_per_worker
     small_fleet = workspace.small_fleet
@@ -689,6 +692,11 @@ class WriteCollision:
     small_collision = workspace.collision[small_fleet]
     large_collision = workspace.collision[large_fleet]
     even_odds_fleet = workspace.even_odds_fleet
+    # First group with at most even odds of all birthdays being distinct.
+    for birthday_people in range(2, birthday_days + 1):
+        if 2 * math.perm(birthday_days, birthday_people) <= birthday_days**birthday_people:
+            break
+    birthday_tens, birthday_ones = divmod(birthday_people, 10)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Prose claims
@@ -697,9 +705,14 @@ class WriteCollision:
     check(0.09 < small_collision < 0.11, "Two workers collide about one time in ten")
     check(large_collision > 0.9, "Eight workers collide with high probability")
     check(even_odds_fleet == 5, "Five workers first exceed even odds")
+    check(birthday_days == 365, "Prose: The birthday problem uses a non-leap year")
+    check(birthday_people == 23, "Prose: Twenty-three people first reach even odds of a shared birthday")
     check(max_fleet == 16, "Prose: Shared-write axis ends at sixteen workers")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    birthday_days_str = fmt_int(birthday_days)
+    birthday_people_word_str = MarkdownStr(f"{fmt_word(10 * birthday_tens)}-{fmt_word(birthday_ones)}")
+    even_odds_fleet_word_str = fmt_word(even_odds_fleet)
     files_str = fmt_int(files)
     writes_str = fmt_int(writes_per_worker)
     small_fleet_str = fmt_int(small_fleet)
@@ -713,7 +726,7 @@ class WriteCollision:
 ::: {.column-margin}
 ![](images/svg/vol3_multi_agent_write_collision.svg){width="100%" fig-alt="A rising S-shaped curve of shared-write probability against fleet size from 1 to 16 workers, crossing a dashed even-odds line, with a red dot labeled 5 workers."}
 
-*With ten uniform writes per worker in a 1,000-file repository, shared writes pass even odds at five workers.*
+*With ten uniform writes per worker in a 1,000-file repository, shared writes pass even odds at `{python} WriteCollision.even_odds_fleet_word_str` workers.*
 :::
 
 These collisions manifest surprisingly early as agent concurrency grows. Suppose a repository contains $\RepositoryFileCount$ files and each of $\WorkerCount$ workers modifies $\WorkerWrittenFileCount$ distinct files, chosen uniformly and independently at random. Worker $\EarlierWorkerCount+1$ avoids overlapping with all preceding workers only if it selects its $\WorkerWrittenFileCount$ files exclusively from the $\RepositoryFileCount-\EarlierWorkerCount \WorkerWrittenFileCount$ files that earlier workers left untouched. The probability that all $\WorkerCount$ write sets remain pairwise disjoint is therefore
@@ -724,7 +737,7 @@ $$ {#eq-vol3-multiagent-write-collision}
 
 @Eq-vol3-multiagent-write-collision is the birthday bound[^fn-birthday-bound-collision] generalized to multi-file write sets. When $\WorkerWrittenFileCount$ is small relative to $\RepositoryFileCount$, each of the $\WorkerCount(\WorkerCount-1)/2$ worker pairs compares $\WorkerWrittenFileCount^2$ file choices against the $\RepositoryFileCount$ repository files, so the exponent grows quadratically with both the worker count $\WorkerCount$ and the write-set size $\WorkerWrittenFileCount$. Because the exponent scales with the number of worker pairs rather than linearly with the worker count, collision odds mount rapidly. In a hypothetical repository of `{python} WriteCollision.files_str` files where each worker touches `{python} WriteCollision.writes_str` files, even `{python} WriteCollision.small_fleet_str` concurrent workers collide with probability `{python} WriteCollision.small_collision_pct_str`. At `{python} WriteCollision.even_odds_fleet_str` workers, a write collision becomes more likely than not, and scaling to `{python} WriteCollision.large_fleet_str` workers drives the collision probability to `{python} WriteCollision.large_collision_pct_str`. Uniform random access is an illustrative baseline that understates risk when writes cluster, because actual agent modifications concentrate around package manifests, central routing tables, and shared configuration files. Rigorous workspace isolation is therefore an architectural prerequisite for multi-agent coordination, rather than a performance tuning knob reserved for large worker pools.
 
-[^fn-birthday-bound-collision]: **Birthday Bound**\index{Birthday bound!write collisions}: The classical birthday problem calculates the number of people required before two share a birthday. The answer, twenty-three people for even odds across 365 days, often surprises newcomers because the number of potential pairs grows quadratically with group size. Systems designers exploit this same relation to size hash tables and cryptographic identifiers. In multi-agent execution, each worker represents an individual and the repository files represent the calendar, with collision probability amplified because each worker samples $\WorkerWrittenFileCount$ distinct files simultaneously rather than a single day.
+[^fn-birthday-bound-collision]: **Birthday Bound**\index{Birthday bound!write collisions}: The classical birthday problem calculates the number of people required before two share a birthday. The answer, `{python} WriteCollision.birthday_people_word_str` people for even odds across `{python} WriteCollision.birthday_days_str` days, often surprises newcomers because the number of potential pairs grows quadratically with group size. Systems designers exploit this same relation to size hash tables and cryptographic identifiers. In multi-agent execution, each worker represents an individual and the repository files represent the calendar, with collision probability amplified because each worker samples $\WorkerWrittenFileCount$ distinct files simultaneously rather than a single day.
 
 Providing each worker with an isolated workspace establishes a stable snapshot baseline and an unshared scratchpad for local modifications. When a worker finishes, the runtime therefore receives an immutable candidate artifact (identified by a cryptographic commit hash) rather than a reference to a mutable filesystem directory. Runtimes implement this isolation through two main mechanisms. Linked Git worktrees allocate a dedicated working tree, index, and `HEAD` pointer for each agent while sharing underlying object storage in `.git/objects`. Copy-on-write filesystems provide block-level cloning and zero-copy snapshots governed by runtime pooling lifecycles and reset contracts.
 
@@ -866,8 +879,6 @@ where $\mathrm{B}$ denotes the beta function. A stipulated marginal error rate a
 
 ::: {#nbk-17-the-illusion-of-independence-in .callout-notebook title="What the joint error model changes"}
 
-**Problem**: Five reviewers assess known-invalid candidates, each with marginal false-approval probability $\MarginalFalseApprovalProbability=0.20$. How often does a majority falsely approve if their errors are independent, and how often under the beta mixture at $\CorrelationCoefficient=0.40$?
-
 ```{python}
 #| echo: false
 #| label: calc-vol3-review-correlation
@@ -887,7 +898,7 @@ where $\mathrm{B}$ denotes the beta function. A stipulated marginal error rate a
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt_int, fmt_percent
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_percent, fmt_word
 from mlsysim.physics import calc_beta_binomial_pmf
 
 class ReviewCorrelation:
@@ -905,6 +916,7 @@ class ReviewCorrelation:
     majority_threshold = reviewers // 2 + 1  # smallest strict majority of the panel
     independent_majority = panel.independent_majority(reviewers)
     mixture_majority = panel.correlated_majority(reviewers)
+    unanimous_ratio = mixture[-1] / independent[-1]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(isinstance(reviewers, int) and reviewers > 0 and reviewers % 2 == 1, "positive odd reviewer count")
@@ -921,27 +933,43 @@ class ReviewCorrelation:
         majority_threshold == 3 and math.isclose(independent_majority, sum(independent[majority_threshold:])),
         "Prose: majority false approval sums the masses for three or more approvals",
     )
-    check(round(failure_p, 2) == 0.20, "Prose: Marginal error displays as twenty percent")
-    check(round(rho, 2) == 0.40, "Prose: Mixture correlation displays as four tenths")
+    check(reviewers == 5, "Prose: Five reviewers assess each candidate")
+    check(math.isclose(failure_p, 0.20), "Prose: Marginal error displays as twenty percent")
+    check(math.isclose(rho, 0.40), "Prose: Mixture correlation displays as four tenths")
+    check(math.isclose(independent_majority, 0.05792000000000003), "Caption: Independent majority probability changed")
+    check(math.isclose(mixture_majority, 0.16675657142857142), "Caption: Mixture majority probability changed")
+    check(math.isclose(independent[-1], 0.0003200000000000001), "Prose: Independent unanimity probability changed")
+    check(math.isclose(mixture[-1], 0.039183238095238104), "Prose: Mixture unanimity probability changed")
+    check(math.isclose(unanimous_ratio, 122.44761904761904), "Prose: Unanimous false approval ratio changed")
     check(
         2 * (mixture_majority - independent_majority) > failure_p - independent_majority,
         "Prose: Correlation removes over half the independent voting benefit",
     )
-    check(round(100 * mixture[0]) == 57, "Prose: Zero approvals round to fifty-seven percent")
+    check(math.isclose(mixture[0], 0.5679786666666667), "Prose: Zero approvals round to fifty-seven percent")
     check(mixture[0] > max(independent + mixture[1:]), "Prose: Zero approvals under the mixture uniquely lead both series")
-    check(all(a > b for a, b in zip(mixture[3:], independent[3:])), "Prose: Each majority bin exceeds its independent counterpart")
+    check(
+        all(a > b for a, b in zip(mixture[majority_threshold:], independent[majority_threshold:])),
+        "Prose: Each majority bin exceeds its independent counterpart",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    reviewers_word_str = fmt_word(reviewers)
+    reviewers_initial_str = fmt_word(reviewers, capitalize=True)
+    majority_threshold_word_str = fmt_word(majority_threshold)
+    failure_p_math = fmt_math(rf"\MarginalFalseApprovalProbability={fmt(failure_p, precision=2, commas=False)}")
+    rho_math = fmt_math(rf"\CorrelationCoefficient={fmt(rho, precision=2, commas=False)}")
     # Percentages used below, with precision matching the comparison.
     failure_p_pct_str = fmt_percent(failure_p, precision=0, style="prose")
     independent_majority_pct_str = fmt_percent(independent_majority, precision=2, style="prose")
     mixture_majority_pct_str = fmt_percent(mixture_majority, precision=2, style="prose")
     independent_unanimous_pct_str = fmt_percent(independent[-1], precision=3, style="prose")
     mixture_unanimous_pct_str = fmt_percent(mixture[-1], precision=2, style="prose")
-    unanimous_ratio_str = fmt_int(round(mixture[-1] / independent[-1]))
+    unanimous_ratio_str = fmt_int(unanimous_ratio)
 ```
 
-**Math**: Summing the binomial masses for three or more false approvals gives `{python} ReviewCorrelation.independent_majority_pct_str` under independent errors. The beta-binomial masses with $\PropensityPriorApprovalShape=\MarginalFalseApprovalProbability(\CorrelationCoefficient^{-1}-1)$ and $\PropensityPriorRejectionShape=(1-\MarginalFalseApprovalProbability)(\CorrelationCoefficient^{-1}-1)$ give `{python} ReviewCorrelation.mixture_majority_pct_str`. Unanimous false approval changes from `{python} ReviewCorrelation.independent_unanimous_pct_str` to `{python} ReviewCorrelation.mixture_unanimous_pct_str`.
+**Problem**: `{python} ReviewCorrelation.reviewers_initial_str` reviewers assess known-invalid candidates, each with marginal false-approval probability `{python} ReviewCorrelation.failure_p_math`. How often does a majority falsely approve if their errors are independent, and how often under the beta mixture at `{python} ReviewCorrelation.rho_math`?
+
+**Math**: Summing the binomial masses for `{python} ReviewCorrelation.majority_threshold_word_str` or more false approvals gives about `{python} ReviewCorrelation.independent_majority_pct_str` under independent errors. The beta-binomial masses with $\PropensityPriorApprovalShape=\MarginalFalseApprovalProbability(\CorrelationCoefficient^{-1}-1)$ and $\PropensityPriorRejectionShape=(1-\MarginalFalseApprovalProbability)(\CorrelationCoefficient^{-1}-1)$ give about `{python} ReviewCorrelation.mixture_majority_pct_str`. Unanimous false approval changes from `{python} ReviewCorrelation.independent_unanimous_pct_str` to about `{python} ReviewCorrelation.mixture_unanimous_pct_str`.
 
 **Systems insight**: At the same marginal error rate, positive correlation erases most of the reliability gains expected from voting. The mixture's majority improves only slightly on a single reviewer's marginal rate $\MarginalFalseApprovalProbability$, and a unanimous false approval is about `{python} ReviewCorrelation.unanimous_ratio_str` times as likely as independence predicts. Before adding reviewers to an ensemble, estimate $\CorrelationCoefficient$ empirically on known-invalid candidates. When correlation is high, spending additional token budget on more reviewers of the same type yields diminishing returns. That budget is better spent on independent, deterministic validation checks. These calculations condition on the candidate being invalid; the overall probability that an approved candidate is invalid also depends on the prevalence of invalid candidates in the workload.
 
@@ -964,7 +992,8 @@ class ReviewCorrelation:
 # │      incomplete beta mass of the propensity above 1/2.
 # │ Note: Reads ReviewCorrelation (calc-vol3-review-correlation) inputs only.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_int, fmt_percent
+import math
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_word
 
 class ReviewFloor:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -979,18 +1008,24 @@ class ReviewFloor:
     independent_large = panel.independent_majority(large_ensemble)
     mixture_large = panel.correlated_majority(large_ensemble)
     floor = panel.floor
+    additional_reviewers = large_ensemble - panel.reviewers
     committee_scale = large_ensemble / panel.reviewers  # review spend scales with panel size at fixed per-review cost
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Prose claims
     check(abs(ReviewCorrelation.mixture_majority - 0.1668) < 0.001, "Notebook majority value changed")
-    check(0.1490 < floor < 0.1500, "Floor P(Q > 1/2) drifted")
+    check(math.isclose(floor, 0.14954198547113096), "Floor P(Q > 1/2) drifted")
     check(floor < mixture_large < ReviewCorrelation.mixture_majority, "Mixture tail must decline toward the floor")
+    check(math.isclose(independent_large, 0.0042397497098240035, rel_tol=1e-9), "Expanded panel independent_large probability changed")
+    check(math.isclose(mixture_large, 0.15598346500626661, rel_tol=1e-9), "Expanded panel mixture_large probability changed")
     check(independent_large < 0.01, "Independent majority error must be small at this size")
+    check(large_ensemble == 15, "Prose: The expanded committee has fifteen reviewers")
+    check(additional_reviewers == 10, "Prose: The budget adds ten reviewers")
     check(panel.reviewers == 5 and committee_scale == 3, "Prose: tripling the committee from five reviewers triples review spend")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     large_ensemble_str = fmt_int(large_ensemble)
+    additional_reviewers_word_str = fmt_word(additional_reviewers)
     independent_large_pct_str = fmt_percent(independent_large, precision=2, style="prose")
     mixture_large_pct_str = fmt_percent(mixture_large, precision=1, style="prose")
     floor_pct_str = fmt_percent(floor, precision=1, style="prose")
@@ -998,9 +1033,9 @@ class ReviewFloor:
 
 The mixture model also bounds what ensemble scaling can achieve. Conditional on a candidate's propensity $\FalseApprovalPropensity$, the weak law of large numbers implies that the fraction of reviewers falsely approving converges to $\FalseApprovalPropensity$ as the ensemble grows. An arbitrarily large majority vote therefore falsely approves precisely those candidates with $\FalseApprovalPropensity>1/2$. Rather than decaying toward zero, majority false approval approaches a nonzero asymptotic floor at $\Pr(\FalseApprovalPropensity>1/2)$.
 
-Under the parameters modeled in napkin math \ref{nbk-17-the-illusion-of-independence-in}, that floor is `{python} ReviewFloor.floor_pct_str`. At `{python} ReviewFloor.large_ensemble_str` reviewers, independent errors would reduce majority false approvals to `{python} ReviewFloor.independent_large_pct_str`, whereas the beta mixture leaves the error rate stalled at `{python} ReviewFloor.mixture_large_pct_str`. In @fig-vol3-correlated-ensemble-failure the independent curve keeps falling toward zero while the mixture curve flattens just above the floor. At five reviewers the mixture moves probability to the extremes, so a candidate is approved by no one or by a majority far more often than independence predicts. Tripling the committee from five to `{python} ReviewFloor.large_ensemble_str` reviewers of the same kind triples review spend yet lowers majority false approval only from `{python} ReviewCorrelation.mixture_majority_pct_str` to `{python} ReviewFloor.mixture_large_pct_str`, because the remaining errors concentrate on candidates that every such model finds difficult.
+Under the parameters modeled in napkin math \ref{nbk-17-the-illusion-of-independence-in}, that floor is about `{python} ReviewFloor.floor_pct_str`. At `{python} ReviewFloor.large_ensemble_str` reviewers, independent errors would reduce majority false approvals to about `{python} ReviewFloor.independent_large_pct_str`, whereas the beta mixture leaves the error rate stalled at about `{python} ReviewFloor.mixture_large_pct_str`. In @fig-vol3-correlated-ensemble-failure the independent curve keeps falling toward zero while the mixture curve flattens just above the floor. At `{python} ReviewCorrelation.reviewers_word_str` reviewers the mixture moves probability to the extremes, so a candidate is approved by no one or by a majority far more often than independence predicts. Tripling the committee from `{python} ReviewCorrelation.reviewers_word_str` to `{python} ReviewFloor.large_ensemble_str` reviewers of the same kind triples review spend yet lowers majority false approval only from about `{python} ReviewCorrelation.mixture_majority_pct_str` to about `{python} ReviewFloor.mixture_large_pct_str`, because the remaining errors concentrate on candidates that every such model finds difficult.
 
-::: {#fig-vol3-correlated-ensemble-failure fig-env="figure" fig-pos="htb" fig-cap="**Majority Review Under an Assumed Error Mixture**: Every reviewer has the same false-approval rate, $\MarginalFalseApprovalProbability=0.20$. With independent errors (a), majority false approval at five reviewers (open markers) is `{python} ReviewCorrelation.independent_majority_pct_str` and keeps falling as reviewers are added. Under the beta mixture with $\CorrelationCoefficient=0.40$ it is `{python} ReviewCorrelation.mixture_majority_pct_str` and levels off toward the floor $\Pr(\FalseApprovalPropensity>1/2)$ of `{python} ReviewFloor.floor_pct_str`. At five reviewers (b), the mixture shifts probability toward the extremes, so a candidate is either approved by no one or approved by a majority far more often than independence predicts. The curves follow from an assumed beta mixture, not a measured law of model ensembles." fig-alt="Two panels. Panel a: line chart of majority false approval, 0 to 25 percent, against odd reviewer counts 1 to 15. The solid gray independent-errors line falls from 20 percent toward zero; the dashed red beta-mixture line, rho 0.40, falls only slightly and flattens just above a dotted red floor line near 15 percent labeled Pr of Q greater than one half. The five-reviewer points are open markers. Panel b: grouped bars for 0 to 5 reviewers approving an invalid candidate among five, solid gray for independent errors and red hatched for the beta mixture, with the region for 3 or more shaded as majority approves. The mixture's bar at 0 is the tallest, near 57 percent, and its bars at 3, 4, and 5 exceed the independent ones."}
+::: {#fig-vol3-correlated-ensemble-failure fig-env="figure" fig-pos="htb" fig-cap="**Majority Review Under an Assumed Error Mixture**: Every reviewer has the same false-approval rate, $\MarginalFalseApprovalProbability=0.20$. With independent errors (a), majority false approval at five reviewers (open markers) is about 5.79 percent and keeps falling as reviewers are added. Under the beta mixture with $\CorrelationCoefficient=0.40$ it is about 16.68 percent and levels off toward the floor $\Pr(\FalseApprovalPropensity>1/2)$ of about 15.0 percent. At five reviewers (b), the mixture shifts probability toward the extremes, so a candidate is either approved by no one or approved by a majority far more often than independence predicts. The curves follow from an assumed beta mixture, not a measured law of model ensembles." fig-alt="Two panels. Panel a: line chart of majority false approval, 0 to 25 percent, against odd reviewer counts 1 to 15. The solid gray independent-errors line falls from 20 percent toward zero; the dashed red beta-mixture line, rho 0.40, falls only slightly and flattens just above a dotted red floor line near 15 percent labeled Pr of Q greater than one half. The five-reviewer points are open markers. Panel b: grouped bars for 0 to 5 reviewers approving an invalid candidate among five, solid gray for independent errors and red hatched for the beta mixture, with the region for 3 or more shaded as majority approves. The mixture's bar at 0 is the tallest, near 57 percent, and its bars at 3, 4, and 5 exceed the independent ones."}
 ![](images/svg/fig-vol3-correlated-ensemble-failure.svg)
 :::
 
@@ -1022,7 +1057,7 @@ Consensus among worker agents must never be confused with authoritative executio
 
 - [ ] **Clean merge vs. valid change**: Why do disjoint write paths leave the caller patch unvalidated after an interface change, and which record lets the integration service decide?
 - [ ] **Collision estimate**: A repository has 2,000 files and each worker writes 10. Using @eq-vol3-multiagent-write-collision, roughly how many workers make a shared write more likely than not? Should the runtime isolate workers at that size?
-- [ ] **Reviewer budget**: Majority false approval is `{python} ReviewCorrelation.mixture_majority_pct_str` at five reviewers and levels off near `{python} ReviewFloor.floor_pct_str`. Should the system provision ten more reviewers of the same kind, or one protected test, and why?
+- [ ] **Reviewer budget**: Majority false approval is about `{python} ReviewCorrelation.mixture_majority_pct_str` at `{python} ReviewCorrelation.reviewers_word_str` reviewers and levels off near `{python} ReviewFloor.floor_pct_str`. Should the system provision `{python} ReviewFloor.additional_reviewers_word_str` more reviewers of the same kind, or one protected test, and why?
 - [ ] **Approval vs. authority**: Distinguish a worker's approval, a scoped protected-test result, and permission to publish the candidate.
 :::
 
@@ -1085,22 +1120,6 @@ Cleanup operations cannot execute under the revoked worker's authority; the runt
 
 ### Hedged requests and speculative work {#sec-vol3-multiagent-hedged-requests}
 
-::: {.column-margin}
-![](images/svg/vol3_multi_agent_barrier_odds.svg){width="100%" fig-alt="A falling curve of the probability that every worker finishes by the deadline against fleet size from 1 to 16, crossing a dashed even-odds line at a red dot labeled 7 workers."}
-
-*With a 90 percent per-worker on-time probability, waiting for every worker drops barrier odds below half by seven workers.*
-:::
-
-Beyond handling failures and user aborts, cancellation is a primitive for speculative execution and latency management. When an agent workflow fans out across multiple subtasks, waiting for every parallel worker exposes the entire system to stragglers, the tail-at-scale problem [@dean2013tail]. Consider $\WorkerCount$ parallel workers with independent and identically distributed completion times $\WorkerCompletionTime_i$ required to produce an admissible result. If $\WorkerCompletionDistribution(\TimeInstant)=\Pr(\WorkerCompletionTime_i\le \TimeInstant)$ represents the cumulative probability of a single worker finishing within time $\TimeInstant$, an **all-results barrier**\index{All-results barrier!definition}, which requires every worker to complete, achieves a deadline completion probability of
-
-$$\Pr\bigl(\max_i \WorkerCompletionTime_i\le \TimeInstant\bigr)=\WorkerCompletionDistribution(\TimeInstant)^{\WorkerCount}.$$
-
-Because the barrier needs every worker's admissible result, each added worker multiplies the deadline probability by another factor $\WorkerCompletionDistribution(\TimeInstant)<1$, so it decays geometrically as the fan-out $\WorkerCount$ grows. This is the same geometric decay that horizon compounding (@eq-vol3-horizon-compounding) applies across turns, now applied across workers. In production systems, correlated queueing delays, shared rate limits, and unequal prompt lengths break the idealized independent model, so deadline probabilities must be measured under the shared serving conditions. However, if the task contract permits any $\RequiredResultCount$ interchangeable admissible results out of $\WorkerCount$ replicas, the probability of meeting the deadline becomes
-
-$$\Pr(\WorkerCompletionTime_{(k)}\le \TimeInstant)=\sum_{j=k}^{\WorkerCount}\binom{\WorkerCount}{\FinishedWorkerCount} \WorkerCompletionDistribution(\TimeInstant)^{\FinishedWorkerCount}[1-\WorkerCompletionDistribution(\TimeInstant)]^{\WorkerCount-\FinishedWorkerCount},$$
-
-where $\WorkerCompletionTime_{(k)}$ denotes the arrival time of the $\RequiredResultCount$th admissible result. This $\RequiredResultCount$-of-$\WorkerCount$ stopping rule applies strictly to interchangeable outputs, such as parallel candidate retrieval or redundant reasoning paths. In the migration scenario, by contrast, the system requires both the interface update and the caller refactor; no majority of completed caller patches can stand in for a missing interface patch.
-
 ```{python}
 #| echo: false
 #| label: calc-vol3-multiagent-completion-tail
@@ -1117,7 +1136,7 @@ where $\WorkerCompletionTime_{(k)}$ denotes the arrival time of the $\RequiredRe
 from itertools import product
 from mlsysim import Scenarios
 from mlsysim.core.units import second
-from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_time
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_time, fmt_word
 
 class FanoutCompletion:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1160,8 +1179,25 @@ class FanoutCompletion:
     admissible_pct_str = fmt_percent(admissible_probability, precision=0, style="prose")
     all_pct_str = fmt_percent(all_probability, precision=2, style="prose")
     enough_pct_str = fmt_percent(enough_probability, precision=2, style="prose")
+    even_odds_workers_word_str = fmt_word(even_odds_workers)
     even_odds_workers_str = fmt_int(even_odds_workers)
 ```
+
+::: {.column-margin}
+![](images/svg/vol3_multi_agent_barrier_odds.svg){width="100%" fig-alt="A falling curve of the probability that every worker finishes by the deadline against fleet size from 1 to 16, crossing a dashed even-odds line at a red dot labeled 7 workers."}
+
+*With a 90 percent per-worker on-time probability, waiting for every worker drops barrier odds below half by `{python} FanoutCompletion.even_odds_workers_word_str` workers.*
+:::
+
+Beyond handling failures and user aborts, cancellation is a primitive for speculative execution and latency management. When an agent workflow fans out across multiple subtasks, waiting for every parallel worker exposes the entire system to stragglers, the tail-at-scale problem [@dean2013tail]. Consider $\WorkerCount$ parallel workers with independent and identically distributed completion times $\WorkerCompletionTime_i$ required to produce an admissible result. If $\WorkerCompletionDistribution(\TimeInstant)=\Pr(\WorkerCompletionTime_i\le \TimeInstant)$ represents the cumulative probability of a single worker finishing within time $\TimeInstant$, an **all-results barrier**\index{All-results barrier!definition}, which requires every worker to complete, achieves a deadline completion probability of
+
+$$\Pr\bigl(\max_i \WorkerCompletionTime_i\le \TimeInstant\bigr)=\WorkerCompletionDistribution(\TimeInstant)^{\WorkerCount}.$$
+
+Because the barrier needs every worker's admissible result, each added worker multiplies the deadline probability by another factor $\WorkerCompletionDistribution(\TimeInstant)<1$, so it decays geometrically as the fan-out $\WorkerCount$ grows. This is the same geometric decay that horizon compounding (@eq-vol3-horizon-compounding) applies across turns, now applied across workers. In production systems, correlated queueing delays, shared rate limits, and unequal prompt lengths break the idealized independent model, so deadline probabilities must be measured under the shared serving conditions. However, if the task contract permits any $\RequiredResultCount$ interchangeable admissible results out of $\WorkerCount$ replicas, the probability of meeting the deadline becomes
+
+$$\Pr(\WorkerCompletionTime_{(k)}\le \TimeInstant)=\sum_{j=k}^{\WorkerCount}\binom{\WorkerCount}{\FinishedWorkerCount} \WorkerCompletionDistribution(\TimeInstant)^{\FinishedWorkerCount}[1-\WorkerCompletionDistribution(\TimeInstant)]^{\WorkerCount-\FinishedWorkerCount},$$
+
+where $\WorkerCompletionTime_{(k)}$ denotes the arrival time of the $\RequiredResultCount$th admissible result. This $\RequiredResultCount$-of-$\WorkerCount$ stopping rule applies strictly to interchangeable outputs, such as parallel candidate retrieval or redundant reasoning paths. In the migration scenario, by contrast, the system requires both the interface update and the caller refactor; no majority of completed caller patches can stand in for a missing interface patch.
 
 ::: {#nbk-17-hedged-subtasks-and-tail-latency .callout-notebook title="A completion contract changes the barrier"}
 
@@ -1734,7 +1770,7 @@ A successful textual merge only verifies that concurrent workers avoided line co
 
 **Fallacy**: *Agreement among reviewers proves correctness.*
 
-Consensus among language-model reviewers reflects the correlation of their errors rather than an objective proof of correctness. When multiple reviewer agents share underlying model families, prompt templates, or reasoning biases, their mistakes correlate positively. For instance, five reviewers with an individual false-approval rate of `{python} ReviewCorrelation.failure_p_pct_str` would reach an erroneous majority verdict only `{python} ReviewCorrelation.independent_majority_pct_str` of the time under strict statistical independence. Under the assumed beta mixture, in which reviewers share each candidate's difficulty, that false-majority rate jumps to `{python} ReviewCorrelation.mixture_majority_pct_str`. Adding more reviewers of the same kind cannot eliminate this shared bias, because error rates quickly level off near an irreducible floor of `{python} ReviewFloor.floor_pct_str` (@sec-vol3-multiagent-consensus). Production architectures must treat subjective reviewer voting as an advisory signal and isolate it strictly from deterministic, guarded verification checks.
+Consensus among language-model reviewers reflects the correlation of their errors rather than an objective proof of correctness. When multiple reviewer agents share underlying model families, prompt templates, or reasoning biases, their mistakes correlate positively. For instance, `{python} ReviewCorrelation.reviewers_word_str` reviewers with an individual false-approval rate of `{python} ReviewCorrelation.failure_p_pct_str` would reach an erroneous majority verdict only about `{python} ReviewCorrelation.independent_majority_pct_str` of the time under strict statistical independence. Under the assumed beta mixture, in which reviewers share each candidate's difficulty, that false-majority rate jumps to about `{python} ReviewCorrelation.mixture_majority_pct_str`. Adding more reviewers of the same kind cannot eliminate this shared bias, because error rates quickly level off near an irreducible floor of about `{python} ReviewFloor.floor_pct_str` (@sec-vol3-multiagent-consensus). Production architectures must treat subjective reviewer voting as an advisory signal and isolate it strictly from deterministic, guarded verification checks.
 
 :::
 

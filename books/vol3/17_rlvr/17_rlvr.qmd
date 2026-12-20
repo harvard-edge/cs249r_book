@@ -131,7 +131,7 @@ When a binary check such as `repair_accept_v1` emits $1$ for a pass and $0$ for 
 # │          baseline) and its CenteredRewardModel result.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt
+from mlsysim.fmt import check, fmt, fmt_math
 
 class RewardBaselineExample:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -147,17 +147,20 @@ class RewardBaselineExample:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Signs follow the baseline, not the outcome label alone
+    check(scenario.passing_reward == 1.0, "Prose: Success earns unit reward")
     check(passing_score == 0.75, "passing centered return")
     check(failing_score == -0.25, "failing centered return")
     check(failing_reward - 0.0 == 0.0, "zero reward and zero baseline")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    passing_reward_math = fmt_math(scenario.passing_reward)
+    failing_reward_math = fmt_math(failing_reward)
     baseline_str = fmt(baseline, precision=2, commas=False)
     passing_str = fmt(passing_score, precision=2, commas=False)
     failing_str = fmt(failing_score, precision=2, commas=False)
 ```
 
-Consider a binary verification check where success yields $1.0$ and failure yields $0.0$. With a fixed baseline of `{python} RewardBaselineExample.baseline_str`, a passing rollout receives a centered score of `{python} RewardBaselineExample.passing_str`, whereas a failing rollout yields `{python} RewardBaselineExample.failing_str`. These opposing signs drive gradient updates in opposite directions: positive centered returns reinforce the probabilities of every token and tool call sampled along the passing trajectory, whereas negative centered returns suppress them. In contrast, setting the baseline to zero leaves failed rollouts with a centered score of $0.0$, discarding the negative gradient signal that penalizes counterproductive trajectories.
+Consider a binary verification check where success yields `{python} RewardBaselineExample.passing_reward_math` and failure yields `{python} RewardBaselineExample.failing_reward_math`. With a fixed baseline of `{python} RewardBaselineExample.baseline_str`, a passing rollout receives a centered score of `{python} RewardBaselineExample.passing_str`, whereas a failing rollout yields `{python} RewardBaselineExample.failing_str`. These opposing signs drive gradient updates in opposite directions: positive centered returns reinforce the probabilities of every token and tool call sampled along the passing trajectory, whereas negative centered returns suppress them. In contrast, setting the baseline to zero leaves failed rollouts with a centered score of $0.0$, discarding the negative gradient signal that penalizes counterproductive trajectories.
 
 This uniform attribution illustrates the classic **credit-assignment problem**\index{Credit assignment!definition}:[^fn-credit-assignment-minsky] a terminal verifier evaluates overall trajectory success, but it cannot differentiate the decisive tool call from irrelevant or mildly detrimental exploratory steps. While subtracting an appropriate baseline reduces the variance of the policy gradient estimator without introducing bias [@greensmith2004variance], it applies a uniform scalar adjustment across the entire trajectory rather than isolating action-specific causal effects. @Sec-vol3-rlvr-credit formalizes these estimators and their bias-variance trade-offs, and @sec-vol3-rlvr-grpo introduces group-relative scoring to compute data-dependent baselines across parallel rollouts without training an auxiliary value network.
 
@@ -343,6 +346,7 @@ Early in training on a hard repair task, genuine passes are rare, so even a veri
 # │      Scenarios.VerifierFalseAcceptsAtTenPercentPass plus late pass rate.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_percent
 
 class OracleGaming:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -350,7 +354,7 @@ class OracleGaming:
     scenario = Scenarios.VerifierFalseAcceptsAtTenPercentPass
     low_pass = early.pass_rate
     true_pass = scenario.pass_rate
-    late_pass = 0.40  # hypothetical post-training pass rate for comparison
+    late_pass = 0.40  # scenario assumption: hypothetical post-training pass rate for comparison
     false_pos = scenario.false_accept_rate
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -359,6 +363,10 @@ class OracleGaming:
     late_false = ((1 - late_pass) * false_pos) / (late_pass + (1 - late_pass) * false_pos)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(low_pass == 0.05, "Early pass rate changed")
+    check(true_pass == 0.10, "Middle pass rate changed")
+    check(late_pass == 0.40, "Late pass rate changed")
+    check(false_pos == 0.025, "False-positive rate changed")
     check(0.321 < early_false < 0.323, "Early 5% pass false share changed")
     check(0.1835 < frac_false < 0.1845, "Mid 10% pass false share changed")
     check(0.035 < late_false < 0.037, "Late 40% pass false share changed")
@@ -368,6 +376,8 @@ class OracleGaming:
     check(early.false_accept_rate == false_pos, "Prose: Same failure acceptance across checkpoints")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    acceptance_math = fmt_math(rf"\VerifierTrueAcceptanceRate = {fmt_int(scenario.valid_accept_rate)}")
+    late_bound_str = fmt_int(100 * late_false)
     low_pass_pct_str = fmt_percent(low_pass, precision=0, style="prose")
     true_pass_pct_str = fmt_percent(true_pass, precision=0, style="prose")
     late_pass_pct_str = fmt_percent(late_pass, precision=0, style="prose")
@@ -379,11 +389,11 @@ class OracleGaming:
 
 ::: {#nbk-16-oracle-gaming .callout-notebook title="How false-accept share moves as the policy learns"}
 
-**Problem**: A training verifier accepts every criterion success ($\VerifierTrueAcceptanceRate = 1$) and `{python} OracleGaming.false_pos_pct_str` of criterion failures. How does its false-accept share $1 - \VerifierPrecision$ move as an online policy climbs from an early pass rate of `{python} OracleGaming.low_pass_pct_str`, through `{python} OracleGaming.true_pass_pct_str`, to a later pass rate of `{python} OracleGaming.late_pass_pct_str`?
+**Problem**: A training verifier accepts every criterion success (`{python} OracleGaming.acceptance_math`) and `{python} OracleGaming.false_pos_pct_str` of criterion failures. How does its false-accept share $1 - \VerifierPrecision$ move as an online policy climbs from an early pass rate of `{python} OracleGaming.low_pass_pct_str`, through `{python} OracleGaming.true_pass_pct_str`, to a later pass rate of `{python} OracleGaming.late_pass_pct_str`?
 
 **Math**: Evaluating $1 - \VerifierPrecision = (1-\ValidCandidateRate)\VerifierFalseAcceptanceRate / (\ValidCandidateRate\VerifierTrueAcceptanceRate + (1-\ValidCandidateRate)\VerifierFalseAcceptanceRate)$ from @eq-vol3-verifier-precision at the three checkpoints gives `{python} OracleGaming.early_false_pct_str` at `{python} OracleGaming.low_pass_pct_str`, `{python} OracleGaming.frac_false_pct_str` at `{python} OracleGaming.true_pass_pct_str`, and `{python} OracleGaming.late_false_pct_str` at `{python} OracleGaming.late_pass_pct_str`.
 
-**Result**: Without changing a single line of the verifier, nearly a third of positive rewards early in training go to broken patches, whereas the same verifier produces under 4 percent false rewards once the policy reaches `{python} OracleGaming.late_pass_pct_str`.
+**Result**: Without changing a single line of the verifier, nearly a third of positive rewards early in training go to broken patches, whereas the same verifier produces under `{python} OracleGaming.late_bound_str` percent false rewards once the policy reaches `{python} OracleGaming.late_pass_pct_str`.
 
 **Systems insight**: Verifier hardening buys its largest return before early RL updates, not after the policy has already converged. Moreover, the batch false-accept share understates the gradient damage on hard tasks: as @sec-vol3-rlvr-grpo-objective develops, a false accept on a low-pass-rate task is frequently the sole pass in its group and therefore receives the largest positive group-relative advantage weight. Always measure verifier error against the policy's current pass rate and re-audit as training shifts the failure distribution.
 
@@ -603,7 +613,7 @@ These continuation rollouts are expensive. Every branch consumes inference token
 # │          ThirtyTurnForksAfterTurnsTenAndTwenty, ContinuationForkCostModel).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int
+from mlsysim.fmt import check, fmt_int, fmt_word
 
 class MonteCarloCredit:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -631,7 +641,7 @@ class MonteCarloCredit:
     check(selected.turns == turns and selected.branches == branches, "Same trajectory and branches")
     check(base_tokens < selected_tokens <= total_tokens, "Subset accounting")
     check(blowup == 1 + branches * (turns - 1) / 2, "Closed-form total multiple")
-    check(tuple(sorted(selected_boundaries)) == (10, 20), "Prose: Table forks at the tenth and twentieth turns only")
+    check(selected_boundaries == (10, 20), "Prose: Table forks at the tenth and twentieth turns only")
     check(selected.tokens_per_turn == tokens_per_turn, "Prose: Both schedules price the same tokens per turn")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -643,6 +653,9 @@ class MonteCarloCredit:
     all_branches_str = fmt_int(all_branches)
     total_tokens_str = fmt_int(total_tokens)
     blowup_str = fmt_int(blowup)
+    boundary_count_word_str = fmt_word(len(selected_boundaries))
+    first_turn_str = fmt_int(selected_boundaries[0])
+    second_turn_str = fmt_int(selected_boundaries[1])
     selected_branches_str = fmt_int(selected_branches)
     selected_tokens_str = fmt_int(selected_tokens)
     selected_multiple_str = fmt_int(selected_multiple)
@@ -651,7 +664,7 @@ class MonteCarloCredit:
 
 ::: {#nbk-16-mc-credit-assignment .callout-notebook title="Continuation sampling in tokens"}
 
-**Problem**: An agent trajectory runs `{python} MonteCarloCredit.turns_str` turns of `{python} MonteCarloCredit.tokens_per_turn_str` generated tokens each. At each chosen intermediate boundary, the system samples `{python} MonteCarloCredit.branches_str` continuations, each running for the remainder of the episode. What generation cost results from sampling every intermediate boundary, compared with sampling only after turns 10 and 20?
+**Problem**: An agent trajectory runs `{python} MonteCarloCredit.turns_str` turns of `{python} MonteCarloCredit.tokens_per_turn_str` generated tokens each. At each chosen intermediate boundary, the system samples `{python} MonteCarloCredit.branches_str` continuations, each running for the remainder of the episode. What generation cost results from sampling every intermediate boundary, compared with sampling only after turns `{python} MonteCarloCredit.first_turn_str` and `{python} MonteCarloCredit.second_turn_str`?
 
 **Variables**: $\TurnHorizon$ is the trajectory horizon in turns, $\TurnGeneratedTokenCount$ the generated tokens per turn, $\ContinuationCount$ the continuations per boundary, and $\ForkBoundarySet\subseteq\{1,\ldots,\TurnHorizon-1\}$ the index set of completed-turn fork points. Branches are nonrecursive.
 
@@ -664,14 +677,14 @@ When forking at every intermediate boundary, the remaining-turn sum is $\TurnHor
 
 **Result**: The base trajectory generates `{python} MonteCarloCredit.base_tokens_str` tokens. The multiple-of-base column in @tbl-vol3-mc-fork-inventory prices the gap: exhaustive intermediate sampling creates severe computational blowup compared with selective boundary evaluation.
 
-| Fork schedule               |                             Continuation branches |          Total generated tokens, including base |                                  Multiple of base |
-|:----------------------------|--------------------------------------------------:|------------------------------------------------:|--------------------------------------------------:|
-| Every intermediate boundary |      `{python} MonteCarloCredit.all_branches_str` |    `{python} MonteCarloCredit.total_tokens_str` |            `{python} MonteCarloCredit.blowup_str` |
-| After turns 10 and 20       | `{python} MonteCarloCredit.selected_branches_str` | `{python} MonteCarloCredit.selected_tokens_str` | `{python} MonteCarloCredit.selected_multiple_str` |
+| Fork schedule                                                                                          |                             Continuation branches |          Total generated tokens, including base |                                  Multiple of base |
+|:-------------------------------------------------------------------------------------------------------|--------------------------------------------------:|------------------------------------------------:|--------------------------------------------------:|
+| Every intermediate boundary                                                                            |      `{python} MonteCarloCredit.all_branches_str` |    `{python} MonteCarloCredit.total_tokens_str` |            `{python} MonteCarloCredit.blowup_str` |
+| After turns `{python} MonteCarloCredit.first_turn_str` and `{python} MonteCarloCredit.second_turn_str` | `{python} MonteCarloCredit.selected_branches_str` | `{python} MonteCarloCredit.selected_tokens_str` | `{python} MonteCarloCredit.selected_multiple_str` |
 
 : **Generated-Token Inventory for Two Fork Schedules**: The selected schedule estimates fewer intermediate conditions; the rows are not equal-accuracy alternatives. {#tbl-vol3-mc-fork-inventory}
 
-**Systems insight**: The leading term in the number of continuation tokens is $\ContinuationCount \TurnHorizon^2\,\TurnGeneratedTokenCount/2$. Doubling the horizon therefore roughly quadruples continuation tokens at fixed tokens per turn and forks per boundary, while base generation only doubles. At `{python} MonteCarloCredit.turns_str` turns, exhaustive forking uses `{python} MonteCarloCredit.blowup_str` times the output tokens of the base trajectory. Forking at only two boundaries uses `{python} MonteCarloCredit.selected_multiple_str` times the base count, leaving more of the generation budget for other tasks at the cost of fewer intermediate estimates. Prompt processing, sandbox restoration, tool execution, and verification add costs beyond this token inventory.
+**Systems insight**: The leading term in the number of continuation tokens is $\ContinuationCount \TurnHorizon^2\,\TurnGeneratedTokenCount/2$. Doubling the horizon therefore roughly quadruples continuation tokens at fixed tokens per turn and forks per boundary, while base generation only doubles. At `{python} MonteCarloCredit.turns_str` turns, exhaustive forking uses `{python} MonteCarloCredit.blowup_str` times the output tokens of the base trajectory. Forking at only `{python} MonteCarloCredit.boundary_count_word_str` boundaries uses `{python} MonteCarloCredit.selected_multiple_str` times the base count, leaving more of the generation budget for other tasks at the cost of fewer intermediate estimates. Prompt processing, sandbox restoration, tool execution, and verification add costs beyond this token inventory.
 
 :::
 
@@ -687,13 +700,111 @@ A reward is a measurement, and credit is an estimate built on it. Each has a pri
 - [ ] **Enforcement**: Why must runtime authorization remain in force when unauthorized proposals receive a reward penalty?
 - [ ] **Credit**: With terminal reward zero, when is the score estimator's coefficient zero and when is it negative? Why does neither answer identify the faulty turn?
 - [ ] **Value sampling**: What conditions must continuation forks preserve, and why is a difference between two estimated values not generally an exact advantage?
-- [ ] **Credit budget**: A trajectory doubles from `{python} MonteCarloCredit.turns_str` to `{python} MonteCarloCredit.doubled_turns_str` turns. By what factor does the total generated token count grow under exhaustive forking, including the base trajectory? When would sampling only two boundaries be preferable?
+- [ ] **Credit budget**: A trajectory doubles from `{python} MonteCarloCredit.turns_str` to `{python} MonteCarloCredit.doubled_turns_str` turns. By what factor does the total generated token count grow under exhaustive forking, including the base trajectory? When would sampling only `{python} MonteCarloCredit.boundary_count_word_str` boundaries be preferable?
 
 :::
 
 ## Group Relative Policy Optimization {#sec-vol3-rlvr-grpo}
 
-Suppose three fresh rollouts attempt the connection-pool repair under the same fixture, budget, and assessment rule. Their completed terminal rewards are $[0,1,0]$. The successful rollout provides a direct comparison for the two failures without requiring an expert to label each intermediate edit, though this outcome comparison alone cannot identify which specific action caused success. **Group relative policy optimization (GRPO)**\index{Group relative policy optimization!definition}\index{GRPO|see{Group relative policy optimization}} uses such within-task comparisons[^fn-group-baseline-lineage] to construct policy update coefficients, replacing a learned value baseline with groups of sampled outcomes [@shao2024deepseekmath].
+```{python}
+#| echo: false
+#| label: calc-vol3-grpo-worked-group
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ONE COMPLETED REWARD GROUP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: nbk-vol3-grpo-worked-group below.
+# │ Goal: Distinguish reward, centered reward, and standardized coefficient.
+# │ Show: Group mean, dispersion, and coefficients for the stipulated rewards.
+# │ How: Empirical population dispersion with a positive denominator stabilizer.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from fractions import Fraction
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_word
+
+class GRPOGroup:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenarios.RepairGroupOnePassOfThree, hypothetical completed
+    #    outcomes, not executed repair results.
+    scenario = Scenarios.RepairGroupOnePassOfThree
+    rewards = tuple(scenario.rewards)
+    epsilon_stab = scenario.stabilizer
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Each group statistic under the declared convention (GroupCoefficientsModel).
+    group = scenario.result.group
+    mean_reward = scenario.result.mean
+    std_reward = scenario.result.std
+    coefficients = scenario.result.coefficients
+    exponent = math.log10(epsilon_stab)
+    # The worked equation divides by population dispersion alone.
+    mean_fraction = sum(map(Fraction, rewards)) / len(rewards)
+    mean_denominator = mean_fraction.denominator
+    centered = [Fraction(rewards[0]) - mean_fraction, Fraction(rewards[1]) - mean_fraction, Fraction(rewards[2]) - mean_fraction]
+    squares = [x**2 for x in centered]
+    variance = sum(squares) / len(squares)
+    failure_squared = squares[0] / variance
+    failure_radicand = failure_squared.denominator
+    failure_numerator = (1 if centered[0] > 0 else -1) * math.isqrt(failure_squared.numerator)
+    pass_radicand = squares[1] / variance
+    # Only the numerical update includes the stabilizer.
+    scale = math.sqrt(variance) + epsilon_stab
+    expected_coefficients = (centered[0] / scale, centered[1] / scale, centered[2] / scale)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Signed contrast, zero sum, and the equal-reward boundary.
+    check(mean_fraction == Fraction(1, 3) and mean_reward == 1 / 3 and std_reward == math.sqrt(2 / 9), "Prose: Mean and population dispersion")
+    check(centered == [Fraction(-1, 3), Fraction(2, 3), Fraction(-1, 3)], "Prose: Ordered centered rewards")
+    check(squares == [Fraction(1, 9), Fraction(4, 9), Fraction(1, 9)], "Prose: Ordered squared deviations")
+    check(variance == Fraction(2, 9), "Prose: Population variance under the radical")
+    check(
+        len(coefficients) == len(rewards)
+        and coefficients[1] > 0
+        and abs(coefficients[0] * coefficients[1] + 1) < 1e-6
+        and abs(coefficients[2] * coefficients[1] + 1) < 1e-6,
+        "Prose: Both failures are negative reciprocals of the pass within stabilizer precision",
+    )
+    check(
+        failure_radicand == 2 and failure_numerator == -1 and Fraction(failure_numerator**2, failure_radicand) == failure_squared,
+        "Exact failure coefficient under population normalization",
+    )
+    check(pass_radicand == 2, "Exact pass radical under population normalization")
+    check(
+        len(coefficients) == len(expected_coefficients)
+        and all(math.isclose(c, expected, rel_tol=1e-14) for c, expected in zip(coefficients, expected_coefficients)),
+        "Update coefficients use stabilized population dispersion",
+    )
+    check(abs(sum(coefficients)) < 1e-12, "Centered group coefficients sum to zero")
+    check(coefficients[0] == coefficients[2] < 0 < coefficients[1], "Reward ordering")
+    check(abs(coefficients[1] - math.sqrt(2)) < 1e-6, "Small-stabilizer limit")
+    check((1.0 - 1.0) / (0.0 + epsilon_stab) == 0, "Equal rewards give zero coefficient")
+    check(rewards == (0, 1, 0), "Prose: Repair group has unit reward only in the middle")
+    check(epsilon_stab == 1e-8, "Prose: Notebook sets epsilon to ten to the minus eight")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # All exports are consumed in the worked example.
+    count_word_str = fmt_word(len(rewards))
+    count_start_word_str = fmt_word(len(rewards), capitalize=True)
+    failures_word_str = fmt_word(rewards.count(0))
+    _rewards = ",".join(fmt_int(r) for r in rewards)
+    rewards_math = fmt_math(rf"[{_rewards}]")
+    stabilizer_math = fmt_math(rf"\AdvantageStabilizer=10^{{{fmt_int(exponent)}}}")
+    mean_math = fmt_math(rf"\GroupMeanReward={fmt_int(mean_fraction.numerator)}/{fmt_int(mean_denominator)}")
+    first_square_math, second_square_math, third_square_math = [fmt_math(rf"{fmt_int(x.numerator)}/{fmt_int(x.denominator)}") for x in squares]
+    variance_tex = rf"\sqrt{{{fmt_int(variance.numerator)}/{fmt_int(variance.denominator)}}}"
+    dispersion_math = fmt_math(rf"\GroupRewardStandardDeviation={variance_tex}")
+    failure_math = fmt_math(
+        rf"({fmt_int(centered[0].numerator)}/{fmt_int(centered[0].denominator)})/{variance_tex}"
+        rf"={fmt_int(failure_numerator)}/\sqrt {fmt_int(failure_radicand)}"
+    )
+    pass_math = fmt_math(rf"({fmt_int(centered[1].numerator)}/{fmt_int(centered[1].denominator)})/{variance_tex}" rf"=\sqrt {fmt_int(pass_radicand)}")
+    mean_str = fmt(mean_reward, precision=6)
+    std_str = fmt(std_reward, precision=6)
+    negative_str = fmt(coefficients[0], precision=6)
+    positive_str = fmt(coefficients[1], precision=6)
+```
+
+Suppose `{python} GRPOGroup.count_word_str` fresh rollouts attempt the connection-pool repair under the same fixture, budget, and assessment rule. Their completed terminal rewards are `{python} GRPOGroup.rewards_math`. The successful rollout provides a direct comparison for the `{python} GRPOGroup.failures_word_str` failures without requiring an expert to label each intermediate edit, though this outcome comparison alone cannot identify which specific action caused success. **Group relative policy optimization (GRPO)**\index{Group relative policy optimization!definition}\index{GRPO|see{Group relative policy optimization}} uses such within-task comparisons[^fn-group-baseline-lineage] to construct policy update coefficients, replacing a learned value baseline with groups of sampled outcomes [@shao2024deepseekmath].
 
 The trade-off centers on baseline estimation rather than the reward source: **proximal policy optimization (PPO)**\index{Proximal policy optimization!definition}\index{PPO|see{Proximal policy optimization}} can operate with an external check, just as GRPO can evaluate rollouts against a learned reward model. PPO trains a value function, either sharing parameters with the policy or running in a separate critic network [@schulman2017proximal]. GRPO eliminates that critic alongside its memory and training overhead, paying for the omission with additional rollouts: it samples a group of $\GroupSize$ attempts per task to estimate empirical group statistics. GRPO serves as our worked optimizer because its systems accounting is straightforward to track, though the execution isolation and trajectory recording requirements that follow apply equally to both approaches. Both optimizers also hold a reference policy, a frozen copy of the starting checkpoint used to penalize drift away from it (@sec-vol3-rlvr-grpo-clipped-objective). @Tbl-vol3-ppo-vs-grpo-comparison sets the two side by side.
 
@@ -730,62 +841,15 @@ The positive stabilizer $\AdvantageStabilizer$ keeps the expression well-defined
 
 :::
 
-```{python}
-#| echo: false
-#| label: calc-vol3-grpo-worked-group
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ ONE COMPLETED REWARD GROUP
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: nbk-vol3-grpo-worked-group below.
-# │ Goal: Distinguish reward, centered reward, and standardized coefficient.
-# │ Show: Group mean, dispersion, and coefficients for the stipulated rewards.
-# │ How: Empirical population dispersion with a positive denominator stabilizer.
-# └─────────────────────────────────────────────────────────────────────────────
-import math
-from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt
-
-class GRPOGroup:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Scenarios.RepairGroupOnePassOfThree, hypothetical completed
-    #    outcomes, not executed repair results.
-    scenario = Scenarios.RepairGroupOnePassOfThree
-    rewards = tuple(scenario.rewards)
-    epsilon_stab = scenario.stabilizer
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Each group statistic under the declared convention (GroupCoefficientsModel).
-    group = scenario.result.group
-    mean_reward = scenario.result.mean
-    std_reward = scenario.result.std
-    coefficients = scenario.result.coefficients
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # Signed contrast, zero sum, and the equal-reward boundary.
-    check(abs(sum(coefficients)) < 1e-12, "Centered group coefficients sum to zero")
-    check(coefficients[0] == coefficients[2] < 0 < coefficients[1], "Reward ordering")
-    check(abs(coefficients[1] - math.sqrt(2)) < 1e-6, "Small-stabilizer limit")
-    check((1.0 - 1.0) / (0.0 + epsilon_stab) == 0, "Equal rewards give zero coefficient")
-    check(rewards == (0, 1, 0), "Prose: Repair group has unit reward only in the middle")
-    check(epsilon_stab == 1e-8, "Prose: Notebook sets epsilon to ten to the minus eight")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    # All exports are consumed in the worked example.
-    mean_str = fmt(mean_reward, precision=6)
-    std_str = fmt(std_reward, precision=6)
-    negative_str = fmt(coefficients[0], precision=6)
-    positive_str = fmt(coefficients[1], precision=6)
-```
-
-In a binary group with both outcomes, centering shifts every pass above zero and every failure below it so the group's coefficients sum to zero, while dividing by the group dispersion sets their magnitudes from the pass-to-failure split rather than the raw reward scale. Applying this standardization to the three-rollout repair group introduced at the start of this section concentrates positive weight on the lone pass and splits the opposing negative weight across the two failures (napkin math \ref{nbk-vol3-grpo-worked-group}).
+In a binary group with both outcomes, centering shifts every pass above zero and every failure below it so the group's coefficients sum to zero, while dividing by the group dispersion sets their magnitudes from the pass-to-failure split rather than the raw reward scale. Applying this standardization to the `{python} GRPOGroup.count_word_str`-rollout repair group introduced at the start of this section concentrates positive weight on the lone pass and splits the opposing negative weight across the `{python} GRPOGroup.failures_word_str` failures (napkin math \ref{nbk-vol3-grpo-worked-group}).
 
 ::: {#nbk-vol3-grpo-worked-group .callout-notebook title="From three rewards to update coefficients"}
 
-**Problem**: Three hypothetical repair rollouts receive terminal rewards $[0,1,0]$, with no intermediate rewards and $\AdvantageStabilizer=10^{-8}$. What coefficients enter the outcome-only GRPO update?
+**Problem**: `{python} GRPOGroup.count_start_word_str` hypothetical repair rollouts receive terminal rewards `{python} GRPOGroup.rewards_math`, with no intermediate rewards and `{python} GRPOGroup.stabilizer_math`. What coefficients enter the outcome-only GRPO update?
 
-**Math**: The mean is $\GroupMeanReward=1/3$, or `{python} GRPOGroup.mean_str`. The squared deviations are $1/9$, $4/9$, and $1/9$, so $\GroupRewardStandardDeviation=\sqrt{2/9}$, or `{python} GRPOGroup.std_str`. Dividing each centered reward by $\GroupRewardStandardDeviation$ gives $(-1/3)/\sqrt{2/9}=-1/\sqrt 2$ for each failure and $(2/3)/\sqrt{2/9}=\sqrt 2$ for the pass.
+**Math**: The mean is `{python} GRPOGroup.mean_math`, or `{python} GRPOGroup.mean_str`. The squared deviations are `{python} GRPOGroup.first_square_math`, `{python} GRPOGroup.second_square_math`, and `{python} GRPOGroup.third_square_math`, so `{python} GRPOGroup.dispersion_math`, or `{python} GRPOGroup.std_str`. Dividing each centered reward by $\GroupRewardStandardDeviation$ gives `{python} GRPOGroup.failure_math` for each failure and `{python} GRPOGroup.pass_math` for the pass.
 
-**Result**: Each failed rollout has coefficient `{python} GRPOGroup.negative_str`; the successful rollout has coefficient `{python} GRPOGroup.positive_str`. The three coefficients sum to zero.
+**Result**: Each failed rollout has coefficient `{python} GRPOGroup.negative_str`; the successful rollout has coefficient `{python} GRPOGroup.positive_str`. The `{python} GRPOGroup.count_word_str` coefficients sum to zero.
 
 **Systems insight**: The update sign emerges from relative group ranking rather than absolute reward values, and its magnitude scales up as successful trajectories become rarer. However, because every generated token within a rollout receives the identical scalar coefficient, crediting insightful diagnostic steps and mistaken proposals alike, GRPO trades fine-grained temporal credit assignment for substantial algorithmic and computational simplicity.
 
@@ -809,7 +873,7 @@ In a binary group with both outcomes, centering shifts every pass above zero and
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt, fmt_int
+from mlsysim.fmt import check, fmt, fmt_int, fmt_word
 
 class DifficultyAbsorption:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -825,12 +889,14 @@ class DifficultyAbsorption:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Mirror-image groups and the sqrt(G-1) limit.
+    check(hard.rewards.count(0) == 15, "Prose: Fifteen failures share the negative weight")
     check(abs(hard_mean - 0.0625) < 1e-12, "Hard-task mean")
     check(abs(hard_c[0] - math.sqrt(group - 1)) < 1e-9, "Lone pass coefficient")
     check(abs(easy_c[0] + math.sqrt(group - 1)) < 1e-9, "Lone failure coefficient")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     group_str = fmt_int(group)
+    failures_word_str = fmt_word(hard.rewards.count(0))
     hard_mean_str = fmt(hard_mean, precision=4, commas=False)
     lone_str = fmt(hard_c[0], precision=2, commas=False)
     small_str = fmt(-hard_c[1], precision=2, commas=False)
@@ -847,7 +913,7 @@ The group mean acts as an adaptive per-task baseline that absorbs intrinsic task
 $$\LonePassAdvantage=\frac{1-1/\GroupSize}{\sqrt{\GroupSize-1}/\GroupSize+\AdvantageStabilizer}
 =\frac{\GroupSize-1}{\sqrt{\GroupSize-1}+\GroupSize\AdvantageStabilizer},$$ {#eq-vol3-grpo-lone-pass}
 
-which evaluates to $\sqrt{\GroupSize-1}$ when the stabilizer is zero and remains slightly below that bound for positive $\AdvantageStabilizer$. On a difficult task where only one rollout in `{python} DifficultyAbsorption.group_str` succeeds, the group baseline drops to `{python} DifficultyAbsorption.hard_mean_str`. The solitary success receives an amplified coefficient of `{python} DifficultyAbsorption.lone_str`, while the fifteen failures receive small negative coefficients of `{python} DifficultyAbsorption.small_str` in magnitude. Conversely, on an easy task where only one rollout in `{python} DifficultyAbsorption.group_str` fails, the signs invert, heavily penalizing the isolated failure. In both scenarios, the update amplifies the contrast that separated success from failure on that specific problem instance. The group mean thereby fills the baseline role that a learned value function performs in PPO.
+which evaluates to $\sqrt{\GroupSize-1}$ when the stabilizer is zero and remains slightly below that bound for positive $\AdvantageStabilizer$. On a difficult task where only one rollout in `{python} DifficultyAbsorption.group_str` succeeds, the group baseline drops to `{python} DifficultyAbsorption.hard_mean_str`. The solitary success receives an amplified coefficient of `{python} DifficultyAbsorption.lone_str`, while the `{python} DifficultyAbsorption.failures_word_str` failures receive small negative coefficients of `{python} DifficultyAbsorption.small_str` in magnitude. Conversely, on an easy task where only one rollout in `{python} DifficultyAbsorption.group_str` fails, the signs invert, heavily penalizing the isolated failure. In both scenarios, the update amplifies the contrast that separated success from failure on that specific problem instance. The group mean thereby fills the baseline role that a learned value function performs in PPO.
 
 The same arithmetic explains why the false-accept share $1 - \VerifierPrecision$ (@sec-vol3-rlvr-false-accepts) is not the false share of the gradient. False accepts occur on failing rollouts, which are most common on hard tasks, and on a hard task a false pass is often the group's only pass, so it receives a coefficient near $\sqrt{\GroupSize-1}$. A false pass on an easy task, one of many passes in its group, receives only a small positive coefficient, mirroring the small failure coefficients on hard tasks. The same count of false accepts can therefore carry a larger or a smaller share of the update depending on which groups they land in. The hardest tasks, where $1 - \VerifierPrecision$ is also highest, are where each one weighs most.
 
@@ -966,7 +1032,7 @@ Assuming independent rollout attempts on a task with fixed success probability $
 # │ Note:    Scope: independent runs of one fixed task with binary rewards.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt, fmt_int, fmt_percent
+from mlsysim.fmt import check, fmt, fmt_int, fmt_percent, fmt_word
 
 class ZeroContrast:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -983,30 +1049,34 @@ class ZeroContrast:
     silent_small = small.result.silent_share
     contrast_mid = mid.result.contrast
     silent_mid = mid.result.silent_share
+    expected_silent = p_mid**g_mid + (1 - p_mid) ** g_mid
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(contrast_small - 0.18) < 1e-12, "G=2 contrast changed")
-    check(0.6 < silent_mid < 0.7, "Group of eight silent about two times in three")
+    check(g_small == 2 and p_small == 0.10, "Pair example uses two draws at ten percent")
+    check(abs(silent_small - (1 - contrast_small)) < 1e-12, "Pair silent share complements contrast")
     check(g_mid == 8, "Prose: Margin curve uses eight draws")
-    check(round(100 * p_mid) == 5, "Prose: Red marker is at five percent")
-    check(round(contrast_mid, 2) == 0.34, "Prose: Red marker shows 0.34 contrast")
+    check(p_mid == 0.05, "Red marker pass rate changed")
+    check(abs(contrast_mid - (1 - expected_silent)) < 1e-12, "Red marker binomial contrast changed")
+    check(abs(silent_mid - expected_silent) < 1e-12, "Binomial silent share changed")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     g_small_str = fmt_int(g_small)
     p_small_str = fmt(p_small, precision=2, commas=False)
     contrast_small_str = fmt(contrast_small, precision=2, commas=False)
     silent_small_pct_str = fmt_percent(silent_small, precision=0, style="prose")
+    g_mid_word_str = fmt_word(g_mid)
     g_mid_str = fmt_int(g_mid)
     p_mid_pct_str = fmt_percent(p_mid, precision=0, style="prose")
-    silent_mid_pct_str = fmt_percent(round(silent_mid, 2), precision=0, style="prose")
+    silent_mid_pct_str = fmt_int(100 * silent_mid, suffix=" percent")
 ```
 
-Computational waste is greatest in the difficult task regimes where the learning signal is needed most. Sampling groups of `{python} ZeroContrast.g_small_str` on a task with pass rate $\AttemptPassProbability=$ `{python} ZeroContrast.p_small_str` yields a contrast probability $\GroupContrastProbability$ of only `{python} ZeroContrast.contrast_small_str`, leaving `{python} ZeroContrast.silent_small_pct_str` of generated groups without a reward-driven gradient. Even with larger groups of `{python} ZeroContrast.g_mid_str`, a task solved on `{python} ZeroContrast.p_mid_pct_str` of attempts produces zero reward gradient `{python} ZeroContrast.silent_mid_pct_str` of the time. Every uninformative group incurs the full systems cost of model inference, containerized tool execution, and reward verification. This binomial model assumes independent trials on a homogeneous task; evaluating a heterogeneous workload requires computing expected contrast per difficulty bucket, as aggregate fleet averages obscure the true zero-contrast rate.
+Computational waste is greatest in the difficult task regimes where the learning signal is needed most. Sampling groups of `{python} ZeroContrast.g_small_str` on a task with pass rate $\AttemptPassProbability=$ `{python} ZeroContrast.p_small_str` yields a contrast probability $\GroupContrastProbability$ of only `{python} ZeroContrast.contrast_small_str`, leaving `{python} ZeroContrast.silent_small_pct_str` of generated groups without a reward-driven gradient. Even with larger groups of `{python} ZeroContrast.g_mid_str`, a task solved on `{python} ZeroContrast.p_mid_pct_str` of attempts produces zero reward gradient about `{python} ZeroContrast.silent_mid_pct_str` of the time. Every uninformative group incurs the full systems cost of model inference, containerized tool execution, and reward verification. This binomial model assumes independent trials on a homogeneous task; evaluating a heterogeneous workload requires computing expected contrast per difficulty bucket, as aggregate fleet averages obscure the true zero-contrast rate.
 
 ::: {.column-margin}
 ![](images/svg/vol3_rlvr_margin_contrast.svg){width="100%" fig-alt="An arch-shaped curve of the probability that a group of eight carries reward contrast against pass rate from 0 to 1, with a red dot labeled 0.34 at 5 percent and a green dot labeled 0.99 at 50 percent at the top of the arch."}
 
-*For eight independent rollouts, the chance of seeing both a pass and a failure peaks at a pass rate of one half.*
+*For `{python} ZeroContrast.g_mid_word_str` independent rollouts, the chance of seeing both a pass and a failure peaks at a pass rate of one half.*
 :::
 
 Because binary outcome variance $\AttemptPassProbability(1-\AttemptPassProbability)$ peaks at $\AttemptPassProbability=0.5$, active task scheduling that steers toward tasks whose rolling pass rates sit near 0.5 raises the proportion of rollout groups that contain both outcomes, provided those rates track current difficulty. Systems engineers can counter zero-contrast waste using two levers: increasing group size $\GroupSize$ or filtering task queues by difficulty. The two levers carry different systems costs. Comparing them mirrors the cost-per-accepted-task framework introduced in @eq-vol3-cost-per-accepted-task: the total computational investment per task attempt divided by the probability of producing usable gradient information (napkin math \ref{nbk-16-rollout-budget}).
@@ -1166,7 +1236,40 @@ Finally, terminating policy sampling does not automatically stop pending asynchr
 
 Those turn caps, context compaction policies, observation truncation limits, and tool refusal responses are not passive safety rails; they define the Markov decision process that the policy explores. If the training environment diverges from the intended deployment contract, the agent learns behavioral adaptations that fail in production: a policy trained with a generous 50-turn allowance can learn meandering trial-and-error debugging strategies that collapse when placed under a strict 10-turn production limit. When teams intentionally expand training budgets as an exploratory curriculum to bootstrap discovery in sparse-reward environments, the transfer penalty under tighter deployment constraints must be tracked as an explicit empirical metric.
 
-Decoupling model invocation from episode lifetime is equally important for cluster efficiency. Tool-heavy agent rollouts can spend most of their lifetime waiting for external work: a policy might generate a tool request in 200 ms, followed by a 45 s wait while an external container compiles code and runs a test suite. An accelerator held for that rollout during the wait would compute for under 1 percent of the episode, and the loss compounds across every rollout in the training cluster. High-throughput collection engines decouple inference serving from episode execution, scheduling active invocations from other ready rollouts onto the accelerator while blocked rollouts wait for external tool observations. This interleaving maximizes hardware utilization without changing the causal observation stream consumed by any individual trajectory. @Sec-vol3-rlvr-infrastructure develops the bounded queues, group completion barriers, and version-tracking protocols required to coordinate that asynchronous schedule at scale.
+```{python}
+#| echo: false
+#| label: calc-vol3-rlvr-tool-wait
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ACCELERATOR SHARE DURING A TOOL CALL
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Model invocation and episode lifetime below.
+# │ Goal: Bound compute time as a share of the episode.
+# │ Show: Request time, tool wait, and the upper bound on utilization.
+# │ How: Divide request time by the sum of request and wait times.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import millisecond, second
+from mlsysim.fmt import check, fmt_percent, fmt_time
+
+class ToolWait:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    request = 200 * millisecond  # scenario assumption: tool request generation
+    wait = 45 * second  # scenario assumption: container compilation and tests
+    bound = 0.01  # scenario assumption: utilization threshold for a held accelerator
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    compute_share = (request / (request + wait)).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(request == 200 * millisecond and wait == 45 * second, "Prose: Request and tool wait times")
+    check(compute_share < bound == 0.01, "Prose: Accelerator computes for under one percent of the episode")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    request_str = fmt_time(request, unit=millisecond, precision=0)
+    wait_str = fmt_time(wait, unit=second, precision=0)
+    bound_pct_str = fmt_percent(bound, precision=0, style="prose")
+```
+
+Decoupling model invocation from episode lifetime is equally important for cluster efficiency. Tool-heavy agent rollouts can spend most of their lifetime waiting for external work: a policy might generate a tool request in `{python} ToolWait.request_str`, followed by a `{python} ToolWait.wait_str` wait while an external container compiles code and runs a test suite. An accelerator held for that rollout during the wait would compute for under `{python} ToolWait.bound_pct_str` of the episode, and the loss compounds across every rollout in the training cluster. High-throughput collection engines decouple inference serving from episode execution, scheduling active invocations from other ready rollouts onto the accelerator while blocked rollouts wait for external tool observations. This interleaving maximizes hardware utilization without changing the causal observation stream consumed by any individual trajectory. @Sec-vol3-rlvr-infrastructure develops the bounded queues, group completion barriers, and version-tracking protocols required to coordinate that asynchronous schedule at scale.
 
 Together, per-invocation records, policy-action masks, explicit stop states, and matched collection contracts ensure that the trainer updates on a faithful account of what the policy observed and generated. That recorded trajectory can still guide policy updates safely, however, only if an uncompromised boundary separates the artifacts the policy is permitted to modify from the independent harness that evaluates them.
 
@@ -1560,7 +1663,7 @@ so every worker slot that finishes earlier sits idle until the tail completes. B
 # │          time excluded.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, second
-from mlsysim.fmt import check, fmt_int, fmt_time, fmt_percent
+from mlsysim.fmt import check, fmt_int, fmt_time, fmt_word
 
 class Straggler:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1574,24 +1677,25 @@ class Straggler:
     barrier = scenario.result.barrier
     mean_latency = scenario.result.mean
     idle_fraction = scenario.result.idle_share
+    expected_idle = 1 - (sum(latencies) / (len(latencies) * max(latencies))).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < idle_fraction < 1, "Idle fraction is a share")
     check(abs(idle_fraction - (1 - (mean_latency / barrier).to("").magnitude)) < 1e-12, "Idle share is one minus mean over barrier")
+    check(abs(idle_fraction - expected_idle) < 1e-12, "Idle share from ordered member durations")
     check(group == 4, "Prose: Barrier reserves four slots")
-    check(
-        tuple(round(t.to(second).magnitude, 1) for t in latencies) == (0.2, 2.1, 4.2, 16.8), "Prose: Panel A fixes the ordered durations in seconds"
-    )
-    check(round(idle_fraction, 2) == 0.65, "Prose: Panel A rounds idle capacity to 65 percent")
+    check(tuple(t.to(second).magnitude for t in latencies) == (0.2, 2.1, 4.2, 16.8), "Ordered barrier durations changed")
+    check(scenario.result.fastest == min(latencies) and barrier == max(latencies), "Displayed endpoints match member durations")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     group_str = fmt_int(group)
+    slots_word_str = fmt_word(len(latencies))
     fastest_str = fmt_time(scenario.result.fastest, unit=second, precision=1)
     barrier_str = fmt_time(barrier, unit=second, precision=1)
-    idle_pct_str = fmt_percent(round(idle_fraction, 2), precision=0, style="prose")
+    idle_pct_str = fmt_int(100 * idle_fraction, suffix=" percent")
 ```
 
-For a hypothetical group of `{python} Straggler.group_str` whose members complete between `{python} Straggler.fastest_str` and `{python} Straggler.barrier_str`, @eq-vol3-rlvr-step-time holds all four slots until the `{python} Straggler.barrier_str` member finishes, stranding `{python} Straggler.idle_pct_str` of reserved slot capacity in an idle state. This barrier penalty, charted in panel (a) of @fig-vol3-asynchronous-freshness-pipeline, motivates releasing slots early and gathering rollouts asynchronously.
+For a hypothetical group of `{python} Straggler.group_str` whose members complete between `{python} Straggler.fastest_str` and `{python} Straggler.barrier_str`, @eq-vol3-rlvr-step-time holds all `{python} Straggler.slots_word_str` slots until the `{python} Straggler.barrier_str` member finishes, stranding about `{python} Straggler.idle_pct_str` of reserved slot capacity in an idle state. This barrier penalty, charted in panel (a) of @fig-vol3-asynchronous-freshness-pipeline, motivates releasing slots early and gathering rollouts asynchronously.
 
 Under group-relative objectives, asynchronous rollout completion does not remove the mathematical requirement for an aggregated group baseline. The scheduler assigns the group identifier, fixture configuration, planned cohort membership, and generating checkpoint version prior to dispatch. Each completed member record and its verification status buffer in memory until the group closure policy determines eligibility. If the objective requires verified rewards across all group members, group closure must hold the record until all members report. If an environment terminates due to turn caps or time limits, the orchestrator applies the declared protocol penalty. Infrastructure failures such as sandbox crashes or network timeouts stay unresolved under the rules of @sec-vol3-rlvr-stopping-censored, and the closure policy must say whether the group waits for them or closes without them.
 
@@ -1702,9 +1806,9 @@ System evaluations must carefully distinguish between operational consistency an
 
 ## Case Study: Reinforcing the Repair Policy {#sec-vol3-rlvr-synthesis}
 
-Consider the connection-pool repair group with rewards $[0,1,0]$ from @sec-vol3-rlvr-grpo. Three fresh trials, `rl_trial_01`, `rl_trial_02`, and `rl_trial_03`, execute task `pool_repair_01` against the fixture `pool_fixture_v1`, sampled from the supervised checkpoint `trained_policy_v1`, and each ends in a verdict under `repair_accept_v1`. The recovery run that produced workspace `ws_r20` and the demonstrations built from it remain historical artifacts of curation and fine-tuning; they supply comparisons, not targets, for this group. Following the group through each stage of the chapter shows which question every stage answers before the middle rollout is allowed to move the weights.
+Consider the connection-pool repair group with rewards `{python} GRPOGroup.rewards_math` from @sec-vol3-rlvr-grpo. `{python} GRPOGroup.count_start_word_str` fresh trials, `rl_trial_01`, `rl_trial_02`, and `rl_trial_03`, execute task `pool_repair_01` against the fixture `pool_fixture_v1`, sampled from the supervised checkpoint `trained_policy_v1`, and each ends in a verdict under `repair_accept_v1`. The recovery run that produced workspace `ws_r20` and the demonstrations built from it remain historical artifacts of curation and fine-tuning; they supply comparisons, not targets, for this group. Following the group through each stage of the chapter shows which question every stage answers before the middle rollout is allowed to move the weights.
 
-The first question is whether the lone pass is a pass. A $[0,1,0]$ group on a hard bug is exactly the shape that tampering produces, so the verdict for `rl_trial_02` counts only because it came from the isolated assessment workspace of @sec-vol3-rlvr-assessment-workspaces. The patch was admitted as a source-only diff, applied to a fresh copy of the fixture, and graded by a controller whose tests and result store the candidate could not reach. The defect is a race on connection return, so the fixture is timing-sensitive, and the all-pass rule of napkin math \ref{nbk-vol3-rlvr-repeated-checks} applies. If an incorrect patch passes a single trial with probability `{python} FlakyReward.p_flaky_str`, `{python} FlakyReward.trials_str` independent trials cut its acceptance to `{python} FlakyReward.consensus_pct_str` at a `{python} FlakyReward.false_reject_pct_str` risk of rejecting a correct one. A trial whose verifier crashed, or whose container was preempted, is marked unresolved under the stop-state rules of @sec-vol3-rlvr-stopping-censored rather than coerced to zero. Converting an infrastructure fault into a task failure penalizes the policy for the cluster and shifts the group baseline.
+The first question is whether the lone pass is a pass. A `{python} GRPOGroup.rewards_math` group on a hard bug is exactly the shape that tampering produces, so the verdict for `rl_trial_02` counts only because it came from the isolated assessment workspace of @sec-vol3-rlvr-assessment-workspaces. The patch was admitted as a source-only diff, applied to a fresh copy of the fixture, and graded by a controller whose tests and result store the candidate could not reach. The defect is a race on connection return, so the fixture is timing-sensitive, and the all-pass rule of napkin math \ref{nbk-vol3-rlvr-repeated-checks} applies. If an incorrect patch passes a single trial with probability `{python} FlakyReward.p_flaky_str`, `{python} FlakyReward.trials_str` independent trials cut its acceptance to `{python} FlakyReward.consensus_pct_str` at a `{python} FlakyReward.false_reject_pct_str` risk of rejecting a correct one. A trial whose verifier crashed, or whose container was preempted, is marked unresolved under the stop-state rules of @sec-vol3-rlvr-stopping-censored rather than coerced to zero. Converting an infrastructure fault into a task failure penalizes the policy for the cluster and shifts the group baseline.
 
 The second question is whether the update can be computed on what the policy actually saw. Each rollout record holds the delivered prefix and sampled token IDs of every invocation, the behavior log probabilities under the recorded sampling configuration, and the checkpoint version that produced them (@tbl-vol3-rlvr-rollout-record). Before admission, the trainer checks each record's version lag against its bound (@eq-vol3-rlvr-staleness); a trial that ran long enough to fall behind is excluded with its reason logged rather than silently relabeled under the newest weights. In this worked example, all three rewards are resolved and all three members satisfy the lag bound, so the original complete group is eligible. Under its declared complete-group rule, an unresolved or stale member prevents the group from entering the update; excluding members and recomputing its coefficients would require a separately declared objective and selection analysis.
 

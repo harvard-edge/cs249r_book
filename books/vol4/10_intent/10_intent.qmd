@@ -104,6 +104,7 @@ from mlsysim.core.units import *
 from mlsysim.fmt import (
     fmt,
     fmt_int,
+    fmt_word,
     fmt_latency,
     fmt_length,
     fmt_velocity,
@@ -153,6 +154,7 @@ class IntentLeaseArchetypes:
     cadence = CADENCE.result
     grasp_error_budget = cadence.margin
     tau_ev_untracked = cadence.untracked_horizon
+    windows_per_inference = (RM.intent_inference_latency / tau_ev_untracked).to("").magnitude
     tau_ev_tracked = cadence.tracked_horizon
     t_intent_period = cadence.intent_period
     err_at_intent_period = cadence.error_at_period
@@ -205,6 +207,7 @@ class IntentLeaseArchetypes:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Canon values quoted in the prose
+    check(5 < windows_per_inference < 6, "Prose: One inference outlasts the evidence window more than five times over")
     check(abs(tau_ev_untracked.magnitude - 60.0) < 1e-6, "Untracked mug horizon is 60 ms")
     check(abs(tau_ev_tracked.magnitude - 219.09) < 5e-3, "Tracked mug horizon is 219 ms")
     check(abs(grasp_error_budget.magnitude - 12.0) < 1e-6, "Mug error budget is 12 mm")
@@ -224,7 +227,14 @@ class IntentLeaseArchetypes:
         < 1e-9,
         "Ch9 linear law and the evidence-horizon helper agree",
     )
-    check(abs(t_infer_overrun.magnitude - 275.6) < 0.5, "Computed inference overruns the untracked horizon by about 276 ms")
+    check(
+        math.isclose(
+            t_infer_overrun.to(millisecond).magnitude,
+            (RM.intent_inference_latency - tau_ev_untracked).to(millisecond).magnitude,
+            rel_tol=1e-9,
+        ),
+        "Inference overrun must equal inference latency minus the untracked evidence horizon",
+    )
     check(n_intent_tokens == 7, "Intent model decodes seven values")
     check(abs(d_reach_tracked.magnitude - 219.09) < 5e-3, "TCP reach inside the tracked horizon is 219 mm")
     check(abs(d_reach_untracked.magnitude - 60.0) < 1e-6, "TCP reach inside the untracked horizon is 60 mm")
@@ -246,7 +256,10 @@ class IntentLeaseArchetypes:
     # margin_dynamic_reachability_shortfall_envelope.svg fig-alt hand-types 300 ms, 219 ms and 2 captures.
     check(round(tau_ev_tracked.magnitude) == 219 and n_captures_min == 2, "Reachability envelope: alt values are stale")
     check(norm_goal_in < 1.0, "Prose: The first offset is interior to the goal set")
-    check(round(RM.intent_inference_latency.to(millisecond).magnitude) == 336, "Prose: Pipeline and timeline show 336 milliseconds per inference")
+    check(
+        math.isclose(RM.intent_inference_latency.to(millisecond).magnitude, 335.60502222410946, rel_tol=1e-9),
+        "Prose: Intent inference latency changed from the modeled 335.60502222410946 ms",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Mug on the conveyor
@@ -254,19 +267,18 @@ class IntentLeaseArchetypes:
     r_tol_str = fmt_length(AISLE.grasp_tolerance, unit=millimeter, precision=0)
     e0_str = fmt_length(AISLE.grasp_initial_error, unit=millimeter, precision=0)
     tau_untracked_str = fmt_latency(tau_ev_untracked, unit=millisecond, precision=0)
+    whole_windows_word_str = fmt_word(math.floor(windows_per_inference))
     tau_tracked_str = fmt_latency(round(tau_ev_tracked.magnitude) * millisecond, unit=millisecond, precision=0)
     tau_tracked_query_str = fmt_latency(tau_ev_tracked, unit=millisecond, precision=1)
     a_slip_str = fmt_acceleration(AISLE.a_conveyor_slip, unit=meter / second**2, precision=2)
     f_intent_str = fmt_frequency(RM.intent_rate, unit=hertz, precision=0)
     t_intent_period_str = fmt_latency(t_intent_period, unit=millisecond, precision=0)
-    t_intent_infer_str = fmt_latency(
-        round(RM.intent_inference_latency.to(millisecond).magnitude) * millisecond, unit=millisecond, precision=0
-    )  # computed latency, whole ms (2026-09-28, M2)
+    t_intent_infer_str = fmt_int(RM.intent_inference_latency, unit=millisecond, suffix=" ms")  # computed latency, whole ms (2026-09-28, M2)
     err_at_period_str = fmt_length(err_at_intent_period, unit=millimeter, precision=0)
     err_excess_str = fmt_length(err_excess_at_period, unit=millimeter, precision=0)
     v_drift_slow_str = fmt_velocity(v_drift_slow, unit=millimeter / second, precision=0)
     tau_slow_drift_str = fmt_latency(tau_ev_slow_drift, unit=millisecond, precision=0)
-    t_infer_overrun_str = fmt_latency(round(t_infer_overrun.magnitude) * millisecond, unit=millisecond, precision=0)
+    t_infer_overrun_str = fmt_int(t_infer_overrun, unit=millisecond, suffix=" ms")
     n_intent_tokens_str = fmt_int(n_intent_tokens)
     # Dynamic reachability on the arm
     d_reach_tracked_str = fmt_length(round(d_reach_tracked.magnitude) * millimeter, unit=millimeter, precision=0)
@@ -352,9 +364,9 @@ Before the permission path admits a proposed target for planning and execution, 
 
 Every request traverses an explicit pipeline to meet these three requirements. Sensory perception resolves symbolic task operators into measurable physical predicates, and calibration transforms image regions into metric poses. The permission path then evaluates effort limits, evidence age, kinematic reachability, and dynamic obstacle clearances before committing the target to the motion planner.
 
-Even when a vision-language-action (VLA) model [@brohan2023rt2] proposes the mug's target directly rather than through separate task and grasp stages, its deliberative inference loop is slow. The running machine's intent model executes at `{python} IntentLeaseArchetypes.f_intent_str` and requires `{python} IntentLeaseArchetypes.t_intent_infer_str` (derived in @sec-brain-memory-wall) to process the prompt and autoregressively generate `{python} IntentLeaseArchetypes.n_intent_tokens_str` target values. These values are a 3D position, a three-value orientation (which the producer converts to the quaternion the wire format carries), and an open-close gripper command. The machine therefore splits proposal across two speeds (@sec-brain-two-proposers), so the intent model names the target while a smaller chunk policy streams motion toward it between intent inferences.
+Even when a vision-language-action (VLA) model [@brohan2023rt2] proposes the mug's target directly rather than through separate task and grasp stages, its deliberative inference loop is slow. The running machine's intent model executes at `{python} IntentLeaseArchetypes.f_intent_str` and requires about `{python} IntentLeaseArchetypes.t_intent_infer_str` (derived in @sec-brain-memory-wall) to process the prompt and autoregressively generate `{python} IntentLeaseArchetypes.n_intent_tokens_str` target values. These values are a 3D position, a three-value orientation (which the producer converts to the quaternion the wire format carries), and an open-close gripper command. The machine therefore splits proposal across two speeds (@sec-brain-two-proposers), so the intent model names the target while a smaller chunk policy streams motion toward it between intent inferences.
 
-That split keeps the joints supplied with setpoints, but it does not keep the target true. If the conveyor moves while one intent inference runs, every chunk aims at where the mug was when the model's frame was captured. One inference outlasts the handle's `{python} IntentLeaseArchetypes.tau_untracked_str` evidence window more than five times over. When target evidence expires between model inferences, the system must either switch to a high-rate local visual tracker or arrest motion entirely (@sec-intent-goals-expire). Acting on a spoken request therefore requires dated geometric evidence, explicit capability limits, and an autonomous permission path that revokes execution authority whenever the neural model lags or stalls.
+That split keeps the joints supplied with setpoints, but it does not keep the target true. If the conveyor moves while one intent inference runs, every chunk aims at where the mug was when the model's frame was captured. One inference outlasts the handle's `{python} IntentLeaseArchetypes.tau_untracked_str` evidence window more than `{python} IntentLeaseArchetypes.whole_windows_word_str` times over. When target evidence expires between model inferences, the system must either switch to a high-rate local visual tracker or arrest motion entirely (@sec-intent-goals-expire). Acting on a spoken request therefore requires dated geometric evidence, explicit capability limits, and an autonomous permission path that revokes execution authority whenever the neural model lags or stalls.
 
 ::: {.column-margin .margin-pointer}
 ↩ The machine's multi-rate cadences, from motor current loops through safety screening to deliberative planners, are established in @sec-nervous-time-constants-phase-lag.
@@ -458,6 +470,43 @@ Passing a detector's 2D bounding box or an uncalibrated pixel coordinate straigh
 ↪ The pinhole camera model and the propagation of pixel and depth noise into a base-frame covariance are developed in @sec-appendix-systems-vision.
 :::
 
+```{python}
+#| echo: false
+#| label: intent-wire-frame-size
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ INTENT PROPOSAL FRAME SIZE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-10-intent-proposal-fields, its caption, and the following prose.
+# │ Goal:    Count the bytes in a complete candidate proposal.
+# │ Show:    Frame length in bytes.
+# │ How:     Sum the header and field widths to the checksum offset, then add the checksum.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import BYTES_FP32, BYTES_FP64, BYTES_INT32, byte
+from mlsysim.fmt import check, fmt_int
+
+class IntentWireFrame:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Field layout of @sec-appendix-systems-wire-intent, the book's protocol definition.
+    header_bytes = 0x50  # proposal header, @tbl-appendix-systems-wire-header
+    pose_bytes = 7 * BYTES_FP64.to(byte).magnitude  # target_pose, float64[7]
+    bounds_bytes = 6 * BYTES_FP32.to(byte).magnitude  # bounds, float32[6]
+    wrench_bytes = 6 * BYTES_FP32.to(byte).magnitude  # wrench_request, float32[6]
+    terminal_bytes = BYTES_INT32.to(byte).magnitude  # terminal_request, uint32_t
+    crc_bytes = BYTES_INT32.to(byte).magnitude  # crc32, uint32_t
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    crc_offset = header_bytes + pose_bytes + bounds_bytes + wrench_bytes + terminal_bytes
+    frame_bytes = crc_offset + crc_bytes
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(crc_offset == 0xBC, "Table: the checksum starts at 0xBC, as the appendix layout lists it")
+    check(crc_bytes == 4, "Prose: The uint32_t checksum occupies four bytes")
+    check(frame_bytes == 192, "Prose: The candidate proposal occupies 192 bytes")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    frame_bytes_str = fmt_int(frame_bytes)
+```
+
 ::: {.column-margin .margin-pointer}
 ↪ **Byte layout:** The intent payload's fields, types, and offsets are given in @sec-appendix-systems-wire-intent.
 :::
@@ -471,11 +520,11 @@ Passing a detector's 2D bounding box or an uncalibrated pixel coordinate straigh
 | `bounds` (`0x88`)                 | `float32[6]` (m)            | Error envelope $(\XPositionErrorEnvelope, \YPositionErrorEnvelope, \ZPositionErrorEnvelope)$ followed by task tolerance $(\XTaskToleranceSemiAxis, \YTaskToleranceSemiAxis, \ZTaskToleranceSemiAxis)$                                                                                                                | $0 \le \PositionErrorEnvelope_i \le \TaskToleranceSemiAxis_i$ checked against approved task profile; full error box plus tracking reserve must fit $\GoalSet$         |
 | `wrench_request` (`0xA0`)         | `float32[6]` (N; N·m)       | Requested force and torque ceilings $[\XForceCeiling, \YForceCeiling, \ZForceCeiling, \XTorqueCeiling, \YTorqueCeiling, \ZTorqueCeiling]$                                                                                                                                                                            | Clamped or rejected against independent task-profile and static actuator limits                                                                                       |
 | `terminal_request` (`0xB8`)       | `uint32_t` (enum)           | Advisory terminal mode (`HOLD`, `STOP`, `TORQUE_OFF`)                                                                                                                                                                                                                                                                | Advisory only; Safety MCU selects an approved feasible response for the measured load and contact state                                                               |
-| `crc32` (`0xBC`)                  | `uint32_t` (checksum)       | Trailing IEEE 802.3 CRC-32 over all preceding header and payload bytes (`0x00`–`0xBB`)                                                                                                                                                                                                                               | Rejects corrupted 192-byte wire frames before staging admission                                                                                                       |
+| `crc32` (`0xBC`)                  | `uint32_t` (checksum)       | Trailing IEEE 802.3 CRC-32 over all preceding header and payload bytes (`0x00`–`0xBB`)                                                                                                                                                                                                                               | Rejects corrupted `{python} IntentWireFrame.frame_bytes_str`-byte wire frames before staging admission                                                                |
 
-: **Untrusted intent proposal fields**: Wire layout and validation invariants of the 192-byte candidate proposal transmitted from the Application Processor across the proposal boundary (@sec-appendix-systems-wire-intent). {#tbl-10-intent-proposal-fields tbl-colwidths="[22,18,30,30]"}
+: **Untrusted intent proposal fields**: Wire layout and validation invariants of the `{python} IntentWireFrame.frame_bytes_str`-byte candidate proposal transmitted from the Application Processor across the proposal boundary (@sec-appendix-systems-wire-intent). {#tbl-10-intent-proposal-fields tbl-colwidths="[22,18,30,30]"}
 
-To prevent a learned output from masquerading as a deterministic setpoint, the producer must link the proposed referent to the dated sensor evidence that justified its selection. The upstream observation contract often carries bounding boxes, attention weights, class probabilities, and a full oriented covariance matrix, which are too bulky and variable to send across a real-time link. Instead, the 80-byte common wire header (@sec-appendix-systems-wire-header) links the proposal to its parent belief record via `parent_digest` (a SHA-256 digest that traces data lineage rather than authenticating the sender), stamps the parent's `t_evidence_ns` and `sync_error_ns`, and states an absolute monotonic expiration request `t_expire_ns` alongside `sequence_id` and `frame_id`. @Tbl-10-intent-proposal-fields pairs that header with the `INTENT` payload and the trailing `crc32` checksum at `0xBC` that closes the 192-byte frame.
+To prevent a learned output from masquerading as a deterministic setpoint, the producer must link the proposed referent to the dated sensor evidence that justified its selection. The upstream observation contract often carries bounding boxes, attention weights, class probabilities, and a full oriented covariance matrix, which are too bulky and variable to send across a real-time link. Instead, the 80-byte common wire header (@sec-appendix-systems-wire-header) links the proposal to its parent belief record via `parent_digest` (a SHA-256 digest that traces data lineage rather than authenticating the sender), stamps the parent's `t_evidence_ns` and `sync_error_ns`, and states an absolute monotonic expiration request `t_expire_ns` alongside `sequence_id` and `frame_id`. @Tbl-10-intent-proposal-fields pairs that header with the `INTENT` payload and the trailing `crc32` checksum at `0xBC` that closes the `{python} IntentWireFrame.frame_bytes_str`-byte frame.
 
 That expiration request `t_expire_ns` is an absolute instant on the permission clock rather than a relative duration, because link queueing delay would otherwise stretch the proposal's effective lifetime in transit. Upon receipt, the Safety MCU clamps `t_expire_ns` to the earliest of the evidence horizon, its configured administrative lease ceiling $\IntentAdministrativeLease$, and the stopping deadline derived in @sec-intent-goals-expire and @sec-intent-lease. Orientation tolerances, approach-speed ceilings, and contact-mode rules stay off the wire because the MCU reads them directly from the approved task profile. Since an object on the belt can shift, roll, or become occluded moments after camera exposure, the permission path immediately rejects any target coordinate that arrives without both an active evidence link and a bounded deadline.
 
@@ -812,6 +861,7 @@ Every row leaves admission the same two questions, whether the metric estimate i
 # │          cell that follows.
 # └─────────────────────────────────────────────────────────────────────────────
 import math
+from mlsysim.fmt import check, fmt, fmt_length, fmt_percent
 
 class HandleEllipsoid:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -822,6 +872,7 @@ class HandleEllipsoid:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Principal semi-axes of the 95 percent region
     region = REGION.result
+    coverage = REGION.coverage
     chi2_3dof_95 = region.quantile  # chi-square quantile, 3 degrees of freedom, 0.95
     k_region = region.radius
     semi_x, semi_y, semi_z = region.semi_axes
@@ -830,6 +881,7 @@ class HandleEllipsoid:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # The claims the prose makes
     check(abs(chi2_cdf - 0.95) < 1e-4, "7.815 is the 0.95 chi-square quantile for 3 degrees of freedom")
+    check(coverage == 0.95, "Prose: The handle confidence region has 95 percent coverage")
     check(semi_x < AISLE.grasp_tolerance and semi_y < AISLE.grasp_tolerance, "Lateral semi-axes fit the grasp tolerance")
     check(semi_z > AISLE.grasp_tolerance, "Depth semi-axis exceeds the grasp tolerance")
     check(AISLE.grasp_initial_error < AISLE.grasp_tolerance, "Admitted handle estimate fits the tolerance")
@@ -842,6 +894,7 @@ class HandleEllipsoid:
     sigma_y_str = fmt_length(sigma_lat_y, unit=millimeter, precision=0)
     sigma_z_str = fmt_length(sigma_depth, unit=millimeter, precision=0)
     chi2_str = fmt(chi2_3dof_95, precision=3, commas=False)
+    coverage_str = fmt_percent(coverage, precision=0, style="prose")
     semi_x_str = fmt_length(semi_x, unit=millimeter, precision=1)
     semi_y_str = fmt_length(semi_y, unit=millimeter, precision=1)
     semi_z_str = fmt_length(semi_z, unit=millimeter, precision=1)
@@ -850,7 +903,7 @@ semi_x = HandleEllipsoid.semi_x
 semi_z = HandleEllipsoid.semi_z
 ```
 
-When the wrist camera views the red mug from across the workstation before the arm begins its reach, depth uncertainty along the optical ray stretches the 95 percent error region to more than twice the handle's grasp tolerance. Closing the gripper on that single-frame estimate can therefore drive the fingers into the ceramic rim. Under an illustrative calibrated Gaussian sensor model for that pre-approach wrist-camera frame, the principal standard deviations in the camera frame are `{python} HandleEllipsoid.sigma_x_str` and `{python} HandleEllipsoid.sigma_y_str` laterally, and `{python} HandleEllipsoid.sigma_z_str` along the optical depth axis. Because the optical axis aligns with the gripper's approach vector, range uncertainty directly challenges position control. A **95 percent statistical region** surrounding the estimated handle coordinate $\CartesianPosition_0$ is defined by the Mahalanobis squared distance $(\CartesianPosition-\CartesianPosition_0)^\top\PerceptionDepthCovariance^{-1}(\CartesianPosition-\CartesianPosition_0)\le\PositionConfidenceEllipsoidRadius^2$. With the three-degree-of-freedom chi-square quantile $\PositionConfidenceEllipsoidRadius^2 =$ `{python} HandleEllipsoid.chi2_str`, the distribution expands into principal semi-axes of `{python} HandleEllipsoid.semi_x_str`, `{python} HandleEllipsoid.semi_y_str`, and `{python} HandleEllipsoid.semi_z_str`.
+When the wrist camera views the red mug from across the workstation before the arm begins its reach, depth uncertainty along the optical ray stretches the `{python} HandleEllipsoid.coverage_str` error region to more than twice the handle's grasp tolerance. Closing the gripper on that single-frame estimate can therefore drive the fingers into the ceramic rim. Under an illustrative calibrated Gaussian sensor model for that pre-approach wrist-camera frame, the principal standard deviations in the camera frame are `{python} HandleEllipsoid.sigma_x_str` and `{python} HandleEllipsoid.sigma_y_str` laterally, and `{python} HandleEllipsoid.sigma_z_str` along the optical depth axis. Because the optical axis aligns with the gripper's approach vector, range uncertainty directly challenges position control. A **`{python} HandleEllipsoid.coverage_str` statistical region** surrounding the estimated handle coordinate $\CartesianPosition_0$ is defined by the Mahalanobis squared distance $(\CartesianPosition-\CartesianPosition_0)^\top\PerceptionDepthCovariance^{-1}(\CartesianPosition-\CartesianPosition_0)\le\PositionConfidenceEllipsoidRadius^2$. With the three-degree-of-freedom chi-square quantile $\PositionConfidenceEllipsoidRadius^2 =$ `{python} HandleEllipsoid.chi2_str`, the distribution expands into principal semi-axes of `{python} HandleEllipsoid.semi_x_str`, `{python} HandleEllipsoid.semi_y_str`, and `{python} HandleEllipsoid.semi_z_str`.
 
 The ellipsoid fails the mug's `{python} IntentLeaseArchetypes.r_tol_str` physical grasp tolerance on one axis only (@fig-10-intent-lease-envelope, panel a; panel b previews the lease-expiry stopping envelope developed in @sec-intent-goals-expire). While both lateral semi-axes fall comfortably within the mechanical tolerance window, the depth semi-axis of `{python} HandleEllipsoid.semi_z_str` substantially exceeds the allowed threshold. The admission check therefore rejects the proposal, because the controller cannot guarantee that closing the gripper fingers at that estimated setpoint will capture the handle rather than collide with the rim.
 
@@ -1019,12 +1072,12 @@ For a red mug carried on a takeaway conveyor, the untracked linear root dictates
 
 - Grasp tolerance $\PositionalTaskTolerance =$ `{python} IntentLeaseArchetypes.r_tol_str` and initial handle error $\InitialTrackingError =$ `{python} IntentLeaseArchetypes.e0_str` (Illustrative)
 - Belt speed $\DriftVelocityBound =$ `{python} IntentLeaseArchetypes.v_conveyor_mm_str` (Illustrative)
-- Intent period $\IntentProposalPeriod =$ `{python} IntentLeaseArchetypes.t_intent_period_str` (Chosen, `{python} IntentLeaseArchetypes.f_intent_str`) and inference $\ProposerInferenceTime =$ `{python} IntentLeaseArchetypes.t_intent_infer_str` (Derived, @sec-brain-memory-wall)
+- Intent period $\IntentProposalPeriod =$ `{python} IntentLeaseArchetypes.t_intent_period_str` (Chosen, `{python} IntentLeaseArchetypes.f_intent_str`) and inference $\ProposerInferenceTime \approx$ `{python} IntentLeaseArchetypes.t_intent_infer_str` (Derived, @sec-brain-memory-wall)
 
 **Math**:
 
 1. **Horizon** (@eq-mem-linear-horizon; @eq-intent-evidence-growth): with no tracker, $\EvidenceHorizon =$ (`{python} IntentLeaseArchetypes.r_tol_str` $-$ `{python} IntentLeaseArchetypes.e0_str`) $/$ `{python} IntentLeaseArchetypes.v_conveyor_mm_str` $=$ `{python} IntentLeaseArchetypes.tau_untracked_str`.
-2. **Error at one period**: `{python} IntentLeaseArchetypes.e0_str` $+$ `{python} IntentLeaseArchetypes.v_conveyor_mm_str` $\times$ `{python} IntentLeaseArchetypes.t_intent_period_str` $=$ `{python} IntentLeaseArchetypes.err_at_period_str`, `{python} IntentLeaseArchetypes.err_excess_str` past the tolerance. Inference alone overruns the horizon by `{python} IntentLeaseArchetypes.t_intent_infer_str` $-$ `{python} IntentLeaseArchetypes.tau_untracked_str` $=$ `{python} IntentLeaseArchetypes.t_infer_overrun_str`.
+2. **Error at one period**: `{python} IntentLeaseArchetypes.e0_str` $+$ `{python} IntentLeaseArchetypes.v_conveyor_mm_str` $\times$ `{python} IntentLeaseArchetypes.t_intent_period_str` $=$ `{python} IntentLeaseArchetypes.err_at_period_str`, `{python} IntentLeaseArchetypes.err_excess_str` past the tolerance. Inference alone overruns the horizon by `{python} IntentLeaseArchetypes.t_intent_infer_str` $-$ `{python} IntentLeaseArchetypes.tau_untracked_str` $\approx$ `{python} IntentLeaseArchetypes.t_infer_overrun_str`.
 3. **Renewal ceiling**: Each model-only renewal installs a target computed from a frame captured one inference earlier, and that target stays in force until the next renewal replaces it one period later. Just before the replacement, the evidence behind it is $\IntentProposalPeriod + \ProposerInferenceTime \approx$ `{python} IntentLeaseArchetypes.t_renew_age_str` old (the reaction latency of @sec-brain-action-chunking, here for the intent model), so the maximum drift speed, rounded for display, is (`{python} IntentLeaseArchetypes.r_tol_str` $-$ `{python} IntentLeaseArchetypes.e0_str`) $/$ `{python} IntentLeaseArchetypes.t_renew_age_str` $\approx$ `{python} IntentLeaseArchetypes.v_renew_max_str`.
 
 **Result**: The belt must run below the unrounded renewal ceiling, about `{python} IntentLeaseArchetypes.v_renew_pct_str` percent of its original speed. Even a slow settling drift of `{python} IntentLeaseArchetypes.v_drift_slow_str`, such as a mug still sliding to rest after the belt stops, whose `{python} IntentLeaseArchetypes.tau_slow_drift_str` horizon exceeds inference latency alone, is too fast for model-only renewal once the proposal period is included.

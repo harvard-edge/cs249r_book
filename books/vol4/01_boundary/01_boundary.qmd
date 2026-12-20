@@ -527,7 +527,7 @@ class StoppingBudget:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     AISLE = Embodied.Scenario.WarehouseAisle
     STOP = Scenarios.WarehouseAisleStopAtDriveLimit
-    reaction_low_ms, reaction_high_ms = 150, 250  # assumption for the shared-autonomy example
+    reaction_low_ms, reaction_high_ms = 150, 250  # scenario assumption: operator reaction time in ms for shared autonomy
     HALF = Scenarios.WarehouseAisleStopHalfSpeed
     v = STOP.speed  # category: illustrative (drive limit)
     v_aisle = AISLE.v_aisle  # category: chosen (aisle speed on the card)
@@ -882,8 +882,6 @@ Readers steeped in classical control theory will recognize this design as a supe
 
 Hardware fault isolation alone does not guarantee safety, because architectural independence also constrains the permission path's sensor inputs. The learned detection path used in the stopping budget prices response delay, but its lease cannot protect against a perception error that produces timely, unsafe proposals. If an enforcement monitor validates a proposed trajectory using the very same learned perception pipeline that synthesized it, a single perception error will corrupt both components simultaneously. The sensing pipelines that grant execution authority must therefore maintain distinct failure modes from the learned models they supervise.
 
-Across the five stacked levels in @fig-01-locator, characteristic operating rates span four orders of magnitude. The continuous physical World sits at the bottom, followed by the event-timed Boundary, the 10–25 kHz current loops of the mechanical Body, and the 1 kHz permission loop of the Nervous System. At the top, the hierarchical Brain operates from 40 Hz setpoints to 2 Hz intent models. The prominent gap between Brain and Nervous System marks the proposal boundary. Components above this line may only formulate proposals, while only deterministic subsystems below it possess the authority to command physical actuators. The operating frequencies charted across the levels reflect the reference architecture analyzed throughout this book, rather than immutable physical constants for every robotic platform. Subsequent chapters derive these timing budgets directly from task dynamics and mechanical plant characteristics. What holds across all physical AI systems is the proposal boundary that severs learned computation from unchecked execution authority.
-
 ```{python}
 #| echo: false
 #| label: boundary-locator-rates
@@ -901,7 +899,9 @@ Across the five stacked levels in @fig-01-locator, characteristic operating rate
 # │          leaves the SVG labels stale. Nothing prints.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check
+import numpy as np
+from mlsysim.core.units import hertz, kilohertz
+from mlsysim.fmt import check, fmt_frequency, fmt_word
 
 class LocatorRates:
     """Registry rates that fig01_machine_levels.svg draws as text."""
@@ -911,9 +911,12 @@ class LocatorRates:
     f_intent = RM.intent_rate.to(hertz).magnitude  # category: chosen
     f_chunk = RM.chunk_rate.to(hertz).magnitude  # category: chosen
     f_tick = RM.permission_rate.to(hertz).magnitude  # category: chosen
+    f_current = RM.current_loop_rate.to(hertz).magnitude
+    arm_rate = RM.arm.control_frequency
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     f_step = (1 / RM.chunk_step).to(hertz).magnitude  # category: derived from the chosen step
+    span_orders = np.log10(f_current / f_intent)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     drawn = {"intent": 2.0, "chunk": 20.0, "step": 40.0, "tick": 1000.0}  # labels in the SVG
@@ -921,10 +924,18 @@ class LocatorRates:
     check(abs(f_chunk - drawn["chunk"]) < 1e-9, f"Locator draws chunk renewal at 20 Hz; registry says {f_chunk}.")
     check(abs(f_step - drawn["step"]) < 1e-9, f"Locator draws setpoints at 40 Hz; registry says {f_step}.")
     check(abs(f_tick - drawn["tick"]) < 1e-9, f"Locator draws a 1 kHz permission loop; registry says {f_tick}.")
+    check(span_orders == 4, "Prose: current and intent rates span four orders of magnitude")
+    check(arm_rate.to(kilohertz).magnitude == 1, "Prose: the actuator control loop runs at 1 kHz")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    # Guard-only class: it pins the values drawn in the figure; no prose outputs.
+    span_orders_word_str = fmt_word(span_orders)
+    permission_khz_str = fmt_frequency(RM.permission_rate, unit=kilohertz, precision=0)
+    step_hz_str = fmt_frequency(f_step * hertz, unit=hertz, precision=0)
+    intent_hz_str = fmt_frequency(RM.intent_rate, unit=hertz, precision=0)
+    arm_khz_str = fmt_frequency(arm_rate, unit=kilohertz, precision=0)
 ```
+
+Across the five stacked levels in @fig-01-locator, characteristic operating rates span `{python} LocatorRates.span_orders_word_str` orders of magnitude. The continuous physical World sits at the bottom, followed by the event-timed Boundary, the 10–25 kHz current loops of the mechanical Body, and the `{python} LocatorRates.permission_khz_str` permission loop of the Nervous System. At the top, the hierarchical Brain operates from `{python} LocatorRates.step_hz_str` setpoints to `{python} LocatorRates.intent_hz_str` intent models. The prominent gap between Brain and Nervous System marks the proposal boundary. Components above this line may only formulate proposals, while only deterministic subsystems below it possess the authority to command physical actuators. The operating frequencies charted across the levels reflect the reference architecture analyzed throughout this book, rather than immutable physical constants for every robotic platform. Subsequent chapters derive these timing budgets directly from task dynamics and mechanical plant characteristics. What holds across all physical AI systems is the proposal boundary that severs learned computation from unchecked execution authority.
 
 ::: {#fig-01-locator fig-env="figure" fig-pos="htb" fig-cap="**The five-level machine**: Each band carries its pinned rate and the chapters that work on it. The wider gap between Brain and Nervous System marks the proposal boundary, above which a component may only propose. A chapter-opening stack with no level highlighted marks a governance chapter. The permission-loop rate shown is one implementation." fig-alt="Five stacked horizontal bands labeled from top to bottom Brain (learned proposers, intent model 2 hertz, chunk renewal 20 hertz, setpoints 40 hertz), Nervous System (permission path, lease, fallback, a 1 kilohertz loop in one implementation), Body (drives, transmission, windings, rails, current loop 10 to 25 kilohertz), Boundary (register write and sensor capture, event-timed), and World (contact, friction, payload, people, continuous). A wider gap between Brain and Nervous System is labeled proposal boundary, above may only propose, below may command. A dashed outline enclosing all five bands is labeled governance, lifecycle envelope, Part IV, no control rate. Chapter numbers sit at the right edge of each band: Brain 3, 6, 8 to 11; Nervous System 4, 12, 13; Body 2; Boundary 1, 8; World 5, 7."}
 ![](images/svg/fig01_machine_levels.svg){width="100%"}
@@ -966,7 +977,7 @@ A warehouse model that recognizes an obstacle too late cannot recover the cleara
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Literature, Scenarios
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt, fmt_latency, fmt_length, fmt_velocity, fmt_acceleration, fmt_math, check
+from mlsysim.fmt import fmt, fmt_latency, fmt_length, fmt_velocity, fmt_acceleration, fmt_math, fmt_word, check
 
 class IncidentRecord:
     """Investigator-reported values for the Tempe (2018) and Cruise (2023) cases."""
@@ -1005,10 +1016,12 @@ class IncidentRecord:
     check(round(t_recognize.to(second).magnitude, 1) == 1.2, "Alt: emergency starts 1.2 s before impact")
     check(round(t_takeover.to(second).magnitude, 2) == 0.02, "Alt: takeover 20 ms before impact")
     check(v_supp_end < v_recognize, "Prose: lower speed at suppression end")
+    check(t_suppress.to(second).magnitude == 1, "Prose: action suppression lasts one second")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_detect_str = fmt_latency(t_detect, unit=second, precision=1)
     t_suppress_str = fmt_latency(t_suppress, unit=second, precision=0)
+    t_suppress_word_str = fmt_word(t_suppress.to(second).magnitude)
     t_recognize_math = fmt_math(rf"\ImpactInstant-{fmt(t_recognize, unit=second, precision=1)}\text{{ s}}")
     t_supp_end_math = fmt_math(rf"\ImpactInstant-{fmt(t_supp_end, unit=second, precision=1)}\text{{ s}}")
     t_takeover_math = fmt_math(rf"\ImpactInstant-{fmt(t_takeover, unit=second, precision=2)}\text{{ s}}")
@@ -1040,7 +1053,7 @@ Despite continuing to track the detected object, the ADS did not brake in respon
 
 ### Action suppression and lost stopping distance {#sec-boundary-action-suppression}
 
-The ADS included an action-suppression interval intended to reduce responses to false alarms while the system checked the situation and allowed operator intervention [@ntsb2019uber]. That software choice directly consumed time available for a physical response. At `{python} IncidentRecord.t_recognize_math`, with the vehicle traveling at `{python} IncidentRecord.v_recognize_str`, the ADS recognized an emergency and entered its one-second action-suppression period with braking withheld. At `{python} IncidentRecord.t_supp_end_math`, suppression ended with the vehicle at `{python} IncidentRecord.v_supp_end_str`. The ADS then initiated a plan for gradual slowdown and sounded an alert; it did not request emergency braking. The NTSB notes that communication delay leaves unclear whether that slowdown began before the operator disengaged the ADS at `{python} IncidentRecord.t_takeover_math` [@ntsb2019uber].
+The ADS included an action-suppression interval intended to reduce responses to false alarms while the system checked the situation and allowed operator intervention [@ntsb2019uber]. That software choice directly consumed time available for a physical response. At `{python} IncidentRecord.t_recognize_math`, with the vehicle traveling at `{python} IncidentRecord.v_recognize_str`, the ADS recognized an emergency and entered its `{python} IncidentRecord.t_suppress_word_str`-second action-suppression period with braking withheld. At `{python} IncidentRecord.t_supp_end_math`, suppression ended with the vehicle at `{python} IncidentRecord.v_supp_end_str`. The ADS then initiated a plan for gradual slowdown and sounded an alert; it did not request emergency braking. The NTSB notes that communication delay leaves unclear whether that slowdown began before the operator disengaged the ADS at `{python} IncidentRecord.t_takeover_math` [@ntsb2019uber].
 
 ::: {.column-margin}
 ![](images/svg/margin_tempe_suppression_strip.svg){width="100%" fig-alt="A column of five stacked cells in time order from top to bottom, headed seconds before impact: detected at 5.6 seconds, emergency recognized at 1.2 seconds, a red cell for the one-second action suppression labeled 18.7 meters with the brake withheld, slowdown planned at 0.2 seconds, and operator takeover at 0.02 seconds. Cell heights are not to scale."}
@@ -1061,7 +1074,7 @@ The emergency itself was defined by a chosen limit. The ADS treated a situation 
 ::: {#ws-boundary-missing-safety-referee .callout-war-story title="The disabled safety redundancy (2018)"}
 **Context**: On March 18, 2018, a developmental ADS on a 2017 Volvo XC90 struck and killed a pedestrian crossing a road in Tempe, Arizona [@ntsb2019uber].
 
-**Mechanism**: In this sequence, classification changes discarded the object's tracking history, and the one-second suppression withheld braking until only a gradual slowdown was planned. The design did not use maximum braking solely to mitigate an unavoidable collision [@ntsb2019uber].
+**Mechanism**: In this sequence, classification changes discarded the object's tracking history, and the `{python} IncidentRecord.t_suppress_word_str`-second suppression withheld braking until only a gradual slowdown was planned. The design did not use maximum braking solely to mitigate an unavoidable collision [@ntsb2019uber].
 
 **Impact**: The vehicle struck and fatally injured the pedestrian. The late gradual-slowdown plan could not recover the lost stopping opportunity.
 
@@ -1093,7 +1106,7 @@ Neither failure reduces to an inaccurate model, and asking which level failed sh
 Verify how the Tempe mechanisms connect to the architecture:
 
 - [ ] **Classification changes and path prediction**: Explain how classification changes caused the ADS path predictor to omit earlier object locations, despite continued tracking.
-- [ ] **Software suppression vs. kinematic clearance**: Distinguish the `{python} IncidentRecord.t_recognize_math` recognition time from the one-second suppression period, and explain why the gradual-slowdown plan at `{python} IncidentRecord.t_supp_end_math` could not restore the time already spent.
+- [ ] **Software suppression vs. kinematic clearance**: Distinguish the `{python} IncidentRecord.t_recognize_math` recognition time from the `{python} IncidentRecord.t_suppress_word_str`-second suppression period, and explain why the gradual-slowdown plan at `{python} IncidentRecord.t_supp_end_math` could not restore the time already spent.
 - [ ] **Safety redundancy**: Explain why disabling factory collision warning and emergency braking removed a layer of protection from a developmental ADS.
 
 :::
@@ -1196,7 +1209,7 @@ None of these three architectural principles is entirely novel. Each has a rich 
 
 | Book's law or term                                                         | Kind             | Established name in the field                                             | Canonical source                                               | Documented failure it distills                                                                                                                                                                                                                                                                                                                                         |
 |:---------------------------------------------------------------------------|:-----------------|:--------------------------------------------------------------------------|:---------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| First law: irreversibility (the causal boundary)                           | Physical         | Irreversible work on the plant; the reaction-plus-braking stopping budget | Mechanics and thermodynamics; @sec-body-kinetic-momentum       | Tempe (2018): the one-second action suppression let the vehicle travel about `{python} IncidentRecord.d_suppress_str` with emergency braking withheld [@ntsb2019uber]                                                                                                                                                                                                  |
+| First law: irreversibility (the causal boundary)                           | Physical         | Irreversible work on the plant; the reaction-plus-braking stopping budget | Mechanics and thermodynamics; @sec-body-kinetic-momentum       | Tempe (2018): the `{python} IncidentRecord.t_suppress_word_str`-second action suppression let the vehicle travel about `{python} IncidentRecord.d_suppress_str` with emergency braking withheld [@ntsb2019uber]                                                                                                                                                        |
 | Second law: endogenous data                                                | Design principle | Covariate shift; compounding error in imitation learning                  | Ross, Gordon, and Bagnell [@ross2011reduction]                 | A learning result rather than an accident: a cloned policy's errors can compound with the task horizon (@sec-data-covariate-shift)                                                                                                                                                                                                                                     |
 | Third law: proposal is not permission (proposal boundary, permission path) | Design principle | Runtime assurance and its Simplex architecture; safety filter             | Sha [@sha2001using]; Hsu, Hu, and Fisac [@hsu2024safetyfilter] | Therac-25: software took over protection that hardware interlocks had provided [@leveson1993investigating]; Mars Pathfinder (1997): through priority inversion, lower-priority work delayed a deadline-critical bus task until the scheduler's completion check reset the computer [@reeves1997pathfinder]                                                             |
 | Fresh evidence (an input to every permission check)                        | Design principle | Age of information                                                        | Kaul, Yates, and Gruteser [@kaul2012realtime]                  | While not a pure staleness failure, Tempe (2018) shows the neighboring hazard of discarded evidence: after each object reclassification the path predictor omitted the object's earlier locations, so its predictions ran on a truncated history [@ntsb2019uber]                                                                                                       |
@@ -1250,7 +1263,7 @@ Engineering teams often attempt to enforce physical safety by adding penalty ter
 
 **Pitfall**: *Treating human supervisory intervention as instantaneous in shared-autonomy systems.*
 
-In shared-autonomy designs, such as a robotic surgical tool providing haptic guidance from a learned anatomical model, system designers sometimes treat the human operator as a failsafe catch-all. This assumption ignores the physiological limits of human reaction time, which ranges between 150 ms and 250 ms for simple tactile or visual reflexes and grows under cognitive load. Once console video and a handshake are added, the running machine's card budgets an in-loop takeover at `{python} MachineCard.value_str["t_takeover_in"]`. Over that interval, an actuator running on a 1 kHz control loop can execute hundreds of unchecked cycles, generating enough force to tear soft tissue or damage a mechanical workpiece before the operator can intervene. Delegating authority to a human supervisor does not eliminate the machine's capacity for harm during the supervisory lag. The permission path must enforce local force, velocity, and displacement envelopes autonomously, preserving the established physical envelopes under their operating assumptions without relying on timely human overrides.
+In shared-autonomy designs, such as a robotic surgical tool providing haptic guidance from a learned anatomical model, system designers sometimes treat the human operator as a failsafe catch-all. This assumption ignores the physiological limits of human reaction time, which ranges between 150 ms and 250 ms for simple tactile or visual reflexes and grows under cognitive load. Once console video and a handshake are added, the running machine's card budgets an in-loop takeover at `{python} MachineCard.value_str["t_takeover_in"]`. Over that interval, an actuator running on a `{python} LocatorRates.arm_khz_str` control loop can execute hundreds of unchecked cycles, generating enough force to tear soft tissue or damage a mechanical workpiece before the operator can intervene. Delegating authority to a human supervisor does not eliminate the machine's capacity for harm during the supervisory lag. The permission path must enforce local force, velocity, and displacement envelopes autonomously, preserving the established physical envelopes under their operating assumptions without relying on timely human overrides.
 
 :::
 
@@ -1335,7 +1348,7 @@ Safety engineering for physical machines grew out of forensic investigations of 
 - **Runtime assurance** [@sha2001using]. Sha's paper on the Simplex architecture is the place to see how the switching logic decides when to take the plant back from the unverified controller, and why that logic must be simpler than what it supervises. It is the pattern behind this book's separation of proposal from permission.
 - **Therac-25** [@leveson1993investigating]. Leveson and Turner's forensic analysis traces the specific race conditions and the development and reporting practices that let the overdoses recur, detail that the preceding overview omits. It remains the essential case study in why protective functions need justification independent of the software they supervise.
 - **Systems-theoretic safety** [@leveson2011engineering]. Leveson introduces the STAMP accident model, reframing safety as a continuous control problem rather than a collection of component failure probabilities. Accidents occur when the control structure fails to enforce safety constraints across component interactions, sensor delays, and feedback loops. This text provides the theoretical basis for enforcing safety invariants as dynamic runtime constraints rather than static design assumptions.
-- **The Tempe investigation** [@ntsb2019uber]. The National Transportation Safety Board report on the fatal 2018 Tempe autonomous vehicle crash offers the most thorough empirical record of an embodied AI safety failure. The report details how classification changes that discarded tracking history, a one-second action suppression meant to limit responses to false alarms, the separate deactivation of the vehicle's factory emergency braking over possible radar interference, and reliance on an operator whose attention nothing monitored combined in the collision. The event timeline and sensor telemetry provide vital reading for anyone building real-time perception-action loops.
+- **The Tempe investigation** [@ntsb2019uber]. The National Transportation Safety Board report on the fatal 2018 Tempe autonomous vehicle crash offers the most thorough empirical record of an embodied AI safety failure. The report details how classification changes that discarded tracking history, a `{python} IncidentRecord.t_suppress_word_str`-second action suppression meant to limit responses to false alarms, the separate deactivation of the vehicle's factory emergency braking over possible radar interference, and reliance on an operator whose attention nothing monitored combined in the collision. The event timeline and sensor telemetry provide vital reading for anyone building real-time perception-action loops.
 
 ::: {.callout-chapter-connection title="From the causal boundary to physical limits"}
 A permission decision needs a physical limit against which to judge the proposed action. Part I turns the first law, irreversibility, into quantitative constraints, beginning in @sec-body with the five budgets a maneuver must satisfy before torque reaches a winding (measurement freshness, stopping distance, deliverable torque, winding heat, and supply voltage). The chapter formalizes the six-element limit record sketched from this chapter's stopping calculation, populates it on the running machine for braking deceleration, drive torque, and shared-bus voltage integrity, and carries observation-freshness and winding-thermal limits forward for later perception and enforcement budgets. Part I then uses those plant limits to price what a learned proposer can supply on time and to bound the permission path that connects them.
