@@ -329,6 +329,9 @@ While @fig-cloud-edge-TinyML-comparison traces the continuous progression from e
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
+from mlsysim.core.units import watt
+from mlsysim.fmt import fmt_power
+
 class DeploymentOverviewTable:
     """Latency and power ranges for @tbl-deployment-paradigms-overview."""
 
@@ -345,6 +348,7 @@ class DeploymentOverviewTable:
     check(mobile_tdp_max_w == 5, "Prose: 5 W mobile endpoint")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    edge_typical_w_str = fmt_power(edge_typical_w * watt, unit=watt, precision=0)
     cloud_latency_range_str = MarkdownStr(Platforms.Cloud.latency_range_ms)
     edge_latency_range_str = MarkdownStr(Platforms.Edge.latency_range_ms)
     mobile_latency_range_str = MarkdownStr(Platforms.Mobile.latency_range_ms)
@@ -361,7 +365,7 @@ class DeploymentOverviewTable:
 | **Paradigm**  | **Where**        |                       **Latency (ms)**                      |                        **Power**                        | **Memory** | **Best For**                 |
 |:--------------|:-----------------|:-----------------------------------------------------------:|:-------------------------------------------------------:|:----------:|:-----------------------------|
 | **Cloud ML**  | Data centers     |  `{python} DeploymentOverviewTable.cloud_latency_range_str` |                            MW                           |     TB     | Training, complex inference  |
-| **Edge ML**   | Local servers    |  `{python} DeploymentOverviewTable.edge_latency_range_str`  |                          100 W                          |     GB     | Real-time inference, privacy |
+| **Edge ML**   | Local servers    |  `{python} DeploymentOverviewTable.edge_latency_range_str`  |  `{python} DeploymentOverviewTable.edge_typical_w_str`  |     GB     | Real-time inference, privacy |
 | **Mobile ML** | Smartphones      | `{python} DeploymentOverviewTable.mobile_latency_range_str` | `{python} DeploymentOverviewTable.mobile_tdp_range_str` |     GB     | Personal AI, offline         |
 | **TinyML**    | Microcontrollers |  `{python} DeploymentOverviewTable.tiny_latency_range_str`  |                            mW                           |     KB     | Always-on sensing            |
 
@@ -397,8 +401,9 @@ A safety system with a 10 ms reaction budget cannot wait for a cross-country rou
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt, check, fmt_time, fmt_length, fmt_text
+from mlsysim.fmt import fmt_math, fmt_int, fmt, check, fmt_time, fmt_length, fmt_text
 from mlsysim.core.units import km
+from mlsysim.physics import SPEED_OF_LIGHT_FIBER_KM_S
 
 class LightLatency:
     """
@@ -407,6 +412,7 @@ class LightLatency:
     """
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fiber_speed_km_s = SPEED_OF_LIGHT_FIBER_KM_S.to("km/s").magnitude
     path = Scenarios.CrossCountryFiberPath
     distance_km = path.distance  # California to Virginia (straight-line)
     safety_budget_ms = path.budget.to("millisecond").magnitude
@@ -416,10 +422,12 @@ class LightLatency:
     min_latency_ms = path.round_trip.to("millisecond").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(fiber_speed_km_s == 200000, "Prose: fiber propagation speed is about 200,000 km/s")
     check(min_latency_ms > safety_budget_ms, f"Physics forbids cloud ({min_latency_ms:.1f} ms) within {safety_budget_ms} ms budget!")
     check(safety_budget_ms == 10, "Prose: 10 ms safety budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fiber_speed_math = fmt_math(rf"\FiberPropagationSpeed\approx {fmt_int(fiber_speed_km_s).replace(',', '{,}')}")
     min_latency_ms_str = fmt_time(min_latency_ms, 'millisecond', precision=0, commas=False)
     min_latency_str = fmt_text(min_latency_ms_str, " round-trip")
     distance_km_str = fmt_length(distance_km, unit=kilometer, precision=0, commas=True)
@@ -429,7 +437,7 @@ LightLatency.min_latency_value = LightLatency.min_latency_ms_str
 
 Sending a sensor packet from California to a cloud data center in Virginia (~`{python} LightLatency.distance_km_str` straight-line) requires ~`{python} LightLatency.min_latency_str` in optical fiber before a single floating-point operation begins, and real networks add routing, protocol, queuing, and processing delays on top. Any application that requires a sub-10 ms response *cannot* rely on distant cloud infrastructure, no matter how fast the remote accelerators are. The **light barrier**\index{Light barrier!definition}\index{Light barrier!latency floor} sets this absolute latency[^fn-latency-system-tradeoff] floor. Let $\text{Distance}$ denote the one-way path length and $\FiberPropagationSpeed$ the propagation speed in optical fiber. @Eq-latency-physics gives the minimum round-trip time:
 $$\MinimumRoundTripLatency= \frac{2 \times \text{Distance}}{\FiberPropagationSpeed} \approx \frac{2 \times \text{Distance}}{200{,}000 \text{ km/s}}$$ {#eq-latency-physics}
-For optical fiber, $\FiberPropagationSpeed\approx 200{,}000$ km/s, roughly two-thirds of its vacuum value because light travels more slowly through glass than through a vacuum. This propagation floor directly motivates edge ML: when a tight latency budget rules out the round trip, computation must move closer to the data source.
+For optical fiber, `{python} LightLatency.fiber_speed_math` km/s, roughly two-thirds of its vacuum value because light travels more slowly through glass than through a vacuum. This propagation floor directly motivates edge ML: when a tight latency budget rules out the round trip, computation must move closer to the data source.
 
 ### The power wall {.unnumbered}
 
@@ -1254,8 +1262,12 @@ The batch-size gap between batched training and single-image inference is one in
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
-from mlsysim import Hardware, Platforms, ReferenceStats, Scenarios, Systems
+from mlsysim import Hardware, Infrastructure, Platforms, ReferenceStats, Scenarios, Systems
+from mlsysim.core.units import PRECISION_MAP, MiB, MHz, FP4_FORMAT_BITS, float_format_width
 from mlsysim.fmt import (
+    fmt,
+    fmt_frequency,
+    fmt_word,
     check,
     fmt_int,
     fmt_memory_capacity,
@@ -1284,6 +1296,12 @@ class HardwareSpectrumSetup:
     """Namespace for Hardware Spectrum Setup."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    spectrum = ReferenceStats.EdgeDeviceSpectrum
+    liquid_pue = Infrastructure.FacilityCooling.LiquidCooled.pue
+    bf16_bits = PRECISION_MAP["bf16"].to("bit").magnitude
+    fp4_bits = float_format_width(FP4_FORMAT_BITS["e2m1"])
+    sram_low = spectrum.MicrocontrollerSram
+    sram_high = spectrum.MicrocontrollerSramHigh
     cloud_peak_flops = Scenarios.TPUv4Pod4096.peak_flops
     # NVIDIA's marketed "1 petaflop" envelope is FP4 with sparsity; the registry
     # stores dense fp4 (500 TFLOPS) separately per its dense convention.
@@ -1295,6 +1313,9 @@ class HardwareSpectrumSetup:
     mem_span = (Systems.Pods.TPUv4_4096.memory / Platforms.Tiny.ram).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(liquid_pue == 1.06, "Prose: liquid cooling example uses a PUE of 1.06")
+    check((bf16_bits, fp4_bits) == (16, 4), "Prose: BF16 and FP4 use 16 bits and 4 bits respectively")
+    check((sram_low, sram_high) == (256 * KiB, 2 * MiB), "Prose: microcontrollers have 256 KB to 2 MB RAM")
     check(cloud_peak_flops > edge_peak_ai_flops, "Cloud peak compute must exceed edge workstation")
     check(mem_span == 2**28, f"Cloud-to-TinyML memory span must be 2^28: {mem_span}")
     check(round(cloud_peak_flops.to(EFLOP / second).magnitude, 1) == 1.1, f"TPU v4 pod peak FLOP/s mismatch: {cloud_peak_flops}")
@@ -1308,6 +1329,14 @@ class HardwareSpectrumSetup:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    liquid_pue_str = fmt(liquid_pue, precision=2)
+    bf16_bits_str = fmt_int(bf16_bits)
+    fp4_bits_str = fmt_int(fp4_bits)
+    esp_clock_mhz_str = fmt_frequency(Hardware.Tiny.ESP32_S3.compute.clock_rate, unit=MHz, precision=0)
+    esp_sram_kb_str = fmt_memory_capacity(Hardware.Tiny.ESP32_S3.memory.sram_capacity, unit=KiB, precision=0)
+    tiny_price_word_str = fmt_word(spectrum.MicrocontrollerBoardCost.to("USD").magnitude)
+    sram_low_kb_str = fmt_memory_capacity(sram_low, unit=KiB, precision=0)
+    sram_high_mb_str = fmt_memory_capacity(sram_high, unit=MiB, precision=0)
     tpu_chip_count_str = fmt_count(
         Systems.Pods.TPUv4_4096.chips,
         label="TPU v4 chip",
@@ -1398,6 +1427,9 @@ class RepresentativeSystemsMobileRow:
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Platforms
 from mlsysim.fmt import (
+    fmt_word,
+    fmt_math,
+    fmt_int,
     fmt,
     check,
     fmt_bandwidth,
@@ -1482,6 +1514,9 @@ class DeploymentThresholdsTable:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tiny_power_word_str = fmt_word(tiny_power_threshold.to("mW").magnitude)
+    tiny_power_mw_str = fmt_power(tiny_power_threshold, unit=milliwatt, precision=0)
+    tiny_power_math = fmt_math(rf"{fmt_int(tiny_power_threshold.to('mW').magnitude)}\text{{ mW}}")
     cloud_thresh_tflop_per_s_str = fmt_flop_rate(cloud_compute_threshold, unit=TFLOPs / second, precision=0, commas=False, lower_bound=True)
     cloud_thresh_bw_gb_per_s_str = fmt_bandwidth(cloud_bandwidth_threshold, unit=GB / second, precision=0, commas=False, lower_bound=True)
     edge_module_tops_range_str = fmt_qty_range(
@@ -1523,7 +1558,7 @@ That split between throughput-optimized clusters and latency-optimized local dev
 
 The tier compute and tier memory bandwidth columns describe a single device instead. Each of their cells gives a tier threshold, the peak rate that characterizes one device of that tier, and each compute threshold is quoted at the numerical precision that tier's chips target. Because those precisions differ, the compute column does not rank the tiers. The cloud entry counts 16-bit operations on one data-center accelerator, whereas the edge entry spans embedded modules rated at 8-bit integer or 16-bit precision up to a 4-bit workstation chip, whose lower-precision sparse operations execute much faster. Compared on dense 16-bit operations, one TPU v4 chip delivers `{python} DeploymentThresholdsTable.cloud_edge_flops_mult_str` the dense 16-bit throughput and `{python} DeploymentThresholdsTable.cloud_edge_bw_mult_str` the memory bandwidth of the DGX Spark. The marking on each cell says which kind of threshold it is: a floor (>), a ceiling (<), an approximate value (~), or a range across representative devices.
 
-Compared as complete systems rather than as equivalent individual chips, the four platforms span enormous ranges. Memory drops from `{python} HardwareSpectrumSetup.cloud_mem_tb_str` (cloud) to `{python} HardwareSpectrumSetup.tiny_ram_kb_str` (TinyML), a `{python} HardwareSpectrumSetup.mem_span_millions_str` million-fold reduction. Power runs from about `{python} HardwareSpectrumSetup.cloud_pwr_mw_str` for the cloud pod to the TinyML tier's average-power target of `{python} DeploymentThresholdsTable.tiny_thresh_mw_str`. Hardware cost spans six orders of magnitude, from multimillion-dollar clusters to \$10 microcontrollers. Together with facility overheads such as power usage effectiveness (PUE),[^fn-pue-facility-efficiency] these spreads decide which paradigm can serve a workload economically, and they explain why model compression becomes essential as the budget tightens.
+Compared as complete systems rather than as equivalent individual chips, the four platforms span enormous ranges. Memory drops from `{python} HardwareSpectrumSetup.cloud_mem_tb_str` (cloud) to `{python} HardwareSpectrumSetup.tiny_ram_kb_str` (TinyML), a `{python} HardwareSpectrumSetup.mem_span_millions_str` million-fold reduction. Power runs from about `{python} HardwareSpectrumSetup.cloud_pwr_mw_str` for the cloud pod to the TinyML tier's average-power target of `{python} DeploymentThresholdsTable.tiny_thresh_mw_str`. Hardware cost spans six orders of magnitude, from multimillion-dollar clusters to `{python} HardwareSpectrumSetup.tiny_price_usd_str` microcontrollers. Together with facility overheads such as power usage effectiveness (PUE),[^fn-pue-facility-efficiency] these spreads decide which paradigm can serve a workload economically, and they explain why model compression becomes essential as the budget tightens.
 
 The hardware spectrum\index{Hardware spectrum!resource progression}\index{Hardware spectrum!deployment platforms} turns the bottleneck diagnosis into a fit test, in which each workload must be matched to the tier whose compute, bandwidth, power, and cost envelope it can satisfy.
 
@@ -1539,11 +1574,11 @@ The hardware spectrum\index{Hardware spectrum!resource progression}\index{Hardwa
 | **Paradigm**  | **Example Platform**                                                                                                                                                                                                                                                           |                                                                           **Tier Compute**                                                                           |                         **Tier Memory BW**                        | **Power**                                                                                                                                                                              |                                                      **Price**                                                      | **Limiting Constraint**                           |
 |:--------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------:|:-----------------------------------------------------------------:|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------:|:--------------------------------------------------|
 | **Cloud ML**  | Google TPU v4 Pod: `{python} HardwareSpectrumSetup.tpu_chip_count_str` at `{python} HardwareSpectrumSetup.cloud_chip_tflop_per_s_str` BF16 each (`{python} HardwareSpectrumSetup.cloud_peak_eflop_per_s_str` in total), `{python} HardwareSpectrumSetup.cloud_mem_tb_str` HBM2 |                                                  `{python} DeploymentThresholdsTable.cloud_thresh_tflop_per_s_str`                                                   | `{python} DeploymentThresholdsTable.cloud_thresh_bw_gb_per_s_str` | ~`{python} HardwareSpectrumSetup.cloud_pwr_mw_str` per pod; PUE 1.1–1.3                                                                                                                |                                                        Rental                                                       | Compute (training); memory bandwidth (LLM decode) |
-| **Edge ML**   | NVIDIA DGX Spark: GB10 Grace Blackwell (`{python} HardwareSpectrumSetup.edge_peak_pflop_per_s_str` sparse FP4), `{python} HardwareSpectrumSetup.edge_mem_gb_str` LPDDR5x, `{python} HardwareSpectrumSetup.edge_stor_tb_str` NVMe                                               | `{python} DeploymentThresholdsTable.edge_module_tops_range_str` (INT8 or FP16) to `{python} DeploymentThresholdsTable.edge_workstation_pflop_per_s_str` (sparse FP4) |       `{python} DeploymentThresholdsTable.edge_bw_range_str`      | ~`{python} HardwareSpectrumSetup.edge_pwr_w_str` (GB10 chip TDP); 100 W class typical                                                                                                  | ~`{python} HardwareSpectrumSetup.edge_price_min_usd_str` to `{python} HardwareSpectrumSetup.edge_price_max_usd_str` | Memory bandwidth                                  |
+| **Edge ML**   | NVIDIA DGX Spark: GB10 Grace Blackwell (`{python} HardwareSpectrumSetup.edge_peak_pflop_per_s_str` sparse FP4), `{python} HardwareSpectrumSetup.edge_mem_gb_str` LPDDR5x, `{python} HardwareSpectrumSetup.edge_stor_tb_str` NVMe                                               | `{python} DeploymentThresholdsTable.edge_module_tops_range_str` (INT8 or FP16) to `{python} DeploymentThresholdsTable.edge_workstation_pflop_per_s_str` (sparse FP4) |       `{python} DeploymentThresholdsTable.edge_bw_range_str`      | ~`{python} HardwareSpectrumSetup.edge_pwr_w_str` (GB10 chip TDP); `{python} DeploymentOverviewTable.edge_typical_w_str` class typical                                                  | ~`{python} HardwareSpectrumSetup.edge_price_min_usd_str` to `{python} HardwareSpectrumSetup.edge_price_max_usd_str` | Memory bandwidth                                  |
 | **Mobile ML** | Flagship smartphone: mobile system on chip (SoC: CPU + GPU + NPU), `{python} RepresentativeSystemsMobileRow.mobile_ram_range_str` RAM, `{python} RepresentativeSystemsMobileRow.mobile_storage_range_str` storage                                                              |                                                      `{python} DeploymentThresholdsTable.mobile_npu_range_str`                                                       |      `{python} DeploymentThresholdsTable.mobile_bw_range_str`     | `{python} RepresentativeSystemsMobileRow.mobile_tdp_range_str`                                                                                                                         |                                                        \$999+                                                       | Energy (battery and heat)                         |
-| **TinyML**    | ESP32-S3: dual-core @ 240 MHz, 512 KB SRAM, `{python} HardwareSpectrumSetup.tiny_flash_mb_str` flash                                                                                                                                                                           |                                                      `{python} DeploymentThresholdsTable.tiny_thresh_tops_str`                                                       |                                 —                                 | `{python} HardwareSpectrumSetup.tiny_pwr_min_w_str`–`{python} HardwareSpectrumSetup.tiny_pwr_max_w_str` active; `{python} DeploymentThresholdsTable.tiny_thresh_mw_str` average target |                                 `{python} HardwareSpectrumSetup.tiny_price_usd_str`                                 | Memory capacity (working state must fit in SRAM)  |
+| **TinyML**    | ESP32-S3: dual-core @ `{python} HardwareSpectrumSetup.esp_clock_mhz_str`, `{python} HardwareSpectrumSetup.esp_sram_kb_str` SRAM, `{python} HardwareSpectrumSetup.tiny_flash_mb_str` flash                                                                                      |                                                      `{python} DeploymentThresholdsTable.tiny_thresh_tops_str`                                                       |                                 —                                 | `{python} HardwareSpectrumSetup.tiny_pwr_min_w_str`–`{python} HardwareSpectrumSetup.tiny_pwr_max_w_str` active; `{python} DeploymentThresholdsTable.tiny_thresh_mw_str` average target |                                 `{python} HardwareSpectrumSetup.tiny_price_usd_str`                                 | Memory capacity (working state must fit in SRAM)  |
 
-: **Hardware Spectrum (Concrete Platforms)**: Each paradigm in @tbl-deployment-paradigms-overview is represented by one platform, paired with the per-device compute and memory-bandwidth envelope that marks the tier and the constraint that usually limits it first: an iron-law term for cloud and edge, a precondition outside the time equation for mobile (energy) and TinyML (memory capacity). Envelope figures mark a paradigm's typical class rather than a hard ceiling. The mobile compute range spans the registry's phone entries, two of which are modeling estimates because their vendors publish no NPU rate. The DGX Spark sits at the high end of the edge spectrum as a compact workstation example; most edge deployments use far smaller devices. BF16 and FP4 are reduced-precision number formats (16 and 4 bits per value; "sparse" rates count skipped zero-valued operations); HBM2 and LPDDR5x are high-bandwidth and low-power memory types; NVMe is solid-state storage. {#tbl-representative-systems tbl-colwidths="[10,27,12,12,15,10,14]"}
+: **Hardware Spectrum (Concrete Platforms)**: Each paradigm in @tbl-deployment-paradigms-overview is represented by one platform, paired with the per-device compute and memory-bandwidth envelope that marks the tier and the constraint that usually limits it first: an iron-law term for cloud and edge, a precondition outside the time equation for mobile (energy) and TinyML (memory capacity). Envelope figures mark a paradigm's typical class rather than a hard ceiling. The mobile compute range spans the registry's phone entries, two of which are modeling estimates because their vendors publish no NPU rate. The DGX Spark sits at the high end of the edge spectrum as a compact workstation example; most edge deployments use far smaller devices. BF16 and FP4 are reduced-precision number formats (`{python} HardwareSpectrumSetup.bf16_bits_str` and `{python} HardwareSpectrumSetup.fp4_bits_str` bits per value; "sparse" rates count skipped zero-valued operations); HBM2 and LPDDR5x are high-bandwidth and low-power memory types; NVMe is solid-state storage. {#tbl-representative-systems tbl-colwidths="[10,27,12,12,15,10,14]"}
 
 ```{=latex}
 \endgroup
@@ -1558,7 +1593,7 @@ Moving to battery-powered devices adds an implicit energy term, whose battery an
 
 [^fn-cost-spectrum-ml]: [offset=45mm] **ML hardware cost spectrum**\index{Hardware cost!deployment spectrum}: The million-fold cost range makes deployment paradigm selection an economics decision as well as a physics decision. The same accuracy target may be achievable on a low-cost microcontroller only after substantial model reduction, or on an expensive data-center accelerator with a much larger resource budget, and the two designs carry different latency, power, and operational cost profiles.
 
-[^fn-pue-facility-efficiency]: **Power usage effectiveness (PUE)**\index{PUE!deployment tiers}: Total facility energy divided by IT equipment energy over the same period [@thegreengrid2007pue], developed in @sec-benchmarking-power-measurement-techniques-bcc2. It captures facility overhead, including cooling and power distribution. Even a PUE of 1.06 leaves substantial noncompute power\index{PUE!efficiency overhead} at data-center scale. TinyML does not require dedicated facility cooling, although sensing, communication, conversion losses, and sleep power still contribute to its complete system-energy budget. These device-level costs sit outside PUE.
+[^fn-pue-facility-efficiency]: **Power usage effectiveness (PUE)**\index{PUE!deployment tiers}: Total facility energy divided by IT equipment energy over the same period [@thegreengrid2007pue], developed in @sec-benchmarking-power-measurement-techniques-bcc2. It captures facility overhead, including cooling and power distribution. Even a PUE of `{python} HardwareSpectrumSetup.liquid_pue_str` leaves substantial noncompute power\index{PUE!efficiency overhead} at data-center scale. TinyML does not require dedicated facility cooling, although sensing, communication, conversion losses, and sleep power still contribute to its complete system-energy budget. These device-level costs sit outside PUE.
 
 Each paradigm is therefore an operating envelope with different resource budgets, and moving from warehouse data centers down to microcontrollers traces a physical gradient that trades raw compute throughput for energy and memory efficiency. The four sections that follow walk that gradient one tier at a time. Each asks the same four questions, which the constraint map in each section draws as four branches: which constraint limits the tier, how the system responds, where the paradigm fails, and which workloads fit. Because that structure is shared, each section concentrates on what is distinctive about its tier and on the one or two calculations that decide whether a workload belongs there.
 
@@ -1581,7 +1616,7 @@ Each paradigm is therefore an operating envelope with different resource budgets
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models
-from mlsysim.fmt import fmt, fmt_count, fmt_energy, fmt_time, check
+from mlsysim.fmt import fmt_math, sci_latex, fmt, fmt_count, fmt_energy, fmt_time, check
 from mlsysim.core.units import PFLOPs, SEC_PER_DAY, count, day, GWh
 
 class GPT3TrainingScale:
@@ -1593,14 +1628,17 @@ class GPT3TrainingScale:
     gpt3_v100_count = m_gpt3.training_accelerators_ref.to(count).magnitude
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    pflop_day_flops = 10**15 * SEC_PER_DAY
     gpt3_pflop_days = (m_gpt3.training_ops / (PFLOPs * SEC_PER_DAY)).to_base_units().magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(pflop_day_flops / 10**19, 1) == 8.6, "Prose: a PFLOP-day is about 8.6 times ten to the nineteenth FLOPs")
     check(gpt3_pflop_days >= 3000, f"GPT-3 training should be >=3000 PFLOP-days, got {gpt3_pflop_days:.0f}")
     check(m_gpt3.training_hardware_label == "V100", "prose names V100 GPUs; the GPT-3 reference run must be the V100 run")
     check(200 <= gpt3_pflop_days * 86400 / 1e6 < 1000, "Prose: hundreds of zettaFLOPs")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    pflop_day_math = fmt_math(sci_latex(pflop_day_flops, precision=1))
     gpt3_pflop_days_str = fmt_count(
         round(gpt3_pflop_days), precision=0, commas=True, label="PFLOP-day", plural_label="PFLOP-days", allow_fractional=True
     )
@@ -1609,7 +1647,7 @@ class GPT3TrainingScale:
     gpt3_energy_gwh_str = fmt_energy(m_gpt3.training_energy_mwh, unit=GWh, precision=1, commas=False)
 ```
 
-At the top of that physical gradient sits Cloud ML\index{Cloud ML!data center scale}, which pools power, cooling, and accelerators in centralized data centers to serve workloads that no local machine can hold. The estimated resources needed to train GPT-3\index{GPT-3!training scale} [@brown2020language] show why this tier exists: `{python} GPT3TrainingScale.gpt3_pflop_days_str` of computation, equivalent to `{python} GPT3TrainingScale.gpt3_v100_count_str` running for approximately `{python} GPT3TrainingScale.gpt3_days_str` at the reported sustained rate, and about `{python} GPT3TrainingScale.gpt3_energy_gwh_str` of electricity [@patterson2021carbon]. A PFLOP-day is $10^{15}$ FLOP/s sustained for one day, about $8.6 \times 10^{19}$ FLOPs, so this total is the same few hundred zettaFLOPs estimated from the model's parameter and token counts in @sec-introduction-deep-learning-era-infrastructure-bottleneck-2f02. At the hardware rates used in that estimate, a smartphone or edge server could not have completed this training run on a practical schedule; it required a data-center-scale cluster\index{Data center!ML infrastructure} with enough aggregate compute, memory, and storage.
+At the top of that physical gradient sits Cloud ML\index{Cloud ML!data center scale}, which pools power, cooling, and accelerators in centralized data centers to serve workloads that no local machine can hold. The estimated resources needed to train GPT-3\index{GPT-3!training scale} [@brown2020language] show why this tier exists: `{python} GPT3TrainingScale.gpt3_pflop_days_str` of computation, equivalent to `{python} GPT3TrainingScale.gpt3_v100_count_str` running for approximately `{python} GPT3TrainingScale.gpt3_days_str` at the reported sustained rate, and about `{python} GPT3TrainingScale.gpt3_energy_gwh_str` of electricity [@patterson2021carbon]. A PFLOP-day is $10^{15}$ FLOP/s sustained for one day, about `{python} GPT3TrainingScale.pflop_day_math` FLOPs, so this total is the same few hundred zettaFLOPs estimated from the model's parameter and token counts in @sec-introduction-deep-learning-era-infrastructure-bottleneck-2f02. At the hardware rates used in that estimate, a smartphone or edge server could not have completed this training run on a practical schedule; it required a data-center-scale cluster\index{Data center!ML infrastructure} with enough aggregate compute, memory, and storage.
 
 The bitter lesson\index{Bitter lesson!cloud scale} shows up in the cloud tier as hardware: general methods that improve with computation keep winning, and the computation they consume concentrates wherever megawatts of power and liquid cooling can be pooled. When network latency can be tolerated, the cloud offers computational scale that no other paradigm can match, although a model trained in the cloud or a smaller derived version can later be served near users and sensors.
 
@@ -2893,13 +2931,15 @@ Three candidate edge accelerators\index{Edge accelerator!deployment selection}, 
 from math import ceil
 from mlsysim import Hardware, Models
 from mlsysim.physics import calc_fleet_tco
-from mlsysim.fmt import fmt_percent, fmt, fmt_rate, fmt_usd, fmt_usd_range, check, fmt_qty_range, fmt_time, fmt_ops_rate, fmt_power
+from mlsysim.fmt import fmt_word, fmt_percent, fmt, fmt_rate, fmt_usd, fmt_usd_range, check, fmt_qty_range, fmt_time, fmt_ops_rate, fmt_power
 from mlsysim.core.units import GFLOPs, TOPS, second, hour, USD, watt, kWh
 
 class EdgeSizingFleetTCO:
     """Hardware comparison and fleet TCO for the retail edge-sizing callout."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    nano = Hardware.Edge.JetsonOrinNano
+    agx = Hardware.Edge.JetsonAGXOrin
     stores = 500
     cameras_per_store = 20
     fps = 15
@@ -2945,6 +2985,8 @@ class EdgeSizingFleetTCO:
     cloud_tco_3yr = cloud_annual * years
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((nano.tdp_min, nano.tdp_max) == (7 * watt, 15 * watt), "Prose: Orin Nano draws 7 to 15 W")
+    check((agx.tdp_min, agx.tdp_max) == (15 * watt, 60 * watt), "Prose: AGX Orin draws 15 to 60 W")
     check(coral_units_per_store > 1, "A single derated Coral should not meet this workload.")
     check(coral_cluster_sustained.to(TOPS).magnitude >= required_tops_equiv, "Clustered Coral configuration should clear the requirement.")
     check(coral_full_board_tco_high < jetson_cost * stores, "Full-board Coral TCO must remain below Jetson fleet capex.")
@@ -2958,6 +3000,11 @@ class EdgeSizingFleetTCO:
     check(coral_cluster_tco < coral_full_board_tco_low < coral_full_board_tco_high, "Prose: full-board range raises cost")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    nano_power_range_str = fmt_qty_range(nano.tdp_min, nano.tdp_max, watt, precision=0)
+    agx_power_range_str = fmt_qty_range(agx.tdp_min, agx.tdp_max, watt, precision=0)
+    coral_units_word_str = fmt_word(coral_units_per_store)
+    years_word_str = fmt_word(years)
+    cloud_gpus_word_str = fmt_word(cloud_gpus_per_store)
     req_tops_equiv_str = fmt_ops_rate(required_tops_equiv * TOPS, unit=TOPS, precision=2, commas=False)
     derate_pct_str = fmt_percent(derate, precision=0, commas=False, style='prose')
     coral_tops_str = fmt_ops_rate(coral_peak, unit=TOPS, precision=0, commas=False)
@@ -3053,7 +3100,7 @@ class EdgeSizingFeasibility:
 | **Intel NUC + Movidius**                                                       |                                            `{python} EdgeSizingFleetTCO.nuc_tops_str` (FP16)                                             |             `{python} EdgeSizingFleetTCO.nuc_power_w_str`             |         `{python} EdgeSizingFleetTCO.nuc_cost_usd_str`        |      `{python} EdgeSizingFleetTCO.nuc_fleet_usd_str`      |
 | **Google Coral Dev (`{python} EdgeSizingFleetTCO.coral_units_per_store_str`)** | peak `{python} EdgeSizingFleetTCO.coral_cluster_peak_tops_str`<br>derated `{python} EdgeSizingFleetTCO.coral_cluster_sustained_tops_str` | `{python} EdgeSizingFleetTCO.coral_cluster_power_w_str`<br>(TPU only) | `{python} EdgeSizingFleetTCO.coral_cluster_unit_cost_usd_str` | `{python} EdgeSizingFleetTCO.coral_cluster_fleet_usd_str` |
 
-: **Edge Accelerator Options**: Three candidate edge accelerators differ in throughput, power, and cost at fleet scale. Throughput is the INT8 peak except where marked. Fleet cost assumes one unit per store for Jetson and NUC. The Coral power entry counts only the Edge TPU accelerators (`{python} EdgeSizingFleetTCO.coral_tdp_w_str` each), excluding each Dev Board's host processor and board draw, whereas the Jetson and NUC figures include module or host power. Jetson power depends on the module: Jetson Orin Nano draws 7--15 W, Orin NX 10--25 W, and AGX Orin 15--60 W, so Jetson power figures in this book should be read against the module named in context. {#tbl-ml-systems-edge-hardware-options tbl-colwidths="[40,15,15,15,15]"}
+: **Edge Accelerator Options**: Three candidate edge accelerators differ in throughput, power, and cost at fleet scale. Throughput is the INT8 peak except where marked. Fleet cost assumes one unit per store for Jetson and NUC. The Coral power entry counts only the Edge TPU accelerators (`{python} EdgeSizingFleetTCO.coral_tdp_w_str` each), excluding each Dev Board's host processor and board draw, whereas the Jetson and NUC figures include module or host power. Jetson power depends on the module: Jetson Orin Nano draws `{python} EdgeSizingFleetTCO.nano_power_range_str`, Orin NX `{python} EdgeSizingFleetTCO.jetson_power_range_str`, and AGX Orin `{python} EdgeSizingFleetTCO.agx_power_range_str`, so Jetson power figures in this book should be read against the module named in context. {#tbl-ml-systems-edge-hardware-options tbl-colwidths="[40,15,15,15,15]"}
 
 ```{=latex}
 \endgroup
@@ -3065,7 +3112,7 @@ class EdgeSizingFeasibility:
 
 **Math**: The capacity screen uses an assumed sustained rate rather than the datasheet peak. The scenario's `{python} EdgeSizingFleetTCO.derate_pct_str` derating plays the role of the efficiency $\EfficiencyHw$ in the iron law. The original Jetson Orin NX module combines its GPU and deep learning accelerators for a dense INT8 peak of `{python} EdgeSizingFleetTCO.jetson_tops_str`. The model assumes no structured sparsity. After derating, one module supplies `{python} EdgeSizingFeasibility.jetson_sustained_tops_str`, above the `{python} EdgeSizingFleetTCO.req_tops_equiv_str` requirement. One NUC derates to `{python} EdgeSizingFeasibility.nuc_sustained_tops_str` and falls short; meeting the target would take `{python} EdgeSizingFeasibility.nuc_units_str` per store, about `{python} EdgeSizingFeasibility.nuc_fleet_capex_usd_str` of hardware across the fleet. A Coral Dev Board is rated at `{python} EdgeSizingFleetTCO.coral_tops_str` peak. The same derating gives `{python} EdgeSizingFleetTCO.coral_sustained_tops_str`, so the count per store is `{python} EdgeSizingFleetTCO.req_tops_equiv_str` required ÷ `{python} EdgeSizingFleetTCO.coral_sustained_tops_str` per board = `{python} EdgeSizingFleetTCO.coral_boards_exact_str` boards, which rounds up to `{python} EdgeSizingFleetTCO.coral_units_per_store_str`. This estimate assumes the model's operations and numerical format are supported and that work can be divided across the boards at the assumed rate.
 
-Over `{python} EdgeSizingFleetTCO.years_span_str` across `{python} EdgeSizingFleetTCO.stores_str` stores, counting the Edge TPU accelerators alone (excluding each Dev Board's host processor and board draw) gives Hardware `{python} EdgeSizingFleetTCO.coral_cluster_fleet_usd_str` + Power (`{python} EdgeSizingFleetTCO.coral_cluster_power_kw_str` $\times$ `{python} EdgeSizingFleetTCO.stores_str` $\times$ `{python} EdgeSizingFleetTCO.hours_per_year_str` $\times$ `{python} EdgeSizingFleetTCO.years_count_str` $\times$ `{python} EdgeSizingFleetTCO.elec_cost_usd_str` = `{python} EdgeSizingFleetTCO.coral_cluster_power_opex_usd_str`) = `{python} EdgeSizingFleetTCO.coral_cluster_tco_usd_str` total. Including full-board draw for three Linux single-board computers (roughly `{python} EdgeSizingFleetTCO.coral_board_power_range_str` per board) raises that three-year estimate to `{python} EdgeSizingFleetTCO.coral_full_board_tco_range_str`. For comparison, a baseline of one dedicated cloud GPU per store, at the same `{python} CloudEdgeTCO.gpu_price_usd_per_hr_str` instance rate as the cloud-versus-edge comparison, costs ~`{python} EdgeSizingFleetTCO.cloud_cost_usd_str`. Even at full-board power, the other two candidates need no power arithmetic to rank, because the Coral configuration's hardware-and-power estimate remains below the Jetson fleet's `{python} EdgeSizingFeasibility.jetson_fleet_capex_usd_str` hardware cost and far below a feasible NUC fleet's. Integration, maintenance, redundancy, and matched cloud operating costs remain outside this comparison.
+Over `{python} EdgeSizingFleetTCO.years_span_str` across `{python} EdgeSizingFleetTCO.stores_str` stores, counting the Edge TPU accelerators alone (excluding each Dev Board's host processor and board draw) gives Hardware `{python} EdgeSizingFleetTCO.coral_cluster_fleet_usd_str` + Power (`{python} EdgeSizingFleetTCO.coral_cluster_power_kw_str` $\times$ `{python} EdgeSizingFleetTCO.stores_str` $\times$ `{python} EdgeSizingFleetTCO.hours_per_year_str` $\times$ `{python} EdgeSizingFleetTCO.years_count_str` $\times$ `{python} EdgeSizingFleetTCO.elec_cost_usd_str` = `{python} EdgeSizingFleetTCO.coral_cluster_power_opex_usd_str`) = `{python} EdgeSizingFleetTCO.coral_cluster_tco_usd_str` total. Including full-board draw for `{python} EdgeSizingFleetTCO.coral_units_word_str` Linux single-board computers (roughly `{python} EdgeSizingFleetTCO.coral_board_power_range_str` per board) raises that `{python} EdgeSizingFleetTCO.years_word_str`-year estimate to `{python} EdgeSizingFleetTCO.coral_full_board_tco_range_str`. For comparison, a baseline of `{python} EdgeSizingFleetTCO.cloud_gpus_word_str` dedicated cloud GPU per store, at the same `{python} CloudEdgeTCO.gpu_price_usd_per_hr_str` instance rate as the cloud-versus-edge comparison, costs ~`{python} EdgeSizingFleetTCO.cloud_cost_usd_str`. Even at full-board power, the other two candidates need no power arithmetic to rank, because the Coral configuration's hardware-and-power estimate remains below the Jetson fleet's `{python} EdgeSizingFeasibility.jetson_fleet_capex_usd_str` hardware cost and far below a feasible NUC fleet's. Integration, maintenance, redundancy, and matched cloud operating costs remain outside this comparison.
 
 **Result**: One Coral alone is undersized under these assumptions, but the sharded configuration with `{python} EdgeSizingFleetTCO.coral_units_per_store_str` is a low-cost edge candidate within the hardware-and-power boundary, with an estimated `{python} EdgeSizingFleetTCO.coral_cluster_sustained_tops_str`. Jetson hardware costs about `{python} EdgeSizingFleetTCO.jetson_vs_coral_cluster_capex_ratio_mult_str` as much per store and keeps the workload on one device.
 
@@ -3770,15 +3817,15 @@ Mobile ML shows that useful intelligence fits within a `{python} MobileResourceR
 
 ## TinyML: Ubiquitous Sensing {#sec-ml-systems-tinyml-ubiquitous-sensing-scale-a67b}
 
-Instrumenting every pallet in a warehouse, every cable on a suspension bridge, or every beehive in an apiary means putting "eyes and ears" on tens of thousands to millions of physical objects. At that count, each device must cost dollars rather than hundreds of dollars and measure millimeters rather than centimeters. Smartphones are far too expensive and too large for the role; ubiquitous sensing\index{TinyML!ubiquitous sensing} at this scale requires unit costs under ten dollars\index{TinyML!cost efficiency}.
+Instrumenting every pallet in a warehouse, every cable on a suspension bridge, or every beehive in an apiary means putting "eyes and ears" on tens of thousands to millions of physical objects. At that count, each device must cost dollars rather than hundreds of dollars and measure millimeters rather than centimeters. Smartphones are far too expensive and too large for the role; ubiquitous sensing\index{TinyML!ubiquitous sensing} at this scale requires unit costs under `{python} HardwareSpectrumSetup.tiny_price_word_str` dollars\index{TinyML!cost efficiency}.
 
-TinyML completes the deployment spectrum with low-cost, low-power ML on deeply constrained embedded devices [@warden2020tinyml; @janapa_reddi2022]. Devices costing under \$10 and averaging less than one milliwatt[^fn-milliwatt-power-threshold] of power when duty-cycled make ubiquitous[^fn-ubiquitous-computing-paradigm] sensing economically practical at large scale. MLPerf Tiny and MCUNet show how such constraints are evaluated and optimized in practice [@banbury2021mlperftiny; @lin2020mcunet].
+TinyML completes the deployment spectrum with low-cost, low-power ML on deeply constrained embedded devices [@warden2020tinyml; @janapa_reddi2022]. Devices costing under `{python} HardwareSpectrumSetup.tiny_price_usd_str` and averaging less than `{python} DeploymentThresholdsTable.tiny_power_word_str` milliwatt[^fn-milliwatt-power-threshold] of power when duty-cycled make ubiquitous[^fn-ubiquitous-computing-paradigm] sensing economically practical at large scale. MLPerf Tiny and MCUNet show how such constraints are evaluated and optimized in practice [@banbury2021mlperftiny; @lin2020mcunet].
 
 On those devices, the first feasibility screen is memory capacity, because weights must fit in flash and working state in SRAM, but once a model fits, power is the limit that shapes the design. This is the domain of the power-bound archetype, where the optimization objective shifts from maximizing throughput to minimizing energy per inference. With duty-cycled execution, a keyword spotting model consuming about `{python} EnergyAnchors.e_kws_str` per inference on dedicated low-power audio silicon can operate for years on a coin-cell battery\index{Coin-cell battery!deployment longevity}, trading model capacity for operational longevity. That anchor is the best case; a general-purpose microcontroller running the same model spends orders of magnitude more per inference.
 
 A representative general-purpose microcontroller board is the Arduino Nano 33 BLE Sense (@fig-TinyML-example), where on-board microphone, motion, and environmental sensors share a single substrate with a low-power microcontroller executing quantized TensorFlow Lite Micro models [@david2021tensorflow]. The board illustrates integration; its full power draw depends on the sensors, radio, and duty cycle.
 
-[^fn-milliwatt-power-threshold]: **The 1 mW threshold**: Ambient energy harvesting\index{Energy harvesting!milliwatt threshold} can power a device indefinitely only when long-term harvested power exceeds the complete system's average load. Available power varies across sources and environments. Solar cells the size of a thumbnail may produce ~10 mW outdoors but ~10 µW indoors, thermoelectric generators on warm pipes ~100 µW, and RF energy from nearby transmitters ~10 µW. This crossover can transform the deployment model from "battery-limited lifetime" to "deploy and forget," but it depends on the source, environment, and workload.
+[^fn-milliwatt-power-threshold]: **The `{python} DeploymentThresholdsTable.tiny_power_mw_str` threshold**: Ambient energy harvesting\index{Energy harvesting!milliwatt threshold} can power a device indefinitely only when long-term harvested power exceeds the complete system's average load. Available power varies across sources and environments. Solar cells the size of a thumbnail may produce ~10 mW outdoors but ~10 µW indoors, thermoelectric generators on warm pipes ~100 µW, and RF energy from nearby transmitters ~10 µW. This crossover can transform the deployment model from "battery-limited lifetime" to "deploy and forget," but it depends on the source, environment, and workload.
 
 ::: {#fig-TinyML-example fig-env="figure" fig-pos="htb" fig-cap="**TinyML Hardware Scale**: Microcontroller development boards integrate sensors, processing cores, and low-power radios onto a compact substrate, making constrained ML applications accessible for prototyping. Finished sensing devices must budget SRAM, sensor and radio power, inference cadence, and sleep energy to achieve multi-year battery life. Source: Figure 6 in @janapa_reddi2022, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)." fig-alt="Composite image showing an Arduino Tiny Machine Learning Kit with its board, shield, camera module, and USB cable, and an annotated Arduino Nano 33 BLE Sense board with callouts to its USB port, IMU, temperature-and-humidity sensor, microphone, processor, Bluetooth module, and TensorFlow Lite model."}
 
@@ -4001,11 +4048,11 @@ The same four-branch map applies at the bottom of the spectrum (@fig-tiny-ml). M
 
 Stripping away the continuous radio uplink and the application processor is what lets TinyML devices\index{TinyML!resource constraints} shrink from palm-sized developer kits\index{Microcontroller!ML deployment} to millimeter-scale chips[^fn-tinyml-device-range] that cost single-digit dollars and run for months or years on a coin-cell battery or harvested ambient energy. That same hardware austerity, however, removes the memory headroom required to train models on the device,[^fn-ondevice-training-limits] so models are trained elsewhere and deployed through specialized algorithms, aggressive model compression\index{TinyML!model compression}, and tight hardware-software co-design.
 
-[^fn-ondevice-training-limits]: **On-device training constraints**\index{TinyML!training memory constraint}: Updating a model requires working memory beyond that needed to apply it, including information retained from the prediction computation to determine parameter changes. Intermediate results can be discarded only after their final use, which often occurs later during training than during inference. With only 256 KB–2 MB RAM, many microcontrollers cannot hold the full training state; specialized methods reduce that state by limiting which parameters change. TinyTL, for example, updates only a small part of the model so that the update fits in microcontroller memory [@cai2020tinytl]. Training elsewhere and delivering an updated model is therefore a common design, although constrained local adaptation remains possible.
+[^fn-ondevice-training-limits]: **On-device training constraints**\index{TinyML!training memory constraint}: Updating a model requires working memory beyond that needed to apply it, including information retained from the prediction computation to determine parameter changes. Intermediate results can be discarded only after their final use, which often occurs later during training than during inference. With only `{python} HardwareSpectrumSetup.sram_low_kb_str`–`{python} HardwareSpectrumSetup.sram_high_mb_str` RAM, many microcontrollers cannot hold the full training state; specialized methods reduce that state by limiting which parameters change. TinyTL, for example, updates only a small part of the model so that the update fits in microcontroller memory [@cai2020tinytl]. Training elsewhere and delivering an updated model is therefore a common design, although constrained local adaptation remains possible.
 
 [^fn-tinyml-device-range]: **TinyML device range**\index{TinyML!device form factor}: This physical range reflects a direct trade-off between deployment context and computational capability. Millimeter-scale systems prioritize minimal power for single-function, long-duration tasks, whereas palm-sized boards offer more sensing, interfaces, and debugging support at higher cost and power. Development-board size and power therefore should not be treated as limits for a finished TinyML product.
 
-Even for inference alone, microcontrollers commonly provide $10^5$ to $10^6$ bytes of RAM and enforce a strict two-tier memory partition. Static model weights and compiled code reside in non-volatile flash (often a few megabytes), whereas mutable activations and the runtime buffer (the *tensor arena*, a fixed block of SRAM reserved for them) must fit within the much smaller on-chip SRAM. That SRAM holds a few hundred kilobytes at most, such as the ESP32-S3's 512 KB, and as little as tens of kilobytes on the smallest parts. As a result, peak intermediate activation volume, rather than static parameter storage, is frequently the barrier that prevents a model from executing. The smart doorbell's level-1 check (@fig-doorbell-scorecard) shows why that check is only a first screen: its weights fill just `{python} DoorbellScorecard.flash_util_pct_str` of flash, a figure that says nothing about whether its intermediate results fit in SRAM.
+Even for inference alone, microcontrollers commonly provide $10^5$ to $10^6$ bytes of RAM and enforce a strict two-tier memory partition. Static model weights and compiled code reside in non-volatile flash (often a few megabytes), whereas mutable activations and the runtime buffer (the *tensor arena*, a fixed block of SRAM reserved for them) must fit within the much smaller on-chip SRAM. That SRAM holds a few hundred kilobytes at most, such as the ESP32-S3's `{python} HardwareSpectrumSetup.esp_sram_kb_str`, and as little as tens of kilobytes on the smallest parts. As a result, peak intermediate activation volume, rather than static parameter storage, is frequently the barrier that prevents a model from executing. The smart doorbell's level-1 check (@fig-doorbell-scorecard) shows why that check is only a first screen: its weights fill just `{python} DoorbellScorecard.flash_util_pct_str` of flash, a figure that says nothing about whether its intermediate results fit in SRAM.
 
 A model that fits inside that memory and power envelope still faces runtime hazards in the field. An energy-harvesting device can satisfy its long-term average power budget yet fail when stored energy is exhausted before the next harvest, so its duty cycle must respect both energy per inference and the timing of available power. Aggressive quantization and pruning narrow the margin from the algorithmic side, because converting 32-bit floating-point weights to 8-bit integers (INT8) saves memory at the risk of degrading accuracy and robustness on out-of-distribution sensor inputs.
 
@@ -4105,7 +4152,8 @@ Pruning invalid targets begins one step earlier than choosing between the cloud 
 # │ How: Divide ML maintenance hours by heuristic maintenance hours.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_count, fmt_multiple, fmt_percent, fmt_time
+import math
+from mlsysim.fmt import fmt_word, check, fmt_count, fmt_multiple, fmt_percent, fmt_time
 from mlsysim.core.units import hour
 
 class ComplexityTax:
@@ -4120,14 +4168,15 @@ class ComplexityTax:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     maint_ratio = (ml_maint_hours / heuristic_maint_hours).to("").magnitude
-    accuracy_gain_points = round((ml_accuracy - heuristic_accuracy) * 100)
+    accuracy_gain_points = (ml_accuracy - heuristic_accuracy) * 100
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(heuristic_maint_hours.to(hour).magnitude == 1, "Prose spells the heuristic load as 'one hour' per month.")
     check(maint_ratio == 40, f"Prose: a 40x maintenance multiplier, got {maint_ratio}.")
-    check(accuracy_gain_points == 5, f"Checkpoint prose: a five-point accuracy gain, got {accuracy_gain_points}.")
+    check(math.isclose(accuracy_gain_points, 5, rel_tol=1e-9), f"Checkpoint prose: a five-point accuracy gain, got {accuracy_gain_points}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    gain_word_str = fmt_word(accuracy_gain_points)
     ml_maint_hours_str = fmt_time(ml_maint_hours, hour, precision=0, commas=False, style="word")
     ml_infra_lines_str = fmt_count(ml_infra_lines, label="line")
     heuristic_accuracy_str = fmt_percent(heuristic_accuracy, precision=0, style="number")
@@ -4542,7 +4591,7 @@ First justify the learned system against simpler baselines; then screen its depl
 
 - [ ] **The baseline**: Can you explain why a learned system must first beat a simpler rule-based baseline, and what its complexity tax adds to the cost of deploying it?
 - [ ] **Physical feasibility**: If a remote path's propagation floor exceeds the service deadline, can you reject it and identify which local execution and memory measurements are still needed before choosing an alternative?
-- [ ] **The infrastructure cost**: What evidence about error consequences and engineering cost is needed to decide whether a five-point accuracy gain (`{python} ComplexityTax.heuristic_accuracy_str` to `{python} ComplexityTax.ml_accuracy_pct_str`) justifies a hypothetical `{python} ComplexityTax.maint_ratio_mult_str` increase in monthly maintenance hours?
+- [ ] **The infrastructure cost**: What evidence about error consequences and engineering cost is needed to decide whether a `{python} ComplexityTax.gain_word_str`-point accuracy gain (`{python} ComplexityTax.heuristic_accuracy_str` to `{python} ComplexityTax.ml_accuracy_pct_str`) justifies a hypothetical `{python} ComplexityTax.maint_ratio_mult_str` increase in monthly maintenance hours?
 
 :::
 
@@ -5068,7 +5117,7 @@ In the factory, agricultural, and wearable domains introduced earlier in the cha
 
 1. **Industrial defect detection**: Assembly lines running at high cycle rates require sub-10 ms deterministic visual inspection. Streaming high-resolution camera frames over WAN to a data center violates inspection deadlines and exhausts factory uplink bandwidth. The system deploys a train-serve split: centralized cloud infrastructure trains high-capacity vision models on historical defect databases, then compiles and quantizes runtime weights for factory-floor edge servers and embedded smart cameras, which run inference locally without external network dependencies. The complete local pipeline, including frame acquisition, preprocessing, and inference, must still be validated under the expected load.
 2. **Agricultural monitoring**: Deployed across hundreds of hectares, remote soil probes run on coin-cell batteries or small solar harvesters and communicate over low-power wide-area radios such as LoRa, which carry little data and spend much energy per bit. Streaming continuous moisture and temperature telemetry would exhaust battery reserves within days. Hierarchical processing therefore keeps high-frequency sampling and basic anomaly detection on TinyML microcontrollers in sub-milliwatt power budgets. Local edge gateways aggregate measurements across clusters of probes and send only compressed, field-level summaries over cellular backhaul to cloud servers that schedule irrigation farm-wide.
-3. **Wearable fitness tracking**: A battery-powered smartwatch must keep its always-on sensing path averaging under $1\text{ mW}$ to preserve battery life. To stay within that budget, the system uses hierarchical processing, running lightweight integer kernels on an embedded microcontroller to track real-time motion and detect heart-rate thresholds. Intermediate biometric data synchronizes over Bluetooth Low Energy (BLE) to a paired smartphone, which uses mobile neural engines and gigabytes of DRAM to classify complex activity patterns. Finally, the smartphone transmits periodic compressed summaries over Wi-Fi or cellular networks to cloud infrastructure for longitudinal health modeling.
+3. **Wearable fitness tracking**: A battery-powered smartwatch must keep its always-on sensing path averaging under `{python} DeploymentThresholdsTable.tiny_power_math` to preserve battery life. To stay within that budget, the system uses hierarchical processing, running lightweight integer kernels on an embedded microcontroller to track real-time motion and detect heart-rate thresholds. Intermediate biometric data synchronizes over Bluetooth Low Energy (BLE) to a paired smartphone, which uses mobile neural engines and gigabytes of DRAM to classify complex activity patterns. Finally, the smartphone transmits periodic compressed summaries over Wi-Fi or cellular networks to cloud infrastructure for longitudinal health modeling.
 
 ::: {#chk-ml-systems-hybrid-ml-patterns .callout-checkpoint title="Hybrid ML patterns"}
 

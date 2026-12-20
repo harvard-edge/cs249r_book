@@ -213,9 +213,9 @@ Three lighthouse workloads carry the chapter, each chosen because one resource u
 # │ How:     Registry parameter and FLOP counts; byte widths from units;
 # │          16 B/param mixed-precision Adam convention from model training.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Models
-from mlsysim.core.units import BYTES_FP32, BYTES_INT8, GFLOPs, MFLOPs, MB, KB, byte, param
-from mlsysim.fmt import check, fmt_flops, fmt_memory, fmt_params, fmt_multiple
+from mlsysim import BYTES_TRAINING_STATE_MIXED_PRECISION, Models
+from mlsysim.core.units import BYTES_FP32, BYTES_INT8, GFLOPs, MFLOPs, MB, KB, param
+from mlsysim.fmt import check, fmt_flops, fmt_memory, fmt_params, fmt_multiple, fmt_int
 
 class LighthouseFootprints:
     """Operations and bytes for ResNet-50, MobileNetV2, and the DS-CNN keyword spotter."""
@@ -225,7 +225,8 @@ class LighthouseFootprints:
     mobilenet = Models.Vision.MobileNetV2
     kws = Models.Tiny.DS_CNN
     # convention: FP16 weights and gradients, FP32 master weights and two Adam moments
-    training_bytes_per_param = 16 * byte / param
+    training_bytes = BYTES_TRAINING_STATE_MIXED_PRECISION
+    training_bytes_per_param = training_bytes / param
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     resnet_fp32 = resnet.size_in_bytes(BYTES_FP32)
@@ -239,12 +240,14 @@ class LighthouseFootprints:
     kws_train = kws.parameters * training_bytes_per_param
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(training_bytes.to("B").magnitude == 16, "Prose: training state uses 16 bytes per parameter")
     check((resnet_fp32 / resnet_int8).to("").magnitude == 4, "INT8 weights must be a quarter of FP32.")
     check(resnet.inference_flops > 10 * mobilenet.inference_flops, "ResNet-50 should cost over 10x MobileNetV2 per image.")
     check(kws_int8.to(KB).magnitude < 300, "The INT8 keyword spotter should fit in a few hundred kilobytes.")
     check(mobilenet_int8.to(MB).magnitude < 10, "Prose: MobileNetV2 INT8 fits in a few MB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    training_bytes_str = fmt_int(training_bytes.to("B").magnitude)
     resnet_params_str = fmt_params(resnet.parameters, scale="M", precision=1, commas=False)
     resnet_gflop_str = fmt_flops(resnet.inference_flops, unit=GFLOPs, precision=1, commas=False)
     resnet_fp32_str = fmt_memory(resnet_fp32, unit=MB, precision=1, commas=False)
@@ -263,11 +266,11 @@ class LighthouseFootprints:
     flops_ratio_mult_str = fmt_multiple((resnet.inference_flops / mobilenet.inference_flops).to("").magnitude, precision=1, commas=False)
 ```
 
-| **Workload**     |                    **Parameters**                    |                  **Forward FLOPs**                  |                 **Weights (FP32)**                 |                 **Weights (INT8)**                 |           **Training state (16 B/param)**           |
-|:-----------------|:----------------------------------------------------:|:---------------------------------------------------:|:--------------------------------------------------:|:--------------------------------------------------:|:---------------------------------------------------:|
-| **ResNet-50**    |  `{python} LighthouseFootprints.resnet_params_str`   |   `{python} LighthouseFootprints.resnet_gflop_str`  |  `{python} LighthouseFootprints.resnet_fp32_str`   |  `{python} LighthouseFootprints.resnet_int8_str`   |   `{python} LighthouseFootprints.resnet_train_str`  |
-| **MobileNetV2**  | `{python} LighthouseFootprints.mobilenet_params_str` | `{python} LighthouseFootprints.mobilenet_mflop_str` | `{python} LighthouseFootprints.mobilenet_fp32_str` | `{python} LighthouseFootprints.mobilenet_int8_str` | `{python} LighthouseFootprints.mobilenet_train_str` |
-| **KWS (DS-CNN)** |    `{python} LighthouseFootprints.kws_params_str`    |    `{python} LighthouseFootprints.kws_mflop_str`    |    `{python} LighthouseFootprints.kws_fp32_str`    |    `{python} LighthouseFootprints.kws_int8_str`    |    `{python} LighthouseFootprints.kws_train_str`    |
+| **Workload**     |                    **Parameters**                    |                  **Forward FLOPs**                  |                 **Weights (FP32)**                 |                 **Weights (INT8)**                 | **Training state (`{python} LighthouseFootprints.training_bytes_str` B/param)** |
+|:-----------------|:----------------------------------------------------:|:---------------------------------------------------:|:--------------------------------------------------:|:--------------------------------------------------:|:-------------------------------------------------------------------------------:|
+| **ResNet-50**    |  `{python} LighthouseFootprints.resnet_params_str`   |   `{python} LighthouseFootprints.resnet_gflop_str`  |  `{python} LighthouseFootprints.resnet_fp32_str`   |  `{python} LighthouseFootprints.resnet_int8_str`   |                 `{python} LighthouseFootprints.resnet_train_str`                |
+| **MobileNetV2**  | `{python} LighthouseFootprints.mobilenet_params_str` | `{python} LighthouseFootprints.mobilenet_mflop_str` | `{python} LighthouseFootprints.mobilenet_fp32_str` | `{python} LighthouseFootprints.mobilenet_int8_str` |               `{python} LighthouseFootprints.mobilenet_train_str`               |
+| **KWS (DS-CNN)** |    `{python} LighthouseFootprints.kws_params_str`    |    `{python} LighthouseFootprints.kws_mflop_str`    |    `{python} LighthouseFootprints.kws_fp32_str`    |    `{python} LighthouseFootprints.kws_int8_str`    |                  `{python} LighthouseFootprints.kws_train_str`                  |
 
 : **Lighthouse Operations and Bytes**: Forward-pass operations per input and the bytes each workload occupies as FP32 weights, INT8 weights, and full mixed-precision training state, so that every later measurement can be checked against what the workload must compute and move. The DS-CNN row uses an illustrative keyword spotter. Activations and runtime buffers are excluded. {#tbl-benchmarking-lighthouse-footprints tbl-colwidths="[18,15,16,16,16,19]"}
 
@@ -318,7 +321,40 @@ The measurement harness and run rules provide the experimental controls that mak
 
 ### Turning a claim into a test {#sec-benchmarking-problem-definition-79e4}
 
-Every benchmark begins as a claim. The claim from the preceding chapters, that ResNet-50 at INT8 runs faster than at FP32 without unacceptable accuracy loss, is not yet testable, because it names neither the inputs, the output, nor the conditions under which faster must hold. Fixing those boundaries is the first act of carpentry. This chapter designs the test that would settle the claim; it does not report a result, which depends on the accelerator a team runs it on. Without an explicit task specification, hardware and software optimizations cannot be evaluated on equivalent terms: altering an input resolution, a numerical datatype, or a latency deadline changes how much work the machine does. For ResNet-50 the input is a decoded $224{\times}224$ RGB image and the output is one of a thousand ImageNet class labels. Whether the task is natural language processing [@hirschberg2015] or computer vision [@everingham2009; @lin2014microsoft], a complete problem definition establishes three specifications: an input specification, an output specification, and a performance specification.
+```{python}
+#| echo: false
+#| label: imagenet-input
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ IMAGENET INPUT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: ResNet-50 test definition and validation example.
+# │ Goal:    Describe the ImageNet input geometry.
+# │ Show:    Image dimensions and validation count.
+# │ How:     Read the dataset registry.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Datasets
+from mlsysim.fmt import check, fmt_int, fmt_math
+
+class ImagenetInput:
+    """Describe the ImageNet input geometry."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    dataset = Datasets.ImageNet
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    side = dataset.image_width if dataset.image_width == dataset.image_height else float("nan")
+    validation = dataset.validation_examples.to("count").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(side == 224, "Prose: square ImageNet inputs have the stated resolution")
+    check(validation == 50_000, "Prose: all 50,000 validation images")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    size_math = fmt_math(rf"{side}{{\times}}{side}")
+    validation_str = fmt_int(validation)
+```
+
+Every benchmark begins as a claim. The claim from the preceding chapters, that ResNet-50 at INT8 runs faster than at FP32 without unacceptable accuracy loss, is not yet testable, because it names neither the inputs, the output, nor the conditions under which faster must hold. Fixing those boundaries is the first act of carpentry. This chapter designs the test that would settle the claim; it does not report a result, which depends on the accelerator a team runs it on. Without an explicit task specification, hardware and software optimizations cannot be evaluated on equivalent terms: altering an input resolution, a numerical datatype, or a latency deadline changes how much work the machine does. For ResNet-50 the input is a decoded `{python} ImagenetInput.size_math` RGB image and the output is one of a thousand ImageNet class labels. Whether the task is natural language processing [@hirschberg2015] or computer vision [@everingham2009; @lin2014microsoft], a complete problem definition establishes three specifications: an input specification, an output specification, and a performance specification.
 
 The input and output specifications fix the data each run must move and define the exact scope of timed execution. The input specification fixes tensor dimensions, batching behavior, numerical representations (such as FP16 or INT8), and ingestion rates. For the ResNet-50 claim, it decides whether timing starts at a JPEG on storage or at a preprocessed tensor already in accelerator memory, a choice that can change the measured time more than the precision change being tested. Conversely, the output specification defines the termination boundary of the computation. Benchmarks frequently introduce measurement bias by timing only accelerator forward passes while ignoring the CPU post-processing required to turn raw tensor outputs into usable decisions. A robust output specification defines whether the system emits raw logits, intermediate embeddings, or final class labels, accounting for any downstream thresholding or reduction kernels that consume host memory bandwidth.
 
@@ -392,7 +428,7 @@ A systematic evaluation isolates the accelerator's latency from preprocessing an
 
 ### Task and dataset {#sec-benchmarking-standardized-datasets-123f}
 
-Fixing ResNet-50's quality floor at `{python} MLPerfQuality.target_pct_str` top-1 accuracy means nothing until the evaluation dataset itself is fixed, because a team that tests its INT8 model on a private slice of easy daytime photographs can claim no accuracy loss while a team testing on all 50,000 ImageNet validation images sees a regression. Standardized datasets enforce identical evaluation conditions across competing approaches, preventing teams from cherry-picking private slices that obscure comparative weaknesses. In computer vision, ImageNet\index{ImageNet!standardized dataset} [@imagenet_website; @deng2009], COCO\index{COCO!object detection dataset} [@lin2014microsoft], and CIFAR-10\index{CIFAR-10!classification reference dataset} [@cifar10_website] establish reference tasks across classification and detection. In natural language processing, SQuAD\index{SQuAD!reading comprehension dataset}[^fn-squad-question-answering] [@rajpurkar2016], GLUE\index{GLUE!language understanding benchmark}[^fn-glue-benchmark-saturation] [@wang2018], and WikiText [@wikitext_website; @merity2016pointer] fulfill equivalent roles by standardizing comprehension, classification, and language modeling across diverse textual domains.
+Fixing ResNet-50's quality floor at `{python} MLPerfQuality.target_pct_str` top-1 accuracy means nothing until the evaluation dataset itself is fixed, because a team that tests its INT8 model on a private slice of easy daytime photographs can claim no accuracy loss while a team testing on all `{python} ImagenetInput.validation_str` ImageNet validation images sees a regression. Standardized datasets enforce identical evaluation conditions across competing approaches, preventing teams from cherry-picking private slices that obscure comparative weaknesses. In computer vision, ImageNet\index{ImageNet!standardized dataset} [@imagenet_website; @deng2009], COCO\index{COCO!object detection dataset} [@lin2014microsoft], and CIFAR-10\index{CIFAR-10!classification reference dataset} [@cifar10_website] establish reference tasks across classification and detection. In natural language processing, SQuAD\index{SQuAD!reading comprehension dataset}[^fn-squad-question-answering] [@rajpurkar2016], GLUE\index{GLUE!language understanding benchmark}[^fn-glue-benchmark-saturation] [@wang2018], and WikiText [@wikitext_website; @merity2016pointer] fulfill equivalent roles by standardizing comprehension, classification, and language modeling across diverse textual domains.
 
 [^fn-squad-question-answering]: **SQuAD (Stanford question answering dataset)**\index{SQuAD!saturation}: Introduced in 2016 with more than 100,000 question-answer pairs from Wikipedia [@rajpurkar2016]. AI systems exceeded the SQuAD 1.1 human baseline of 91.2 percent F1 by 2018 [@devlin2019], but the "superhuman" result reflects a benchmarking failure mode. The task's extractive format (answers are text spans within the passage) makes it easier than open-ended question answering, inflating perceived capability relative to production NLP systems.
 
@@ -895,12 +931,14 @@ fit=(GRAPH2)(DIAGRAM1),yshift=0mm](BB2){};
 # │          640 input features per autoencoder inference.
 # │ How:     Multiply window_frames by mel_bands (Banbury et al. 2021, Sec. 4.4).
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt
+from mlsysim import Datasets
+from mlsysim.fmt import check, fmt, fmt_word
 
 class AnomalyInputWindow:
     """MLPerf Tiny Anomaly Detection ToyADMOS log-mel input window geometry."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    speech_seconds = Datasets.SpeechCommandsV2.sample_duration.to("s").magnitude
     clip_seconds = 10
     mel_bands = 128
     window_frames = 5
@@ -909,9 +947,11 @@ class AnomalyInputWindow:
     window_features = window_frames * mel_bands
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(speech_seconds == 1, "Prose: one-second spoken-word clips")
     check(window_features == 640, f"Expected 640 features (5 x 128), got {window_features}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    speech_seconds_word_str = fmt_word(speech_seconds)
     clip_seconds_str = fmt(clip_seconds, precision=0, commas=False)
     mel_bands_str = fmt(mel_bands, precision=0, commas=False)
     window_frames_str = fmt(window_frames, precision=0, commas=False)
@@ -920,7 +960,7 @@ class AnomalyInputWindow:
 
 Its problem definition fixes the same three specifications that the ResNet-50 claim needed. The input starts from `{python} AnomalyInputWindow.clip_seconds_str`-second single-channel machine-operating audio clips from ToyADMOS[^fn-toyadmos-anomaly-benchmark] [@koizumi2019; @banbury2021mlperftiny], converted into `{python} AnomalyInputWindow.mel_bands_str`-band log-mel spectrograms and fed to the model in `{python} AnomalyInputWindow.window_frames_str`-frame (`{python} AnomalyInputWindow.window_features_str`-feature) sliding windows, which fixes the feature-extraction buffer and per-inference input shape. The model is a fully connected deep autoencoder, a network trained to reproduce normal machine-sound spectrogram windows at its output, so a sequence of windows it reconstructs poorly (yielding a large clip-level reconstruction error) signals an anomaly. The output is a clip-level anomaly score that thresholding turns into a binary "Normal" or "Anomaly" flag. The performance specification couples a quality metric with execution limits. The quality metric is the area under the ROC curve (AUC), which scores clip-level reconstruction error across every setting of that threshold rather than at one. The execution limits are a per-inference latency that keeps pace with the sliding spectrogram windows, sustained throughput matching the frame arrival rate, and a resident footprint that avoids out-of-memory faults on the microcontroller.
 
-At the dataset selection stage (the second chevron), the benchmark pipeline ingests representative audio waveform clips of normal machine operation alongside anomalous conditions before spectrogram feature extraction. Domain-specific collections cover different audio tasks: ToyADMOS [@koizumi2019] supports controlled anomaly-detection research, while Google Speech Commands [@warden2018speech] supports keyword recognition on one-second spoken-word clips. Simplified datasets like ToyADMOS are valuable for methodological development but may not capture the full complexity of production environments.
+At the dataset selection stage (the second chevron), the benchmark pipeline ingests representative audio waveform clips of normal machine operation alongside anomalous conditions before spectrogram feature extraction. Domain-specific collections cover different audio tasks: ToyADMOS [@koizumi2019] supports controlled anomaly-detection research, while Google Speech Commands [@warden2018speech] supports keyword recognition on `{python} AnomalyInputWindow.speech_seconds_word_str`-second spoken-word clips. Simplified datasets like ToyADMOS are valuable for methodological development but may not capture the full complexity of production environments.
 
 [^fn-toyadmos-anomaly-benchmark]: **ToyADMOS**\index{ToyADMOS!domain gap}: Developed by NTT Communications in 2019 for acoustic anomaly detection, containing audio recordings from toy car, toy conveyor, and related miniature-machine operating sounds [@koizumi2019]. The "toy" prefix is intentional: the controlled environment enables reproducible benchmarking but can create a domain gap when models are moved to noisier industrial environments with different machines, sensors, vibration, and background sound.
 
@@ -1661,9 +1701,44 @@ Widening the beam by `{python} GoodhartBLEUCalc.candidate_ratio_mult_str` multip
 
 Hardware specifications advertise peak arithmetic rates that application workloads do not sustain. ResNet-50 training, for example, achieves far less model arithmetic than an H100's dense FP16 peak (@sec-benchmarking-machine-learning-benchmarking-framework-70b8). System benchmarks expose that gap by running standardized ML workloads across hardware architectures, memory systems, and interconnects rather than relying on spec-sheet peaks alone.
 
+```{python}
+#| echo: false
+#| label: tpu-pod
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TPU V4 POD
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: TPU footnote in @sec-benchmarking-system-benchmarks-393c.
+# │ Goal:    Relate pod size to peak BF16 throughput.
+# │ Show:    Chip count and peak exaFLOP/s.
+# │ How:     Read the pod and its scenario peak.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Scenarios, Systems
+from mlsysim.fmt import check, fmt, fmt_int
+
+class TpuPod:
+    """Relate pod size to peak BF16 throughput."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    chips = Systems.Pods.TPUv4_4096.chips
+    pod = Scenarios.TPUv4Pod4096
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    peak = pod.peak_flops.to("TFLOPs/s").magnitude / 1e6
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(chips == pod.pod.chips == 4096, "Prose: the TPU v4 pod contains 4,096 chips")
+    check(pod.accelerator.compute.peak_precision == "bf16", "Prose: the TPU v4 peak uses BF16")
+    check(math.isclose(peak, 1.1264, rel_tol=1e-9), "Prose: TPU v4 peak is about 1.1 exaFLOP/s")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    chips_str = fmt_int(chips)
+    peak_str = fmt(peak, precision=1, commas=False)
+```
+
 The underlying hardware, whether CPUs, GPUs, Tensor Processing Units (TPUs),[^fn-tpu-benchmark-evaluation] or application-specific integrated circuits (ASICs),[^fn-asic-hardware-benchmark] determines ML-system speed, efficiency, and scale. System benchmarks provide standardized methods for comparing hardware across AI workloads by computational throughput, memory bandwidth, power efficiency, operator coverage, and scaling [@reddi2020; @mattson2020mlperf].
 
-[^fn-tpu-benchmark-evaluation]: **TPU (tensor processing unit)**\index{TPU!benchmarking considerations}: Google's custom ASIC for neural network workloads. A TPU v4 pod (4,096 chips) delivers 1.1 exaFLOP/s peak BF16 [@jouppi2023], but benchmarking TPUs requires caution: their systolic-array architecture favors regular tensor operations, so peak FLOP/s overstate performance on irregular workloads like sparse attention or dynamic control flow.
+[^fn-tpu-benchmark-evaluation]: **TPU (tensor processing unit)**\index{TPU!benchmarking considerations}: Google's custom ASIC for neural network workloads. A TPU v4 pod (`{python} TpuPod.chips_str` chips) delivers about `{python} TpuPod.peak_str` exaFLOP/s peak BF16 [@jouppi2023], but benchmarking TPUs requires caution: their systolic-array architecture favors regular tensor operations, so peak FLOP/s overstate performance on irregular workloads like sparse attention or dynamic control flow.
 
 [^fn-asic-hardware-benchmark]: **ASIC (application-specific integrated circuit)**\index{ASIC!benchmarking trade-off}: An ASIC's peak TOPS number applies only to the specific operators it was designed for. An unsupported layer may require a host fallback or a different implementation, adding transfer and coordination costs. This makes operator coverage an early question in any ASIC benchmark: workload compatibility can explain part of the gap between peak and achieved throughput.
 
@@ -2493,9 +2568,42 @@ A camera trap must classify each frame before the next one arrives, a voice assi
 
 #### Latency and tail latency {#sec-benchmarking-latency-tail-latency-5cde}
 
+```{python}
+#| echo: false
+#| label: tail-fanout
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TAIL AMPLIFICATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Footnote in @sec-benchmarking-latency-tail-latency-5cde.
+# │ Goal:    Compute the chance of at least one slow shard.
+# │ Show:    Slow-request percentage.
+# │ How:     Complement the probability that all shards respond on time.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt_percent
+
+class TailFanout:
+    """Compute the chance of at least one slow shard."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fanout = Scenarios.ServingFanout100Leaves
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    slow_share = 1 - fanout.all_up
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(fanout.n_components == 100, "Prose: each request touches 100 shards")
+    check(fanout.availability == 0.99, "Prose: each shard has a 1 percent tail")
+    check(math.isclose(slow_share, 1 - 0.99**100, rel_tol=1e-9), "Prose: about 63 percent hit the tail")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    slow_pct_str = fmt_percent(round(100 * slow_share) / 100, precision=0, commas=False, style="prose")
+```
+
 An inference service that averages 10 ms per request can still time out for thousands of users every hour if queueing bursts or garbage-collection pauses push the slowest 1 percent of requests past its deadline. Latency\index{Latency!inference real-time requirement} measures the time for an inference system to process an input and produce a prediction. Because averages conceal those high-percentile delays, benchmarks also report tail latency\index{Tail latency!p99 significance},[^fn-tail-latency-percentile] commonly the 95th percentile (p95) or 99th percentile (p99), the time within which 95 percent or 99 percent of inferences complete. Applications with hard deadlines require explicit deadline-miss or worst-case analysis beyond these percentiles. Each such measured statistic is a service-level indicator, and SLOs and SLAs formalize performance expectations by setting targets on these indicators.
 
-[^fn-tail-latency-percentile]: **Tail latency**\index{Tail latency!fan-out amplification}: A high-percentile response time, such as p95 or p99, determines production SLO or SLA compliance only when that objective or agreement specifies the percentile. @dean2013 showed that in fan-out architectures (common in recommendation systems), even 1 percent slow responses compound; if shard response times are independent, a request touching 100 backend shards has about a 63 percent chance that at least one shard hits its 1 percent tail. Benchmarks reporting only mean latency hide this failure mode.
+[^fn-tail-latency-percentile]: **Tail latency**\index{Tail latency!fan-out amplification}: A high-percentile response time, such as p95 or p99, determines production SLO or SLA compliance only when that objective or agreement specifies the percentile. @dean2013 showed that in fan-out architectures (common in recommendation systems), even 1 percent slow responses compound; if shard response times are independent, a request touching 100 backend shards has about a `{python} TailFanout.slow_pct_str` chance that at least one shard hits its 1 percent tail. Benchmarks reporting only mean latency hide this failure mode.
 
 ::: {#dfn-benchmarking-slo-vs-sla .callout-definition title="SLOs and SLAs"}
 
@@ -3900,7 +4008,37 @@ The same paired logic governs timing comparisons. Suppose an engineer measures b
 Suppose the report supplies an uncertainty interval for the mean latency reduction, defined as baseline latency minus candidate latency. If the interval extends from a negative reduction to a positive reduction, for example from −0.3 ms to +1.1 ms, it includes no change, and the experiment cannot resolve whether the candidate is faster. That conclusion does not establish that the implementations perform identically. If a subsequent adequately controlled comparison yields an interval entirely above zero, such as +0.4 ms to +1.2 ms, it supports a latency reduction under the tested conditions. Deployment still requires a prespecified minimum useful reduction, say 0.5 ms, reflecting the cost of adopting the candidate. The interval from +0.4 ms to +1.2 ms supports a gain without establishing that the gain justifies adoption, because its lower end falls below that threshold; an interval entirely above the threshold, such as +0.6 ms to +1.2 ms, supports both claims, provided the quality and resource checks also pass.
 <!-- end lego-ok-block -->
 
-Two further issues undermine reliability even when runs are repeated and compared correctly, because each limits what a correctly analyzed result can certify. One narrows the inputs the result speaks for, and the other adds noise from the scoring itself. Incomplete problem coverage\index{Benchmark coverage!incomplete problem representation} occurs when a benchmark exercises only a narrow operating point of a system. Controlled datasets such as CIFAR-10 [@cifar10_website] constrain inputs to uniform, low-resolution images ($32{\times}32$ pixels) with small per-image input footprints. A model that achieves high accuracy and throughput on a uniform, downscaled benchmark can stall in deployment when exposed to variable image resolutions, arbitrary aspect ratios, and sensor noise that force frequent kernel recompilations or fallback execution paths.
+```{python}
+#| echo: false
+#| label: cifar-input
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CIFAR10 INPUT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Reliability discussion below.
+# │ Goal:    Describe the CIFAR10 input geometry.
+# │ Show:    Image dimensions.
+# │ How:     Read the dataset registry.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Datasets
+from mlsysim.fmt import check, fmt_math
+
+class CifarInput:
+    """Describe the CIFAR10 input geometry."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    dataset = Datasets.CIFAR10
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    side = dataset.image_width if dataset.image_width == dataset.image_height else float("nan")
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(side == 32, "Prose: square CIFAR10 inputs have the stated resolution")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    size_math = fmt_math(rf"{side}{{\times}}{side}")
+```
+
+Two further issues undermine reliability even when runs are repeated and compared correctly, because each limits what a correctly analyzed result can certify. One narrows the inputs the result speaks for, and the other adds noise from the scoring itself. Incomplete problem coverage\index{Benchmark coverage!incomplete problem representation} occurs when a benchmark exercises only a narrow operating point of a system. Controlled datasets such as CIFAR-10 [@cifar10_website] constrain inputs to uniform, low-resolution images (`{python} CifarInput.size_math` pixels) with small per-image input footprints. A model that achieves high accuracy and throughput on a uniform, downscaled benchmark can stall in deployment when exposed to variable image resolutions, arbitrary aspect ratios, and sensor noise that force frequent kernel recompilations or fallback execution paths.
 
 The evaluation medium can also add variance of its own, which raises the number of trials needed to distinguish an algorithmic improvement from measurement noise. Large language model evaluation exemplifies this vulnerability: whether scoring candidate generations against a reference via human preference ratings or an LLM-as-judge protocol, scores vary substantially based on prompt phrasing, judge model alignment, and response ordering. A reported two-point win can vanish under an alternative prompt template or judge configuration. Rigorous evaluation demands paired hypothesis tests and bootstrap confidence intervals over hundreds of independent prompt pairings. Omitting these confidence bounds obscures whether a reported margin reflects a genuine architectural advance or stochastic evaluation noise.
 
@@ -3951,7 +4089,7 @@ The hardware lottery is how the bitter lesson shows up on a leaderboard. General
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import viz
 from mlsysim.core.units import ms
-from mlsysim.fmt import check, fmt_time
+from mlsysim.fmt import check, fmt_time, fmt_percent
 
 class HwLotterySummary:
     """Pixel 4 cross-hardware latency-accuracy comparisons (Chu et al. 2021)."""
@@ -3981,8 +4119,8 @@ class HwLotterySummary:
         abs(float(_mnv3_cpu["latency_ms"]) - 20.3) < 1e-6 and abs(float(_mnv3_dsp["latency_ms"]) - 4.5) < 1e-6, "MobileNet V3 Large latency drifted."
     )
     check(abs(float(_mmax_tpu["latency_ms"]) - 2.21) < 1e-6 and abs(float(_mmax_dsp["latency_ms"]) - 3.377) < 1e-6, "Multi-MAX latency drifted.")
-    check(all(round(100 * r["top1_accuracy"]) == 75 for r in (_mnv3_cpu, _mnv3_dsp)), "Prose: roughly 75 percent top-1 accuracy")
-    check(all(round(100 * r["top1_accuracy"]) == 75 for r in (_mmax_tpu, _mmax_dsp)), "Prose: roughly 75 percent accuracy")
+    check((_mnv3_cpu["top1_accuracy"], _mnv3_dsp["top1_accuracy"]) == (0.754, 0.753), "Prose: roughly 75 percent top-1 accuracy (CPU 75.4, DSP 75.3)")
+    check(_mmax_tpu["top1_accuracy"] == _mmax_dsp["top1_accuracy"] == 0.748, "Prose: roughly 75 percent accuracy (Multi-MAX 74.8)")
     check(
         all(a["latency_ms"] < b["latency_ms"] for a, b in _pairs if a["target"] == b["target"] and a["top1_accuracy"] < b["top1_accuracy"]),
         "Prose: its points at higher accuracy carry higher latency",
@@ -3995,13 +4133,15 @@ class HwLotterySummary:
     check(len(_families["Pixel 4 EdgeTPU"]) == 7, "Prose: seven families plotted on EdgeTPU")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    mnv3_pct_str = fmt_percent(round(100 * float(_mnv3_cpu["top1_accuracy"])) / 100, precision=0, commas=False, style="prose")
+    mmax_pct_str = fmt_percent(round(100 * _mmax_tpu["top1_accuracy"]) / 100, precision=0, commas=False, style="prose")
     mnv3_cpu_ms_str = fmt_time(round(float(_mnv3_cpu["latency_ms"])) * ms, ms, precision=0, commas=False)
     mnv3_dsp_ms_str = fmt_time(float(_mnv3_dsp["latency_ms"]) * ms, ms, precision=1, commas=False)
     mmax_tpu_ms_str = fmt_time(float(_mmax_tpu["latency_ms"]) * ms, ms, precision=1, commas=False)
     mmax_dsp_ms_str = fmt_time(float(_mmax_dsp["latency_ms"]) * ms, ms, precision=1, commas=False)
 ```
 
-Hardware compatibility dependence introduces systematic biases when evaluating models across heterogeneous execution targets. An architecture optimized for GPU execution may underperform on an embedded CPU, DSP, or custom edge accelerator with differing vector widths, cache hierarchies, and quantization support. Across five hardware targets on a Google Pixel 4, @fig-hw-lottery charts how the latency–accuracy Pareto frontier reshuffles between CPU float, CPU uint8, GPU, EdgeTPU, and DSP execution [@chu2021; @ignatov2019aibenchmark]. The diagonal purple arrow links MobileNetV3 Large at roughly 75 percent top-1 accuracy, from approximately `{python} HwLotterySummary.mnv3_cpu_ms_str` on CPU float to `{python} HwLotterySummary.mnv3_dsp_ms_str` on the DSP, while that full MobileNetV3 Large variant is absent from the EdgeTPU panel altogether because its operators are unsupported on that target. Multi-MAX, a mobile model family found by architecture search to run well across several hardware targets, reaches roughly 75 percent accuracy at `{python} HwLotterySummary.mmax_tpu_ms_str` on EdgeTPU and `{python} HwLotterySummary.mmax_dsp_ms_str` on DSP; its points at higher accuracy carry higher latency. Comparisons must therefore match both the model variant and the accuracy operating point. The shifted frontiers show why model selection requires measurements on the target execution path rather than a latency ranking inherited from another processor.
+Hardware compatibility dependence introduces systematic biases when evaluating models across heterogeneous execution targets. An architecture optimized for GPU execution may underperform on an embedded CPU, DSP, or custom edge accelerator with differing vector widths, cache hierarchies, and quantization support. Across five hardware targets on a Google Pixel 4, @fig-hw-lottery charts how the latency–accuracy Pareto frontier reshuffles between CPU float, CPU uint8, GPU, EdgeTPU, and DSP execution [@chu2021; @ignatov2019aibenchmark]. The diagonal purple arrow links MobileNetV3 Large at roughly `{python} HwLotterySummary.mnv3_pct_str` top-1 accuracy, from approximately `{python} HwLotterySummary.mnv3_cpu_ms_str` on CPU float to `{python} HwLotterySummary.mnv3_dsp_ms_str` on the DSP, while that full MobileNetV3 Large variant is absent from the EdgeTPU panel altogether because its operators are unsupported on that target. Multi-MAX, a mobile model family found by architecture search to run well across several hardware targets, reaches roughly `{python} HwLotterySummary.mmax_pct_str` accuracy at `{python} HwLotterySummary.mmax_tpu_ms_str` on EdgeTPU and `{python} HwLotterySummary.mmax_dsp_ms_str` on DSP; its points at higher accuracy carry higher latency. Comparisons must therefore match both the model variant and the accuracy operating point. The shifted frontiers show why model selection requires measurements on the target execution path rather than a latency ranking inherited from another processor.
 
 ::: {#fig-hw-lottery fig-env="figure" fig-pos="htb" fig-cap="**Hardware-Dependent Latency–Accuracy Trade-offs**: Each panel holds top-1 ImageNet accuracy on the vertical axis while using a target-specific latency scale in milliseconds horizontally across five Google Pixel 4 execution targets. MobileNetV3 Large is omitted on EdgeTPU because its operators are unsupported on that accelerator, and the arrow links MobileNetV3 Large at roughly equal accuracy on CPU float and DSP to expose the hardware-dependent latency shift. Sources: [@chu2021; @ignatov2019aibenchmark]." fig-alt="Five scatter plots compare top-1 ImageNet accuracy with latency in milliseconds on Pixel 4 CPU float, CPU uint8, GPU Adreno 640, EdgeTPU, and DSP Snapdragon 855 targets across eight mobile model families, with seven families plotted on EdgeTPU where MobileNetV3 Large is unsupported. An arrow links approximately equal-accuracy MobileNetV3 Large points on the CPU-float and DSP panels."}
 
@@ -4353,9 +4493,167 @@ class ResNetSpec:
     resnet_gflops_str = fmt_flops(flops, unit=GFLOPs, precision=1, commas=False)
 ```
 
+```{python}
+#| echo: false
+#| label: fallacies-pitfalls-setup
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FALLACIES AND PITFALLS SETUP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Fallacies and Pitfalls section—provides quantitative backing
+# │          for all examples in the chapter's F&P discussion
+# │
+# │ Goal: Provide quantitative backing for benchmarking misconceptions.
+# │ Show: How incorrect benchmarks lead to real-world engineering failures.
+# │ How: Pre-compute comparative stats for accuracy, latency, and throughput.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import (
+    MarkdownStr,
+    check,
+    fmt,
+    fmt_count,
+    fmt_multiple,
+    fmt_multiple_range,
+    fmt_percent,
+    fmt_percent_range,
+    fmt_power,
+    fmt_range,
+    fmt_rate,
+    fmt_time,
+)
+from mlsysim import Scenarios
+from mlsysim.core.units import day, minute, watt
+
+class FallaciesPitfallsSetup:
+    """Quantitative backing for all Fallacy/Pitfall items in the benchmarking chapter."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Fallacy 1: Benchmark vs. production accuracy gap
+    benchmark_accuracy_pct = 92
+    production_accuracy_low_pct = 78
+    production_accuracy_high_pct = 82
+    # Fallacy 1: Latency gap (mean vs. p99)
+    _tail = Scenarios.ModelOnlyMeanVersusProductionP99
+    benchmark_latency_mean_ms = _tail.mean.to("ms").magnitude
+    production_p99_low_ms = _tail.tail_low.to("ms").magnitude
+    production_p99_high_ms = _tail.tail_high.to("ms").magnitude
+    # Pitfall 1 (Goodhart): Quantization speedup
+    pre_quant_latency_ms = 12
+    post_quant_latency_ms = 8
+    ranking_improvement = 15
+    energy_increase_pct = 40
+    ood_degradation_pct = 25
+    accuracy_improvement_pct = 2.1
+    # Fallacy 2: Single-metric trade-offs
+    rec_accuracy_pct = 94
+    rec_p99_latency_ms = 180
+    slo_p99_requirement_ms = 100
+    high_throughput_qps = 1200
+    low_throughput_qps = 1000
+    high_power = 4.2 * watt  # Illustrative high-throughput edge-system power
+    low_power = 1.8 * watt  # Illustrative lower-throughput edge-system power
+    # Pitfall 2: Benchmark saturation (ImageNet)
+    imagenet_error_2010_pct = ImagenetGpuTrend.err_2010
+    imagenet_error_2015_pct = 3.57  # @he2016, ResNet ensemble test top-5 error (percent)
+    mmlu_subjects = 57  # @hendrycks2021mmlu, abstract
+    camelyon17_id_pct = 93.2  # @koh2021wilds p. 7, Camelyon17 ERM in-distribution mean
+    camelyon17_ood_pct = 70.3  # @koh2021wilds p. 7, Camelyon17 ERM out-of-distribution mean
+    edge_memory_constraint_x = 10
+    edge_power_constraint_x = 100
+    # Pitfall 3: Research vs. production
+    isolated_throughput_qps = 800
+    production_throughput_low_qps = 400
+    production_throughput_high_qps = 500
+    production_utilization_pct = 90
+    model_inference_low_ms = 5
+    model_inference_high_ms = 10
+    e2e_latency_low_ms = 50
+    e2e_latency_high_ms = 100
+    availability_target = 0.999
+    service_window = 30 * day  # Assumed month for a time-based availability target
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    accuracy_drop_pct = benchmark_accuracy_pct - production_accuracy_high_pct
+    latency_multiplier = production_p99_low_ms / benchmark_latency_mean_ms
+    power_ratio = (high_power / low_power).to_base_units().magnitude
+    downtime_budget = service_window * (1 - availability_target)
+    throughput_loss_pct = round((1 - low_throughput_qps / high_throughput_qps) * 100)
+    throughput_degradation_pct = round((1 - production_throughput_high_qps / isolated_throughput_qps) * 100)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(0 < downtime_budget < service_window, "The downtime budget must be a fraction of the service window.")
+    check(accuracy_drop_pct == 10, f"Accuracy drop should be 10%, got {accuracy_drop_pct}")
+    check(latency_multiplier == 10, f"Latency multiplier should be 10x, got {latency_multiplier}")
+    check(round(power_ratio, 1) == 2.3, f"Power ratio should be ~2.3, got {power_ratio:.2f}")
+    check(throughput_loss_pct == 17, f"Throughput loss should be 17%, got {throughput_loss_pct}")
+    check(throughput_degradation_pct == 38, f"Throughput degradation should be 38%, got {throughput_degradation_pct}")
+    check(math.isclose(imagenet_error_2015_pct, 3.57, rel_tol=1e-9), "Prose: 3.57 percent ensemble error")
+    check(round(imagenet_error_2010_pct, 1) == 28.2, "Prose: 28.2 percent")
+    check(math.isclose(camelyon17_id_pct, 93.2, rel_tol=1e-9), "Prose: 93.2 percent in-distribution average accuracy")
+    check(math.isclose(camelyon17_ood_pct, 70.3, rel_tol=1e-9), "Prose: 70.3 percent out-of-distribution average accuracy")
+    check(model_inference_high_ms < e2e_latency_low_ms, "Prose: expand the total response time")
+    check(round(production_p99_high_ms) == 200, "Prose: 150 to 200 ms range")
+    check(round(production_p99_high_ms / benchmark_latency_mean_ms, 1) == 13.3, "Prose: 10–13.3×")
+    check(round(benchmark_latency_mean_ms) == 15, "Prose: 15 ms benchmark mean")
+    check(round(production_p99_low_ms) == 150, "Prose: 150 to 200 ms range")
+    check(post_quant_latency_ms < pre_quant_latency_ms, "Prose: reduces inference latency")
+    check(rec_p99_latency_ms >= slo_p99_requirement_ms, "Prose: fails service-level objectives requiring p99")
+    check(imagenet_error_2015_pct < imagenet_error_2010_pct, "Prose: ImageNet top-5 classification error decreased")
+    check(28 <= service_window.to(day).magnitude <= 31, "Prose: month, a time-based availability target")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    benchmark_accuracy_pct_str = fmt_percent(round(benchmark_accuracy_pct) / 100, precision=0, commas=False, style='prose')
+    production_accuracy_range_str = fmt_percent_range(
+        round(production_accuracy_low_pct) / 100, round(production_accuracy_high_pct) / 100, precision=0, commas=False, style="prose"
+    )
+    benchmark_latency_mean_ms_str = fmt_time(benchmark_latency_mean_ms, 'millisecond', precision=0, commas=False)
+    production_p99_range_str = fmt_range(production_p99_low_ms, production_p99_high_ms, precision=0, commas=False, unit="ms")
+    pre_quant_latency_ms_str = fmt_time(pre_quant_latency_ms, 'millisecond', precision=0, commas=False)
+    post_quant_latency_ms_str = fmt_time(post_quant_latency_ms, 'millisecond', precision=0, commas=False)
+    ranking_improvement_str = fmt(ranking_improvement, precision=0, commas=False)
+    energy_increase_pct_str = fmt_percent(round(energy_increase_pct) / 100, precision=0, commas=False, style='prose')
+    ood_degradation_pct_str = fmt_percent(round(ood_degradation_pct) / 100, precision=0, commas=False, style='prose')
+    accuracy_improvement_pp_str = fmt(accuracy_improvement_pct, precision=1, commas=False)
+    rec_accuracy_pct_str = fmt_percent(round(rec_accuracy_pct) / 100, precision=0, commas=False, style='prose')
+    rec_p99_latency_ms_str = fmt_time(rec_p99_latency_ms, 'millisecond', precision=0, commas=False)
+    slo_p99_requirement_ms_str = fmt_time(slo_p99_requirement_ms, 'millisecond', precision=0, commas=False)
+    high_throughput_qps_str = fmt_rate(high_throughput_qps, "QPS")
+    low_throughput_qps_str = fmt_rate(low_throughput_qps, "QPS")
+    high_power_w_str = fmt_power(high_power, unit=watt, precision=1, commas=False)
+    low_power_w_str = fmt_power(low_power, unit=watt, precision=1, commas=False)
+    power_ratio_mult_str = fmt_multiple(power_ratio, precision=1, commas=False)
+    throughput_loss_pct_str = fmt_percent(round(throughput_loss_pct) / 100, precision=0, commas=False, style='prose')
+    camelyon17_id_pct_str = fmt_percent(camelyon17_id_pct / 100, precision=1, commas=False, style="prose")
+    camelyon17_ood_pct_str = fmt_percent(camelyon17_ood_pct / 100, precision=1, commas=False, style="prose")
+    imagenet_error_2010_pct_str = fmt_percent(imagenet_error_2010_pct / 100, precision=1, commas=False, style='prose')
+    imagenet_error_2015_pct_str = fmt_percent(imagenet_error_2015_pct / 100, precision=2, commas=False, style='prose')
+    edge_memory_constraint_mult_str = fmt_multiple(edge_memory_constraint_x, precision=0, commas=False)
+    edge_power_constraint_mult_str = fmt_multiple(edge_power_constraint_x, precision=0, commas=False)
+    isolated_throughput_qps_str = fmt_rate(isolated_throughput_qps, "QPS", commas=False)
+    production_throughput_range_str = fmt_range(production_throughput_low_qps, production_throughput_high_qps, precision=0, commas=False, unit="QPS")
+    production_utilization_pct_str = fmt_percent(round(production_utilization_pct) / 100, precision=0, commas=False, style='prose')
+    throughput_degradation_pct_range_str = fmt_percent_range(
+        1 - production_throughput_high_qps / isolated_throughput_qps,
+        1 - production_throughput_low_qps / isolated_throughput_qps,
+        precision=(1, 0),
+        commas=False,
+        style="prose",
+    )
+    latency_degradation_range_mult_str = fmt_multiple_range(
+        _tail.gap_low,
+        _tail.gap_high,
+        precision=(0, 1),
+        commas=False,
+    )
+    model_inference_range_str = fmt_range(model_inference_low_ms, model_inference_high_ms, precision=0, commas=False, unit="ms")
+    e2e_latency_range_str = fmt_range(e2e_latency_low_ms, e2e_latency_high_ms, precision=0, commas=False, unit="ms")
+    availability_nines_pct_str = fmt_percent(availability_target, precision=1, commas=False, style="prose")
+    service_window_str = fmt_time(service_window, day, precision=0, style="word", attributive=True)
+    downtime_minutes_month_str = fmt_time(downtime_budget, minute, precision=1, style="word")
+```
+
 Evaluating a compressed model requires comparing its behavior against the uncompressed reference baseline it was derived from. In computer vision, the lighthouse architectures from @tbl-benchmarking-lighthouse-footprints establish the accuracy and resource baselines against which compression techniques are judged, requiring any pruned or quantized variant to show how much task accuracy it trades for a given reduction in latency, memory footprint, or energy consumption. ResNet-50[^fn-resnet-benchmark-baseline] serves as the standard MLPerf reference workload precisely because its moderate scale (`{python} ResNetSpec.resnet_params_str` parameters) and well-characterized compute profile (`{python} ResNetSpec.resnet_gflops_str` per image) make it sensitive to both hardware and software optimizations without requiring distributed multi-node setups [@he2016; @mattson2020mlperf].
 
-[^fn-resnet-benchmark-baseline]: **ResNet (residual network)**\index{ResNet!MLPerf reference model}: Introduced by @he2016, skip connections enabled deep residual networks and achieved 3.57 percent top-5 ImageNet error (ensemble), surpassing the estimated human error rate in the ImageNet challenge context [@russakovsky2015].
+[^fn-resnet-benchmark-baseline]: **ResNet (residual network)**\index{ResNet!MLPerf reference model}: Introduced by @he2016, skip connections enabled deep residual networks and achieved `{python} FallaciesPitfallsSetup.imagenet_error_2015_pct_str` top-5 ImageNet error (ensemble), surpassing the estimated human error rate in the ImageNet challenge context [@russakovsky2015].
 
 #### Accuracy metrics and their blind spots {#sec-benchmarking-accuracy-metrics-blind-spots-4dcd}
 
@@ -4663,11 +4961,11 @@ Even a cleanly labeled dataset must still be tested for whether a model generali
 
 Whether or not the population shifts, any finite evaluation faces the **verification gap** (@sec-benchmarking-verification-gap), certifying behavior only on the sampled population within finite-sample uncertainty.
 
-This train-to-production alignment\index{Distribution shift!train-to-production alignment} gap is quantified systematically by the WILDS[^fn-wilds-distribution-shift] benchmark [@koh2021wilds], which evaluates models across distribution shifts spanning hospital systems, camera trap locations, and satellite passes. On Camelyon17-WILDS, the reported baseline trained by empirical risk minimization (ERM), the standard procedure that minimizes average loss on the training set, achieved 93.2 percent in-distribution average accuracy and 70.3 percent out-of-distribution average accuracy across unseen clinical sites. This performance drop occurs despite holding the architecture, hyperparameters, and training compute constant, demonstrating a distribution-dependent performance gap for that fixed model and training procedure. The comparison does not isolate which capacity, representation, or data changes would close it.
+This train-to-production alignment\index{Distribution shift!train-to-production alignment} gap is quantified systematically by the WILDS[^fn-wilds-distribution-shift] benchmark [@koh2021wilds], which evaluates models across distribution shifts spanning hospital systems, camera trap locations, and satellite passes. On Camelyon17-WILDS, the reported baseline trained by empirical risk minimization (ERM), the standard procedure that minimizes average loss on the training set, achieved `{python} FallaciesPitfallsSetup.camelyon17_id_pct_str` in-distribution average accuracy and `{python} FallaciesPitfallsSetup.camelyon17_ood_pct_str` out-of-distribution average accuracy across unseen clinical sites. This performance drop occurs despite holding the architecture, hyperparameters, and training compute constant, demonstrating a distribution-dependent performance gap for that fixed model and training procedure. The comparison does not isolate which capacity, representation, or data changes would close it.
 
 The same benchmark's iWildCam split is the camera trap's version of the problem. Models trained on images from one set of camera-trap locations are evaluated on traps they have never seen, where background, lighting, and the mix of species all change [@koh2021wilds]. A MobileNetV2 that meets every latency and energy target on the board can still fail this test, and no system benchmark would reveal it.
 
-[^fn-wilds-distribution-shift]: **WILDS**\index{WILDS!distribution shift benchmark}: Stanford's 2021 benchmark of ten datasets with real-world distribution shifts: hospital changes (Camelyon17), wildlife camera location shifts (iWildCam), and satellite imagery temporal drift (PovertyMap). For the reported Camelyon17-WILDS ERM baseline, average accuracy fell from 93.2 percent in-distribution to 70.3 percent out-of-distribution, demonstrating that standard held-out evaluation can overestimate performance when the i.i.d. assumption\index{i.i.d. assumption!held-out evaluation limitation} fails.
+[^fn-wilds-distribution-shift]: **WILDS**\index{WILDS!distribution shift benchmark}: Stanford's 2021 benchmark of ten datasets with real-world distribution shifts: hospital changes (Camelyon17), wildlife camera location shifts (iWildCam), and satellite imagery temporal drift (PovertyMap). For the reported Camelyon17-WILDS ERM baseline, average accuracy fell from `{python} FallaciesPitfallsSetup.camelyon17_id_pct_str` in-distribution to `{python} FallaciesPitfallsSetup.camelyon17_ood_pct_str` out-of-distribution, demonstrating that standard held-out evaluation can overestimate performance when the i.i.d. assumption\index{i.i.d. assumption!held-out evaluation limitation} fails.
 
 To detect changes that warrant investigation, serving pipelines can apply the statistical shift tests and the covariate, label, and concept shift taxonomy of @sec-data-engineering-detecting-responding-data-drift-509a to incoming inference streams. The benchmarking use is to decide when the evaluation set has stopped representing production. The Kolmogorov-Smirnov test\index{Kolmogorov-Smirnov test!covariate shift detection} [@berger2014kolmogorov] from that section compares one input feature at a time, and maximum mean discrepancy\index{Maximum mean discrepancy!covariate shift detection} [@gretton2012kernel], a distance between two sets of embeddings, compares many features at once; both detect changes in the marginal input distribution $\InputDistribution$. Calling such a change covariate shift\index{Covariate shift!input distribution change} also requires the conditional target distribution $\ConditionalDistribution$ to remain stable, which input-only tests cannot verify without label evidence. Prediction entropy and confidence distributions provide additional warning signals, but shifted inputs can still produce confident predictions. Alert thresholds and fallback policies must therefore be validated against labeled deployment samples, because these signals alone do not guarantee detection before quality degrades.
 
@@ -4818,15 +5116,19 @@ The gap splits into two independent limits: coverage and resolution. First, any 
 # │          z = 1.96 * sqrt(p*(1-p)/n) for two-sided 95 percent intervals.
 # └─────────────────────────────────────────────────────────────────────────────
 import math
+from mlsysim import Datasets
+from mlsysim.core.units import BITS_PER_BYTE, BYTES_INT8
 from mlsysim.fmt import fmt, fmt_int, fmt_math, fmt_percent, fmt_pp, check
 
 class VerificationGapCalc:
     """Input-space cardinality and finite-sample release bounds for ResNet-50."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    img_side = 224  # ResNet-50 input height and width in pixels
-    rgb_channels = 3  # 8-bit RGB channels per pixel
-    levels_per_channel = 256  # 2^8 intensity levels per channel
+    dataset = Datasets.ImageNet
+    img_side = dataset.image_width
+    rgb_channels = dataset.image_channels
+    channel_bytes = BYTES_INT8.to("byte").magnitude
+    bits_per_byte = BITS_PER_BYTE
     gate_accuracy = 0.95  # illustrative release threshold
     measured_accuracy = 0.96  # illustrative observed test accuracy
     n_small = 1000  # illustrative smaller test set
@@ -4834,14 +5136,20 @@ class VerificationGapCalc:
     z_95 = 1.959963984540054  # two-sided 95 percent normal quantile
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    input_bytes = img_side * img_side * rgb_channels
-    log10_cardinality = input_bytes * math.log10(levels_per_channel)
+    bits = channel_bytes * bits_per_byte
+    levels_per_channel = 2**bits
+    channel_count = img_side * img_side * rgb_channels
+    input_bytes = channel_count * channel_bytes
+    log10_cardinality = channel_count * math.log10(levels_per_channel)
     half_width_small = z_95 * math.sqrt(measured_accuracy * (1.0 - measured_accuracy) / n_small)
     lower_small = measured_accuracy - half_width_small
     half_width_large = z_95 * math.sqrt(measured_accuracy * (1.0 - measured_accuracy) / n_large)
     lower_large = measured_accuracy - half_width_large
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(img_side == dataset.image_height == 224, "Prose: square ImageNet inputs have 224 pixels per side")
+    check(rgb_channels == 3, "Prose: RGB inputs have three channels")
+    check(channel_bytes == 1 and bits == 8, "Prose: each channel occupies one byte or 8 bits")
     check(input_bytes == 150528, f"Expected 150,528 bytes, got {input_bytes}")
     check(362000 < log10_cardinality < 363000, f"Unexpected cardinality exponent: {log10_cardinality}")
     check(lower_small < gate_accuracy, "n=1,000 lower bound should fall below the 95% release gate")
@@ -4849,6 +5157,8 @@ class VerificationGapCalc:
     check(round(100 * math.erf(z_95 / math.sqrt(2))) == 95, "Prose: 95 percent binomial confidence interval")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    size_math = fmt_math(rf"{img_side}{{\times}}{img_side}")
+    bits_str = fmt_int(bits)
     input_bytes_str = fmt(input_bytes, precision=0, commas=True)
     log10_card_str = fmt_int(round(log10_cardinality), commas=True)
     approx_card_math = fmt_math(f"10^{{{log10_card_str.replace(',', '{,}')}}}")
@@ -4865,7 +5175,7 @@ class VerificationGapCalc:
 
 ::: {#exmp-benchmarking-verification-gap .callout-example title="Coverage and resolution in a release criterion"}
 
-Consider releasing a ResNet-50 vision classifier that accepts $224{\times}224$ 8-bit RGB images. Each image carries `{python} VerificationGapCalc.input_bytes_str` bytes, so the input space contains `{python} VerificationGapCalc.input_space_math`, or roughly `{python} VerificationGapCalc.approx_card_math` distinct images. Any benchmark dataset covers an effectively zero fraction of that space.
+Consider releasing a ResNet-50 vision classifier that accepts `{python} VerificationGapCalc.size_math` `{python} VerificationGapCalc.bits_str`-bit RGB images. Each image carries `{python} VerificationGapCalc.input_bytes_str` bytes, so the input space contains `{python} VerificationGapCalc.input_space_math`, or roughly `{python} VerificationGapCalc.approx_card_math` distinct images. Any benchmark dataset covers an effectively zero fraction of that space.
 
 Now suppose the deployment criterion requires at least `{python} VerificationGapCalc.gate_pct_str` accuracy on the named production population, and a candidate model measures `{python} VerificationGapCalc.measured_pct_str` accuracy on a test set of `{python} VerificationGapCalc.n_small_str` i.i.d. examples. The point estimate sits above the bar, yet the 95 percent binomial confidence interval has a half-width of `{python} VerificationGapCalc.hw_small_pp_str`, placing the lower bound at `{python} VerificationGapCalc.lower_small_pct_str`—still below the `{python} VerificationGapCalc.gate_pct_str` threshold. Expanding the test set to `{python} VerificationGapCalc.n_large_str` examples at the same `{python} VerificationGapCalc.measured_pct_str` measured accuracy tightens the half-width to `{python} VerificationGapCalc.hw_large_pp_str` and lifts the lower bound to `{python} VerificationGapCalc.lower_large_pct_str`, clearing the criterion on the sampled population. Even then, the bound holds only while deployed inputs match that population and must be re-estimated whenever conditions shift.
 
@@ -4934,161 +5244,6 @@ The second half of the chapter moved from timing to energy, statistical validity
 :::
 
 ## Fallacies and Pitfalls {#sec-benchmarking-fallacies-pitfalls-9781}
-
-```{python}
-#| echo: false
-#| label: fallacies-pitfalls-setup
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ FALLACIES AND PITFALLS SETUP
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Fallacies and Pitfalls section—provides quantitative backing
-# │          for all examples in the chapter's F&P discussion
-# │
-# │ Goal: Provide quantitative backing for benchmarking misconceptions.
-# │ Show: How incorrect benchmarks lead to real-world engineering failures.
-# │ How: Pre-compute comparative stats for accuracy, latency, and throughput.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import (
-    MarkdownStr,
-    check,
-    fmt,
-    fmt_count,
-    fmt_multiple,
-    fmt_multiple_range,
-    fmt_percent,
-    fmt_percent_range,
-    fmt_power,
-    fmt_range,
-    fmt_rate,
-    fmt_time,
-)
-from mlsysim import Scenarios
-from mlsysim.core.units import day, minute, watt
-
-class FallaciesPitfallsSetup:
-    """Quantitative backing for all Fallacy/Pitfall items in the benchmarking chapter."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Fallacy 1: Benchmark vs. production accuracy gap
-    benchmark_accuracy_pct = 92
-    production_accuracy_low_pct = 78
-    production_accuracy_high_pct = 82
-    # Fallacy 1: Latency gap (mean vs. p99)
-    _tail = Scenarios.ModelOnlyMeanVersusProductionP99
-    benchmark_latency_mean_ms = _tail.mean.to("ms").magnitude
-    production_p99_low_ms = _tail.tail_low.to("ms").magnitude
-    production_p99_high_ms = _tail.tail_high.to("ms").magnitude
-    # Pitfall 1 (Goodhart): Quantization speedup
-    pre_quant_latency_ms = 12
-    post_quant_latency_ms = 8
-    ranking_improvement = 15
-    energy_increase_pct = 40
-    ood_degradation_pct = 25
-    accuracy_improvement_pct = 2.1
-    # Fallacy 2: Single-metric trade-offs
-    rec_accuracy_pct = 94
-    rec_p99_latency_ms = 180
-    slo_p99_requirement_ms = 100
-    high_throughput_qps = 1200
-    low_throughput_qps = 1000
-    high_power = 4.2 * watt  # Illustrative high-throughput edge-system power
-    low_power = 1.8 * watt  # Illustrative lower-throughput edge-system power
-    # Pitfall 2: Benchmark saturation (ImageNet)
-    imagenet_error_2010_pct = 28.2
-    imagenet_error_2015_pct = 3.57
-    mmlu_subjects = 57  # @hendrycks2021mmlu, abstract
-    camelyon17_id_pct = 93.2  # @koh2021wilds p. 7, Camelyon17 ERM in-distribution mean
-    camelyon17_ood_pct = 70.3  # @koh2021wilds p. 7, Camelyon17 ERM out-of-distribution mean
-    edge_memory_constraint_x = 10
-    edge_power_constraint_x = 100
-    # Pitfall 3: Research vs. production
-    isolated_throughput_qps = 800
-    production_throughput_low_qps = 400
-    production_throughput_high_qps = 500
-    production_utilization_pct = 90
-    model_inference_low_ms = 5
-    model_inference_high_ms = 10
-    e2e_latency_low_ms = 50
-    e2e_latency_high_ms = 100
-    availability_target = 0.999
-    service_window = 30 * day  # Assumed month for a time-based availability target
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    accuracy_drop_pct = benchmark_accuracy_pct - production_accuracy_high_pct
-    latency_multiplier = production_p99_low_ms / benchmark_latency_mean_ms
-    power_ratio = (high_power / low_power).to_base_units().magnitude
-    downtime_budget = service_window * (1 - availability_target)
-    throughput_loss_pct = round((1 - low_throughput_qps / high_throughput_qps) * 100)
-    throughput_degradation_pct = round((1 - production_throughput_high_qps / isolated_throughput_qps) * 100)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(0 < downtime_budget < service_window, "The downtime budget must be a fraction of the service window.")
-    check(accuracy_drop_pct == 10, f"Accuracy drop should be 10%, got {accuracy_drop_pct}")
-    check(latency_multiplier == 10, f"Latency multiplier should be 10x, got {latency_multiplier}")
-    check(round(power_ratio, 1) == 2.3, f"Power ratio should be ~2.3, got {power_ratio:.2f}")
-    check(throughput_loss_pct == 17, f"Throughput loss should be 17%, got {throughput_loss_pct}")
-    check(throughput_degradation_pct == 38, f"Throughput degradation should be 38%, got {throughput_degradation_pct}")
-    check(round(imagenet_error_2010_pct, 1) == 28.2, "Prose: 28.2 percent")
-    check(round(camelyon17_id_pct, 1) == 93.2, "Prose: 93.2 percent in-distribution average accuracy")
-    check(round(camelyon17_ood_pct, 1) == 70.3, "Prose: 70.3 percent out-of-distribution average accuracy")
-    check(model_inference_high_ms < e2e_latency_low_ms, "Prose: expand the total response time")
-    check(round(production_p99_high_ms) == 200, "Prose: 150 to 200 ms range")
-    check(round(production_p99_high_ms / benchmark_latency_mean_ms, 1) == 13.3, "Prose: 10–13.3×")
-    check(round(benchmark_latency_mean_ms) == 15, "Prose: 15 ms benchmark mean")
-    check(round(production_p99_low_ms) == 150, "Prose: 150 to 200 ms range")
-    check(post_quant_latency_ms < pre_quant_latency_ms, "Prose: reduces inference latency")
-    check(rec_p99_latency_ms >= slo_p99_requirement_ms, "Prose: fails service-level objectives requiring p99")
-    check(imagenet_error_2015_pct < imagenet_error_2010_pct, "Prose: ImageNet top-5 classification error decreased")
-    check(28 <= service_window.to(day).magnitude <= 31, "Prose: month, a time-based availability target")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    benchmark_accuracy_pct_str = fmt_percent(round(benchmark_accuracy_pct) / 100, precision=0, commas=False, style='prose')
-    production_accuracy_range_str = fmt_percent_range(
-        round(production_accuracy_low_pct) / 100, round(production_accuracy_high_pct) / 100, precision=0, commas=False, style="prose"
-    )
-    benchmark_latency_mean_ms_str = fmt_time(benchmark_latency_mean_ms, 'millisecond', precision=0, commas=False)
-    production_p99_range_str = fmt_range(production_p99_low_ms, production_p99_high_ms, precision=0, commas=False, unit="ms")
-    pre_quant_latency_ms_str = fmt_time(pre_quant_latency_ms, 'millisecond', precision=0, commas=False)
-    post_quant_latency_ms_str = fmt_time(post_quant_latency_ms, 'millisecond', precision=0, commas=False)
-    ranking_improvement_str = fmt(ranking_improvement, precision=0, commas=False)
-    energy_increase_pct_str = fmt_percent(round(energy_increase_pct) / 100, precision=0, commas=False, style='prose')
-    ood_degradation_pct_str = fmt_percent(round(ood_degradation_pct) / 100, precision=0, commas=False, style='prose')
-    accuracy_improvement_pp_str = fmt(accuracy_improvement_pct, precision=1, commas=False)
-    rec_accuracy_pct_str = fmt_percent(round(rec_accuracy_pct) / 100, precision=0, commas=False, style='prose')
-    rec_p99_latency_ms_str = fmt_time(rec_p99_latency_ms, 'millisecond', precision=0, commas=False)
-    slo_p99_requirement_ms_str = fmt_time(slo_p99_requirement_ms, 'millisecond', precision=0, commas=False)
-    high_throughput_qps_str = fmt_rate(high_throughput_qps, "QPS")
-    low_throughput_qps_str = fmt_rate(low_throughput_qps, "QPS")
-    high_power_w_str = fmt_power(high_power, unit=watt, precision=1, commas=False)
-    low_power_w_str = fmt_power(low_power, unit=watt, precision=1, commas=False)
-    power_ratio_mult_str = fmt_multiple(power_ratio, precision=1, commas=False)
-    throughput_loss_pct_str = fmt_percent(round(throughput_loss_pct) / 100, precision=0, commas=False, style='prose')
-    imagenet_error_2010_pct_str = fmt_percent(imagenet_error_2010_pct / 100, precision=1, commas=False, style='prose')
-    imagenet_error_2015_pct_str = fmt_percent(imagenet_error_2015_pct / 100, precision=2, commas=False, style='prose')
-    edge_memory_constraint_mult_str = fmt_multiple(edge_memory_constraint_x, precision=0, commas=False)
-    edge_power_constraint_mult_str = fmt_multiple(edge_power_constraint_x, precision=0, commas=False)
-    isolated_throughput_qps_str = fmt_rate(isolated_throughput_qps, "QPS", commas=False)
-    production_throughput_range_str = fmt_range(production_throughput_low_qps, production_throughput_high_qps, precision=0, commas=False, unit="QPS")
-    production_utilization_pct_str = fmt_percent(round(production_utilization_pct) / 100, precision=0, commas=False, style='prose')
-    throughput_degradation_pct_range_str = fmt_percent_range(
-        1 - production_throughput_high_qps / isolated_throughput_qps,
-        1 - production_throughput_low_qps / isolated_throughput_qps,
-        precision=(1, 0),
-        commas=False,
-        style="prose",
-    )
-    latency_degradation_range_mult_str = fmt_multiple_range(
-        _tail.gap_low,
-        _tail.gap_high,
-        precision=(0, 1),
-        commas=False,
-    )
-    model_inference_range_str = fmt_range(model_inference_low_ms, model_inference_high_ms, precision=0, commas=False, unit="ms")
-    e2e_latency_range_str = fmt_range(e2e_latency_low_ms, e2e_latency_high_ms, precision=0, commas=False, unit="ms")
-    availability_nines_pct_str = fmt_percent(availability_target, precision=1, commas=False, style="prose")
-    service_window_str = fmt_time(service_window, day, precision=0, style="word", attributive=True)
-    downtime_minutes_month_str = fmt_time(downtime_budget, minute, precision=1, style="word")
-```
 
 Benchmarking creates false confidence when standardized measurement obscures deployment realities. Teams assume controlled evaluations predict production performance, but real systems face variability, resource constraints, and multi-objective trade-offs that benchmarks cannot capture. The result is engineering effort spent on systems optimized for evaluation rather than deployment.
 

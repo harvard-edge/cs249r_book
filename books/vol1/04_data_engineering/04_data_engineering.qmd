@@ -139,7 +139,7 @@ class ResNetTrainingScenario:
 # │      run at the cloud GPU hourly rate.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_usd, check, fmt_multiple, fmt_percent, fmt_time, fmt_rate, fmt_count
+from mlsysim.fmt import fmt_int, fmt, fmt_usd, check, fmt_multiple, fmt_percent, fmt_time, fmt_rate, fmt_count
 from mlsysim.core.units import USD, hour, count
 
 class LabelingComputeRatio:
@@ -168,6 +168,7 @@ class LabelingComputeRatio:
     check(a100_count == 8, "Prose: eight A100s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    accelerators_str = fmt_int(a100_count)
     labeling_budget_usd_str = fmt_usd(labeling_budget, precision=0, commas=False, scale="K")
     train_images_million_str = fmt_count(ResNetTrainingScenario.train_images, scale="million", precision=2, commas=False)
     train_hours_str = fmt_time(train_hours, "hour", precision=1, commas=False, style="word")
@@ -881,8 +882,6 @@ Data quality and diversity determine whether these targets can be met inside tho
 
 ### KWS design space {#sec-data-engineering-kws-design-space-eadd}
 
-Doubling the sampling rate of a wake-word recording from 8 kHz to 16 kHz captures sharper consonant sounds and raises the detection rate, but it also doubles the number of samples per window and the input-processing work on the device. Every data engineering choice for the keyword spotter pulls detection rate, false-wake tolerance, latency, energy, and memory against one another, and @tbl-kws-design-space prices those trade-offs. Each row is a D·A·M coupling of the kind drawn in @fig-dam-axis-triad-intro, because a data choice such as sampling rate or coefficient count changes what the algorithm receives and what the machine must hold in always-on memory.
-
 ```{python}
 #| echo: false
 #| label: mfcc-frame-samples
@@ -920,10 +919,6 @@ class MfccFrameSamples:
     samples_per_frame_str = fmt_count(round(samples_per_frame), label="sample", commas=False)
 ```
 
-One row of the table uses mel-frequency cepstral coefficients (MFCCs)\index{MFCC!audio features}[^fn-mfcc-audio-features] [@davis1980comparison], which reduce each frame of roughly `{python} MfccFrameSamples.frame_length_ms_str` of audio to 13 to 40 numbers that emphasize the frequencies speech uses. The coefficient count sets the size of the model's input and how much acoustic detail it keeps; @sec-data-engineering-systematic-data-processing-aebc shows how they are extracted.
-
-[^fn-mfcc-audio-features]: **MFCC (mel-frequency cepstral coefficients)**\index{MFCC!dimensionality reduction}: Mel-scale filtering gives this representation its compactness and noise resistance by emphasizing the frequencies humans use to distinguish speech. MFCC extraction reduces the hundreds of raw samples in a short window (`{python} MfccFrameSamples.samples_per_frame_str` in `{python} MfccFrameSamples.frame_length_ms_str` at `{python} MfccFrameSamples.sample_rate_khz_str`) to 13–40 coefficients, so each frame fits inside an always-on, kilobyte-scale memory budget. A parameter mismatch between training and serving gives the model inputs unlike those it learned from, which can degrade accuracy.
-
 ```{python}
 #| echo: false
 #| label: kws-design-space-tradeoffs-calc
@@ -937,7 +932,12 @@ One row of the table uses mel-frequency cepstral coefficients (MFCCs)\index{MFCC
 # │ How: Compute ratios from row endpoints and format table-facing values.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from fractions import Fraction
 from mlsysim.fmt import (
+    fmt_count,
+    fmt_frequency,
+    fmt_int,
+    fmt_word,
     check,
     fmt_memory,
     fmt_multiple,
@@ -973,9 +973,14 @@ class KWSDesignSpaceTradeoffs:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     sampling_ratio = sampling.ratio
     mfcc_ratio = mfcc.ratio
+    buffer_share = Fraction(mfcc.baseline) / Fraction(mfcc.alternative)
+    approximate_share = buffer_share.limit_denominator(3)
     data_volume_ratio = examples.ratio
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((sampling.baseline, sampling.alternative) == (8, 16), "Prose: sampling doubles from 8 to 16 kHz")
+    check(buffer_share == Fraction(13, 40), "MFCC buffer share must be 13/40")
+    check(approximate_share == Fraction(1, 3), "The nearest simple fraction must be one third")
     check(sampling_ratio == 2, f"KWS sampling ratio drifted: {sampling_ratio}.")
     check(3.0 <= mfcc_ratio <= 3.1, f"KWS MFCC ratio drifted: {mfcc_ratio:.2f}.")
     check(data_volume_ratio == 10, f"KWS data-volume ratio drifted: {data_volume_ratio}.")
@@ -991,6 +996,14 @@ class KWSDesignSpaceTradeoffs:
     check(0 < synthetic_robustness_gain[0] <= synthetic_robustness_gain[1], "Prose: positive ordered synthetic robustness gain")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    baseline_rate_khz_str = fmt_frequency(sampling.baseline * kHz, unit=kHz, precision=0)
+    baseline_rate_str = fmt_int(sampling.baseline)
+    baseline_mfcc_str = fmt_int(mfcc.baseline)
+    alternative_mfcc_str = fmt_int(mfcc.alternative)
+    baseline_examples_m_str = fmt_count(examples.baseline, scale="M", precision=0)
+    alternative_examples_m_str = fmt_count(examples.alternative, scale="M", precision=0)
+    volume_word_str = fmt_word(data_volume_ratio)
+    buffer_thirds_str = fmt_word(approximate_share.numerator)
     sampling_accuracy_gain_pct_str = fmt_percent_range(*sampling_accuracy_gain, style="symbol")
     sampling_storage_mult_str = fmt_multiple(round(sampling_ratio), precision=0, commas=False)
     sampling_processing_mult_str = fmt_multiple(round(sampling_ratio), precision=0, commas=False)
@@ -1019,14 +1032,20 @@ class KWSDesignSpaceTradeoffs:
     synthetic_cost_savings_mult_str = fmt_multiple(synthetic_cost_savings_mult, precision=0, commas=False)
 ```
 
-| **Design Choice**                                        | **Quality Impact**                                                                       |                                                       **Latency Impact**                                                      |                                                                          **Cost Impact**                                                                          |                                   **Memory Impact**                                    |
-|:---------------------------------------------------------|:-----------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------:|:--------------------------------------------------------------------------------------:|
-| **8 $\rightarrow$ 16 kHz sampling**                      | +`{python} KWSDesignSpaceTradeoffs.sampling_accuracy_gain_pct_str` detection rate        |                   `{python} KWSDesignSpaceTradeoffs.sampling_processing_mult_str` input-processing workload                   |                                           `{python} KWSDesignSpaceTradeoffs.sampling_storage_mult_str` raw-audio storage                                          |   `{python} KWSDesignSpaceTradeoffs.sampling_feature_size_mult_str` raw-audio window   |
-| **13 $\rightarrow$ 40 MFCC coefficients**                | +`{python} KWSDesignSpaceTradeoffs.mfcc_accuracy_gain_pct_str` detection rate            |                       `{python} KWSDesignSpaceTradeoffs.mfcc_feature_compute_mult_str` model-input size                       |                                                                              Minimal                                                                              |     `{python} KWSDesignSpaceTradeoffs.mfcc_feature_memory_mult_str` feature memory     |
-| **1M $\rightarrow$ 10M training examples**               | +`{python} KWSDesignSpaceTradeoffs.data_volume_accuracy_gain_pct_str` detection rate     |                      `{python} KWSDesignSpaceTradeoffs.data_volume_training_time_mult_str` training time                      |                                        `{python} KWSDesignSpaceTradeoffs.data_volume_labeling_cost_mult_str` labeling cost                                        |        `{python} KWSDesignSpaceTradeoffs.data_volume_storage_mult_str` storage         |
-| **Clean $\rightarrow$ noisy training data**              | +`{python} KWSDesignSpaceTradeoffs.noisy_accuracy_gain_pct_str` real-world               |                                                            Minimal                                                            |                                         `{python} KWSDesignSpaceTradeoffs.noisy_collection_cost_mult_str` collection cost                                         |                                        Minimal                                         |
-| **Cloud $\rightarrow$ local inference**                  | up to `{python} KWSDesignSpaceTradeoffs.local_accuracy_risk_pct_str` detection-rate risk | `{python} KWSDesignSpaceTradeoffs.cloud_latency_ms_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.local_latency_ms_str` | `{python} KWSDesignSpaceTradeoffs.cloud_inference_cost_usd_per_query_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.local_inference_cost_usd_per_query_str` | cloud-scale $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.local_model_memory_kb_str` |
-| **Real only $\rightarrow$ added synthetic augmentation** | +`{python} KWSDesignSpaceTradeoffs.synthetic_robustness_gain_pct_str` robustness         |                                                            Minimal                                                            |                            `{python} KWSDesignSpaceTradeoffs.synthetic_cost_savings_mult_str` cheaper per example than real collection                            |                                        Minimal                                         |
+Doubling the sampling rate of a wake-word recording from `{python} KWSDesignSpaceTradeoffs.baseline_rate_khz_str` to `{python} MfccFrameSamples.sample_rate_khz_str` captures sharper consonant sounds and raises the detection rate, but it also doubles the number of samples per window and the input-processing work on the device. Every data engineering choice for the keyword spotter pulls detection rate, false-wake tolerance, latency, energy, and memory against one another, and @tbl-kws-design-space prices those trade-offs. Each row is a D·A·M coupling of the kind drawn in @fig-dam-axis-triad-intro, because a data choice such as sampling rate or coefficient count changes what the algorithm receives and what the machine must hold in always-on memory.
+
+One row of the table uses mel-frequency cepstral coefficients (MFCCs)\index{MFCC!audio features}[^fn-mfcc-audio-features] [@davis1980comparison], which reduce each frame of roughly `{python} MfccFrameSamples.frame_length_ms_str` of audio to `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` to `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` numbers that emphasize the frequencies speech uses. The coefficient count sets the size of the model's input and how much acoustic detail it keeps; @sec-data-engineering-systematic-data-processing-aebc shows how they are extracted.
+
+[^fn-mfcc-audio-features]: **MFCC (mel-frequency cepstral coefficients)**\index{MFCC!dimensionality reduction}: Mel-scale filtering gives this representation its compactness and noise resistance by emphasizing the frequencies humans use to distinguish speech. MFCC extraction reduces the hundreds of raw samples in a short window (`{python} MfccFrameSamples.samples_per_frame_str` in `{python} MfccFrameSamples.frame_length_ms_str` at `{python} MfccFrameSamples.sample_rate_khz_str`) to `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str`–`{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` coefficients, so each frame fits inside an always-on, kilobyte-scale memory budget. A parameter mismatch between training and serving gives the model inputs unlike those it learned from, which can degrade accuracy.
+
+| **Design Choice**                                                                                                                                            | **Quality Impact**                                                                       |                                                       **Latency Impact**                                                      |                                                                          **Cost Impact**                                                                          |                                   **Memory Impact**                                    |
+|:-------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------:|:--------------------------------------------------------------------------------------:|
+| **`{python} KWSDesignSpaceTradeoffs.baseline_rate_str` $\rightarrow$ `{python} MfccFrameSamples.sample_rate_khz_str` sampling**                              | +`{python} KWSDesignSpaceTradeoffs.sampling_accuracy_gain_pct_str` detection rate        |                   `{python} KWSDesignSpaceTradeoffs.sampling_processing_mult_str` input-processing workload                   |                                           `{python} KWSDesignSpaceTradeoffs.sampling_storage_mult_str` raw-audio storage                                          |   `{python} KWSDesignSpaceTradeoffs.sampling_feature_size_mult_str` raw-audio window   |
+| **`{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` MFCC coefficients**             | +`{python} KWSDesignSpaceTradeoffs.mfcc_accuracy_gain_pct_str` detection rate            |                       `{python} KWSDesignSpaceTradeoffs.mfcc_feature_compute_mult_str` model-input size                       |                                                                              Minimal                                                                              |     `{python} KWSDesignSpaceTradeoffs.mfcc_feature_memory_mult_str` feature memory     |
+| **`{python} KWSDesignSpaceTradeoffs.baseline_examples_m_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.alternative_examples_m_str` training examples** | +`{python} KWSDesignSpaceTradeoffs.data_volume_accuracy_gain_pct_str` detection rate     |                      `{python} KWSDesignSpaceTradeoffs.data_volume_training_time_mult_str` training time                      |                                        `{python} KWSDesignSpaceTradeoffs.data_volume_labeling_cost_mult_str` labeling cost                                        |        `{python} KWSDesignSpaceTradeoffs.data_volume_storage_mult_str` storage         |
+| **Clean $\rightarrow$ noisy training data**                                                                                                                  | +`{python} KWSDesignSpaceTradeoffs.noisy_accuracy_gain_pct_str` real-world               |                                                            Minimal                                                            |                                         `{python} KWSDesignSpaceTradeoffs.noisy_collection_cost_mult_str` collection cost                                         |                                        Minimal                                         |
+| **Cloud $\rightarrow$ local inference**                                                                                                                      | up to `{python} KWSDesignSpaceTradeoffs.local_accuracy_risk_pct_str` detection-rate risk | `{python} KWSDesignSpaceTradeoffs.cloud_latency_ms_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.local_latency_ms_str` | `{python} KWSDesignSpaceTradeoffs.cloud_inference_cost_usd_per_query_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.local_inference_cost_usd_per_query_str` | cloud-scale $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.local_model_memory_kb_str` |
+| **Real only $\rightarrow$ added synthetic augmentation**                                                                                                     | +`{python} KWSDesignSpaceTradeoffs.synthetic_robustness_gain_pct_str` robustness         |                                                            Minimal                                                            |                            `{python} KWSDesignSpaceTradeoffs.synthetic_cost_savings_mult_str` cheaper per example than real collection                            |                                        Minimal                                         |
 
 : **KWS Data Engineering Design Space**: Illustrative scenario inputs price each design choice along four axes (quality, latency, cost, and memory); the entries are not measurements from one system and should not be combined as additive effects. Each row moves from a baseline (left of the arrow) to an alternative, and every entry gives the effect of that move; quality changes are in percentage points. Doubling the sampling rate doubles raw-audio storage and input-processing work, while more training examples multiply labeling and storage requirements. Actual quality and latency must be measured on the target pipeline. {#tbl-kws-design-space tbl-colwidths="[30,22,16,16,16]"}
 
@@ -1147,23 +1166,119 @@ class KWSDesignConstraints:
     kws_base_model_acc_pct_str = fmt_percent(kws_base_model_acc / 100, precision=0, commas=False, style='prose')
 ```
 
+```{python}
+#| echo: false
+#| label: kws-edge-preprocessing-budget-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ KWS EDGE PREPROCESSING BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Accepting the pipeline opening paragraph.
+# │ Goal:    Pin the always-on island's preprocessing-state budget to Scenarios.
+# │ Show:    16 KB preprocessing-state memory limit alongside the model limit.
+# │ How:     Read Scenarios.KeywordSpotterTargets.preprocessing_memory.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_memory, check
+from mlsysim.core.units import KB
+
+class KWSScalabilityTargets:
+    """Edge preprocessing-state memory budget for the KWS acceptance contract."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    memory_limit_edge = Scenarios.KeywordSpotterTargets.preprocessing_memory
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    memory_limit_edge_kb = memory_limit_edge.to(KB).magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(memory_limit_edge_kb <= 16, f"Edge memory target should remain tiny, got {memory_limit_edge_kb} KB.")
+    check(memory_limit_edge_kb == 16, "Prose: 16 KB preprocessing budget")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    memory_limit_edge_kb_str = fmt_memory(memory_limit_edge, unit=KB, precision=0, commas=False)
+```
+
+```{python}
+#| echo: false
+#| label: kws-listening-hours-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ KWS LISTENING HOURS FOR THE FALSE-WAKE CLAIM
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Accepting the pipeline; the evidence needed for the false-wake budget
+# │
+# │ Goal: Size the representative non-keyword audio needed to support the
+# │       one-false-wake-per-month budget when no false wake is observed.
+# │ Show: About 2,160 hours (roughly three months of listening, about 250 GB at
+# │       16 kHz) are needed at 95 percent confidence.
+# │ How: With zero observed events, the one-sided upper confidence bound on a
+# │      Poisson rate is -ln(1 - confidence) / T (the "rule of three").
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import RULE_OF_THREE_NUMERATOR
+from mlsysim.fmt import fmt_math, fmt_word, fmt_frequency, fmt, fmt_time, fmt_memory, fmt_percent, check
+from mlsysim.core.units import byte, GB
+
+class ListeningHours:
+    """Non-keyword listening time needed to support the false-wake budget."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    rule_numerator = RULE_OF_THREE_NUMERATOR
+    evidence = Scenarios.KeywordSpotterFalseWakeEvidence
+    confidence = evidence.confidence
+    target_per_month = evidence.budget
+    hours_per_month = evidence.horizon.to(hour).magnitude
+    sample_rate_hz = evidence.sample_rate.to(Hz).magnitude  # matches the 16 kHz candidate configuration
+    bytes_per_sample = evidence.sample_width.to(byte).magnitude  # 16-bit mono audio
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    events_bound = evidence.events_bound
+    target_rate_per_hour = evidence.target_rate.to(1 / hour).magnitude
+    hours_needed = evidence.exposure_needed.to(hour).magnitude
+    months_needed = evidence.horizons_needed
+    audio_bytes = evidence.recording_size.to(byte).magnitude
+    zero_event_probability = math.exp(-round(events_bound))  # P(0 events) when the true count is three
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(rule_numerator == round(events_bound), "Prose: the Poisson exponent is minus three")
+    check(2.9 < events_bound < 3.1, f"Zero-event 95% bound should be about 3 events, got {events_bound:.2f}.")
+    check(abs(zero_event_probability - 0.05) < 0.001, f"Prose says e^-3 is about 5 percent, got {zero_event_probability:.4f}.")
+    check(hours_per_month == 720, f"Prose says a 720-hour month, got {hours_per_month}.")
+    check(2.9 < months_needed < 3.1, f"Prose says three full months of listening, got {months_needed:.2f}.")
+    check(2000 < hours_needed < 2300, f"Expected about 2,160 listening hours, got {hours_needed:.0f}.")
+    check(200e9 < audio_bytes < 300e9, f"Expected about 250 GB of audio, got {audio_bytes / 1e9:.0f} GB.")
+    check(sample_rate_hz == 16000, "Prose: 16 kHz recordings")
+    check(zero_event_probability <= 1 - confidence, "Prose: three events excluded at stated confidence")
+    check(months_needed <= 3, "Prose: three months suffice")
+    check(target_per_month == 1, "Prose: one false wake per month")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    months_word_str = fmt_word(round(months_needed))  # about three months
+    recording_rate_khz_str = fmt_frequency(evidence.sample_rate, unit=kHz, precision=0)
+    zero_event_math = fmt_math(f"e^{{{-rule_numerator:g}}}")
+    confidence_pct_str = fmt_percent(confidence, precision=0, commas=False, style='prose')
+    zero_event_pct_str = fmt_percent(round(zero_event_probability * 100) / 100, precision=0, commas=False, style='prose')
+    hours_per_month_str = fmt(hours_per_month, precision=0, commas=False)
+    hours_needed_str = fmt_time(round(hours_needed, -1), 'hour', precision=0, commas=True, style="word")
+    audio_gb_str = fmt_memory(round(audio_bytes / 1e9) * GB, unit=GB, precision=0, commas=False)
+```
+
 ::: {#nbk-data-engineering-optimizing-kws-design-space .callout-notebook title="Allocating the KWS data budget"}
 
 **Scenario**: A KWS system for a smart speaker has these constraints:
 
 - **Target**: `{python} KWSDesignConstraints.kws_accuracy_target_pct_str` keyword detection rate at a threshold that keeps the expected rate at or below `{python} KWSDesignConstraints.kws_false_wake_month_str`
 - **Budget**: `{python} KWSDesignConstraints.kws_budget_usd_str` total data engineering budget
-- **Memory**: `{python} KWSDesignConstraints.kws_memory_limit_design_kb_str` model size limit (always-on island), with a separate 16 KB budget for preprocessing state
+- **Memory**: `{python} KWSDesignConstraints.kws_memory_limit_design_kb_str` model size limit (always-on island), with a separate `{python} KWSScalabilityTargets.memory_limit_edge_kb_str` budget for preprocessing state
 - **Timeline**: `{python} KWSDesignConstraints.kws_timeline_months_str` to production
 
 **Step 1**: Choose conservative options for the constrained device.
 
 For this scenario, the team chooses two conservative options:
 
-- 13 MFCC coefficients, because every MFCC frame lives in the always-on island's SRAM as model input and buffered state, so the 40-coefficient option triples a cost the device pays continuously
+- `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` MFCC coefficients, because every MFCC frame lives in the always-on island's SRAM as model input and buffered state, so the `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str`-coefficient option roughly triples a cost the device pays continuously
 - Local inference, because streaming every second of audio to a server is ruled out by bandwidth, privacy, and offline operation; the detection-rate risk in the table is the price of a model small enough for the always-on island
 
-The choice rests on where each cost lands. Data collection is paid once, from a central budget, whereas the 40-coefficient representation triples the model's input, and with it the first layer's work and the feature buffer, on every device for every second it listens. The table suggests a `{python} KWSDesignSpaceTradeoffs.mfcc_accuracy_gain_range_str` detection gain from 40 coefficients. The team gives up that gain on the device and expects broader training coverage to recover it. The acceptance test of @sec-data-engineering-accepting-the-kws-pipeline decides the choice.
+The choice rests on where each cost lands. Data collection is paid once, from a central budget, whereas the `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str`-coefficient representation roughly triples the model's input, and with it the first layer's work and the feature buffer, on every device for every second it listens. The table suggests a `{python} KWSDesignSpaceTradeoffs.mfcc_accuracy_gain_range_str` detection gain from 40 coefficients. The team gives up that gain on the device and expects broader training coverage to recover it. The acceptance test of @sec-data-engineering-accepting-the-kws-pipeline decides the choice.
 
 **Step 2**: Calculate budget allocation.
 
@@ -1175,27 +1290,27 @@ Labeling is priced at a scenario rate per crowdsourced example, set above the im
 
 At `{python} BudgetAllocation.cost_per_label_usd_str` with `{python} BudgetAllocation.review_overhead_pct_str` review overhead: `{python} BudgetAllocation.labeling_k_usd_str` ÷ `{python} BudgetAllocation.effective_cost_usd_str` = `{python} BudgetAllocation.labeled_k_str` labeled examples
 
-This yields roughly `{python} BudgetAllocation.labeled_m_str` labeled examples, just below the 1M anchor in the design space. The 1M-to-10M row in @tbl-kws-design-space therefore starts above this budget; it shows how detection rate scales with data volume, not a gain this plan buys. Counting examples also hides what limits a wake-word model in practice, which is the number of distinct speakers and the hours of ordinary, nonkeyword audio available to measure false wakes. The false-wake target alone calls for about three months of representative listening with no false wake, by the rule of three in @sec-data-engineering-accepting-the-kws-pipeline, and this allocation has not yet counted that evaluation cost.
+This yields roughly `{python} BudgetAllocation.labeled_m_str` labeled examples, just below the `{python} KWSDesignSpaceTradeoffs.baseline_examples_m_str` anchor in the design space. The `{python} KWSDesignSpaceTradeoffs.baseline_examples_m_str`-to-`{python} KWSDesignSpaceTradeoffs.alternative_examples_m_str` row in @tbl-kws-design-space therefore starts above this budget; it shows how detection rate scales with data volume, not a gain this plan buys. Counting examples also hides what limits a wake-word model in practice, which is the number of distinct speakers and the hours of ordinary, nonkeyword audio available to measure false wakes. The false-wake target alone calls for about `{python} ListeningHours.months_word_str` months of representative listening with no false wake, by the rule of three in @sec-data-engineering-accepting-the-kws-pipeline, and this allocation has not yet counted that evaluation cost.
 
 **Step 3**: Identify candidate quality improvements.
 
 The quality plan has three components:
 
 - The `{python} BudgetAllocation.labeled_k_str` real examples the budget buys
-- An illustrative starting detection rate of ~`{python} KWSDesignConstraints.kws_base_model_acc_pct_str`, which the team assumes those examples reach, because the design table does not price a gain below its 1M row
+- An illustrative starting detection rate of ~`{python} KWSDesignConstraints.kws_base_model_acc_pct_str`, which the team assumes those examples reach, because the design table does not price a gain below its `{python} KWSDesignSpaceTradeoffs.baseline_examples_m_str` row
 - A gap to the `{python} KWSDesignConstraints.kws_accuracy_target_pct_str` target that the options below must close
 
 Three options from the design space are meant to close the gap. Their listed gains overlap (noisy data and synthetic augmentation both buy robustness to acoustic conditions), so they cannot simply be added to the starting rate, and each option's collection, storage, processing, and deployed-footprint costs must fit the allocations above:
 
-- 16 kHz sampling: a detection-rate gain of `{python} KWSDesignSpaceTradeoffs.sampling_accuracy_gain_range_str`, `{python} KWSDesignSpaceTradeoffs.sampling_storage_mult_str` raw-audio storage (on the device only the number of raw samples per MFCC frame grows by that factor, because every frame still reduces to 13 coefficients)
+- `{python} MfccFrameSamples.sample_rate_khz_str` sampling: a detection-rate gain of `{python} KWSDesignSpaceTradeoffs.sampling_accuracy_gain_range_str`, `{python} KWSDesignSpaceTradeoffs.sampling_storage_mult_str` raw-audio storage (on the device only the number of raw samples per MFCC frame grows by that factor, because every frame still reduces to `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` coefficients)
 - Noisy training data: a field detection-rate gain of `{python} KWSDesignSpaceTradeoffs.noisy_accuracy_gain_range_str`, `{python} KWSDesignSpaceTradeoffs.noisy_collection_cost_mult_str` collection cost, for a targeted noisy slice
 - Synthetic augmentation: a robustness gain of `{python} KWSDesignSpaceTradeoffs.synthetic_robustness_gain_range_str`, `{python} KWSDesignSpaceTradeoffs.synthetic_cost_savings_mult_str` cheaper than real data in the illustrative row
 
 **Step 4**: Final configuration.
 
-The scenario combines these choices with 13 MFCCs and the computed `{python} BudgetAllocation.labeled_k_str` real-label budget in @tbl-data-engineering-kws-configuration. Because the quality effects overlap, the table records a configuration to test, not a solved optimum.
+The scenario combines these choices with `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` MFCCs and the computed `{python} BudgetAllocation.labeled_k_str` real-label budget in @tbl-data-engineering-kws-configuration. Because the quality effects overlap, the table records a configuration to test, not a solved optimum.
 
-**Result**: The labeling budget buys approximately `{python} BudgetAllocation.labeled_k_str` human-labeled examples. The proposed configuration uses 13 MFCCs, local inference, and a noisy slice plus synthetic augmentation to close the quality gap. Whether that configuration reaches the `{python} KWSDesignConstraints.kws_accuracy_target_pct_str` detection target inside the `{python} KWSDesignConstraints.kws_memory_limit_design_kb_str` model limit is what acceptance decides.
+**Result**: The labeling budget buys approximately `{python} BudgetAllocation.labeled_k_str` human-labeled examples. The proposed configuration uses `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` MFCCs, local inference, and a noisy slice plus synthetic augmentation to close the quality gap. Whether that configuration reaches the `{python} KWSDesignConstraints.kws_accuracy_target_pct_str` detection target inside the `{python} KWSDesignConstraints.kws_memory_limit_design_kb_str` model limit is what acceptance decides.
 
 **Systems insight**: Design-space analysis turns "we need more data" into a costed plan. The stated labeling assumptions buy about `{python} BudgetAllocation.labeled_k_str` real examples, and the acceptance test, not the design table, decides whether that plan succeeds.
 
@@ -1208,14 +1323,14 @@ The scenario combines these choices with 13 MFCCs and the computed `{python} Bud
 \renewcommand{\arraystretch}{1.35}
 ```
 
-| **Choice**            | **Selection**                                                                        | **Rationale**                                                                                                                                                                                                                                                                             |
-|:----------------------|:-------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Sampling rate**     | 16 kHz                                                                               | +`{python} KWSDesignSpaceTradeoffs.sampling_accuracy_gain_pct_str` detection rate for `{python} KWSDesignSpaceTradeoffs.sampling_storage_mult_str` raw-audio storage, subject to cost validation; on device only the raw-sample window grows, since each MFCC frame keeps 13 coefficients |
-| **MFCC coefficients** | 13                                                                                   | One-third the feature buffer and model input of 40 coefficients in always-on SRAM; test whether improved data coverage recovers the quality gap                                                                                                                                           |
-| **Training examples** | `{python} BudgetAllocation.labeled_k_str` real + illustrative synthetic augmentation | Human-label count follows from the budget; synthetic volume is a scenario choice                                                                                                                                                                                                          |
-| **Data diversity**    | Noisy + clean mix                                                                    | Critical for real-world deployment                                                                                                                                                                                                                                                        |
-| **Inference**         | Local, reduced precision                                                             | Reduced precision can lower footprint; the final `{python} KWSDesignConstraints.kws_memory_limit_design_kb_str` fit requires the quantization analysis in @sec-model-compression-quantization-precision-cd46                                                                              |
-| **Augmentation**      | Heavy synthetic                                                                      | Illustrative `{python} KWSDesignSpaceTradeoffs.synthetic_cost_savings_mult_str` per-example cost advantage; total generation and review costs require validation                                                                                                                          |
+| **Choice**            | **Selection**                                                                        | **Rationale**                                                                                                                                                                                                                                                                                                                               |
+|:----------------------|:-------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Sampling rate**     | `{python} MfccFrameSamples.sample_rate_khz_str`                                      | +`{python} KWSDesignSpaceTradeoffs.sampling_accuracy_gain_pct_str` detection rate for `{python} KWSDesignSpaceTradeoffs.sampling_storage_mult_str` raw-audio storage, subject to cost validation; on device only the raw-sample window grows, since each MFCC frame keeps `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` coefficients |
+| **MFCC coefficients** | `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str`                                 | About `{python} KWSDesignSpaceTradeoffs.buffer_thirds_str`-third the feature buffer and model input of `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` coefficients in always-on SRAM; test whether improved data coverage recovers the quality gap                                                                                 |
+| **Training examples** | `{python} BudgetAllocation.labeled_k_str` real + illustrative synthetic augmentation | Human-label count follows from the budget; synthetic volume is a scenario choice                                                                                                                                                                                                                                                            |
+| **Data diversity**    | Noisy + clean mix                                                                    | Critical for real-world deployment                                                                                                                                                                                                                                                                                                          |
+| **Inference**         | Local, reduced precision                                                             | Reduced precision can lower footprint; the final `{python} KWSDesignConstraints.kws_memory_limit_design_kb_str` fit requires the quantization analysis in @sec-model-compression-quantization-precision-cd46                                                                                                                                |
+| **Augmentation**      | Heavy synthetic                                                                      | Illustrative `{python} KWSDesignSpaceTradeoffs.synthetic_cost_savings_mult_str` per-example cost advantage; total generation and review costs require validation                                                                                                                                                                            |
 
 : **KWS Candidate Configuration**: This scenario uses the computed real-label budget and records the remaining sampling, augmentation, and deployment choices for measurement against the quality and memory targets. {#tbl-data-engineering-kws-configuration tbl-colwidths="[16,20,64]"}
 
@@ -1240,11 +1355,15 @@ The candidate configuration fixes the targets but not the data. Meeting them sta
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
+from mlsysim.fmt import fmt_word, fmt_int, fmt_count, check
 
 class KWSAcquisitionScale:
     """KWS acquisition scale recap for multi-source data collection."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    clip_seconds = Datasets.SpeechCommandsV2.sample_duration.to("s").magnitude
+    full_images = Datasets.ImageNet.full_examples.to("count").magnitude
+    challenge_classes = Datasets.ImageNet.num_classes
     dataset = Datasets.MSWC
     total_examples = dataset.training_examples
     languages = dataset.languages
@@ -1253,10 +1372,15 @@ class KWSAcquisitionScale:
     total_examples_count = total_examples.to(count).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(clip_seconds == 1, "Prose: Speech Commands clips last one second")
+    check(round(full_images / 1e6, 1) == 14.2 and challenge_classes == 1000, "Prose: ImageNet scale and challenge classes")
     check(total_examples_count > 20 * MILLION, f"KWS corpus unexpectedly small: {total_examples_count:.0f}.")
     check(languages >= 50, f"KWS language coverage unexpectedly narrow: {languages}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    clip_word_str = fmt_word(clip_seconds)
+    full_images_million_str = fmt_count(full_images, scale="million", scale_style="word", precision=1, allow_fractional=True)
+    challenge_classes_str = fmt_int(challenge_classes)
     dataset_size_million_samples_str = fmt_count(
         total_examples_count,
         scale="million",
@@ -1270,7 +1394,7 @@ class KWSAcquisitionScale:
 
 ## Data Acquisition {#sec-data-engineering-strategic-data-acquisition-418f}
 
-A huge corpus of studio audio does not help a wake-word detector that has to run on inexpensive microphones in noisy kitchens, because a model cannot learn a speaker, room, or microphone that no source supplied. Data acquisition\index{Data acquisition!strategies} therefore sets the outer limit of the capability bound, and it begins when the team names the coverage gap the model must close. For keyword spotting, public corpora are the first source. Speech Commands [@warden2018speech] established the small-vocabulary benchmark of one-second spoken words, and the Multilingual Spoken Words Corpus (MSWC) [@mazumder2021multilingual] provides a reusable reference source of `{python} KWSAcquisitionScale.dataset_size_million_samples_str` spanning `{python} KWSAcquisitionScale.languages_count_str`. That corpus supplies general keywords across many languages, but it may not contain the product's own wake word, and none of it was recorded on the product's microphones or in the rooms where the product will listen. That gap is what the labeling budget in the KWS design example pays to close.
+A huge corpus of studio audio does not help a wake-word detector that has to run on inexpensive microphones in noisy kitchens, because a model cannot learn a speaker, room, or microphone that no source supplied. Data acquisition\index{Data acquisition!strategies} therefore sets the outer limit of the capability bound, and it begins when the team names the coverage gap the model must close. For keyword spotting, public corpora are the first source. Speech Commands [@warden2018speech] established the small-vocabulary benchmark of `{python} KWSAcquisitionScale.clip_word_str`-second spoken words, and the Multilingual Spoken Words Corpus (MSWC) [@mazumder2021multilingual] provides a reusable reference source of `{python} KWSAcquisitionScale.dataset_size_million_samples_str` spanning `{python} KWSAcquisitionScale.languages_count_str`. That corpus supplies general keywords across many languages, but it may not contain the product's own wake word, and none of it was recorded on the product's microphones or in the rooms where the product will listen. That gap is what the labeling budget in the KWS design example pays to close.
 
 Reaching a `{python} KWSProblemTargets.kws_accuracy_target_pct_str` detection rate requires representative coverage of regional accents, speaker age groups, room reverbs, and microphones that differ in frequency response, signal-to-noise ratio, and clipping behavior, at volumes that manual curation cannot economically supply and under strict privacy boundaries on audio retention. Because no single collection method can economically cover all of those conditions, acquisition strategy is a sequence of gap-closing decisions: reuse what already matches deployment, collect what is missing, scrape or synthesize where scale is the limiting constraint, and reject sources whose provenance or consent constraints make them unusable.
 
@@ -1294,7 +1418,7 @@ Paying for custom voice recordings of words and accents that a public benchmark 
 
 Preexisting datasets from repositories such as Kaggle, UCI [@uci_repo], and ImageNet\index{ImageNet!benchmark dataset}[^fn-imagenet-data-scale] are the first test. They offer speed and comparability when the deployment distribution resembles the benchmark enough to make reuse meaningful. For KWS, a curated speech corpus can establish the baseline model and reveal which words, languages, and acoustic conditions are already covered. A baseline corpus does not guarantee operational coverage, but it makes the remaining distribution gaps measurable.
 
-[^fn-imagenet-data-scale]: **ImageNet**\index{ImageNet!data scale}: The 2009 paper reported 3.2 million images across 5,247 synsets; the full database later reached about 14.2 million images across 21,841 synsets, whereas the challenge used a 1,000-class subset [@deng2009; @russakovsky2015; @imagenet_website]. Its value as a benchmark is inseparable from its data engineering: Fei-Fei Li's\index{Li, Fei-Fei!ImageNet creation} team built labeling infrastructure that later teams could reuse. The catch is sensitivity to annotation procedures and modest distribution shifts: models tuned to ImageNet's distribution can underperform on related but shifted test sets [@recht2019imagenet; @beyer2020we].
+[^fn-imagenet-data-scale]: **ImageNet**\index{ImageNet!data scale}: The 2009 paper reported 3.2 million images across 5,247 synsets; the full database later reached about `{python} KWSAcquisitionScale.full_images_million_str` images across 21,841 synsets, whereas the challenge used a `{python} KWSAcquisitionScale.challenge_classes_str`-class subset [@deng2009; @russakovsky2015; @imagenet_website]. Its value as a benchmark is inseparable from its data engineering: Fei-Fei Li's\index{Li, Fei-Fei!ImageNet creation} team built labeling infrastructure that later teams could reuse. The catch is sensitivity to annotation procedures and modest distribution shifts: models tuned to ImageNet's distribution can underperform on related but shifted test sets [@recht2019imagenet; @beyer2020we].
 
 Whether an external dataset is safe to reuse depends on how well it is documented. Without records of sensor calibration, recording environments, and filtering rules, a team cannot reproduce an external dataset's conditions or check whether they match deployment [@pineau2021improving; @henderson2018]. Good documentation states how the data was collected, how each label was defined, and what baseline error rates were found, so another team can validate the corpus independently. Once ingestion reaches millions of examples from varied sources, hidden label errors also multiply past what humans can inspect by hand [@gudivada2017data], so the pipeline must run automated validation checks on every batch.
 
@@ -1544,18 +1668,21 @@ Raw volume cannot substitute for checking what the examples mean, because an unc
 import datetime as dt
 import math
 import numpy as np
+from mlsysim import Models
 from mlsysim import Literature, viz
+from mlsysim.core.units import SEC_PER_DAY, SEC_PER_YEAR_LEAP
 from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_tokens
 from mlsysim.physics.statistics import fit_exponential_growth
 
 def _decimal_year(s):
     d = dt.date.fromisoformat(s)
-    return d.year + (d.timetuple().tm_yday - 1) / 365.25
+    return d.year + (d.timetuple().tm_yday - 1) / (SEC_PER_YEAR_LEAP / SEC_PER_DAY)
 
 class TrainingDataSupply:
     """Pre-training corpus growth versus the estimated stock of public text."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    release_year = Models.Language.GPT3.release_year
     corpora = viz.load_series("vol1/04_data_engineering/data/pretraining_tokens.csv").entries
     stock = {r["bound"]: r["tokens"] for r in viz.load_series("vol1/04_data_engineering/data/public_text_stock.csv").entries}
 
@@ -1565,21 +1692,24 @@ class TrainingDataSupply:
     median_crossing_year = (math.log10(stock["median"]) - fit_intercept) / fit_slope
     low_crossing_year = (math.log10(stock["low"]) - fit_intercept) / fit_slope
     high_crossing_year = (math.log10(stock["high"]) - fit_intercept) / fit_slope
-    first, last = corpora[0], max(corpora, key=lambda r: r["tokens"])
-    first = next(r for r in corpora if r["model"] == "GPT-3")
-    last = next(r for r in corpora if r["model"] == "Qwen3")
+    first = min(corpora, key=lambda r: r["date"])  # earliest release in the series
+    last = max(corpora, key=lambda r: r["tokens"])  # largest reported corpus
     gopher = next(r for r in corpora if r["model"] == "Gopher")
+    gopher_spec = Models.Language.Gopher_280B
     stock_method = viz.load_series("vol1/04_data_engineering/data/public_text_stock.csv").provenance["method"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(release_year == int(_decimal_year(first["date"])), "Prose: GPT-3 release year matches the corpus date")
     check(2 <= growth_per_year <= 4, f"Expected ~2.9x per year corpus growth, got {growth_per_year:.2f}.")
     check(2026 <= median_crossing_year <= 2030, f"Expected the fit to reach the median stock near 2028, got {median_crossing_year:.1f}.")
     check(first["model"] == "GPT-3" and last["model"] == "Qwen3", "Prose names GPT-3 and Qwen3 as the endpoints.")
     check(len(corpora) == 10, "Prose: ten labeled points")
     check((int(min(years)), int(max(years))) == (2020, 2025), "Prose: 2020 to 2025 reporting window")
     check(int(_decimal_year(first["date"])) == 2020, "Prose: GPT-3 in 2020")
-    check(int(_decimal_year(gopher["date"])) == 2021, "Prose: Gopher in 2021")
+    check(int(_decimal_year(gopher["date"])) == gopher_spec.release_year == 2021, "Prose: Gopher in 2021, as in the registry")
+    check(gopher["tokens"] == gopher_spec.training_tokens.magnitude, "Gopher corpus row matches the registry's training tokens")
     check(int(_decimal_year(last["date"])) == 2025, "Prose: Qwen3 in 2025")
+    check(first["tokens"] == Models.Language.GPT3.training_tokens.magnitude, "GPT-3 corpus row matches the registry's training tokens")
     check(round(first["tokens"] / 1e11) == 3, "Prose: GPT-3 near 300 billion")
     check(round(gopher["tokens"] / 1e11) == 3, "Prose: Gopher near 300 billion")
     check(round(last["tokens"] / 1e12) == 36, "Prose: Qwen3 near 36 trillion")
@@ -1595,14 +1725,15 @@ class TrainingDataSupply:
     check(10 ** (fit_slope * 2020 + fit_intercept) < stock["low"], "Prose: fit starts below shaded band")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    release_year_str = fmt_int(release_year, commas=False)
     growth_mult_str = fmt_multiple(round(growth_per_year, 1), precision=1)
-    first_tokens_str = fmt_tokens(first["tokens"], scale="B", scale_style="word", precision=0)
+    first_tokens_str = fmt_tokens(Models.Language.GPT3.training_tokens.magnitude, scale="B", scale_style="word", precision=0)
     last_tokens_str = fmt_tokens(last["tokens"], scale="T", scale_style="word", precision=0)
     stock_median_str = fmt_tokens(stock["median"], scale="T", scale_style="word", precision=0)
     crossing_year_str = fmt_int(round(median_crossing_year), commas=False)
 ```
 
-Even a well-governed crawl draws on a finite supply. For the selected language models, reported pretraining token totals grew at a fitted rate of about `{python} TrainingDataSupply.growth_mult_str` per year, from the `{python} TrainingDataSupply.first_tokens_str` tokens that trained GPT-3 in 2020 to the `{python} TrainingDataSupply.last_tokens_str` reported for Qwen3 in 2025 [@brown2020language; @yang2025qwen3]. @Fig-running-out-of-human-data sets that climb against the estimated stock of public human-generated text, with a modeled 2024 median of `{python} TrainingDataSupply.stock_median_str` effective tokens after adjustments for quality and repeated use [@villalobos2024will]. Holding that stock fixed, this chapter's fitted token totals reach its median around `{python} TrainingDataSupply.crossing_year_str`. This comparison does not reproduce the study's growing-stock forecast or establish exhaustion of unique text, because training-token totals can include repetitions.
+Even a well-governed crawl draws on a finite supply. For the selected language models, reported pretraining token totals grew at a fitted rate of about `{python} TrainingDataSupply.growth_mult_str` per year, from the `{python} TrainingDataSupply.first_tokens_str` tokens that trained GPT-3 in `{python} TrainingDataSupply.release_year_str` to the `{python} TrainingDataSupply.last_tokens_str` reported for Qwen3 in 2025 [@brown2020language; @yang2025qwen3]. @Fig-running-out-of-human-data sets that climb against the estimated stock of public human-generated text, with a modeled 2024 median of `{python} TrainingDataSupply.stock_median_str` effective tokens after adjustments for quality and repeated use [@villalobos2024will]. Holding that stock fixed, this chapter's fitted token totals reach its median around `{python} TrainingDataSupply.crossing_year_str`. This comparison does not reproduce the study's growing-stock forecast or establish exhaustion of unique text, because training-token totals can include repetitions.
 
 ::: {#fig-running-out-of-human-data fig-env="figure" fig-pos="htb" fig-cap="**Training Data Approaching the Stock of Public Text**: Reported pre-training tokens for landmark language models from 2020 to 2025 on a logarithmic axis, with a least-squares fit, against the modeled effective stock of public human-generated text in 2024 (shaded band, 95 percent interval; dotted line, median). The stock is held fixed as a reference for this chapter's extrapolation, not projected forward as in the cited study. Training-token totals can include repeated text; their crossing does not demonstrate exhaustion of unique data. Stock values are from figure 3 of @villalobos2024will; token counts from the model reports [@brown2020language; @rae2021scaling; @hoffmann2022chinchilla; @chowdhery2022palm; @touvron2023llama; @touvron2023llama2; @dubey2024llama; @qwen2024qwen25; @deepseek2025v3; @yang2025qwen3]." fig-alt="Log-scale scatter plot of training tokens against release date from 2020 to 2028. Ten labeled points rise from GPT-3 and Gopher near 300 billion tokens in 2020 and 2021 to Qwen3 near 36 trillion in 2025, with a dashed fitted line that continues upward. An orange shaded band marks the fixed 2024 effective-stock estimate, with a dotted median line. The dashed fit enters the band and passes its median toward the right of the plot."}
 
@@ -2286,10 +2417,6 @@ Validation makes that boundary decision, enforcing the quality pillar where a de
 
 Checks at this boundary work at two speeds. A hard failure, such as a source that stops delivering or a batch that fails its schema, must halt the affected path at once. A gradual degradation, such as a feature's null rate creeping from 1 to 5 percent, a rising duplicate rate, or delivery delays that exceed their service level, is flagged for investigation. The gradual kind is often the more dangerous, because it persists for days before anyone looks. Routing and escalating such alerts in production is an operational practice developed in @sec-ml-operations-production-monitoring-5e1b.
 
-Schema and latency alerts expose structural and timing failures, but a shift in a continuous quantity needs a statistical comparison with the training baseline. Tracking statistical properties\index{Data quality!statistical monitoring} captures whether serving data continues to reflect the training distribution. Rather than merely checking that individual values fall within predefined ranges, production systems maintain rolling statistics across operational windows. For continuous quantities such as a clip's loudness or signal-to-noise ratio, the monitoring harness computes rolling empirical distribution functions, using nonparametric evaluations like the Kolmogorov-Smirnov test[^fn-ks-test-drift] to detect when serving inputs diverge from the training baseline. Napkin math \ref{nbk-data-engineering-detecting-drift-with-k-s-test} works one example.
-
-[^fn-ks-test-drift]: **Kolmogorov-Smirnov (K-S) test**\index{Kolmogorov-Smirnov test!drift detection}: A nonparametric test that measures the maximum distance between two empirical cumulative distribution functions without assuming a parametric distribution family [@berger2014kolmogorov]. In ML pipelines, the K-S test is commonly used as a univariate continuous-feature drift detector, with thresholds such as $\ObservedSignificanceLevel< 0.05$ serving as investigation triggers rather than universal failure rules. Discrete and categorical variables require tests and calibrations appropriate to their distributions.
-
 ```{python}
 #| echo: false
 
@@ -2304,7 +2431,10 @@ Schema and latency alerts expose structural and timing failures, but a shift in 
 # │ How: Calculate the K-S critical value at alpha = 0.05.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Ops
 from mlsysim import Scenarios
+from mlsysim.physics.statistics import calc_ks_coefficient
 from mlsysim.fmt import fmt, fmt_math, fmt_display_math, check
 
 class KSTest:
@@ -2314,21 +2444,28 @@ class KSTest:
     """
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    alert_threshold = Ops.Monitoring.EvidentlyKsPValueThreshold
+    alpha = alert_threshold  # Use the monitoring threshold as the nominal significance level.
     test = Scenarios.LoudnessDriftKs1000
     n_train = test.n_reference
     n_serving = test.n_current
     coeff = test.coefficient  # Ops.Monitoring.KsTestCoefficient: 1.36 for alpha=0.05
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    nominal_coeff = calc_ks_coefficient(alpha)
     d_crit = test.critical_value
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(alert_threshold == alpha == 0.05, "Prose: the nominal significance and alert threshold are 0.05")
     check(abs(d_crit - 0.061) < 0.001, f"Critical value ({d_crit:.3f}) drifted from ~0.061 for n=1000 per sample.")
     check(n_train == n_serving, "Prose: displayed equal sample sizes")
-    check(round(coeff, 2) == 1.36, "Prose: 1.36 coefficient")
+    check(coeff == 1.36, "Prose: 1.36 coefficient")
+    check(abs(nominal_coeff - coeff) < 0.005, "The nominal K-S coefficient must match the scenario to two decimal places")
     check(round(test.observed_statistic, 2) > round(d_crit, 3), "Prose: displayed statistic exceeds critical value")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    alert_math = fmt_math(f"\\ObservedSignificanceLevel< {alert_threshold:.2f}")
+    alpha_math = fmt_math(f"\\SignificanceLevel = {alpha:.2f}")
     ks_dcrit_str = fmt(d_crit, precision=3, commas=False)
     coeff_str = fmt(coeff, precision=2, commas=False)
     observed_math = fmt_math(f"\\KolmogorovSmirnovStatistic = {test.observed_statistic:.2f}")
@@ -2338,6 +2475,10 @@ class KSTest:
     check(test.observed_statistic > d_crit, "The worked example's observed gap must exceed the critical value.")
     sample_sizes_math = fmt_math(f"\\DriftTestSampleSize_0 = \\DriftTestSampleSize_t = {n_train}")
 ```
+
+Schema and latency alerts expose structural and timing failures, but a shift in a continuous quantity needs a statistical comparison with the training baseline. Tracking statistical properties\index{Data quality!statistical monitoring} captures whether serving data continues to reflect the training distribution. Rather than merely checking that individual values fall within predefined ranges, production systems maintain rolling statistics across operational windows. For continuous quantities such as a clip's loudness or signal-to-noise ratio, the monitoring harness computes rolling empirical distribution functions, using nonparametric evaluations like the Kolmogorov-Smirnov test[^fn-ks-test-drift] to detect when serving inputs diverge from the training baseline. Napkin math \ref{nbk-data-engineering-detecting-drift-with-k-s-test} works one example.
+
+[^fn-ks-test-drift]: **Kolmogorov-Smirnov (K-S) test**\index{Kolmogorov-Smirnov test!drift detection}: A nonparametric test that measures the maximum distance between two empirical cumulative distribution functions without assuming a parametric distribution family [@berger2014kolmogorov]. In ML pipelines, the K-S test is commonly used as a univariate continuous-feature drift detector, with thresholds such as `{python} KSTest.alert_math` serving as investigation triggers rather than universal failure rules. Discrete and categorical variables require tests and calibrations appropriate to their distributions.
 
 ::: {#nbk-data-engineering-detecting-drift-with-k-s-test .callout-notebook title="Detecting drift with the K-S test"}
 
@@ -2349,7 +2490,7 @@ class KSTest:
 2.  **Calculate statistic** $(\KolmogorovSmirnovStatistic)$: Find the maximum absolute difference between the CDFs. Let $\TrainingEmpiricalCdf(\MonitoredFeatureLevel)$ and $\ServingEmpiricalCdf(\MonitoredFeatureLevel)$ denote the empirical cumulative distribution functions of the training baseline $(\TrainingDistribution)$ and current serving $(\CurrentDistribution)$ datasets, evaluated at value $\MonitoredFeatureLevel$.
     $$\KolmogorovSmirnovStatistic= \max_{\MonitoredFeatureLevel}|\TrainingEmpiricalCdf(\MonitoredFeatureLevel) - \ServingEmpiricalCdf(\MonitoredFeatureLevel)|$$
 
-3.  **Determine significance**: For two independent samples, compare $\KolmogorovSmirnovStatistic$ to the critical value $\KolmogorovSmirnovCriticalThreshold$ based on training-baseline sample size $\DriftTestSampleSize_0$ and serving sample size $\DriftTestSampleSize_t$. The coefficient `{python} KSTest.coeff_str` is the large-sample approximation for significance level $\SignificanceLevel = 0.05$, which means that if both samples came from the same distribution, a maximum difference above the critical value would arise by chance about 5 percent of the time.
+3.  **Determine significance**: For two independent samples, compare $\KolmogorovSmirnovStatistic$ to the critical value $\KolmogorovSmirnovCriticalThreshold$ based on training-baseline sample size $\DriftTestSampleSize_0$ and serving sample size $\DriftTestSampleSize_t$. The coefficient `{python} KSTest.coeff_str` is the large-sample approximation for significance level `{python} KSTest.alpha_math`, which means that if both samples came from the same distribution, a maximum difference above the critical value would arise by chance about 5 percent of the time.
     $$\KolmogorovSmirnovCriticalThreshold\approx 1.36\sqrt{\frac{\DriftTestSampleSize_0 + \DriftTestSampleSize_t}{\DriftTestSampleSize_0 \DriftTestSampleSize_t}}$$
 **Result**: With sample sizes `{python} KSTest.sample_sizes_math`, the critical value is approximately `{python} KSTest.ks_dcrit_str`:
 `{python} KSTest.dcrit_math`
@@ -2377,7 +2518,7 @@ Asynchronous comparisons also catch training-serving skew\index{Training-serving
 
 A statistical check like the one that catches the halved microphone gain protects the pipeline only if it runs on every batch, so production teams write such checks down as code. Data expectation tests\index{Data quality!expectation tests} are the data counterpart of unit tests. In **data quality as code**\index{Data quality as code!definition}\index{Data quality!as code}, engineers use declarative libraries like Great Expectations\index{Great Expectations!data validation} or Pandera\index{Pandera!schema validation} to express data contracts as executable test suites that run across pipeline stages. Deequ, built at Amazon, framed the same idea as unit tests for data and showed that it scales to very large datasets [@schelter2018automating].
 
-Running these expectation suites inside the continuous integration and deployment (CI/CD) pipeline checks every ingested batch automatically and halts downstream training when a contract fails. A pipeline structured as data ingestion followed by data validation followed by training blocks deployment when validation catches an anomaly, such as a batch of wake-word clips recorded at 8 kHz in a 16 kHz pipeline, and raises an alert for investigation. Executable expectations catch properties a suite can encode; the remaining question is what valid-looking data can still get wrong.
+Running these expectation suites inside the continuous integration and deployment (CI/CD) pipeline checks every ingested batch automatically and halts downstream training when a contract fails. A pipeline structured as data ingestion followed by data validation followed by training blocks deployment when validation catches an anomaly, such as a batch of wake-word clips recorded at `{python} KWSDesignSpaceTradeoffs.baseline_rate_khz_str` in a `{python} MfccFrameSamples.sample_rate_khz_str` pipeline, and raises an alert for investigation. Executable expectations catch properties a suite can encode; the remaining question is what valid-looking data can still get wrong.
 
 ::: {.column-margin .margin-pointer}
 ↪ Checks that block model promotion when data or performance tests fail are developed in @sec-ml-operations-cicd-pipelines-a9de.
@@ -2501,12 +2642,14 @@ Classification labels\index{Classification label!storage requirements} represent
 # │ How: Compare one pixel label per image pixel with four coordinates per box.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_time, check
+from mlsysim import VIDEO_1080P_WIDTH, VIDEO_1080P_HEIGHT
+from mlsysim.fmt import fmt_math, fmt, fmt_time, check
 
 class SegmentationLabelScale:
     """Scalar label-entry comparison for masks versus bounding boxes."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    dimensions = (VIDEO_1080P_WIDTH, VIDEO_1080P_HEIGHT)
     labels = Scenarios.FullHdMaskVersusBoxes
     image_width_px = labels.image_width
     image_height_px = labels.image_height
@@ -2520,12 +2663,14 @@ class SegmentationLabelScale:
     label_entry_ratio = labels.mask_to_box_ratio
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(dimensions == (image_width_px, image_height_px), "Prose: mask dimensions match Full HD")
     check(pixel_labels > 2_000_000, f"1080p mask should exceed two million pixels, got {pixel_labels}.")
     check(label_entry_ratio > 50_000, f"Segmentation-to-box scalar ratio unexpectedly low: {label_entry_ratio:.0f}x.")
     check((image_width_px, image_height_px) == (1920, 1080), "Prose: 1920 by 1080 mask")
     check(box_scalar_entries == 40, "Prose: 40 box entries")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    dimensions_math = fmt_math(rf"{dimensions[0]}{{\times}}{dimensions[1]}")
     pixel_labels_m_str = fmt_count(pixel_labels, scale="M", precision=1, commas=False)
     box_count_str = fmt(box_count, precision=0, commas=False)
     box_coords_str = fmt(box_coords, precision=0, commas=False)
@@ -2539,7 +2684,7 @@ class SegmentationLabelScale:
 *Finer annotation granularity multiplies storage and processing scale.*
 :::
 
-Segmentation maps\index{Semantic segmentation!pixel-level labels} assign a class identifier to every pixel, producing dense 2D label matrices ($\ImageHeight\times \ImageWidth$). In autonomous driving and traffic monitoring, this entails tracing irregular boundaries for driveable road surfaces, vehicles, and pedestrians. These dense annotations multiply storage and ingestion bandwidth. A segmentation mask for a $1920{\times}1080$ image requires about `{python} SegmentationLabelScale.pixel_labels_m_str` labels (one per pixel), compared to perhaps `{python} SegmentationLabelScale.box_count_str` bounding boxes or a single classification label. If each box stores `{python} SegmentationLabelScale.box_coords_str` coordinates, that is roughly `{python} SegmentationLabelScale.label_entry_ratio_mult_str` more scalar label entries than `{python} SegmentationLabelScale.box_count_str` boxes before accounting for per-value encoding. The time manual segmentation takes per image (more than `{python} SegmentationLabelScale.mask_hours_str` for each Cityscapes image [@cordts2016cityscapes]) makes this approach suitable only when pixel-level precision is essential.
+Segmentation maps\index{Semantic segmentation!pixel-level labels} assign a class identifier to every pixel, producing dense 2D label matrices ($\ImageHeight\times \ImageWidth$). In autonomous driving and traffic monitoring, this entails tracing irregular boundaries for driveable road surfaces, vehicles, and pedestrians. These dense annotations multiply storage and ingestion bandwidth. A segmentation mask for a `{python} SegmentationLabelScale.dimensions_math` image requires about `{python} SegmentationLabelScale.pixel_labels_m_str` labels (one per pixel), compared to perhaps `{python} SegmentationLabelScale.box_count_str` bounding boxes or a single classification label. If each box stores `{python} SegmentationLabelScale.box_coords_str` coordinates, that is roughly `{python} SegmentationLabelScale.label_entry_ratio_mult_str` more scalar label entries than `{python} SegmentationLabelScale.box_count_str` boxes before accounting for per-value encoding. The time manual segmentation takes per image (more than `{python} SegmentationLabelScale.mask_hours_str` for each Cityscapes image [@cordts2016cityscapes]) makes this approach suitable only when pixel-level precision is essential.
 
 Those three visual granularities sit alongside text captions and audio transcripts across the spectrum in @fig-labels. Classification can label an entire scene, while bounding boxes and segmentation maps localize objects or regions. Production datasets may combine formats: a single camera frame might carry a scene label, obstacle boxes, and path-region masks, with each label type serving a distinct downstream task.
 
@@ -2689,11 +2834,11 @@ class DataEngineeringTimeConstants:
     labeling_weeks_range_str = fmt_time_range(labeling_time_low, labeling_time_high, "week", precision=0, style="word")
 ```
 
-| **Operation**                      |                           **Duration**                           | **Bottleneck**                      |
-|:-----------------------------------|:----------------------------------------------------------------:|:------------------------------------|
-| **Label 1M images (crowdsourced)** | `{python} DataEngineeringTimeConstants.labeling_weeks_range_str` | Annotation throughput               |
-| **Train ResNet-50 on ImageNet**    |         `{python} LabelingComputeRatio.train_hours_str`          | Compute (8$\times$ A100, optimized) |
-| **Feature store lookup**           |                             1–10 ms                              | Network + cache                     |
+| **Operation**                      |                           **Duration**                           | **Bottleneck**                                                                     |
+|:-----------------------------------|:----------------------------------------------------------------:|:-----------------------------------------------------------------------------------|
+| **Label 1M images (crowdsourced)** | `{python} DataEngineeringTimeConstants.labeling_weeks_range_str` | Annotation throughput                                                              |
+| **Train ResNet-50 on ImageNet**    |         `{python} LabelingComputeRatio.train_hours_str`          | Compute (`{python} LabelingComputeRatio.accelerators_str`$\times$ A100, optimized) |
+| **Feature store lookup**           |                             1–10 ms                              | Network + cache                                                                    |
 
 : **Illustrative Data Engineering Time Scales**: The scenario spans about `{python} DataEngineeringTimeConstants.span_orders_str` orders of magnitude, with human labeling as its slowest listed stage. Actual durations depend on the dataset, task, hardware, and service configuration. {#tbl-data-engineering-time-constants tbl-colwidths="[36,31,33]"}
 
@@ -2701,7 +2846,7 @@ class DataEngineeringTimeConstants:
 \endgroup
 ```
 
-Operational timescales diverge across these stages by orders of magnitude: weeks for human annotation, hours for GPU training, and milliseconds for serving lookups. For the image-classification pipeline these two tables describe, which labels on the order of a million images and then trains ResNet-50 on the ImageNet-1k training split (about `{python} LabelingComputeRatio.train_images_million_str` images), annotation is the critical bottleneck in money as well as time. Suppose the team budgets `{python} LabelingComputeRatio.labeling_budget_usd_str` for labeling, enough to cover crowd labels plus the review and relabeling passes that quality control requires. That budget dwarfs the `{python} LabelingComputeRatio.train_cost_low_usd_str` to `{python} LabelingComputeRatio.train_cost_high_usd_str` of a single 8$\times$ A100 ResNet-50 training run (`{python} LabelingComputeRatio.epochs_str` epochs at the `{python} LabelingComputeRatio.sustained_img_per_s_str` per accelerator that the throughput half of this chapter assumes), a ratio of roughly `{python} LabelingComputeRatio.ratio_low_round_mult_str` to `{python} LabelingComputeRatio.ratio_high_round_mult_str`. This is the comparison quoted at the start of this chapter.
+Operational timescales diverge across these stages by orders of magnitude: weeks for human annotation, hours for GPU training, and milliseconds for serving lookups. For the image-classification pipeline these two tables describe, which labels on the order of a million images and then trains ResNet-50 on the ImageNet-1k training split (about `{python} LabelingComputeRatio.train_images_million_str` images), annotation is the critical bottleneck in money as well as time. Suppose the team budgets `{python} LabelingComputeRatio.labeling_budget_usd_str` for labeling, enough to cover crowd labels plus the review and relabeling passes that quality control requires. That budget dwarfs the `{python} LabelingComputeRatio.train_cost_low_usd_str` to `{python} LabelingComputeRatio.train_cost_high_usd_str` of a single `{python} LabelingComputeRatio.accelerators_str`$\times$ A100 ResNet-50 training run (`{python} LabelingComputeRatio.epochs_str` epochs at the `{python} LabelingComputeRatio.sustained_img_per_s_str` per accelerator that the throughput half of this chapter assumes), a ratio of roughly `{python} LabelingComputeRatio.ratio_low_round_mult_str` to `{python} LabelingComputeRatio.ratio_high_round_mult_str`. This is the comparison quoted at the start of this chapter.
 
 The labeling spend is also uneven. Clear images pass review once, while rare classes, occluded objects, and ambiguous scenes return for second opinions and expert adjudication; as an illustrative planning split, `{python} LabelingComputeRatio.effort_majority_pct_str` of the budget can go to the hardest `{python} LabelingComputeRatio.effort_minority_pct_str` of the examples.
 
@@ -3041,11 +3186,13 @@ Safety-critical domains push the same pattern furthest. Autonomous vehicle label
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
+from mlsysim.fmt import fmt_word, check
 
 class KWSAutomatedLabelingScale:
     """KWS automated-labeling scale recap for the MSWC discussion."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    clip_seconds = Datasets.MSWC.sample_duration.to("s").magnitude
     dataset = Datasets.MSWC
     by_hand = Scenarios.MswcByHand
     total_examples = dataset.training_examples
@@ -3062,6 +3209,7 @@ class KWSAutomatedLabelingScale:
     sample_duration_window_ms = sample_duration_ms_high - sample_duration_ms_low
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(clip_seconds == 1, "Prose: MSWC clips last one second")
     check(label_years > 30, f"Manual KWS labeling effort unexpectedly small: {label_years:.1f} person-years.")
     check(keywords >= 300_000, f"MSWC keyword coverage unexpectedly narrow: {keywords}.")
     check(sample_duration_window_ms == 300, f"Expected 300 ms window, got {sample_duration_window_ms}")
@@ -3069,6 +3217,7 @@ class KWSAutomatedLabelingScale:
     check(by_hand.items == total_examples_count, "Prose: manual effort covers entire corpus")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    clip_word_str = fmt_word(clip_seconds)
     dataset_size_million_examples_str = fmt_count(
         total_examples_count,
         scale="million",
@@ -3094,7 +3243,7 @@ class KWSAutomatedLabelingScale:
     sample_duration_ms_high_str = fmt_time(sample_duration_ms_high, unit=millisecond, precision=0, commas=False)
 ```
 
-Keyword spotting sits at the automated end of that escalation. Generating millions of labeled wake word samples without proportional human annotation cost requires moving beyond manual and crowdsourced workflows. MSWC, the reference corpus the acquisition strategy started from, shows how automated labeling\index{Keyword spotting!automated labeling} resolves this throughput bottleneck: it was built by programmatically extracting `{python} KWSAutomatedLabelingScale.dataset_size_million_examples_str` of one-second speech across `{python} KWSAutomatedLabelingScale.keywords_count_str` in `{python} KWSAutomatedLabelingScale.languages_count_str` from continuous speech corpora.
+Keyword spotting sits at the automated end of that escalation. Generating millions of labeled wake word samples without proportional human annotation cost requires moving beyond manual and crowdsourced workflows. MSWC, the reference corpus the acquisition strategy started from, shows how automated labeling\index{Keyword spotting!automated labeling} resolves this throughput bottleneck: it was built by programmatically extracting `{python} KWSAutomatedLabelingScale.dataset_size_million_examples_str` of `{python} KWSAutomatedLabelingScale.clip_word_str`-second speech across `{python} KWSAutomatedLabelingScale.keywords_count_str` in `{python} KWSAutomatedLabelingScale.languages_count_str` from continuous speech corpora.
 
 At even `{python} KWSAutomatedLabelingScale.label_seconds_str` per label, manual annotation of that many examples would require approximately `{python} KWSAutomatedLabelingScale.label_hours_str`, roughly `{python} KWSAutomatedLabelingScale.label_years_str` of full-time effort, which makes it impractical. The pipeline staged in @fig-mswc circumvents this manual annotation bottleneck, using forced alignment\index{Forced alignment!speech labeling}\index{Speech recognition!forced alignment} [@mcauliffe2017montreal] over paired sentence audio and transcriptions to estimate word boundaries before slicing individual one-second keyword windows for classifier training.
 
@@ -3181,7 +3330,7 @@ Preprocessing parameters fall under the same split-boundary rule as the data its
 # │          held-out speaker detection rate, and the gap against target.
 # │ How:     P(both splits) = 1 - p^k - (1-p)^k; gap = leaked - unseen.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_percent, fmt_pp, check
+from mlsysim.fmt import fmt_math, fmt, fmt_percent, fmt_pp, check
 
 class KWSLeakageCalc:
     """Illustrative KWS speaker-overlap leakage under random vs. group splits."""
@@ -3201,6 +3350,7 @@ class KWSLeakageCalc:
     inflation_pp = (leaked_val_acc - unseen_speaker_acc) * 100
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(utterances_per_speaker == 10 and abs(val_ratio - 0.2) < 1e-12, "Prose: ten utterances and a 0.2 validation share")
     check(0.89 < p_speaker_leaked < 0.90, f"Unexpected speaker overlap probability: {p_speaker_leaked:.4f}")
     check(
         leaked_val_acc >= detection_target > unseen_speaker_acc,
@@ -3210,6 +3360,7 @@ class KWSLeakageCalc:
     check(train_ratio == 0.8, "Prose: 0.8 training probability")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    same_side_math = fmt_math(f"{train_ratio:.1f}^{{{utterances_per_speaker}}} + {val_ratio:.1f}^{{{utterances_per_speaker}}}")
     utterances_str = fmt(utterances_per_speaker, precision=0, commas=False)
     train_pct_str = fmt_percent(train_ratio, precision=0, commas=False, style='prose')
     val_pct_str = fmt_percent(val_ratio, precision=0, commas=False, style='prose')
@@ -3221,7 +3372,7 @@ class KWSLeakageCalc:
 
 ::: {#exmp-data-engineering-data-leakage .callout-example title="Speaker-overlap leakage in keyword spotting"}
 
-Suppose a KWS dataset collects `{python} KWSLeakageCalc.utterances_str` wake-word recordings from each speaker and partitions individual clips randomly `{python} KWSLeakageCalc.train_pct_str` to training and `{python} KWSLeakageCalc.val_pct_str` to validation. For any single speaker, the chance that all `{python} KWSLeakageCalc.utterances_str` clips land on the same side of the split is $0.8^{10} + 0.2^{10}$, so `{python} KWSLeakageCalc.p_leaked_pct_str` of speakers end up represented in both training and validation. If the pipeline also fits spectral normalization statistics across all clips before splitting, acoustic profiles from validation utterances bleed into training features as well. In this illustrative scenario, evaluated at the specified false-wake operating point, the model reaches a `{python} KWSLeakageCalc.leaked_acc_pct_str` keyword detection rate on the leaked validation split—apparently clearing the `{python} KWSProblemTargets.kws_accuracy_target_pct_str` KWS detection target—yet drops `{python} KWSLeakageCalc.inflation_pp_str` to `{python} KWSLeakageCalc.unseen_acc_pct_str` on genuinely unseen speakers. Keying the split hash on speaker identity and fitting normalization exclusively on the training split eliminates both channels before training begins.
+Suppose a KWS dataset collects `{python} KWSLeakageCalc.utterances_str` wake-word recordings from each speaker and partitions individual clips randomly `{python} KWSLeakageCalc.train_pct_str` to training and `{python} KWSLeakageCalc.val_pct_str` to validation. For any single speaker, the chance that all `{python} KWSLeakageCalc.utterances_str` clips land on the same side of the split is `{python} KWSLeakageCalc.same_side_math`, so `{python} KWSLeakageCalc.p_leaked_pct_str` of speakers end up represented in both training and validation. If the pipeline also fits spectral normalization statistics across all clips before splitting, acoustic profiles from validation utterances bleed into training features as well. In this illustrative scenario, evaluated at the specified false-wake operating point, the model reaches a `{python} KWSLeakageCalc.leaked_acc_pct_str` keyword detection rate on the leaked validation split—apparently clearing the `{python} KWSProblemTargets.kws_accuracy_target_pct_str` KWS detection target—yet drops `{python} KWSLeakageCalc.inflation_pp_str` to `{python} KWSLeakageCalc.unseen_acc_pct_str` on genuinely unseen speakers. Keying the split hash on speaker identity and fitting normalization exclusively on the training split eliminates both channels before training begins.
 
 :::
 
@@ -3303,9 +3454,9 @@ class KWSQualityThresholds:
 
 That boundary between batch training and live streaming also governs KWS audio quality screens. Unlike gain normalization, which alters the signal and must match what the device runs, admission checks on background noise (signal-to-noise ratio above `{python} KWSQualityThresholds.snr_threshold_db_str`), audio clarity (frequency spectrum analysis), and speaking rate (wake-word duration within `{python} KWSQualityThresholds.sample_duration_ms_low_str` to `{python} KWSQualityThresholds.sample_duration_ms_high_str`) filter which recordings enter each training slice without changing the serving path. The pipeline flags recordings whose noise, duration, clipping, or distortion falls outside the scenario's acceptance rules for review. These thresholds screen the clean baseline slice, while valid noisy or unusually timed speech remains in a separately labeled robustness slice consistent with the noisy data budgeted in the KWS design. Review distinguishes these coverage examples from corrupted recordings before rejecting a sample, stopping defects from spreading along the arcs traced in @fig-cascades.
 
-For every recording that passes those screens, feature extraction must convert raw waveforms into model-ready inputs while maintaining training-serving consistency. Raw audio waveforms (sequences of amplitude values sampled thousands of times per second) are high-dimensional, so KWS pipelines transform them into compact representations that emphasize the frequencies and temporal patterns most relevant to speech. @Fig-spectrogram-example aligns three views of an illustrative steady 500 Hz test tone in background noise across a two-second window: the raw amplitude waveform, the corresponding time-frequency spectrogram isolating the steady 500 Hz ridge, and a compact 13-coefficient MFCC approximation whose bands remain horizontal for a stationary tone (whereas spoken wake words shift energy across frequencies and coefficients from frame to frame). These standardized feature representations, typically MFCCs or spectrograms,\index{Spectrogram!audio features}[^fn-spectrogram-audio-representation] emphasize speech-relevant characteristics while reducing noise and variability across different recording conditions.
+For every recording that passes those screens, feature extraction must convert raw waveforms into model-ready inputs while maintaining training-serving consistency. Raw audio waveforms (sequences of amplitude values sampled thousands of times per second) are high-dimensional, so KWS pipelines transform them into compact representations that emphasize the frequencies and temporal patterns most relevant to speech. @Fig-spectrogram-example aligns three views of an illustrative steady 500 Hz test tone in background noise across a two-second window: the raw amplitude waveform, the corresponding time-frequency spectrogram isolating the steady 500 Hz ridge, and a compact `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str`-coefficient MFCC approximation whose bands remain horizontal for a stationary tone (whereas spoken wake words shift energy across frequencies and coefficients from frame to frame). These standardized feature representations, typically MFCCs or spectrograms,\index{Spectrogram!audio features}[^fn-spectrogram-audio-representation] emphasize speech-relevant characteristics while reducing noise and variability across different recording conditions.
 
-MFCCs reach that compactness in two steps, after a short-time Fourier transform (STFT) measures how much energy each short window of audio carries at each frequency. Mel-frequency analysis pools those measurements into a few dozen bands spaced the way human hearing resolves pitch, and a final transform compresses the band energies into 13 to 40 coefficients. Each step has parameters, such as the window length, the number of bands, and the number of coefficients, that the device must reproduce exactly. For edge devices, this pipeline replaces each window's `{python} MfccFrameSamples.samples_per_frame_str` with 13 to 40 coefficients, so audio feature frames fit inside the small preprocessing-state budget that an always-on coprocessor sets aside beside its model.
+MFCCs reach that compactness in two steps, after a short-time Fourier transform (STFT) measures how much energy each short window of audio carries at each frequency. Mel-frequency analysis pools those measurements into a few dozen bands spaced the way human hearing resolves pitch, and a final transform compresses the band energies into `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` to `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` coefficients. Each step has parameters, such as the window length, the number of bands, and the number of coefficients, that the device must reproduce exactly. For edge devices, this pipeline replaces each window's `{python} MfccFrameSamples.samples_per_frame_str` with 13 to 40 coefficients, so audio feature frames fit inside the small preprocessing-state budget that an always-on coprocessor sets aside beside its model.
 
 [^fn-spectrogram-audio-representation]: **Spectrogram**\index{Spectrogram!audio representation}: The short-time Fourier transform (STFT) computes this 2D representation by converting the one-dimensional waveform into a time-frequency image. This representation lets image-style ML models process audio, but it also creates a rigid dependency: a mismatch in STFT parameters (for example, a 25 ms vs. 30 ms window) changes the feature representation between training and serving and can degrade performance.
 
@@ -3522,6 +3673,7 @@ class FeedingProblem:
     tensor_tax_pct = feed.feeding_loss(decoded=True) * 100
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(compressed_image.to("KB").magnitude == 150, "Prose: each encoded JPEG occupies 150 KB")
     check(sustained_img_per_sec == ResNetTrainingScenario.sustained_img_per_sec, "Feed and labeling scenarios share one sustained rate.")
     check(12000 < ceiling_img_per_sec < 13500, f"ResNet-50 training ceiling drifted: {ceiling_img_per_sec}.")
     check(0.2 < sustained_fraction < 0.3, f"Sustained rate should be about a quarter of the ceiling, got {sustained_fraction:.2f}.")
@@ -3594,9 +3746,59 @@ The ResNet-50 job reads its images in long sequential scans, while a serving sys
 
 Two storage performance metrics govern this optimization. **IOPS (input/output operations per second)**\index{IOPS!definition}\index{IOPS!storage performance} counts the distinct read or write requests a device can handle per second, bounding *random access* workloads such as fetching small batches of images or individual user profiles. **Throughput (bandwidth)**\index{Throughput!storage bandwidth} measures the volume of data transferred per second, typically $\text{IOPS} \times \text{Block Size}$, bounding *sequential access* workloads such as scanning a Parquet file for training.
 
-Three architectures cover these patterns, and the ResNet-50 scan and the feature-serving lookup sit at opposite ends of the range. Conventional databases (online transaction processing (OLTP))\index{Database!OLTP for ML}\index{OLTP} optimize for high IOPS with small, row-oriented blocks, strict ACID guarantees, and sub-millisecond point lookups. That profile fits online feature serving, such as a recommendation system fetching one user profile or an anti-fraud service querying historical transaction counts, but it wastes bandwidth on a training scan. The storage engine fetches entire rows even when the model consumes only 20 of 100 features.
+```{python}
+#| echo: false
+#| label: format-efficiency-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FORMAT EFFICIENCY CALCULATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Callout "Format Efficiency"
+# │
+# │ Goal: Quantify the I/O waste of row-oriented vs. columnar formats.
+# │ Show: That Parquet yields a 5× throughput gain by skipping unused columns.
+# │ How: Model effective data transfer for 20 columns out of a 100-column dataset.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from fractions import Fraction
+from mlsysim import Scenarios
+from mlsysim.fmt import fmt_word, fmt_multiple, fmt_percent, fmt, check
 
-Data warehouses (online analytical processing (OLAP))\index{Data warehouse!analytical queries}\index{Data warehouse!OLAP}\index{OLAP}\index{Storage!columnar, ML training} organize tables by column rather than by row [@stonebraker2018], so a sequential scan reads only the required features, transferring one fifth of the uncompressed row payload when selecting 20 out of 100 columns. The format-efficiency calculation in @sec-data-engineering-formats-compression-partitioning-8b17 quantifies this gain with a worked fraud-detection scenario. Warehouses suit feature engineering, batch aggregation, and tabular training, but they require structured schemas, handle raw audio, imagery, and free-form text poorly, and make schema changes during experimentation costly `ALTER TABLE` operations across billion-row tables.
+class FormatEfficiency:
+    """CSV vs. Parquet I/O efficiency for a 20-of-100-column fraud model."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    projection = Scenarios.FraudModelColumnProjection
+    needed_cols = projection.columns_used
+    total_cols = projection.columns_total
+    eta_parquet = 1.0  # a columnar reader fetches only the needed columns
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    selected_share = Fraction(needed_cols / total_cols).limit_denominator()
+    eta_csv = projection.read_fraction
+    waste_pct = projection.wasted_fraction * 100
+    wasted_share = Fraction(waste_pct / 100).limit_denominator()
+    throughput_ratio = projection.speedup
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(selected_share.denominator == wasted_share.denominator == 5 and selected_share.numerator == 1, "Prose: one fifth of each row is selected")
+    check(throughput_ratio == 5, f"20-of-100 column projection should be 5x, got {throughput_ratio:.1f}x.")
+    check(waste_pct == 80, f"CSV scan waste should be 80 percent, got {waste_pct:.0f}.")
+    check((needed_cols, total_cols) == (20, 100), "Prose: 20 of 100 columns")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    selected_fifths_str = fmt_word(selected_share.numerator)
+    wasted_fifths_str = fmt_word(wasted_share.numerator)
+    eta_csv_str = fmt(eta_csv, precision=1, commas=False)
+    eta_parquet_str = fmt(eta_parquet, precision=0, commas=False)
+    waste_pct_str = fmt_percent(waste_pct / 100, precision=0, commas=False, style='prose')
+    throughput_ratio_mult_str = fmt_multiple(round(throughput_ratio), precision=0, commas=False)
+    needed_cols_str = fmt(needed_cols, precision=0, commas=False)
+    total_cols_str = fmt(total_cols, precision=0, commas=False)
+```
+
+Three architectures cover these patterns, and the ResNet-50 scan and the feature-serving lookup sit at opposite ends of the range. Conventional databases (online transaction processing (OLTP))\index{Database!OLTP for ML}\index{OLTP} optimize for high IOPS with small, row-oriented blocks, strict ACID guarantees, and sub-millisecond point lookups. That profile fits online feature serving, such as a recommendation system fetching one user profile or an anti-fraud service querying historical transaction counts, but it wastes bandwidth on a training scan. The storage engine fetches entire rows even when the model consumes only `{python} FormatEfficiency.needed_cols_str` of `{python} FormatEfficiency.total_cols_str` features.
+
+Data warehouses (online analytical processing (OLAP))\index{Data warehouse!analytical queries}\index{Data warehouse!OLAP}\index{OLAP}\index{Storage!columnar, ML training} organize tables by column rather than by row [@stonebraker2018], so a sequential scan reads only the required features, transferring `{python} FormatEfficiency.selected_fifths_str` fifth of the uncompressed row payload when selecting `{python} FormatEfficiency.needed_cols_str` out of `{python} FormatEfficiency.total_cols_str` columns. The format-efficiency calculation in @sec-data-engineering-formats-compression-partitioning-8b17 quantifies this gain with a worked fraud-detection scenario. Warehouses suit feature engineering, batch aggregation, and tabular training, but they require structured schemas, handle raw audio, imagery, and free-form text poorly, and make schema changes during experimentation costly `ALTER TABLE` operations across billion-row tables.
 
 Data lakes\index{Data lake!unstructured storage}\index{Data lake!schema flexibility}\index{Schema-on-read!flexibility} store structured, semi-structured, and unstructured data in native formats on high-capacity object storage and defer structure to query time, an architectural pattern known as schema-on-read.[^fn-schema-onread-flexibility] A ResNet-50 job can read raw JPEG files from a lake at sequential rates, while independent jobs impose their own schemas without coordinating migrations. The cost is that governance shifts from ingestion to retrieval. Without a metadata catalog recording lineage, update cadence, schema versions, and access policies, a lake degrades into a "data swamp,"\index{Data swamp!governance failure} a set of orphaned directories such as `userdata_v2_final` and `userdata_v2_ACTUALLY_FINAL` whose lineage and quality are unrecorded. Each storage architecture therefore optimizes for a distinct access pattern and lifecycle phase, as @tbl-storage summarizes.
 
@@ -3869,12 +4071,24 @@ plt.close()
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
+import math
 from mlsysim.core.units import month
+from mlsysim.fmt import check, fmt_int, fmt_range, fmt_usd, fmt_usd_range
 
 class KWSStorageEconomics:
     """Storage-cost recap for the KWS training dataset."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    nvme_low = Infrastructure.Pricing.Storage.NvmeLowPerTbMonth.rate.to("dollar/TB/month").magnitude
+    nvme_high = Infrastructure.Pricing.Storage.NvmeHighPerTbMonth.rate.to("dollar/TB/month").magnitude
+    latency_low = Systems.Storage.LocalNvmeGen5.latency.to("us").magnitude
+    latency_high = Systems.Storage.LocalNvmeGen4.latency.to("us").magnitude
+    object_low = Infrastructure.Pricing.Storage.S3StandardLowPerTbMonth.rate.to("dollar/TB/month").magnitude
+    stream_bw = Systems.Storage.ObjectStoreSingleStream.bandwidth.to("MB/s").magnitude
+    archive_low = Infrastructure.Pricing.Storage.GlacierPerTbMonth.rate.to("dollar/TB/month").magnitude
+    archive_high = Infrastructure.Pricing.Storage.GlacierStandardPerTbMonth.rate.to("dollar/TB/month").magnitude
+    ram_low = Hardware.Tech.Storage.SystemMemory.bandwidth.to("GB/s").magnitude
+    ram_high = Hardware.Tech.Storage.HostDram.bandwidth.to("GB/s").magnitude
     tiers = Scenarios.MswcCorpusStorageTiers
     nvme_bw = tiers.read_bandwidths["NVMe"]
     nvme_bw_high = Systems.Storage.LocalNvmeGen4.bandwidth
@@ -3893,16 +4107,34 @@ class KWSStorageEconomics:
     nvme_over_sata = (nvme_bw / sata_bw).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(math.isclose(nvme_low, 100, rel_tol=1e-9) and math.isclose(nvme_high, 300, rel_tol=1e-9), "Prose: NVMe prices span 100 to 300 dollars")
+    check((latency_low, latency_high) == (10, 100), "Prose: NVMe latency spans 10 to 100 microseconds")
+    check(math.isclose(object_low, 20, rel_tol=1e-9) and stream_bw == 100, "Prose: object storage starts at 20 dollars and 100 MB/s")
+    check(math.isclose(archive_low, 1, rel_tol=1e-9) and math.isclose(archive_high, 4, rel_tol=1e-9), "Prose: archive prices span 1 to 4 dollars")
+    check((ram_low, ram_high) == (50, 200), "Prose: RAM delivers 50 to 200 GB/s")
     check(abs(dataset_size_value - 748.8) < 1e-9, f"KWS storage example should be 748.8 GB, got {dataset_size_value:.1f} GB.")
     check(storage_s3_cost < storage_nvme_low_cost, "Object storage should be cheaper than local NVMe.")
     check(abs(load_speedup - 50) < 1e-9, f"Expected 50x NVMe/object-store speedup, got {load_speedup:.1f}x.")
     check(nvme_bw_high_value > nvme_bw_low_value, "NVMe training range collapsed to a single value.")
     check(storage_nvme_low_cost < storage_nvme_high_cost, "Prose: ascending NVMe cost range")
-    check(round((storage_nvme_low_cost / dataset_size).to("USD/(TB*month)").magnitude) == 100, "Prose: NVMe low price 100 per TB month")
-    check(round((storage_nvme_high_cost / dataset_size).to("USD/(TB*month)").magnitude) == 300, "Prose: NVMe high price 300 per TB month")
+    check(
+        math.isclose((storage_nvme_low_cost / dataset_size).to("USD/(TB*month)").magnitude, 100, rel_tol=1e-9),
+        "Prose: NVMe low price 100 per TB month",
+    )
+    check(
+        math.isclose((storage_nvme_high_cost / dataset_size).to("USD/(TB*month)").magnitude, 300, rel_tol=1e-9),
+        "Prose: NVMe high price 300 per TB month",
+    )
     check(20 <= (storage_s3_cost / dataset_size).to("USD/(TB*month)").magnitude <= 25, "Prose: object price within 20 to 25 per TB month")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    nvme_price_range_str = fmt_usd_range(nvme_low, nvme_high, repeat_symbol=False)
+    latency_range_str = fmt_range(latency_low, latency_high, precision=0)
+    object_price_str = fmt_usd(object_low, precision=0)
+    stream_min_str = fmt_int(stream_bw)
+    archive_price_range_str = fmt_usd_range(archive_low, archive_high, repeat_symbol=False)
+    ram_low_str = fmt_int(ram_low)
+    ram_high_str = fmt_int(ram_high)
     dataset_size_gb_str = fmt_memory(dataset_size, unit=GB, precision=1, commas=False)
     storage_s3_cost_usd_per_month_str = fmt_usd(storage_s3_cost, precision=1, commas=False, per="month")
     storage_nvme_low_cost_usd_per_month_str = fmt_usd(storage_nvme_low_cost, precision=1, commas=False, per="month")
@@ -3924,13 +4156,13 @@ ML systems use tiered storage because no single tier is both cheap and fast (@tb
 \renewcommand{\arraystretch}{1.45}
 ```
 
-| **Storage Tier**                         | **Cost (\$/TB/month)** |             **Sequential Read** **Throughput**            | **Random Read** **Latency** | **Typical ML Use Case**                       |
-|:-----------------------------------------|:----------------------:|:---------------------------------------------------------:|:---------------------------:|:----------------------------------------------|
-| **NVMe SSD (local)**                     |       \$100–300        | `{python} KWSStorageEconomics.nvme_bw_range_gb_per_s_str` |          10–100 μs          | Training data loading, active feature serving |
-| **Object Storage (S3, GCS)**             |        \$20–25         |               100–500 MB/s (per connection)               |           10–50 ms          | Data lake raw storage, model artifacts        |
-| **Data Warehouse (BigQuery, Redshift)**  |        \$20–40         |                  1–5 GB/s (columnar scan)                 |  100–500 ms (query startup) | Training data queries, feature engineering    |
-| **In-Memory Cache (Redis, Memcached)**   |       \$500–1000       |                         20–50 GB/s                        |           1–10 μs           | Online feature serving, real-time inference   |
-| **Archival Storage (Glacier, Nearline)** |         \$1–4          |               10–50 MB/s  (after retrieval)               |      Hours (retrieval)      | Historical retention, compliance archives     |
+| **Storage Tier**                         |                 **Cost (\$/TB/month)**                 |                    **Sequential Read** **Throughput**                   |             **Random Read** **Latency**             | **Typical ML Use Case**                       |
+|:-----------------------------------------|:------------------------------------------------------:|:-----------------------------------------------------------------------:|:---------------------------------------------------:|:----------------------------------------------|
+| **NVMe SSD (local)**                     |  `{python} KWSStorageEconomics.nvme_price_range_str`   |        `{python} KWSStorageEconomics.nvme_bw_range_gb_per_s_str`        | `{python} KWSStorageEconomics.latency_range_str` μs | Training data loading, active feature serving |
+| **Object Storage (S3, GCS)**             |   `{python} KWSStorageEconomics.object_price_str`–25   | `{python} KWSStorageEconomics.stream_min_str`–500 MB/s (per connection) |                       10–50 ms                      | Data lake raw storage, model artifacts        |
+| **Data Warehouse (BigQuery, Redshift)**  |                        \$20–40                         |                         1–5 GB/s (columnar scan)                        |              100–500 ms (query startup)             | Training data queries, feature engineering    |
+| **In-Memory Cache (Redis, Memcached)**   |                       \$500–1000                       |                                20–50 GB/s                               |                       1–10 μs                       | Online feature serving, real-time inference   |
+| **Archival Storage (Glacier, Nearline)** | `{python} KWSStorageEconomics.archive_price_range_str` |                      10–50 MB/s  (after retrieval)                      |                  Hours (retrieval)                  | Historical retention, compliance archives     |
 
 : **Illustrative Storage Cost-Performance Trade-Offs (2024)**: These planning ranges vary by provider, region, configuration, and workload. Training data loading requires high-throughput sequential access. Online serving needs low-latency random reads, while archival storage prioritizes cost over access speed for compliance and historical data. {#tbl-storage-performance tbl-colwidths="[26,15,19,19,21]"}
 
@@ -4074,7 +4306,7 @@ Multi-accelerator training compounds storage pressure through concurrent I/O. Wh
 
 ### The storage bandwidth budget {#sec-data-engineering-storage-bandwidth-budget-5d2a}
 
-Each storage tier sets its own ceiling on the feeding problem of @sec-data-engineering-feeding-problem. Host RAM delivers 50 to 200 GB/s on modern server nodes, local NVMe SSDs deliver `{python} KWSStorageEconomics.nvme_bw_range_gb_per_s_str`, and network-attached storage provides 1 to 10 GB/s. Whichever tier serves the training reads caps the data supply rate, so the design question is which tier can sustain the chapter's ResNet-50 scenario, and at which of its two rates.
+Each storage tier sets its own ceiling on the feeding problem of @sec-data-engineering-feeding-problem. Host RAM delivers `{python} KWSStorageEconomics.ram_low_str` to `{python} KWSStorageEconomics.ram_high_str` GB/s on modern server nodes, local NVMe SSDs deliver `{python} KWSStorageEconomics.nvme_bw_range_gb_per_s_str`, and network-attached storage provides 1 to 10 GB/s. Whichever tier serves the training reads caps the data supply rate, so the design question is which tier can sustain the chapter's ResNet-50 scenario, and at which of its two rates.
 
 ```{python}
 #| echo: false
@@ -4231,7 +4463,7 @@ Between storage and the accelerator sits the host processor, which reads each st
 # │ Note: The accelerator rate comes from FeedingProblem (chapter scenario anchor).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt, check, fmt_rate
+from mlsysim.fmt import fmt_word, fmt, check, fmt_rate
 from mlsysim.core.units import count, second
 
 class DataloaderStats:
@@ -4247,15 +4479,18 @@ class DataloaderStats:
     max_workers = 16  # plotted range of worker counts
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    worker_ratio = LifecycleStorageRequirements.train_img_per_sec / gpu_limit_img_sec
     resnet_worker_count = feed.workers_per_accelerator
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(worker_ratio == 8, "Prose: eight times as many workers with separate pools")
     check(resnet_worker_count == 9, f"Expected 9 workers for the illustrative dataloader saturation point, got {resnet_worker_count}.")
     check(cpu_throughput_cap_img_sec > gpu_limit_img_sec, "Prose: CPU supply crosses accelerator line")
     check((max_workers - 1) * worker_img_sec >= cpu_throughput_cap_img_sec, "Prose: visible plateau before plot ends")
     check(cpu_throughput_cap_img_sec < 8 * gpu_limit_img_sec, "Prose: host cannot feed eight")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    worker_ratio_word_str = fmt_word(worker_ratio)
     resnet_worker_count_str = fmt(resnet_worker_count, precision=0, commas=False)
     worker_img_per_s_str = fmt_rate(worker_img_sec, 'img/s', precision=0, commas=True)
     gpu_limit_img_per_s_str = fmt_rate(gpu_limit_img_sec, 'img/s', precision=0, commas=True)
@@ -4331,7 +4566,7 @@ plt.close()
 
 :::
 
-With a separate worker pool for each accelerator, eight accelerators require eight times as many workers as one at the same per-worker rate. A shared pool can use fewer workers because it rounds up once for the combined demand. Either arrangement requires enough host capacity. The CPU throughput curve in @fig-dataloader-choke-point flattens just above the demand of one accelerator. Adding workers on that host cannot supply all eight.
+With a separate worker pool for each accelerator, eight accelerators require `{python} DataloaderStats.worker_ratio_word_str` times as many workers as one at the same per-worker rate. A shared pool can use fewer workers because it rounds up once for the combined demand. Either arrangement requires enough host capacity. The CPU throughput curve in @fig-dataloader-choke-point flattens just above the demand of one accelerator. Adding workers on that host cannot supply all eight.
 
 Asynchronous prefetching can hide preparation time behind computation, but it cannot raise the host's sustained decode rate. Moreover, parallelizing host workers obeys Amdahl's law: whenever unpartitionable stages such as sequential decompression or metadata lock acquisition stay serial, adding worker processes yields diminishing returns, so removing serial I/O takes precedence over launching more workers (@sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28). More host cores or dedicated image decoders can raise that rate. Once decoding keeps up, storage bandwidth can again limit throughput, and reducing the bytes per sample can help.
 
@@ -4341,55 +4576,11 @@ Asynchronous prefetching can hide preparation time behind computation, but it ca
 
 ### Formats, compression, and partitioning {#sec-data-engineering-formats-compression-partitioning-8b17}
 
-Scanning a 100-column CSV file when the model uses only 20 columns wastes four-fifths of disk bandwidth on unused text, and opening millions of individual 150 KB JPEG files spends more time on filesystem seeks than on transferring bytes. File format sets the byte count and access pattern, so format selection directly scales the data term $\left(\frac{\DataVolume}{\Bandwidth}\right)$ of the iron law—and lets a single server stream multi-terabyte corpora out-of-core from disk without cluster coordination. Columnar formats like Parquet\index{Parquet!columnar format}[^fn-parquet-columnar-io] excel for tabular features by allowing column projection and pushdown filtering, whereas shard-based sequential formats like WebDataset\index{WebDataset!sequential sharding} or TFRecord\index{TFRecord!sequential sharding} pack millions of small binary objects (such as images or audio) into contiguous sequential streams. This sharding eliminates random disk seek overhead ($\Latency$), turning slow random I/O into sustained sequential storage throughput ($\StorageBandwidth$).
+Scanning a `{python} FormatEfficiency.total_cols_str`-column CSV file when the model uses only `{python} FormatEfficiency.needed_cols_str` columns wastes `{python} FormatEfficiency.wasted_fifths_str`-fifths of disk bandwidth on unused text, and opening millions of individual `{python} FeedingProblem.compressed_image_kb_str` JPEG files spends more time on filesystem seeks than on transferring bytes. File format sets the byte count and access pattern, so format selection directly scales the data term $\left(\frac{\DataVolume}{\Bandwidth}\right)$ of the iron law—and lets a single server stream multi-terabyte corpora out-of-core from disk without cluster coordination. Columnar formats like Parquet\index{Parquet!columnar format}[^fn-parquet-columnar-io] excel for tabular features by allowing column projection and pushdown filtering, whereas shard-based sequential formats like WebDataset\index{WebDataset!sequential sharding} or TFRecord\index{TFRecord!sequential sharding} pack millions of small binary objects (such as images or audio) into contiguous sequential streams. This sharding eliminates random disk seek overhead ($\Latency$), turning slow random I/O into sustained sequential storage throughput ($\StorageBandwidth$).
 
 [^fn-parquet-columnar-io]: **Parquet**\index{Parquet!I/O reduction}: A columnar storage format that organizes data by column, not by row. Where a CSV reader must parse every row in full to reach a few columns, a Parquet reader loads only the columns a computation needs. The resulting I/O reduction depends on the selected columns, encoding, compression, and workload.
 
 The price is shuffling. Records within a shard arrive in order, so loaders approximate a random order by shuffling the shard list and mixing records in a buffer, and too small a buffer feeds the model correlated batches. Redesigning the format and the loader together pays off at the scale of this chapter's lighthouse. One such system trains ResNet-50 on ImageNet to 75 percent accuracy in about 20 minutes on a single machine [@leclerc2023ffcv]. Quantifying the effect of format choice as *format efficiency* $(\FormatEfficiency)$ provides a multiplier on effective bandwidth.
-
-```{python}
-#| echo: false
-#| label: format-efficiency-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ FORMAT EFFICIENCY CALCULATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Callout "Format Efficiency"
-# │
-# │ Goal: Quantify the I/O waste of row-oriented vs. columnar formats.
-# │ Show: That Parquet yields a 5× throughput gain by skipping unused columns.
-# │ How: Model effective data transfer for 20 columns out of a 100-column dataset.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.fmt import fmt, check
-
-class FormatEfficiency:
-    """CSV vs. Parquet I/O efficiency for a 20-of-100-column fraud model."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    projection = Scenarios.FraudModelColumnProjection
-    needed_cols = projection.columns_used
-    total_cols = projection.columns_total
-    eta_parquet = 1.0  # a columnar reader fetches only the needed columns
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    eta_csv = projection.read_fraction
-    waste_pct = projection.wasted_fraction * 100
-    throughput_ratio = projection.speedup
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(throughput_ratio == 5, f"20-of-100 column projection should be 5x, got {throughput_ratio:.1f}x.")
-    check(waste_pct == 80, f"CSV scan waste should be 80 percent, got {waste_pct:.0f}.")
-    check((needed_cols, total_cols) == (20, 100), "Prose: 20 of 100 columns")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    eta_csv_str = fmt(eta_csv, precision=1, commas=False)
-    eta_parquet_str = fmt(eta_parquet, precision=0, commas=False)
-    waste_pct_str = fmt_percent(waste_pct / 100, precision=0, commas=False, style='prose')
-    throughput_ratio_mult_str = fmt_multiple(round(throughput_ratio), precision=0, commas=False)
-    needed_cols_str = fmt(needed_cols, precision=0, commas=False)
-    total_cols_str = fmt(total_cols, precision=0, commas=False)
-```
 
 ::: {#nbk-data-engineering-format-efficiency .callout-notebook title="Format efficiency"}
 
@@ -4479,103 +4670,13 @@ Format, compression, and partitioning complete the delivery path by cutting the 
 
 ## Accepting the Pipeline {#sec-data-engineering-accepting-the-kws-pipeline}
 
-```{python}
-#| echo: false
-#| label: kws-edge-preprocessing-budget-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ KWS EDGE PREPROCESSING BUDGET
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Accepting the pipeline opening paragraph.
-# │ Goal:    Pin the always-on island's preprocessing-state budget to Scenarios.
-# │ Show:    16 KB preprocessing-state memory limit alongside the model limit.
-# │ How:     Read Scenarios.KeywordSpotterTargets.preprocessing_memory.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_memory, check
-from mlsysim.core.units import KB
-
-class KWSScalabilityTargets:
-    """Edge preprocessing-state memory budget for the KWS acceptance contract."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    memory_limit_edge = Scenarios.KeywordSpotterTargets.preprocessing_memory
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    memory_limit_edge_kb = memory_limit_edge.to(KB).magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(memory_limit_edge_kb <= 16, f"Edge memory target should remain tiny, got {memory_limit_edge_kb} KB.")
-    check(memory_limit_edge_kb == 16, "Prose: 16 KB preprocessing budget")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    memory_limit_edge_kb_str = fmt_memory(memory_limit_edge, unit=KB, precision=0, commas=False)
-```
-
 A pipeline whose individual stages all run cleanly can still fail deployment if the trained keyword spotter misses its detection target, wakes too often on ordinary speech, or overruns the always-on island's memory when feature buffers and runtime state are added to the model weights. Evaluating the candidate design of @tbl-data-engineering-kws-configuration as a complete pipeline therefore begins with an explicit acceptance contract: the `{python} KWSDesignConstraints.kws_accuracy_target_pct_str` keyword detection target on the declared evaluation population, an expected rate of at most `{python} KWSDesignConstraints.kws_false_wake_month_str`, the `{python} KWSDesignConstraints.kws_memory_limit_design_kb_str` model limit, and the separate `{python} KWSScalabilityTargets.memory_limit_edge_kb_str` preprocessing-state budget, alongside the latency and power requirements of @sec-data-engineering-framework-application-keyword-spotting-case-study-c8e9. Model bytes alone cannot establish a device fit; peak feature buffers and runtime state must fit the device's total memory allocation.
 
-```{python}
-#| echo: false
-#| label: kws-listening-hours-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ KWS LISTENING HOURS FOR THE FALSE-WAKE CLAIM
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Accepting the pipeline; the evidence needed for the false-wake budget
-# │
-# │ Goal: Size the representative non-keyword audio needed to support the
-# │       one-false-wake-per-month budget when no false wake is observed.
-# │ Show: About 2,160 hours (roughly three months of listening, about 250 GB at
-# │       16 kHz) are needed at 95 percent confidence.
-# │ How: With zero observed events, the one-sided upper confidence bound on a
-# │      Poisson rate is -ln(1 - confidence) / T (the "rule of three").
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-import math
-from mlsysim.fmt import fmt, fmt_time, fmt_memory, fmt_percent, check
-from mlsysim.core.units import byte, GB
+The false-wake target is a data requirement in its own right. Under a Poisson arrival model, if the true rate were three false wakes across the test window, the probability of observing zero false wakes by chance would be `{python} ListeningHours.zero_event_math`, or about `{python} ListeningHours.zero_event_pct_str`. Any higher true rate makes a zero count even less likely, so observing zero false wakes rules out, at `{python} ListeningHours.confidence_pct_str` confidence, every true rate of three or more false wakes across the window. The upper `{python} ListeningHours.confidence_pct_str` confidence bound on the true rate is therefore about three events divided by the hours listened, known as the zero-event rule of three [@hanley1983nothing]. Keeping that upper bound at or below one false wake per `{python} ListeningHours.hours_per_month_str`-hour month requires listening for three full months with zero false wakes, which takes about `{python} ListeningHours.hours_needed_str` of representative nonkeyword audio, or about `{python} ListeningHours.audio_gb_str` of recordings at `{python} ListeningHours.recording_rate_khz_str`. That requirement is as concrete as the label count. The allocation in napkin math \ref{nbk-data-engineering-optimizing-kws-design-space} never costed it, so the team must add an evaluation-collection line, because no amount of training data can stand in for these hours.
 
-class ListeningHours:
-    """Non-keyword listening time needed to support the false-wake budget."""
+To test the choice of `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` rather than `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` MFCC coefficients, both candidates use the same versioned speaker-separated data splits, label budget, and recorded training procedure. Each candidate packages its own fitted preprocessing state with its model. Validation data selects the detection threshold; a separate, untouched evaluation set then measures keyword recognition and false rejection, while representative nonkeyword streams measure false accepts per hour through the deployed detection path. The team fixes the required statistical confidence and listening duration before evaluation and accepts the false-wake claim only when the upper uncertainty bound, expressed over the same listening duration as the target, meets that target. Insufficient listening time leaves the claim unestablished even if no false wake occurs. Replaying fixed audio through the training and device preprocessing paths checks feature parity, and measurements on the target device establish peak memory, latency, and power.
 
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    evidence = Scenarios.KeywordSpotterFalseWakeEvidence
-    confidence = evidence.confidence
-    target_per_month = evidence.budget
-    hours_per_month = evidence.horizon.to(hour).magnitude
-    sample_rate_hz = evidence.sample_rate.to(Hz).magnitude  # matches the 16 kHz candidate configuration
-    bytes_per_sample = evidence.sample_width.to(byte).magnitude  # 16-bit mono audio
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    events_bound = evidence.events_bound
-    target_rate_per_hour = evidence.target_rate.to(1 / hour).magnitude
-    hours_needed = evidence.exposure_needed.to(hour).magnitude
-    months_needed = evidence.horizons_needed
-    audio_bytes = evidence.recording_size.to(byte).magnitude
-    zero_event_probability = math.exp(-round(events_bound))  # P(0 events) when the true count is three
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(2.9 < events_bound < 3.1, f"Zero-event 95% bound should be about 3 events, got {events_bound:.2f}.")
-    check(abs(zero_event_probability - 0.05) < 0.001, f"Prose says e^-3 is about 5 percent, got {zero_event_probability:.4f}.")
-    check(hours_per_month == 720, f"Prose says a 720-hour month, got {hours_per_month}.")
-    check(2.9 < months_needed < 3.1, f"Prose says three full months of listening, got {months_needed:.2f}.")
-    check(2000 < hours_needed < 2300, f"Expected about 2,160 listening hours, got {hours_needed:.0f}.")
-    check(200e9 < audio_bytes < 300e9, f"Expected about 250 GB of audio, got {audio_bytes / 1e9:.0f} GB.")
-    check(sample_rate_hz == 16000, "Prose: 16 kHz recordings")
-    check(zero_event_probability <= 1 - confidence, "Prose: three events excluded at stated confidence")
-    check(months_needed <= 3, "Prose: three months suffice")
-    check(target_per_month == 1, "Prose: one false wake per month")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    confidence_pct_str = fmt_percent(confidence, precision=0, commas=False, style='prose')
-    zero_event_pct_str = fmt_percent(round(zero_event_probability * 100) / 100, precision=0, commas=False, style='prose')
-    hours_per_month_str = fmt(hours_per_month, precision=0, commas=False)
-    hours_needed_str = fmt_time(round(hours_needed, -1), 'hour', precision=0, commas=True, style="word")
-    audio_gb_str = fmt_memory(round(audio_bytes / 1e9) * GB, unit=GB, precision=0, commas=False)
-```
-
-The false-wake target is a data requirement in its own right. Under a Poisson arrival model, if the true rate were three false wakes across the test window, the probability of observing zero false wakes by chance would be $e^{-3}$, or about `{python} ListeningHours.zero_event_pct_str`. Any higher true rate makes a zero count even less likely, so observing zero false wakes rules out, at `{python} ListeningHours.confidence_pct_str` confidence, every true rate of three or more false wakes across the window. The upper `{python} ListeningHours.confidence_pct_str` confidence bound on the true rate is therefore about three events divided by the hours listened, known as the zero-event rule of three [@hanley1983nothing]. Keeping that upper bound at or below one false wake per `{python} ListeningHours.hours_per_month_str`-hour month requires listening for three full months with zero false wakes, which takes about `{python} ListeningHours.hours_needed_str` of representative nonkeyword audio, or about `{python} ListeningHours.audio_gb_str` of recordings at 16 kHz. That requirement is as concrete as the label count. The allocation in napkin math \ref{nbk-data-engineering-optimizing-kws-design-space} never costed it, so the team must add an evaluation-collection line, because no amount of training data can stand in for these hours.
-
-To test the choice of 13 rather than 40 MFCC coefficients, both candidates use the same versioned speaker-separated data splits, label budget, and recorded training procedure. Each candidate packages its own fitted preprocessing state with its model. Validation data selects the detection threshold; a separate, untouched evaluation set then measures keyword recognition and false rejection, while representative nonkeyword streams measure false accepts per hour through the deployed detection path. The team fixes the required statistical confidence and listening duration before evaluation and accepts the false-wake claim only when the upper uncertainty bound, expressed over the same listening duration as the target, meets that target. Insufficient listening time leaves the claim unestablished even if no false wake occurs. Replaying fixed audio through the training and device preprocessing paths checks feature parity, and measurements on the target device establish peak memory, latency, and power.
-
-The budget charges collection and review to the labeling allocation, and generation, retained versions, storage, and processing to their stated allocations. The labeling allocation buys only the `{python} BudgetAllocation.labeled_k_str` real examples; synthetic data must come out of the other allocations. If the 13-coefficient candidate meets every acceptance condition, the larger representation needs a measured quality benefit worth its added device cost. If the smaller candidate fails quality, the 40-coefficient alternative is acceptable only if it closes that gap while passing the same resource and cost checks. If neither passes, the team revises coverage, representation, or the product requirements and repeats validation; it cannot declare success from the design-space gains alone. The rest of the chapter assumes the 13-coefficient candidate passes.
+The budget charges collection and review to the labeling allocation, and generation, retained versions, storage, and processing to their stated allocations. The labeling allocation buys only the `{python} BudgetAllocation.labeled_k_str` real examples; synthetic data must come out of the other allocations. If the `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str`-coefficient candidate meets every acceptance condition, the larger representation needs a measured quality benefit worth its added device cost. If the smaller candidate fails quality, the `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str`-coefficient alternative is acceptable only if it closes that gap while passing the same resource and cost checks. If neither passes, the team revises coverage, representation, or the product requirements and repeats validation; it cannot declare success from the design-space gains alone. The rest of the chapter assumes the `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str`-coefficient candidate passes.
 
 The ResNet-50 input pipeline must deliver prepared images as fast as the accelerator consumes them. With large sequential shards, the SATA solid-state drive can read about `{python} StorageBandwidth.sata_max_img_per_s_str` in compressed form, enough for the accelerator's sustained `{python} StorageBandwidth.sustained_img_per_s_str`. To accept the full pipeline, the team must verify that the host can decode, augment, and transfer batches to the accelerator at that rate during training. If faster kernels or a faster accelerator raise demand above the drive's sequential read rate, sustaining that gain also requires more storage bandwidth.
 
@@ -4987,7 +5088,7 @@ Data engineering pipelines rarely fail with immediate runtime crashes; instead, 
 
 **Fallacy**: *More data always improves model performance.*
 
-The bitter lesson says that general methods fed with more data and compute keep winning, but it does not say each new sample is worth as much as the last. Beyond a threshold, additional data yields diminishing returns described by empirical scaling laws, fitted curves relating model error to dataset size. Studies across computer vision, translation, and language modeling find that test loss falls as a power law in dataset size, so each successive error reduction demands a multiplicatively larger volume of samples [@hestness2017deep]. In the illustrative KWS design space, a tenfold larger training set raises the detection rate by `{python} KWSDesignSpaceTradeoffs.data_volume_accuracy_gain_prose_str` at `{python} KWSDesignSpaceTradeoffs.data_volume_labeling_cost_mult_str` the labeling cost. In systems terms, repeated examples consume disk I/O, host-to-device bus bandwidth, and accelerator FLOPs without adding distinct observations. Repeated passes can still shift the model slightly, so redundancy must be judged by its measured effect on evaluation rather than assumed to contribute nothing: scaling raw byte volume without deduplication and coverage checks inflates storage and delivery cost (@sec-data-engineering-physics-data-cdcb) while yielding negligible improvements in evaluation loss.
+The bitter lesson says that general methods fed with more data and compute keep winning, but it does not say each new sample is worth as much as the last. Beyond a threshold, additional data yields diminishing returns described by empirical scaling laws, fitted curves relating model error to dataset size. Studies across computer vision, translation, and language modeling find that test loss falls as a power law in dataset size, so each successive error reduction demands a multiplicatively larger volume of samples [@hestness2017deep]. In the illustrative KWS design space, a `{python} KWSDesignSpaceTradeoffs.volume_word_str`fold larger training set raises the detection rate by `{python} KWSDesignSpaceTradeoffs.data_volume_accuracy_gain_prose_str` at `{python} KWSDesignSpaceTradeoffs.data_volume_labeling_cost_mult_str` the labeling cost. In systems terms, repeated examples consume disk I/O, host-to-device bus bandwidth, and accelerator FLOPs without adding distinct observations. Repeated passes can still shift the model slightly, so redundancy must be judged by its measured effect on evaluation rather than assumed to contribute nothing: scaling raw byte volume without deduplication and coverage checks inflates storage and delivery cost (@sec-data-engineering-physics-data-cdcb) while yielding negligible improvements in evaluation loss.
 
 :::
 

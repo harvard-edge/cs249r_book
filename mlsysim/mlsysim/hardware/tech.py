@@ -189,12 +189,20 @@ class OpEnergy(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
     name: str
     energy: Quantity
+    # Process node the energy was reported at (Horowitz 2014 uses 45 nm).
+    # Added 2026-12-20 so chapters read the node instead of retyping it.
+    process_node: Optional[Quantity] = None
     metadata: Metadata = Field(default_factory=Metadata)
 
     @field_validator("energy", mode="after")
     @classmethod
     def _validate_energy(cls, v):
         return require_unit_family(v, ureg.joule / ureg.flop, "energy", "operation")
+
+    @field_validator("process_node", mode="after")
+    @classmethod
+    def _validate_process_node(cls, v):
+        return None if v is None else require_dimensionality(v, ureg.meter, "process_node")
 
 
 class EffectiveComputeEnergy(BaseModel):
@@ -223,6 +231,24 @@ class MovementEnergy(BaseModel):
     @classmethod
     def _validate_energy_per_byte(cls, v):
         return require_unit_family(v, ureg.joule / ureg.byte, "energy_per_byte", "data")
+
+
+class TechTrend(BaseModel):
+    """Technology-class scaling cadence: the period over which a quantity doubles.
+
+    Added 2026-12-20 so the transistors-per-chip cadence (Moore) that
+    chapters compare against is one registry value, not a literal per chapter.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
+    name: str
+    doubling_period: Quantity
+    metadata: Metadata = Field(default_factory=Metadata)
+
+    @field_validator("doubling_period", mode="after")
+    @classmethod
+    def _validate_period(cls, v):
+        return require_dimensionality(v, ureg.second, "doubling_period")
 
 
 class BatteryCell(BaseModel):
@@ -315,6 +341,11 @@ Lithography = load_collection(
     doc="Lithography technology limits (exposure-field / reticle size).",
 )
 
+Trend = load_collection(
+    _DATA / "trend.yaml", TechTrend, name="Trend",
+    doc="Technology scaling cadences (doubling periods).",
+)
+
 Battery = load_collection(
     _DATA / "battery.yaml", BatteryCell, name="Battery",
     doc="Standard primary-cell formats (nominal capacity + nominal voltage).",
@@ -331,6 +362,7 @@ class Tech(Registry):
     Movement = Movement
     Interconnect = Interconnect
     Lithography = Lithography
+    Trend = Trend
     Battery = Battery
 
 

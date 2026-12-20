@@ -664,6 +664,35 @@ def fmt_int(
     return MarkdownStr(f"{marker}{digits}{suffix}")
 
 
+
+_NUMBER_WORDS = (
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
+    "nineteen", "twenty",
+)
+
+
+def fmt_word(value, *, capitalize=False):
+    """
+    Spell a small whole number as a word for narrative text ("five months").
+
+    House style spells counts under ten, so prose that states a computed count
+    in words reads it from here instead of a per-chapter lookup table (added
+    2026-12-20, when prose pins became LEGO values). Covers zero to twenty.
+
+    Safety: the value must already be whole (within 1e-9); a fractional value
+    raises instead of rounding, so the caller rounds on purpose and says so.
+    """
+    val = _integer_display_magnitude(value)
+    whole = round(val)
+    if abs(val - whole) > 1e-9:
+        raise ValueError(f"fmt_word spells whole numbers; got {val!r}. Round explicitly first.")
+    if not 0 <= whole < len(_NUMBER_WORDS):
+        raise ValueError(f"fmt_word covers 0 to {len(_NUMBER_WORDS) - 1}; got {whole}. Use fmt_int.")
+    word = _NUMBER_WORDS[whole]
+    return MarkdownStr(word.capitalize() if capitalize else word)
+
+
 _USD_MARKERS = {"*"}
 
 

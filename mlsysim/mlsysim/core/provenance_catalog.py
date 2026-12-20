@@ -1240,6 +1240,29 @@ CHINCHILLA = _lit(
     url="https://arxiv.org/abs/2203.15556",
 )
 
+# Added 2026-12-20 (pins-to-LEGO audit): Gopher's specification, read by more
+# than one chapter, moves from a plot CSV lookup into Models.Language.
+RAE_GOPHER_2021 = _lit(
+    "prov:rae-gopher-2021",
+    "Rae et al. (2021), Scaling Language Models: Methods, Analysis & Insights from Training Gopher (Table 1: 280B parameters, 80 layers, 128 heads, key/value size 128, d_model 16,384; 300B training tokens)",
+    url="https://arxiv.org/abs/2112.11446",
+    verified="2026-12-20",
+)
+# Added 2026-12-20: the two-year transistor doubling cadence that several
+# chapters compare against, and the 3.4-month training-compute doubling.
+MOORE_1975 = _lit(
+    "prov:moore-1975",
+    "Moore (1975), Progress in Digital Integrated Electronics, IEDM Technical Digest: revised the component-count doubling from yearly to about every two years",
+    url="https://ieeexplore.ieee.org/document/1478174",
+    verified="2026-12-20",
+)
+AMODEI_HERNANDEZ_2018 = _lit(
+    "prov:amodei-hernandez-2018",
+    "Amodei and Hernandez (2018), AI and Compute, OpenAI: training compute of the largest runs since 2012 doubled every 3.4 months",
+    url="https://openai.com/index/ai-and-compute/",
+    verified="2026-12-20",
+)
+
 PALM_MFU = _lit(
     "prov:chowdhery-palm-2022",
     "Chowdhery et al. (2022), PaLM: Scaling Language Modeling with Pathways",

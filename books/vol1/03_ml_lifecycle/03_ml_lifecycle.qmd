@@ -807,8 +807,8 @@ class ThaiUngradableShare:
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt_bandwidth, fmt_int, fmt_memory, fmt_percent, fmt_range
-from mlsysim.core.units import GB, MB, megabit, second
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_math, fmt_memory, fmt_percent, fmt_range, fmt_word
+from mlsysim.core.units import DAYS_PER_MONTH, GB, MB, megabit, second
 
 class DrCase:
     """The diabetic retinopathy screener's running-case figures."""
@@ -817,13 +817,16 @@ class DrCase:
     req = Scenarios.RetinopathyScreenerRequirements
     late = Scenarios.RetinopathyScreenerLateMemoryLimit
     upload = Scenarios.RuralClinicRetinalUpload
+    rollout = Scenarios.RetinopathyScreeningCloudVersusEdge
     gulshan_images = 128175  # @gulshan2016 development set
     eyepacs_auc = 0.991  # @gulshan2016 EyePACS-1
     eyepacs_sensitivity = 0.975  # @gulshan2016 EyePACS-1 high-sensitivity operating point
+    eyepacs_specificity = 0.934  # @gulshan2016 EyePACS-1 specificity at that operating point
     (day_a, sens_a), (day_b, sens_b) = sorted(late.validation_sensitivity.items())
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     over_budget = (late.model_memory / req.memory_budget).to("").magnitude
+    months_to_handoff = late.handoff_day / DAYS_PER_MONTH  # the work at risk when the limit surfaces
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(sens_a > req.sensitivity_floor and sens_b > sens_a, "Validation sensitivity clears the floor and then improves.")
@@ -843,6 +846,9 @@ class DrCase:
     check(round(eyepacs_auc, 2) == 0.99, "Prose: eyepacs_auc rounds to 0.99")
     check(round(eyepacs_sensitivity * 100, 1) == 97.5, "Prose: eyepacs_sensitivity rounds to 97.5")
     check(round(100 * req.slice_sensitivity["all clinic photos"]) == 94, "Prose: 94 percent overall sensitivity")
+    check(months_to_handoff == 5, "Prose: five months of work reach the handoff")
+    check(eyepacs_specificity < eyepacs_sensitivity, "Prose: the high-sensitivity point trades away specificity")
+    check(rollout.sites > 100, "Prose: a network of hundreds of clinics")
     check(100 * req.slice_sensitivity["cataract patients"] < 80, "Prose: fall below 80 percent")
     check(upload.files_per_case >= 2, "Prose: multiple views per patient")
     check(upload.file_size >= 3 * MB, "Prose: several MB per photograph")
@@ -871,6 +877,16 @@ class DrCase:
     handoff_day_str = fmt_int(late.handoff_day)
     discovery_day_str = fmt_int(late.discovery_day)
     discard_day_str = fmt_int(late.discard_day)
+    request_day_word_str = fmt_word(late.request_day)
+    months_to_handoff_word_str = fmt_word(months_to_handoff)
+    sens_floor_gt_math = fmt_math(f">{fmt_int(100 * req.sensitivity_floor)}")
+    spec_floor_gt_math = fmt_math(f">{fmt_int(100 * req.specificity_floor)}")
+    all_photos_sens_str = fmt_int(100 * req.slice_sensitivity["all clinic photos"])
+    gulshan_images_str = fmt_int(round(gulshan_images, -3))
+    eyepacs_auc_str = fmt(eyepacs_auc, precision=2, commas=False)
+    eyepacs_sens_str = fmt(100 * eyepacs_sensitivity, precision=1, commas=False)
+    eyepacs_spec_str = fmt(100 * eyepacs_specificity, precision=1, commas=False)
+    sites_str = fmt_int(rollout.sites)
 ```
 
 Google built one of the best documented of these programs, a deep-learning model that performed at the level of ophthalmologists on curated retinal images [@gulshan2016] and that Google Health then deployed in clinics in Thailand [@beede2020human]. This screening\index{Diabetic retinopathy!case study introduction} program spans both sides of the lab-to-field gap, the difference between the curated images a model is developed on and the images clinics actually capture. Its deployment in Thai clinics exposed operational friction that the controlled validation never saw: images rejected as ungradable, retakes that added work for nurses, and screening delayed when slow clinic internet connections held up uploads to the remote grading service.[^fn-healthcare-deployment-gap]
@@ -879,7 +895,7 @@ Google built one of the best documented of these programs, a deep-learning model
 
 To put concrete numbers on each stage, our running scenario adapts that case study into a composite clinic architecture that moves inference into the clinic. Each rural clinic runs local inference on an Orin Nano-class edge board with `{python} DrCase.device_range_str` of memory shared across the operating system, camera pipeline, and clinic software, of which the clinic's IT plan reserves about `{python} DrCase.budget_str` for the model, connected over an intermittent `{python} DrCase.uplink_str` uplink. The clinical mandate requires more than `{python} DrCase.sens_floor_pct_str` sensitivity (the fraction of true disease cases flagged, whose sick-patient denominator prevents high overall accuracy on a mostly healthy population from hiding missed cases), bounded specificity (the fraction of healthy patients left unflagged, so unnecessary referrals do not overwhelm regional specialists), and a result within seconds of capture even when the uplink is down.
 
-A team that runs these stages as a line rather than a loop fails in a predictable way. Day one sets the goal: build a diabetic retinopathy screening model for rural clinics. Day `{python} DrCase.day_a_str` reaches `{python} DrCase.sens_a_pct_str` validation sensitivity; day `{python} DrCase.day_b_str` reaches `{python} DrCase.sens_b_pct_str` after a month of architecture tuning; day `{python} DrCase.handoff_day_str` hands the model to deployment engineers. On day `{python} DrCase.discovery_day_str`, deployment engineers report that the model requires `{python} DrCase.model_mem_str` of memory against the clinic device's `{python} DrCase.budget_str` reservation, and on day `{python} DrCase.discard_day_str` the team learns how much of five months of work must be redone.
+A team that runs these stages as a line rather than a loop fails in a predictable way. Day `{python} DrCase.request_day_word_str` sets the goal: build a diabetic retinopathy screening model for rural clinics. Day `{python} DrCase.day_a_str` reaches `{python} DrCase.sens_a_pct_str` validation sensitivity; day `{python} DrCase.day_b_str` reaches `{python} DrCase.sens_b_pct_str` after a month of architecture tuning; day `{python} DrCase.handoff_day_str` hands the model to deployment engineers. On day `{python} DrCase.discovery_day_str`, deployment engineers report that the model requires `{python} DrCase.model_mem_str` of memory against the clinic device's `{python} DrCase.budget_str` reservation, and on day `{python} DrCase.discard_day_str` the team learns how much of `{python} DrCase.months_to_handoff_word_str` months of work must be redone.
 
 The model's validation sensitivity and the team's machine learning skills were both strong; *the failure was a workflow failure*. Discovering the `{python} DrCase.budget_str` budget at deployment instead of propagating it into day one let each component optimize in isolation until integration rejected the result. This chapter formalizes that constraint propagation principle, quantifies where practitioner hours and rework accumulate across the loop, defines explicit stage interface contracts, and then walks through stages 1 through 6 on the DR screening system before synthesizing how systems thinking ties the loop together.
 
@@ -897,7 +913,7 @@ In the DR scenario, the in-visit requirement already ruled out cloud inference a
 
 :::
 
-For the day-`{python} DrCase.discard_day_str` model, that trace starts at the `{python} DrCase.budget_str` limit and runs back through the artifacts built without it. The input preparation and architecture must be revised, new weights trained, and the system validated again before it is repackaged. Once stage boundaries are formalized in @sec-ml-workflow-stage-interface-specification-ae3c, a worked repair schedule estimates that chain and keeps the repair separate from the work lost over the five months, which went into a model that did not fit.
+For the day-`{python} DrCase.discard_day_str` model, that trace starts at the `{python} DrCase.budget_str` limit and runs back through the artifacts built without it. The input preparation and architecture must be revised, new weights trained, and the system validated again before it is repackaged. Once stage boundaries are formalized in @sec-ml-workflow-stage-interface-specification-ae3c, a worked repair schedule estimates that chain and keeps the repair separate from the work lost over the `{python} DrCase.months_to_handoff_word_str` months, which went into a model that did not fit.
 
 Propagation runs in both directions, so the stages form a network of constraints rather than a chain. Backward propagation carries a deployment limit upstream. When rural clinic deployment reveals tight bandwidth, the team can compress images before sending them over the uplink. Lossy compression degrades input quality, however, so the training dataset must then include matching compression artifacts, or the model will meet inputs in service that differ from those it trained on, a mismatch called training-serving skew. Shifting inference entirely to the edge and transmitting only the diagnostic result relieves the uplink instead, but tightens the edge device's memory capacity and power budget. Forward propagation carries an early data decision downstream. Capturing fundus images at the resolution needed to see small hemorrhages fixes the model's input size, and with it the operation count every inference must pay on the clinic device, since a larger input image takes more operations to process. Upstream data choices and downstream machine boundaries remain physically coupled.
 
@@ -923,7 +939,7 @@ Tracing dependencies across data, trained weights, and target hardware shows whi
 
 ## Where the Hours Go: Quantifying the ML Lifecycle {#sec-ml-workflow-quantifying-ml-lifecycle-bd69}
 
-One late constraint put five months of the DR team's work at risk. Conceptual models of the ML lifecycle\index{Machine learning lifecycle!time allocation across stages} describe which stages exist, but planning a workflow requires knowing where its hours go, and that time rarely concentrates where research literature spends its pages.
+One late constraint put `{python} DrCase.months_to_handoff_word_str` months of the DR team's work at risk. Conceptual models of the ML lifecycle\index{Machine learning lifecycle!time allocation across stages} describe which stages exist, but planning a workflow requires knowing where its hours go, and that time rarely concentrates where research literature spends its pages.
 
 ```{python}
 #| echo: false
@@ -1064,12 +1080,6 @@ Wherever the hours concentrate, iteration velocity\index{Machine learning lifecy
 
 Time spent waiting on slow training runs or cumbersome validation pipelines reduces how many candidate models a team can test, and that loss is the **iteration tax**\index{Iteration tax!definition}. Over a fixed project calendar, cycle time determines whether a slower model's initial accuracy advantage outweighs a faster model's room to test hypotheses (napkin math \ref{nbk-ml-workflow-iteration-tax}).
 
-::: {.column-margin}
-![](images/svg/vol1_ml_lifecycle_margin_001.svg){width="100%" fig-alt="Two horizontal gray bars: 100 experiments for an hourly cycle and 26 for a weekly cycle, joined by a bracket labeled approximately 3.8 times."}
-
-*Over the same six months, the hourly cycle tests nearly four times as many ideas.*
-:::
-
 ```{python}
 #| echo: false
 #| label: iteration-tax-calc
@@ -1086,6 +1096,7 @@ Time spent waiting on slow training runs or cumbersome validation pipelines redu
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import hour, week
+from mlsysim.fmt import fmt_word
 
 class IterationTax:
     """
@@ -1165,8 +1176,15 @@ class IterationTax:
     small_total_capacity_str = fmt(small_total_capacity, precision=0, commas=True)
     acc_ceiling_pct_str = fmt_percent(acc_ceiling / 100, precision=0, commas=False, style='prose')
     ideas_ratio_mult_str = fmt_multiple(ideas_ratio, precision=1, commas=False)
+    ideas_ratio_word_str = fmt_word(round(ideas_ratio))  # prose says "nearly"/"about" four
     start_gap_pp_str = fmt_pp(start_gap_pp, precision=0)
 ```
+
+::: {.column-margin}
+![](images/svg/vol1_ml_lifecycle_margin_001.svg){width="100%" fig-alt="Two horizontal gray bars: 100 experiments for an hourly cycle and 26 for a weekly cycle, joined by a bracket labeled approximately 3.8 times."}
+
+*Over the same six months, the hourly cycle tests nearly `{python} IterationTax.ideas_ratio_word_str` times as many ideas.*
+:::
 
 ::: {#nbk-ml-workflow-iteration-tax .callout-notebook title="The iteration tax"}
 
@@ -1347,7 +1365,7 @@ class ConstraintPropagation:
 
 **Diagnosis**: The output contract lacks deployment paradigm selection and resource constraints (latency and memory targets). If the violation surfaces only at deployment as a trained model larger than the edge device's `{python} ConstraintPropagation.stage5_memory_mb_str` model budget, the audit must trace what relied on the missing limit. A smaller candidate may require revised input-resolution or preprocessing choices, new weights, repeated sensitivity and on-device memory tests, and a replacement deployment package. Existing raw images may remain usable; changing the candidate does not imply recollecting every image.
 
-**Repair schedule**: Suppose the repair plan preserves the raw images and labels but changes input preparation and the candidate architecture. Assume `{python} ConstraintPropagation.preparation_str` to revise preparation, `{python} ConstraintPropagation.training_str` to train new weights, `{python} ConstraintPropagation.validation_str` to repeat validation, and `{python} ConstraintPropagation.packaging_str` to package the approved result. If each task waits for the preceding artifact and the required staff and compute are available, the repair takes `{python} ConstraintPropagation.elapsed_str`. A late constraint has two costs, and this schedule prices only one. Repair time is the days just estimated, short only because the raw images and labels survive and a smaller candidate is assumed to be at hand. Wasted work is the part of those five months spent tuning a model too large for the device, and no repair recovers it.
+**Repair schedule**: Suppose the repair plan preserves the raw images and labels but changes input preparation and the candidate architecture. Assume `{python} ConstraintPropagation.preparation_str` to revise preparation, `{python} ConstraintPropagation.training_str` to train new weights, `{python} ConstraintPropagation.validation_str` to repeat validation, and `{python} ConstraintPropagation.packaging_str` to package the approved result. If each task waits for the preceding artifact and the required staff and compute are available, the repair takes `{python} ConstraintPropagation.elapsed_str`. A late constraint has two costs, and this schedule prices only one. Repair time is the days just estimated, short only because the raw images and labels survive and a smaller candidate is assumed to be at hand. Wasted work is the part of those `{python} DrCase.months_to_handoff_word_str` months spent tuning a model too large for the device, and no repair recovers it.
 
 **Systems lesson**: Stage transitions act as quality checks in the ML lifecycle. Enforcing strict output contract validation before proceeding downstream prevents expensive upstream rework and ensures data collection aligns with target deployment hardware.
 
@@ -1369,7 +1387,7 @@ Balancing the clinical, hardware, and regulatory demands hidden in that one-sent
 
 A screening model that reaches 95 percent sensitivity in a cloud notebook still fails that optimization if it needs `{python} DrCase.model_mem_str` of RAM on a clinic device with `{python} DrCase.budget_str` to spare, or if clinic staff cannot audit why it flagged a patient. To make all of those limits explicit before data collection begins, problem definition decomposes requirements into three interacting **constraint layers**\index{Constraint layer!definition}\index{Constraint layer!statistical physical operational}: statistical, physical, and operational. Rather than isolated checklists, these layers form a coupled stack where a limit in one tier narrows the choices available in the others.
 
-At the top of the stack, the statistical layer specifies target behavior over data distributions, such as achieving $>90$ percent sensitivity and $>80$ percent specificity across diverse patient demographics and camera models rather than an unweighted aggregate accuracy that conceals failure modes on minority subpopulations. Meeting that target in the field depends on the physical layer, which bounds execution within hardware limits. For rural clinics, that means running inference on local edge accelerators under tight thermal budgets and bounded memory capacity (such as `{python} DrCase.device_range_str` of shared DRAM) and returning a result during the visit without depending on intermittent network uplinks. Surrounding both is the operational layer, which governs clinical auditability, regulatory clearance, and the maintenance rules that keep the deployed system safe over time.
+At the top of the stack, the statistical layer specifies target behavior over data distributions, such as achieving `{python} DrCase.sens_floor_gt_math` percent sensitivity and `{python} DrCase.spec_floor_gt_math` percent specificity across diverse patient demographics and camera models rather than an unweighted aggregate accuracy that conceals failure modes on minority subpopulations. Meeting that target in the field depends on the physical layer, which bounds execution within hardware limits. For rural clinics, that means running inference on local edge accelerators under tight thermal budgets and bounded memory capacity (such as `{python} DrCase.device_range_str` of shared DRAM) and returning a result during the visit without depending on intermittent network uplinks. Surrounding both is the operational layer, which governs clinical auditability, regulatory clearance, and the maintenance rules that keep the deployed system safe over time.
 
 The operational layer carries physical consequences that traditional software engineering rarely encounters. In a traditional database, deleting a patient's record is a `DELETE` statement. In an ML system, model weights may encode statistical patterns learned from that record. Where law or a regulator requires removing that influence, compliance may require machine unlearning [@cao2015; @bourtoule2021], methods that remove a record's influence from trained weights with incomplete guarantees, or else retraining on the remaining data. The team must therefore budget compute for retraining runs and record which patient records trained each released model.
 
@@ -1486,7 +1504,7 @@ class HyperparameterGrid:
     formula_math = fmt_math(f"{values_per_param}^{{{n_hyperparams}}}")
 ```
 
-The DR team has on the order of $10^5$ labeled retinal images, the scale of the 128,000-image dataset in Google's study, along with a validated preprocessing pipeline and a target: more than `{python} DrCase.sens_floor_pct_str` sensitivity\index{Sensitivity!medical AI metrics} on edge hardware, returned within seconds of capture. The question is no longer *what data* to collect but *what model* to build, and that question has no answer independent of the deployment constraints already established.
+The DR team has on the order of $10^5$ labeled retinal images, the scale of the `{python} DrCase.gulshan_images_str`-image dataset in Google's study, along with a validated preprocessing pipeline and a target: more than `{python} DrCase.sens_floor_pct_str` sensitivity\index{Sensitivity!medical AI metrics} on edge hardware, returned within seconds of capture. The question is no longer *what data* to collect but *what model* to build, and that question has no answer independent of the deployment constraints already established.
 
 In iron law terms, this stage defines the operations $(\Operations)$ term, because architectural choices set the computational floor that hardware must sustain. Training is where that cost is first paid. The model learns by making repeated passes over the labeled images, adjusting its parameters slightly after each group of examples, and a single training run can occupy an accelerator for hours or weeks. Every idea the team wants to test costs at least one such run, so training systems must coordinate data ingestion, accelerator execution, and the search over training settings[^fn-hyperparameter-search-cost] without stalling execution pipelines or exhausting the compute budget before reaching clinical accuracy.
 
@@ -1509,13 +1527,13 @@ In iron law terms, this stage defines the operations $(\Operations)$ term, becau
 # │          prose.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Datasets
-from mlsysim.fmt import fmt_count
+from mlsysim.fmt import fmt_count, fmt_math
 
 class ImageNetCorpus:
     """ILSVRC-2012 (ImageNet-1k) training-set image count for the transfer-learning prose."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # No local constants: the output reads the Datasets.ImageNet registry field directly.
+    # No local constants: the outputs read Datasets.ImageNet registry fields directly.
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # No derived values: the output formats a registry field directly.
@@ -1525,15 +1543,16 @@ class ImageNetCorpus:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pretrain_images_str = fmt_count(Datasets.ImageNet.training_examples, scale="million", scale_style="word", precision=1)
+    input_res_math = fmt_math(f"{Datasets.ImageNet.image_width} \\times {Datasets.ImageNet.image_height}")
 ```
 
 Training a vision backbone from random weights on finite medical data rarely reaches specialist-level accuracy within a practical compute budget. **Transfer learning**\index{Transfer learning!definition}[^fn-transfer-learning-efficiency] addresses this constraint by starting from a backbone pretrained on a large general vision corpus, such as the ImageNet Large Scale Visual Recognition Challenge (ILSVRC) 2012 training subset of `{python} ImageNetCorpus.pretrain_images_str` labeled images [@russakovsky2015], and adapting it to the retinal task. Starting from those learned visual features can make training on the retinal images reach good accuracy in fewer training steps and generalize better than starting from random weights. The size of the benefit depends on how closely the source images resemble the target images, on which layers are reused, and on how optimization proceeds after the transfer [@yosinski2014transferable].
 
 [^fn-transfer-learning-efficiency]: **Transfer learning**\index{Transfer learning!compute efficiency}: For the same architecture, transfer learning changes how parameters are initialized and optimized, not the operations required at inference.
 
-In Google's controlled validation study [@gulshan2016], transfer learning and a labeled dataset of 128,000 images produced an AUC[^fn-auc-threshold-independence] of 0.99, with sensitivity of 97.5 percent and specificity\index{Specificity!medical AI metrics} of 93.4 percent at one operating point. The result demonstrates the potential of pretraining on general images followed by further training on retinal images under the study conditions; it does not by itself establish deployment performance. Reaching a result of this kind takes repeated training runs over the full labeled dataset, and the arithmetic cost of each run on the available hardware sets how many runs a team can afford, which is the iteration tax again in another form.
+In Google's controlled validation study [@gulshan2016], transfer learning and a labeled dataset of `{python} DrCase.gulshan_images_str` images produced an AUC[^fn-auc-threshold-independence] of `{python} DrCase.eyepacs_auc_str`, with sensitivity of `{python} DrCase.eyepacs_sens_str` percent and specificity\index{Specificity!medical AI metrics} of `{python} DrCase.eyepacs_spec_str` percent at one operating point. The result demonstrates the potential of pretraining on general images followed by further training on retinal images under the study conditions; it does not by itself establish deployment performance. Reaching a result of this kind takes repeated training runs over the full labeled dataset, and the arithmetic cost of each run on the available hardware sets how many runs a team can afford, which is the iteration tax again in another form.
 
-[^fn-auc-threshold-independence]: **AUC (area under the ROC curve)**\index{Area under the ROC curve!threshold independence}: Measures the area under the receiver operating characteristic (ROC) curve, which plots true positive rate (sensitivity) vs. false positive rate (1 minus specificity) across all classification thresholds, ranging from 0 to 1; 0.5 represents random discrimination, and values below 0.5 are possible. Unlike accuracy, AUC is threshold-independent and insensitive to class prevalence, making it a common metric for medical screening systems. The systems consequence: a model with 0.99 AUC can still produce unacceptable sensitivity at the specific operating threshold chosen for deployment, so AUC alone cannot validate deployment readiness.
+[^fn-auc-threshold-independence]: **AUC (area under the ROC curve)**\index{Area under the ROC curve!threshold independence}: Measures the area under the receiver operating characteristic (ROC) curve, which plots true positive rate (sensitivity) vs. false positive rate (1 minus specificity) across all classification thresholds, ranging from 0 to 1; 0.5 represents random discrimination, and values below 0.5 are possible. Unlike accuracy, AUC is threshold-independent and insensitive to class prevalence, making it a common metric for medical screening systems. The systems consequence: a model with `{python} DrCase.eyepacs_auc_str` AUC can still produce unacceptable sensitivity at the specific operating threshold chosen for deployment, so AUC alone cannot validate deployment readiness.
 
 Achieving high statistical accuracy on benchmark data is only the first hurdle, because edge deployment requires models to fit within strict memory allocations, execute within tight latency envelopes, and stay within thermal limits. **Ensemble learning**\index{Ensemble learning!accuracy vs. deployment trade-off} sets maximum accuracy against fit to the deployment target most sharply. Combining predictions from multiple models routinely delivers top benchmark accuracy, yet inference compute, parameter storage, and memory traffic scale directly with ensemble size. Serial execution increases latency, while parallel execution demands additional hardware concurrency, so no fixed latency multiplier follows from ensemble size alone.
 
@@ -1541,7 +1560,7 @@ The historic Netflix Prize demonstrated how ensemble complexity can block deploy
 
 ### Accuracy vs. efficiency {#sec-ml-workflow-balancing-performance-deployment-constraints-1e8e}
 
-Fitting that deployment boundary without sacrificing clinical safety is the core trade-off of model development. Because missing an active DR case risks permanent vision loss whereas misclassifying a healthy eye generates an unnecessary referral, training must optimize specialized clinical objectives[^fn-medical-metrics-ppv] rather than generic average error, maintaining $>90$ percent sensitivity and $>80$ percent specificity across patient demographics, illumination conditions, and fundus camera models.
+Fitting that deployment boundary without sacrificing clinical safety is the core trade-off of model development. Because missing an active DR case risks permanent vision loss whereas misclassifying a healthy eye generates an unnecessary referral, training must optimize specialized clinical objectives[^fn-medical-metrics-ppv] rather than generic average error, maintaining `{python} DrCase.sens_floor_gt_math` percent sensitivity and `{python} DrCase.spec_floor_gt_math` percent specificity across patient demographics, illumination conditions, and fundus camera models.
 
 [^fn-medical-metrics-ppv]: **Medical AI performance metrics**\index{Medical AI!performance metrics}: This DR scenario sets a >`{python} DrCase.sens_floor_pct_str` sensitivity target because missed referable disease can delay care and contribute to avoidable vision loss; actual acceptance criteria are product- and regulator-specific. The subtler systems trap is positive predictive value (PPV, the fraction of positive predictions that are true cases)\index{Positive predictive value!prevalence dependence}: even a high-accuracy model can have low PPV in a low-prevalence population. This prevalence dependence can require different operating thresholds across deployment sites, a constraint invisible in standard ML evaluation.
 
@@ -1549,7 +1568,7 @@ Fitting that deployment boundary without sacrificing clinical safety is the core
 ↪ The probability outputs and cross-entropy losses that standard classifiers optimize are developed in @sec-neural-computation-crossentropy-classification-loss-functions-7def.
 :::
 
-At the same time, the architecture that clears those clinical thresholds must execute within the physical deployment envelope. In this scenario, the running model must fit within the `{python} DrCase.budget_str` memory reservation on the clinic's shared 4--8 GB edge device, a budget that accommodates static weight parameters alongside input buffers, activations, and runtime execution overhead. The accelerator must also operate within the clinic edge device's low-power envelope and return each prediction within seconds.
+At the same time, the architecture that clears those clinical thresholds must execute within the physical deployment envelope. In this scenario, the running model must fit within the `{python} DrCase.budget_str` memory reservation on the clinic's shared `{python} DrCase.device_range_str` edge device, a budget that accommodates static weight parameters alongside input buffers, activations, and runtime execution overhead. The accelerator must also operate within the clinic edge device's low-power envelope and return each prediction within seconds.
 
 Balancing those memory, power, and latency pressures requires navigating the trade-offs of the iron law. For one inference, the team must shrink the bytes moved $(\DataVolume)$, which include the model's weights as well as the input image, and the arithmetic operations $(\Operations)$. Two common levers are storing each weight in fewer bits and removing parts of the model that contribute little, and after each change the team must revalidate that the smaller model preserves clinical sensitivity.[^fn-compression-iterative-workflow] The accuracy in the cited study came from a larger Inception-family network (an image-classification design with far more computation per image than MobileNetV2), so whether a mobile backbone such as MobileNetV2 keeps that sensitivity is exactly what compression and validation must show. The capture resolution needed to see small hemorrhages also raises the backbone's operation count above its figure at the default input size, so the `{python} DrCase.budget_str` budget and the latency target must be checked at that resolution.
 
@@ -1563,7 +1582,7 @@ The model that training produces is therefore a candidate, not yet the model tha
 
 ### Constraint-driven development {#sec-ml-workflow-constraintdriven-development-process-cc90}
 
-An ML engineer who downsamples retinal images to standard $224 \times 224$ ImageNet resolution to save compute will erase tiny microaneurysms before the network ever sees them. Avoiding that kind of blind spot requires domain experts (ophthalmologists in the DR case) at the table from initial exploration through final optimization to identify which lesions and image-quality details matter clinically. Pairing that clinical judgment with model design keeps architectures focused on the diagnostic signal while respecting the compute limits identified during data collection.
+An ML engineer who downsamples retinal images to standard `{python} ImageNetCorpus.input_res_math` ImageNet resolution to save compute will erase tiny microaneurysms before the network ever sees them. Avoiding that kind of blind spot requires domain experts (ophthalmologists in the DR case) at the table from initial exploration through final optimization to identify which lesions and image-quality details matter clinically. Pairing that clinical judgment with model design keeps architectures focused on the diagnostic signal while respecting the compute limits identified during data collection.
 
 Even after domain knowledge narrows the candidate space, each remaining model variant, training setting, and preprocessing choice adds training runs, so exhaustive experimentation quickly becomes expensive. This economic reality drives investments in scheduling runs so accelerators do not sit idle, reusing intermediate results instead of recomputing them, and stopping runs that are clearly not improving. Searching training settings systematically, with disciplined experiment design, reduces computation relative to exhaustive search.
 
@@ -1583,7 +1602,7 @@ Moving from exploratory runs to production requires shared Stage 2--3 data split
 
 ## Stage 4: Evaluation and Validation {#sec-ml-workflow-evaluation-validation-stage-b47d}
 
-Suppose the DR team's packaged candidate artifact matches the study's AUC of 0.99 on curated research data. The team then tests it on images from a rural clinic where a nurse with two weeks of training operates a five-year-old fundus camera, and sensitivity falls well below the `{python} DrCase.sens_floor_pct_str` target. The software executes without throwing an exception or returning an error code; the model's learned features simply encounter pixel distributions distorted by optical blur, low illumination, and variable pupil dilation that never appeared in the training distribution. High accuracy on curated test partitions does not guarantee operational reliability in production. Before deployment, a reproducible candidate artifact must pass through systematic evaluation and validation checks that verify accuracy, latency, and robustness across realistic operating conditions, turning a repeatable build into an approved release.
+Suppose the DR team's packaged candidate artifact matches the study's AUC of `{python} DrCase.eyepacs_auc_str` on curated research data. The team then tests it on images from a rural clinic where a nurse with two weeks of training operates a five-year-old fundus camera, and sensitivity falls well below the `{python} DrCase.sens_floor_pct_str` target. The software executes without throwing an exception or returning an error code; the model's learned features simply encounter pixel distributions distorted by optical blur, low illumination, and variable pupil dilation that never appeared in the training distribution. High accuracy on curated test partitions does not guarantee operational reliability in production. Before deployment, a reproducible candidate artifact must pass through systematic evaluation and validation checks that verify accuracy, latency, and robustness across realistic operating conditions, turning a repeatable build into an approved release.
 
 ::: {#dfn-ml-workflow-model-validation .callout-definition title="Model validation"}
 
@@ -1601,7 +1620,7 @@ That release decision requires more than accuracy on a held-out dataset; it comb
 
 ### Evaluation metrics and thresholds {#sec-ml-workflow-evaluation-metrics-thresholds-ca81}
 
-A trained classifier outputs a continuous probability score for each retina, but the clinic workflow needs a binary referral decision that satisfies the $>90$ percent sensitivity and $>80$ percent specificity floors set against the current referral path during problem definition. Lowering the classification threshold catches more disease (raising sensitivity) at the cost of more false-positive referrals (lowering specificity), while raising the threshold does the reverse. Neither metric alone establishes adequate clinical performance or referral capacity; that judgment also depends on disease prevalence, screening volume, and available care. Sweeping the threshold across all candidate cutoffs traces the receiver operating characteristic (ROC) curve, showing how sensitivity trades against specificity. Plotting specificity increasing left to right mirrors the horizontal axis of the standard true-positive-rate vs. false-positive-rate ROC curve so that the passing region sits at the upper right, and the first evaluation check must verify that at least one operating threshold reaches that region under the intended operating conditions.
+A trained classifier outputs a continuous probability score for each retina, but the clinic workflow needs a binary referral decision that satisfies the `{python} DrCase.sens_floor_gt_math` percent sensitivity and `{python} DrCase.spec_floor_gt_math` percent specificity floors set against the current referral path during problem definition. Lowering the classification threshold catches more disease (raising sensitivity) at the cost of more false-positive referrals (lowering specificity), while raising the threshold does the reverse. Neither metric alone establishes adequate clinical performance or referral capacity; that judgment also depends on disease prevalence, screening volume, and available care. Sweeping the threshold across all candidate cutoffs traces the receiver operating characteristic (ROC) curve, showing how sensitivity trades against specificity. Plotting specificity increasing left to right mirrors the horizontal axis of the standard true-positive-rate vs. false-positive-rate ROC curve so that the passing region sits at the upper right, and the first evaluation check must verify that at least one operating threshold reaches that region under the intended operating conditions.
 
 ::: {.column-margin}
 ![](images/svg/vol1_ml_lifecycle_margin_003.svg){width="100%" fig-alt="Plot with specificity on the horizontal axis and sensitivity on the vertical axis. A red dashed horizontal line marks sensitivity above 90% and a red dashed vertical line marks specificity above 80%; the upper-right corner beyond both lines is shaded gray and labeled Pass. An illustrative dark curve falls from high sensitivity at low specificity to low sensitivity at high specificity, and briefly passes through the Pass corner."}
@@ -1609,7 +1628,7 @@ A trained classifier outputs a continuous probability score for each retina, but
 *Sensitivity vs. specificity mirrors a standard ROC curve left to right so the passing corner sits at upper right; the illustrative curve must reach it.*
 :::
 
-Even separated into sensitivity and specificity, overall numbers can hide local failures. Stratified evaluation splits the test set across patient age brackets, chronic conditions, and clinic camera models to check whether accuracy holds across every subgroup. A DR model with 94 percent overall sensitivity may fall below 80 percent on images captured from patients with cataracts or under low clinic lighting. Those local drops stay hidden in overall averages and surface only as missed diagnoses after launch unless automated evaluation checks each subgroup slice before promoting a candidate checkpoint.
+Even separated into sensitivity and specificity, overall numbers can hide local failures. Stratified evaluation splits the test set across patient age brackets, chronic conditions, and clinic camera models to check whether accuracy holds across every subgroup. A DR model with `{python} DrCase.all_photos_sens_str` percent overall sensitivity may fall below 80 percent on images captured from patients with cataracts or under low clinic lighting. Those local drops stay hidden in overall averages and surface only as missed diagnoses after launch unless automated evaluation checks each subgroup slice before promoting a candidate checkpoint.
 
 Beyond label accuracy, evaluation must measure probability calibration\index{Calibration!release evidence}:[^fn-calibration-clinical-trust] whether a model's predicted confidence score matches how often it is actually right. Modern deep models are often poorly calibrated, reporting high confidence ($>90$ percent) even on wrong predictions or on inputs unlike their training data [@guo2017calibration]. When automated triage routes borderline cases to human specialists based on confidence cutoffs, overconfident errors send the wrong cases through without review and erode clinician trust.
 
@@ -1676,7 +1695,7 @@ An approved release manifest certifies that a model configuration passed validat
 
 ### Deployment requirements {#sec-ml-workflow-technical-operational-requirements-36ab}
 
-Committing that serving path across a 500-clinic network follows the screen-then-cost order of @sec-ml-systems-decision-framework-241f: the in-visit latency target and offline-operation requirement fixed during problem definition already rule out a cloud round trip before cost is weighed. Cost serves only as a verification check comparing upfront device capital against recurring cloud inference fees, while remembering that clinic IT labor, installation, spares, and fleet management can dominate full total cost of ownership (@sec-ml-systems-cloud-ml-tradeoffs-constraints-96ed; @sec-ml-systems-fallacies-pitfalls-3dfe).
+Committing that serving path across a `{python} DrCase.sites_str`-clinic network follows the screen-then-cost order of @sec-ml-systems-decision-framework-241f: the in-visit latency target and offline-operation requirement fixed during problem definition already rule out a cloud round trip before cost is weighed. Cost serves only as a verification check comparing upfront device capital against recurring cloud inference fees, while remembering that clinic IT labor, installation, spares, and fleet management can dominate full total cost of ownership (@sec-ml-systems-cloud-ml-tradeoffs-constraints-96ed; @sec-ml-systems-fallacies-pitfalls-3dfe).
 
 Once edge hardware is provisioned inside the clinic, host integration extends these physical budgets to the software interfaces of existing clinical infrastructure, where the inference runtime exchanges data with hospital information systems (HIS) to ingest patient records and record diagnostic output. Because prediction scores do not automatically provide reliable uncertainty estimates, their interpretation must be evaluated on representative data before an interface contract uses them to route decisions. This contract specifies which classifications trigger automated referrals and which demand physician review, including how rejected or low-quality inputs are handled, so a confidence threshold cannot be evaluated in isolation from the downstream workflow it triggers.
 
@@ -1684,7 +1703,7 @@ Privacy rules also shape what happens to data after deployment. Data protection 
 
 ### Pilot to full deployment {#sec-ml-workflow-scaling-deployment-pilot-production-b3b2}
 
-Even after each clinic's hardware, HIS contract, and privacy rules are satisfied, shipping a new screening model to 500 clinics at once would turn any undiscovered camera mismatch or schema bug into a network-wide outage. Production rollout therefore proceeds in stages to contain failures as the environment widens. Offline replay and synthetic test harnesses first verify schema contracts and concurrency limits without risking patient safety. Pilot deployments in a handful of clinics then expose the serving stack to real-world conditions absent from laboratory benchmarks: optical distortion across camera models, sensor noise under uneven clinic lighting, and differences in how staff position patients. Full-scale rollout broadens exposure to rare anatomical variations and uncommon pathologies. Catching those shifts requires continuous runtime monitoring rather than assuming validation distributions hold forever.
+Even after each clinic's hardware, HIS contract, and privacy rules are satisfied, shipping a new screening model to `{python} DrCase.sites_str` clinics at once would turn any undiscovered camera mismatch or schema bug into a network-wide outage. Production rollout therefore proceeds in stages to contain failures as the environment widens. Offline replay and synthetic test harnesses first verify schema contracts and concurrency limits without risking patient safety. Pilot deployments in a handful of clinics then expose the serving stack to real-world conditions absent from laboratory benchmarks: optical distortion across camera models, sensor noise under uneven clinic lighting, and differences in how staff position patients. Full-scale rollout broadens exposure to rare anatomical variations and uncommon pathologies. Catching those shifts requires continuous runtime monitoring rather than assuming validation distributions hold forever.
 
 Scaling across hundreds of remote clinics brings hardware diversity and tight network limits across the fleet. Differences in local camera optics shift pixel distributions before inference even begins, requiring on-device input checks that reject out-of-spec captures on the spot. At the same time, narrow wide-area bandwidth\index{Edge deployment!bandwidth constraints} rules out continuous weight updates or streaming high-resolution telemetry back to a central cluster. Clinic edge devices must instead run on their own, logging metrics locally and syncing state during scheduled maintenance windows.
 
@@ -1956,10 +1975,45 @@ Explaining coupled behavior of this kind requires **systems thinking**\index{Sys
 
 A misconfigured clinic camera is visible within minutes, whereas a demographic shift that calls for expanded training data takes months of specialist labels to establish reliably, so an ML system cannot run all of its feedback loops\index{Feedback Loop!multi-scale temporal structure} on a single clock. One illustrative operating plan for the DR scenario uses minute-level checks to catch a misconfigured camera before it produces a shift's worth of unusable images, followed by daily reviews of proxy shifts such as referral-rate, confidence, rejection-rate, or site-specific camera changes. Once ground truth is available, weekly reviews aggregate labeled accuracy statistics and drift tests, while monthly and quarterly reviews examine population coverage and whether the architecture still meets clinical needs. Actual cadences depend on label delay, product risk, traffic, and the cost of acting on each signal.
 
+```{python}
+#| echo: false
+#| label: feedback-timescales-span
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FEEDBACK TIMESCALES SPAN
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Margin figure of monitoring loops, minute to quarter.
+# │
+# │ Goal:    State how many orders of magnitude separate the fastest and slowest
+# │          feedback loops.
+# │ Show:    The span in words ("five orders of magnitude").
+# │ How:     log10 of a quarter (three 30-day months) over one minute.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.core.units import DAYS_PER_MONTH, SEC_PER_DAY, SECONDS_PER_MINUTE
+from mlsysim.fmt import check, fmt_word
+
+class FeedbackTimescales:
+    """Orders of magnitude between the minute and quarter feedback loops."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    months_per_quarter = 3
+    fastest_loop_s = SECONDS_PER_MINUTE  # camera misconfiguration, caught in minutes
+    slowest_loop_s = months_per_quarter * DAYS_PER_MONTH * SEC_PER_DAY  # quarterly retraining
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    span_orders = math.log10(slowest_loop_s / fastest_loop_s)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(span_orders) == 5, f"Caption says five orders of magnitude, got {span_orders:.2f}.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    span_orders_word_str = fmt_word(round(span_orders))  # 5.11 rounds to five
+```
+
 ::: {.column-margin}
 ![](images/svg/ml_lifecycle_feedback_timescales.svg){width="100%" fig-alt="Vertical ladder of five gray bars on a log scale, longest at top: quarter, month, week, day, minute, spanning about five orders of magnitude in duration."}
 
-*Monitoring loops span minutes to quarters, five orders of magnitude.*
+*Monitoring loops span minutes to quarters, `{python} FeedbackTimescales.span_orders_word_str` orders of magnitude.*
 :::
 
 Each cadence matches how long its signal takes to become trustworthy and how expensive its remedy is to run. Reacting to short-term variance with a slow-cadence remedy causes pipeline thrashing, such as retraining the model on a transient one-day referral spike, while reacting too slowly to a sustained shift lets silent accuracy decay persist. Separating feedback by timescale still leaves a spatial blind spot, however, when a failure is too sparse at any single clinic or stage to trigger a local alert.
@@ -2051,7 +2105,7 @@ The loop keeps turning after deployment. A model that passed validation can lose
 * **The lifecycle is a loop, not a checklist**: Because an ML system's behavior is learned from data, it can degrade while the code stays fixed, so production feedback is what makes the data and model pipelines a system. Monitoring, validation, and retraining send lessons from deployment back into collection, labeling, architecture, and infrastructure decisions.
 * **Late constraints can increase rework**: A deployment limit discovered late may invalidate preprocessing, weights, validation evidence, and integration work. Trace those dependencies and estimate the required tasks to bound the correction effort and delay.
 * **Accuracy is not deployment readiness**: A model can clear its offline accuracy target and still fail on latency, memory, subgroup sensitivity, calibration, or an unreproducible environment. Validation is a multi-dimensional check whose release manifest records evidence for one specific configuration.
-* **Iteration velocity expands search opportunity**: Under the worked assumptions, a lightweight model starting `{python} IterationTax.start_gap_pp_str` behind ends near the same ceiling as the large model while testing about four times as many ideas. Workflow speed buys search breadth rather than guaranteed model quality.
+* **Iteration velocity expands search opportunity**: Under the worked assumptions, a lightweight model starting `{python} IterationTax.start_gap_pp_str` behind ends near the same ceiling as the large model while testing about `{python} IterationTax.ideas_ratio_word_str` times as many ideas. Workflow speed buys search breadth rather than guaranteed model quality.
 * **Interfaces make feedback actionable**: Stage contracts define inputs, outputs, and quality invariants so that data, model, and deployment teams can detect violations before integration. Without explicit contracts, each stage can optimize locally while the system fails globally.
 * **Production speaks on different clocks**: Real-time inference monitoring, batch update reviews, and quarterly architectural reviews answer different failure modes. Treating all feedback as one loop either reacts too slowly to drift or churns expensive workflows without signal.
 * **Workflow carries constraints through time**: Problem definition records targets, data collection shapes evidence and byte volume, model development changes operations and reuse, deployment realizes the complete serving path, and monitoring sends violations back into review. The lifecycle is data-algorithm-machine coupling unfolding over time.

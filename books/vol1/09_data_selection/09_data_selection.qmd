@@ -66,24 +66,6 @@ Training pays to acquire, label, score, move, and process examples even though t
 
 ## The Data Wall {#sec-data-selection-data-selection-fundamentals-e839}
 
-Every example a training run processes costs the same forward pass, backward pass, and optimizer update, whether it teaches the model something new or repeats what the model already knows. A duplicated image, a mislabeled record, and a rare boundary case cost the same arithmetic while contributing very different learning signals. @Sec-model-training made each of those steps as cheap as one machine allows and accounted for a whole run as roughly $6\Parameters\DatasetSize$ floating-point operations for $\Parameters$ parameters and $\DatasetSize$ tokens. Once each step is cheap, the next saving lies upstream, in choosing which examples deserve a step at all. This waste becomes acute at the **data wall**\index{Data wall!definition}, the point at which the compute available for training grows faster than the supply of novel, high-quality examples to spend it on.[^fn-data-wall-scaling]
-
-::: {.column-margin}
-![](images/svg/data_selection_scaling_saturation.svg){width="100%" fig-alt="Two trend lines labeled compute and data diverge, opening a red-shaded gap labeled wall."}
-
-*Compute outruns high-quality data supply; the widening gap is the data wall.*
-:::
-
-Scaling laws\index{Scaling laws!data-compute asymmetry}[^fn-scaling-laws-origin] [@kaplan2020scaling; @hoffmann2022chinchilla] quantify how model performance improves with dataset size, and teams have responded by collecting ever larger corpora, yet accelerator capacity expands faster than human-generated text and expert annotations. Much of the accessible public web has already been incorporated into large training sets, and specialist labeling grows slowly. @Sec-data-engineering compared reported training-data scales, and @fig-running-out-of-human-data places selected language-model token totals against a fixed 2024 estimate of the effective stock of public text. Their fitted intersection is a constraint scenario, not a forecast of when unique text will run out. That is the wall at frontier scale, on fleets far larger than one machine, and it shifts engineering effort from collecting everything available to extracting more learning signal from each stored and processed sample.
-
-[^fn-scaling-laws-origin]: **Scaling laws**\index{Scaling laws!power-law origin}: Jared Kaplan and colleagues at Johns Hopkins and OpenAI empirically demonstrated in 2020 that language model loss follows power-law relationships with model size, dataset size, and compute budget over the regimes they studied [@kaplan2020scaling]. Their fitted data exponent was approximately $\DataScalingExponent = 0.095$ in $\LossFunction \propto \DataScalingLossFactor$. The value is not universal, but the diminishing-return shape makes it possible to reason about when selection becomes more cost-effective than collection.
-
-[^fn-data-wall-scaling]: **Data wall**\index{Data wall!scaling constraint}: Unlike compute (which scales with capital expenditure) or algorithms (which improve through research), the stock of high-quality human-generated text grows slowly; Epoch AI's updated projections estimated that, under the paper's modeled consumption assumptions, models could use datasets roughly equal in size to the stock of public human-generated text between 2026 and 2032 [@villalobos2024will]. The point for systems design is not a fixed calendar deadline; it is that data can become a supply constraint rather than merely an economic one. The wall does not change how many operations $(\Operations)$ a run performs. It lowers the learning each of those operations yields, because once quality data runs short, additional compute spent on repeated or weaker data yields diminishing accuracy regardless of hardware throughput.
-
-::: {.column-margin .margin-pointer}
-↩ GPT-2, the bandwidth-bound lighthouse for decoder-only language models, is established in @sec-network-architectures-inference-memory-bandwidth-wall-98d1.
-:::
-
 ```{python}
 #| echo: false
 #| label: gpt2-data-wall-calc
@@ -106,12 +88,30 @@ Scaling laws\index{Scaling laws!data-compute asymmetry}[^fn-scaling-laws-origin]
 from mlsysim import Models, Hardware, Literature, Scenarios
 from mlsysim.engine import calibration
 from mlsysim.core.units import GB, byte, count, param, flop, second, day, kWh, joule
-from mlsysim.fmt import check, fmt_count, fmt_memory, fmt_multiple, fmt_percent, fmt_sci_flops, fmt_time, fmt_energy, fmt_ratio
+from mlsysim.fmt import (
+    check,
+    fmt_count,
+    fmt_memory,
+    fmt_multiple,
+    fmt_percent,
+    fmt_sci_flops,
+    fmt_time,
+    fmt_energy,
+    fmt_ratio,
+    fmt_word,
+    fmt_math,
+    fmt_int,
+    fmt,
+)
 
 class GPT2DataWall:
     """GPT-2 XL on one eight-accelerator machine: compute outruns its own corpus."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    compute_constant = Literature.Chinchilla.ComputeConstant
+    data_exponent = Literature.KaplanScalingLaws.single_variable_fits["data"]["alpha"]
+    chinchilla = Models.Language.Chinchilla_70B
+    gopher = Models.Language.Gopher_280B
     # Scenarios.Gpt2XlWebTextCorpus: WebText at about 4 bytes per token, the
     # run's estimated FLOPs at six FLOPs per parameter per token, and one
     # eight-H100 machine at the reference MFU (the training chapter's GPT-2 run).
@@ -126,6 +126,9 @@ class GPT2DataWall:
     node_accelerators = run.accelerators
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    chinchilla_params_b = chinchilla.parameters.to("param").magnitude / 1e9
+    chinchilla_tokens_t = chinchilla.training_tokens.to("count").magnitude / 1e12
+    gopher_params_b = gopher.parameters.to("param").magnitude / 1e9
     unique_tokens = run.unique_tokens
     optimal_tokens = run.optimal_tokens
     shortfall = run.shortfall
@@ -136,6 +139,10 @@ class GPT2DataWall:
     node_energy = run.run_energy
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(compute_constant == run.flops_per_param_token, "Prose: the training estimate uses the Chinchilla coefficient")
+    check(data_exponent == 0.095, "Prose: Kaplan data exponent is 0.095")
+    check(chinchilla_params_b == 70 and chinchilla_tokens_t == 1.4, "Prose: Chinchilla has 70 billion parameters and 1.4 trillion training tokens")
+    check(gopher_params_b == 280, "Prose: Gopher has 280 billion parameters")
     check(9.5 < unique_tokens.magnitude / 1e9 < 10.5, f"Prose says about 10 billion unique tokens, got {unique_tokens}.")
     check(2.9 < shortfall < 3.1, f"Prose says the fitted balance asks for 3x WebText, got {shortfall:.2f}.")
     check(16 < corpus_passes < 17.5, f"Prose says about 17 passes over WebText, got {corpus_passes:.1f}.")
@@ -146,6 +153,13 @@ class GPT2DataWall:
     check(node_accelerators == 8, "Prose: eight H100s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    flops_word_str = fmt_word(compute_constant)
+    node_accelerators_word_str = fmt_word(node_accelerators)
+    training_cost_math = fmt_math(rf"{fmt_int(compute_constant)}\Parameters\DatasetSize")
+    data_exponent_math = fmt_math(rf"\DataScalingExponent = {fmt(data_exponent, precision=3, commas=False)}")
+    chinchilla_params_b_str = fmt_int(chinchilla_params_b)
+    chinchilla_tokens_t_str = fmt(chinchilla_tokens_t, precision=1, commas=False)
+    gopher_params_b_str = fmt_int(gopher_params_b)
     corpus_gb_str = fmt_memory(corpus_bytes, unit=GB, precision=0)
     bytes_per_token_str = fmt_count(bytes_per_token.magnitude, precision=0, commas=False)
     params_str = fmt_count(gpt2.parameters.to(param).magnitude, scale='B', precision=1, scale_style='word')
@@ -163,9 +177,27 @@ class GPT2DataWall:
     node_energy_kwh_str = fmt_energy(round(node_energy.to(kWh).magnitude, -1) * kWh, unit=kWh, precision=0, commas=True)
 ```
 
+Every example a training run processes costs the same forward pass, backward pass, and optimizer update, whether it teaches the model something new or repeats what the model already knows. A duplicated image, a mislabeled record, and a rare boundary case cost the same arithmetic while contributing very different learning signals. @Sec-model-training made each of those steps as cheap as one machine allows and accounted for a whole run as roughly `{python} GPT2DataWall.training_cost_math` floating-point operations for $\Parameters$ parameters and $\DatasetSize$ tokens. Once each step is cheap, the next saving lies upstream, in choosing which examples deserve a step at all. This waste becomes acute at the **data wall**\index{Data wall!definition}, the point at which the compute available for training grows faster than the supply of novel, high-quality examples to spend it on.[^fn-data-wall-scaling]
+
+::: {.column-margin}
+![](images/svg/data_selection_scaling_saturation.svg){width="100%" fig-alt="Two trend lines labeled compute and data diverge, opening a red-shaded gap labeled wall."}
+
+*Compute outruns high-quality data supply; the widening gap is the data wall.*
+:::
+
+Scaling laws\index{Scaling laws!data-compute asymmetry}[^fn-scaling-laws-origin] [@kaplan2020scaling; @hoffmann2022chinchilla] quantify how model performance improves with dataset size, and teams have responded by collecting ever larger corpora, yet accelerator capacity expands faster than human-generated text and expert annotations. Much of the accessible public web has already been incorporated into large training sets, and specialist labeling grows slowly. @Sec-data-engineering compared reported training-data scales, and @fig-running-out-of-human-data places selected language-model token totals against a fixed 2024 estimate of the effective stock of public text. Their fitted intersection is a constraint scenario, not a forecast of when unique text will run out. That is the wall at frontier scale, on fleets far larger than one machine, and it shifts engineering effort from collecting everything available to extracting more learning signal from each stored and processed sample.
+
+[^fn-scaling-laws-origin]: **Scaling laws**\index{Scaling laws!power-law origin}: Jared Kaplan and colleagues at Johns Hopkins and OpenAI empirically demonstrated in 2020 that language model loss follows power-law relationships with model size, dataset size, and compute budget over the regimes they studied [@kaplan2020scaling]. Their fitted data exponent was approximately `{python} GPT2DataWall.data_exponent_math` in $\LossFunction \propto \DataScalingLossFactor$. The value is not universal, but the diminishing-return shape makes it possible to reason about when selection becomes more cost-effective than collection.
+
+[^fn-data-wall-scaling]: **Data wall**\index{Data wall!scaling constraint}: Unlike compute (which scales with capital expenditure) or algorithms (which improve through research), the stock of high-quality human-generated text grows slowly; Epoch AI's updated projections estimated that, under the paper's modeled consumption assumptions, models could use datasets roughly equal in size to the stock of public human-generated text between 2026 and 2032 [@villalobos2024will]. The point for systems design is not a fixed calendar deadline; it is that data can become a supply constraint rather than merely an economic one. The wall does not change how many operations $(\Operations)$ a run performs. It lowers the learning each of those operations yields, because once quality data runs short, additional compute spent on repeated or weaker data yields diminishing accuracy regardless of hardware throughput.
+
+::: {.column-margin .margin-pointer}
+↩ GPT-2, the bandwidth-bound lighthouse for decoder-only language models, is established in @sec-network-architectures-inference-memory-bandwidth-wall-98d1.
+:::
+
 The full GPT-2 XL\index{GPT-2!data selection} run that @sec-model-training costed shows the same wall on a single machine. WebText, GPT-2's training corpus [@radford2019language], holds `{python} GPT2DataWall.corpus_gb_str` of text, about `{python} GPT2DataWall.unique_tokens_str` tokens at roughly `{python} GPT2DataWall.bytes_per_token_str` bytes per token. The compute-optimal balance fitted by the Chinchilla study, about `{python} GPT2DataWall.tokens_per_param_opt_str` training tokens per parameter (developed in @sec-data-selection-computeoptimal-frontier-24ba), gives a target of `{python} GPT2DataWall.optimal_tokens_str` training tokens for GPT-2's `{python} GPT2DataWall.params_str` parameters. Meeting that target in one pass would require `{python} GPT2DataWall.shortfall_mult_str` as much text as WebText holds.
 
-At six FLOPs per parameter per token, the estimated training budget of `{python} GPT2DataWall.training_flops_str` corresponds to about `{python} GPT2DataWall.tokens_processed_str` token presentations, equivalent to roughly `{python} GPT2DataWall.corpus_passes_str` passes through WebText. This chapter places the same run on one machine with `{python} GPT2DataWall.node_accelerators_str` H100 accelerators running at `{python} GPT2DataWall.mfu_pct_str` model FLOPs utilization (MFU), the fraction of peak arithmetic a training run actually delivers (definition \ref{dfn-training-model-flops-utilization-mfu}), where it completes that budget in about `{python} GPT2DataWall.node_days_str` and `{python} GPT2DataWall.node_energy_kwh_str` of accelerator energy.
+At `{python} GPT2DataWall.flops_word_str` FLOPs per parameter per token, the estimated training budget of `{python} GPT2DataWall.training_flops_str` corresponds to about `{python} GPT2DataWall.tokens_processed_str` token presentations, equivalent to roughly `{python} GPT2DataWall.corpus_passes_str` passes through WebText. This chapter places the same run on one machine with `{python} GPT2DataWall.node_accelerators_str` H100 accelerators running at `{python} GPT2DataWall.mfu_pct_str` model FLOPs utilization (MFU), the fraction of peak arithmetic a training run actually delivers (definition \ref{dfn-training-model-flops-utilization-mfu}), where it completes that budget in about `{python} GPT2DataWall.node_days_str` and `{python} GPT2DataWall.node_energy_kwh_str` of accelerator energy.
 
 Less than a week of one machine's compute therefore passes over the whole corpus many times. An engineering team in that position can repeat epochs over the same text, where gradient updates on familiar tokens yield diminishing loss reductions, or it can lower quality thresholds to admit uncurated web text, where noisy and misaligned tokens degrade downstream evaluation. Instead of accepting either penalty, the team can invest in data selection (refining quality filters, constructing difficulty curricula, and synthesizing missing edge cases) to raise the learning return per FLOP.
 
@@ -239,7 +271,7 @@ class IronLawSavings:
     factor_hw_mult_str = fmt_multiple(round(factor_hw), precision=0, commas=False)
 ```
 
-Holding epoch count, batch size, and per-sample work fixed, a `{python} IronLawSavings.dataset_reduction_pct_str` reduction in dataset size directly halves the required forward passes, backward passes, and gradient updates. For the GPT-2 run above, a cut that removes repeated and weak tokens rather than unique, useful ones would halve both the `{python} GPT2DataWall.node_days_str` on one eight-H100 machine and the `{python} GPT2DataWall.node_energy_kwh_str` of accelerator energy, provided quality holds and the training schedule does not compensate by adding optimization steps.
+Holding epoch count, batch size, and per-sample work fixed, a `{python} IronLawSavings.dataset_reduction_pct_str` reduction in dataset size directly halves the required forward passes, backward passes, and gradient updates. For the GPT-2 run above, a cut that removes repeated and weak tokens rather than unique, useful ones would halve both the `{python} GPT2DataWall.node_days_str` on one `{python} GPT2DataWall.node_accelerators_word_str`-H100 machine and the `{python} GPT2DataWall.node_energy_kwh_str` of accelerator energy, provided quality holds and the training schedule does not compensate by adding optimization steps.
 
 When data selection is combined with model compression and hardware acceleration, those reductions compound\index{Iron law of ML systems!multiplicative savings from data selection} across the multiplicative D·A·M form of the iron law (@eq-intro-dam-iron-law). Data selection reduces $\text{Samples/Task}$ before downstream stages execute it, model-level optimizations reduce $\text{FLOPs/Sample}$, and machine-level optimizations reduce $\text{Seconds/FLOP}$. A `{python} IronLawSavings.factor_data_mult_str` reduction in dataset size paired with `{python} IronLawSavings.factor_model_mult_str` fewer operations per sample and `{python} IronLawSavings.factor_hw_mult_str` higher effective machine throughput yields an `{python} IronLawSavings.combined_factor_mult_str` reduction in run time because each axis divides the work or time the next axis sees. Unpacking the machine factor into the three physical terms of @eq-intro-iron-law ($\Time = \frac{\DataVolume}{\Bandwidth} + \frac{\Operations}{\PeakRate \cdot \EfficiencyHw} + \Latency$) states when that full product holds: once the loader skips discarded records, each removed step drops its bytes, its arithmetic, and its launch overhead together, whereas algorithmic and hardware speedups accelerate the remaining steps only when they shrink whichever physical term dominates.
 
@@ -663,7 +695,7 @@ Discarding unique, useful tokens when the model is already starved for them hurt
 
 The Chinchilla study\index{Chinchilla!compute-optimal training}[^fn-chinchilla-scaling-law] [@hoffmann2022chinchilla] fit a compute-optimal balance between model size and training data within its experimental regime. Allocations on either side of that fitted balance used the study's compute budget less effectively. The optimal balance defines a **compute-optimal frontier**\index{Compute-optimal frontier!Chinchilla scaling laws}: the best achievable performance at each compute budget when data and model size are properly balanced. Plotted over normalized training compute, the frontier separates the optimal operating envelope from the misallocated runs in the suboptimal region below it (@fig-compute-optimal-frontier). A run is *data-starved* when it trains on too few unique, useful tokens for its parameter count, so its tokens-per-parameter ratio sits well under the fitted balance, and the same compute would yield more accuracy with more or better data. A run is *compute-starved* in the opposite case, when it holds more useful data than its compute budget lets it train on. Balanced for its budget, such a run can already sit on the frontier, where more data cannot lift it; only more training compute raises its accuracy, by moving it along the frontier to a larger budget.
 
-[^fn-chinchilla-scaling-law]: **Chinchilla**\index{Chinchilla!compute-optimal scaling}: Chinchilla is a 70-billion-parameter language model trained on 1.4 trillion tokens. In the experiments reported by @hoffmann2022chinchilla, it outperformed the larger Gopher (280 billion parameters), trained with the same compute budget, as well as GPT-3, on most evaluated tasks. The fitted compute-optimal allocation scaled parameters and tokens at roughly equal rates within the study's experimental regime; it is not a universal prescription for every architecture, dataset, or training recipe.
+[^fn-chinchilla-scaling-law]: **Chinchilla**\index{Chinchilla!compute-optimal scaling}: Chinchilla is a `{python} GPT2DataWall.chinchilla_params_b_str`-billion-parameter language model trained on `{python} GPT2DataWall.chinchilla_tokens_t_str` trillion tokens. In the experiments reported by @hoffmann2022chinchilla, it outperformed the larger Gopher (`{python} GPT2DataWall.gopher_params_b_str` billion parameters), trained with the same compute budget, as well as GPT-3, on most evaluated tasks. The fitted compute-optimal allocation scaled parameters and tokens at roughly equal rates within the study's experimental regime; it is not a universal prescription for every architecture, dataset, or training recipe.
 
 ::: {#fig-compute-optimal-frontier fig-env="figure" fig-pos="H" fig-cap="**Illustrative Compute-Optimal Frontier**: The green curve is a conceptual frontier over normalized compute, not a fitted result from Chinchilla. The data-starved point below it illustrates an allocation that a controlled model-size and token-count sweep might identify as data-limited; the compute-starved point already lies on the frontier and gains accuracy only by moving along it to a larger budget." fig-alt="Semi-log plot with normalized training compute from 10^0 to 10^3 on the logarithmic x-axis and model performance from 50 to 100 on the y-axis. A green compute-optimal frontier bounds a gray-shaded suboptimal region. An orange Data-starved point below the curve has a dashed arrow up to the curve labeled Better data selection; a red Compute-starved point on the curve at low compute has a dashed arrow along the curve labeled More training compute; a violet Optimal point lies on the curve."}
 
@@ -854,7 +886,7 @@ class ChinchillaDiagnostic:
 
 #### Interpreting the Chinchilla result {.unnumbered}
 
-Within the fitted Chinchilla regime, compute-optimal model parameters and training tokens grew at roughly equal rates.[^fn-chinchilla-token-ratio] Training a dense transformer costs approximately $6\Parameters\DatasetSize$ FLOPs for $\Parameters$ parameters and $\DatasetSize$ tokens, the forward-plus-backward accounting derived for the GPT-2 lighthouse in @sec-model-training-iron-law-training-performance-a53f. Under an equal scaling regime where parameters and tokens grow proportionally ($\Parameters \propto \DatasetSize$), total compute scales quadratically ($\Operations \propto \DatasetSize^2$), directly implying that optimal token count scales as the square root of the compute budget ($\ComputeOptimalTokenCount \propto \sqrt{\Operations}$). Doubling compute therefore corresponds to about $\sqrt{2} - 1$, or `{python} ChinchillaDiagnostic.doubling_token_growth_pct_str`, more tokens under those assumptions. The study's fitted balance, commonly quoted as about `{python} ChinchillaDiagnostic.tokens_per_param_opt_str` tokens per parameter, is the reference value for the diagnostic that follows, not a universal optimum.
+Within the fitted Chinchilla regime, compute-optimal model parameters and training tokens grew at roughly equal rates.[^fn-chinchilla-token-ratio] Training a dense transformer costs approximately `{python} GPT2DataWall.training_cost_math` FLOPs for $\Parameters$ parameters and $\DatasetSize$ tokens, the forward-plus-backward accounting derived for the GPT-2 lighthouse in @sec-model-training-iron-law-training-performance-a53f. Under an equal scaling regime where parameters and tokens grow proportionally ($\Parameters \propto \DatasetSize$), total compute scales quadratically ($\Operations \propto \DatasetSize^2$), directly implying that optimal token count scales as the square root of the compute budget ($\ComputeOptimalTokenCount \propto \sqrt{\Operations}$). Doubling compute therefore corresponds to about $\sqrt{2} - 1$, or `{python} ChinchillaDiagnostic.doubling_token_growth_pct_str`, more tokens under those assumptions. The study's fitted balance, commonly quoted as about `{python} ChinchillaDiagnostic.tokens_per_param_opt_str` tokens per parameter, is the reference value for the diagnostic that follows, not a universal optimum.
 
 GPT-2 sits well short of that reference. One pass through WebText supplies about `{python} GPT2DataWall.tokens_per_param_have_str` tokens per parameter, a third of the fitted balance. The estimated compute budget corresponds to about `{python} GPT2DataWall.corpus_passes_str` such passes (@sec-data-selection-data-selection-fundamentals-e839). Repetition keeps the arithmetic budget but not the learning per FLOP, which is the regime where better tokens, rather than more compute, move the run toward the compute-optimal frontier.
 
@@ -1088,9 +1120,90 @@ class SelectionInequalityCalc:
     mfu_pct_str = fmt_percent(round(mfu, 2), precision=0, style='prose')
 ```
 
+```{python}
+#| echo: false
+#| label: fp-fallacy-calc
+
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FALLACIES CALCULATIONS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Fallacies and Pitfalls section — fallacy prose below
+# │
+# │ Goal: Quantitative backing for data-selection fallacies.
+# │ Show: Diminishing returns, synthetic collapse, scale ROI, benchmark transfer.
+# │ How: Pre-compute comparative stats for accuracy and cost scenarios.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import USD, count
+from mlsysim.core.units import GiB, GB
+from mlsysim.fmt import fmt_percent, fmt, fmt_pp, check, fmt_count, fmt_usd, fmt_multiple, fmt_word, fmt_int, fmt_memory
+
+class FpFallacyCalc:
+    """Quantitative backing for Fallacies in the F&P section."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    pile_size = 825 * GiB  # @gao2020pile reported binary corpus size
+    # Scenarios.TenfoldDataFourPoints: ten times the data for about four points.
+    scaling = Scenarios.TenfoldDataFourPoints
+    data_1m_count = scaling.base_examples
+    data_10m_count = scaling.scaled_examples
+    acc_gain_10x_pp = scaling.accuracy_gain
+    curated_sample_count = 100_000 * count
+    raw_sample_count = 1_000_000 * count
+    curated_accuracy_pct = 92.0  # scenario assumption: illustrative accuracy on the curated 100K set
+    raw_accuracy_pct = 88.0  # scenario assumption: illustrative accuracy on the raw 1M set
+    # Illustrative model collapse (constructed, not measured): generation-1 and generation-5
+    # accuracy for recursive synthetic-only training, after the trend Shumailov et al. (2024) report.
+    synthetic_gen1_acc_pct = 95.0  # scenario assumption
+    synthetic_gen5_acc_pct = 78.0  # scenario assumption
+    synthetic_generations = 5  # assumption for the recursive training example
+    imagenet_prototype_cut = 0.20  # @ganguli2022 ImageNet-1K
+    cifar_el2n_cut = 0.5  # @paul2021deep CIFAR-10
+    autoaugment_search_gpu_hours = 15000  # @cubuk2019 Table 1, ImageNet
+    training_run_cost = 100_000_000 * USD  # scenario assumption: large-scale training run
+    efficiency_gain_pct_value = 10  # scenario assumption: efficiency gain from selection
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    curated_cost_ratio_value = (raw_sample_count / curated_sample_count).to("").magnitude
+    data_scale_value = scaling.scale
+    synthetic_acc_drop_pp = synthetic_gen1_acc_pct - synthetic_gen5_acc_pct
+    savings = training_run_cost * efficiency_gain_pct_value / 100
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(pile_size.to("GB").magnitude) == 886, "Prose: The Pile occupies approximately 886 GB")
+    check(curated_accuracy_pct > raw_accuracy_pct, "Curated small dataset must outperform raw large dataset.")
+    check(abs(synthetic_acc_drop_pp - 17.0) < 0.1, f"Expected 17 pp accuracy drop, got {synthetic_acc_drop_pp}")
+    check(abs(data_scale_value - 10) < 1e-9, f"Prose says the dataset scales tenfold, got {data_scale_value}.")
+    check(0 < acc_gain_10x_pp < 10, "Prose: small single-digit point gain")
+    check(synthetic_generations == 5, "Prose: five generations")
+    check(round(synthetic_gen1_acc_pct) == 95, "Prose: initial accuracy 95 percent")
+    check(round(synthetic_gen5_acc_pct) == 78, "Prose: final accuracy 78 percent")
+    check(cifar_el2n_cut == 0.5, "Prose: half of CIFAR-10")
+    check(round(100 * imagenet_prototype_cut) == 20, "Prose: ImageNet cut 20 percent")
+    check(autoaugment_search_gpu_hours == 15000, "RandAugment footnote: AutoAugment search took 15,000 GPU-hours")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    scale_word_str = fmt_word(data_scale_value)
+    generations_word_str = fmt_word(synthetic_generations)
+    prototype_cut_pct_str = fmt_percent(imagenet_prototype_cut, precision=0, style="prose")
+    search_gpu_hours_str = fmt_int(autoaugment_search_gpu_hours)
+    pile_gb_str = fmt_memory(round(pile_size.to("GB").magnitude) * GB, unit=GB, precision=0)
+    data_1m_str = fmt_count(data_1m_count, scale='M')
+    data_10m_str = fmt_count(data_10m_count, scale='M')
+    acc_gain_10x_str = fmt_pp(acc_gain_10x_pp, precision=0)
+    synthetic_gen1_acc_pct_str = fmt_percent(synthetic_gen1_acc_pct / 100, precision=0, commas=False, style='prose')
+    synthetic_gen5_acc_pct_str = fmt_percent(synthetic_gen5_acc_pct / 100, precision=0, commas=False, style='prose')
+    synthetic_acc_drop_pp_str = fmt_pp(synthetic_acc_drop_pp, precision=0, commas=False, attributive=True)
+    training_run_cost_usd_str = fmt_usd(training_run_cost, precision=0, commas=False, scale='M')
+    efficiency_gain_pct_str = fmt_percent(efficiency_gain_pct_value / 100, precision=0, commas=False, style='prose')
+    savings_usd_str = fmt_usd(savings, precision=0, commas=False, scale='M')
+    data_scale_mult_str = fmt_multiple(data_scale_value, precision=0)
+```
+
 ::: {#exmp-data-selection-selection-inequality-practice .callout-example title="Selection inequality in practice"}
 
-**Scenario**: A computer vision team selects a `{python} SelectionInequalityCalc.n_coreset_str`-image coreset (`{python} SelectionInequalityCalc.coreset_pct_str`) from the `{python} SelectionInequalityCalc.n_images_str` ImageNet training images to shorten ResNet-50 training on one H100 sustaining `{python} SelectionInequalityCalc.mfu_pct_str` of its peak, the training chapter's compute-bound rate. This coreset is deliberately more aggressive than the half-size coreset of napkin math \ref{nbk-data-selection-computing-icr-coresets}, and the selection bottleneck and the decision process later in the chapter reuse it. The times assume a host that decodes images fast enough to sustain that rate; @sec-data-selection-selection-engineering-a4eb examines the host that cannot. Pretrained checkpoints for both the target architecture and a lightweight proxy are already available from earlier exploration, so this comparison accounts only for a marginal scoring pass over the candidate pool. The comparison also assumes, for illustration, that the coreset reaches the full-data quality target; the ImageNet pruning results of @sec-data-selection-case-smaller-datasets-215e report no loss only for a 20 percent cut, so a team must validate that assumption before it claims the saving.
+**Scenario**: A computer vision team selects a `{python} SelectionInequalityCalc.n_coreset_str`-image coreset (`{python} SelectionInequalityCalc.coreset_pct_str`) from the `{python} SelectionInequalityCalc.n_images_str` ImageNet training images to shorten ResNet-50 training on one H100 sustaining `{python} SelectionInequalityCalc.mfu_pct_str` of its peak, the training chapter's compute-bound rate. This coreset is deliberately more aggressive than the half-size coreset of napkin math \ref{nbk-data-selection-computing-icr-coresets}, and the selection bottleneck and the decision process later in the chapter reuse it. The times assume a host that decodes images fast enough to sustain that rate; @sec-data-selection-selection-engineering-a4eb examines the host that cannot. Pretrained checkpoints for both the target architecture and a lightweight proxy are already available from earlier exploration, so this comparison accounts only for a marginal scoring pass over the candidate pool. The comparison also assumes, for illustration, that the coreset reaches the full-data quality target; the ImageNet pruning results of @sec-data-selection-case-smaller-datasets-215e report no loss only for a `{python} FpFallacyCalc.prototype_cut_pct_str` cut, so a team must validate that assumption before it claims the saving.
 
 **Diagnosis**: Against a `{python} SelectionInequalityCalc.baseline_min_attr_str` full-data run of `{python} SelectionInequalityCalc.n_epochs_str` epochs, marginal full-model scoring (Option A: target ResNet-50) adds `{python} SelectionInequalityCalc.score_a_s_str` of selection overhead and still saves `{python} SelectionInequalityCalc.savings_a_min_str` (`{python} SelectionInequalityCalc.savings_a_pct_str`). Marginal proxy-model scoring (Option B: ResNet-18) drops selection overhead to `{python} SelectionInequalityCalc.score_b_s_str` and saves `{python} SelectionInequalityCalc.savings_b_min_str` (`{python} SelectionInequalityCalc.savings_b_pct_str`), only `{python} SelectionInequalityCalc.b_beats_a_s_str` more.
 
@@ -1253,13 +1366,13 @@ Every lever in the rest of the chapter must pass these measures, and the levers 
 
 ## Static Pruning {#sec-data-selection-static-pruning-a390}
 
-Web-scale scraping routinely gathers boilerplate text, duplicate images, and malformed records, and each one costs GPT-2 six FLOPs per parameter for every token, or ResNet-50 a full forward and backward pass, before a single useful gradient is calculated. Static pruning\index{Static pruning!pretraining filtration} removes these low-value records upstream of the training loop. By dropping redundant and corrupt records before target-model training begins, static pruning shrinks the operation count $(\Operations)$ without changing model architectures or execution kernels. Once empirical learning curves establish that a corpus carries removable redundancy and noise, a static pipeline strips out exact and near duplicates first, filters corrupted or mislabeled records next, and ranks the remaining clean pool with coreset algorithms.
+Web-scale scraping routinely gathers boilerplate text, duplicate images, and malformed records, and each one costs GPT-2 `{python} GPT2DataWall.flops_word_str` FLOPs per parameter for every token, or ResNet-50 a full forward and backward pass, before a single useful gradient is calculated. Static pruning\index{Static pruning!pretraining filtration} removes these low-value records upstream of the training loop. By dropping redundant and corrupt records before target-model training begins, static pruning shrinks the operation count $(\Operations)$ without changing model architectures or execution kernels. Once empirical learning curves establish that a corpus carries removable redundancy and noise, a static pipeline strips out exact and near duplicates first, filters corrupted or mislabeled records next, and ranks the remaining clean pool with coreset algorithms.
 
 ### The case for smaller datasets {#sec-data-selection-case-smaller-datasets-215e}
 
-On CIFAR-10, @paul2021deep report that EL2N pruning, which scores each example by its prediction error early in training, removed half of the training data without reducing accuracy. On ImageNet-1K, @ganguli2022 report that a prototype metric, which scores each image by its distance from the center of its cluster in an embedding learned without labels, discarded 20 percent of the data without sacrificing performance. These empirical pruning studies confirm that dataset volume alone does not determine model accuracy, because large corpora carry substantial redundancy\index{Data redundancy!empirical evidence} where many examples contribute almost no gradient signal while still costing a full training step. The pattern extends to language modeling, where web-scraped corpora like The Pile[^fn-the-pile-diversity] and C4[^fn-c4-dataset-filtering] contain enough duplicate and templated content to make deduplication a systems issue. In the datasets studied by @lee2022, deduplicated training reduced memorization while preserving or improving perplexity, a measure of how surprised a language model is by held-out text (lower is better). Still, these reported gains are benchmark-specific, because pruning effectiveness depends on how redundant the dataset is, which selection algorithm is used, and the capacity of the target model, so teams must validate aggressive pruning on their own task before committing to it.
+On CIFAR-10, @paul2021deep report that EL2N pruning, which scores each example by its prediction error early in training, removed half of the training data without reducing accuracy. On ImageNet-1K, @ganguli2022 report that a prototype metric, which scores each image by its distance from the center of its cluster in an embedding learned without labels, discarded `{python} FpFallacyCalc.prototype_cut_pct_str` of the data without sacrificing performance. These empirical pruning studies confirm that dataset volume alone does not determine model accuracy, because large corpora carry substantial redundancy\index{Data redundancy!empirical evidence} where many examples contribute almost no gradient signal while still costing a full training step. The pattern extends to language modeling, where web-scraped corpora like The Pile[^fn-the-pile-diversity] and C4[^fn-c4-dataset-filtering] contain enough duplicate and templated content to make deduplication a systems issue. In the datasets studied by @lee2022, deduplicated training reduced memorization while preserving or improving perplexity, a measure of how surprised a language model is by held-out text (lower is better). Still, these reported gains are benchmark-specific, because pruning effectiveness depends on how redundant the dataset is, which selection algorithm is used, and the capacity of the target model, so teams must validate aggressive pruning on their own task before committing to it.
 
-[^fn-the-pile-diversity]: **The Pile**\index{Pile, The!data diversity}: An approximately 886 GB English text corpus (reported as 825 gibibytes by the source) aggregating twenty-two sub-datasets, including PubMed, ArXiv, GitHub, Project Gutenberg, Common Crawl, Stack Exchange, Wikipedia, and USPTO patents [@gao2020pile]. Its multi-source design makes it a useful example of data diversity: each source family has a different duplication, quality, and domain-coverage profile, so selection pipelines must preserve coverage while removing redundant text.
+[^fn-the-pile-diversity]: **The Pile**\index{Pile, The!data diversity}: An approximately `{python} FpFallacyCalc.pile_gb_str` English text corpus (reported as 825 gibibytes by the source) aggregating twenty-two sub-datasets, including PubMed, ArXiv, GitHub, Project Gutenberg, Common Crawl, Stack Exchange, Wikipedia, and USPTO patents [@gao2020pile]. Its multi-source design makes it a useful example of data diversity: each source family has a different duplication, quality, and domain-coverage profile, so selection pipelines must preserve coverage while removing redundant text.
 
 [^fn-c4-dataset-filtering]: **C4 (Colossal Clean Crawled Corpus)**\index{C4!quality filtering}: C4 applies filtering to Common Crawl data, including language detection, deduplication of repeated three-sentence spans, and removal of pages that fail heuristic quality checks, producing approximately 750 GB of cleaned English text [@Raffel2020exploring]. Filtering has its own compute cost and can remove useful material, so its ROI and quality effects must be measured rather than inferred from corpus size alone.
 
@@ -1414,7 +1527,7 @@ class GPT2Deduplication:
     storage_bw_str = fmt_bandwidth(storage_bw, unit=GB / second, precision=0)
 ```
 
-On GPT-2's run, the modeled read and storage cost of deduplication is small, and it could return hours of accelerator time. @lee2022 found that `{python} GPT2Deduplication.dup_low_pct_str` of the examples in C4 and `{python} GPT2Deduplication.dup_high_pct_str` of those in RealNews had a near-duplicate elsewhere in the same training set. If WebText carried a comparable share, and deduplication removed roughly that fraction of the `{python} GPT2DataWall.tokens_processed_str` tokens GPT-2 processed (an assumption, because each group of near-duplicates keeps one copy and documents differ in length), the saving would be about `{python} GPT2Deduplication.time_saved_low_str` to `{python} GPT2Deduplication.time_saved_high_str` of the `{python} GPT2DataWall.node_days_str` that one eight-H100 machine needs, or `{python} GPT2Deduplication.energy_saved_low_str` to `{python} GPT2Deduplication.energy_saved_high_str` of accelerator energy. The removed tokens nearly repeat text the corpus already holds, although removing near-duplicates can also discard some unique passages. A data-starved run spends those freed hours on new or better tokens rather than taking them as a shorter run.
+On GPT-2's run, the modeled read and storage cost of deduplication is small, and it could return hours of accelerator time. @lee2022 found that `{python} GPT2Deduplication.dup_low_pct_str` of the examples in C4 and `{python} GPT2Deduplication.dup_high_pct_str` of those in RealNews had a near-duplicate elsewhere in the same training set. If WebText carried a comparable share, and deduplication removed roughly that fraction of the `{python} GPT2DataWall.tokens_processed_str` tokens GPT-2 processed (an assumption, because each group of near-duplicates keeps one copy and documents differ in length), the saving would be about `{python} GPT2Deduplication.time_saved_low_str` to `{python} GPT2Deduplication.time_saved_high_str` of the `{python} GPT2DataWall.node_days_str` that one `{python} GPT2DataWall.node_accelerators_word_str`-H100 machine needs, or `{python} GPT2Deduplication.energy_saved_low_str` to `{python} GPT2Deduplication.energy_saved_high_str` of accelerator energy. The removed tokens nearly repeat text the corpus already holds, although removing near-duplicates can also discard some unique passages. A data-starved run spends those freed hours on new or better tokens rather than taking them as a shorter run.
 
 Finding the duplicates reads the `{python} GPT2DataWall.corpus_gb_str` corpus once, about `{python} GPT2Deduplication.read_time_str` at the `{python} GPT2Deduplication.storage_bw_str` of the machine's local NVMe storage. The search also holds a `{python} GPT2Deduplication.minhash_hashes_str`-hash MinHash signature for each of WebText's roughly `{python} GPT2Deduplication.document_count_str` documents, about `{python} GPT2Deduplication.signature_gb_str` of host memory. Hashing runs on host CPUs rather than on the accelerators, so the cost of deduplication lands on a different stage of the machine from the work it removes. The open question for a corpus this size is which near-duplicates are safe to remove, not whether the machine can afford to find them.
 
@@ -2300,11 +2413,11 @@ Text has no smooth geometric transformations, because tokens are discrete. Back-
 
 [^fn-back-translation-nlp]: **Back-translation**\index{Back-translation!pipeline latency}: In the method described by @sennrich2016backtranslation, target-language monolingual text is translated into the source language, and the synthetic source is paired with the unchanged target for machine-translation training. The systems trade-off is latency because each synthetic source requires translation-model inference. Pipelines can precompute these examples offline rather than generating them in the data loader.
 
-In image pipelines, where continuous pixel transforms make the policy space easy to parameterize, the choice of which transformations to apply and how strongly can be searched automatically rather than tuned by hand. AutoAugment[^fn-autoaugment-policy-search] runs an automated search over operations and their strengths, at a search cost of about 15,000 GPU-hours on ImageNet. RandAugment[^fn-randaugment-simple-search] cuts that search cost by tuning only two values rather than a full policy.
+In image pipelines, where continuous pixel transforms make the policy space easy to parameterize, the choice of which transformations to apply and how strongly can be searched automatically rather than tuned by hand. AutoAugment[^fn-autoaugment-policy-search] runs an automated search over operations and their strengths, at a search cost of about `{python} FpFallacyCalc.search_gpu_hours_str` GPU-hours on ImageNet. RandAugment[^fn-randaugment-simple-search] cuts that search cost by tuning only two values rather than a full policy.
 
-[^fn-autoaugment-policy-search]: **AutoAugment**\index{AutoAugment!search cost}: Treats augmentation policy design as a search problem: a learned controller selects operations (rotate, translate, shear, equalize), their magnitudes, and application probabilities to maximize validation accuracy [@cubuk2019]. The original ImageNet search used approximately 15,000 GPU-hours, motivating later methods that reduce the search space.
+[^fn-autoaugment-policy-search]: **AutoAugment**\index{AutoAugment!search cost}: Treats augmentation policy design as a search problem: a learned controller selects operations (rotate, translate, shear, equalize), their magnitudes, and application probabilities to maximize validation accuracy [@cubuk2019]. The original ImageNet search used approximately `{python} FpFallacyCalc.search_gpu_hours_str` GPU-hours, motivating later methods that reduce the search space.
 
-[^fn-randaugment-simple-search]: **RandAugment**\index{RandAugment!hyperparameter simplicity}: Collapses AutoAugment's policy search to two hyperparameters, a transformation count and a shared magnitude [@cubuk2020]. That small search space matches or exceeds AutoAugment on the reported benchmarks at far lower search cost, making it practical when 15,000 GPU-hours of policy search cannot be justified.
+[^fn-randaugment-simple-search]: **RandAugment**\index{RandAugment!hyperparameter simplicity}: Collapses AutoAugment's policy search to two hyperparameters, a transformation count and a shared magnitude [@cubuk2020]. That small search space matches or exceeds AutoAugment on the reported benchmarks at far lower search cost, making it practical when `{python} FpFallacyCalc.search_gpu_hours_str` GPU-hours of policy search cannot be justified.
 
 ### Generative synthesis {#sec-data-selection-generative-synthesis-creating-new-samples-a43d}
 
@@ -2502,14 +2615,6 @@ Three techniques put these assumptions to work. Pseudo-labeling\index{Pseudo-lab
 
 [^fn-pseudo-labeling-ssl]: **Pseudo-labeling**\index{Pseudo-labeling!semi-supervised learning}: Uses a trained model's own confident predictions as ground-truth labels for unlabeled data; the technique's effectiveness depends on a virtuous cycle\index{Virtuous cycle!definition} in which accurate predictions on easy unlabeled examples expand the training set and improve the model, which then labels harder examples accurately. The failure mode is equally self-reinforcing, because incorrect pseudo-labels feed the model's own misclassifications back into training through *confirmation bias*\index{Pseudo-labeling!confirmation bias}.
 
-Rather than committing to hard synthetic labels upfront, consistency regularization\index{Consistency regularization!semi-supervised technique}[^fn-consistency-reg-ssl] enforces that the model produce invariant predictions across perturbed versions of the same input. When transformations such as cropping, rotation, or color shifts preserve the task label, the loss function penalizes prediction divergence between two stochastic views of an unlabeled sample. Hybrid approaches like FixMatch\index{Semi-supervised learning!consistency plus pseudo-labeling}[^fn-fixmatch-semi-supervised] unify both mechanisms. They generate a pseudo-label on a weakly augmented view when prediction confidence exceeds a threshold, then train the model to predict that label on a strongly augmented variant of the same input.
-
-[^fn-consistency-reg-ssl]: **Consistency regularization**\index{Consistency regularization!compute trade-off}: The method rests on a task-dependent smoothness assumption, that two inputs $\ModelInput_1$ and $\ModelInput_2$ related by a label-preserving perturbation should receive the same prediction. It is conceptually distinct from data augmentation (which creates more training examples) because it explicitly enforces prediction consistency as a loss term, even for unlabeled data where the "correct" label is unknown. The systems consequence is additional computation for generating and comparing predictions under multiple perturbations, a trade-off that can favor compute-rich, label-poor settings.
-
-[^fn-fixmatch-semi-supervised]: **FixMatch**\index{FixMatch!label-compute trade-off}: The confidence threshold is high; in the original experiments a pseudo-label is kept only when the prediction on the weak view reaches a confidence of at least 0.95 [@sohn2020fixmatch]. Every unlabeled image still costs a forward pass on its weak view whether or not it clears the threshold, part of the extra training compute that buys the reduction in manual labels.
-
-Where pseudo-labeling and consistency regularization act on each unlabeled input through the model's own predictions, label propagation\index{Label propagation!graph-based semi-supervised} spreads labels across the dataset graph from labeled examples to unlabeled examples whose representations lie close to them. It works when examples form well-separated clusters, but finding each example's neighbors across a large pool costs substantial memory and search time.
-
 ```{python}
 #| echo: false
 #| label: fixmatch-calc
@@ -2599,6 +2704,7 @@ class FixmatchLabelEfficiency:
     check(fixmatch_labels < supervised_labels, "Prose: fewer labels in the cost scenario")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    confidence_str = fmt(fixmatch_confidence_threshold, precision=2, commas=False)
     supervised_label_cost_usd_str = fmt_usd(supervised_label_cost, precision=0, commas=True)
     supervised_labels_str = fmt(supervised_labels, precision=0, commas=True)
     supervised_total_usd_str = fmt_usd(supervised_total, precision=0, commas=True)
@@ -2631,11 +2737,19 @@ class FixmatchLabelEfficiency:
     cifar10_fixmatch_40_frac_pct_str = fmt_percent(cifar10_fixmatch_40_fraction, precision=2, commas=False, style='symbol')
 ```
 
+Rather than committing to hard synthetic labels upfront, consistency regularization\index{Consistency regularization!semi-supervised technique}[^fn-consistency-reg-ssl] enforces that the model produce invariant predictions across perturbed versions of the same input. When transformations such as cropping, rotation, or color shifts preserve the task label, the loss function penalizes prediction divergence between two stochastic views of an unlabeled sample. Hybrid approaches like FixMatch\index{Semi-supervised learning!consistency plus pseudo-labeling}[^fn-fixmatch-semi-supervised] unify both mechanisms. They generate a pseudo-label on a weakly augmented view when prediction confidence exceeds a threshold, then train the model to predict that label on a strongly augmented variant of the same input.
+
+[^fn-consistency-reg-ssl]: **Consistency regularization**\index{Consistency regularization!compute trade-off}: The method rests on a task-dependent smoothness assumption, that two inputs $\ModelInput_1$ and $\ModelInput_2$ related by a label-preserving perturbation should receive the same prediction. It is conceptually distinct from data augmentation (which creates more training examples) because it explicitly enforces prediction consistency as a loss term, even for unlabeled data where the "correct" label is unknown. The systems consequence is additional computation for generating and comparing predictions under multiple perturbations, a trade-off that can favor compute-rich, label-poor settings.
+
+[^fn-fixmatch-semi-supervised]: **FixMatch**\index{FixMatch!label-compute trade-off}: The confidence threshold is high; in the original experiments a pseudo-label is kept only when the prediction on the weak view reaches a confidence of at least `{python} FixmatchLabelEfficiency.confidence_str` [@sohn2020fixmatch]. Every unlabeled image still costs a forward pass on its weak view whether or not it clears the threshold, part of the extra training compute that buys the reduction in manual labels.
+
+Where pseudo-labeling and consistency regularization act on each unlabeled input through the model's own predictions, label propagation\index{Label propagation!graph-based semi-supervised} spreads labels across the dataset graph from labeled examples to unlabeled examples whose representations lie close to them. It works when examples form well-separated clusters, but finding each example's neighbors across a large pool costs substantial memory and search time.
+
 ::: {#exmp-data-selection-fixmatch-cifar-10 .callout-example title="FixMatch on CIFAR-10"}
 
 **Scenario**: A semi-supervised image classification pipeline trains on CIFAR-10 with only `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_labels_str` labeled samples (`{python} FixmatchLabelEfficiency.labels_per_class_250_str` per class) alongside unlabeled data [@sohn2020fixmatch].
 
-**Diagnosis**: The fully labeled CIFAR-10 training set contains `{python} FixmatchLabelEfficiency.cifar10_full_labels_k_str` labels. FixMatch generates high-confidence pseudo-labels (confidence at least 0.95) on weakly augmented unlabeled images and enforces consistency on strongly augmented variants, reaching `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_acc_prose_pct_str` accuracy in the cited experiment.
+**Diagnosis**: The fully labeled CIFAR-10 training set contains `{python} FixmatchLabelEfficiency.cifar10_full_labels_k_str` labels. FixMatch generates high-confidence pseudo-labels (confidence at least `{python} FixmatchLabelEfficiency.confidence_str`) on weakly augmented unlabeled images and enforces consistency on strongly augmented variants, reaching `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_acc_prose_pct_str` accuracy in the cited experiment.
 
 **Systems lesson**: Semi-supervised learning trades additional training compute for fewer manual labels. In an illustrative cost scenario at `{python} FixmatchLabelEfficiency.cost_label_usd_str` per label, a supervised baseline with `{python} FixmatchLabelEfficiency.supervised_labels_str` labels costs `{python} FixmatchLabelEfficiency.supervised_label_cost_usd_str` in labels plus `{python} FixmatchLabelEfficiency.supervised_compute_cost_usd_str` of compute, or `{python} FixmatchLabelEfficiency.supervised_total_usd_str`. FixMatch at `{python} FixmatchLabelEfficiency.cifar10_fixmatch_250_labels_str` labels costs `{python} FixmatchLabelEfficiency.fixmatch_label_cost_usd_str` in labels but `{python} FixmatchLabelEfficiency.fixmatch_compute_mult_str` the compute, `{python} FixmatchLabelEfficiency.fixmatch_compute_cost_usd_str`, for `{python} FixmatchLabelEfficiency.fixmatch_total_usd_str`. Label-plus-compute cost falls by `{python} FixmatchLabelEfficiency.cost_reduction_mult_str`, though this compares spend rather than cost at matched quality, because the scenario does not establish that the `{python} FixmatchLabelEfficiency.supervised_labels_str`-label supervised baseline reaches FixMatch's accuracy; the end-to-end saving also depends on the real unlabeled-data and compute costs.
 
@@ -2721,7 +2835,7 @@ Pretraining a self-supervised model on a massive unlabeled corpus can consume th
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import USD, count, hour
-from mlsysim.fmt import fmt_percent, fmt, fmt_count, fmt_usd, check
+from mlsysim.fmt import fmt_percent, fmt, fmt_count, fmt_usd, check, fmt_word
 
 class FoundationCostAmortization:
     """Foundation model amortization: 10 tasks, 100× label reduction, 20× marginal compute drop."""
@@ -2749,12 +2863,15 @@ class FoundationCostAmortization:
     crossover_tasks_value = fm.crossover_tasks
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(scratch_compute_total.to("hour").magnitude == 10000, "Prose: scratch training totals 10,000 GPU-hours")
+    check(foundation_compute_total.to("hour").magnitude == 10500, "Prose: foundation training totals 10,500 GPU-hours")
     check(label_cost_reduction > 1.0, "Fine-tuning must require fewer labels than scratch training.")
     check(marginal_compute_reduction > 1.0, "Fine-tuning marginal compute must be less than scratch training.")
     check(abs(crossover_tasks_value - 10.53) < 0.1, f"Expected ~10.5 crossover tasks, got {crossover_tasks_value:.2f}")
     check(task_count == 10, f"Prose says the bar charts span ten downstream tasks, got {task_count}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tasks_word_str = fmt_word(task_count)
     n_tasks_str = fmt(task_count, precision=0, commas=False)
     cost_per_label_usd_str = fmt_usd(cost_per_label.to(USD / count).magnitude, precision=0, commas=False)
     labels_per_task_scratch_str = fmt_count(labels_per_task_scratch, precision=0, commas=True)
@@ -2782,7 +2899,7 @@ class FoundationCostAmortization:
 
 Take a company building `{python} FoundationCostAmortization.n_tasks_str` specialized classifiers. Under the scenario assumptions, each task trained from scratch needs `{python} FoundationCostAmortization.labels_per_task_scratch_str` labels at `{python} FoundationCostAmortization.cost_per_label_usd_str` per label, for `{python} FoundationCostAmortization.label_cost_scratch_total_usd_str` across all tasks and a modeled compute burden of `{python} FoundationCostAmortization.cost_scratch_total_str`. The fine-tuning scenario instead pays `{python} FoundationCostAmortization.cost_pretrain_value_str` once, then assigns `{python} FoundationCostAmortization.labels_per_task_finetune_str` labels and `{python} FoundationCostAmortization.cost_finetune_value_str` of compute to each task, bringing the modeled fine-tuning label bill across all `{python} FoundationCostAmortization.n_tasks_str` tasks to `{python} FoundationCostAmortization.label_cost_finetune_total_usd_str`. Assuming both approaches reach the same target quality on every downstream task, labeling cost drops by `{python} FoundationCostAmortization.label_cost_reduction_factor_mult_str` and per-task marginal compute by `{python} FoundationCostAmortization.marginal_compute_reduction_mult_str` as direct consequences of the chosen scenario values.
 
-The compute-only crossover, where total compute starts to favor fine-tuning, occurs when enough downstream tasks share the pretraining cost, provided the representations transfer at the required quality. A dollar crossover also depends on labeling savings, compute prices, and other costs that differ between the approaches. The side-by-side bar charts in @fig-amortization-comparison contrast the cost structures across ten downstream tasks. Training from scratch expends a constant `{python} FoundationCostAmortization.cost_scratch_per_task_str` per task (totaling `{python} FoundationCostAmortization.cost_scratch_total_str`). The foundation model approach absorbs a `{python} FoundationCostAmortization.cost_pretrain_attr_str` pretraining bar upfront but collapses subsequent task fine-tuning to `{python} FoundationCostAmortization.cost_finetune_value_str` per bar.
+The compute-only crossover, where total compute starts to favor fine-tuning, occurs when enough downstream tasks share the pretraining cost, provided the representations transfer at the required quality. A dollar crossover also depends on labeling savings, compute prices, and other costs that differ between the approaches. The side-by-side bar charts in @fig-amortization-comparison contrast the cost structures across `{python} FoundationCostAmortization.tasks_word_str` downstream tasks. Training from scratch expends a constant `{python} FoundationCostAmortization.cost_scratch_per_task_str` per task (totaling `{python} FoundationCostAmortization.cost_scratch_total_str`). The foundation model approach absorbs a `{python} FoundationCostAmortization.cost_pretrain_attr_str` pretraining bar upfront but collapses subsequent task fine-tuning to `{python} FoundationCostAmortization.cost_finetune_value_str` per bar.
 
 ::: {#fig-amortization-comparison fig-env="figure" fig-pos="htb" fig-cap="**Cost Amortization in Foundation Models**: In this illustrative scenario, training from scratch (left) requires `{python} FoundationCostAmortization.cost_scratch_per_task_str` per task (`{python} FoundationCostAmortization.cost_scratch_total_str` total for `{python} FoundationCostAmortization.n_tasks_str` tasks). The foundation model approach (right) pays `{python} FoundationCostAmortization.cost_pretrain_value_str` upfront for pretraining but reduces each subsequent task to just `{python} FoundationCostAmortization.cost_finetune_value_str`. At `{python} FoundationCostAmortization.n_tasks_str` tasks the totals are comparable (`{python} FoundationCostAmortization.cost_scratch_total_str` vs. `{python} FoundationCostAmortization.cost_foundation_total_str`), but the per-task marginal cost drops by `{python} FoundationCostAmortization.marginal_compute_reduction_mult_str`, and the compute-only crossover favoring the foundation model occurs around `{python} FoundationCostAmortization.crossover_tasks_str` tasks. The plotted `{python} FoundationCostAmortization.n_tasks_str`-task snapshot therefore remains just below that break-even point." fig-alt="Two bar charts side by side. Left (train from scratch) shows equal per-task GPU-hour bars totaling the scratch-training cost. Right (foundation model) shows one tall pretraining bar followed by short fine-tuning bars per task."}
 
@@ -2825,7 +2942,7 @@ ax1.set_yticks([0, 2, 4, 6, 8, 10])
 ax1.spines['top'].set_visible(False)
 ax1.spines['right'].set_visible(False)
 ax1.grid(False)
-ax1.text(5.5, 11, 'Total: 10,000 GPU-hours', ha='center', fontsize=9, fontweight='bold', color=COLORS['RedLine'])
+ax1.text(5.5, 11, f'Total: {FoundationCostAmortization.cost_scratch_total_str}', ha='center', fontsize=9, fontweight='bold', color=COLORS['RedLine'])
 
 # Right: Foundation Model
 
@@ -2847,7 +2964,9 @@ ax2.spines['top'].set_visible(False)
 ax2.spines['right'].set_visible(False)
 ax2.grid(False)
 ax2.legend(loc='center right', fontsize=9, frameon=True, facecolor='white', framealpha=0.95, edgecolor='gray', fancybox=True, borderpad=0.6)
-ax2.text(5.5, 11, 'Total: 10,500 GPU-hours', ha='center', fontsize=9, fontweight='bold', color=COLORS['BlueLine'])
+ax2.text(
+    5.5, 11, f'Total: {FoundationCostAmortization.cost_foundation_total_str}', ha='center', fontsize=9, fontweight='bold', color=COLORS['BlueLine']
+)
 
 plt.tight_layout()
 plt.show()
@@ -3182,7 +3301,8 @@ Those added costs surface in four places (scoring, storage reads, host preparati
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import minute
-from mlsysim.fmt import check, fmt_percent, fmt_time
+import math
+from mlsysim.fmt import check, fmt_percent, fmt_time, fmt_word
 
 class SelectionBottleneckAnchor:
     """Rescoring the full pool before every epoch with the target model."""
@@ -3201,19 +3321,21 @@ class SelectionBottleneckAnchor:
     dynamic_saving = coreset.rescoring_saving_fraction
     static_saving = SelectionInequalityCalc.savings_a_fraction
     rescoring_over_training = coreset.rescoring_over_training
+    rescoring_floor = math.ceil(rescoring_over_training) - 1
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3.2 < rescoring_over_training < 3.5, f"Prose says rescoring exceeds three times the subset training, got {rescoring_over_training:.2f}.")
     check(0.55 < dynamic_saving < 0.59, f"Prose says the saving falls to about 57 percent, got {dynamic_saving:.3f}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    rescoring_floor_word_str = fmt_word(rescoring_floor)
     rescoring_min_str = fmt_time(round(rescoring.magnitude) * minute, 'minute', precision=0, style='word')
     train_subset_min_str = fmt_time(round(train_subset.to(minute).magnitude) * minute, 'minute', precision=0, style='word')
     static_saving_pct_str = fmt_percent(round(static_saving, 2), precision=0, style='prose')
     dynamic_saving_pct_str = fmt_percent(round(dynamic_saving, 2), precision=0, style='prose')
 ```
 
-Evaluating a selection function $\SelectionScoreFunction(\ModelInput)$ over a large candidate pool before forming every batch can easily cost more compute than training on the unselected data. While a conventional loader follows a predetermined sampling plan, active learning and adaptive curricula score candidates dynamically during training, introducing **selection latency**\index{Latency!selection, dynamic selection bottleneck}. In the ResNet-50 example of @sec-data-selection-selection-inequality-3b7e, which keeps the aggressive `{python} SelectionInequalityCalc.coreset_pct_str` coreset rather than the half-size one, one static scoring pass with the target model costs a third of an epoch and is paid once. Rescoring the full ImageNet pool before every one of the `{python} SelectionInequalityCalc.n_epochs_str` epochs instead adds `{python} SelectionBottleneckAnchor.rescoring_min_str` of forward passes to `{python} SelectionBottleneckAnchor.train_subset_min_str` of subset training, more than three times the training it serves. The rescoring cuts the saving from `{python} SelectionBottleneckAnchor.static_saving_pct_str` to `{python} SelectionBottleneckAnchor.dynamic_saving_pct_str`. The selection inequality (@eq-selection-inequality) still holds, but scoring has become the largest term, and a heavier scorer or more frequent rescoring could break it. Each rescoring pass reads the full pool however few examples are kept, so keeping fewer examples cannot shrink that term.
+Evaluating a selection function $\SelectionScoreFunction(\ModelInput)$ over a large candidate pool before forming every batch can easily cost more compute than training on the unselected data. While a conventional loader follows a predetermined sampling plan, active learning and adaptive curricula score candidates dynamically during training, introducing **selection latency**\index{Latency!selection, dynamic selection bottleneck}. In the ResNet-50 example of @sec-data-selection-selection-inequality-3b7e, which keeps the aggressive `{python} SelectionInequalityCalc.coreset_pct_str` coreset rather than the half-size one, one static scoring pass with the target model costs a third of an epoch and is paid once. Rescoring the full ImageNet pool before every one of the `{python} SelectionInequalityCalc.n_epochs_str` epochs instead adds `{python} SelectionBottleneckAnchor.rescoring_min_str` of forward passes to `{python} SelectionBottleneckAnchor.train_subset_min_str` of subset training, more than `{python} SelectionBottleneckAnchor.rescoring_floor_word_str` times the training it serves. The rescoring cuts the saving from `{python} SelectionBottleneckAnchor.static_saving_pct_str` to `{python} SelectionBottleneckAnchor.dynamic_saving_pct_str`. The selection inequality (@eq-selection-inequality) still holds, but scoring has become the largest term, and a heavier scorer or more frequent rescoring could break it. Each rescoring pass reads the full pool however few examples are kept, so keeping fewer examples cannot shrink that term.
 
 Engineering pipelines keep selection latency off the critical path through proxy models, cached embeddings, and indexed retrieval. A smaller proxy model curtails scoring time provided its sample ranking transfers accurately to the target architecture, and running the scoring pass in reduced numerical precision raises arithmetic throughput and cuts memory traffic when ranking fidelity permits. For similarity-based or diversity-based selection, vector indices such as FAISS\index{Vector index!embedding-based selection}[^fn-faiss-similarity-search] replace expensive corpus-wide scans with approximate nearest-neighbor retrieval over precomputed embeddings. These techniques decouple selection evaluation from primary model training and shrink $\SelectionTime$, but even zero-cost scoring can still slow down training if fetching the selected indices stalls the storage layer.
 
@@ -3565,26 +3687,6 @@ $$
 \TotalDataCost= \DataAcquisitionCost+ \DataLabelingCost+ \DataStorageCost+ \DataProcessingCost$$
 Labeling ($\DataLabelingCost$) represents the expenditure that data selection targets most directly, whereas storage ($\DataStorageCost$) and processing ($\DataProcessingCost$) scale mechanically with retained byte volume and the number of accelerator passes. @Tbl-cost-components itemizes these four cost components alongside their operational drivers.
 
-```{=latex}
-\begingroup
-\renewcommand{\arraystretch}{1.25}
-```
-
-| **Component**              |                                 **Formula**                                  |                        **Illustrative Range** |
-|:---------------------------|:----------------------------------------------------------------------------:|----------------------------------------------:|
-| **$\DataAcquisitionCost$** |                 $\DatasetSize\times \SampleAcquisitionPrice$                 | \$0.001–\$10/sample (web scrape vs. licensed) |
-| **$\DataLabelingCost$**    |               $\LabeledSampleCount\times \SampleLabelingPrice$               |        \$0.01–\$200/sample (crowd vs. expert) |
-| **$\DataStorageCost$**     |     $\StoredDataVolume\times \StoragePrice\times \StorageRetentionTime$      |                        \$0.02–\$0.10/GB/month |
-| **$\DataProcessingCost$**  | $\DatasetSize\times \EpochCount\times \OperationsPerSample\times \FlopPrice$ |                Proportional to training FLOPs |
-
-: **Total Cost of Training Data**: The four cost components span the full data lifecycle. Here $\DatasetSize$ is the total sample count, $\LabeledSampleCount$ is the labeled sample count, $\StoredDataVolume$ is stored data volume (expressed in GB to match the per-GB storage price), $\StorageRetentionTime$ is retention time in months, $\EpochCount$ is the number of training passes, $\OperationsPerSample$ is per-sample training work, and $\SampleAcquisitionPrice$, $\SampleLabelingPrice$, $\StoragePrice$, and $\FlopPrice$ are the unit prices per acquired sample, per labeled sample, per GB-month of storage, and per FLOP, respectively. The ranges are scenario anchors rather than universal market prices. {#tbl-cost-components .striped .hover tbl-colwidths="[25,30,45]"}
-
-```{=latex}
-\endgroup
-```
-
-The interplay of these four cost terms becomes concrete when evaluating an ImageNet-scale vision model training run. Calculating each term explicitly shows how easily data acquisition and human labeling outspend the accelerator hours needed to fit the weights.
-
 ```{python}
 #| echo: false
 #| label: cost-breakdown-calc
@@ -3603,13 +3705,18 @@ The interplay of these four cost terms becomes concrete when evaluating an Image
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Datasets, Infrastructure, Scenarios
 from mlsysim.core.units import GB, USD, count, hour, minute, month
-from mlsysim.fmt import fmt_percent, fmt_usd, check, fmt_count, fmt_time, fmt_memory
+from mlsysim.fmt import fmt_percent, fmt_usd, check, fmt_count, fmt_time, fmt_memory, fmt_usd_range
 
 class CostBreakdown:
     """ImageNet-scale cost breakdown: data leads compute even once the whole
     training campaign, not a single run, is counted."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    pricing = Infrastructure.Pricing
+    crowd_price = pricing.Labeling.CrowdLow.rate.to("dollar").magnitude
+    medical_price = pricing.Labeling.MedicalHigh.rate.to("dollar").magnitude
+    storage_low = pricing.Storage.S3StandardLowPerTbMonth.rate.to("USD/GB/month").magnitude
+    storage_high = pricing.Storage.NvmeLowPerTbMonth.rate.to("USD/GB/month").magnitude
     # Scenarios.ImageNetDataCostBreakdown: a $50K license, every training image
     # labeled at the crowd rate, the archive kept 12 months in object storage, and
     # a campaign of 30 runs. The dataset is paid for once; the accelerators are
@@ -3642,6 +3749,8 @@ class CostBreakdown:
     p_compute = bill.compute_share
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(crowd_price == 0.01 and medical_price == 200, "Prose: labeling ranges from one cent to 200 dollars per sample")
+    check(storage_low == 0.02 and storage_high == 0.10, "Prose: storage ranges from two to ten cents per GB per month")
     check(p_data > p_compute, "Data costs must dominate compute costs in this scenario.")
     check(abs((p_data + p_compute).to("").magnitude - 1.0) < 0.001, "Data + compute percentages must sum to 100%.")
     # Every Amount in the table must be reproducible from the operands printed
@@ -3675,6 +3784,9 @@ class CostBreakdown:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    crowd_usd_str = fmt_usd(crowd_price, precision=2)
+    medical_usd_str = fmt_usd(medical_price)
+    storage_range_usd_str = fmt_usd_range(storage_low, storage_high, precision=2)
     c_raw_usd_str = fmt_usd(raw_data_cost, precision=0)
     c_label_usd_str = fmt_usd(label_cost, precision=0)
     c_store_usd_str = fmt_usd(storage_cost, precision=0, commas=False)
@@ -3701,6 +3813,26 @@ class CostBreakdown:
         plural_label="GPU-hours",
     )
 ```
+
+```{=latex}
+\begingroup
+\renewcommand{\arraystretch}{1.25}
+```
+
+| **Component**              |                                 **Formula**                                  |                                                                                    **Illustrative Range** |
+|:---------------------------|:----------------------------------------------------------------------------:|----------------------------------------------------------------------------------------------------------:|
+| **$\DataAcquisitionCost$** |                 $\DatasetSize\times \SampleAcquisitionPrice$                 |                                                             \$0.001–\$10/sample (web scrape vs. licensed) |
+| **$\DataLabelingCost$**    |               $\LabeledSampleCount\times \SampleLabelingPrice$               | `{python} CostBreakdown.crowd_usd_str`–`{python} CostBreakdown.medical_usd_str`/sample (crowd vs. expert) |
+| **$\DataStorageCost$**     |     $\StoredDataVolume\times \StoragePrice\times \StorageRetentionTime$      |                                                   `{python} CostBreakdown.storage_range_usd_str`/GB/month |
+| **$\DataProcessingCost$**  | $\DatasetSize\times \EpochCount\times \OperationsPerSample\times \FlopPrice$ |                                                                            Proportional to training FLOPs |
+
+: **Total Cost of Training Data**: The four cost components span the full data lifecycle. Here $\DatasetSize$ is the total sample count, $\LabeledSampleCount$ is the labeled sample count, $\StoredDataVolume$ is stored data volume (expressed in GB to match the per-GB storage price), $\StorageRetentionTime$ is retention time in months, $\EpochCount$ is the number of training passes, $\OperationsPerSample$ is per-sample training work, and $\SampleAcquisitionPrice$, $\SampleLabelingPrice$, $\StoragePrice$, and $\FlopPrice$ are the unit prices per acquired sample, per labeled sample, per GB-month of storage, and per FLOP, respectively. The ranges are scenario anchors rather than universal market prices. {#tbl-cost-components .striped .hover tbl-colwidths="[25,30,45]"}
+
+```{=latex}
+\endgroup
+```
+
+The interplay of these four cost terms becomes concrete when evaluating an ImageNet-scale vision model training run. Calculating each term explicitly shows how easily data acquisition and human labeling outspend the accelerator hours needed to fit the weights.
 
 ::: {#nbk-data-selection-cost-breakdown-imagenet-scale-training .callout-notebook title="Cost breakdown: ImageNet-scale training"}
 
@@ -3851,7 +3983,7 @@ Charging the entire engineering and preprocessing bill of a static curation pipe
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import USD
-from mlsysim.fmt import fmt_percent, fmt, check, fmt_usd
+from mlsysim.fmt import fmt_percent, fmt, check, fmt_usd, fmt_int
 
 class DeduplicationAmortization:
     """Deduplication pipeline ROI: negative at 1 run, highly profitable at 50 runs."""
@@ -3883,6 +4015,10 @@ class DeduplicationAmortization:
     check(abs(rois[1]) <= 0.10, "Prose: five runs within ten percent of break-even")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    runs_1_str = fmt_int(runs[0])
+    runs_5_str = fmt_int(runs[1])
+    runs_10_str = fmt_int(runs[2])
+    runs_50_str = fmt_int(runs[3])
     cost_build_usd_str = fmt_usd(cost_build, precision=0, commas=True)
     cost_compute_once_usd_str = fmt_usd(cost_compute_once, precision=0, commas=True)
     savings_per_run_usd_str = fmt_usd(savings_per_run, precision=0, commas=True, per="run")
@@ -3919,14 +4055,14 @@ Because the initial infrastructure and signature-generation costs are fixed, eac
 
 @Tbl-amortized-roi tracks how amortized return scales with campaign run count under these cost parameters. A pipeline that loses money on a one-off experiment crosses break-even within a handful of retraining cycles and compounds its savings across larger campaigns.
 
-| **Number of Runs** |                                                        **Amortized ROI** |
-|:-------------------|-------------------------------------------------------------------------:|
-| **1 run**          |            `{python} DeduplicationAmortization.roi_1_pct_str` (net loss) |
-| **5 runs**         |     `{python} DeduplicationAmortization.roi_5_pct_str` (near break-even) |
-| **10 runs**        |          +`{python} DeduplicationAmortization.roi_10_pct_str` (positive) |
-| **50 runs**        | +`{python} DeduplicationAmortization.roi_50_pct_str` (highly profitable) |
+| **Number of Runs**                                        |                                                        **Amortized ROI** |
+|:----------------------------------------------------------|-------------------------------------------------------------------------:|
+| **`{python} DeduplicationAmortization.runs_1_str` run**   |            `{python} DeduplicationAmortization.roi_1_pct_str` (net loss) |
+| **`{python} DeduplicationAmortization.runs_5_str` runs**  |     `{python} DeduplicationAmortization.roi_5_pct_str` (near break-even) |
+| **`{python} DeduplicationAmortization.runs_10_str` runs** |          +`{python} DeduplicationAmortization.roi_10_pct_str` (positive) |
+| **`{python} DeduplicationAmortization.runs_50_str` runs** | +`{python} DeduplicationAmortization.roi_50_pct_str` (highly profitable) |
 
-: **Amortized ROI over Multiple Training Runs**: Under this scenario's costs and savings, a deduplication pipeline that loses money on its first use becomes profitable when reused across enough runs. Infrastructure investments should be evaluated over their expected lifetime rather than from one use. {#tbl-amortized-roi .striped .hover}
+: **Amortized ROI over Multiple Training Runs**: Under this scenario's costs and savings, a deduplication pipeline that loses money on its first use becomes profitable when reused across enough runs. Infrastructure investments should be evaluated over their expected lifetime rather than from one use. {#tbl-amortized-roi .striped .hover tbl-colwidths="[20,80]"}
 
 Deduplication achieves high investment leverage because eliminating redundant sequences reduces host-storage footprint and avoids wasted gradient updates across every downstream architecture. Sample-selection methods conditioned on proxy gradients or uncertainty scores transfer within a model family or between related architectures, but their rankings must be revalidated when the target model, task, or data changes, which narrows their amortization window relative to deduplication. For exploratory or one-off training runs, low-overhead methods like uniform random sampling or basic augmentation may offer better ROI. A static scoring pass can still pay for itself in one run if its measured savings exceed its cost at target quality.
 
@@ -4106,84 +4242,11 @@ A choice made at the data layer also ripples across the rest of the optimization
 
 Scaling a training corpus tenfold can multiply storage, I/O, and accelerator bills while barely moving test accuracy. Yet an uncalibrated selection filter can just as easily spend more time scoring candidates than it saves in training or silently erase a safety-critical rare class. The entries below range from mistaken beliefs about what data selection can achieve to failures that arise when a correct strategy meets a systems bottleneck or when a benchmark result is applied uncritically to a new domain.
 
-```{python}
-#| echo: false
-#| label: fp-fallacy-calc
-
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ FALLACIES CALCULATIONS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Fallacies and Pitfalls section — fallacy prose below
-# │
-# │ Goal: Quantitative backing for data-selection fallacies.
-# │ Show: Diminishing returns, synthetic collapse, scale ROI, benchmark transfer.
-# │ How: Pre-compute comparative stats for accuracy and cost scenarios.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.core.units import USD, count
-from mlsysim.fmt import fmt_percent, fmt, fmt_pp, check, fmt_count, fmt_usd, fmt_multiple
-
-class FpFallacyCalc:
-    """Quantitative backing for Fallacies in the F&P section."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Scenarios.TenfoldDataFourPoints: ten times the data for about four points.
-    scaling = Scenarios.TenfoldDataFourPoints
-    data_1m_count = scaling.base_examples
-    data_10m_count = scaling.scaled_examples
-    acc_gain_10x_pp = scaling.accuracy_gain
-    curated_sample_count = 100_000 * count
-    raw_sample_count = 1_000_000 * count
-    curated_accuracy_pct = 92.0  # scenario assumption: illustrative accuracy on the curated 100K set
-    raw_accuracy_pct = 88.0  # scenario assumption: illustrative accuracy on the raw 1M set
-    # Illustrative model collapse (constructed, not measured): generation-1 and generation-5
-    # accuracy for recursive synthetic-only training, after the trend Shumailov et al. (2024) report.
-    synthetic_gen1_acc_pct = 95.0  # scenario assumption
-    synthetic_gen5_acc_pct = 78.0  # scenario assumption
-    synthetic_generations = 5  # assumption for the recursive training example
-    imagenet_prototype_cut = 0.20  # @ganguli2022 ImageNet-1K
-    cifar_el2n_cut = 0.5  # @paul2021deep CIFAR-10
-    autoaugment_search_gpu_hours = 15000  # @cubuk2019 Table 1, ImageNet
-    training_run_cost = 100_000_000 * USD  # scenario assumption: large-scale training run
-    efficiency_gain_pct_value = 10  # scenario assumption: efficiency gain from selection
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    curated_cost_ratio_value = (raw_sample_count / curated_sample_count).to("").magnitude
-    data_scale_value = scaling.scale
-    synthetic_acc_drop_pp = synthetic_gen1_acc_pct - synthetic_gen5_acc_pct
-    savings = training_run_cost * efficiency_gain_pct_value / 100
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(curated_accuracy_pct > raw_accuracy_pct, "Curated small dataset must outperform raw large dataset.")
-    check(abs(synthetic_acc_drop_pp - 17.0) < 0.1, f"Expected 17 pp accuracy drop, got {synthetic_acc_drop_pp}")
-    check(abs(data_scale_value - 10) < 1e-9, f"Prose says the dataset scales tenfold, got {data_scale_value}.")
-    check(0 < acc_gain_10x_pp < 10, "Prose: small single-digit point gain")
-    check(synthetic_generations == 5, "Prose: five generations")
-    check(round(synthetic_gen1_acc_pct) == 95, "Prose: initial accuracy 95 percent")
-    check(round(synthetic_gen5_acc_pct) == 78, "Prose: final accuracy 78 percent")
-    check(cifar_el2n_cut == 0.5, "Prose: half of CIFAR-10")
-    check(round(100 * imagenet_prototype_cut) == 20, "Prose: ImageNet cut 20 percent")
-    check(round(autoaugment_search_gpu_hours, -3) == 15000, "Prose: about 15,000 GPU-hours")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    data_1m_str = fmt_count(data_1m_count, scale='M')
-    data_10m_str = fmt_count(data_10m_count, scale='M')
-    acc_gain_10x_str = fmt_pp(acc_gain_10x_pp, precision=0)
-    synthetic_gen1_acc_pct_str = fmt_percent(synthetic_gen1_acc_pct / 100, precision=0, commas=False, style='prose')
-    synthetic_gen5_acc_pct_str = fmt_percent(synthetic_gen5_acc_pct / 100, precision=0, commas=False, style='prose')
-    synthetic_acc_drop_pp_str = fmt_pp(synthetic_acc_drop_pp, precision=0, commas=False, attributive=True)
-    training_run_cost_usd_str = fmt_usd(training_run_cost, precision=0, commas=False, scale='M')
-    efficiency_gain_pct_str = fmt_percent(efficiency_gain_pct_value / 100, precision=0, commas=False, style='prose')
-    savings_usd_str = fmt_usd(savings, precision=0, commas=False, scale='M')
-    data_scale_mult_str = fmt_multiple(data_scale_value, precision=0)
-```
-
 ::: {.fallacy-pitfall}
 
 **Fallacy**: *More data always improves the model enough to justify its cost.*
 
-More data does not imply proportional accuracy gains because learning curves follow power-law diminishing returns. Test loss diminishes sub-linearly with dataset size ($\LossFunction(\DatasetSize) \propto \DataScalingLossFactor$ for a fitted exponent $\DataScalingExponent$), meaning each successive error reduction demands a multiplicatively larger corpus. In an illustrative learning-curve scenario, scaling a dataset tenfold from `{python} FpFallacyCalc.data_1m_str` to `{python} FpFallacyCalc.data_10m_str` samples yields only `{python} FpFallacyCalc.acc_gain_10x_str` of accuracy gain. That `{python} FpFallacyCalc.data_scale_mult_str` volume expansion still costs a tenfold increase in storage I/O, host-to-device transfers, and accelerator FLOPs. Teams should measure the learning curve of their own workload rather than assume that more data delivers proportional value.
+More data does not imply proportional accuracy gains because learning curves follow power-law diminishing returns. Test loss diminishes sub-linearly with dataset size ($\LossFunction(\DatasetSize) \propto \DataScalingLossFactor$ for a fitted exponent $\DataScalingExponent$), meaning each successive error reduction demands a multiplicatively larger corpus. In an illustrative learning-curve scenario, scaling a dataset `{python} FpFallacyCalc.scale_word_str`fold from `{python} FpFallacyCalc.data_1m_str` to `{python} FpFallacyCalc.data_10m_str` samples yields only `{python} FpFallacyCalc.acc_gain_10x_str` of accuracy gain. That `{python} FpFallacyCalc.data_scale_mult_str` volume expansion still costs a tenfold increase in storage I/O, host-to-device transfers, and accelerator FLOPs. Teams should measure the learning curve of their own workload rather than assume that more data delivers proportional value.
 
 :::
 
@@ -4191,7 +4254,7 @@ More data does not imply proportional accuracy gains because learning curves fol
 
 **Pitfall**: *Replacing real-data validation with synthetic-only training data.*
 
-Synthetic samples cost almost nothing to acquire, so generative models can look like a replacement for data collection. Synthetic-only training fails in two ways. First, synthetic data can differ from the deployment distribution (@sec-data-selection-bridging-domain-gap-100b, @fig-domain-gap), so the model learns features that fail to transfer; only real-data labels reveal the effect. Second, recursive training on model-generated data can trigger model collapse [@shumailov2024], which progressively erodes distribution tails. In this scenario, evaluation accuracy degrades from `{python} FpFallacyCalc.synthetic_gen1_acc_pct_str` to `{python} FpFallacyCalc.synthetic_gen5_acc_pct_str` across five recursive generations, suffering a `{python} FpFallacyCalc.synthetic_acc_drop_pp_str` collapse. Synthetic mixtures must therefore be validated against curated real data.
+Synthetic samples cost almost nothing to acquire, so generative models can look like a replacement for data collection. Synthetic-only training fails in two ways. First, synthetic data can differ from the deployment distribution (@sec-data-selection-bridging-domain-gap-100b, @fig-domain-gap), so the model learns features that fail to transfer; only real-data labels reveal the effect. Second, recursive training on model-generated data can trigger model collapse [@shumailov2024], which progressively erodes distribution tails. In this scenario, evaluation accuracy degrades from `{python} FpFallacyCalc.synthetic_gen1_acc_pct_str` to `{python} FpFallacyCalc.synthetic_gen5_acc_pct_str` across `{python} FpFallacyCalc.generations_word_str` recursive generations, suffering a `{python} FpFallacyCalc.synthetic_acc_drop_pp_str` collapse. Synthetic mixtures must therefore be validated against curated real data.
 
 :::
 
@@ -4216,7 +4279,7 @@ A dataset can be completely clean and correctly labeled yet redundant. Once the 
 
 **Pitfall**: *Treating data selection as a budget-only tactic.*
 
-Selection can look like a technique for resource-constrained teams, as if frontier foundation models could brute-force convergence by scaling the cluster. The data wall constrains every scale. At frontier scale, continued growth in training-token demand can encounter limits in the effective supply of human text (@fig-running-out-of-human-data); at GPT-2 scale, one eight-H100 machine passes over the whole WebText corpus about `{python} GPT2DataWall.corpus_passes_str` times in `{python} GPT2DataWall.node_days_str` (@sec-data-selection-data-selection-fundamentals-e839). The economic return of selection also scales with cluster expenditure, so a `{python} FpFallacyCalc.efficiency_gain_pct_str` efficiency gain on a `{python} FpFallacyCalc.training_run_cost_usd_str` frontier training run saves `{python} FpFallacyCalc.savings_usd_str` under these assumptions. Amortizing scores and cached embeddings across repeated runs (@sec-data-selection-amortization-across-training-runs-f6b8) strengthens the case further.
+Selection can look like a technique for resource-constrained teams, as if frontier foundation models could brute-force convergence by scaling the cluster. The data wall constrains every scale. At frontier scale, continued growth in training-token demand can encounter limits in the effective supply of human text (@fig-running-out-of-human-data); at GPT-2 scale, one `{python} GPT2DataWall.node_accelerators_word_str`-H100 machine passes over the whole WebText corpus about `{python} GPT2DataWall.corpus_passes_str` times in `{python} GPT2DataWall.node_days_str` (@sec-data-selection-data-selection-fundamentals-e839). The economic return of selection also scales with cluster expenditure, so a `{python} FpFallacyCalc.efficiency_gain_pct_str` efficiency gain on a `{python} FpFallacyCalc.training_run_cost_usd_str` frontier training run saves `{python} FpFallacyCalc.savings_usd_str` under these assumptions. Amortizing scores and cached embeddings across repeated runs (@sec-data-selection-amortization-across-training-runs-f6b8) strengthens the case further.
 
 :::
 
@@ -4336,7 +4399,7 @@ Textbook formulations of active learning assume an oracle that labels queries in
 
 **Fallacy**: *If a technique works on ImageNet, it will work on my dataset.*
 
-CIFAR-10 and ImageNet are redundant across canonical object classes. EL2N pruning removed half of CIFAR-10 without accuracy loss, and a self-supervised prototype metric removed 20 percent of ImageNet without loss (@sec-data-selection-case-smaller-datasets-215e). Histopathology, satellite imagery, and industrial defect detection have heavy-tailed feature distributions in which safety-critical patterns appear in a few rare samples. A cut tuned on these benchmarks can remove the few examples that separate subtle pathologies. Geometric coreset algorithms also depend on embeddings, and a feature extractor pretrained on natural images may not resolve fine-grained domain distinctions. Teams should measure the redundancy of their own data and validate retention across critical slices before pruning.
+CIFAR-10 and ImageNet are redundant across canonical object classes. EL2N pruning removed half of CIFAR-10 without accuracy loss, and a self-supervised prototype metric removed `{python} FpFallacyCalc.prototype_cut_pct_str` of ImageNet without loss (@sec-data-selection-case-smaller-datasets-215e). Histopathology, satellite imagery, and industrial defect detection have heavy-tailed feature distributions in which safety-critical patterns appear in a few rare samples. A cut tuned on these benchmarks can remove the few examples that separate subtle pathologies. Geometric coreset algorithms also depend on embeddings, and a feature extractor pretrained on natural images may not resolve fine-grained domain distinctions. Teams should measure the redundancy of their own data and validate retention across critical slices before pruning.
 
 :::
 

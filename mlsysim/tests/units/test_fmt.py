@@ -1712,3 +1712,21 @@ class TestPhysicalAIFormatters:
         with pytest.raises(ValueError, match="angular velocity dimensionality"):
             fmt_angular_velocity(5 * meter)
 
+
+
+# fmt_word (2026-12-20): spelled counts for prose that used to be typed by hand.
+def test_fmt_word_spells_whole_numbers():
+    from mlsysim.fmt import fmt_word
+
+    assert fmt_word(5) == "five"
+    assert fmt_word(5.0) == "five"
+    assert fmt_word(1, capitalize=True) == "One"
+    assert fmt_word(20) == "twenty"
+
+
+@pytest.mark.parametrize("bad", [3.85, 21, -1])
+def test_fmt_word_rejects_fractions_and_out_of_range(bad):
+    from mlsysim.fmt import fmt_word
+
+    with pytest.raises(ValueError):
+        fmt_word(bad)

@@ -88,6 +88,7 @@ from mlsysim import *
 from mlsysim.core.units import *
 
 from mlsysim.fmt import (
+    fmt_word,
     fmt_int,
     fmt,
     fmt_qty_int,
@@ -109,20 +110,30 @@ class HwAccelSetup:
     """H100 peak FP16/BF16 throughput vs. the registry reference CPU for the opening callout."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fp32_bytes = BYTES_FP32
+    int8_bytes = BYTES_INT8
+    transistors = Hardware.Cloud.H100.transistor_count
     gap = Scenarios.H100OverReferenceCpu  # H100 FP16 peak against the 1-2 TFLOP/s reference-CPU range
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     cpu_gap_min = gap.ratio_low
     cpu_gap_max = gap.ratio_high
+    storage_ratio = (fp32_bytes / int8_bytes).magnitude
+    transistor_billions = transistors / 1e9
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(480 <= cpu_gap_min <= 510, f"Unexpected lower CPU gap: {cpu_gap_min:.1f}x")
     check(960 <= cpu_gap_max <= 1020, f"Unexpected upper CPU gap: {cpu_gap_max:.1f}x")
+    check(storage_ratio == 4, "Prose: fourfold reduction in weight bytes")
+    check(transistor_billions == 80, "Prose: H100 has 80 billion transistors")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(Hardware.Cloud.H100.compute.peak_flops, unit=TFLOP / second, precision=0, commas=False)
     cpu_gap_range_mult_str = fmt_multiple_range(round(cpu_gap_min, -1), round(cpu_gap_max, -1), precision=0, commas=False)
     cpu_baseline_range_str = fmt_qty_range(gap.baseline_low, gap.baseline_high, TFLOP / second, precision=0, commas=False)
+    storage_word_str = fmt_word(storage_ratio)
+    storage_ratio_mult_str = fmt_multiple(storage_ratio, precision=0, commas=True)
+    transistors_str = fmt_int(transistor_billions)
 ```
 
 ::: {.column-margin}
@@ -131,7 +142,7 @@ class HwAccelSetup:
 *Hardware acceleration turns on the machine axis.*
 :::
 
-The same INT8 weights can run far faster on one execution path than on another, because the hardware that executes a model, not the model itself, determines how much of every compression saving survives execution. In @sec-model-compression, converting ResNet-50 to INT8 cut weight storage by a factor of four (@tbl-resnet50-int8-profile). Its large-batch profile compares measured INT8 throughput on the reference H100 with an FP32 estimate from a different software stack. Measuring the same workload in both precisions on the same stack would establish the throughput change. At batch one, the modeled latency changes little because the host still pays a fixed cost each time it launches a kernel (@sec-hardware-acceleration-compiler-support-172e). Data selection reduced the iron law's Data factor ($\text{Samples/Task}$) and compression reduced the Algorithm factor ($\text{FLOPs/Sample}$) and byte traffic ($\DataVolume$), but whether either saving reaches the wall clock is decided by the Machine factor ($\text{Seconds/FLOP}$). This chapter supplies the machine side of that profile.
+The same INT8 weights can run far faster on one execution path than on another, because the hardware that executes a model, not the model itself, determines how much of every compression saving survives execution. In @sec-model-compression, converting ResNet-50 to INT8 cut weight storage by a factor of `{python} HwAccelSetup.storage_word_str` (@tbl-resnet50-int8-profile). Its large-batch profile compares measured INT8 throughput on the reference H100 with an FP32 estimate from a different software stack. Measuring the same workload in both precisions on the same stack would establish the throughput change. At batch one, the modeled latency changes little because the host still pays a fixed cost each time it launches a kernel (@sec-hardware-acceleration-compiler-support-172e). Data selection reduced the iron law's Data factor ($\text{Samples/Task}$) and compression reduced the Algorithm factor ($\text{FLOPs/Sample}$) and byte traffic ($\DataVolume$), but whether either saving reaches the wall clock is decided by the Machine factor ($\text{Seconds/FLOP}$). This chapter supplies the machine side of that profile.
 
 The explanation starts with the memory wall: arithmetic is cheap relative to data movement, so specialized hardware matters less because it raises compute throughput than because it organizes memory, dataflow, and parallelism so that its arithmetic units stay fed.
 
@@ -143,7 +154,7 @@ GPT-2 XL decoding one token at a time supplies the single contrast. It carries t
 
 ***Hardware acceleration***\index{Hardware acceleration!definition} is the practice of mapping work from general-purpose execution onto specialized processors or functional units optimized for a narrower operation class. For ML workloads, that specialization commonly trades some programmability for the compute density $(\PeakRate)$ and performance-per-watt gains that regular tensor operations can exploit.
 
-1.  **Significance**: An H100 GPU delivers `{python} HwAccelSetup.h100_fp16_tflop_per_s_str` for dense FP16/BF16 matrix multiplication; against this chapter's illustrative `{python} HwAccelSetup.cpu_baseline_range_str` reference-CPU baseline, this is a `{python} HwAccelSetup.cpu_gap_range_mult_str` gap. Its 80 billion transistors devote far more silicon to parallel arithmetic than to branch prediction, out-of-order scheduling, and large caches [@choquette2023].
+1.  **Significance**: An H100 GPU delivers `{python} HwAccelSetup.h100_fp16_tflop_per_s_str` for dense FP16/BF16 matrix multiplication; against this chapter's illustrative `{python} HwAccelSetup.cpu_baseline_range_str` reference-CPU baseline, this is a `{python} HwAccelSetup.cpu_gap_range_mult_str` gap. Its `{python} HwAccelSetup.transistors_str` billion transistors devote far more silicon to parallel arithmetic than to branch prediction, out-of-order scheduling, and large caches [@choquette2023].
 2.  **Distinction**: A general-purpose CPU is designed for flexible execution, low-latency control, and varied workloads. An accelerator instead concentrates resources on a narrower operation class, so it achieves its gains only when the workload exposes the supported operations and enough parallel work to keep its arithmetic units busy.
 3.  **Common pitfall**: A frequent misconception is that an accelerator's advertised peak throughput is the throughput a workload receives. Delivered performance is bounded above by the lower of the compute ceiling and what memory bandwidth can feed (the roofline constraint, developed later in this chapter). A low-arithmetic-intensity kernel can therefore sit at a small fraction of peak FLOP/s no matter how fast the silicon is rated, because it starves for data rather than for arithmetic.
 
@@ -524,9 +535,56 @@ The anatomy rests on a prior case, that specialized silicon for tensor math is w
 
 General-purpose processors dedicate substantial silicon area and power to instruction fetch, branch prediction, out-of-order scheduling, and cache coherence, machinery built for arbitrary control flow that yields poor arithmetic density on regular, dense linear algebra. When Google deployed its first Tensor Processing Unit (TPU v1) into production data centers alongside contemporary CPUs and NVIDIA K80 GPUs, stripping away that general-purpose control machinery in favor of a dedicated matrix array produced an immediate efficiency jump (example \ref{exmp-hw-acceleration-tpuv1-vs-k80-efficiency-shock}). Whenever an algorithmic pattern becomes sufficiently dominant and structured, specialized hardware\index{Hardware specialization!evolution} outperforms general-purpose platforms by replacing dynamic control hardware with dense arithmetic arrays and software-managed data movement.
 
+```{python}
+#| echo: false
+#| label: hw-accelerator-history
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ACCELERATOR MILESTONES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: TPU v1 comparison, AlexNet discussion and Moore’s law footnote.
+# │ Goal:    Identify the hardware behind the historical examples.
+# │ Show:    Deployment year, array shape, GPU count and doubling time.
+# │ How:     Read the hardware and training registries and the cited trend.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware, Literature
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_word
+
+class AcceleratorHistory:
+    """Identify the hardware behind the historical examples."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    tpu = Hardware.Cloud.TPUv1
+    gpu_count = Literature.TrainingRuns.AlexNetGpus
+    doubling_years = Hardware.Tech.Trend.TransistorsPerChip.doubling_period.to("year").magnitude
+    ai_doubling_months = Literature.TrainingRuns.AiComputeDoublingMonths  # Amodei and Hernandez (2018), 2012 to 2018
+    later_doubling_months = 6  # Epoch AI (2024), Machine Learning Trends: about six months for notable models since 2010
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    dim = tpu.compute.systolic_array_dim
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(tpu.release_year == 2015 and dim == 256, "Prose: TPU v1 year and array dimension")
+    check(gpu_count == 2, "Prose: AlexNet trained on two GPUs")
+    check(doubling_years == 2, "Prose: roughly two years per doubling")
+    check(ai_doubling_months == 3.4 and later_doubling_months == 6, "Prose: the fitted doubling time runs from 3.4 to about 6 months")
+    check(
+        ai_doubling_months < later_doubling_months < Hardware.Tech.Trend.TransistorsPerChip.doubling_period.to("month").magnitude,
+        "Prose: both compute doubling times are far faster than the chip doubling time",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    year_str = fmt_int(tpu.release_year, commas=False)
+    gpu_count_str = fmt_word(gpu_count)
+    doubling_str = fmt_word(doubling_years)
+    ai_doubling_months_str = fmt(ai_doubling_months, precision=1, commas=False)
+    later_doubling_months_str = fmt_int(later_doubling_months)
+    array_math = fmt_math(rf"{dim}{{\times}}{dim}")
+    array_open_math = fmt_math(rf"{dim} \times {dim}")
+```
+
 ::: {#exmp-hw-acceleration-tpuv1-vs-k80-efficiency-shock .callout-example title="The TPU v1 vs. K80 efficiency gap"}
 
-**Scenario**: In 2015, Google deployed its first Tensor Processing Unit (TPU v1) into production data centers, comparing its throughput and energy efficiency against general-purpose NVIDIA K80 GPUs [@jouppi2017].
+**Scenario**: In `{python} AcceleratorHistory.year_str`, Google deployed its first Tensor Processing Unit (TPU v1) into production data centers, comparing its throughput and energy efficiency against general-purpose NVIDIA K80 GPUs [@jouppi2017].
 
 **Diagnosis**: The K80 was a programmable GPU designed to support a broader mix of graphics and compute workloads. The TPU v1 domain-specific architecture (DSA) made a narrower, inference-focused design choice, pairing a large 8-bit systolic matrix unit with software-managed memory and simpler control.
 
@@ -536,7 +594,7 @@ General-purpose processors dedicate substantial silicon area and power to instru
 
 In D·A·M terms, this efficiency gain stems from tailoring machine resources to algorithmic structure. The TPU[^fn-tpu-google-origin] replaced hardware caches with software-managed buffers and routed data directly between neighboring arithmetic units, raising data reuse and cutting off-chip traffic. The cost is rigidity. Irregular memory access, dynamic control flow, or an unsupported numeric precision stalls a fixed-function data path and leaves expensive silicon idle. Every modern ML accelerator, from DianNao-class designs [@chen2014diannao] to GPUs with Tensor Cores, strikes its own balance between specialization and flexibility, following a pattern that began decades before deep learning.
 
-[^fn-tpu-google-origin]: **TPU (tensor processing unit)**\index{TPU!origin}: The first TPU made a deliberately narrow design choice, centering the design on a single $256{\times}256$ systolic array for 8-bit matrix multiplication and avoiding much of the control machinery required by a general-purpose core [@jouppi2017]. That trade buys high compute density on dense matrix multiplication at the cost of flexibility. Irregular or branch-heavy code remains a poor fit, and compiler tiling, padding, and layer dimensions determine how fully the array is used.
+[^fn-tpu-google-origin]: **TPU (tensor processing unit)**\index{TPU!origin}: The first TPU made a deliberately narrow design choice, centering the design on a single `{python} AcceleratorHistory.array_math` systolic array for 8-bit matrix multiplication and avoiding much of the control machinery required by a general-purpose core [@jouppi2017]. That trade buys high compute density on dense matrix multiplication at the cost of flexibility. Irregular or branch-heavy code remains a poor fit, and compiler tiling, padding, and layer dimensions determine how fully the array is used.
 
 ### Specialized computing {#sec-hardware-acceleration-specialized-computing-22ce}
 
@@ -544,7 +602,7 @@ On a late-1970s microprocessor without floating-point hardware, a single 32-bit 
 
 Graphics supplied the second lesson, throughput over latency. A CPU spends most of its silicon on control logic, branch prediction, and caches that minimize the latency of a single instruction stream, which buys nothing when identical arithmetic must be applied to millions of independent pixels. GPUs\index{GPU!history} reallocated that silicon to dense arrays of arithmetic units, and when unified shader architectures (2006) replaced separate vertex and pixel pipelines with arrays of identical programmable cores, the GPU became a general-purpose parallel processor [@owens2008]. Digital signal processors\index{Digital signal processing!multiply-accumulate units} such as Texas Instruments' TMS32010 (1983) contributed the memory organization. To meet hard real-time deadlines, they replaced caches, whose misses introduce variable latency, with software-managed scratchpads feeding dedicated multiply-accumulate (MAC) data paths [@lyons2011understanding]. ML accelerators inherit both lessons.
 
-The payoff arrived in 2012, when AlexNet\index{AlexNet!GPU deep learning era} [@krizhevsky2012imagenet] won the ImageNet competition after training on two consumer GPUs, the co-design result examined in @sec-introduction-deep-learning-era-infrastructure-bottleneck-2f02. Its dense 2D convolutions mapped directly onto thousands of GPU arithmetic lanes. In D·A·M terms, the machine constraint had dictated which algorithms were feasible, and aligning the algorithm's parallel structure with throughput-oriented hardware lifted it.
+The payoff arrived in 2012, when AlexNet\index{AlexNet!GPU deep learning era} [@krizhevsky2012imagenet] won the ImageNet competition after training on `{python} AcceleratorHistory.gpu_count_str` consumer GPUs, the co-design result examined in @sec-introduction-deep-learning-era-infrastructure-bottleneck-2f02. Its dense 2D convolutions mapped directly onto thousands of GPU arithmetic lanes. In D·A·M terms, the machine constraint had dictated which algorithms were feasible, and aligning the algorithm's parallel structure with throughput-oriented hardware lifted it.
 
 Across five eras from the 1980s to the 2020s (@fig-timeline), specialization moved from discrete coprocessors such as the Intel 8087 FPU and TMS32010 DSP through graphics engines and dedicated media codecs to deep-learning tensor arrays and wafer-scale hardware. Each era's specialized unit targets a different bottleneck, yet the principles modern accelerators depend on (dedicating silicon to the dominant operation, staging operands in local memory, and minimizing off-chip data movement) were all in place before deep learning arrived.
 
@@ -616,13 +674,13 @@ A general-purpose CPU core spends most of its energy on instruction fetch and de
 
 A DSA wins by specializing every layer of the machine around the workload's invariants. Its data path\index{Data path!customization} is custom-built around structures such as **systolic arrays**\index{Systolic array!definition}, grid-like networks of processing elements that compute and forward data directly to neighboring units. A value fetched once from on-chip memory is therefore reused across an entire row or column of multiply-accumulate operations instead of returning to a register file after each use. Its memory hierarchy\index{Memory hierarchy!domain-specific} follows the workload's reuse pattern, with software-managed scratchpads and prefetching\index{Prefetching!accelerator optimization} replacing hardware-managed caches for deterministic tensor streams. Its instruction set encodes coarse tensor operations, so one macro-instruction configures thousands of arithmetic units. The same recipe produced smartphone video codecs, genomics aligners, and cryptographic application-specific integrated circuits (ASICs)\index{ASIC!flexibility trade-off} wherever a kernel stabilized [@sullivan2012; @turakhia2018darwin; @bedford_taylor2017].
 
-The pressure to specialize has grown because model demand has outrun single-device hardware scaling. The measured trend is the historical training-compute curve charted in @sec-introduction, whose fitted doubling time runs from 3.4 to about 6 months depending on the window, far faster than the roughly two-year doubling of transistor density [@amodei2018ai; @epochai2024compute]. No single chip closes a gap that compounds at that rate; parallelism and co-design must close the rest.
+The pressure to specialize has grown because model demand has outrun single-device hardware scaling. The measured trend is the historical training-compute curve charted in @sec-introduction, whose fitted doubling time runs from `{python} AcceleratorHistory.ai_doubling_months_str` to about `{python} AcceleratorHistory.later_doubling_months_str` months depending on the window, far faster than the roughly `{python} AcceleratorHistory.doubling_str`-year doubling of transistors per chip [@amodei2018ai; @epochai2024compute]. No single chip closes a gap that compounds at that rate; parallelism and co-design must close the rest.
 
 ::: {.column-margin .margin-pointer}
 ↩ The measured growth of training compute and its doubling time are established in @sec-introduction-efficiency-framework-8dd4.
 :::
 
-[^fn-moores-law-scaling]: **Moore's law**\index{Moore's law!ML systems consequence}: Gordon Moore's 1965 observation, revised in 1975, that the number of transistors per chip doubles roughly every two years [@moore1998]. It describes density, not performance; performance tracked density only while Dennard scaling held.
+[^fn-moores-law-scaling]: **Moore's law**\index{Moore's law!ML systems consequence}: Gordon Moore's 1965 observation, revised in 1975, that the number of transistors per chip doubles roughly every `{python} AcceleratorHistory.doubling_str` years [@moore1998]. It describes transistor count, not performance; performance tracked transistor count only while Dennard scaling held.
 
 [^fn-dsa-domain-efficiency]: **DSA (domain-specific architecture)**\index{DSA!efficiency trade-off}: A DSA that excels at dense matrix multiplication may perform worse than a CPU on irregular workloads such as graph traversal, so its gain on the target domain must justify the software, compiler, and ecosystem cost of a narrower machine [@hennessy2019; @patterson2017hardware].
 
@@ -741,13 +799,15 @@ The projection concerned volume, and that volume was costly on CPUs because litt
 # │ How: Divide registry per-event energies.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim.core.units import pJ, flop
-from mlsysim.fmt import check, fmt_energy, fmt_multiple
+from mlsysim.fmt import check, fmt_energy, fmt_multiple, fmt, fmt_int, fmt_math
 
 class EnergyGapAnchor:
     """Canonical DRAM-access vs. FP32-multiply energy ratio for this chapter."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    int8_add = Hardware.Tech.Op.AddInt8.energy
     dram_access = Hardware.Tech.Memory.DRAM.energy_per_access
     fp32_mul = Hardware.Tech.Op.FlopFp32.energy
     dram_byte = Hardware.Tech.Memory.DRAM.energy_per_byte
@@ -764,20 +824,28 @@ class EnergyGapAnchor:
         abs(dram_byte.to(pJ / byte).magnitude * 4 - dram_access.to(pJ).magnitude) < 1e-6, "Prose calls one DRAM byte a quarter of the 32-bit access."
     )
     check(round(dram_byte_vs_fp16) == 145, f"Iron-law byte-vs-FP16 gap should be 145-fold, got {dram_byte_vs_fp16:.1f}")
-    check(round(fp32_mul.to(pJ / flop).magnitude, 1) == 3.7, "Prose: 3.7 pJ multiply")
+    check(math.isclose(fp32_mul.to(pJ / flop).magnitude, 3.7, rel_tol=1e-9), "Prose: 3.7 pJ multiply")
+    check(
+        all(op.process_node.to("nm").magnitude == 45 for op in (Hardware.Tech.Op.AddInt8, Hardware.Tech.Op.FlopFp32, Hardware.Tech.Op.FlopFp16)),
+        "Prose: 45 nm operation energies",
+    )
     check(round(dram_vs_fp32) == 173, "Prose: 173x DRAM versus FP32")
     check(round(dram_access.to(pJ).magnitude) == 640, "Prose: 640 pJ read")
+    check(math.isclose(int8_add.to("pJ/flop").magnitude, 0.03, rel_tol=1e-9), "Prose: INT8 addition costs 0.03 pJ")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dram_pj_str = fmt_energy(dram_access, unit=pJ, precision=0, commas=False)
     fp32_mul_pj_str = fmt_energy(fp32_mul * flop, unit=pJ, precision=1, commas=False)
     dram_vs_fp32_mult_str = fmt_multiple(round(dram_vs_fp32), precision=0, commas=False)
     dram_byte_vs_fp16_str = fmt_int(round(dram_byte_vs_fp16), commas=False)
+    add_math = fmt_math(rf"{fmt(int8_add.to('pJ/flop').magnitude, precision=2)}\text{{ pJ}}")
+    multiply_math = fmt_math(rf"{fmt(fp32_mul.to('pJ/flop').magnitude, precision=1)}\text{{ pJ}}")
+    read_math = fmt_math(rf"{fmt_int(dram_access.to('pJ').magnitude)}\text{{ pJ}}")
 ```
 
 The deeper mismatch is energy\index{Energy!data movement cost}, because a DRAM access costs about two orders of magnitude more than the arithmetic that consumes its operand. The ratio shifts with what is compared. Per event, accessing a 32-bit value from DRAM costs about `{python} EnergyGapAnchor.dram_pj_str` in the 45 nm estimates of @horowitz2014, roughly `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` the `{python} EnergyGapAnchor.fp32_mul_pj_str` of one FP32 multiply. Per byte, one DRAM byte against one FP16 operation gives a roughly `{python} EnergyGapAnchor.dram_byte_vs_fp16_str`-fold gap, explaining the data-movement energy previewed alongside the iron law in @sec-introduction-iron-law-ml-systems-c32a. Exact values vary by technology node and design, but that energy gap (principle \ref{pri-energy-movement}) makes data movement a primary optimization target [@sze2017]. Purpose-built accelerators such as TPUs sustain high utilization on dense kernels because systolic arrays and similar structures maximize data reuse while minimizing movement.
 
-Data access can dominate the energy budget of a memory-intensive kernel.[^fn-von-neumann-bottleneck] On a logarithmic scale, representative 45 nm operation energies span more than four orders of magnitude, from an INT8 addition ($0.03\text{ pJ}$) and an FP32 multiply ($3.7\text{ pJ}$) to an off-chip DRAM fetch ($640\text{ pJ}$) (@fig-energy-hierarchy). Ordered by cost, these per-event energies form the chapter's energy ladder. Arithmetic and reads from a small on-chip SRAM array occupy its low rungs, with an INT8 addition cheapest and an FP32 multiply and an SRAM read close to each other, while an off-chip DRAM access sits at the top. An accelerator therefore saves the most energy by keeping operands on the low rungs, and systolic arrays and on-chip buffers earn their silicon area by avoiding the top one.
+Data access can dominate the energy budget of a memory-intensive kernel.[^fn-von-neumann-bottleneck] On a logarithmic scale, representative 45 nm operation energies span more than four orders of magnitude, from an INT8 addition (`{python} EnergyGapAnchor.add_math`) and an FP32 multiply (`{python} EnergyGapAnchor.multiply_math`) to an off-chip DRAM fetch (`{python} EnergyGapAnchor.read_math`) (@fig-energy-hierarchy). Ordered by cost, these per-event energies form the chapter's energy ladder. Arithmetic and reads from a small on-chip SRAM array occupy its low rungs, with an INT8 addition cheapest and an FP32 multiply and an SRAM read close to each other, while an off-chip DRAM access sits at the top. An accelerator therefore saves the most energy by keeping operands on the low rungs, and systolic arrays and on-chip buffers earn their silicon area by avoiding the top one.
 
 [^fn-von-neumann-bottleneck]: **Von Neumann bottleneck**\index{Von Neumann bottleneck!ML accelerator constraint}: Separating storage from compute requires instructions and data to cross interfaces rather than remain in local registers. The exact cost of each crossing changes with technology and operation, but locality remains a first-order design concern.
 
@@ -1281,7 +1349,37 @@ The packaging follows reuse per operand. For the reference low-precision operati
 
 Even a wide CPU vector unit stalls when streaming through gigabytes of tensor data: cache misses freeze the pipeline for hundreds of cycles waiting on main memory, the instruction reorder buffer fills, and the SIMD lanes sit empty. The vector path of @sec-hardware-acceleration-vector-operations-19bf follows Flynn's SIMD\index{SIMD!hardware execution} execution model, which amortizes instruction fetch and decode by issuing a single decoded instruction across multiple data elements packed into wide vector registers [@flynn1966]. A 512-bit SIMD register processes sixteen 32-bit floating-point values per instruction. The same idea appears in fixed-width CPU vector extensions, Arm's length-agnostic Scalable Vector Extension (SVE) [@stephens2017], and two-dimensional tile extensions such as Intel's Advanced Matrix Extensions (AMX) [@intel2021amx]. Even so, those wide registers still live inside a CPU core built around branch predictors, out-of-order execution logic, and deep cache hierarchies for a few sequential threads. Conditional branching within a vector also requires evaluating divergent paths under bitmasks, further cutting useful lane utilization.
 
-Architectures built on **single instruction, multiple threads (SIMT)**\index{SIMT!definition} execution resolve these bottlenecks by decoupling the logical programming abstraction from physical hardware execution [@lindholm2008; @nickolls2008]. Instead of requiring the programmer to pack data into explicit vector registers, SIMT exposes an execution model of independent scalar threads. In GPU architectures, each streaming multiprocessor (SM)\index{Streaming multiprocessor!GPU architecture}[^fn-sm-gpu-block] coordinates thousands of concurrent threads. Hardware warp schedulers group these threads into warps\index{Warp!execution unit}, the 32-thread scheduling groups (wavefronts in AMD architectures). Every thread in a warp executes a common instruction in lockstep across parallel ALUs.
+```{python}
+#| echo: false
+#| label: hw-warp-layout
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SIMT WARP SIZE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: SIMT definition and @lst-tensor_core_op.
+# │ Goal:    Identify the thread group that issues a matrix instruction.
+# │ Show:    Threads per NVIDIA warp.
+# │ How:     Read the H100 compute specification.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware
+from mlsysim.fmt import check, fmt_int
+
+class WarpLayout:
+    """Identify the thread group that issues a matrix instruction."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    gpu = Hardware.Cloud.H100.compute
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    threads = gpu.warp_size
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(threads == 32, "Prose: 32 threads per warp")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    threads_str = fmt_int(threads)
+```
+
+Architectures built on **single instruction, multiple threads (SIMT)**\index{SIMT!definition} execution resolve these bottlenecks by decoupling the logical programming abstraction from physical hardware execution [@lindholm2008; @nickolls2008]. Instead of requiring the programmer to pack data into explicit vector registers, SIMT exposes an execution model of independent scalar threads. In GPU architectures, each streaming multiprocessor (SM)\index{Streaming multiprocessor!GPU architecture}[^fn-sm-gpu-block] coordinates thousands of concurrent threads. Hardware warp schedulers group these threads into warps\index{Warp!execution unit}, the `{python} WarpLayout.threads_str`-thread scheduling groups (wavefronts in AMD architectures). Every thread in a warp executes a common instruction in lockstep across parallel ALUs.
 
 This lockstep execution introduces a constraint known as **warp divergence**\index{Warp!divergence penalty}. When threads within a single warp take different paths through a conditional branch, the hardware must execute both required paths sequentially, masking off the inactive lanes during each path. This serialization reduces useful lane utilization and increases execution time, which is why performance-critical ML kernels avoid divergent branching in favor of uniform or predicated control flow.
 
@@ -1337,15 +1435,15 @@ However, this naive kernel runs into the arithmetic intensity law (principle \re
 # │ Note:    fmt_time, fmt_flops, fmt_flop_rate, and fmt_multiple come from
 # │          imports in earlier cells of this chapter.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_int, fmt, check
+from mlsysim.fmt import fmt_int, fmt, check, fmt_math
 
 class AttentionHeadTensorCoreCalc:
     """Arithmetic for one 2048-token, 64-dimension attention-head QK^T."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    seq_len = 2048
-    head_dim = 64
-    scalar_clock_hz = 2e9
+    seq_len = 2048  # scenario assumption: context length of the worked head
+    head_dim = 64  # scenario assumption: per-head dimension
+    scalar_clock_hz = 2e9  # scenario assumption: round 2 GHz scalar clock
     tensor_core_ms = 0.5  # scenario assumption: one SM's Tensor Cores on this head alone
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -1359,6 +1457,7 @@ class AttentionHeadTensorCoreCalc:
     check(macs == 268_435_456, f"Unexpected attention MAC count: {macs}")
     check(500 < tensor_speedup < 600, f"Unexpected tensor-core speedup: {tensor_speedup:.0f}x")
     check(scalar_clock_hz == 2e9, "Prose: 2 GHz scalar clock")
+    check((seq_len, head_dim) == (2048, 64), "Prose: attention operand dimensions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     seq_len_str = fmt(seq_len, precision=0, commas=True)
@@ -1369,9 +1468,11 @@ class AttentionHeadTensorCoreCalc:
     tensor_speedup_mult_str = fmt_multiple(round(tensor_speedup), precision=0, commas=False)
     tensor_core_ms_str = fmt_time(tensor_core_ms, unit="millisecond", precision=1, commas=False)
     tensor_rate_str = fmt_flop_rate(tensor_rate, unit=TFLOP / second, precision=1, commas=False)
+    query_math = fmt_math(rf"{seq_len}{{\times}}{head_dim}")
+    key_math = fmt_math(rf"{head_dim}{{\times}}{seq_len}")
 ```
 
-For a single transformer attention head over a `{python} AttentionHeadTensorCoreCalc.seq_len_str`-token sequence with `{python} AttentionHeadTensorCoreCalc.head_dim_str`-dimensional embeddings, the $\AttentionQueryMatrix\times \AttentionKeyMatrix^T$ product multiplies a $2048{\times}64$ matrix by a $64{\times}2048$ matrix. That is roughly `{python} AttentionHeadTensorCoreCalc.macs_m_str`, or `{python} AttentionHeadTensorCoreCalc.flops_mflop_str` when the multiply and add are counted separately. On a scalar processor executing one FLOP per cycle at 2 GHz, that matrix product would take `{python} AttentionHeadTensorCoreCalc.scalar_ms_str`. Even on GPU SIMT lanes, issuing a separate scalar fused multiply-add for every element pair saturates instruction-issue bandwidth and register-file read ports. Dedicated matrix engines\index{Matrix operation!neural network workloads} remove both bottlenecks by organizing work around multidimensional tiles and reusing fetched operands across many multiply-accumulate operations on chip. NVIDIA GPUs expose Tensor Cores\index{Tensor Core!hardware execution}\index{Tensor Core!energy efficiency}, the reduced-precision matrix units,[^fn-dally-gpu-precision] whereas Google TPUs use matrix units built around systolic arrays. Both execute tiled matrix multiplication and accumulation.[^fn-tensor-core-alignment]
+For a single transformer attention head over a `{python} AttentionHeadTensorCoreCalc.seq_len_str`-token sequence with `{python} AttentionHeadTensorCoreCalc.head_dim_str`-dimensional embeddings, the $\AttentionQueryMatrix\times \AttentionKeyMatrix^T$ product multiplies a `{python} AttentionHeadTensorCoreCalc.query_math` matrix by a `{python} AttentionHeadTensorCoreCalc.key_math` matrix. That is roughly `{python} AttentionHeadTensorCoreCalc.macs_m_str`, or `{python} AttentionHeadTensorCoreCalc.flops_mflop_str` when the multiply and add are counted separately. On a scalar processor executing one FLOP per cycle at 2 GHz, that matrix product would take `{python} AttentionHeadTensorCoreCalc.scalar_ms_str`. Even on GPU SIMT lanes, issuing a separate scalar fused multiply-add for every element pair saturates instruction-issue bandwidth and register-file read ports. Dedicated matrix engines\index{Matrix operation!neural network workloads} remove both bottlenecks by organizing work around multidimensional tiles and reusing fetched operands across many multiply-accumulate operations on chip. NVIDIA GPUs expose Tensor Cores\index{Tensor Core!hardware execution}\index{Tensor Core!energy efficiency}, the reduced-precision matrix units,[^fn-dally-gpu-precision] whereas Google TPUs use matrix units built around systolic arrays. Both execute tiled matrix multiplication and accumulation.[^fn-tensor-core-alignment]
 
 Assume, for illustration, that the Tensor Cores of a single streaming multiprocessor complete the score matrix product for that `{python} AttentionHeadTensorCoreCalc.seq_len_str`-token sequence in `{python} AttentionHeadTensorCoreCalc.tensor_core_ms_str`, an implied rate of about `{python} AttentionHeadTensorCoreCalc.tensor_rate_str` and a small slice of a full GPU's tensor peak. The tiled path is then roughly `{python} AttentionHeadTensorCoreCalc.tensor_speedup_mult_str` faster than the scalar baseline. The tiled datapath lets each fetched operand serve multiple operations without a higher clock frequency. Whether a workload reaches that rate depends on tile reuse, matrix shape, numeric precision, and memory delivery.
 
@@ -1379,7 +1480,62 @@ Assume, for illustration, that the Tensor Cores of a single streaming multiproce
 
 [^fn-tensor-core-alignment]: **Tensor Core dimension alignment**\index{Tensor Core!dimension alignment}: NVIDIA Tensor Cores are most efficient when matrix dimensions are aligned to precision- and architecture-specific multiples, such as multiples of 8 or 16 for common FP16/BF16/INT8 paths. Modern cuBLAS and cuDNN can still use Tensor Cores for many nonaligned dimensions, but poorly aligned shapes may trigger less efficient kernels, require padding, or reduce effective throughput [@nvidia_cublas; @nvidia2021cudnn]. This is why model architects often choose embedding and channel dimensions such as 512 rather than 500 and why batch-size-1 inference may fail to reach peak Tensor Core utilization: alignment and arithmetic intensity jointly determine whether the hardware's matrix engines stay full.
 
-Software exposes that tiled datapath in NVIDIA Parallel Thread Execution (PTX) by invoking Tensor Core operations through warp-synchronous matrix instructions (`mma.sync`).[^fn-tensor-core-origin] The mnemonic encodes the tile geometry and data types: `.m16n8k16` gives the tile dimensions ($\GemmRowDimension=16, \GemmColumnDimension=8, \GemmInnerDimension=16$), and the trailing types (`.f32.f16.f16.f32`) declare FP16 inputs accumulated into an FP32 destination. In @lst-tensor_core_op, all 32 threads in a warp execute this single instruction collectively to compute the tile product $\MatrixMultiplyDestination= \GemmLeftOperand\GemmRightOperand+ \GemmOutputMatrix$.
+```{python}
+#| echo: false
+#| label: hw-warp-tile
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TENSOR CORE FRAGMENTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @lst-tensor_core_op and the register layout discussion.
+# │ Goal:    Relate the PTX tile to each thread’s register fragment.
+# │ Show:    Operand shapes, fragment sizes and scalar work per thread.
+# │ How:     Divide PTX tile counts by the warp size.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import BYTES_FP16, BYTES_FP32
+from mlsysim.fmt import check, fmt_int, fmt_math
+
+class WarpTile:
+    """Relate the PTX tile to each thread’s register fragment."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    m, n, k = 16, 8, 16  # NVIDIA PTX ISA, Matrix Fragments for mma.m16n8k16 (FP16 inputs)
+    threads = WarpLayout.threads
+    fp16_bits = BYTES_FP16.to("bit").magnitude
+    fp32_bits = BYTES_FP32.to("bit").magnitude
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    left = m * k
+    right = k * n
+    output = m * n
+    macs = left * n
+    a_count = left // threads
+    b_count = right // threads
+    c_count = output // threads
+    fmas = macs // threads
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((m, n, k) == (16, 8, 16), "Prose: PTX m16n8k16 tile")
+    check((fp16_bits, fp32_bits) == (16, 32), "Prose: input and accumulator widths")
+    check((a_count, b_count, c_count) == (8, 4, 4), "Prose: fragment elements per thread")
+    check(macs == 2048 and macs == threads * fmas and fmas == 64, "Prose: 64 scalar FMAs per thread")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    geometry_math = fmt_math(rf"\GemmRowDimension={m}, \GemmColumnDimension={n}, \GemmInnerDimension={k}")
+    left_math = fmt_math(rf"{m}{{\times}}{k}")
+    right_math = fmt_math(rf"{k}{{\times}}{n}")
+    output_math = fmt_math(rf"{m}{{\times}}{n}")
+    fp16_str = fmt_int(fp16_bits)
+    fp32_str = fmt_int(fp32_bits)
+    a_str = fmt_int(a_count)
+    b_str = fmt_int(b_count)
+    a_math = fmt_math(rf"{threads} \times {a_count} = {left}")
+    b_math = fmt_math(rf"{threads} \times {b_count} = {right}")
+    c_math = fmt_math(rf"{threads} \times {c_count} = {output}")
+    work_math = fmt_math(rf"{m} \times {n} \times {k} = {fmt_int(macs).replace(',', '{,}')}")
+    fmas_str = fmt_int(fmas)
+```
+
+Software exposes that tiled datapath in NVIDIA Parallel Thread Execution (PTX) by invoking Tensor Core operations through warp-synchronous matrix instructions (`mma.sync`).[^fn-tensor-core-origin] The mnemonic encodes the tile geometry and data types: `.m16n8k16` gives the tile dimensions (`{python} WarpTile.geometry_math`), and the trailing types (`.f32.f16.f16.f32`) declare FP16 inputs accumulated into an FP32 destination. In @lst-tensor_core_op, all `{python} WarpLayout.threads_str` threads in a warp execute this single instruction collectively to compute the tile product $\MatrixMultiplyDestination= \GemmLeftOperand\GemmRightOperand+ \GemmOutputMatrix$.
 
 [^fn-tensor-core-origin]: **Tensor Core**\index{Tensor Core!throughput mechanism}: A single Tensor Core instruction executes a complete matrix-multiply-accumulate operation on a small tile of data using a dedicated hardware block [@nvidia_tensors_fp16_2017; @NVIDIA2020]. This approach bypasses the overhead of fetching and scheduling dozens of individual arithmetic instructions on general-purpose CUDA cores. Because these blocks constitute a large fraction of a modern accelerator's advertised tensor throughput, failing to use them can leave most of the chip's theoretical peak unavailable to the workload.
 
@@ -1397,9 +1553,9 @@ mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32
 
 :::
 
-Here inputs $\GemmLeftOperand$ ($16{\times}16$) and $\GemmRightOperand$ ($16{\times}8$) are FP16, while accumulator $\GemmOutputMatrix$ and destination $\MatrixMultiplyDestination$ ($16{\times}8$) are FP32. The register operands in @lst-tensor_core_op represent the per-thread fragment held by each of the 32 threads in the warp rather than the entire matrix tile. Because each 32-bit GPU register packs two 16-bit FP16 values, a single thread's four source registers `{a0,a1,a2,a3}` hold 8 FP16 elements of $\GemmLeftOperand$, so all 32 threads together supply the $32 \times 8 = 256$ elements of the $16{\times}16$ tile. Similarly, `{b0,b1}` holds 4 FP16 elements per thread ($32 \times 4 = 128$ elements for the $16{\times}8$ tile $\GemmRightOperand$), and `{c0,c1,c2,c3}` holds four 32-bit FP32 accumulator elements per thread ($32 \times 4 = 128$ elements for the $16{\times}8$ tile $\GemmOutputMatrix$).
+Here inputs $\GemmLeftOperand$ (`{python} WarpTile.left_math`) and $\GemmRightOperand$ (`{python} WarpTile.right_math`) are FP16, while accumulator $\GemmOutputMatrix$ and destination $\MatrixMultiplyDestination$ (`{python} WarpTile.output_math`) are FP32. The register operands in @lst-tensor_core_op represent the per-thread fragment held by each of the `{python} WarpLayout.threads_str` threads in the warp rather than the entire matrix tile. Because each 32-bit GPU register packs two `{python} WarpTile.fp16_str`-bit FP16 values, a single thread's four source registers `{a0,a1,a2,a3}` hold `{python} WarpTile.a_str` FP16 elements of $\GemmLeftOperand$, so all `{python} WarpLayout.threads_str` threads together supply the `{python} WarpTile.a_math` elements of the `{python} WarpTile.left_math` tile. Similarly, `{b0,b1}` holds `{python} WarpTile.b_str` FP16 elements per thread (`{python} WarpTile.b_math` elements for the `{python} WarpTile.right_math` tile $\GemmRightOperand$), and `{c0,c1,c2,c3}` holds four `{python} WarpTile.fp32_str`-bit FP32 accumulator elements per thread (`{python} WarpTile.c_math` elements for the `{python} WarpTile.output_math` tile $\GemmOutputMatrix$).
 
-A single warp instruction evaluates all $16 \times 8 \times 16 = 2{,}048$ multiply-accumulate operations that would otherwise require 64 separate scalar fused multiply-add (`fma`) instructions per thread. This tile-level execution relieves two bottlenecks of conventional SIMT pipelines: instruction-issue bandwidth and register-file read-port contention. In scalar SIMT execution, every `fma` reads its source operands fresh from the register file, whereas the Tensor Core reads each thread's register fragment once and reuses every fetched element across multiple inner-product steps inside the matrix datapath.
+A single warp instruction evaluates all `{python} WarpTile.work_math` multiply-accumulate operations that would otherwise require `{python} WarpTile.fmas_str` separate scalar fused multiply-add (`fma`) instructions per thread. This tile-level execution relieves two bottlenecks of conventional SIMT pipelines: instruction-issue bandwidth and register-file read-port contention. In scalar SIMT execution, every `fma` reads its source operands fresh from the register file, whereas the Tensor Core reads each thread's register fragment once and reuses every fetched element across multiple inner-product steps inside the matrix datapath.
 
 Design priorities determine how matrix engines appear in different processor families. GPU Tensor Cores\index{Tensor Core!precision support} preserve programmability while accelerating general-purpose deep learning kernels. TPU-style designs use large-scale matrix units arranged in systolic arrays to maximize sustained training throughput on dense tensor kernels. Mobile NPUs[^fn-npu-ondevice-strategy] shrink the same idea into low-power inference blocks, while server CPUs add matrix instruction extensions (AMX-class tiles) for inference and mixed workloads. Each version keeps a different amount of flexibility in exchange for removing a different amount of data movement.
 
@@ -1488,7 +1644,8 @@ class SystolicEnergy:
 # │ Show:    The MACs per cycle a 128×128 systolic array sustains.
 # │ How:     Use a pedagogical systolic-array dimension and square it.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_multiple, fmt_rate
+from mlsysim import Hardware
+from mlsysim.fmt import check, fmt, fmt_multiple, fmt_rate, fmt_math
 
 class AcceleratorEfficiencyAnchor:
     """
@@ -1496,15 +1653,18 @@ class AcceleratorEfficiencyAnchor:
     """
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    systolic_dim = 128
+    systolic_dim = Hardware.Cloud.TPUv4.compute.systolic_array_dim
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     systolic_macs_cycle = systolic_dim * systolic_dim
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(systolic_macs_cycle == 16384, f"Systolic MACs/cycle mismatch: {systolic_macs_cycle}")
+    check(systolic_dim == 128, "Prose: TPU v4 array width")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     systolic_macs_per_cycle_str = fmt_rate(systolic_macs_cycle, "MACs/cycle", precision=0)
+    array_math = fmt_math(rf"{systolic_dim}{{\times}}{systolic_dim}")
+    array_open_math = fmt_math(rf"{systolic_dim} \times {systolic_dim}")
 ```
 
 ::: {#nbk-hw-acceleration-energy-advantage-pulsing-data .callout-notebook title="The energy advantage of pulsing data"}
@@ -1523,13 +1683,13 @@ class AcceleratorEfficiencyAnchor:
 ```
 **Systems insight**: Under this deliberately naive DRAM-streaming baseline, the worked model gives the systolic array a `{python} SystolicEnergy.energy_ratio_mult_str` energy advantage. The ratio measures locality, not an inherent gap between vector and systolic arithmetic.
 
-- Concretely, a $128{\times}128$ array can sustain `{python} AcceleratorEfficiencyAnchor.systolic_macs_per_cycle_str` with a large energy saving by pulsing data through processing elements instead of repeatedly loading it from DRAM [@horowitz2014; @jouppi2023].
+- Concretely, a `{python} AcceleratorEfficiencyAnchor.array_math` array can sustain `{python} AcceleratorEfficiencyAnchor.systolic_macs_per_cycle_str` with a large energy saving by pulsing data through processing elements instead of repeatedly loading it from DRAM [@horowitz2014; @jouppi2023].
 - This locality lets dense arrays sustain many simultaneous MAC operations without paying a DRAM access for every operation.
 - **Limitation**: The comparison assumes no effective reuse in the baseline and full reuse across the array. Caches, register blocking, array underutilization, and other dataflows change the ratio substantially.
 
 :::
 
-That neighbor-to-neighbor passing dates to Kung\index{Kung, H.T.!systolic array inventor} and Leiserson\index{Leiserson, Charles E.!systolic array inventor}[^fn-systolic-array-dataflow] [@kung1979systolic], who first introduced systolic arrays and formalized their use in parallel computing architectures for efficient matrix operations [@kung1982]. Unlike general-purpose execution units, systolic arrays exploit spatial and temporal locality\index{Data Locality!spatial and temporal} by reusing operands as they propagate through the grid. Google's TPU\index{TPU!systolic array scaling} exemplifies this architectural approach: in the TPU v4, a $128{\times}128$ systolic array\index{Systolic Array!TPU configuration} of multiply-accumulate units\index{Multiply-Accumulate!MAC unit} processes matrix operations by streaming data through the array in a pipelined manner [@jouppi2023].
+That neighbor-to-neighbor passing dates to Kung\index{Kung, H.T.!systolic array inventor} and Leiserson\index{Leiserson, Charles E.!systolic array inventor}[^fn-systolic-array-dataflow] [@kung1979systolic], who first introduced systolic arrays and formalized their use in parallel computing architectures for efficient matrix operations [@kung1982]. Unlike general-purpose execution units, systolic arrays exploit spatial and temporal locality\index{Data Locality!spatial and temporal} by reusing operands as they propagate through the grid. Google's TPU\index{TPU!systolic array scaling} exemplifies this architectural approach: in the TPU v4, a `{python} AcceleratorEfficiencyAnchor.array_math` systolic array\index{Systolic Array!TPU configuration} of multiply-accumulate units\index{Multiply-Accumulate!MAC unit} processes matrix operations by streaming data through the array in a pipelined manner [@jouppi2023].
 
 @Fig-systolic-array traces the 2D pipelined dataflow of such an array: a control unit stages operands into input FIFO buffers that stream activation data horizontally across the processing grid, while partial sums accumulate vertically down columns into the bottom adder-accumulator chain. Each processing element performs one multiply-accumulate per cycle and passes its operands to its neighbors, so a value loaded once is reused across an entire row or column rather than refetched from memory.
 
@@ -1646,12 +1806,14 @@ node[right]{Data};
 # │ How: Multiply array dimensions to derive total processing element count.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_int, fmt, fmt_count
+from mlsysim import Hardware
+from mlsysim.fmt import check, fmt_int, fmt, fmt_count, fmt_word
 
 class SystolicOpsCalc:
     """Peak MAC throughput of the canonical 128×128 systolic array."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    a100_sms = Hardware.Cloud.A100.compute.sm_count
     tpuv4 = Hardware.Cloud.TPUv4  # each matrix unit is a 128 x 128 systolic array
     tpu_v4_cores_per_chip = 2  # Google Cloud TPU v4 documentation, TensorCores per chip
     systolic_dim_value = tpuv4.compute.systolic_array_dim
@@ -1663,11 +1825,15 @@ class SystolicOpsCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(systolic_ops_value == 16384, f"Systolic ops mismatch: {systolic_ops_value}")
     check(tpu_v4_cores_per_chip == 2, "Prose: TPU v4 cores per chip")
+    check(a100_sms == 108, "Prose: A100 has 108 SMs")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     systolic_dim_str = fmt(systolic_dim_value, precision=0, commas=False)
     systolic_ops_str = fmt_count(systolic_ops_value, label="MAC")
     tpuv4_bw_gb_per_s_str = fmt_bandwidth(tpuv4_bw, unit=GB / second, precision=0, commas=True)
+    cores_word_str = fmt_word(tpu_v4_cores_per_chip)
+    cores_str = fmt_int(tpu_v4_cores_per_chip)
+    sms_str = fmt_int(a100_sms)
 ```
 
 A `{python} SystolicOpsCalc.systolic_dim_str` $\times$ `{python} SystolicOpsCalc.systolic_dim_str` systolic array capable of `{python} SystolicOpsCalc.systolic_ops_str` per cycle requires a continuous operand stream to maintain utilization. On-chip buffers feed activations and weights to the array edges and are replenished from off-chip memory as needed; reuse within the array avoids fetching every operand from HBM each cycle. The TPU v4's `{python} SystolicOpsCalc.tpuv4_bw_gb_per_s_str` HBM2 bandwidth helps sustain this stream, but off-chip bandwidth can still limit models whose working sets and reuse patterns exceed on-chip capacity.
@@ -1692,7 +1858,7 @@ Lower precision\index{Precision!hardware design parameter} is not free, for the 
 ↩ The software side of mixed-precision training, including loss scaling, is established in @sec-model-training-mixedprecision-training-9218.
 :::
 
-Precision support is integrated into execution units and memory paths. SIMD and SIMT lanes may support several scalar formats, while Tensor Cores (@sec-hardware-acceleration-tensor-cores-771f) and systolic units (@sec-hardware-acceleration-systolic-arrays-6fa8) expose architecture-specific input and accumulation combinations. Changing storage alone may reduce bytes without producing the advertised arithmetic speedup, because the model must select a kernel that uses the efficient path. Converting FP32 weights to INT8 cuts weight traffic by 4$\times$. Whether that moves a kernel from bandwidth bound to compute bound depends on the operation's original arithmetic intensity, the ridge point of the accelerator's INT8 path, and the overhead of quantization and dequantization (@eq-dequantize). Tiling and dataflow, not precision itself, determine reuse, while conversion, scaling, or fallback overhead can offset part of the gain. A format is useful only when the kernel and numerical policy can employ it safely.
+Precision support is integrated into execution units and memory paths. SIMD and SIMT lanes may support several scalar formats, while Tensor Cores (@sec-hardware-acceleration-tensor-cores-771f) and systolic units (@sec-hardware-acceleration-systolic-arrays-6fa8) expose architecture-specific input and accumulation combinations. Changing storage alone may reduce bytes without producing the advertised arithmetic speedup, because the model must select a kernel that uses the efficient path. Converting FP32 weights to INT8 cuts weight traffic by `{python} HwAccelSetup.storage_ratio_mult_str`. Whether that moves a kernel from bandwidth bound to compute bound depends on the operation's original arithmetic intensity, the ridge point of the accelerator's INT8 path, and the overhead of quantization and dequantization (@eq-dequantize). Tiling and dataflow, not precision itself, determine reuse, while conversion, scaling, or fallback overhead can offset part of the gain. A format is useful only when the kernel and numerical policy can employ it safely.
 
 #### Mixed-precision computing {#sec-hardware-acceleration-mixedprecision-computing-656f}
 
@@ -1718,12 +1884,14 @@ The precision format used in hardware design has cascading implications across t
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Systems
-from mlsysim.fmt import fmt, fmt_bandwidth, fmt_flop_rate, fmt_percent
+from mlsysim.core.units import FP4_FORMAT_BITS, float_format_width
+from mlsysim.fmt import fmt, fmt_bandwidth, fmt_flop_rate, fmt_percent, check, fmt_int
 
 class B200FP4Specs:
     """H100 FP16/FP8 peaks and B200 FP4 peak throughput (dense and sparse)."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fp4_bits = float_format_width(FP4_FORMAT_BITS["e2m1"])
     h100_fp16 = Hardware.Cloud.H100.compute.precision_flops["fp16_dense"]
     h100_fp8 = Hardware.Cloud.H100.compute.precision_flops["fp8"]
     dense_flops = Hardware.Cloud.B200.compute.precision_flops["fp4"]
@@ -1732,18 +1900,19 @@ class B200FP4Specs:
     sparse_flops = 2 * dense_flops
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No invariant asserted: the outputs restate registry peaks; the sparse
-    # value is the documented 2x structured-sparsity rate.
+    # Structured sparsity doubles the documented dense rate.
     check(h100_fp16 < h100_fp8 < dense_flops, "Prose: rising dense FP16, FP8 and FP4 ceilings")
+    check(fp4_bits == 4, "Prose: four bits per FP4 element")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h100_fp16, unit=TFLOP / second, precision=0, commas=False)
     h100_fp8_tflop_per_s_str = fmt_flop_rate(h100_fp8, unit=TFLOP / second, precision=0, commas=True)
     dense_pflop_per_s_str = fmt_flop_rate(dense_flops, unit=PFLOP / second, precision=0, commas=False)
     sparse_pflop_per_s_str = fmt_flop_rate(sparse_flops, unit=PFLOP / second, precision=0, commas=False)
+    fp4_bits_str = fmt_int(fp4_bits)
 ```
 
-Each narrower format raises the arithmetic ceiling again. The H100 advertises `{python} B200FP4Specs.h100_fp16_tflop_per_s_str` on its dense FP16 tensor path and `{python} B200FP4Specs.h100_fp8_tflop_per_s_str` on its FP8 path, an 8-bit floating-point format introduced for training and inference [@choquette2023; @blankevoort2022; @micikevicius2022fp8]. NVIDIA's Blackwell (B200) architecture extends this trajectory with an FP4 tensor datapath (a 4-bit floating-point format that, unlike INT4, spends some of its four bits on an exponent and so trades uniform spacing for range). The datapath is rated at up to `{python} B200FP4Specs.dense_pflop_per_s_str` dense or `{python} B200FP4Specs.sparse_pflop_per_s_str` sparse peak throughput per chip [@nvidia2024blackwell]. Reaching those theoretical ceilings requires numerical representations, kernel implementations, and sparsity patterns that align exactly with the specialized hardware paths. Narrower numerical formats expand the available design space, but numerical stability and dynamic range requirements dictate whether a workload can safely use FP4.
+Each narrower format raises the arithmetic ceiling again. The H100 advertises `{python} B200FP4Specs.h100_fp16_tflop_per_s_str` on its dense FP16 tensor path and `{python} B200FP4Specs.h100_fp8_tflop_per_s_str` on its FP8 path, an 8-bit floating-point format introduced for training and inference [@choquette2023; @blankevoort2022; @micikevicius2022fp8]. NVIDIA's Blackwell (B200) architecture extends this trajectory with an FP4 tensor datapath (a `{python} B200FP4Specs.fp4_bits_str`-bit floating-point format that, unlike INT4, spends some of its four bits on an exponent and so trades uniform spacing for range). The datapath is rated at up to `{python} B200FP4Specs.dense_pflop_per_s_str` dense or `{python} B200FP4Specs.sparse_pflop_per_s_str` sparse peak throughput per chip [@nvidia2024blackwell]. Reaching those theoretical ceilings requires numerical representations, kernel implementations, and sparsity patterns that align exactly with the specialized hardware paths. Narrower numerical formats expand the available design space, but numerical stability and dynamic range requirements dictate whether a workload can safely use FP4.
 
 #### N:M structured sparsity mechanics {#sec-hardware-acceleration-nm-structured-sparsity-mechanics-9a71}
 
@@ -2800,22 +2969,29 @@ A recurring systems question is why accelerators cannot bypass on-chip SRAM enti
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.core.units import millimeter
-from mlsysim.fmt import check, fmt_area
+from mlsysim.core.units import ureg
+from mlsysim.fmt import check, fmt_area, fmt_int, fmt_math
 
 class SpeedOfLightLimitCalc:
     """Chip-area reference for the signal-propagation callout."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    clock = AttentionHeadTensorCoreCalc.scalar_clock_hz * ureg.Hz
+    bus_bits = Hardware.Tech.Memory.HBM3.interface_width.to("bit").magnitude
     h100_die_area = Hardware.Cloud.H100.die_area
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the output formats the registry die area directly.
+    period_ps = (1 / clock).to("ps").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(800 <= h100_die_area.to(millimeter**2).magnitude <= 830, "H100 die area should stay near 814 mm^2.")
+    check(math.isclose(period_ps, 500, rel_tol=1e-9), "Prose: 500 ps clock period")
+    check(bus_bits == 1024, "Prose: HBM3 bus width")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_die_area_mm2_str = fmt_area(h100_die_area, unit=millimeter**2, commas=False)
+    period_math = fmt_math(rf"1/({fmt_int(clock.to('GHz').magnitude)}\text{{ GHz}}) = {fmt_int(period_ps)}\text{{ ps}}")
+    bus_bits_str = fmt_int(bus_bits)
 ```
 
 ::: {#nbk-hw-acceleration-speed-light-limit .callout-notebook title="Why HBM cannot feed the array directly"}
@@ -2824,7 +3000,7 @@ class SpeedOfLightLimitCalc:
 
 **Math**:
 
-1.  **Clock cycle**: At 2 GHz, $1/(2\text{ GHz}) = 500\text{ ps}$.
+1.  **Clock cycle**: At 2 GHz, `{python} SpeedOfLightLimitCalc.period_math`.
 2.  **DRAM access**: Off-chip HBM sits millimeters away on the package, but row activation, DRAM-array latency, serialization, protocol traversal, and queuing add up to 100+ cycles per access.
 3.  **Distance, for comparison**: On an H100-class `{python} SpeedOfLightLimitCalc.h100_die_area_mm2_str` die, signals travel ~20 mm; at $\approx 0.5\VacuumLightSpeed$, $20\text{ mm}/(0.5\VacuumLightSpeed) \approx 130\text{ ps}$, less than one cycle, so wire distance is not what makes an HBM access slow.
 
@@ -2858,7 +3034,7 @@ On NVIDIA GPUs, scratchpad memory is exposed as *shared memory*: a fast, program
 
 #### Off-chip memory {#sec-hardware-acceleration-offchip-memory-ecdb}
 
-When tensor working sets exceed on-chip SRAM capacity, operands and parameters reside in device-local DRAM. Rather than sequential hierarchy levels, HBM\index{HBM!3D die stacking}, Graphics DDR (GDDR)\index{GDDR!off-chip DRAM variant}, and Low-Power DDR (LPDDR)\index{LPDDR!low-power DRAM variant} represent alternative memory architectures engineered for distinct cost, bandwidth, and power envelopes. High-performance accelerators use HBM, which stacks DRAM dies inside the accelerator's package and connects them to the accelerator die through a very wide bus (e.g., 1,024 to 8,192 bits). This wide bus delivers multi-terabyte-per-second bandwidth at lower clock frequencies and lower energy per bit than conventional DRAM, but requires complex packaging. Where that packaging is too costly, accelerators adopt GDDR, which uses narrower buses (e.g., 256 to 384 bits) driven at high pin speeds across standard circuit boards. Mobile and embedded accelerators use LPDDR, trading raw bandwidth for low operating voltage and reduced standby power.
+When tensor working sets exceed on-chip SRAM capacity, operands and parameters reside in device-local DRAM. Rather than sequential hierarchy levels, HBM\index{HBM!3D die stacking}, Graphics DDR (GDDR)\index{GDDR!off-chip DRAM variant}, and Low-Power DDR (LPDDR)\index{LPDDR!low-power DRAM variant} represent alternative memory architectures engineered for distinct cost, bandwidth, and power envelopes. High-performance accelerators use HBM, which stacks DRAM dies inside the accelerator's package and connects them to the accelerator die through a very wide bus (e.g., `{python} SpeedOfLightLimitCalc.bus_bits_str` to 8,192 bits). This wide bus delivers multi-terabyte-per-second bandwidth at lower clock frequencies and lower energy per bit than conventional DRAM, but requires complex packaging. Where that packaging is too costly, accelerators adopt GDDR, which uses narrower buses (e.g., 256 to 384 bits) driven at high pin speeds across standard circuit boards. Mobile and embedded accelerators use LPDDR, trading raw bandwidth for low operating voltage and reduced standby power.
 
 When parameter and activation footprints exceed device-local DRAM capacity, the system must offload state to host DRAM (typically standard DDR). Accessing host memory requires crossing an I/O interconnect such as PCIe or another host link such as NVLink or Compute Express Link (CXL). Because PCIe bandwidth (tens of gigabytes per second) is one to two orders of magnitude lower than accelerator DRAM bandwidth, unmanaged offloading stalls arithmetic execution. Efficient runtimes mitigate this penalty by overlapping asynchronous direct memory access (DMA) copies with kernel execution, prefetching upcoming layer parameters while current layers compute.
 
@@ -2956,7 +3132,8 @@ Within a single machine, how bits move between GPUs and the CPU sets the next ce
 # │ How: List bandwidth constants for NVLink, PCIe, and InfiniBand.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_bandwidth
+import math
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int
 
 class InterconnectHierarchy:
     """
@@ -3004,8 +3181,8 @@ class InterconnectHierarchy:
         "NVLink footnote: per-direction bandwidth is half the bidirectional aggregate",
     )
     check(nvlink_a100 < nvlink_h100, "Prose: ascending aggregate NVLink range")
-    check(round(pcie_gen4.to('GB/s').magnitude) == 32, "Prose: Gen4 32 GB/s")
-    check(round(taper_pcie.to('GB/s').magnitude) == 64, "Prose: Gen5 64 GB/s")
+    check(math.isclose(pcie_gen4.to("GB/s").magnitude, 32, rel_tol=1e-9), "Prose: Gen4 32 GB/s")
+    check(math.isclose(taper_pcie.to("GB/s").magnitude, 64, rel_tol=1e-9), "Prose: Gen5 64 GB/s")
     check(min(nvlink_a100_per_dir, nvlink_h100_per_dir) >= 3 * max(pcie_gen4, taper_pcie), "Prose: at least three PCIe links per direction")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -3019,6 +3196,8 @@ class InterconnectHierarchy:
     taper_eq_math = fmt_display_math(
         rf"\begin{{aligned}} \text{{HBM ({taper_hbm.to(GB/second).magnitude:.0f} GB/s)}} &\gg \text{{NVLink ({taper_nvlink.to(GB/second).magnitude:.0f} GB/s)}} \\ &\gg \text{{PCIe ({taper_pcie.to(GB/second).magnitude:.0f} GB/s)}} > \text{{Network ({taper_net.to(GB/second).magnitude:.0f} GB/s)}} \end{{aligned}}"
     )
+    gen4_str = fmt_int(pcie_gen4.to("GB/s").magnitude)
+    gen5_str = fmt_int(taper_pcie.to("GB/s").magnitude)
 ```
 
 ::: {.column-margin}
@@ -3030,7 +3209,7 @@ class InterconnectHierarchy:
 Within a multi-accelerator server node, two interconnect tiers define this bandwidth taper below device memory:
 
 1. **Device-device interconnect (NVLink/Infinity Fabric)**: Modern multi-GPU nodes use specialized high-speed bridges like NVLink[^fn-nvlink-interconnect-bandwidth]\index{NVLink!GPU interconnect}\index{GPU Interconnect!switching fabric}\index{Infinity Fabric!AMD interconnect} to connect accelerators directly, bypassing the host CPU. Aggregate bandwidth across both directions ranges from `{python} InterconnectHierarchy.nvlink_a100_gb_per_s_str` to `{python} InterconnectHierarchy.nvlink_h100_gb_per_s_str` per GPU [@NVIDIA2020nvlink; @choquette2023]. This link matters whenever tensors must move between accelerators within one server, including model partitioning, activation exchange, and gradient synchronization during training. The architectural principle is the boundary: traffic that stays on the accelerator fabric is far cheaper than traffic that falls back through the host.
-2. **Host-device interconnect (PCIe)**: The link between the CPU and the accelerator. Bandwidth ranges from 32 to 64 GB/s (PCIe Gen4/Gen5)\index{PCIe!host-device interconnect}\index{PCIe!bandwidth generations}. Host-staged training data can bottleneck here, although resident data, direct storage or network I/O, and coherent accelerator links can use other paths. Multi-GPU servers may also provide multiple PCIe links rather than a single shared 64 GB/s path.
+2. **Host-device interconnect (PCIe)**: The link between the CPU and the accelerator. Bandwidth ranges from `{python} InterconnectHierarchy.gen4_str` to `{python} InterconnectHierarchy.gen5_str` GB/s (PCIe Gen4/Gen5)\index{PCIe!host-device interconnect}\index{PCIe!bandwidth generations}. Host-staged training data can bottleneck here, although resident data, direct storage or network I/O, and coherent accelerator links can use other paths. Multi-GPU servers may also provide multiple PCIe links rather than a single shared `{python} InterconnectHierarchy.gen5_str` GB/s path.
 
 [^fn-nvlink-interconnect-bandwidth]: **NVLink (NVIDIA Link)**\index{NVLink!definition}: This direct GPU-to-GPU interconnect exists to keep accelerator-to-accelerator traffic off PCIe when tensors must move inside a server. Its `{python} InterconnectHierarchy.nvlink_bidir_range_str` aggregate bidirectional bandwidth is roughly `{python} InterconnectHierarchy.nvlink_per_dir_range_str` per direction under balanced full-duplex traffic, several times the directional bandwidth of a standard PCIe link, so workloads with frequent cross-device tensor movement can remain in the fast part of the bandwidth taper [@NVIDIA2020nvlink; @choquette2023]. Training algorithms determine how much tensor traffic must cross this link; the hardware fact needed here is the bandwidth gap. \index{NVLink!training scaling}
 
@@ -3914,8 +4093,6 @@ $$\RequiredMemoryBandwidth = \frac{\TargetComputeRate}{\ArithmeticIntensity}$$ {
 When this required bandwidth exceeds the hardware's peak memory bandwidth $\Bandwidth$, memory transfers cap attainable throughput according to @eq-attainable-throughput:
 $$\AttainableComputeRate = \Bandwidth \times \ArithmeticIntensity$$ {#eq-attainable-throughput}
 
-Evaluating an operation against its execution path's ridge point identifies the lower modeled ceiling. Extensive data reuse can raise arithmetic intensity above that ridge, making compute the tighter bound; profiling must establish whether execution approaches it. ResNet-50's stage-3 $3{\times}3$ convolution demonstrates this behavior.
-
 ```{python}
 #| echo: false
 #| label: conv2d-analysis-calc
@@ -3930,7 +4107,7 @@ Evaluating an operation against its execution path's ridge point identifies the 
 # │ How: Calculate FLOPs and memory traffic for the layer at batch 32.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_int, fmt_count, fmt_arithmetic_intensity
+from mlsysim.fmt import check, fmt, fmt_int, fmt_count, fmt_arithmetic_intensity, fmt_math
 
 class Conv2dAnalysisCalc:
     """Roofline analysis for ResNet-50's stage-3 3×3 convolution on an H100."""
@@ -3964,6 +4141,7 @@ class Conv2dAnalysisCalc:
     check(round(conv_ai, 1) == 563.1, f"Conv2D arithmetic intensity mismatch: {conv_ai}")
     check(conv_ai > h100_ridge_value, f"Expected Conv2D intensity {conv_ai} to exceed H100 ridge {h100_ridge_value}")
     check((conv_h, conv_w) == (28, 28), "Prose: 28 by 28 spatial shape")
+    check((conv_batch, conv_cin, conv_cout, conv_k) == (32, 128, 128, 3), "Prose: stage-3 batch, channels and kernel")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     conv_out_m_str = fmt_count(conv_out_elements, scale="M", precision=1, commas=False)
@@ -3984,11 +4162,19 @@ class Conv2dAnalysisCalc:
     conv_input_dims_math = fmt_math(f"{conv_batch} \\times {conv_cin} \\times {conv_h} \\times {conv_w} \\times {_fpb}")
     conv_weights_dims_math = fmt_math(f"{conv_cout} \\times {conv_cin} \\times {conv_k} \\times {conv_k} \\times {_fpb}")
     conv_output_dims_math = fmt_math(f"{conv_batch} \\times {conv_cout} \\times {conv_h} \\times {conv_w} \\times {_fpb}")
+    kernel_math = fmt_math(rf"{conv_k}{{\times}}{conv_k}")
+    batch_str = fmt_int(conv_batch)
+    cin_str = fmt_int(conv_cin)
+    h_str = fmt_int(conv_h)
+    w_str = fmt_int(conv_w)
+    cout_str = fmt_int(conv_cout)
 ```
+
+Evaluating an operation against its execution path's ridge point identifies the lower modeled ceiling. Extensive data reuse can raise arithmetic intensity above that ridge, making compute the tighter bound; profiling must establish whether execution approaches it. ResNet-50's stage-3 `{python} Conv2dAnalysisCalc.kernel_math` convolution demonstrates this behavior.
 
 ::: {#nbk-conv-analysis .callout-notebook title="Convolutional layer analysis"}
 
-Consider the $3{\times}3$ convolution\index{Roofline Analysis!conv2d layer} in a stage-3 bottleneck block of ResNet-50, with input shape (batch = 32, channels = 128, height = 28, width = 28) and 128 output channels, on an H100 at FP16:
+Consider the `{python} Conv2dAnalysisCalc.kernel_math` convolution\index{Roofline Analysis!conv2d layer} in a stage-3 bottleneck block of ResNet-50, with input shape (batch = `{python} Conv2dAnalysisCalc.batch_str`, channels = `{python} Conv2dAnalysisCalc.cin_str`, height = `{python} Conv2dAnalysisCalc.h_str`, width = `{python} Conv2dAnalysisCalc.w_str`) and `{python} Conv2dAnalysisCalc.cout_str` output channels, on an H100 at FP16:
 
 **Computational requirements**:
 
@@ -4016,7 +4202,7 @@ $\ArithmeticIntensity$ = `{python} Conv2dAnalysisCalc.conv_total_gflop_str` / `{
 
 :::
 
-The convolutional layer's high arithmetic intensity arises from spatial weight reuse: the same $3{\times}3$ kernel is applied across every spatial location in the feature map, amortizing the cost of loading weights from off-chip memory across millions of multiply-accumulate operations. Keeping active tiles in registers and shared memory reduces repeated off-chip transfers, making high arithmetic throughput possible. Whether a particular kernel then saturates the Tensor Cores depends on tiling, occupancy, and instruction mix, which the roofline does not model. Moreover, the FP16 analysis is only half of the chapter's workload, because the profile @sec-model-compression ended on runs ResNet-50 in INT8. Quantization changes both sides of the roofline at once, and the two changes need not cancel.
+The convolutional layer's high arithmetic intensity arises from spatial weight reuse: the same `{python} Conv2dAnalysisCalc.kernel_math` kernel is applied across every spatial location in the feature map, amortizing the cost of loading weights from off-chip memory across millions of multiply-accumulate operations. Keeping active tiles in registers and shared memory reduces repeated off-chip transfers, making high arithmetic throughput possible. Whether a particular kernel then saturates the Tensor Cores depends on tiling, occupancy, and instruction mix, which the roofline does not model. Moreover, the FP16 analysis is only half of the chapter's workload, because the profile @sec-model-compression ended on runs ResNet-50 in INT8. Quantization changes both sides of the roofline at once, and the two changes need not cancel.
 
 ```{python}
 #| echo: false
@@ -4036,7 +4222,7 @@ The convolutional layer's high arithmetic intensity arises from spatial weight r
 # │          one read of input and weights and one write of the output.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
-from mlsysim.fmt import check, fmt, fmt_int, fmt_arithmetic_intensity, fmt_multiple
+from mlsysim.fmt import check, fmt, fmt_int, fmt_arithmetic_intensity, fmt_multiple, fmt_math
 
 class ResNet50Int8Crossing:
     """ResNet-50 layer intensities against the H100 FP16 and INT8 ridge points."""
@@ -4114,6 +4300,13 @@ class ResNet50Int8Crossing:
     p2_int8_str = fmt_int(round(p2_int8), commas=False)
     s3_activation_mb_str = fmt_memory(s3_activation_bytes, unit=MB, precision=1, commas=False)
     s3_weight_mb_str = fmt_memory(s3_weight_bytes, unit=MB, precision=1, commas=False)
+    s2_kernel_math = fmt_math(rf"{s2.kernel}{{\times}}{s2.kernel}")
+    s2_shape_math = fmt_math(rf"{s2.height}{{\times}}{s2.width}")
+    s2_in_str = fmt_int(s2.in_channels)
+    p2_kernel_math = fmt_math(rf"{p2.kernel}{{\times}}{p2.kernel}")
+    p2_shape_math = fmt_math(rf"{p2.height}{{\times}}{p2.width}")
+    p2_in_str = fmt_int(p2.in_channels)
+    p2_out_str = fmt_int(p2.out_channels)
 ```
 
 ::: {#nbk-hw-acceleration-int8-ridge-crossing .callout-notebook title="When INT8 moves a layer below the ridge"}
@@ -4124,15 +4317,15 @@ class ResNet50Int8Crossing:
 
 **Three layers at batch `{python} ResNet50Int8Crossing.batch_str`** (operations per byte, one read of input and weights and one write of the output):
 
-- **Stage-3 $3{\times}3$ convolution** (the layer of napkin math \ref{nbk-conv-analysis}): `{python} ResNet50Int8Crossing.s3_fp16_str` at FP16, above the FP16 ridge. With INT8 activations it reaches `{python} ResNet50Int8Crossing.s3_int8_str`, above the INT8 ridge. If the INT8 kernel reads and writes FP16 activations for its neighbors, its intensity rises only to `{python} ResNet50Int8Crossing.s3_mixed_str`, just below the INT8 ridge. At batch `{python} ResNet50Int8Crossing.batch_str`, the input and output activation tensors together account for roughly `{python} ResNet50Int8Crossing.s3_activation_mb_str` of traffic while the shared $3{\times}3$ weight tensor is only about `{python} ResNet50Int8Crossing.s3_weight_mb_str` in FP16, so halving weight bytes alone barely changes total memory traffic.
-- **Stage-2 $3{\times}3$ convolution** ($56{\times}56$ positions, 64 channels in and out): `{python} ResNet50Int8Crossing.s2_fp16_str` at FP16 and `{python} ResNet50Int8Crossing.s2_int8_str` at INT8, just below the ridge in both precisions.
-- **Stage-2 $1{\times}1$ expansion** ($56{\times}56$ positions, 64 channels in and 256 out): `{python} ResNet50Int8Crossing.p2_fp16_str` at FP16 and `{python} ResNet50Int8Crossing.p2_int8_str` at INT8, far below the ridge in both.
+- **Stage-3 `{python} Conv2dAnalysisCalc.kernel_math` convolution** (the layer of napkin math \ref{nbk-conv-analysis}): `{python} ResNet50Int8Crossing.s3_fp16_str` at FP16, above the FP16 ridge. With INT8 activations it reaches `{python} ResNet50Int8Crossing.s3_int8_str`, above the INT8 ridge. If the INT8 kernel reads and writes FP16 activations for its neighbors, its intensity rises only to `{python} ResNet50Int8Crossing.s3_mixed_str`, just below the INT8 ridge. At batch `{python} ResNet50Int8Crossing.batch_str`, the input and output activation tensors together account for roughly `{python} ResNet50Int8Crossing.s3_activation_mb_str` of traffic while the shared `{python} Conv2dAnalysisCalc.kernel_math` weight tensor is only about `{python} ResNet50Int8Crossing.s3_weight_mb_str` in FP16, so halving weight bytes alone barely changes total memory traffic.
+- **Stage-2 `{python} ResNet50Int8Crossing.s2_kernel_math` convolution** (`{python} ResNet50Int8Crossing.s2_shape_math` positions, `{python} ResNet50Int8Crossing.s2_in_str` channels in and out): `{python} ResNet50Int8Crossing.s2_fp16_str` at FP16 and `{python} ResNet50Int8Crossing.s2_int8_str` at INT8, just below the ridge in both precisions.
+- **Stage-2 `{python} ResNet50Int8Crossing.p2_kernel_math` expansion** (`{python} ResNet50Int8Crossing.p2_shape_math` positions, `{python} ResNet50Int8Crossing.p2_in_str` channels in and `{python} ResNet50Int8Crossing.p2_out_str` out): `{python} ResNet50Int8Crossing.p2_fp16_str` at FP16 and `{python} ResNet50Int8Crossing.p2_int8_str` at INT8, far below the ridge in both.
 
 **Systems insight**: INT8 raises the arithmetic ceiling but leaves the bandwidth ceiling where it was, so a bandwidth-bound layer benefits only to the extent that it moves fewer bytes. The stage-3 convolution falls below the INT8 ridge when it exchanges FP16 activations. A throughput comparison for the ResNet-50 profile in @sec-model-compression must therefore record both the kernel's arithmetic precision and the format the compiler selects for activations between layers (@sec-hardware-acceleration-compiler-support-172e).
 
 :::
 
-The three layers also show what the label compute bound means for ResNet-50. It places the model relative to the other lighthouses; it does not say that every layer clears the ridge. At large batch, its $3{\times}3$ convolutions sit at or near the FP16 ridge, where arithmetic time is close to or above memory time, so a faster arithmetic path pays off only for those above the ridge, while its $1{\times}1$ layers sit further left and depend more on bandwidth. The traffic counts above also assume that each layer reads its input activations from HBM and writes its output back. When a fused kernel or the L2 cache hands one layer's output to the next on chip (@sec-hardware-acceleration-kernel-fusion-7faf), those bytes never reach HBM and the layer moves right on the roofline. For these convolutions, activations rather than weights dominate the bytes, so keeping activations on chip and at INT8, more than batching, holds the layers near the arithmetic ceiling.
+The three layers also show what the label compute bound means for ResNet-50. It places the model relative to the other lighthouses; it does not say that every layer clears the ridge. At large batch, its `{python} Conv2dAnalysisCalc.kernel_math` convolutions sit at or near the FP16 ridge, where arithmetic time is close to or above memory time, so a faster arithmetic path pays off only for those above the ridge, while its $1{\times}1$ layers sit further left and depend more on bandwidth. The traffic counts above also assume that each layer reads its input activations from HBM and writes its output back. When a fused kernel or the L2 cache hands one layer's output to the next on chip (@sec-hardware-acceleration-kernel-fusion-7faf), those bytes never reach HBM and the layer moves right on the roofline. For these convolutions, activations rather than weights dominate the bytes, so keeping activations on chip and at INT8, more than batching, holds the layers near the arithmetic ceiling.
 
 Not all neural network layers reuse data so heavily. Fully connected (dense) layers, such as ResNet-50's classification head, feed-forward networks, and linear projections in transformer attention blocks, lack spatial dimensions. When evaluated at small batch sizes, their arithmetic intensity drops substantially, shifting execution into the bandwidth-bound regime:
 
@@ -4290,6 +4483,7 @@ class LayernormAnalysisCalc:
     check(1.5 < ln_ai < 2.5, f"LayerNorm AI should be around 2 FLOP/byte, got {ln_ai:.2f}")
     check(ln_ridge_gap > 50, f"LayerNorm should sit far below the H100 ridge, got {ln_ridge_gap:.1f}x")
     check((ln_batch, ln_seq, ln_hidden) == (8, 1024, 1600), "Prose: LayerNorm input shape")
+    check(ln_batch * ln_seq * ln_hidden == ln.elements, "LayerNorm shape must account for every element")
     check(ln_flops_per == 1 + 2 + 1 + 2 + 2, "Prose: listed LayerNorm FLOPs per element")
     check(ln.parameter_values == 2 * ln_hidden, "Prose: scale and bias per feature")
 
@@ -4312,11 +4506,14 @@ class LayernormAnalysisCalc:
     # evaluate inside $...$).
     ln_elements_dims_math = fmt_math(f"{ln_batch} \\times {ln_seq} \\times {ln_hidden}")
     ln_params_dims_math = fmt_math(f"{ln_hidden} \\times 2 \\times {ln_fp_bytes}")
+    ln_batch_str = fmt_int(ln_batch, commas=False)
+    ln_seq_str = fmt_int(ln_seq, commas=False)
+    ln_hidden_str = fmt_int(ln_hidden, commas=False)
 ```
 
 ::: {#nbk-hw-acceleration-layernorm-analysis .callout-notebook title="LayerNorm analysis"}
 
-LayerNorm over one GPT-2 XL layer's activations, with input shape (batch = 8, sequence = 1024, hidden = 1600):
+LayerNorm over one GPT-2 XL layer's activations, with input shape (batch = `{python} LayernormAnalysisCalc.ln_batch_str`, sequence = `{python} LayernormAnalysisCalc.ln_seq_str`, hidden = `{python} LayernormAnalysisCalc.ln_hidden_str`):
 
 **Computational requirements**:
 
@@ -4472,6 +4669,7 @@ class Gpt2ThroughputCalc:
     """Throughput ceiling for GPT-2 XL autoregressive inference at batch=1 on an H100."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    parameters = Models.Language.GPT2.parameters
     gpt2_weight = Models.Language.GPT2.size_in_bytes(BYTES_FP16)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -4488,11 +4686,13 @@ class Gpt2ThroughputCalc:
     gpt2_max_flops = roof.attainable.to(TFLOP / second)
     gpt2_utilization = roof.peak_fraction * 100
     gpt2_token_time = (gpt2_weight / h100_bandwidth).to(millisecond)
+    billions = parameters.to("param").magnitude / 1e9
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(gpt2_decode_ai, 1) == 1.0, f"GPT-2 decode intensity mismatch: {gpt2_decode_ai}")
     check(0.3 < gpt2_utilization < 0.4, f"GPT-2 utilization mismatch: {gpt2_utilization}")
     check(0.85 * millisecond < gpt2_token_time < 0.95 * millisecond, f"GPT-2 token floor mismatch: {gpt2_token_time}")
+    check(parameters.to("param").magnitude == 1_500_000_000, "Prose: GPT-2 XL has 1.5 billion parameters")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt2_weight_gb_str = fmt_memory(gpt2_weight, unit=GB, precision=0, commas=False)
@@ -4512,6 +4712,7 @@ class Gpt2ThroughputCalc:
         Hardware.Cloud.H100.compute.precision_flops['fp32'] / Hardware.Cloud.H100.memory.bandwidth, unit=flop / byte, precision=0, commas=False
     )
     h100_cost_usd_str = fmt_usd(Hardware.Cloud.H100.unit_cost.to(USD).magnitude, precision=0, approx=True)
+    billions_str = fmt(billions, precision=1, commas=False)
 ```
 
 ::: {#nbk-hw-acceleration-throughput-ceiling .callout-notebook title="The throughput ceiling"}
@@ -4528,7 +4729,7 @@ class Gpt2ThroughputCalc:
 
 **The workload characteristics (the numerator)**
 
-*   **Model**: GPT-2 XL (1.5 billion parameters).
+*   **Model**: GPT-2 XL (`{python} Gpt2ThroughputCalc.billions_str` billion parameters).
 *   **Operation**: Autoregressive generation (1 token at a time).
 *   **Data movement**: Must load all weights (`{python} Gpt2ThroughputCalc.gpt2_weight_gb_str` @ FP16) for every token.
 *   **Compute**: Vector-Matrix multiplication. Two FLOPs per parameter, $2\Parameters$ ≈ `{python} Gpt2ThroughputCalc.gpt2_decode_gflop_str`.
@@ -4550,7 +4751,7 @@ Without batching, the modeled ceiling for a `{python} Gpt2ThroughputCalc.h100_co
 
 :::
 
-Placed on one roofline, the ResNet-50 layers and the GPT-2 XL decode step plotted in @fig-hw-acceleration-h100-roofline-lighthouses fall on either side of two ridges, and among them only the stage-3 $3{\times}3$ convolution reaches a flat ceiling.
+Placed on one roofline, the ResNet-50 layers and the GPT-2 XL decode step plotted in @fig-hw-acceleration-h100-roofline-lighthouses fall on either side of two ridges, and among them only the stage-3 `{python} Conv2dAnalysisCalc.kernel_math` convolution reaches a flat ceiling.
 
 ::: {#fig-hw-acceleration-h100-roofline-lighthouses data-explore="original-v1-h100-roofline-batch" data-explore-key="vol1:fig-hw-acceleration-h100-roofline-lighthouses" fig-env="figure" fig-pos="htb" fig-cap="**ResNet-50 and GPT-2 XL on the H100 Roofline**: Attainable throughput against arithmetic intensity on log-log axes, with the dense FP16 ceiling and the INT8 ceiling sharing one bandwidth slope. INT8 raises the ridge from `{python} ResNet50Int8Crossing.ridge_fp16_str` to `{python} ResNet50Int8Crossing.ridge_int8_str`. Arrows connect the FP16 and INT8 points for the two convolutions and GPT-2 XL decode. The classifier appears only at FP16. ResNet-50's stage-3 convolution clears the ridge in both precisions when its activations move at the format's width. The open square shows the INT8 kernel below its ridge when it reads and writes FP16 activations. The stage-2 expansion and classifier sit far below either ridge, and GPT-2 XL decode sits more than an order of magnitude further left." fig-alt="Log-log roofline with one diagonal blue bandwidth line rising to two flat orange ceilings, a lower solid one labeled FP16 and a higher dashed one labeled INT8, each with its ridge marked. Arrows join filled FP16 circles to open INT8 circles for the stage-2 and stage-3 convolutions. A single filled circle marks the FP16 classifier. An open square for the INT8 stage-3 convolution with FP16 activations sits on the slope just left of the INT8 ridge. A filled and an open triangle at the far left mark GPT-2 XL decode at FP16 and with INT8 weights."}
 
@@ -4737,7 +4938,7 @@ The first half of the chapter has assembled the accelerator and its two ceilings
 
 ## Hardware Mapping {#sec-hardware-acceleration-hardware-mapping-fundamentals-neural-networks-f9a9}
 
-Consider one of ResNet-50's $3{\times}3$ convolutions running on an accelerator tile. The mathematical operation is fixed, but the execution plan is not. One schedule can keep a filter in local registers while many output pixels stream past it; another can advance pixel by pixel and reload the same filter values repeatedly from a slower memory tier. Both schedules compute the same tensor. Only one turns the reuse in the convolution into real bandwidth savings.
+Consider one of ResNet-50's `{python} Conv2dAnalysisCalc.kernel_math` convolutions running on an accelerator tile. The mathematical operation is fixed, but the execution plan is not. One schedule can keep a filter in local registers while many output pixels stream past it; another can advance pixel by pixel and reload the same filter values repeatedly from a slower memory tier. Both schedules compute the same tensor. Only one turns the reuse in the convolution into real bandwidth savings.
 
 ::: {#dfn-hw-acceleration-mapping-ai-acceleration .callout-definition title="Mapping in AI acceleration"}
 
@@ -4757,7 +4958,39 @@ Spatial and storage mapping decisions pull against each other across the chip. C
 
 #### Computation placement {#sec-hardware-acceleration-computation-placement-e03f}
 
-The scale of modern hardware magnifies any spatial imbalance: the NVIDIA H100 contains more than 16,000 CUDA cores\index{CUDA!cores, streaming processors} and more than 500 Tensor Cores [@choquette2023], TPUs organize thousands of multiply-accumulate units into systolic arrays [@jouppi2017], and wafer-scale processors such as Cerebras' CS-2 integrate more than 850,000 cores [@Cerebras2021]. Across arrays of that size, even a small fraction of idle processing elements or redundant cross-chip transfers wastes substantial time and energy.
+```{python}
+#| echo: false
+#| label: hw-hopper-cores
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ H100 EXECUTION UNITS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Computation placement.
+# │ Goal:    Bound the number of execution units on the H100.
+# │ Show:    Strict lower bounds for CUDA and Tensor Core counts.
+# │ How:     Multiply per-SM counts by the SM count and round down.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware
+from mlsysim.fmt import check, fmt_int
+
+class HopperCores:
+    """Bound the number of execution units on the H100."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    gpu = Hardware.Cloud.H100.compute
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    cuda_floor = ((gpu.sm_count * gpu.fp32_cores_per_sm - 1) // 1000) * 1000
+    tensor_floor = ((gpu.sm_count * gpu.tensor_cores_per_sm - 1) // 100) * 100
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(cuda_floor == 16000 and tensor_floor == 500, "Prose: more than 16,000 CUDA and 500 Tensor Cores")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    cuda_str = fmt_int(cuda_floor)
+    tensor_str = fmt_int(tensor_floor)
+```
+
+The scale of modern hardware magnifies any spatial imbalance: the NVIDIA H100 contains more than `{python} HopperCores.cuda_str` CUDA cores\index{CUDA!cores, streaming processors} and more than `{python} HopperCores.tensor_str` Tensor Cores [@choquette2023], TPUs organize thousands of multiply-accumulate units into systolic arrays [@jouppi2017], and wafer-scale processors such as Cerebras' CS-2 integrate more than 850,000 cores [@Cerebras2021]. Across arrays of that size, even a small fraction of idle processing elements or redundant cross-chip transfers wastes substantial time and energy.
 
 The difficulty of placement depends on workload regularity. Convolutional networks and dense transformer operations possess regular access patterns that tile predictably, though transformer architectures mix operations with distinct tensor shapes and reuse profiles. Graph neural networks (GNNs)\index{Graph Neural Network!irregular computation}, which compute over the nodes and edges of an input graph, present greater difficulty because sparse, irregular neighborhood aggregations introduce load imbalance and non-uniform communication across processing elements. @Tbl-placement-challenges summarizes these core placement challenges and their operational impact.
 
@@ -4943,15 +5176,60 @@ An output-stationary\index{Output-stationary!partial sum accumulation} dataflow 
 
 An input-stationary\index{Input-stationary!dataflow strategy} dataflow keeps an activation tile local while weights stream past it. It pays off when one activation feeds several computations before eviction, as when a transformer token's activation feeds the query, key, and value projections. Its costs mirror weight stationary's, with weights now streaming from memory and partial sums still moving as they accumulate.
 
+```{python}
+#| echo: false
+#| label: hw-filter-reads
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SMALL CONVOLUTION TRAFFIC
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Loop ordering in a small convolution.
+# │ Goal:    Compare weight reads across loop orders.
+# │ Show:    Output positions, filter weights and reloads.
+# │ How:     Count valid stride-one windows and reads per window.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_math
+
+class FilterReads:
+    """Compare weight reads across loop orders."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Teaching scenario for @exmp-hw-acceleration-loop-ordering-small-convolution
+    filters = 16  # scenario assumption: output channels
+    kernel = 3  # scenario assumption: square filter side, one input channel
+    width = 8  # scenario assumption: square input side, no padding
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    side = width - kernel + 1
+    positions = side**2
+    area = kernel**2
+    weights = filters * area
+    reads = positions * weights
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((filters, area, positions) == (16, 9, 36), "Prose: 16 filters of nine weights over 36 positions")
+    check((weights, reads) == (144, 5184), "Prose: 144 stationary versus 5,184 reloaded weights")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    positions_str = fmt_int(positions)
+    positions_mult_str = fmt_multiple(positions, precision=0, commas=True)
+    kernel_math = fmt_math(rf"{kernel}{{\times}}{kernel}")
+    input_math = fmt_math(rf"{width}{{\times}}{width}")
+    output_math = fmt_math(rf"{side}{{\times}}{side}")
+    filters_str = fmt_int(filters)
+    weights_str = fmt_int(weights)
+    loads_math = fmt_math(rf"{filters} \times {area} = {weights}")
+    reads_math = fmt_math(rf"{positions} \times {weights} = {fmt_int(reads).replace(',', '{,}')}")
+```
+
 ::: {#exmp-hw-acceleration-loop-ordering-small-convolution .callout-example title="Loop ordering in a small convolution"}
 
-Consider a convolution applying 16 filters of size $3{\times}3$ to an $8{\times}8$ single-channel input. The computation can be expressed as five nested loops iterating over output rows ($\OutputFeatureMapHeight$), output columns ($\OutputFeatureMapWidth$), filter count ($\OutputChannelCount$), filter height ($\KernelHeight$), and filter width ($\KernelWidth$). The $5! = 120$ permutations are an unconstrained upper bound: legal orderings preserve the mathematical result, although floating-point reduction order can change rounding, and they generate different memory traffic.
+Consider a convolution applying `{python} FilterReads.filters_str` filters of size `{python} FilterReads.kernel_math` to an `{python} FilterReads.input_math` single-channel input. The computation can be expressed as five nested loops iterating over output rows ($\OutputFeatureMapHeight$), output columns ($\OutputFeatureMapWidth$), filter count ($\OutputChannelCount$), filter height ($\KernelHeight$), and filter width ($\KernelWidth$). The $5! = 120$ permutations are an unconstrained upper bound: legal orderings preserve the mathematical result, although floating-point reduction order can change rounding, and they generate different memory traffic.
 
-**Ordering A (weight-stationary)**: Place the filter loops ($\OutputChannelCount$, $\KernelHeight$, $\KernelWidth$) outermost and the spatial loops ($\OutputFeatureMapHeight$, $\OutputFeatureMapWidth$) innermost. Each $3{\times}3$ filter is loaded into registers once and then applied across all 36 output positions (a $6{\times}6$ output with no padding) before the next filter is loaded. Total weight loads: $16 \times 9 = 144$ values, each loaded exactly once.
+**Ordering A (weight-stationary)**: Place the filter loops ($\OutputChannelCount$, $\KernelHeight$, $\KernelWidth$) outermost and the spatial loops ($\OutputFeatureMapHeight$, $\OutputFeatureMapWidth$) innermost. Each `{python} FilterReads.kernel_math` filter is loaded into registers once and then applied across all `{python} FilterReads.positions_str` output positions (a `{python} FilterReads.output_math` output with no padding) before the next filter is loaded. Total weight loads: `{python} FilterReads.loads_math` values, each loaded exactly once.
 
-**Ordering B (output-stationary, with filters that do not fit locally)**: Place the spatial loops outermost and the filter loops innermost. For every output position, all 16 filters must be loaded, applied, and their partial sums accumulated before advancing to the next position. If the register file cannot hold all 16 filters simultaneously, filters are repeatedly fetched from cache or DRAM. In the worst case, each of the 36 output positions reloads all 144 filter weights, producing $36 \times 144 = 5{,}184$ weight reads.
+**Ordering B (output-stationary, with filters that do not fit locally)**: Place the spatial loops outermost and the filter loops innermost. For every output position, all `{python} FilterReads.filters_str` filters must be loaded, applied, and their partial sums accumulated before advancing to the next position. If the register file cannot hold all `{python} FilterReads.filters_str` filters simultaneously, filters are repeatedly fetched from cache or DRAM. In the worst case, each of the `{python} FilterReads.positions_str` output positions reloads all `{python} FilterReads.weights_str` filter weights, producing `{python} FilterReads.reads_math` weight reads.
 
-**Systems insight**: Under these two limiting assumptions, Ordering A reduces modeled weight reads by 36$\times$ relative to the worst case for Ordering B. Real kernels also account for activation and partial-sum traffic, register capacity, cache behavior, and vectorization. The example nevertheless shows why two mathematically equivalent loop orders can place widely different demands on the memory system. Ordering B loses here not because output-stationary is a poor dataflow but because this layer's reuse sits in its small filters, which Ordering B cannot keep resident; in a wide fan-in layer such as that of @lst-matmul_data_movement, the comparison can reverse when partial sums must leave the array and become the costly operand.
+**Systems insight**: Under these two limiting assumptions, Ordering A reduces modeled weight reads by `{python} FilterReads.positions_mult_str` relative to the worst case for Ordering B. Real kernels also account for activation and partial-sum traffic, register capacity, cache behavior, and vectorization. The example nevertheless shows why two mathematically equivalent loop orders can place widely different demands on the memory system. Ordering B loses here not because output-stationary is a poor dataflow but because this layer's reuse sits in its small filters, which Ordering B cannot keep resident; in a wide fan-in layer such as that of @lst-matmul_data_movement, the comparison can reverse when partial sums must leave the array and become the costly operand.
 
 :::
 
@@ -4972,7 +5250,7 @@ The three strategies form a decision framework rather than a quality ranking. Th
 # │ How: Calculate tile count and memory reuse factors.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_arithmetic_intensity, fmt_bandwidth, fmt_flop_rate
+from mlsysim.fmt import check, fmt, fmt_arithmetic_intensity, fmt_bandwidth, fmt_flop_rate, fmt_math
 
 class TilingPrinciple:
     """
@@ -5008,6 +5286,7 @@ class TilingPrinciple:
     check(round(fringe_util_1d * 100) == 50, f"One-axis fringe utilization should be about 50 percent, got {fringe_util_1d:.3f}")
     check(round(fringe_util_2d * 100) == 25, f"Two-axis fringe utilization should be about 25 percent, got {fringe_util_2d:.3f}")
     check(tiling.m == tiling.n == tiling.k, "Prose: same square layer dimensions")
+    check(fringe_dim == 129, "Prose: fringe block is 129 elements wide")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     layer_dim_str = fmt(layer_dim, precision=0)
@@ -5020,6 +5299,8 @@ class TilingPrinciple:
     fringe_idle_units_str = fmt_int(fringe_idle_units, commas=False)
     fringe_util_1d_pct_str = fmt_percent(round(fringe_util_1d, 2), precision=0, style="prose")
     fringe_util_2d_pct_str = fmt_percent(round(fringe_util_2d, 2), precision=0, style="prose")
+    fringe_math = fmt_math(rf"{fringe_dim} \times {fringe_dim}")
+    tile_math = fmt_math(rf"{array_dim} \times {array_dim}")
 ```
 
 A stationary dataflow decides which operand stays local; tiling decides how large a block of it local storage can hold. Blocks are needed at all because of a mismatch between the *computational graph* (which sees a single `{python} TilingPrinciple.layer_dim_str` $\times$ `{python} TilingPrinciple.layer_dim_str` matrix multiplication) and the *physical silicon* (which possesses a fixed `{python} TilingPrinciple.array_dim_str` $\times$ `{python} TilingPrinciple.array_dim_str` systolic array). Bridging this gap requires **tiling**\index{Tiling!definition}, which partitions a large tensor operation into tiles that fit exactly into the hardware's fast local memory (SRAM or scratchpad memory), so that each tile is reused many times before it is evicted.
@@ -5038,7 +5319,7 @@ To process the `{python} TilingPrinciple.layer_dim_str`-wide worked-example laye
 
 Tile dimensions balance on-chip capacity against arithmetic intensity. A larger tile reuses each loaded byte across more multiply-accumulate operations, raising operational intensity toward the compute-bound regime of the roofline model. The capacity ceiling is how much of $\GemmLeftOperand$, $\GemmRightOperand$, and $\GemmOutputMatrix$ fits simultaneously in fast on-chip memory. Tiling sustains high hardware efficiency $(\EfficiencyHw)$ by ensuring that each input operand in a full tile is used `{python} TilingPrinciple.reuse_factor_mult_str` within the systolic grid.
 
-When a layer dimension is not an exact multiple of the hardware tile size, the accelerator pays a *fringe penalty* in idle silicon. Consider a layer where only one output dimension expands from `{python} TilingPrinciple.array_dim_str` to `{python} TilingPrinciple.fringe_dim_str` while the other dimensions remain perfectly aligned to the `{python} TilingPrinciple.array_dim_str`-element tile. Processing that single extra column requires scheduling a second `{python} TilingPrinciple.array_dim_str`-wide tile across the systolic array, leaving `{python} TilingPrinciple.fringe_idle_units_str` of the array's `{python} TilingPrinciple.array_dim_str` columns idle during the fringe pass. Two tiles execute where one nearly sufficed, so the utilization factor along that dimension falls to $129/256$, or approximately `{python} TilingPrinciple.fringe_util_1d_pct_str`, creating the efficiency cliff illustrated in the margin figure. When multiple dimensions misalign simultaneously, these padding losses multiply across the tiled axes: a $129 \times 129$ output block partitioned into four $128 \times 128$ physical tiles yields a useful-area efficiency of $(129/256)^2$, or barely `{python} TilingPrinciple.fringe_util_2d_pct_str`.
+When a layer dimension is not an exact multiple of the hardware tile size, the accelerator pays a *fringe penalty* in idle silicon. Consider a layer where only one output dimension expands from `{python} TilingPrinciple.array_dim_str` to `{python} TilingPrinciple.fringe_dim_str` while the other dimensions remain perfectly aligned to the `{python} TilingPrinciple.array_dim_str`-element tile. Processing that single extra column requires scheduling a second `{python} TilingPrinciple.array_dim_str`-wide tile across the systolic array, leaving `{python} TilingPrinciple.fringe_idle_units_str` of the array's `{python} TilingPrinciple.array_dim_str` columns idle during the fringe pass. Two tiles execute where one nearly sufficed, so the utilization factor along that dimension falls to $129/256$, or approximately `{python} TilingPrinciple.fringe_util_1d_pct_str`, creating the efficiency cliff illustrated in the margin figure. When multiple dimensions misalign simultaneously, these padding losses multiply across the tiled axes: a `{python} TilingPrinciple.fringe_math` output block partitioned into four `{python} TilingPrinciple.tile_math` physical tiles yields a useful-area efficiency of $(129/256)^2$, or barely `{python} TilingPrinciple.fringe_util_2d_pct_str`.
 
 For the clean, aligned tile decomposition before boundary handling, @algo-tiled-gemm formalizes the loop nest emitted by the compiler to orchestrate on-chip staging and accumulation.
 
@@ -5502,7 +5783,7 @@ Memory hierarchy placement optimizes the staging of data between external memory
 
 Computation scheduling\index{Computation scheduling!parallel execution} determines the execution timeline and hardware resource assignment for operations in the compiled graph [@zheng2020ansor]. Modern accelerators feature deep hardware pipelines, multiple independent compute engines, and dedicated DMA copy engines. Effective scheduling coordinates these resources across three distinct architectural dimensions to maximize hardware occupancy, preserve data dependencies, and prevent pipeline stalls [@chen2018tvm].
 
-Task partitioning maps computational subgraphs onto the target's physical execution units. On GPUs, computations are partitioned into grids of thread blocks dispatched across streaming multiprocessors (SMs). On TPUs, matrix multiplications are partitioned into tile sequences matched to the physical dimensions of systolic arrays (e.g., $128 \times 128$ or $256 \times 256$ processing elements) [@norrie2021]. On CPUs, tasks are split into thread pools matching physical cores and vectorized to fill SIMD registers.
+Task partitioning maps computational subgraphs onto the target's physical execution units. On GPUs, computations are partitioned into grids of thread blocks dispatched across streaming multiprocessors (SMs). On TPUs, matrix multiplications are partitioned into tile sequences matched to the physical dimensions of systolic arrays (e.g., `{python} AcceleratorEfficiencyAnchor.array_open_math` or `{python} AcceleratorHistory.array_open_math` processing elements) [@norrie2021]. On CPUs, tasks are split into thread pools matching physical cores and vectorized to fill SIMD registers.
 
 Execution ordering resolves dependencies while minimizing live memory pressure. Operations that depend on prior results must wait for producer kernels to complete, but independent branches (such as multi-head attention projections or parallel residual paths) can execute concurrently or interleave to maintain uniform compute utilization. Compilers analyze the dependency graph to schedule operations in an order that keeps compute pipelines full while keeping activation lifetimes short, preventing buffer bloat.
 
@@ -5563,7 +5844,7 @@ Tensor memory management represents a primary architectural divergence. In tradi
 # │ How: List TDP wattage constants for different A100 form factors.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt
+from mlsysim.fmt import fmt, check, fmt_int, fmt_power
 
 class RuntimeProductionTdp:
     """A100 SXM maximum Thermal Design Power for form-factor comparison."""
@@ -5577,14 +5858,18 @@ class RuntimeProductionTdp:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # The prose contrasts this SXM TDP with the 300 W A100 PCIe envelope.
-    check(Hardware.Cloud.A100.tdp.to(watt).magnitude > 300, "A100 SXM TDP should exceed the 300 W PCIe envelope")
+    check(
+        Hardware.Cloud.A100.tdp.to(watt).magnitude > a100_pcie_80gb_tdp_w,
+        f"A100 SXM TDP should exceed the {fmt_int(a100_pcie_80gb_tdp_w)} W PCIe envelope",
+    )
     check(a100_pcie_80gb_tdp_w == 300, "Prose: PCIe 300 W")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_tdp_w_str = fmt_power(Hardware.Cloud.A100.tdp, unit=watt, precision=0, commas=False)
+    pcie_power_str = fmt_int(a100_pcie_80gb_tdp_w)
 ```
 
-Power and thermal limits add a further divergence, because production environments impose physical constraints that differ from offline benchmarks. For example, an NVIDIA A100 SXM accelerator operates with a maximum thermal design power (TDP), the sustained power its cooling is designed to remove, of `{python} RuntimeProductionTdp.a100_tdp_w_str`, whereas the A100 PCIe variant is constrained to a 300 W TDP envelope. Because sustained clock frequencies scale with available power and thermal dissipation, a compiled kernel tuned for an SXM module may experience thermal throttling or fail to meet latency bounds on a PCIe card. The runtime cannot re-synthesize loop structures or change thread-block dimensions dynamically in response to thermal constraints; it must execute within precompiled profiles while the serving system handles request batching and admission control.
+Power and thermal limits add a further divergence, because production environments impose physical constraints that differ from offline benchmarks. For example, an NVIDIA A100 SXM accelerator operates with a maximum thermal design power (TDP), the sustained power its cooling is designed to remove, of `{python} RuntimeProductionTdp.a100_tdp_w_str`, whereas the A100 PCIe variant is constrained to a `{python} RuntimeProductionTdp.pcie_power_str` W TDP envelope. Because sustained clock frequencies scale with available power and thermal dissipation, a compiled kernel tuned for an SXM module may experience thermal throttling or fail to meet latency bounds on a PCIe card. The runtime cannot re-synthesize loop structures or change thread-block dimensions dynamically in response to thermal constraints; it must execute within precompiled profiles while the serving system handles request batching and admission control.
 
 #### Dynamic kernel execution {#sec-hardware-acceleration-dynamic-kernel-execution-33fc}
 
@@ -5768,13 +6053,13 @@ class LighthouseMemoryCompute:
     h100_bw_gb_per_s_str = fmt_bandwidth(h100_bw, unit=GB / second, precision=0, commas=True)
 ```
 
-| **Lighthouse**             | **Home regime** | **Model bytes (FP16)**                                     | **Model bytes (INT8)**                                     | **Operations per inference**                              | **Limiting resource on one H100**                                                                                                                                |
-|:---------------------------|:----------------|:-----------------------------------------------------------|:-----------------------------------------------------------|:----------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **ResNet-50**              | Compute bound   | `{python} LighthouseMemoryCompute.resnet_fp16_str`         | `{python} LighthouseMemoryCompute.resnet_int8_str`         | `{python} LighthouseMemoryCompute.resnet_ops_str`         | Arithmetic in its large 3×3 convolutions when its activations also move at INT8; bandwidth in its 1×1 layers and classifier                                      |
-| **MobileNetV2**            | Compute bound   | `{python} LighthouseMemoryCompute.mobilenet_fp16_str`      | `{python} LighthouseMemoryCompute.mobilenet_int8_str`      | `{python} LighthouseMemoryCompute.mobilenet_ops_str`      | Launch overhead and depthwise-layer bandwidth; built for a phone NPU                                                                                             |
-| **GPT-2 XL (decode)**      | Bandwidth bound | `{python} LighthouseMemoryCompute.gpt2_fp16_str`           | `{python} LighthouseMemoryCompute.gpt2_int8_str`           | `{python} LighthouseMemoryCompute.gpt2_ops_str` per token | HBM bandwidth: every token rereads every weight                                                                                                                  |
-| **DLRM**                   | Capacity bound  | `{python} LighthouseMemoryCompute.dlrm_fp16_str` of tables | `{python} LighthouseMemoryCompute.dlrm_int8_str` of tables | Few per lookup                                            | Memory capacity: the `{python} LighthouseMemoryCompute.dlrm_bytes_str` FP32 reference tables exceed one device's `{python} LighthouseMemoryCompute.h100_mem_str` |
-| **Keyword spotting (KWS)** | Power bound     | `{python} LighthouseMemoryCompute.kws_fp16_str`            | `{python} LighthouseMemoryCompute.kws_int8_str`            | `{python} LighthouseMemoryCompute.kws_ops_str`            | No H100 resource binds; built for a microcontroller's milliwatt budget                                                                                           |
+| **Lighthouse**             | **Home regime** | **Model bytes (FP16)**                                     | **Model bytes (INT8)**                                     | **Operations per inference**                              | **Limiting resource on one H100**                                                                                                                                 |
+|:---------------------------|:----------------|:-----------------------------------------------------------|:-----------------------------------------------------------|:----------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **ResNet-50**              | Compute bound   | `{python} LighthouseMemoryCompute.resnet_fp16_str`         | `{python} LighthouseMemoryCompute.resnet_int8_str`         | `{python} LighthouseMemoryCompute.resnet_ops_str`         | Arithmetic in its large `{python} Conv2dAnalysisCalc.kernel_math` convolutions when its activations also move at INT8; bandwidth in its 1×1 layers and classifier |
+| **MobileNetV2**            | Compute bound   | `{python} LighthouseMemoryCompute.mobilenet_fp16_str`      | `{python} LighthouseMemoryCompute.mobilenet_int8_str`      | `{python} LighthouseMemoryCompute.mobilenet_ops_str`      | Launch overhead and depthwise-layer bandwidth; built for a phone NPU                                                                                              |
+| **GPT-2 XL (decode)**      | Bandwidth bound | `{python} LighthouseMemoryCompute.gpt2_fp16_str`           | `{python} LighthouseMemoryCompute.gpt2_int8_str`           | `{python} LighthouseMemoryCompute.gpt2_ops_str` per token | HBM bandwidth: every token rereads every weight                                                                                                                   |
+| **DLRM**                   | Capacity bound  | `{python} LighthouseMemoryCompute.dlrm_fp16_str` of tables | `{python} LighthouseMemoryCompute.dlrm_int8_str` of tables | Few per lookup                                            | Memory capacity: the `{python} LighthouseMemoryCompute.dlrm_bytes_str` FP32 reference tables exceed one device's `{python} LighthouseMemoryCompute.h100_mem_str`  |
+| **Keyword spotting (KWS)** | Power bound     | `{python} LighthouseMemoryCompute.kws_fp16_str`            | `{python} LighthouseMemoryCompute.kws_int8_str`            | `{python} LighthouseMemoryCompute.kws_ops_str`            | No H100 resource binds; built for a microcontroller's milliwatt budget                                                                                            |
 
 : **Lighthouse Memory and Compute**: Model bytes and operations for the book's five lighthouses (using the reference workload specifications), with the resource each exhausts first on one H100. The operation counts are per inference, and per generated token for GPT-2 XL decode; DLRM's bytes are dominated by its embedding tables, whose lookups perform little arithmetic. {#tbl-hw-acceleration-lighthouse-memory-compute tbl-colwidths="[16,13,14,14,16,27]"}
 
@@ -5782,14 +6067,14 @@ The table turns the chapter's diagnosis into a selection rule. Its home-regime c
 
 ### Processor configurations across deployment targets {#sec-hardware-acceleration-interconnects}
 
-Across data-center, server-CPU, and mobile targets, architects assemble SIMD lanes, Tensor Cores, and systolic arrays into markedly different full-chip organizations depending on which resource runs out first. Training-optimized accelerators such as the NVIDIA A100 pack 108 streaming multiprocessors with wide SIMD units and FP16 Tensor Cores because training throughput scales with aggregate multiply-accumulate capacity across general kernels [@NVIDIA2020]. Google's TPU v4, by contrast, concentrates each chip into two cores built around large $128{\times}128$ BF16 systolic arrays, trading per-thread flexibility for area and energy efficiency on dense matrix multiplications [@jouppi2023]. Inference and edge targets shift the balance again. Intel's Sapphire Rapids dedicates Advanced Matrix Extensions (AMX) tile engines to INT8 and BF16 because server inference models tolerate reduced precision [@intel2021amx], while mobile neural engines shrink those matrix datapaths into low-power SoC blocks that prioritize energy per operation over peak throughput. @Tbl-execution-units compares these architectural configurations.
+Across data-center, server-CPU, and mobile targets, architects assemble SIMD lanes, Tensor Cores, and systolic arrays into markedly different full-chip organizations depending on which resource runs out first. Training-optimized accelerators such as the NVIDIA A100 pack `{python} SystolicOpsCalc.sms_str` streaming multiprocessors with wide SIMD units and FP16 Tensor Cores because training throughput scales with aggregate multiply-accumulate capacity across general kernels [@NVIDIA2020]. Google's TPU v4, by contrast, concentrates each chip into `{python} SystolicOpsCalc.cores_word_str` cores built around large `{python} AcceleratorEfficiencyAnchor.array_math` BF16 systolic arrays, trading per-thread flexibility for area and energy efficiency on dense matrix multiplications [@jouppi2023]. Inference and edge targets shift the balance again. Intel's Sapphire Rapids dedicates Advanced Matrix Extensions (AMX) tile engines to INT8 and BF16 because server inference models tolerate reduced precision [@intel2021amx], while mobile neural engines shrink those matrix datapaths into low-power SoC blocks that prioritize energy per operation over peak throughput. @Tbl-execution-units compares these architectural configurations.
 
-| Processor                                              | **Vector execution**\index{Vector execution} |   **Matrix engine**\index{Matrix engine}   |  Processing Elements  | **Primary workloads** |
-|:-------------------------------------------------------|:--------------------------------------------:|:------------------------------------------:|:---------------------:|:----------------------|
-| **NVIDIA A100**\index{NVIDIA A100}                     |              CUDA FP/INT lanes               |       Tensor Core instruction tiles        |        108 SMs        | Training, HPC         |
-| **Google TPU v4**\index{Google TPUv4}                  |                 Vector unit                  |   $128{\times}128$ BF16 systolic arrays    |      2 cores/chip     | Training              |
-| **Intel Sapphire Rapids**\index{Intel!Sapphire Rapids} |               512-bit AVX-512                | AMX tiles (up to 16 rows by 64 bytes each) |     Up to 60 cores    | Inference             |
-| Mobile NPU                                             |             CPU/GPU/DSP vectors              |            Small matrix engines            | Integrated NPU blocks | Mobile inference      |
+| Processor                                              | **Vector execution**\index{Vector execution} |                 **Matrix engine**\index{Matrix engine}                 |               Processing Elements               | **Primary workloads** |
+|:-------------------------------------------------------|:--------------------------------------------:|:----------------------------------------------------------------------:|:-----------------------------------------------:|:----------------------|
+| **NVIDIA A100**\index{NVIDIA A100}                     |              CUDA FP/INT lanes               |                     Tensor Core instruction tiles                      |      `{python} SystolicOpsCalc.sms_str` SMs     | Training, HPC         |
+| **Google TPU v4**\index{Google TPUv4}                  |                 Vector unit                  | `{python} AcceleratorEfficiencyAnchor.array_math` BF16 systolic arrays | `{python} SystolicOpsCalc.cores_str` cores/chip | Training              |
+| **Intel Sapphire Rapids**\index{Intel!Sapphire Rapids} |               512-bit AVX-512                |               AMX tiles (up to 16 rows by 64 bytes each)               |                  Up to 60 cores                 | Inference             |
+| Mobile NPU                                             |             CPU/GPU/DSP vectors              |                          Small matrix engines                          |              Integrated NPU blocks              | Mobile inference      |
 
 : **AI Processor Configurations**: Modern AI processors prioritize different execution unit characteristics for specific workloads: NVIDIA A100 uses wide SIMD and Tensor Cores for training, Google TPU v4 emphasizes high-throughput BF16 matrix multiplication, Intel Sapphire Rapids focuses on INT8-optimized inference, and mobile NPUs prioritize low-power execution. These variations in SIMD width, Tensor Core size, and processing element count reflect the growing diversity in AI hardware architectures. {#tbl-execution-units tbl-colwidths="[15,23,20,23,19]"}
 
@@ -5826,7 +6111,7 @@ For a sustained inference service, energy per useful inference becomes an import
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import watt, second, joule
-from mlsysim.fmt import check, fmt_rate, fmt_percent, fmt_power, fmt_energy, fmt_multiple
+from mlsysim.fmt import check, fmt_rate, fmt_percent, fmt_power, fmt_energy, fmt_multiple, fmt_word
 
 class CarbonRoiCalc:
     """Hypothetical matched-service single-server energy comparison."""
@@ -5844,6 +6129,7 @@ class CarbonRoiCalc:
     cpu_energy_request = (cpu_power / cpu_served_rate).to(joule)
     npu_energy_request = (npu_power / npu_served_rate).to(joule)
     energy_reduction = (cpu_energy_request / npu_energy_request).to("").magnitude
+    throughput_ratio = (npu_served_rate / cpu_served_rate).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(cpu_energy_request.to(joule).magnitude - 1.25) < 1e-9, "CPU joules/request should equal 1.25 J.")
@@ -5863,6 +6149,7 @@ class CarbonRoiCalc:
     cpu_energy_request_j_str = fmt_energy(cpu_energy_request, unit=joule, precision=2)
     npu_energy_request_j_str = fmt_energy(npu_energy_request, unit=joule, precision=2)
     energy_reduction_mult_str = fmt_multiple(energy_reduction, precision=0, commas=False)
+    throughput_word_str = fmt_word(throughput_ratio)
 ```
 
 ::: {#nbk-hw-acceleration-carbon-roi-specialized-silicon .callout-notebook title="An illustrative operational-energy comparison"}
@@ -5876,7 +6163,7 @@ class CarbonRoiCalc:
 1. **Account for capacity headroom.** Multiplying useful throughput by the operating fraction gives `{python} CarbonRoiCalc.cpu_served_rate_str` on the CPU server and `{python} CarbonRoiCalc.npu_served_rate_str` on the NPU-equipped server.
 2. **Compute joules per completed request.** Dividing whole-server wall power by sustained served throughput gives `{python} CarbonRoiCalc.cpu_energy_request_j_str` per request on the CPU server and `{python} CarbonRoiCalc.npu_energy_request_j_str` per request on the NPU-equipped server, a `{python} CarbonRoiCalc.energy_reduction_mult_str` cut in operational energy per completed request.
 
-**Decision**: Choose the NPU-equipped server if the objective is to minimize operational energy per request under these supplied conditions. The server draws twice the wall power, yet its tenfold useful-throughput advantage lowers joules per completed request by `{python} CarbonRoiCalc.energy_reduction_mult_str`. This conclusion holds only when both platforms meet the same quality and latency targets; @sec-responsible-engineering-environmental-impact-0292 converts this per-request energy margin into annual operational CO~2~ emissions and weighs it against embodied manufacturing carbon.
+**Decision**: Choose the NPU-equipped server if the objective is to minimize operational energy per request under these supplied conditions. The server draws twice the wall power, yet its `{python} CarbonRoiCalc.throughput_word_str`fold useful-throughput advantage lowers joules per completed request by `{python} CarbonRoiCalc.energy_reduction_mult_str`. This conclusion holds only when both platforms meet the same quality and latency targets; @sec-responsible-engineering-environmental-impact-0292 converts this per-request energy margin into annual operational CO~2~ emissions and weighs it against embodied manufacturing carbon.
 
 :::
 
@@ -6207,6 +6494,7 @@ Optimizing exclusively for a single vendor runtime captures immediate kernel eff
 # │ How: Three independent checks using model_memory() formula.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import VIDEO_FPS_STANDARD
 from mlsysim.fmt import fmt_int, fmt, check
 from mlsysim.physics import model_memory
 
@@ -6229,7 +6517,7 @@ class FeasibilityAssessment:
     mem_bw = 1 * (TB / second)  # scenario assumption
 
     # Compute check: video at 30 FPS
-    fps_target = 30
+    fps_target = VIDEO_FPS_STANDARD.to("Hz").magnitude
     latency_target = 50 * millisecond  # scenario assumption
     roofline_peak = 2 * (TFLOP / second)  # scenario assumption
     roofline_bandwidth = 200 * (GB / second)  # scenario assumption
@@ -6266,6 +6554,7 @@ class FeasibilityAssessment:
     roofline_peak_tflop_per_s_str = fmt_flop_rate(roofline_peak, unit=TFLOP / second, precision=0, commas=False)
     roofline_bandwidth_gb_per_s_str = fmt_bandwidth(roofline_bandwidth, unit=GB / second, precision=0, commas=False)
     roofline_kernel_ai_str = fmt_arithmetic_intensity(roofline_kernel_ai, unit=flop / byte, precision=0, commas=False)
+    fps_str = fmt_int(fps_target)
 ```
 
 ::: {#chk-hw-acceleration-feasibility-assessment-can-you-run-it .callout-checkpoint title="Feasibility assessment: Can you run it?"}
@@ -6274,7 +6563,7 @@ Before procuring hardware, validate each physical constraint. These failure mode
 
 - [ ] **Memory capacity**: use $\TotalMemoryFootprint = \WeightMemory + \KvCacheMemory + \ActivationMemory$ (weights, KV cache, and activation buffers) to list the inputs needed to test $\TotalMemoryFootprint < \DeviceMemoryCapacity$ for a `{python} FeasibilityAssessment.params_7b_billion_str`-parameter Llama model with `{python} FeasibilityAssessment.model_7b_gb_str` FP16 weights on a `{python} FeasibilityAssessment.gpu_mem_gb_str` GPU. What sequence length, concurrency, model dimensions, and runtime workspace information is missing before a complete fit decision?
 - [ ] **Bandwidth**: compute the weight-streaming lower bound $\DecodeTokenTimeFloor= \DataVolume / \Bandwidth$ for a `{python} FeasibilityAssessment.params_70b_billion_str`-parameter model (`{python} FeasibilityAssessment.model_70b_gb_str`) on `{python} FeasibilityAssessment.mem_bw_tb_per_s_str` memory bandwidth, then compare the result with a `{python} FeasibilityAssessment.latency_target_ms_str` latency target. Assume one dense FP16 weight read per generated token; what additional traffic and overhead would a measured latency include?
-- [ ] **Compute**: identify the operation count, numerical path, and measured efficiency needed to use $\IronLawComputeTime = \Operations / (\PeakRate \cdot \EfficiencyHw)$. With serialized frame processing, 30 FPS leaves `{python} FeasibilityAssessment.frame_budget_ms_str` per frame for the whole pipeline. How does overlapped processing change the distinction between frame latency and sustained throughput?
+- [ ] **Compute**: identify the operation count, numerical path, and measured efficiency needed to use $\IronLawComputeTime = \Operations / (\PeakRate \cdot \EfficiencyHw)$. With serialized frame processing, `{python} FeasibilityAssessment.fps_str` FPS leaves `{python} FeasibilityAssessment.frame_budget_ms_str` per frame for the whole pipeline. How does overlapped processing change the distinction between frame latency and sustained throughput?
 - [ ] **Roofline placement**: for an accelerator at roughly `{python} FeasibilityAssessment.roofline_peak_tflop_per_s_str` peak and `{python} FeasibilityAssessment.roofline_bandwidth_gb_per_s_str` bandwidth, estimate the ridge-point arithmetic intensity, then place a `{python} FeasibilityAssessment.roofline_kernel_ai_str` kernel against it: how do the two ceilings compare, and would increasing only the compute clock raise the overall bound? What measurements would test the actual bottleneck?
 
 :::

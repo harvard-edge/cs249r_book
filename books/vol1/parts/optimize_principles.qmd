@@ -48,11 +48,49 @@ The overhead-bound ($\Latency$) row of @tbl-bottleneck-diagnostic sits outside t
 
 Wall-clock time is only one cost of crossing the memory wall; the energy required to move data off-chip exposes a second constraint. Even when a memory-bound kernel meets its latency target, fetching operands repeatedly from off-chip DRAM can dominate the power budget on both battery-powered devices and data center racks.
 
+```{python}
+#| echo: false
+#| label: optimize-principles-access-energy
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ENERGY PER FP32 ACCESS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Energy-movement principle, definition and displayed decomposition.
+# │
+# │ Goal:    Express the cost of a single access in terms of energy per byte.
+# │ Show:    The byte count multiplying the DRAM energy per byte.
+# │ How:     Convert the MLSysIM FP32 width to bytes.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import BYTES_FP32
+from mlsysim.fmt import check, fmt_display_math, fmt_int, fmt_math
+
+class AccessEnergy:
+    """DRAM energy term for one FP32 value."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    width = BYTES_FP32
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    access_bytes = width.to("byte").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(access_bytes == 4, "Prose: one 32-bit access moves four bytes")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    access_term = rf"{fmt_int(access_bytes)}\,\EnergyPerByteMoved"
+    access_math = fmt_math(access_term)
+    decomposition_math = fmt_display_math(
+        r" \TotalEnergy \approx \DataVolume \times \EnergyPerByteMoved "
+        r"+ \Operations\times \EnergyPerOperation, \qquad "
+        rf"{access_term} \gg \EnergyPerOperation \quad "
+        r"\text{for the cited reference} "
+    )
+```
+
 ::: {#pri-energy-movement .callout-principle title="The energy-movement principle"}
 
 **Decomposition**: Total workload energy depends jointly on per-event energy and event counts. In the cited 45 nm reference, moving a 32-bit value from DRAM can cost roughly 100–1,000$\times$ more energy per event than a 32-bit floating-point operation, depending on operation type [@horowitz2014].
-Here, $\DataVolume$ is bytes moved and $\Operations$ is operations executed. The term $\EnergyPerByteMoved$ denotes the energy per byte moved from DRAM, so one 32-bit access costs $4\,\EnergyPerByteMoved$. The term $\EnergyPerOperation$ denotes the energy of one 32-bit floating-point operation in the cited 45 nm technology.
-$$ \TotalEnergy \approx \DataVolume \times \EnergyPerByteMoved + \Operations\times \EnergyPerOperation, \qquad 4\,\EnergyPerByteMoved \gg \EnergyPerOperation \quad \text{for the cited reference} $$
+Here, $\DataVolume$ is bytes moved and $\Operations$ is operations executed. The term $\EnergyPerByteMoved$ denotes the energy per byte moved from DRAM, so one 32-bit access costs `{python} AccessEnergy.access_math`. The term $\EnergyPerOperation$ denotes the energy of one 32-bit floating-point operation in the cited 45 nm technology.
+`{python} AccessEnergy.decomposition_math`
 This two-term decomposition models dynamic switching energy at the off-chip DRAM and arithmetic boundary; it excludes on-chip SRAM or register-file transfers, host overhead, and idle-baseline or static leakage power integrated over execution time.
 
 **Implication**: When memory movement dominates workload energy, optimization strategies should prioritize kernel fusion (avoiding intermediate off-chip traffic), on-chip tiling and data reuse, and quantization (reducing both data size and per-operation arithmetic energy on supporting hardware); when computation dominates, reducing operation counts and improving arithmetic kernels remain central.
@@ -61,13 +99,49 @@ This two-term decomposition models dynamic switching energy at the off-chip DRAM
 
 Even with perfect data locality and optimal bottleneck targeting, a final constraint limits how much speedup any optimization can deliver. The introduction stated Amdahl's law for an inference pipeline whose preprocessing and postprocessing capped the gain from a faster model, and later chapters applied it case by case, to data-ingestion workers and to communication overhead in training. Stated as a principle, it bounds every optimization in this part.
 
+```{python}
+#| echo: false
+#| label: optimize-principles-amdahl
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ACCELERATOR SPEEDUP AND CEILING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Amdahl's law, accelerator example in the implication.
+# │
+# │ Goal:    Show how unchanged work limits the system speedup.
+# │ Show:    The finite speedup and its upper bound.
+# │ How:     Evaluate Amdahl's law at the stated gain and at infinite gain.
+# └─────────────────────────────────────────────────────────────────────────────
+from math import isclose
+from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple
+from mlsysim.physics import calc_amdahls_speedup
+
+class AcceleratorSpeedup:
+    """System speedup for the workload in the Amdahl example."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fraction = 0.95  # Accelerated share of baseline time in the example.
+    gain = 100  # Accelerator gain assumed in the same example.
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    speedup = calc_amdahls_speedup(fraction, gain)
+    ceiling = calc_amdahls_speedup(fraction, float("inf"))
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(speedup, 1) == 16.8, "Prose: the system runs about 16.8 times faster")
+    check(isclose(ceiling, 20), "Prose: unchanged work caps speedup at 20 times")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    speedup_mult_str = fmt_multiple(speedup, precision=1, commas=False)
+    ceiling_mult_str = fmt_multiple(ceiling, precision=0, commas=True)
+```
+
 ::: {#pri-amdahl .callout-principle title="Amdahl's law"}
 
 **Bound**: The maximum speedup of a system is limited by the fraction of the workload that cannot be accelerated [@amdahl1967].
 Here, $\ParallelFraction$ is the fraction of baseline execution time accelerated and $\AcceleratedFractionSpeedup$ is that fraction's speedup, either an accelerator's gain $\AcceleratorGain$ or a worker count $\WorkerCount$. The fixed-work model applies to sequential (non-overlapped) stages and assumes the remaining fraction is unchanged and the acceleration introduces no additional overhead; overlapped or pipelined stages instead follow the slower stage's bottleneck bound.
 $$ \text{Speedup} = \frac{1}{(1-\ParallelFraction) + \frac{\ParallelFraction}{\AcceleratedFractionSpeedup}} $$
 
-**Implication**: If the part of a workload taking 95 percent of baseline execution time runs 100$\times$ faster on an accelerator, the total system speedup is only about 16.8$\times$, and no accelerator, however fast, can push it past 20$\times$. This explains *why* data loading and preprocessing often become the ultimate bottlenecks in highly optimized systems.
+**Implication**: If the part of a workload taking 95 percent of baseline execution time runs 100$\times$ faster on an accelerator, the total system speedup is only about `{python} AcceleratorSpeedup.speedup_mult_str`, and no accelerator, however fast, can push it past `{python} AcceleratorSpeedup.ceiling_mult_str`. This explains *why* data loading and preprocessing often become the ultimate bottlenecks in highly optimized systems.
 
 :::
 

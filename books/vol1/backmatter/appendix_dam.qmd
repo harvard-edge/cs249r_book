@@ -402,16 +402,80 @@ Raw profiler metrics (utilization percentages, FLOP counts, bandwidth measuremen
 
 [^fn-mfu-hardware-scorecard]: **MFU**\index{Model FLOPs utilization!appendix refresher}: The ratio of achieved model FLOP/s to the hardware's theoretical peak FLOP/s, introduced in the PaLM paper [@chowdhery2022palm]. Unlike raw accelerator utilization (which counts any work the accelerator performs), MFU measures model computation rate relative to peak hardware throughput, so non-model work and system overhead are not counted as achieved model FLOPs. @Sec-model-training-identifying-bottlenecks-f57f develops MFU as a training diagnostic.
 
+```{python}
+#| echo: false
+#| label: dam-case-compute-wall
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CASE 3: GPT-2 XL TRAINING AGAINST THE COMPUTE TERM
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-dam-scorecard,
+# │          @sec-appdx-dam-taxonomy-case-3-compute-wall-machine-3a0a,
+# │          @sec-appdx-dam-taxonomy-scaling-laws-journey-4085.
+# │
+# │ Goal:    Show that a well-fed, compute-bound training run shortens only by
+# │          changing the compute term: precision (peak rate) or device count.
+# │ Show:    GPT-2 XL training compute; run time on one H100 in TF32, in FP16/
+# │          BF16, and on eight H100s; the BF16-to-TF32 peak ratio.
+# │ How:     Registry GPT-2 XL training FLOPs, H100 per-precision peaks, and
+# │          large-model MFU anchors and the Chinchilla token ratio.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Models, Hardware, Literature
+from mlsysim.core.units import day
+from mlsysim.fmt import check, fmt_count, fmt_flops, fmt_int, fmt_math, fmt_multiple, fmt_percent, fmt_time
+
+class DamComputeWall:
+    """GPT-2 XL training time on H100 under precision and device-count levers."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    gpt2 = Models.Language.GPT2
+    h100 = Hardware.Cloud.H100
+    mfu_low = Literature.Training.MfuLow.value
+    tokens_per_param = Literature.Chinchilla.TokensPerParam.value
+    mfu = Literature.Training.MfuHigh.value
+    devices = 8  # scenario assumption: one eight-accelerator node
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    train_ops = gpt2.training_ops
+    tf32_peak = h100.compute.precision_flops["tf32"]
+    bf16_peak = h100.compute.precision_flops["fp16_dense"]
+    tf32_days = (train_ops / (tf32_peak * mfu)).to(day)
+    bf16_days = (train_ops / (bf16_peak * mfu)).to(day)
+    node_days = (train_ops / (bf16_peak * mfu * devices)).to(day)
+    precision_ratio = (bf16_peak / tf32_peak).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(69.5 < tf32_days.magnitude < 70.5, f"Prose says about 70 days in TF32, got {tf32_days}.")
+    check(34.5 < bf16_days.magnitude < 35.5, f"Prose says about 35 days in BF16, got {bf16_days}.")
+    check(4.0 < node_days.magnitude < 4.6, f"Prose says about 4 days on one node, got {node_days}.")
+    check(mfu_low == 0.30, "Prose: investigate large-model training below 30 percent MFU")
+    check(tokens_per_param == 20, "Prose: Chinchilla scaling uses roughly 20 training tokens per parameter")
+    check(abs(mfu - 0.50) < 0.005, "Prose: MFU sits at the 50 percent edge of the scorecard's strong-signal band")
+    check(round(precision_ratio) == 2, f"Prose says BF16 peak is about 2x TF32, got {precision_ratio:.2f}.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    train_ops_str = fmt_flops(train_ops, precision=1)
+    mfu_low_pct_str = fmt_percent(mfu_low, precision=0, style="symbol")
+    mfu_high_pct_str = fmt_percent(mfu, precision=0, style="symbol")
+    tokens_per_param_str = fmt_int(tokens_per_param)
+    chinchilla_math = fmt_math(rf"\DatasetSize\approx {tokens_per_param_str}\Parameters")
+    mfu_pct_str = fmt_percent(mfu, precision=0, style="prose")
+    tf32_days_str = fmt_time(round(tf32_days.magnitude) * day, unit="day", precision=0, style="word")
+    bf16_days_str = fmt_time(round(bf16_days.magnitude) * day, unit="day", precision=0, style="word")
+    node_days_str = fmt_time(round(node_days.magnitude) * day, unit="day", precision=0, style="word")
+    devices_str = fmt_count(devices, precision=0)
+    precision_mult_str = fmt_multiple(round(precision_ratio), precision=0)
+```
+
 ```{=latex}
 \begingroup
 \renewcommand{\arraystretch}{2.7}
 ```
 
-| **Axis**      | **Metric**     |                       **Definition**                       |    **Investigate**     |  **Favorable Signal** |
-|:--------------|:---------------|:----------------------------------------------------------:|:----------------------:|:---------------------:|
-| **Data**      | I/O Overhead   |  $\dfrac{\text{Data Wait Time}}{\text{Total Step Time}}$   |    $>$ 10% (screen)    |    $<$ 1% (strong)    |
-| **Algorithm** | Avoidable Work |      Profiler or ablation finds redundant operations       |  Redundant work found  | End-to-end work falls |
-| **Machine**   | MFU            | $\dfrac{\text{Achieved model FLOP/s}}{\text{Peak FLOP/s}}$ | $<$ 30% (large models) | $>$ 50% (same regime) |
+| **Axis**      | **Metric**     |                       **Definition**                       |                       **Investigate**                        |                     **Favorable Signal**                     |
+|:--------------|:---------------|:----------------------------------------------------------:|:------------------------------------------------------------:|:------------------------------------------------------------:|
+| **Data**      | I/O Overhead   |  $\dfrac{\text{Data Wait Time}}{\text{Total Step Time}}$   |                       $>$ 10% (screen)                       |                       $<$ 1% (strong)                        |
+| **Algorithm** | Avoidable Work |      Profiler or ablation finds redundant operations       |                     Redundant work found                     |                    End-to-end work falls                     |
+| **Machine**   | MFU            | $\dfrac{\text{Achieved model FLOP/s}}{\text{Peak FLOP/s}}$ | $<$ `{python} DamComputeWall.mfu_low_pct_str` (large models) | $>$ `{python} DamComputeWall.mfu_high_pct_str` (same regime) |
 
 : **D·A·M Screening Indicators**: Context-dependent signals for investigation, not universal grades. {#tbl-dam-scorecard tbl-colwidths="[14,16,36,17,17]"}
 
@@ -574,60 +638,6 @@ A recommendation service on an H100 must rank `{python} DamLatencyCliff.candidat
 
 ### Case 3: The compute wall (Machine) {#sec-appdx-dam-taxonomy-case-3-compute-wall-machine-3a0a}
 
-```{python}
-#| echo: false
-#| label: dam-case-compute-wall
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ CASE 3: GPT-2 XL TRAINING AGAINST THE COMPUTE TERM
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-appdx-dam-taxonomy-case-3-compute-wall-machine-3a0a.
-# │
-# │ Goal:    Show that a well-fed, compute-bound training run shortens only by
-# │          changing the compute term: precision (peak rate) or device count.
-# │ Show:    GPT-2 XL training compute; run time on one H100 in TF32, in FP16/
-# │          BF16, and on eight H100s; the BF16-to-TF32 peak ratio.
-# │ How:     Registry GPT-2 XL training FLOPs, H100 per-precision peaks, and
-# │          the upper MFU anchor for well-tuned large-model training.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Models, Hardware, Literature
-from mlsysim.core.units import day
-from mlsysim.fmt import check, fmt_count, fmt_flops, fmt_multiple, fmt_percent, fmt_time
-
-class DamComputeWall:
-    """GPT-2 XL training time on H100 under precision and device-count levers."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    gpt2 = Models.Language.GPT2
-    h100 = Hardware.Cloud.H100
-    mfu = Literature.Training.MfuHigh.value
-    devices = 8  # scenario assumption: one eight-accelerator node
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    train_ops = gpt2.training_ops
-    tf32_peak = h100.compute.precision_flops["tf32"]
-    bf16_peak = h100.compute.precision_flops["fp16_dense"]
-    tf32_days = (train_ops / (tf32_peak * mfu)).to(day)
-    bf16_days = (train_ops / (bf16_peak * mfu)).to(day)
-    node_days = (train_ops / (bf16_peak * mfu * devices)).to(day)
-    precision_ratio = (bf16_peak / tf32_peak).to("").magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(69.5 < tf32_days.magnitude < 70.5, f"Prose says about 70 days in TF32, got {tf32_days}.")
-    check(34.5 < bf16_days.magnitude < 35.5, f"Prose says about 35 days in BF16, got {bf16_days}.")
-    check(4.0 < node_days.magnitude < 4.6, f"Prose says about 4 days on one node, got {node_days}.")
-    check(abs(mfu - 0.50) < 0.005, "Prose: MFU sits at the 50 percent edge of the scorecard's strong-signal band")
-    check(round(precision_ratio) == 2, f"Prose says BF16 peak is about 2x TF32, got {precision_ratio:.2f}.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    train_ops_str = fmt_flops(train_ops, precision=1)
-    mfu_pct_str = fmt_percent(mfu, precision=0, style="prose")
-    tf32_days_str = fmt_time(round(tf32_days.magnitude) * day, unit="day", precision=0, style="word")
-    bf16_days_str = fmt_time(round(bf16_days.magnitude) * day, unit="day", precision=0, style="word")
-    node_days_str = fmt_time(round(node_days.magnitude) * day, unit="day", precision=0, style="word")
-    devices_str = fmt_count(devices, precision=0)
-    precision_mult_str = fmt_multiple(round(precision_ratio), precision=0)
-```
-
 A team trains GPT-2 XL on one H100 in TF32. Accelerator utilization is pinned near its maximum, memory-bandwidth counters are unsaturated, and the profiler reports MFU near `{python} DamComputeWall.mfu_pct_str`, at the edge of the scorecard's strong-signal band. Because the data path keeps the accelerator fed and the trace shows no dispatch gaps, the compute term dominates. GPT-2's home regime in serving is bandwidth-bound decode, but training at large batch reuses every weight across many tokens and crosses the ridge. The run needs about `{python} DamComputeWall.train_ops_str` of arithmetic, which at this efficiency takes about `{python} DamComputeWall.tf32_days_str`, so only levers on the compute term help while adding loader workers or memory bandwidth changes nothing. Lowering precision from TF32 to BF16 where numerically safe raises the H100's Tensor Core peak by about `{python} DamComputeWall.precision_mult_str` [@choquette2023], cutting the run to about `{python} DamComputeWall.bf16_days_str`. Data parallelism across the `{python} DamComputeWall.devices_str` accelerators of one node then brings it to about `{python} DamComputeWall.node_days_str` before communication losses. @Sec-model-training-training-systems-fundamentals-05d2 develops this workload as the training running example, including the memory limits that decide what batch fits.
 
 Taken together, the three cases show why the same utilization number can imply different next steps. Low utilization meant a starved pipeline in the first case and dispatch overhead in the second, while high utilization in the third meant the run was already doing useful work and only the compute term could shrink. The same discipline applies when the question is not how fast the system runs but how much better the model can get.
@@ -638,7 +648,7 @@ The case studies diagnosed wall-clock bottlenecks, where the target is step time
 
 ### Scaling laws {#sec-appdx-dam-taxonomy-scaling-laws-journey-4085}
 
-A team that doubles its training compute budget must decide whether to spend those extra FLOPs on more parameters or on more training tokens. Scaling laws[^fn-scaling-law-exponent] guide that split with empirical power laws that predict how held-out loss changes as resources increase within the fitted regime. Two landmark results are Kaplan scaling [@kaplan2020scaling], which studied loss against parameter count ($\Parameters$), data ($\DatasetSize$), and total operations ($\Operations$), and Chinchilla scaling [@hoffmann2022chinchilla]. Chinchilla estimated a compute-optimal balance for the dense autoregressive language-model regime studied, often summarized as roughly 20 training tokens per parameter ($\DatasetSize\approx 20\Parameters$). @Sec-appdx-algorithm-chinchilla-derivation derives that balance from a parametric loss surface, so a reader can see where the tokens-per-parameter ratio comes from and which fitted exponents it depends on.
+A team that doubles its training compute budget must decide whether to spend those extra FLOPs on more parameters or on more training tokens. Scaling laws[^fn-scaling-law-exponent] guide that split with empirical power laws that predict how held-out loss changes as resources increase within the fitted regime. Two landmark results are Kaplan scaling [@kaplan2020scaling], which studied loss against parameter count ($\Parameters$), data ($\DatasetSize$), and total operations ($\Operations$), and Chinchilla scaling [@hoffmann2022chinchilla]. Chinchilla estimated a compute-optimal balance for the dense autoregressive language-model regime studied, often summarized as roughly `{python} DamComputeWall.tokens_per_param_str` training tokens per parameter (`{python} DamComputeWall.chinchilla_math`). @Sec-appdx-algorithm-chinchilla-derivation derives that balance from a parametric loss surface, so a reader can see where the tokens-per-parameter ratio comes from and which fitted exponents it depends on.
 
 [^fn-scaling-law-exponent]: **Scaling laws**\index{Scaling laws!appendix refresher}: Empirical relationships, typically power laws with a fitted negative exponent, that predict model loss as a function of dataset size, parameter count, or compute budget. @kaplan2020scaling studied these relationships for neural language models at OpenAI; @hoffmann2022chinchilla later estimated the compute-optimal training trade-off for its studied dense language-model regime. @Sec-data-selection-computeoptimal-frontier-24ba develops the compute-optimal frontier and its data-starvation diagnostic in detail.
 
