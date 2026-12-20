@@ -366,7 +366,7 @@ def capture_to_onset_strip(scenario, speed, t_allowance=None, spare=None, delta_
              "structural", 3, label_pos="above", solid=True),
         # The onset label sits inside its bar: below it, the lease-expiry and
         # brake-onset lines would cross the text.
-        Span(f"onset {t_act:.0f}", t_exp_lease + t_tick + t_bus, t_onset, "consequence", 4,
+        Span(f"onset {t_act:.0f} ms", t_exp_lease + t_tick + t_bus, t_onset, "consequence", 4,
              label_pos="in"),
     ]
     events = [
