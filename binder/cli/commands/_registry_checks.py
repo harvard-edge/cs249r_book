@@ -27,7 +27,7 @@ _FROM_CONSTANTS_RE = re.compile(
     r"^\s*from\s+mlsysim\.core\.constants\s+import\s+(.+)$"
 )
 _VOL_DIRS = frozenset({"vol1", "vol2", "vol3", "vol4"})
-_REGISTRY_ROOTS = (
+_FALLBACK_REGISTRY_ROOTS = (
     "Models",
     "Hardware",
     "Systems",
@@ -42,10 +42,39 @@ _REGISTRY_ROOTS = (
     "Actuators",
     "Embodied",
     "Agents",
+    "AgentPlatforms",
+    "PhysicalAINumbers",
 )
-_REGISTRY_PATH_RE = re.compile(
-    r"\b(" + "|".join(_REGISTRY_ROOTS) + r")(?:\.[A-Za-z_]\w*)+"
-)
+_REGISTRY_ROOTS = _FALLBACK_REGISTRY_ROOTS
+
+
+def _discover_registry_roots(mlsysim_mod: object | None) -> tuple[str, ...]:
+    """Introspect top-level ``Registry`` namespaces from ``mlsysim``, with static fallback."""
+    if mlsysim_mod is None:
+        return _FALLBACK_REGISTRY_ROOTS
+    try:
+        from mlsysim.core.registry import Registry
+    except Exception:
+        return _FALLBACK_REGISTRY_ROOTS
+    discovered = tuple(
+        sorted(
+            name
+            for name in getattr(mlsysim_mod, "__all__", ())
+            if isinstance((obj := getattr(mlsysim_mod, name, None)), type)
+            and issubclass(obj, Registry)
+            and obj is not Registry
+        )
+    )
+    return discovered or _FALLBACK_REGISTRY_ROOTS
+
+
+def _registry_path_regex(roots: tuple[str, ...]) -> re.Pattern[str]:
+    return re.compile(
+        r"\b(" + "|".join(re.escape(r) for r in roots) + r")(?:\.[A-Za-z_]\w*)+"
+    )
+
+
+_REGISTRY_PATH_RE = _registry_path_regex(_FALLBACK_REGISTRY_ROOTS)
 _METHOD_TAILS = frozenset({
     "format_benchmark_table",
     "items",
@@ -237,6 +266,7 @@ def check_registry_sources(
     mlsysim_err: str | None = None
     mlsysim_loaded = False
     mlsysim_error_reported = False
+    registry_path_re = _REGISTRY_PATH_RE
 
     issues: list[RegistryIssue] = []
     for path in paths:
@@ -271,11 +301,12 @@ def check_registry_sources(
 
         # In-process QMD check mirrored from binder/tests/test_mlsysim_registry_coverage.py
         if _is_vol14_qmd(p):
-            matches = list(_REGISTRY_PATH_RE.finditer(text))
+            if not mlsysim_loaded:
+                mlsysim_mod, mlsysim_err = _import_mlsysim(root)
+                mlsysim_loaded = True
+                registry_path_re = _registry_path_regex(_discover_registry_roots(mlsysim_mod))
+            matches = list(registry_path_re.finditer(text))
             if matches:
-                if not mlsysim_loaded:
-                    mlsysim_mod, mlsysim_err = _import_mlsysim(root)
-                    mlsysim_loaded = True
                 if mlsysim_mod is None:
                     if not mlsysim_error_reported and (
                         _mlsysim_package_present(root) or mlsysim_err

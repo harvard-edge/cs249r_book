@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from core.concept_coverage import _lookup_key
-from core.taxonomy_warrant import compute_warrant, warrant_evidence
+from mlsys_taxonomy.book.concept_coverage import _lookup_key
+from mlsys_taxonomy.evaluation.warrant import compute_warrant, warrant_evidence
 
 
 def write(path: Path, text: str):

@@ -31,7 +31,6 @@ release scripts, documentation, and generated-asset workflows.
 | `dependencies/` | Dependency manifests (`requirements.txt`, `requirements.lock.txt`, R and TeX Live package lists). |
 | `figures/` | Re-export of `mlsysim.viz.style` (`style.py`) imported by chapter cells. |
 | `notation/` | KaTeX rendering helper (`render_math.js`) and built-in macro list (`katex_builtins.json`) used by `notation_strict.py`. |
-| `tests/` | Pytest unit tests for standalone tooling under `binder/tools/`. |
 
 ## Figure Tool Ownership
 

@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from core.taxonomy_agreement import agreement_report, write_report
+from mlsys_taxonomy.evaluation.agreement import agreement_report, write_report
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -68,7 +68,7 @@ def test_retired_identities_and_missing_items_are_errors(repo):
 
 
 def test_hooper_and_rolling_follow_their_formulas():
-    from core.taxonomy_agreement import score_run
+    from mlsys_taxonomy.evaluation.agreement import score_run
     rows = {"s": ({}, {"code": "F1"})}
     a = {1: {"subject": "s", "concepts": ["x", "y"]}}
     b = {1: {"subject": "s", "concepts": ["y", "z"]}}

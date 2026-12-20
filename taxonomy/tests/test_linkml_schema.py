@@ -13,11 +13,11 @@ import jsonschema
 import pytest
 import yaml
 
-from core.concept_graph import ConceptGraphError
-from core.field_graph import load_taxonomy_yaml, load_unified_taxonomy
-from core.framework import load_framework
-from core.taxonomy_release import release_artifacts, staffml_labels_payload
-from core.taxonomy_schema import (
+from mlsys_taxonomy.common import ConceptGraphError
+from mlsys_taxonomy.field_graph import load_taxonomy_yaml, load_unified_taxonomy
+from mlsys_taxonomy.framework import load_framework
+from mlsys_taxonomy.vocabulary.exports import release_artifacts, staffml_labels_payload
+from mlsys_taxonomy.vocabulary.schema import (
     compile_json_schema,
     get_class_slots,
     get_enum_values,
@@ -475,7 +475,7 @@ def test_compiler_cache_immutability_and_fail_closed_metamodel_keys(tmp_path: Pa
 def test_version_patterns_float_overflow_and_status_coupling(tmp_path: Path):
     """LinkML version regexes, YAML non-finite scalar checks, and version-status coupling hold."""
     import re
-    from core.taxonomy_schema import expected_status_for_version
+    from mlsys_taxonomy.vocabulary.records import expected_status_for_version
 
     raw_schema = yaml.safe_load(resolve_schema_path(REPO_ROOT).read_text())
     for cls_name in ("Concept", "UnifiedConcept", "ReleaseConcept"):

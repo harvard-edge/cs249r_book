@@ -1,7 +1,7 @@
 """Authored goal companions and evidence-section links stay distinct."""
 
 import pytest
-from core.concept_graph import ConceptGraphError, sections
+from mlsys_taxonomy.book.concept_graph import ConceptGraphError, sections
 from mlsys_taxonomy.book.curriculum_resources import resources_for_chapter, section_resources
 
 URL = "https://mlsysbook.ai/vol1/01_intro/01_intro.html"

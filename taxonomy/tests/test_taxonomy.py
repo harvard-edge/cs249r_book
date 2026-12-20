@@ -5,8 +5,8 @@ from copy import deepcopy
 import pytest
 import yaml
 
-from core.concept_graph import ConceptGraphError
-from core.taxonomy import load_taxonomy, taxonomy_artifacts
+from mlsys_taxonomy.common import ConceptGraphError
+from mlsys_taxonomy.vocabulary import load_taxonomy, taxonomy_artifacts
 
 
 @pytest.fixture

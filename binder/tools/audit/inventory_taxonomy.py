@@ -18,7 +18,11 @@ ROOT = Path(__file__).resolve().parents[3]
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
-from binder.cli.core.taxonomy_warrant import WORD, warrant_evidence
+from binder.cli.core._taxonomy import _ensure_taxonomy_on_path
+
+_ensure_taxonomy_on_path()
+
+from mlsys_taxonomy.evaluation.warrant import WORD, warrant_evidence
 
 
 def _assignment_review(root, evidence):

@@ -5,14 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from core.concept_graph import ConceptGraphError
-from core.taxonomy_schema import validate_burned_clusters_v3_ledger
+from mlsys_taxonomy.common import ConceptGraphError
+from mlsys_taxonomy.vocabulary.history import validate_burned_clusters_v3_ledger
 
-ROOT = Path(__file__).resolve().parents[2]
+TAXONOMY_DIR = Path(__file__).resolve().parents[1]
 
 
 def test_ledger_reports_all_missing_migration_fields():
-    ledger = json.loads(gzip.decompress((ROOT / 'taxonomy/method-study/legacy-burned-clusters-v3.json.gz').read_bytes()))
+    ledger = json.loads(gzip.decompress((TAXONOMY_DIR / 'method-study/legacy-burned-clusters-v3.json.gz').read_bytes()))
     fields = ('editor_coauthor_5yr_clusters', 'stage1_human_registrations', 'refresh_cycle_resets')
     for name in fields:
         ledger.pop(name, None)
@@ -27,7 +27,7 @@ def test_ledger_reports_all_missing_migration_fields():
 
 
 def test_empty_evaluation_history_is_not_accepted_as_migration_default():
-    ledger = json.loads(gzip.decompress((ROOT / 'taxonomy/method-study/legacy-burned-clusters-v3.json.gz').read_bytes()))
+    ledger = json.loads(gzip.decompress((TAXONOMY_DIR / 'method-study/legacy-burned-clusters-v3.json.gz').read_bytes()))
     ledger.update(editor_coauthor_5yr_clusters=[], stage1_human_registrations=[], refresh_cycle_resets=[], evaluation_attempts=[])
     with pytest.raises(ConceptGraphError, match='fields: evaluation_attempts;'):
         validate_burned_clusters_v3_ledger(ledger)

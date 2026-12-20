@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from core.taxonomy.snapshot import bundle_downloads
+from mlsys_taxonomy.vocabulary.snapshot import bundle_downloads
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("archives", ROOT / "site/scripts/retain_taxonomy_archives.py")

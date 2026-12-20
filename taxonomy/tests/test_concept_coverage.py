@@ -2,8 +2,8 @@
 import pytest
 import yaml
 
-from core import concept_coverage as coverage
-from core.concept_graph import ConceptGraphError
+from mlsys_taxonomy.book import concept_coverage as coverage
+from mlsys_taxonomy.common import ConceptGraphError
 
 
 @pytest.fixture

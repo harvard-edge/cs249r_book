@@ -4,7 +4,7 @@ import json
 
 import pytest
 import yaml
-from core.concept_graph import ConceptGraphError, build
+from mlsys_taxonomy.book.concept_graph import ConceptGraphError, build
 from mlsys_taxonomy.book.curriculum import (
     OUTPUT,
     SCOPE,

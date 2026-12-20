@@ -3,20 +3,10 @@
 import ast
 from pathlib import Path
 
-from core import taxonomy_schema as compatibility
-from core.taxonomy import schema
-from core.taxonomy.records import compute_implementation_sha256
+from mlsys_taxonomy.vocabulary import schema
+from mlsys_taxonomy.vocabulary.records import compute_implementation_sha256
 
 PACKAGE = Path(schema.__file__).parent
-
-
-def test_existing_schema_imports_keep_the_same_function_objects():
-    assert compatibility.validate_linkml is schema.validate_linkml
-    assert compatibility.compile_json_schema is schema.compile_json_schema
-    assert (
-        compatibility.validate_term_provenance_sidecar
-        is schema.validate_term_provenance_sidecar
-    )
 
 
 def test_package_imports_are_acyclic_and_do_not_depend_on_compatibility_shims():
@@ -59,7 +49,7 @@ def test_implementation_fingerprint_covers_package_content_and_paths(tmp_path):
 
 
 def test_historical_estimators_keep_their_metamorphic_checks():
-    from core.taxonomy.metrics import run_stage2_estimator_self_tests
+    from mlsys_taxonomy.vocabulary.metrics import run_stage2_estimator_self_tests
 
     run_stage2_estimator_self_tests.cache_clear()
     assert run_stage2_estimator_self_tests()
@@ -67,20 +57,10 @@ def test_historical_estimators_keep_their_metamorphic_checks():
 
 def test_package_split_does_not_relax_reviewed_release_gate():
     import pytest
-    from core.concept_graph import ConceptGraphError
-    from core.taxonomy.governance import verify_release_governance_receipt
+    from mlsys_taxonomy.common import ConceptGraphError
+    from mlsys_taxonomy.vocabulary.governance import verify_release_governance_receipt
 
     with pytest.raises(ConceptGraphError, match="release_governance_receipt"):
         verify_release_governance_receipt(None, "1.0", "0" * 64)
     with pytest.raises(ConceptGraphError, match="must carry"):
         verify_release_governance_receipt(None, "0.5", "0" * 64)
-
-
-def test_legacy_module_attributes_share_the_canonical_schema():
-    """Dotted imports must expose the module on its parent package."""
-    import binder.cli.core.taxonomy.schema
-    import core.taxonomy.schema
-    import mlsys_taxonomy.vocabulary.schema
-
-    assert binder.cli.core.taxonomy.schema is mlsys_taxonomy.vocabulary.schema
-    assert core.taxonomy.schema is mlsys_taxonomy.vocabulary.schema

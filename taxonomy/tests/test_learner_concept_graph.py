@@ -6,7 +6,7 @@ import shutil
 import pytest
 import yaml
 
-from core.concept_graph import ConceptGraphError, build, load_graph, refresh
+from mlsys_taxonomy.book.concept_graph import ConceptGraphError, build, load_graph, refresh
 
 
 @pytest.fixture
@@ -146,7 +146,7 @@ def test_chapter_subjects_and_node_links_have_independent_sources(curriculum, mo
         assert passage_available is None
         return {payload: json.dumps(field).encode()}
 
-    monkeypatch.setattr("core.field_graph.field_artifacts", compile_field)
+    monkeypatch.setattr("mlsys_taxonomy.field_graph.field_artifacts", compile_field)
     build(curriculum)
     manifest = json.loads((curriculum / "books/_build/concepts/chapters.json").read_text())
     assert manifest["vol1"]["01_intro"]["taxonomy_subjects"] == [
@@ -300,7 +300,7 @@ def test_map_ids_cannot_escape_generated_directory(curriculum):
 
 
 def test_existing_concept_map_gate_catches_bad_learner_evidence(curriculum):
-    from checks.concept_maps import check_concept_maps
+    from binder.cli.checks.concept_maps import check_concept_maps
 
     edit_contract(
         curriculum,
@@ -335,7 +335,7 @@ def test_chapter_viewer_embeds_graph_data_for_offline_use(curriculum):
 
 
 def test_catalog_resolves_declared_reuse_without_merging_volumes(curriculum):
-    from core.concept_graph import curriculum_catalog
+    from mlsys_taxonomy.book.concept_graph import curriculum_catalog
 
     edit_contract(curriculum, lambda c: c.update(touches=[]))
     source = curriculum / "books/vol1/02_reuse"
@@ -370,7 +370,7 @@ def test_catalog_resolves_declared_reuse_without_merging_volumes(curriculum):
 
 
 def test_atlas_lenses_cannot_reference_missing_chapters(curriculum):
-    from core.concept_graph import curriculum_catalog
+    from mlsys_taxonomy.book.concept_graph import curriculum_catalog
 
     navigation = dict(
         themes=[
@@ -558,7 +558,7 @@ def test_companion_resource_shapes_and_url_encoding(volume_connections):
 
 
 def test_overview_drilldown_uses_exact_chapter_and_teaching_identity(volume_connections):
-    from core.concept_graph import map_data
+    from mlsys_taxonomy.book.concept_graph import map_data
     data = map_data(load_graph(volume_connections), 'vol1.overview')
     queue = next(n for n in data['nodes'] if n['concept'] == 'Queueing')
     capacity = next(n for n in data['nodes'] if n['concept'] == 'Capacity')
@@ -567,7 +567,7 @@ def test_overview_drilldown_uses_exact_chapter_and_teaching_identity(volume_conn
 
 
 def test_atomic_volume_map_is_primary_and_reports_unmapped_goals(volume_connections):
-    from core.concept_graph import curriculum_catalog, map_data
+    from mlsys_taxonomy.book.concept_graph import curriculum_catalog, map_data
 
     def add_view(c):
         c['learner_graph']['maps'][0].update(scope='volume', volume='vol1')

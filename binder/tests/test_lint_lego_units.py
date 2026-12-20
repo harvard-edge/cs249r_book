@@ -6,10 +6,9 @@ import json
 import tempfile
 from pathlib import Path
 
-import pytest
-
-ROOT = Path(__file__).resolve().parents[3]
 from binder.cli.checks.lego_units import lint_file, main
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def _write_qmd(tmp_path: Path, rel: str, body: str) -> Path:

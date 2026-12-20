@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from core.taxonomy_coverage import coverage_report, write_report
+from mlsys_taxonomy.evaluation.coverage import coverage_report, write_report
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 

@@ -72,7 +72,7 @@ are gitignored, and the first line of `_quarto.yml` names the file it came from.
 binder/
   binder              CLI entry point; run ./binder/binder from the repository root
   cli/                commands/, checks/, core/, layout/, data/
-  tools/              audit/, scripts/, figures/, dependencies/, git-hooks/, notation/, tests/
+  tools/              audit/, scripts/, figures/, dependencies/, git-hooks/, notation/
   tests/              toolchain tests
   docker/             Linux and Windows build containers
   docs/               toolchain documentation

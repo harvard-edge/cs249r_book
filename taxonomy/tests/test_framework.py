@@ -9,8 +9,8 @@ import yaml
 from rdflib import Graph, Literal
 from rdflib.namespace import RDF, RDFS, SKOS
 
-from core.concept_graph import ConceptGraphError
-from core.framework import framework_artifacts, load_framework
+from mlsys_taxonomy.common import ConceptGraphError
+from mlsys_taxonomy.framework import framework_artifacts, load_framework
 
 
 @pytest.fixture
@@ -393,7 +393,7 @@ def _write_guides(root, symptom_levers, role_core=("row-state", "row-b", "row-c"
 
 
 def test_guides_compile_and_reach_the_release(tmp_path):
-    from core.framework import _guides
+    from mlsys_taxonomy.framework import _guides
     (tmp_path / "taxonomy").mkdir(parents=True)
     _write_guides(tmp_path, ["mlsys.lever"])
     rows = {"row-state": {}, "row-b": {}, "row-c": {}}
@@ -406,7 +406,7 @@ def test_guides_compile_and_reach_the_release(tmp_path):
     (["mlsys.lever"], ("row-missing",), "unknown r core value"),
 ])
 def test_guides_reject_ungrounded_entries(tmp_path, levers, core, error):
-    from core.framework import _guides
+    from mlsys_taxonomy.framework import _guides
     (tmp_path / "taxonomy").mkdir(parents=True)
     _write_guides(tmp_path, levers, core)
     with pytest.raises(ConceptGraphError, match=error):

@@ -8,8 +8,12 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from binder.cli.core.concept_coverage import coverage_report
-from binder.cli.core.concept_graph import load_graph
+from binder.cli.core._taxonomy import _ensure_taxonomy_on_path
+
+_ensure_taxonomy_on_path()
+
+from mlsys_taxonomy.book.concept_coverage import coverage_report
+from mlsys_taxonomy.book.concept_graph import load_graph
 
 
 def chapter_rows(root):

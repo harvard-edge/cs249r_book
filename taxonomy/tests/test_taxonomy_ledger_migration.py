@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from core.concept_graph import ConceptGraphError
-from core.taxonomy_schema import (
+from mlsys_taxonomy.common import ConceptGraphError
+from mlsys_taxonomy.vocabulary.history import (
     compute_lineage_components,
     _compute_warrant_lineages,
     validate_burned_clusters_v3_ledger,
@@ -15,17 +15,28 @@ from core.taxonomy_schema import (
     _load_burned_clusters,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
+TAXONOMY_DIR = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
 def ledger():
-    return json.loads((ROOT / 'taxonomy/method-study/burned-clusters.json').read_text())
+    return json.loads((TAXONOMY_DIR / 'method-study/burned-clusters.json').read_text())
 
 
-def test_migration_preserves_archived_evidence_and_excludes_unknowns(ledger):
-    prior = json.loads(gzip.decompress((ROOT / 'taxonomy/method-study/legacy-burned-clusters-v3.json.gz').read_bytes()))
-    verify_burned_clusters_append_only(ledger, prior)
+@pytest.fixture
+def evidence_root(tmp_path):
+    if (TAXONOMY_DIR.parent / 'taxonomy/method-study/legacy-burned-clusters-v3.json.gz').is_file():
+        return TAXONOMY_DIR.parent
+    target = tmp_path / 'taxonomy/method-study'
+    target.mkdir(parents=True)
+    for name in ('burned-clusters.json', 'legacy-burned-clusters-v3.json.gz', 'evaluation-reconstruction.json'):
+        shutil.copyfile(TAXONOMY_DIR / 'method-study' / name, target / name)
+    return tmp_path
+
+
+def test_migration_preserves_archived_evidence_and_excludes_unknowns(ledger, evidence_root):
+    prior = json.loads(gzip.decompress((TAXONOMY_DIR / 'method-study/legacy-burned-clusters-v3.json.gz').read_bytes()))
+    verify_burned_clusters_append_only(ledger, prior, evidence_root=evidence_root)
     assert ledger['evaluation_attempts'] == []
     closure = compute_lineage_components([], ledger)
     assert set(ledger['historical_unknown_coauthor_clusters']) <= closure['independence_excluded_clusters']
@@ -40,7 +51,7 @@ def test_migration_preserves_archived_evidence_and_excludes_unknowns(ledger):
 
 
 @pytest.mark.parametrize('mutation', ['history', 'unknown', 'false_independence', 'receipt', 'unseal'])
-def test_migration_rejects_evidence_rewriting(ledger, mutation):
+def test_migration_rejects_evidence_rewriting(ledger, evidence_root, mutation):
     if mutation == 'history':
         key = next(iter(ledger['historical_phase3_units']))
         ledger['historical_phase3_units'][key]['current_exposure_split'] = 'reserve'
@@ -54,7 +65,7 @@ def test_migration_rejects_evidence_rewriting(ledger, mutation):
     else:
         ledger['historical_migration']['evaluation_inventory']['unsealed_coverage_unit_ids'] = []
     with pytest.raises(ConceptGraphError):
-        validate_burned_clusters_v3_ledger(ledger)
+        validate_burned_clusters_v3_ledger(ledger, evidence_root=evidence_root)
 
 
 @pytest.mark.parametrize('artifact', [
@@ -66,7 +77,7 @@ def test_alternate_checkout_uses_its_own_evidence_even_with_cached_ledger(tmp_pa
     target = tmp_path / 'taxonomy/method-study'
     target.mkdir(parents=True)
     for name in ('burned-clusters.json', 'legacy-burned-clusters-v3.json.gz', 'evaluation-reconstruction.json'):
-        shutil.copyfile(ROOT / 'taxonomy/method-study' / name, target / name)
+        shutil.copyfile(TAXONOMY_DIR / 'method-study' / name, target / name)
     _load_burned_clusters(tmp_path)
     if damage == 'missing':
         (target / artifact).unlink()

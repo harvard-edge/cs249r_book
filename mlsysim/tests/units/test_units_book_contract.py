@@ -1,8 +1,8 @@
 """
 Unit conversion validation for the textbook's physics engine.
 
-Run:  python3 books/mlsys/test_units.py
-From: repository root (mlsysbook-vols/)
+Run:  python3 mlsysim/tests/units/test_units_book_contract.py
+From: repository root
 
 Catches regressions where pint .to() returns raw base-unit magnitudes
 instead of human-readable values (e.g., 312000000000000 instead of 312).
@@ -22,15 +22,11 @@ import os
 #   <repo_root>/mlsysim/mlsysim/core/   ← submodule
 #
 # So the directory we must put on sys.path is `<repo_root>/mlsysim/`, NOT
-# `<repo_root>/`. The previous `_repo_root` insert "worked" only in dev
-# environments where `mlsysim` was pip-installed (e.g. `pip install -e mlsysim/`),
-# masking the bug. CI has no editable install, so the import failed there.
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-_book_dir = os.path.dirname(_script_dir)                  # binder/
-_repo_root = os.path.dirname(_book_dir)                   # repo root
-_mlsysim_project = os.path.join(_repo_root, "mlsysim")  # contains the package
-sys.path.insert(0, _mlsysim_project)
-sys.path.insert(0, _book_dir)
+# `<repo_root>/`.
+_script_dir = os.path.dirname(os.path.abspath(__file__))          # mlsysim/tests/units/
+_mlsysim_project = os.path.dirname(os.path.dirname(_script_dir))  # mlsysim/
+if _mlsysim_project not in sys.path:
+    sys.path.insert(0, _mlsysim_project)
 
 from mlsysim.core.units import *
 from mlsysim.physics import *

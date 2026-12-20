@@ -12,9 +12,9 @@ DOWNLOADS = Path(__file__).resolve().parents[2] / "taxonomy/downloads"
 
 @pytest.fixture(scope="module")
 def release():
-    from core.field_graph import load_unified_taxonomy
-    from core.framework import load_framework
-    from core.taxonomy_release import release_artifacts
+    from mlsys_taxonomy.field_graph import load_unified_taxonomy
+    from mlsys_taxonomy.framework import load_framework
+    from mlsys_taxonomy.vocabulary.exports import release_artifacts
 
     root = DOWNLOADS.parents[1]
     bundle = load_unified_taxonomy(root)
@@ -125,7 +125,7 @@ def test_qualified_statements_are_queryable_without_asserting_causality(graph):
 
 
 def test_entry_terms_do_not_automatically_assert_synonymy(graph):
-    from core.concept_graph import PAGE_URL
+    from mlsys_taxonomy.book.concept_graph import PAGE_URL
     meta = Namespace(PAGE_URL + 'scheme#')
     for concept, term in graph.subject_objects(SKOS.altLabel):
         assert (concept, meta.entryTerm, term) in graph
@@ -137,7 +137,7 @@ def test_entry_terms_do_not_automatically_assert_synonymy(graph):
 
 
 def test_every_collection_uri_opens_its_own_view(release, graph):
-    from core.concept_graph import PAGE_URL
+    from mlsys_taxonomy.book.concept_graph import PAGE_URL
 
     _, artifacts = release
     collections = set(graph.subjects(RDF.type, SKOS.Collection))

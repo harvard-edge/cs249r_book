@@ -7,7 +7,7 @@ from pathlib import Path
 
 from binder.cli.checks.lego_prose_literals import check_file as check_prose_literals
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "binder" / "tools" / "audit"))
 
 from book_check_lego_quantity_flow import check_file  # noqa: E402

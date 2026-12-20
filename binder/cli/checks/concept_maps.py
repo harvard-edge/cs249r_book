@@ -353,9 +353,14 @@ def check_concept_maps(
     # Resolve chapter-owned definitions before validating cross-chapter endpoints.
     if any("learner_graph" in cm or "explorer_graph" in cm for maps in v2_by_volume.values() for _, cm in maps):
         try:
-            from cli.core.concept_graph import ConceptGraphError, load_graph
-        except ImportError:  # package import used by tests and library consumers
-            from binder.cli.core.concept_graph import ConceptGraphError, load_graph
+            from core._taxonomy import _ensure_taxonomy_on_path
+        except ImportError:
+            try:
+                from cli.core._taxonomy import _ensure_taxonomy_on_path
+            except ImportError:  # package import used by tests and library consumers
+                from binder.cli.core._taxonomy import _ensure_taxonomy_on_path
+        _ensure_taxonomy_on_path()
+        from mlsys_taxonomy.book.concept_graph import ConceptGraphError, load_graph
         try:
             volumes = tuple(volume.name for volume in v2_by_volume if volume.name in {"vol1", "vol2", "vol3", "vol4"})
             load_graph(repo_root, volumes, validate_taxonomy=validate_taxonomy)

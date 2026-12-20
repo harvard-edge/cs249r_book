@@ -24,10 +24,9 @@ There is one authored vocabulary and one formal schema. From this directory, `py
 | `taxonomy/src/visualization/` | Diagrams, figures, HTML templates and browser assets | Developers |
 | `taxonomy/src/evaluation/` | Coverage, tagging agreement and evidence for including concepts | Developers |
 | `taxonomy/src/book/` | Chapter graphs, curriculum, passage evidence, coverage reports and book commands | Book maintainers |
-| `taxonomy/tests/` | Portable build, graph, archive and isolation tests | Developers |
-| `binder/cli/core/_taxonomy.py` and historical imports | Compatibility with existing Python callers | Binder maintainers |
+| `taxonomy/tests/` | Unit, regression, integration, portable build, graph, archive, and isolation tests (`test_taxonomy*`, `test_linkml_schema.py`, `test_framework.py`, `test_field_concept_graph.py`, `test_standalone.py`, etc.) | Developers alongside code changes |
+| `binder/cli/core/_taxonomy.py` | Bootstraps `taxonomy/` onto `sys.path` and dispatches `mlsys_taxonomy.book.commands` for `./binder/binder concepts` | Binder maintainers |
 | `binder/tools/audit/*taxonomy*.py` | Thin review, inventory, archive, and historical recovery commands | Developers |
-| `binder/tests/test_taxonomy*`, `test_linkml_schema.py`, `test_framework.py`, `test_field_concept_graph.py` | Unit, regression, and integration tests | Developers alongside code changes |
 | `taxonomy/study.js`, `study.css`, `_workspace.qmd` | Shared explorer interface | Website maintainers |
 | `taxonomy/src/visualization/templates/`, `vendor/` | Standalone HTML templates and bundled browser library | Website maintainers |
 | `taxonomy/atlas.js`, `atlas.yml`, `explorer.js`, `explorer.css`, `volume-maps.qmd` | Book navigation, volume maps and chapter viewers | Book maintainers |
@@ -69,13 +68,13 @@ to exercise exactly what a reader receives.
 
 The book adapter resolves stable IDs against the field and checks chapter selections, examples and quotations against the manuscript. A chapter may introduce a local example or a learning goal without creating a field concept. The chapter controls teaching order. The vocabulary controls field meanings and relationships. `books/config/taxonomy-scope.yml` records the intended emphases of the volumes. The book adapter never promotes a proposed match to human approval.
 
-Binder and the Quarto hook both call this adapter. The older `taxonomy_schema.py`, `taxonomy_editorial.py`, and `taxonomy_release.py` paths contain explicit compatibility imports. They own no duplicate implementation. New code imports the responsible package module directly. The existing `core.taxonomy` hierarchy imports also remain supported.
+Binder and the Quarto hook both call this adapter through direct `mlsys_taxonomy.*` imports (with `binder/cli/core/_taxonomy.py` adding `taxonomy/` to `sys.path` for Binder CLI invocations). The legacy `binder/cli/core/` compatibility shims (`taxonomy_schema.py`, `taxonomy_editorial.py`, `taxonomy_release.py`, `core.taxonomy`, and related re-export wrappers) have been retired; all callers import the responsible `mlsys_taxonomy.*` module directly, enforced by `binder/tests/test_monorepo_boundaries.py`.
 
 ## Dependency direction
 
 Record primitives and pinned policy sit at the bottom. History and metrics use those primitives. Historical governance uses history and metrics. Provenance uses these components to verify earlier decisions. Current schema validation invokes provenance verification where required. Editorial changes and export generation have separate responsibilities.
 
-Package modules must not import their compatibility wrappers. Automated tests check the field package for book imports and the vocabulary modules for cycles between siblings. Book loading adapters are called where integration requires them; the historical study does not acquire responsibility for editing live concepts.
+Package modules must not import Binder or retired compatibility shims. Automated tests check the field package for book imports and the vocabulary modules for cycles between siblings. Book loading adapters are called where integration requires them; the historical study does not acquire responsibility for editing live concepts.
 
 The command scripts coordinate work: read a proposal, call library functions, validate the candidate, write recoverable files, and report the outcome. New rules belong in the library, not duplicated in commands, website JavaScript, or downstream applications.
 
