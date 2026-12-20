@@ -153,7 +153,7 @@ The anatomy of an accelerator\index{Accelerator!anatomy} is the arrangement of p
 
 The definition becomes concrete in the generic chip of @fig-accelerator-anatomy, which serves as this chapter's map. External high-bandwidth memory (HBM) feeds shared on-chip storage (an L2 cache), which distributes operands into rows of processing elements\index{Processing element!accelerator building block}, each equipped with a private scratchpad or cache, a matrix unit, a vector unit, and a special function unit. A host interface connects the chip to the CPU that issues its work.
 
-::: {#fig-accelerator-anatomy fig-env="figure" fig-pos="htb" fig-cap="**Anatomy of a Modern AI Accelerator**: This generic schematic combines common components rather than depicting one product. A host interface connects the accelerator to a CPU, a high-bandwidth device-memory interface feeds shared on-chip storage, and processing elements contain matrix, vector, and special-function units with local memory. Real accelerators differ in which units they provide and whether storage is hardware-managed cache or software-managed scratchpad." fig-alt="Generic schematic of an AI accelerator chip linked by a host interface to a host CPU and by a memory interface to high-bandwidth memory. Inside the chip, rows of processing elements surround shared on-chip storage. An enlarged processing element contains an L1 cache or scratchpad, a tensor core, a vector unit, and a special function unit (SFU). A separate dashed link connects host DRAM to the host CPU."}
+::: {#fig-accelerator-anatomy fig-env="figure" fig-pos="htb" fig-cap="**Anatomy of a Modern AI Accelerator**: This generic schematic combines common components rather than depicting one product. A host interface connects the accelerator to a CPU, a high-bandwidth device-memory interface feeds shared on-chip storage, and processing elements contain matrix, vector, and special-function units with local memory. Real accelerators differ in which units they provide and whether storage is hardware-managed cache or software-managed scratchpad." fig-alt="Generic schematic of an AI accelerator chip linked bidirectionally by a host interface to a host CPU and by a memory interface to high-bandwidth memory. Inside the chip, rows of processing elements connect bidirectionally to shared L2 cache. An enlarged processing element shows an L1 cache or scratchpad connected via a bidirectional local data path to a tensor core, a vector unit, and a special function unit (SFU) in parallel. A separate dashed link connects host DRAM to the host CPU."}
 
 ```{.tikz}
 \begin{tikzpicture}[line cap=round,line join=round,font=\sffamily\small]
@@ -168,12 +168,14 @@ The definition becomes concrete in the generic chip of @fig-accelerator-anatomy,
     minimum width=77mm, minimum height=11mm
   },
    Box2/.style={Box, minimum width=10mm, minimum height=6mm,fill=BrownL!60,draw=BrownLine},
-   Box3/.style={Box,text width=20mm,  minimum width=20mm, minimum height=9mm,fill=RedL!60,draw=RedLine},
-   Box4/.style={Box3, fill=BlueLine!20,draw=BlueLine},
-   Box5/.style={Box3, fill=OrangeLine!20,draw=OrangeLine},
+   Box3/.style={Box,text width=22mm,  minimum width=22mm, minimum height=9mm,fill=RedL!60,draw=RedLine},
+   Box4/.style={Box3, text width=24mm, minimum width=24mm, minimum height=8mm, fill=BlueLine!20,draw=BlueLine},
+   Box5/.style={Box4, fill=OrangeLine!20,draw=OrangeLine},
    Box6/.style={Box3, text width=27mm,  minimum width=27mm,  minimum height=13mm,fill=OrangeLine!20,draw=OrangeLine},
 Line/.style={violet!50, line width=1.1pt,shorten <=1pt,shorten >=2pt},
 LineA/.style={violet!50,line width=0.8pt,{-{Triangle[width=1.0*4pt,length=1.0*6pt]}},shorten <=1pt,shorten >=1pt},
+BusLine/.style={violet!50,line width=0.85pt},
+BusPort/.style={violet!50,line width=0.85pt,{-{Triangle[width=3.6pt,length=4.8pt]}},shorten >=1pt},
 ALine/.style={black!50, line width=1.1pt,{{Triangle[width=0.9*6pt,length=1.2*6pt]}-}},
 Larrow/.style={fill=violet!50, double arrow,  inner sep=2pt, double arrow head extend=3pt,
             single arrow head indent=0pt,minimum height=17mm, minimum width=3pt}
@@ -278,28 +280,37 @@ pics/cpu/.style = {
 }
 \node[Box2,right=1.5 of DPE3](DPE4){PE};
 \node[font=\tiny\sffamily]at($(DPE3)!0.5!(DPE4)$){$\bullet$ $\bullet$ $\bullet$};
-%arrows
-\foreach \i  in {1,...,4} {
-\draw[LineA](B1.south)--++(0,-0.25)
--|(DPE\i.north);
+% Bidirectional shared buses between L2 and PE rows (single arrowheads at each port, no stacked heads on trunks)
+\coordinate (Dbus) at ($(B1.south)+(0,-0.325)$);
+\draw[BusLine] (DPE1.north |- Dbus) -- (DPE4.north |- Dbus);
+\draw[BusPort] (B1.south |- Dbus) -- (B1.south);
+\foreach \i in {1,...,4} {
+  \draw[BusPort] (DPE\i.north |- Dbus) -- (DPE\i.north);
 }
-\foreach \i  in {1,...,4} {
-\draw[LineA](B1.north)--++(0,0.25)-|(GPE\i.south);
+\coordinate (Gbus) at ($(B1.north)+(0,0.325)$);
+\draw[BusLine] (GPE1.south |- Gbus) -- (GPE4.south |- Gbus);
+\draw[BusPort] (B1.north |- Gbus) -- (B1.north);
+\foreach \i in {1,...,4} {
+  \draw[BusPort] (GPE\i.south |- Gbus) -- (GPE\i.south);
 }
-\begin{scope}[shift={($(GPE1)+(0.3,2.8)$)}]
+\begin{scope}[shift={($(B1.north)+(-1.92,3.65)$)}]
 \node[Box3](L1){L1 Cache / Scratchpad};
-\node[Box4,above right=-0.10 and 0.3 of L1](TC){Tensor Core};
-\node[Box4,below right=0.1 and 0.3 of L1](VU){Vector Unit};
-\node[Box5,below right=0 and 0.3 of TC](SFU){SFU};
-\draw[LineA](L1)|-(TC);
-\draw[LineA](L1)|-(VU);
-\draw[LineA](TC)-|(SFU);
-\draw[LineA](VU)-|(SFU);
+\node[Box4,right=1.3 of L1](VU){Vector Unit};
+\node[Box4,above=0.28 of VU](TC){Tensor Core};
+\node[Box5,below=0.28 of VU](SFU){SFU};
+% Bidirectional schematic local data path between L1 and parallel execution units
+\coordinate (Pbus) at ($(L1.east)!0.5!(VU.west)$);
+\draw[BusLine] (Pbus |- TC.west) -- (Pbus |- SFU.west);
+\draw[BusPort] (Pbus) -- (L1.east);
+\draw[BusPort] (Pbus |- TC.west) -- (TC.west);
+\draw[BusPort] (Pbus |- VU.west) -- (VU.west);
+\draw[BusPort] (Pbus |- SFU.west) -- (SFU.west);
+\coordinate (BB1top) at ([yshift=4.8mm]TC.north);
 %%fitting
 \scoped[on background layer]
-\node[draw=BackLine,fill=BackColor!20, inner ysep=4mm, inner xsep=2mm,yshift=2mm,
-fit=(L1)(TC)(SFU)(VU),yshift=0mm](BB1){};
-\node[below left=0 and 0 of BB1.north east]{Processing Element};
+\node[draw=BackLine,fill=BackColor!20, inner ysep=2.5mm, inner xsep=4.5mm,
+fit=(BB1top)(L1)(TC)(VU)(SFU)](BB1){};
+\node[below=2pt of BB1.north,anchor=north]{Processing Element};
 \scoped[on background layer]
 \fill[BrownLine!10](GPE3.north west)--(BB1.south west)--(BB1.south east)--(GPE3.north east)--cycle;
 \draw[BrownLine](GPE3.north west)--(BB1.south west) (BB1.south east)--(GPE3.north east);
