@@ -73,33 +73,6 @@ On the warehouse mobile manipulator, the safety microcontroller (MCU) admits the
 ↩ The trajectory record and the matched stop suffix it names are established in @sec-planning-trajectory-contract.
 :::
 
-Because that admission step checks the plan only once before motion starts, the machine still executes the plan one millisecond tick at a time. The enforcer\index{Enforcer}, the permission path's per-tick gatekeeper, runs on every one of those ticks on the permission side of the proposal boundary. As a hard real-time component, it evaluates candidate proposals, verifies invariant state bounds, and holds the exclusive hardware authority to permit current flow or command a fallback stop when even the resident stop no longer fits. That split keeps the task competence of learned policies while denying them authority over geometric clearance, thermal limits, and human-safety invariants.
-
-::: {.column-margin .margin-pointer}
-↩ The per-tick permission cadence on which the enforcer runs is established in @sec-nervous-time-constants-phase-lag.
-:::
-
-::: {.column-margin}
-![](images/svg/spa_locator_pa.svg){width="100%" fig-alt="S·P·A locator triad highlighting the Plan-to-Act gating edge."}
-*Enforcement sits on the Plan-to-Act edge: no proposal reaches a drive unchecked.*
-:::
-
-In the architecture this chapter follows, the enforcer executes on a dedicated microcontroller wired to the sensing and drive interfaces it needs. It checks each candidate command before the drive can apply it. Like a packet firewall, it lets a sender request an operation without granting authority to perform it. Unlike a packet filter, the enforcer must also account for momentum already present in the plant and preserve an achievable response when it refuses a request.
-
-::: {.column-margin .margin-pointer}
-↪ The silicon placement that keeps the permission path independent of the proposer is developed in @sec-placement-isolation-decisions.
-:::
-
-The architecture separates a capable proposer, a resident protective controller, and an output selector. This is the **Simplex architecture**\index{Simplex architecture!dual-controller model}[^fn-simplex-online-upgrade] [@seto1998simplex; @sha2001using], the runtime-assurance pattern that @sec-boundary-machine-model first named. The proposer supplies useful candidates, while the permission path retains the exclusive ability to select a physically feasible response without waiting for it.
-
-The rest of the chapter follows the running machine through that per-tick check, starting from the deficit planning left open when the jerk-limited stop carried the base's stopping budget past the rack-end clearance at the drive limit. Even there, the body's departure from its reference remained unpriced. Because every clearance the permission path defends must contain that error, the first quantity the enforcer needs is how far the body can stray from the reference it follows. Once the tracking bound supplies that missing spatial term, the finished stopping budget fixes the reservation and a candidate aisle speed that still requires physical qualification, while actuator saturation shows how quickly that reservation shrinks once gravity or thermal limits spend braking authority.
-
-Turning that reservation into a per-tick decision takes the remaining two jobs of the permission path. A control barrier function writes the reservation as a constraint on the next command, so a least-change filter can correct a violating proposal, both in free space and in contact, inside a declared cycle budget on a processor the proposer cannot preempt. When a check fails or a lease expires, the fallback hierarchy supplies the surviving hardware response, and the chapter closes with the infrastructure failures that break these premises and the enforcement record that ties every check to its evidence.
-
-[^fn-simplex-online-upgrade]: **Simplex Architecture**: The design came from Carnegie Mellon in the 1990s as a way to upgrade the controller of a running plant without stopping it. An untested new controller drove the plant while a simple verified controller and a switching rule stood ready to take it back [@seto1998simplex]. The learned proposer occupies the untested controller's seat, and the design's premise, that the region from which the verified controller can still recover is known in advance, is the stopping envelope this chapter computes. \index{Simplex architecture!online upgrade}
-
-## The Tracker Handoff and Dynamic Reference Envelopes {#sec-enforcement-handoff}
-
 ```{python}
 #| echo: false
 #| label: calc-enforcement-lease-stop
@@ -120,7 +93,7 @@ Turning that reservation into a per-tick decision takes the remaining two jobs o
 # │ How:     the same RM/AISLE fields that size the lease in @sec-nervous-lease-sizing.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import fmt, fmt_latency, fmt_frequency, check
+from mlsysim.fmt import fmt, fmt_latency, fmt_frequency, fmt_word, check
 
 class EnforcementLeaseStop:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -160,6 +133,7 @@ class EnforcementLeaseStop:
     heartbeat_rate_hz_str = fmt(heartbeat_rate.to(hertz).magnitude, precision=0)
     heartbeat_timeout_ms_str = fmt_latency(heartbeat_timeout, unit=millisecond, precision=0)
     self_watchdog_ms_str = fmt_latency(self_watchdog, unit=millisecond, precision=0)
+    tick_word_str = fmt_word(tick.to(millisecond).magnitude)
     tick_ms_str = fmt_latency(tick, unit=millisecond, precision=0)
     loop_rate_str = fmt_frequency((1 / tick).to(hertz))
     onset_ms_str = fmt_latency(onset, unit=millisecond, precision=0)
@@ -168,6 +142,33 @@ class EnforcementLeaseStop:
     eps_sync_str = fmt_latency(eps_sync, unit=millisecond, precision=1)
     age_threshold_str = fmt_latency(age_threshold, unit=millisecond, precision=1)
 ```
+
+Because that admission step checks the plan only once before motion starts, the machine still executes the plan `{python} EnforcementLeaseStop.tick_word_str` millisecond tick at a time. The enforcer\index{Enforcer}, the permission path's per-tick gatekeeper, runs on every one of those ticks on the permission side of the proposal boundary. As a hard real-time component, it evaluates candidate proposals, verifies invariant state bounds, and holds the exclusive hardware authority to permit current flow or command a fallback stop when even the resident stop no longer fits. That split keeps the task competence of learned policies while denying them authority over geometric clearance, thermal limits, and human-safety invariants.
+
+::: {.column-margin .margin-pointer}
+↩ The per-tick permission cadence on which the enforcer runs is established in @sec-nervous-time-constants-phase-lag.
+:::
+
+::: {.column-margin}
+![](images/svg/spa_locator_pa.svg){width="100%" fig-alt="S·P·A locator triad highlighting the Plan-to-Act gating edge."}
+*Enforcement sits on the Plan-to-Act edge: no proposal reaches a drive unchecked.*
+:::
+
+In the architecture this chapter follows, the enforcer executes on a dedicated microcontroller wired to the sensing and drive interfaces it needs. It checks each candidate command before the drive can apply it. Like a packet firewall, it lets a sender request an operation without granting authority to perform it. Unlike a packet filter, the enforcer must also account for momentum already present in the plant and preserve an achievable response when it refuses a request.
+
+::: {.column-margin .margin-pointer}
+↪ The silicon placement that keeps the permission path independent of the proposer is developed in @sec-placement-isolation-decisions.
+:::
+
+The architecture separates a capable proposer, a resident protective controller, and an output selector. This is the **Simplex architecture**\index{Simplex architecture!dual-controller model}[^fn-simplex-online-upgrade] [@seto1998simplex; @sha2001using], the runtime-assurance pattern that @sec-boundary-machine-model first named. The proposer supplies useful candidates, while the permission path retains the exclusive ability to select a physically feasible response without waiting for it.
+
+The rest of the chapter follows the running machine through that per-tick check, starting from the deficit planning left open when the jerk-limited stop carried the base's stopping budget past the rack-end clearance at the drive limit. Even there, the body's departure from its reference remained unpriced. Because every clearance the permission path defends must contain that error, the first quantity the enforcer needs is how far the body can stray from the reference it follows. Once the tracking bound supplies that missing spatial term, the finished stopping budget fixes the reservation and a candidate aisle speed that still requires physical qualification, while actuator saturation shows how quickly that reservation shrinks once gravity or thermal limits spend braking authority.
+
+Turning that reservation into a per-tick decision takes the remaining two jobs of the permission path. A control barrier function writes the reservation as a constraint on the next command, so a least-change filter can correct a violating proposal, both in free space and in contact, inside a declared cycle budget on a processor the proposer cannot preempt. When a check fails or a lease expires, the fallback hierarchy supplies the surviving hardware response, and the chapter closes with the infrastructure failures that break these premises and the enforcement record that ties every check to its evidence.
+
+[^fn-simplex-online-upgrade]: **Simplex Architecture**: The design came from Carnegie Mellon in the 1990s as a way to upgrade the controller of a running plant without stopping it. An untested new controller drove the plant while a simple verified controller and a switching rule stood ready to take it back [@seto1998simplex]. The learned proposer occupies the untested controller's seat, and the design's premise, that the region from which the verified controller can still recover is known in advance, is the stopping envelope this chapter computes. \index{Simplex architecture!online upgrade}
+
+## The Tracker Handoff and Dynamic Reference Envelopes {#sec-enforcement-handoff}
 
 Even when communication latency is zero and the permission path admits every reference command without delay, physical robots follow reference trajectories imperfectly. Mechanical compliance, inertia, and non-ideal motor dynamics produce tracking discrepancies. The feedback tracker, the closed-loop controller that turns admitted references into actuator effort, must bound this deviation across the entire maneuver. The bound is a **worst-case tracking error tube** ($\TrackingErrorBound$), an upper bound on the spatial departure of the tracked position output from its nominal reference. For Cartesian point tracking, $\CartesianPosition(\TimeInstant)$ and $\ReferencePosition(\TimeInstant)$ denote the actual and reference positions evaluated in the same spatial frame. For whole-body systems such as mobile manipulators, the execution stack defines a declared output map or metric weighting that bounds the maximum physical swept-volume displacement in meters. The safety enforcer depends directly on this bound because any spatial clearance reserved around a planned reference path must contain the actual robot body.
 
@@ -340,6 +341,7 @@ class EnforcementStoppingBudget:
     AISLE = Embodied.Scenario.WarehouseAisle
     DRIVE_STOP = Scenarios.WarehouseFinishedStopAtDriveLimit
     AISLE_STOP = Scenarios.WarehouseFinishedStopAtAisleSpeed
+    SLOWER_STOP = Scenarios.WarehouseFinishedStopTenMsSlower
     v_drive = RM.base.max_velocity  # category: illustrative (drive limit)
     v_aisle = AISLE.v_aisle  # category: chosen
     a_brake = AISLE.a_brake  # category: illustrative (credible, loaded, dry floor)
@@ -481,7 +483,8 @@ class EnforcementStoppingBudget:
     _qc = v_human * tau_delay + overhead_all - d_clear
     v_walk_const = ((-_qb + (_qb**2 - 4 * _qa * _qc) ** 0.5) / (2 * _qa)).to(meter / second)
     # Latency sensitivity of the static ceiling: 10 ms more pre-brake delay
-    ceiling_plus10 = Scenarios.WarehouseFinishedStopTenMsSlower.result.speed_ceiling.to(meter / second)
+    added_delay = (SLOWER_STOP.delay - AISLE_STOP.delay).to(millisecond)
+    ceiling_plus10 = SLOWER_STOP.result.speed_ceiling.to(meter / second)
     ceiling_drop_10ms = (ceiling - ceiling_plus10).to(millimeter / second)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
@@ -538,7 +541,8 @@ class EnforcementStoppingBudget:
         "Rescaling the reference polynomial to reach a_brake from the walking-person ceiling would need several times the jerk bound.",
     )
     check(abs(v_walk_const.magnitude - 0.6371) < 5e-4, "Without the jerk bound the walking-person ceiling would be 0.64 m/s.")
-    check(round(ceiling_drop_10ms.magnitude) == 14, "Ten more milliseconds of pre-brake delay lower the ceiling by 14 mm/s.")
+    check(abs(added_delay.magnitude - 10) < 1e-9, "Prose: The slower stop adds 10 ms of latency.")
+    check(abs(ceiling_drop_10ms.magnitude - 14.381658898011018) < 1e-9, "The speed drop for 10 ms of added delay changed in mm/s.")
     check(
         ceiling_complete < ceiling and ceiling_inspected_complete < ceiling_inspected and v_walk_complete < v_walk,
         "Positive dispatch allocation must lower each scenario root.",
@@ -566,6 +570,7 @@ class EnforcementStoppingBudget:
     closure_walk_str = fmt_length(round(closure_walk.magnitude) * millimeter, unit=millimeter, precision=0)
     jerk_rescaled_walk_str = fmt_jerk(round(jerk_rescaled_walk.magnitude) * meter / second**3, precision=0)
     v_walk_const_str = fmt_velocity(v_walk_const, precision=2)
+    added_delay_ms_str = fmt_latency(added_delay, unit=millisecond, precision=0)
     ceiling_drop_10ms_str = fmt_int(ceiling_drop_10ms.magnitude)
     d_clear_str = fmt_length(d_clear, unit=meter, precision=2)
     a_brake_str = fmt_acceleration(a_brake, precision=0)
@@ -1242,7 +1247,7 @@ If obstacle clearance shrinks, computational jitter expands end-to-end latency, 
 ↩ The clearance-parameterized velocity ceiling is established as a kinematic constraint in @sec-body-dynamic-velocity-ceilings.
 :::
 
-The stopping envelope is the kinematic roofline (@sec-boundary-kinematic-roofline) carried through the finished budget. Physical clearance ($\ClearDistance$) sets a ceiling on transit speed for the qualified braking, margin, and timing bounds. A faster inference frame rate raises that ceiling only if it reduces a delay charged to the stopping budget. Model size and inference optimizations affect the ceiling through their share of the sensor-to-actuator delay $\PrebrakeDelay$. On the warehouse mobile manipulator, every `{python} EnforcementLeaseStop.tick_ms_str` of added pipeline delay consumes `{python} EnforcementStoppingBudget.missed_tick_str` of spatial clearance at nominal aisle velocity, and an unbudgeted 10 ms latency increase depresses the pre-dispatch speed ceiling by approximately `{python} EnforcementStoppingBudget.ceiling_drop_10ms_str` mm/s. Deploying an oversized vision-language model that increases latency therefore directly lowers maximum transit speed, whereas an inference improvement that does not change the scheduled delivery tick may leave the charged delay unchanged. The speed ceiling shifts materially only when altering the physical parameters of the plant: verified deceleration authority $\CredibleBrakingDeceleration$, end-to-end transport lag $\PrebrakeDelay$, tracking error bound $\TrackingErrorBound$, and localization uncertainty $\LocalizationBound$.
+The stopping envelope is the kinematic roofline (@sec-boundary-kinematic-roofline) carried through the finished budget. Physical clearance ($\ClearDistance$) sets a ceiling on transit speed for the qualified braking, margin, and timing bounds. A faster inference frame rate raises that ceiling only if it reduces a delay charged to the stopping budget. Model size and inference optimizations affect the ceiling through their share of the sensor-to-actuator delay $\PrebrakeDelay$. On the warehouse mobile manipulator, every `{python} EnforcementLeaseStop.tick_ms_str` of added pipeline delay consumes `{python} EnforcementStoppingBudget.missed_tick_str` of spatial clearance at nominal aisle velocity, and an unbudgeted `{python} EnforcementStoppingBudget.added_delay_ms_str` latency increase depresses the pre-dispatch speed ceiling by approximately `{python} EnforcementStoppingBudget.ceiling_drop_10ms_str` mm/s. Deploying an oversized vision-language model that increases latency therefore directly lowers maximum transit speed, whereas an inference improvement that does not change the scheduled delivery tick may leave the charged delay unchanged. The speed ceiling shifts materially only when altering the physical parameters of the plant: verified deceleration authority $\CredibleBrakingDeceleration$, end-to-end transport lag $\PrebrakeDelay$, tracking error bound $\TrackingErrorBound$, and localization uncertainty $\LocalizationBound$.
 
 None of these governing parameters remain stationary during real-world operation. Manipulating a heavy payload in the end-effector increases arm inertia, diminishing joint deceleration limits within peak motor torque bounds. Industrial floor contaminants such as oil or water severely degrade tire traction beneath the assumed braking limit $\CredibleBrakingDeceleration$, while aggressive operational cycles heat motor windings and drive inverters into thermal derating\index{Thermal derating}. A safety enforcer that treats $\CredibleBrakingDeceleration$ as an immutable datasheet constant will dangerously underestimate stopping distance under heavy workloads. Runtime safety monitors must update braking bounds as observable, qualified payload and thermal states evolve. Instantaneous wheel-floor friction is not measured on this machine; an unobserved floor change invalidates the inspection premise and requires an operating restriction rather than automatic adaptation. In either case, relying on unvalidated, optimistic estimates invalidates the formal safety contract.
 
@@ -1278,7 +1283,7 @@ When required braking effort exceeds physical actuator limits, no safety filter 
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import *
-from mlsysim.fmt import fmt, fmt_length, fmt_latency, fmt_velocity, fmt_torque, fmt_inertia, fmt_percent, check
+from mlsysim.fmt import fmt, fmt_length, fmt_latency, fmt_velocity, fmt_torque, fmt_inertia, fmt_percent, fmt_word, check
 
 class EnforcementAuthorityLoss:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1305,6 +1310,7 @@ class EnforcementAuthorityLoss:
     angle_eff = JOINT.stop_angle(alpha_eff)
     d_nom = JOINT.tool_stop_free
     d_eff = JOINT.tool_stop_descending
+    stop_ratio = (d_eff / d_nom).magnitude
     overrun = JOINT.overrun
     tcp_speed = JOINT.tcp_speed
     windup_travel = UNWIND.result.added_delay_travel.to(millimeter)
@@ -1314,19 +1320,21 @@ class EnforcementAuthorityLoss:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(bias.magnitude - 65.25) < 1e-9, "Bias is 65.25 of 87 N·m.")
     check(abs(alpha_nom.magnitude / alpha_eff.magnitude - 4.0) < 1e-9, "Bias quarters the braking deceleration.")
-    check(abs(d_eff.magnitude / d_nom.magnitude - 4.0) < 1e-9, "Bias quadruples the tool stopping travel.")
+    check(abs(stop_ratio - 4.0) < 1e-9, "Bias quadruples the tool stopping travel.")
     check(tcp_speed <= tcp_limit, "The descending tool point stays inside the free-space TCP limit.")
     check(abs(windup_travel.magnitude - 195.0) < 1e-9, "Windup at 1.3 m/s adds 195 mm.")
     check(abs(spare.magnitude - 131.0075) < 1e-6, "The finished budget leaves 131.01 mm spare at 1.3 m/s.")
     check(windup_travel > spare, "Windup travel exceeds the spare.")
     check(round(alpha_nom.to("1 / second ** 2").magnitude, 2) == 29.00, "Prose: Gravity figure alpha_nom rounds to 29.00.")
-    check(round(d_nom.to("millimeter").magnitude, 2) == 19.86, "Prose: Gravity figure d_nom rounds to 19.86.")
+    check(abs(d_nom.to(millimeter).magnitude - 19.862068965517242) < 1e-9, "Unbiased tool travel changed in mm.")
     check(round(alpha_eff.to("1 / second ** 2").magnitude, 2) == 7.25, "Prose: Gravity figure alpha_eff rounds to 7.25.")
-    check(round(d_eff.to("millimeter").magnitude, 2) == 79.45, "Prose: Gravity figure d_eff rounds to 79.45.")
+    check(abs(d_eff.to(millimeter).magnitude - 79.44827586206897) < 1e-9, "Descending tool travel changed in mm.")
+    check(abs((overrun - (d_eff - d_nom)).to(millimeter).magnitude) < 1e-9, "Overrun must equal descending travel minus unbiased travel.")
     check(round(JOINT.alpha_ascending.to("1 / second ** 2").magnitude, 2) == 50.75, "Prose: Gravity figure JOINT.alpha_ascending rounds to 50.75.")
     check(round(JOINT.tool_stop_ascending.to("millimeter").magnitude, 2) == 11.35, "Prose: Gravity figure JOINT.tool_stop_ascending rounds to 11.35.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    stop_ratio_word_str = fmt_word(stop_ratio)
     torque_limit_str = fmt_torque(torque_limit, precision=0)
     bias_str = fmt_torque(bias, precision=2)
     net_torque_str = fmt_torque(net_torque, precision=2)
@@ -1370,9 +1378,9 @@ Gravitational and dynamic biases are directionally asymmetric. When motion oppos
 * $\JointTorqueLimit =$ `{python} EnforcementAuthorityLoss.torque_limit_str` (Datasheet; peak torque of the registered arm's axes 1 to 4).
 * $\JointBiasTorque =$ `{python} EnforcementAuthorityLoss.bias_str`, `{python} EnforcementAuthorityLoss.bias_pct_str` of peak torque (Illustrative; gravity on the arm and mug in the direction of motion).
 
-**Math**: With no bias, $\UnbiasedAngularBrakingDeceleration = \JointTorqueLimit/\EffectiveJointInertia =$ `{python} EnforcementAuthorityLoss.alpha_nom_str` rad/s², the stopping angle is $\JointAngularSpeed_0^2/(2\UnbiasedAngularBrakingDeceleration) =$ `{python} EnforcementAuthorityLoss.angle_nom_str` rad (`{python} EnforcementAuthorityLoss.angle_nom_deg_str`$^\circ$), and the tool point travels $\LeverArmLength\,\FiniteChange\JointAngle =$ `{python} EnforcementAuthorityLoss.d_nom_str`. On the descent, @eq-enforce-effective-deceleration leaves $\JointTorqueLimit - \JointBiasTorque =$ `{python} EnforcementAuthorityLoss.net_torque_str` for braking, so $\NetAngularBrakingDeceleration =$ `{python} EnforcementAuthorityLoss.alpha_eff_str` rad/s², the stopping angle is `{python} EnforcementAuthorityLoss.angle_eff_str` rad (`{python} EnforcementAuthorityLoss.angle_eff_deg_str`$^\circ$), and the tool travels `{python} EnforcementAuthorityLoss.d_eff_str`.
+**Math**: With no bias, $\UnbiasedAngularBrakingDeceleration = \JointTorqueLimit/\EffectiveJointInertia =$ `{python} EnforcementAuthorityLoss.alpha_nom_str` rad/s², the stopping angle is $\JointAngularSpeed_0^2/(2\UnbiasedAngularBrakingDeceleration) =$ `{python} EnforcementAuthorityLoss.angle_nom_str` rad (`{python} EnforcementAuthorityLoss.angle_nom_deg_str`$^\circ$), and the tool point travels $\LeverArmLength\,\FiniteChange\JointAngle \approx$ `{python} EnforcementAuthorityLoss.d_nom_str`. On the descent, @eq-enforce-effective-deceleration leaves $\JointTorqueLimit - \JointBiasTorque =$ `{python} EnforcementAuthorityLoss.net_torque_str` for braking, so $\NetAngularBrakingDeceleration =$ `{python} EnforcementAuthorityLoss.alpha_eff_str` rad/s², the stopping angle is `{python} EnforcementAuthorityLoss.angle_eff_str` rad (`{python} EnforcementAuthorityLoss.angle_eff_deg_str`$^\circ$), and the tool travels about `{python} EnforcementAuthorityLoss.d_eff_str`.
 
-**Result**: The descending stop is four times the unbiased one, an unbudgeted overrun of `{python} EnforcementAuthorityLoss.overrun_str` for an enforcer that assumes the datasheet torque.
+**Result**: The descending stop is `{python} EnforcementAuthorityLoss.stop_ratio_word_str` times the unbiased one, an unbudgeted overrun of about `{python} EnforcementAuthorityLoss.overrun_str` for an enforcer that assumes the datasheet torque.
 
 **Systems insight**: Stopping distance scales as $1/\NetAngularBrakingDeceleration$, so a bias that takes `{python} EnforcementAuthorityLoss.bias_pct_str` of the torque quadruples the braking term of $\StoppingDistance$ at the same speed. The certificate must use the net authority in the worst direction, not the actuator's rating.
 
@@ -2591,13 +2599,14 @@ Fallback selection is also only as sound as the state evidence behind it. The 20
 # │ How:     cited literature (NTSB/HAR-19/03 and the Quinn
 # │          Emanuel report), the same values @sec-boundary-when-fails loads.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Literature
+from mlsysim import Literature, Scenarios
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_latency, fmt_length, fmt_velocity, check
+from mlsysim.fmt import fmt_latency, fmt_length, fmt_velocity, fmt, check
 
 class EnforcementIncidentRecord:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # category: literature. NTSB/HAR-19/03 (2019), p. v and table pp. 15-16
+    suppression = Scenarios.TempeActionSuppression.delay
     t_detect = 5.6 * second  # first detection, before impact
     t_recognize = 1.2 * second  # imminent collision recognized, before impact
     # category: literature. Quinn Emanuel report to the Cruise boards (2024), p. 10
@@ -2609,12 +2618,14 @@ class EnforcementIncidentRecord:
     v_drag_ms = v_drag.to(meter / second)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(suppression.to(second).magnitude == 1, "Prose: Tempe action suppression lasts one second.")
     check(t_recognize < t_detect, "Recognition comes after first detection.")
     # fig-12-uber-tempe-timeline fig-alt hand-types 5.6 s and 1.2 s.
     check(abs(t_detect.magnitude - 5.6) < 1e-9 and abs(t_recognize.magnitude - 1.2) < 1e-9, "The NTSB times are 5.6 s and 1.2 s.")
     check(abs(d_drag_m.magnitude - 6.096) < 1e-3, "20 ft is 6.1 m.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    suppression_str = fmt(suppression.to(second).magnitude, precision=0)
     t_detect_str = fmt_latency(t_detect, unit=second, precision=1)
     t_recognize_str = fmt_latency(t_recognize, unit=second, precision=1)
     d_drag_str = fmt_length(d_drag, unit=foot, precision=0)
@@ -2966,7 +2977,7 @@ A barrier certificate evaluated against a drifted or corrupted state estimate pr
 
 **Pitfall**: *Coupling safety braking authority to stochastic semantic classification rather than deterministic spatial clearance.*
 
-Emergency stopping authority must be tied to deterministic spatial clearance rather than upstream semantic classification. When an automated vehicle conditions collision avoidance on object classification and trajectory forecasting, perception errors can silently disable emergency intervention. The March 2018 Tempe collision, analyzed in @sec-boundary-when-fails, shows the sequence (@fig-12-uber-tempe-timeline). Although the developmental automated driving system (ADS) first detected the pedestrian pushing a bicycle `{python} EnforcementIncidentRecord.t_detect_str` before collision, repeated perception toggling between vehicle, other, and bicyclist classifications reset the tracking filter, discarding historical motion at each switch and treating the obstacle as an unpredicted static entity [@ntsb2019uber, sec. 1.5.5.2]. When the pipeline finally registered an imminent crash `{python} EnforcementIncidentRecord.t_recognize_str` before impact, high-level policy suppressed actuator intervention for a full 1-second delay to avoid vehicle swerving, after which the planner issued only a gradual deceleration request. The architectural failure sits at the base of the timeline: the vehicle's factory-installed Volvo autonomous emergency braking (AEB) interlock had been suppressed during ADS operation. A safety-rated sensor channel, such as a time-of-flight lidar curtain, radar, or safety scanner, must maintain direct hardware veto authority to command a Category 1 stop from occupancy and closing rate alone, bypassing the neural perception pipeline, semantic classifiers, and trajectory forecasting models.
+Emergency stopping authority must be tied to deterministic spatial clearance rather than upstream semantic classification. When an automated vehicle conditions collision avoidance on object classification and trajectory forecasting, perception errors can silently disable emergency intervention. The March 2018 Tempe collision, analyzed in @sec-boundary-when-fails, shows the sequence (@fig-12-uber-tempe-timeline). Although the developmental automated driving system (ADS) first detected the pedestrian pushing a bicycle `{python} EnforcementIncidentRecord.t_detect_str` before collision, repeated perception toggling between vehicle, other, and bicyclist classifications reset the tracking filter, discarding historical motion at each switch and treating the obstacle as an unpredicted static entity [@ntsb2019uber, sec. 1.5.5.2]. When the pipeline finally registered an imminent crash `{python} EnforcementIncidentRecord.t_recognize_str` before impact, high-level policy suppressed actuator intervention for a full `{python} EnforcementIncidentRecord.suppression_str`-second delay to avoid vehicle swerving, after which the planner issued only a gradual deceleration request. The architectural failure sits at the base of the timeline: the vehicle's factory-installed Volvo autonomous emergency braking (AEB) interlock had been suppressed during ADS operation. A safety-rated sensor channel, such as a time-of-flight lidar curtain, radar, or safety scanner, must maintain direct hardware veto authority to command a Category 1 stop from occupancy and closing rate alone, bypassing the neural perception pipeline, semantic classifiers, and trajectory forecasting models.
 
 :::
 

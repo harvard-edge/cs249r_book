@@ -596,7 +596,39 @@ Tool execution telemetry encounters two distinct resource boundaries on its retu
 
 ### Bounded output capture {#sec-vol3-tool-calling-bounded-capture}
 
-Waiting for a child process to exit before reading its standard output can stall the child indefinitely. Once the child's output fills the operating system pipe buffer (on Linux, 16 pages by default, or 65,536 bytes with 4,096-byte pages), its next blocking write cannot complete. Buffering all output into host memory instead lets a runaway producer exhaust RAM in seconds. An execution adapter must continuously drain its communication channels while enforcing capture limits through bounded in-memory buffers and quota-managed disk storage.
+```{python}
+#| echo: false
+#| label: calc-vol3-tool-calling-pipe-capacity
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LINUX PIPE CAPACITY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Blocking writes to a full pipe.
+# │ Goal:    Identify how much output the pipe can hold.
+# │ Show:    Page count, bytes per page, and total bytes.
+# │ How:     Multiply the default page count by the example page size.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class PipeCapacity:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    pages = 16  # Linux pipe(7), default capacity in pages
+    page_bytes = 4_096  # Linux pipe(7), example page size in bytes
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    capacity_bytes = pages * page_bytes
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(pages == 16, "Prose: the default pipe holds sixteen pages")
+    check(page_bytes == 4_096, "Prose: each example page holds 4,096 bytes")
+    check(capacity_bytes == 65_536, "Prose: the pipe holds 65,536 bytes")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    pages_str = fmt_int(pages)
+    page_bytes_str = fmt_int(page_bytes)
+    capacity_bytes_str = fmt_int(capacity_bytes)
+```
+
+Waiting for a child process to exit before reading its standard output can stall the child indefinitely. Once the child's output fills the operating system pipe buffer (on Linux, `{python} PipeCapacity.pages_str` pages by default, or `{python} PipeCapacity.capacity_bytes_str` bytes with `{python} PipeCapacity.page_bytes_str`-byte pages), its next blocking write cannot complete. Buffering all output into host memory instead lets a runaway producer exhaust RAM in seconds. An execution adapter must continuously drain its communication channels while enforcing capture limits through bounded in-memory buffers and quota-managed disk storage.
 
 The canonical failure mode in tool execution is a **pipe deadlock**\index{Pipe deadlock!definition}, which establishes a circular wait[^fn-circular-wait-deadlock] across two bounded pipes. An adapter communicating with a child process over standard input and standard output manages two unidirectional kernel pipes. Suppose the host writes a large payload to the child's input pipe and defers reading standard output until writing completes. If the child process emits verbose startup diagnostics before consuming its input, the output pipe fills, causing the child's write call to block. Concurrently, the host fills the input pipe buffer, causing its own write call to block. Both processes sleep interruptibly while waiting for the other to read, halting forward progress until an external watchdog timer terminates the task. Resolving the deadlock requires structural decoupling. The adapter must set all file descriptors to non-blocking mode and multiplex reads and writes across an asynchronous event loop, or dedicate concurrent worker threads to drain standard output and standard error independently. Draining output streams must never block on transmitting input.
 
@@ -862,6 +894,7 @@ When the result becomes available, the runtime delivers the bounded observation 
 # │      cached/uncached input and output prices. Exclude common useful calls.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
+from mlsysim.fmt import check, fmt_count, fmt_percent, fmt_time, fmt_tokens, fmt_usd, fmt_word
 
 class PollingBudget:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -883,9 +916,11 @@ class PollingBudget:
     input_cost = scenario.result.input_cost.to(USD).magnitude
     output_cost = scenario.result.output_cost.to(USD).magnitude
     extra_cost = scenario.result.cost.to(USD).magnitude
+    carry_ratio = extra_cost / ObservationBudget.carried_cost_uncached.magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Prose claims
+    check(carry_ratio > 2, "Prose: polling costs more than twice the uncached carry cost")
     check(pending_calls == 59, "Only scheduled checks strictly before completion count")
     check(total_input_tokens == 1_933_312, "Input includes exactly the pending calls")
     check(total_output_tokens == 2_360, "No separate generated acknowledgment is charged")
@@ -894,6 +929,8 @@ class PollingBudget:
     check(poll_interval.to("second").magnitude == 5, "Prose: status queries are five seconds apart")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    job_min_word_str = fmt_word(job_duration.to("minute").magnitude)
+    interval_s_word_str = fmt_word(poll_interval.to("second").magnitude)
     job_s_str = fmt_time(job_duration, unit="second", precision=0)
     interval_s_str = fmt_time(poll_interval, unit="second", precision=0)
     context_tokens_str = fmt_tokens(context_tokens)
@@ -910,7 +947,7 @@ class PollingBudget:
     extra_cost_usd_str = fmt_usd(extra_cost, precision=4)
 ```
 
-Even when a job handle reports pending state accurately, letting the model poll a five-minute background job every five seconds spends `{python} PollingBudget.pending_calls_str` full model calls reading the same `{python} PollingBudget.context_tokens_str`-token context only to receive `"still running"`. Systems track asynchronous job state through three primary mechanisms, distinguished by whether state detection requires model inference (@tbl-vol3-resumption-mechanisms).
+Even when a job handle reports pending state accurately, letting the model poll a `{python} PollingBudget.job_min_word_str`-minute background job every `{python} PollingBudget.interval_s_word_str` seconds spends `{python} PollingBudget.pending_calls_str` full model calls reading the same `{python} PollingBudget.context_tokens_str`-token context only to receive `"still running"`. Systems track asynchronous job state through three primary mechanisms, distinguished by whether state detection requires model inference (@tbl-vol3-resumption-mechanisms).
 
 | Mechanism                           | Who checks or reports status?                         | When model inference is useful                                      |
 |:------------------------------------|:------------------------------------------------------|:--------------------------------------------------------------------|
@@ -1135,7 +1172,58 @@ Tool implementations should also adopt defensive defaults that fail visibly. Whe
 
 ### Catalog evaluation {#sec-vol3-tool-calling-catalog-evaluation}
 
-Choosing between those granularity and staging options requires measuring end-to-end trajectories rather than single-step accuracy. Comparing a 12-tool structured catalog against a single `run_shell` tool by tool-selection accuracy alone makes the shell runner look superior, because the model cannot pick the wrong tool name out of a catalog of one. That comparison hides the unconfined mutations and recovery turns the shell introduces. Evaluating toolkit designs therefore requires holding all other experimental factors constant (the benchmark task distribution, initial workspace snapshots, model checkpoints, generation parameters, token budgets, and verification suites). The trials must also exercise realistic failure modes across the connection-pool repair workload. These include locating relevant source files across deep directory hierarchies, applying patches against concurrently modified buffers, interpreting noisy test failure logs, and recovering when a needed descriptor is omitted from the initial active toolkit. Those trials separate catalog coverage gaps from model selection errors, and separate selection accuracy from execution-time runtime failures.
+```{python}
+#| echo: false
+#| label: calc-vol3-tool-calling-exercise-givens
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TOOLKIT EXERCISE GIVENS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Exercise 9 in @sec-vol3-tool-calling-exercises.
+# │ Goal:    State the givens of Exercise 9, read from the scenario the slides
+# │          also solve.
+# │ Show:    Shell and per-tool descriptor sizes, tool and call counts, the
+# │          input price, the structured attempt cost, acceptance and change
+# │          rates for both designs, and the change cost.
+# │ How:     Scenarios.ShellAgainstTwelveStructuredTools; display stated inputs
+# │          only, and the reader computes the answers.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import Mtoken, USD
+from mlsysim.fmt import check, fmt, fmt_int, fmt_usd, fmt_word
+
+class ToolkitExerciseGivens:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Hypothetical toolkit sizes, acceptance, change risk, and prices (Exercise 9).
+    scenario = Scenarios.ShellAgainstTwelveStructuredTools
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values; the exercise asks for them.
+    input_price = (scenario.input_price * Mtoken).to(USD)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The shell trades a smaller catalog for lower acceptance and more change risk.
+    check(scenario.shell_tokens < scenario.tools * scenario.tool_tokens, "Shell descriptor is the smaller catalog")
+    check(scenario.shell_acceptance < scenario.structured_acceptance, "Shell is accepted less often")
+    check(scenario.shell_change > scenario.structured_change, "Shell risks more unconfined changes")
+    check(scenario.tools == 12, "Prose: the structured alternative has twelve tools")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Givens as the exercise states them.
+    shell_tokens_str = fmt_int(scenario.shell_tokens)
+    tools_str = fmt_int(scenario.tools)
+    tools_word_str = fmt_word(scenario.tools)
+    tool_tokens_str = fmt_int(scenario.tool_tokens)
+    calls_str = fmt_int(scenario.calls)
+    input_price_usd_str = fmt_usd(input_price, precision=0)
+    structured_attempt_usd_str = fmt_usd(scenario.structured_attempt, precision=2)
+    structured_acceptance_str = fmt(scenario.structured_acceptance, precision=2, commas=False)
+    structured_change_str = fmt(scenario.structured_change, precision=3, commas=False)
+    shell_acceptance_str = fmt(scenario.shell_acceptance, precision=2, commas=False)
+    shell_change_str = fmt(scenario.shell_change, precision=3, commas=False)
+    change_cost_usd_str = fmt_usd(scenario.change_cost, precision=0)
+```
+
+Choosing between those granularity and staging options requires measuring end-to-end trajectories rather than single-step accuracy. Comparing a `{python} ToolkitExerciseGivens.tools_str`-tool structured catalog against a single `run_shell` tool by tool-selection accuracy alone makes the shell runner look superior, because the model cannot pick the wrong tool name out of a catalog of one. That comparison hides the unconfined mutations and recovery turns the shell introduces. Evaluating toolkit designs therefore requires holding all other experimental factors constant (the benchmark task distribution, initial workspace snapshots, model checkpoints, generation parameters, token budgets, and verification suites). The trials must also exercise realistic failure modes across the connection-pool repair workload. These include locating relevant source files across deep directory hierarchies, applying patches against concurrently modified buffers, interpreting noisy test failure logs, and recovering when a needed descriptor is omitted from the initial active toolkit. Those trials separate catalog coverage gaps from model selection errors, and separate selection accuracy from execution-time runtime failures.
 
 Because a recovered selection error costs extra inference turns and latency whereas an unrecovered error aborts the task, evaluation logs must record selection errors, malformed arguments, rejected preconditions, extra discovery calls, recovery turns, and uncontained side effects alongside binary task completion. Cost accounting sums serialized descriptor tokens, retrieval latency, sandbox compute time, observation overhead, and tokens spent on failed attempts. Toolkits can then be ranked by total cost per accepted task ($\CostPerAcceptedTask$) rather than by the probability of avoiding a single selection error. Any comparison between designs with different security postures, such as an unconstrained command runner vs. a scoped AST manipulation tool, must report those privilege differences explicitly rather than attributing the gap to catalog size alone.
 
@@ -1324,11 +1412,44 @@ All quantities in these exercises are hypothetical problem givens, chosen to be 
 (b) Find the number of re-reads at which dropping stops being cheaper.
 (c) Tokens are not the only cost of a re-read. Identify one latency cost and one evidence risk the token count in (a) omits, and state which of them would change the policy for a log whose failure sits in the omitted middle.
 
-**7. Scheduling a batch by footprint (Intermediate).** A response proposes five calls for the connection-pool repair, listed with durations and declared footprints. `read_source(pool.py)` takes 2 s and reads `pool.py`. `read_source(config.py)` takes 2 s and reads `config.py`. `apply_patch(pool.py)` takes 1 s, reads and writes `pool.py`, and uses the version returned by the first read. `run_tests` takes 30 s, reads `pool.py`, `config.py`, and `tests/`, and writes `.cache`. `lint(pool.py)` takes 5 s, reads `pool.py`, and writes `.cache`. The workflow requires tests and lint to see the patched file.
+```{python}
+#| echo: false
+#| label: calc-vol3-tool-calling-batch-duration
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SEQUENTIAL CHECK DURATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Exercise 7 on scheduling by footprint.
+# │ Goal:    State the duration of the combined shell call.
+# │ Show:    Lint, test, and sequential durations in seconds.
+# │ How:     Add the durations because the commands run in sequence.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import second
+from mlsysim.fmt import check, fmt_time
+
+class BatchDuration:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    lint = 5 * second  # scenario assumption: lint duration in Exercise 7
+    tests = 30 * second  # scenario assumption: test duration in Exercise 7
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    sequential = lint + tests
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(lint == 5 * second, "Prose: lint takes five seconds")
+    check(tests == 30 * second, "Prose: tests take thirty seconds")
+    check(sequential == 35 * second, "Prose: the combined call takes 35 seconds")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    lint_s_str = fmt_time(lint, unit=second, precision=0)
+    tests_s_str = fmt_time(tests, unit=second, precision=0)
+    sequential_s_str = fmt_time(sequential, unit=second, precision=0)
+```
+
+**7. Scheduling a batch by footprint (Intermediate).** A response proposes five calls for the connection-pool repair, listed with durations and declared footprints. `read_source(pool.py)` takes 2 s and reads `pool.py`. `read_source(config.py)` takes 2 s and reads `config.py`. `apply_patch(pool.py)` takes 1 s, reads and writes `pool.py`, and uses the version returned by the first read. `run_tests` takes `{python} BatchDuration.tests_s_str`, reads `pool.py`, `config.py`, and `tests/`, and writes `.cache`. `lint(pool.py)` takes `{python} BatchDuration.lint_s_str`, reads `pool.py`, and writes `.cache`. The workflow requires tests and lint to see the patched file.
 
 (a) Apply the noninterference condition to find which pairs may overlap, then give the shortest schedule and its makespan. Compare with fully serial dispatch.
 (b) Changing the linter to write `.lintcache` instead is a one-line configuration change. Compute the new makespan.
-(c) The model proposes replacing `lint` and `run_tests` with one `bash -c "make check"` call that runs both in sequence for 35 s and whose footprint is undeclared. What must the runtime do with it, and what does that cost in makespan relative to (b)?
+(c) The model proposes replacing `lint` and `run_tests` with one `bash -c "make check"` call that runs both in sequence for `{python} BatchDuration.sequential_s_str` and whose footprint is undeclared. What must the runtime do with it, and what does that cost in makespan relative to (b)?
 (d) Between the read of `pool.py` and `apply_patch`, a teammate commits a change to the same file. The patch arguments still pass schema validation. State which descriptor field and which endpoint operation reject the stale patch, why a separate version check before the write is insufficient, and what the rejection returned to the model should contain.
 
 **8. Retention windows and delayed attempts (Advanced).** A runtime retries a mutating call against an endpoint that deduplicates by operation ID. Each attempt waits a 10 s timeout, then backs off 1, 2, 4, and 8 s before attempts two through five. The network can delay a request by up to 120 s before delivery. The endpoint retains operation IDs for 60 s after first receipt.
@@ -1337,57 +1458,7 @@ All quantities in these exercises are hypothetical problem givens, chosen to be 
 (b) The endpoint's retention is fixed at 60 s. Show that no schedule containing even one retry closes the gap, then redesign the contract so every attempt carries the original logical operation's admission timestamp and the endpoint rejects the operation more than 45 s after that timestamp. Assuming clocks agree within 2 s, which attempts may the runtime still send while preserving that expiry bound?
 (c) Critique the redesign. What new failure mode does request expiry introduce, what outcome must the runtime record when every permitted attempt times out, and which settlement mechanism from @sec-vol3-tool-calling-idempotency takes over?
 
-```{python}
-#| echo: false
-#| label: calc-vol3-tool-calling-exercise-givens
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ TOOLKIT EXERCISE GIVENS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Exercise 9 in @sec-vol3-tool-calling-exercises.
-# │ Goal:    State the givens of Exercise 9, read from the scenario the slides
-# │          also solve.
-# │ Show:    Shell and per-tool descriptor sizes, tool and call counts, the
-# │          input price, the structured attempt cost, acceptance and change
-# │          rates for both designs, and the change cost.
-# │ How:     Scenarios.ShellAgainstTwelveStructuredTools; display stated inputs
-# │          only, and the reader computes the answers.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.core.units import Mtoken, USD
-from mlsysim.fmt import check, fmt, fmt_int, fmt_usd
-
-class ToolkitExerciseGivens:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Hypothetical toolkit sizes, acceptance, change risk, and prices (Exercise 9).
-    scenario = Scenarios.ShellAgainstTwelveStructuredTools
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values; the exercise asks for them.
-    input_price = (scenario.input_price * Mtoken).to(USD)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # The shell trades a smaller catalog for lower acceptance and more change risk.
-    check(scenario.shell_tokens < scenario.tools * scenario.tool_tokens, "Shell descriptor is the smaller catalog")
-    check(scenario.shell_acceptance < scenario.structured_acceptance, "Shell is accepted less often")
-    check(scenario.shell_change > scenario.structured_change, "Shell risks more unconfined changes")
-    check(scenario.tools == 12, "Prose: the structured alternative has twelve tools")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    # Givens as the exercise states them.
-    shell_tokens_str = fmt_int(scenario.shell_tokens)
-    tools_str = fmt_int(scenario.tools)
-    tool_tokens_str = fmt_int(scenario.tool_tokens)
-    calls_str = fmt_int(scenario.calls)
-    input_price_usd_str = fmt_usd(input_price, precision=0)
-    structured_attempt_usd_str = fmt_usd(scenario.structured_attempt, precision=2)
-    structured_acceptance_str = fmt(scenario.structured_acceptance, precision=2, commas=False)
-    structured_change_str = fmt(scenario.structured_change, precision=3, commas=False)
-    shell_acceptance_str = fmt(scenario.shell_acceptance, precision=2, commas=False)
-    shell_change_str = fmt(scenario.shell_change, precision=3, commas=False)
-    change_cost_usd_str = fmt_usd(scenario.change_cost, precision=0)
-```
-
-**9. One shell or twelve tools (Advanced; second lighthouse).** A team proposes giving the remediation agent a single `run_shell` tool with a `{python} ToolkitExerciseGivens.shell_tokens_str`-token descriptor in place of `{python} ToolkitExerciseGivens.tools_str` structured tools of `{python} ToolkitExerciseGivens.tool_tokens_str` tokens each, citing fewer selection errors. A trajectory makes `{python} ToolkitExerciseGivens.calls_str` model calls at `{python} ToolkitExerciseGivens.input_price_usd_str` per million uncached input tokens. With structured tools, an attempt costs `{python} ToolkitExerciseGivens.structured_attempt_usd_str`, is accepted with probability `{python} ToolkitExerciseGivens.structured_acceptance_str`, and causes an unconfined production change with probability `{python} ToolkitExerciseGivens.structured_change_str`. With the shell, those figures are an attempt cost reduced by the descriptor savings, acceptance probability `{python} ToolkitExerciseGivens.shell_acceptance_str`, and unconfined-change probability `{python} ToolkitExerciseGivens.shell_change_str`. Each unconfined change costs `{python} ToolkitExerciseGivens.change_cost_usd_str` to detect and repair.
+**9. One shell or `{python} ToolkitExerciseGivens.tools_word_str` tools (Advanced; second lighthouse).** A team proposes giving the remediation agent a single `run_shell` tool with a `{python} ToolkitExerciseGivens.shell_tokens_str`-token descriptor in place of `{python} ToolkitExerciseGivens.tools_str` structured tools of `{python} ToolkitExerciseGivens.tool_tokens_str` tokens each, citing fewer selection errors. A trajectory makes `{python} ToolkitExerciseGivens.calls_str` model calls at `{python} ToolkitExerciseGivens.input_price_usd_str` per million uncached input tokens. With structured tools, an attempt costs `{python} ToolkitExerciseGivens.structured_attempt_usd_str`, is accepted with probability `{python} ToolkitExerciseGivens.structured_acceptance_str`, and causes an unconfined production change with probability `{python} ToolkitExerciseGivens.structured_change_str`. With the shell, those figures are an attempt cost reduced by the descriptor savings, acceptance probability `{python} ToolkitExerciseGivens.shell_acceptance_str`, and unconfined-change probability `{python} ToolkitExerciseGivens.shell_change_str`. Each unconfined change costs `{python} ToolkitExerciseGivens.change_cost_usd_str` to detect and repair.
 
 (a) Compute the per-trajectory descriptor savings and $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$ for each design, first from token costs alone and then including expected change losses in the attempt cost.
 (b) Find the unconfined-change probability the shell design would need to match the structured design's $\CostPerAcceptedTask$.

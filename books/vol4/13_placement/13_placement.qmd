@@ -133,6 +133,7 @@ class PlacementMachine:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     AISLE = Embodied.Scenario.WarehouseAisle
+    fieldbus_cycle = RM.fieldbus_cycle
     chunk_rate = RM.chunk_rate  # category: chosen
     chunk_inference = RM.chunk_inference_latency  # category: illustrative (P99, vision included)
     permission_rate = RM.permission_rate  # category: chosen
@@ -172,6 +173,7 @@ class PlacementMachine:
     contention_stretch = (renewal_jitter / chunk_inference).to("dimensionless").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(fieldbus_cycle == 1 * millisecond, "Prose: fieldbus frames repeat every millisecond.")
     check(
         abs((unloaded_sum - unloaded).to(microsecond).magnitude) < 1e-9, "Sense + constraint + write must equal the registry's 135 µs unloaded cycle."
     )
@@ -204,6 +206,7 @@ class PlacementMachine:
     check(self_watchdog >= tick + 3 * tick, "Prose requires at least three additional ticks beyond even the minimum upper endpoint")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fieldbus_cycle_str = fmt_latency(fieldbus_cycle, unit=millisecond, precision=0)
     chunk_rate_str = fmt_frequency(chunk_rate, precision=0)
     chunk_period_str = fmt_latency(chunk_period, unit=millisecond, precision=0)
     chunk_inference_str = fmt_latency(chunk_inference, unit=millisecond, precision=0)
@@ -254,7 +257,7 @@ These two processors run separate software stacks. Proposal inference, global sc
 
 By contrast, enforcement and sensor validation run on the discrete safety microcontroller as bare-metal firmware governed by a hardware memory protection unit (MPU).[^fn-mpu-iommu-isolation] Quadrature encoder counters, the inertial measurement unit (IMU) on its Serial Peripheral Interface (SPI) bus, and hardware timer capture channels are mapped directly to dedicated physical pins. Each candidate proposal arrives from the application processor across a board-level serial link and is published into local memory via the seqlock mailbox of @sec-nervous-mailbox-exchanges. No dynamic random-access memory (DRAM)\index{DRAM}\index{Dynamic random-access memory|see{DRAM}} is shared between the two paths. The memory protection unit isolates local state, while the dedicated peripheral bus insulates the enforcer's execution path from the host's memory traffic.
 
-Admitting an entire plan is a different computation from running the cyclic permission tick, because the whole-plan validation routine of @sec-planning-horizon-tradeoff cannot run uninterrupted inside a 1 ms control loop without breaking timing guarantees. Instead, the runtime scheduler must preserve the real-time tick either by running admission as bounded, interruptible work or by moving it to a separate processor whose own timing is verified, ending in either case with an atomic check of current state and sensor evidence right before activation. On the running machine, the host performs the global geometry checks of @sec-enforcement-where-enforcer-sits, while the microcontroller checks the resulting record against bounded local evidence as background work below the tick's priority so the tick preempts it. Keeping that background work from delaying the tick through the microcontroller's own buses and memory (@sec-placement-dispatch-admission) requires a resource budget covering the active trajectory buffer, the resident fallback plan, the temporary admission workspace, and worst-case interruption overheads. Because preemption stretches background admission, the proposal generation rate alone does not set the interval between successful admissions; qualification must show that the end-to-end pipeline (transfer, admission, and activation) preserves the lease renewal bound, a guarantee the tick deadline alone cannot provide.
+Admitting an entire plan is a different computation from running the cyclic permission tick, because the whole-plan validation routine of @sec-planning-horizon-tradeoff cannot run uninterrupted inside a `{python} PlacementMachine.tick_str` control loop without breaking timing guarantees. Instead, the runtime scheduler must preserve the real-time tick either by running admission as bounded, interruptible work or by moving it to a separate processor whose own timing is verified, ending in either case with an atomic check of current state and sensor evidence right before activation. On the running machine, the host performs the global geometry checks of @sec-enforcement-where-enforcer-sits, while the microcontroller checks the resulting record against bounded local evidence as background work below the tick's priority so the tick preempts it. Keeping that background work from delaying the tick through the microcontroller's own buses and memory (@sec-placement-dispatch-admission) requires a resource budget covering the active trajectory buffer, the resident fallback plan, the temporary admission workspace, and worst-case interruption overheads. Because preemption stretches background admission, the proposal generation rate alone does not set the interval between successful admissions; qualification must show that the end-to-end pipeline (transfer, admission, and activation) preserves the lease renewal bound, a guarantee the tick deadline alone cannot provide.
 
 Similarly, the full volumetric scene map stays on the application processor. The permission path receives only a compact, bounded local evidence snapshot whose spatial coverage, state uncertainty, observation timestamp, expiration horizon, and transport integrity have been pre-validated for the proposed motion and its fallback maneuver. Updating the host map, serializing the snapshot, transporting it across the bus, validating admission, storing it locally, and running per-tick spatial queries are separate computational costs that need their own entries in the timing budget. A synchronous query to the host processor must never stall the permission tick. If a proposed trajectory strays outside the validated bounds or lifetime of the local snapshot, the MCU rejects it immediately. The microcontroller's static memory budget must therefore show that the local snapshot buffer and resident fallback trajectories fit alongside the compiled enforcement binary.
 
@@ -331,7 +334,105 @@ Because each shared dependency names a physical or adversarial mechanism that co
 
 On the mobile manipulator's compute board, four candidate placements for the permission loop span the options from sharing every silicon resource to sharing only the battery (@tbl-13-placement-candidates). Scoring each candidate row by row exposes the common-cause faults that a high-level chip block diagram hides, including whether a commercial module actually routes an on-die safety island's pins and rails to the integrator. At the least isolated extreme, *shared application cores* (a) expose the permission loop to operating-system scheduling jitter, driver interrupt stalls, and kernel preemption tails, delays that can push execution past the `{python} PlacementMachine.deadline_str` deadline and even the `{python} PlacementMachine.tick_str` control period. Moving to *a real-time cluster in the host clock and power domain* (b) dedicates execution cores to safety enforcement, yet it still shares the die's cache hierarchy, memory controller, core supply rail, clock governor, and thermal path. @Sec-placement-resource-contention prices its memory exposure, and @sec-placement-thermal-timing-coupling shows the clock throttling that rules this candidate out.
 
-To sever those host-domain couplings without leaving the package, modern automotive and industrial SoCs provide *an on-die safety island* (c). For instance, the Functional Safety Island of NVIDIA's Orin-class SoCs integrates four dual-core lockstep Cortex-R52 processors, each with private tightly coupled memory, around 3 MB of on-island SRAM [@nvidia2023drivefsi]. The island runs from an independent crystal oscillator and a dedicated voltage rail behind hardware firewalls that block unauthorized access from the rest of the die. The application governor therefore cannot throttle its clock, and an enforcement routine whose code and data stay in island memory never waits on host DRAM arbitration. Even so, several couplings remain inside the package: shared substrate temperature, common reset and power sequencing logic, arbitration across the on-chip fabric carrying proposals or island DMA, and the common board-level power supply. Adopting an on-die island therefore requires reading back the configured firewall registers, tracing the power-sequencing logic, and running the loaded stress campaign of @sec-placement-testing-separation while the safety loop executes. Where those remaining die-level couplings cannot be bounded or the module does not expose the island, *a discrete safety microcontroller* (d) removes every on-die coupling altogether, trading silicon integration for an explicit board-level link from the application processor that @sec-placement-isolation-decisions budgets and characterizes.
+```{python}
+#| echo: false
+#| label: calc-placement-dram-timing
+#| warning: false
+#| message: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LPDDR5 ROW-CONFLICT PENALTY ON THE APPLICATION SOC
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-placement-resource-contention, @sec-placement-testing-separation, @sec-placement-two-paths-one-die, @tbl-13-island-exposure
+# │
+# │ Goal: Source the row-conflict penalty (t_RP + t_RCD) that the loaded-read
+# │       notebook and the stress suite charge, instead of a hand-typed DDR4-era
+# │       14 ns.
+# │ Show: at LPDDR5-6400 the command clock is 800 MHz (1.25 ns); t_RCD and the
+# │       per-bank t_RP are 15 cycles each, 18.75 ns, so a conflict costs
+# │       37.5 ns. 256 bits x 6400 MT/s = 204.8 GB/s, matching the registry's
+# │       rounded 204 GB/s.
+# │ How: Hardware.Tech.Memory.LPDDR5_6400 (JESD209-5 timings as encoded in
+# │      the Ramulator 2.0 preset: nRCD = 15, nRPpb = 15, tCK = 1250 ps); bus
+# │      width and per-pin data rate from the brain SoC's registry memory
+# │      (Jetson AGX Orin technical brief: 256-bit LPDDR5, 204.8 GB/s).
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+import math
+from mlsysim.core.units import Q_, nanosecond
+from mlsysim.fmt import fmt_word, fmt, fmt_int, check
+
+class PlacementDramTiming:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    lpddr5 = Hardware.Tech.Memory.LPDDR5_6400  # category: datasheet (JESD209-5 via Ramulator 2.0 preset)
+    orin_fsi_sram_mb = 3  # @nvidia2023drivefsi, shared SRAM
+    axi_incr_beats = Hardware.Tech.Interconnect.AXI4.max_incr_burst_beats  # category: datasheet (registry; AMBA AXI4 INCR limit)
+    transaction_bytes = Scenarios.WarehouseSharedDieLoadedRead.transaction_bytes
+    lpddr5_banks = lpddr5.banks  # category: datasheet (registry; bank-group mode, @steiner2022lpddr5)
+    lpddr5_groups = lpddr5.bank_groups  # category: datasheet (registry; bank-group mode)
+    large_banks = lpddr5.banks_8b_mode  # category: datasheet (registry; 8-bank mode)
+    pin_rate = RM.brain_soc.memory.pin_data_rate  # category: datasheet (registry; Orin technical brief)
+    bus_width = RM.brain_soc.memory.bus_width  # category: datasheet (registry; Orin technical brief)
+    bandwidth = RM.brain_soc.memory.bandwidth  # category: datasheet (registry, rounded)
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    beat_bytes, remainder_bytes = divmod(transaction_bytes, axi_incr_beats)
+    banks_per_large_bank, merge_remainder = divmod(lpddr5_banks, large_banks)
+    channel_bits = lpddr5.channel_width.to("bit").magnitude
+    t_ck = lpddr5.t_ck.to(nanosecond)
+    t_rcd = lpddr5.t_rcd.to(nanosecond)
+    t_rp = lpddr5.t_rp.to(nanosecond)
+    n_rcd = (t_rcd / t_ck).to("dimensionless").magnitude
+    n_rp_pb = (t_rp / t_ck).to("dimensionless").magnitude
+    t_conflict = (t_rp + t_rcd).to(nanosecond)
+    t_min = lpddr5.t_rcd_min.to(nanosecond)  # category: datasheet (JESD209-5 analog minimum, t_RCD = t_RPpb)
+    n_min_cycles = math.ceil((t_min / t_ck).to("dimensionless").magnitude)
+    data_rate_mts = pin_rate.to("Mbit/s").magnitude  # one bit per transfer per pin
+    bus_bandwidth = (bus_width * pin_rate / Q_("1 bit")).to("GB/s")
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(banks_per_large_bank == 2, "Each large bank merges two banks.")
+    check(merge_remainder == 0, "Bank merging must leave no remainder.")
+    check(large_banks == 8, "Prose: the alternative mode has eight larger banks.")
+    check(channel_bits == 16, "Prose: each LPDDR5 channel is 16 bits wide.")
+    check(abs(n_rcd - 15) < 1e-9 and abs(n_rp_pb - 15) < 1e-9, "t_RCD and t_RP are 15 command-clock cycles each.")
+    check(abs(t_conflict.magnitude - 37.5) < 1e-9, "t_RP + t_RCD = 2 x 15 x 1.25 ns = 37.5 ns at LPDDR5-6400.")
+    check(t_min.magnitude == 18, "The t_RCD minimum is 18 ns.")
+    check(lpddr5.t_rp_min.to(nanosecond).magnitude == 18, "The t_RPpb minimum is 18 ns.")
+    check(
+        n_min_cycles == n_rcd,
+        "The 18 ns minimum rounds up to the 15-cycle clocked timing, for t_RCD and t_RPpb alike.",
+    )
+    check(data_rate_mts == 6400, "The Orin pin rate is 6400 Mbit/s.")
+    check(bus_width.to("bit").magnitude == 256, "The Orin memory bus is 256 bits wide.")
+    check(abs(bus_bandwidth.magnitude - 204.8) < 1e-9, "256 bits at 6400 MT/s is 204.8 GB/s.")
+    check(abs((bus_bandwidth / bandwidth).to("dimensionless").magnitude - 1) < 0.005, "Bus arithmetic matches the registry's rounded 204 GB/s.")
+    check(orin_fsi_sram_mb == 3, "Table gives the island 3 MB")
+    check(axi_incr_beats == 256, "Footnote gives a 256-beat INCR limit")
+    check(remainder_bytes == 0, "A full AXI burst must divide the page into whole-byte beats.")
+    check(beat_bytes == 16, "The AXI example uses 16 bytes per beat.")
+    check(lpddr5_banks == 16, "Prose specifies sixteen banks per channel")
+    check(lpddr5_groups == 4, "Prose specifies four groups")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    orin_fsi_sram_mb_str = fmt_int(orin_fsi_sram_mb)
+    axi_incr_beats_str = fmt_int(axi_incr_beats)
+    beat_bytes_str = fmt_int(beat_bytes)
+    banks_str = fmt_int(lpddr5_banks)
+    banks_word_str = fmt_word(lpddr5_banks)
+    groups_str = fmt_int(lpddr5_groups)
+    large_banks_str = fmt_int(large_banks)
+    merge_word_str = fmt_word(banks_per_large_bank)
+    channel_bits_str = fmt_int(channel_bits)
+    t_rp_str = fmt(t_rp.magnitude, precision=2)
+    t_min_str = fmt(t_min.magnitude, precision=0)
+    t_ck_str = fmt(t_ck.magnitude, precision=2)
+    n_rp_str = fmt_int(n_rp_pb)
+    t_conflict_str = fmt(t_conflict.magnitude, precision=1)
+    data_rate_str = fmt_int(data_rate_mts)
+```
+
+To sever those host-domain couplings without leaving the package, modern automotive and industrial SoCs provide *an on-die safety island* (c). For instance, the Functional Safety Island of NVIDIA's Orin-class SoCs integrates four dual-core lockstep Cortex-R52 processors, each with private tightly coupled memory, around `{python} PlacementDramTiming.orin_fsi_sram_mb_str` MB of on-island SRAM [@nvidia2023drivefsi]. The island runs from an independent crystal oscillator and a dedicated voltage rail behind hardware firewalls that block unauthorized access from the rest of the die. The application governor therefore cannot throttle its clock, and an enforcement routine whose code and data stay in island memory never waits on host DRAM arbitration. Even so, several couplings remain inside the package: shared substrate temperature, common reset and power sequencing logic, arbitration across the on-chip fabric carrying proposals or island DMA, and the common board-level power supply. Adopting an on-die island therefore requires reading back the configured firewall registers, tracing the power-sequencing logic, and running the loaded stress campaign of @sec-placement-testing-separation while the safety loop executes. Where those remaining die-level couplings cannot be bounded or the module does not expose the island, *a discrete safety microcontroller* (d) removes every on-die coupling altogether, trading silicon integration for an explicit board-level link from the application processor that @sec-placement-isolation-decisions budgets and characterizes.
 
 Laid out on the machine's compute board, the four candidates differ in how many shared blocks stand between the permission tick and the proposer (@fig-13-placement-resource-map). Candidates (a) and (b) sit behind the application die's last-level cache, DRAM controller, clock governor, core rail, and fabric. The island (c) moves cores, crystal, and SRAM behind a firewall but stays in the same package and heat path. Only (d), a separate package clocked at `{python} PlacementMachine.mcu_clock_str` with local TCM and a `{python} PlacementMachine.rail_holdup_str` rail hold-up, leaves the die entirely and reaches it through a checked board link.
 
@@ -392,13 +493,13 @@ Turning that physical board layout into a dependent-failure audit requires check
 
 On the inventory alone, candidate (c) is a strong contender. It separates the cache and miss handling, DRAM, core rail, and governed clock, the rows behind the strongest mechanisms the next two sections price. It leaves shared the die temperature, the fabric its proposals cross, the board supply, and a reset chain whose independence still needs evidence, each of which a qualification would have to cover. This verdict is provisional, since nothing has yet been priced, but the machine does not wait on it, because it adopts candidate (d) for a reason outside silicon capability. While the safety island exists on the physical SoC die, commercial edge modules packaging the application processor do not expose it to system integrators, reserving access for dedicated industrial platforms (@tbl-13-island-exposure). Because an unexposed, unprogrammable safety island cannot serve as a valid deployment target, safety enforcement must move off the primary module.
 
-| Platform (vendor statement date)  | Safety island on the SoC                          | Available to the integrator | Source              |
-|:----------------------------------|:--------------------------------------------------|:----------------------------|:--------------------|
-| **Jetson AGX Orin module (2023)** | Cortex-R52 island present                         | No                          | @nvidia2023orinfsi  |
-| **IGX Orin platform (2023)**      | Same island                                       | Announced as offered        | @nvidia2023orinfsi  |
-| **DRIVE AGX Orin (2023)**         | Island with dedicated crystal and rail, 3 MB SRAM | Yes, through DRIVE OS       | @nvidia2023drivefsi |
-| **Jetson Thor module (2026)**     | Not supported                                     | No                          | @nvidia2026thorfsi  |
-| **IGX Thor platform (2026)**      | Supported                                         | Yes                         | @nvidia2026thorfsi  |
+| Platform (vendor statement date)  | Safety island on the SoC                                                                            | Available to the integrator | Source              |
+|:----------------------------------|:----------------------------------------------------------------------------------------------------|:----------------------------|:--------------------|
+| **Jetson AGX Orin module (2023)** | Cortex-R52 island present                                                                           | No                          | @nvidia2023orinfsi  |
+| **IGX Orin platform (2023)**      | Same island                                                                                         | Announced as offered        | @nvidia2023orinfsi  |
+| **DRIVE AGX Orin (2023)**         | Island with dedicated crystal and rail, `{python} PlacementDramTiming.orin_fsi_sram_mb_str` MB SRAM | Yes, through DRIVE OS       | @nvidia2023drivefsi |
+| **Jetson Thor module (2026)**     | Not supported                                                                                       | No                          | @nvidia2026thorfsi  |
+| **IGX Thor platform (2026)**      | Supported                                                                                           | Yes                         | @nvidia2026thorfsi  |
 
 : **Safety-island exposure on edge AI platforms, as of 2026**: The same silicon can carry an island that one product line exposes and another does not. Which island a placement can use is a property of the module and its software support, not of the SoC's block diagram. {#tbl-13-island-exposure tbl-colwidths="[30,28,20,22]"}
 
@@ -418,93 +519,9 @@ Had the mobile manipulator placed its permission path on the application SoC, ca
 
 ### DRAM bank conflicts, AXI4 burst slicing, and arbiter starvation
 
-```{python}
-#| echo: false
-#| label: calc-placement-dram-timing
-#| warning: false
-#| message: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ LPDDR5 ROW-CONFLICT PENALTY ON THE APPLICATION SOC
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-placement-resource-contention, @sec-placement-testing-separation
-# │
-# │ Goal: Source the row-conflict penalty (t_RP + t_RCD) that the loaded-read
-# │       notebook and the stress suite charge, instead of a hand-typed DDR4-era
-# │       14 ns.
-# │ Show: at LPDDR5-6400 the command clock is 800 MHz (1.25 ns); t_RCD and the
-# │       per-bank t_RP are 15 cycles each, 18.75 ns, so a conflict costs
-# │       37.5 ns. 256 bits x 6400 MT/s = 204.8 GB/s, matching the registry's
-# │       rounded 204 GB/s.
-# │ How: Hardware.Tech.Memory.LPDDR5_6400 (JESD209-5 timings as encoded in
-# │      the Ramulator 2.0 preset: nRCD = 15, nRPpb = 15, tCK = 1250 ps); bus
-# │      width and per-pin data rate from the brain SoC's registry memory
-# │      (Jetson AGX Orin technical brief: 256-bit LPDDR5, 204.8 GB/s).
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import *
-import math
-from mlsysim.core.units import Q_, nanosecond
-from mlsysim.fmt import fmt, fmt_int, check
-
-class PlacementDramTiming:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    RM = Embodied.MobileManipulator.WarehouseMobileManipulator
-    lpddr5 = Hardware.Tech.Memory.LPDDR5_6400  # category: datasheet (JESD209-5 via Ramulator 2.0 preset)
-    orin_fsi_sram_mb = 3  # @nvidia2023drivefsi, shared SRAM
-    axi_incr_beats = 256  # Arm Introduction to AMBA AXI4 p. 32, INCR burst limit
-    lpddr5_banks = 16  # @steiner2022lpddr5, bank-group mode
-    lpddr5_groups = 4  # @steiner2022lpddr5, high data rates
-    pin_rate = RM.brain_soc.memory.pin_data_rate  # category: datasheet (registry; Orin technical brief)
-    bus_width = RM.brain_soc.memory.bus_width  # category: datasheet (registry; Orin technical brief)
-    bandwidth = RM.brain_soc.memory.bandwidth  # category: datasheet (registry, rounded)
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    t_ck = lpddr5.t_ck.to(nanosecond)
-    t_rcd = lpddr5.t_rcd.to(nanosecond)
-    t_rp = lpddr5.t_rp.to(nanosecond)
-    n_rcd = (t_rcd / t_ck).to("dimensionless").magnitude
-    n_rp_pb = (t_rp / t_ck).to("dimensionless").magnitude
-    t_conflict = (t_rp + t_rcd).to(nanosecond)
-    t_min = lpddr5.t_rcd_min.to(nanosecond)  # category: datasheet (JESD209-5 analog minimum, t_RCD = t_RPpb)
-    n_min_cycles = math.ceil((t_min / t_ck).to("dimensionless").magnitude)
-    data_rate_mts = pin_rate.to("Mbit/s").magnitude  # one bit per transfer per pin
-    bus_bandwidth = (bus_width * pin_rate / Q_("1 bit")).to("GB/s")
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(n_rcd - 15) < 1e-9 and abs(n_rp_pb - 15) < 1e-9, "t_RCD and t_RP are 15 command-clock cycles each.")
-    check(abs(t_conflict.magnitude - 37.5) < 1e-9, "t_RP + t_RCD = 2 x 15 x 1.25 ns = 37.5 ns at LPDDR5-6400.")
-    check(
-        n_min_cycles == round(n_rcd) and abs(lpddr5.t_rp_min.to(nanosecond).magnitude - t_min.magnitude) < 1e-9,
-        "The 18 ns minimum rounds up to the 15-cycle clocked timing, for t_RCD and t_RPpb alike.",
-    )
-    check(abs(bus_bandwidth.magnitude - 204.8) < 1e-9, "256 bits at 6400 MT/s is 204.8 GB/s.")
-    check(abs((bus_bandwidth / bandwidth).to("dimensionless").magnitude - 1) < 0.005, "Bus arithmetic matches the registry's rounded 204 GB/s.")
-    check(orin_fsi_sram_mb == 3, "Table gives the island 3 MB")
-    check(axi_incr_beats == 256, "Footnote gives a 256-beat INCR limit")
-    check(lpddr5_banks == 16, "Prose specifies sixteen banks per channel")
-    check(lpddr5_groups == 4, "Prose specifies four groups")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    t_rp_str = fmt(t_rp.magnitude, precision=2)
-    t_min_str = fmt(t_min.magnitude, precision=0)
-    t_ck_str = fmt(t_ck.magnitude, precision=2)
-    n_rp_str = fmt_int(n_rp_pb)
-    t_conflict_str = fmt(t_conflict.magnitude, precision=1)
-    data_rate_str = fmt_int(data_rate_mts)
-```
-
 On a shared-die placement, by contrast, a small urgent enforcement read can wait behind a large proposal transfer even when the memory bus is mostly idle over a longer interval. The deadline depends on the traffic already ahead of that read and on whether the controller lets it pass. This queueing delay, which arises when memory and DMA transactions share an interconnect and controller, is the mechanism inside the UMA crossbar trap\index{Crossbar bus and DRAM bank contention}, and its bound depends on transaction size, queue policy, and bank timing.
 
 Each claimant's average demand follows from its transfer size and event rate. On a shared multi-channel LPDDR5 interface, camera DMA streams, weight fetches at the policy rate, the enforcer's reads, drive writes, cache writebacks, and logging together occupy a modest fraction of theoretical peak bandwidth on average. An engineer who inspects only that average concludes that most of the memory bus remains free. Memory crossbar arbiters and DRAM schedulers do not schedule average rates. They arbitrate discrete, bursty transactions, and two workloads with identical average throughput interfere with radically different latency profiles if one streams in small, sporadic packets while the other arrives in long, saturating blocks. The weight transfers that set the memory wall [@wulf1995] of @sec-brain-memory-wall are the long blocks here, and on a shared controller the proposer's throughput limit becomes the permission path's queue.
-
-How long a safety read waits depends on transaction arbitration and DRAM scheduling. An accelerator moving weights in large 262,144-byte tiles generates discrete memory transactions across the internal system interconnect. The example assumes an arbiter that completes each granted burst before serving a different requester.[^fn-axi-burst-limits] Although bus protocols provide quality-of-service (QoS) priority signals (`ARQOS`), commodity memory controllers frequently treat these tags as advisory unless strict hardware priority bypass with bounded preemption latency is explicitly certified in register configurations. Whether an in-flight transfer can delay the urgent read, and whether queued tensor transactions can pass it, depends on the selected interconnect and arbiter. AXI burst limits alone do not establish a service-time or starvation bound.
-
-[^fn-axi-burst-limits]: **AXI4 (Advanced eXtensible Interface 4)**\index{Hardware!AXI4 burst limits}: Arm's AMBA on-chip bus protocol permits incrementing bursts of up to 256 beats and forbids any burst from crossing a 4,096-byte address boundary. At a 16-byte beat, one full burst is exactly one such page, which is why napkin math \ref{nbk-placement-loaded-read} splits a weight tile into one transaction per page. An urgent read that waits for the granted burst to finish, as this example assumes, is a property of the chosen arbiter, not an AXI guarantee.
-
-To see where that service-time bound is decided, every memory request passes through four stages: the requester issues it, the interconnect arbiter grants it a slot, the memory controller queues it, and the target bank serves it. Each DRAM bank holds one open row in its **row buffer**. An LPDDR5 channel has 16 banks, divided into 4 bank groups at the higher data rates, or 8 larger banks, each formed by merging two, in an alternative mode [@steiner2022lpddr5]. A read to the open row (a *row hit*) needs only a column access. A read to a different row of the same bank (a *row conflict*) must first close the open row with a precharge ($\RowPrechargeTime$) and then open the new one with an activation ($\RowActivationDelay$). The memory standard sets a minimum time in nanoseconds for each step, `{python} PlacementDramTiming.t_min_str` ns for both, and the controller can only wait whole cycles of its command clock. At the `{python} PlacementDramTiming.data_rate_str` MT/s data rate of the machine's application SoC, that clock ticks every `{python} PlacementDramTiming.t_ck_str` ns, each step rounds up to `{python} PlacementDramTiming.n_rp_str` cycles, or `{python} PlacementDramTiming.t_rp_str` ns, and a conflict adds `{python} PlacementDramTiming.t_conflict_str` ns [@luo2024ramulator]. Bank-group spacing, refresh, and bus turnaround add further terms, which @sec-appendix-systems-dram treats.
-
-The controller also decides the order of service. Controllers that use **first-ready, first-come-first-served (FR-FCFS)**\index{FR-FCFS scheduling!definition} scheduling serve ready row hits before older requests that need a new row, which maximizes throughput [@rixner2000memory]. A streaming accelerator supplies an unbroken run of row hits across its weight matrices, so an FR-FCFS scheduler can keep passing the safety core's sporadic read until an internal starvation counter expires. Under a FIFO queue that lets no later arrival pass the safety read, the idealized wait is
-$$\MemoryBusQueueDelay = \sum_{k \in \QueuedTransactionSet} \frac{{\QueuedTransactionBytes}_{k}}{\PeakMemoryBandwidth} + \RowConflictCount (\RowPrechargeTime + \RowActivationDelay)$$ {#eq-placement-dram-queuing}
-where $\QueuedTransactionSet$ holds the transactions ahead of the read, ${\QueuedTransactionBytes}_{k}$ is each one's byte count, $\RowConflictCount$ counts changes to a different row within an already active bank, and $\PeakMemoryBandwidth$ is an optimistic service rate. The application SoC achieves that aggregate peak bandwidth across parallel 16-bit LPDDR5 channels, each containing its own sixteen internal banks, so dividing a backlog by $\PeakMemoryBandwidth$ holds only when physical address bits interleave transactions evenly across all channels rather than funneling them into a single channel queue. Arbitration overhead and refresh add to the result. Exceeding the sensing allowance first violates the allocation to that subtask; it does not by itself imply that the whole tick misses its deadline. The worked comparison keeps the sense allocation, declared execution bound, and physical deadline separate.
 
 ```{python}
 #| echo: false
@@ -514,7 +531,7 @@ where $\QueuedTransactionSet$ holds the transactions ahead of the read, ${\Queue
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ THE PERMISSION PATH'S LOADED READ ON A SHARED DIE (REJECTED PLACEMENT)
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-placement-resource-contention, @sec-placement-fallacies-pitfalls
+# │ Context: @sec-placement-resource-contention, @sec-placement-fallacies-pitfalls, @sec-placement-isolation-decisions
 # │
 # │ Goal: Charge a FIFO backlog on shared DRAM to the machine's 40 µs sense
 # │       allowance and 400 µs deadline (less Ch4's 90 µs of blocking and
@@ -541,7 +558,7 @@ where $\QueuedTransactionSet$ holds the transactions ahead of the read, ${\Queue
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import microsecond
-from mlsysim.fmt import fmt_int, fmt_latency, check
+from mlsysim.fmt import fmt, fmt_int, fmt_latency, check
 
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 
@@ -558,6 +575,7 @@ class PlacementLoadedRead:
     # longer by the channel count.
     read = Scenarios.WarehouseSharedDieLoadedRead  # category: illustrative (backlog composition) + datasheet (LPDDR5, AXI4)
     read_1ch = Scenarios.WarehouseSharedDieLoadedReadOneChannel  # category: illustrative (contrast case)
+    transaction_bytes = read.transaction_bytes
     tile_bytes = read.tile_bytes  # category: illustrative (weight tile)
     snapshot_bytes = read.snapshot_bytes  # category: illustrative (encoder, IMU, and evidence-epoch snapshot)
     bandwidth = read.bandwidth  # category: datasheet (application SoC peak DRAM bandwidth)
@@ -586,6 +604,9 @@ class PlacementLoadedRead:
     backlogs_wcet_1ch = result_1ch.backlogs_wcet
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(tile_bytes == 262144, "Prose: a weight tile occupies 262,144 bytes.")
+    check(snapshot_bytes == 4096, "Prose: each sensor snapshot occupies 4,096 bytes.")
+    check(transaction_bytes == 4096, "Prose: the transaction size matches the 4,096-byte AXI boundary.")
     check(result.queued_transactions == 88 and result.tile_transactions == 64, "88 queued transactions, 64 of them from one tile.")
     check(abs(bandwidth.to("GB/s").magnitude - 204.0) < 1e-9, "The application SoC's registry bandwidth is 204 GB/s.")
     check(abs(queue.magnitude - 1.8794) < 5e-4, "360,448 bytes at 204 GB/s plus three 37.5 ns conflicts is 1.879 µs.")
@@ -606,6 +627,8 @@ class PlacementLoadedRead:
     check(round(result_1ch.end_wcet.to(microsecond).magnitude) == 249, "Alt text puts the single-channel endpoint at 249 µs")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tile_bytes_str = fmt_int(tile_bytes)
+    transaction_bytes_str = fmt_int(transaction_bytes)
     sense_str = fmt_latency(sense, unit=microsecond, precision=0)
     sense_us_str = fmt(sense.to(microsecond).magnitude, precision=0)
     compute_after_sense_str = fmt_latency(compute_after_sense, unit=microsecond, precision=0)
@@ -633,6 +656,16 @@ class PlacementLoadedRead:
     backlogs_sense_1ch_str = fmt_int(backlogs_sense_1ch)
     backlogs_wcet_1ch_str = fmt_int(backlogs_wcet_1ch)
 ```
+
+How long a safety read waits depends on transaction arbitration and DRAM scheduling. An accelerator moving weights in large `{python} PlacementLoadedRead.tile_bytes_str`-byte tiles generates discrete memory transactions across the internal system interconnect. The example assumes an arbiter that completes each granted burst before serving a different requester.[^fn-axi-burst-limits] Although bus protocols provide quality-of-service (QoS) priority signals (`ARQOS`), commodity memory controllers frequently treat these tags as advisory unless strict hardware priority bypass with bounded preemption latency is explicitly certified in register configurations. Whether an in-flight transfer can delay the urgent read, and whether queued tensor transactions can pass it, depends on the selected interconnect and arbiter. AXI burst limits alone do not establish a service-time or starvation bound.
+
+[^fn-axi-burst-limits]: **AXI4 (Advanced eXtensible Interface 4)**\index{Hardware!AXI4 burst limits}: Arm's AMBA on-chip bus protocol permits incrementing bursts of up to `{python} PlacementDramTiming.axi_incr_beats_str` beats and forbids any burst from crossing a `{python} PlacementLoadedRead.transaction_bytes_str`-byte address boundary. At a `{python} PlacementDramTiming.beat_bytes_str`-byte beat, one full burst is exactly one such page, which is why napkin math \ref{nbk-placement-loaded-read} splits a weight tile into one transaction per page. An urgent read that waits for the granted burst to finish, as this example assumes, is a property of the chosen arbiter, not an AXI guarantee.
+
+To see where that service-time bound is decided, every memory request passes through four stages: the requester issues it, the interconnect arbiter grants it a slot, the memory controller queues it, and the target bank serves it. Each DRAM bank holds one open row in its **row buffer**. An LPDDR5 channel has `{python} PlacementDramTiming.banks_str` banks, divided into `{python} PlacementDramTiming.groups_str` bank groups at the higher data rates, or `{python} PlacementDramTiming.large_banks_str` larger banks, each formed by merging `{python} PlacementDramTiming.merge_word_str`, in an alternative mode [@steiner2022lpddr5]. A read to the open row (a *row hit*) needs only a column access. A read to a different row of the same bank (a *row conflict*) must first close the open row with a precharge ($\RowPrechargeTime$) and then open the new one with an activation ($\RowActivationDelay$). The memory standard sets a minimum time in nanoseconds for each step, `{python} PlacementDramTiming.t_min_str` ns for both, and the controller can only wait whole cycles of its command clock. At the `{python} PlacementDramTiming.data_rate_str` MT/s data rate of the machine's application SoC, that clock ticks every `{python} PlacementDramTiming.t_ck_str` ns, each step rounds up to `{python} PlacementDramTiming.n_rp_str` cycles, or `{python} PlacementDramTiming.t_rp_str` ns, and a conflict adds `{python} PlacementDramTiming.t_conflict_str` ns [@luo2024ramulator]. Bank-group spacing, refresh, and bus turnaround add further terms, which @sec-appendix-systems-dram treats.
+
+The controller also decides the order of service. Controllers that use **first-ready, first-come-first-served (FR-FCFS)**\index{FR-FCFS scheduling!definition} scheduling serve ready row hits before older requests that need a new row, which maximizes throughput [@rixner2000memory]. A streaming accelerator supplies an unbroken run of row hits across its weight matrices, so an FR-FCFS scheduler can keep passing the safety core's sporadic read until an internal starvation counter expires. Under a FIFO queue that lets no later arrival pass the safety read, the idealized wait is
+$$\MemoryBusQueueDelay = \sum_{k \in \QueuedTransactionSet} \frac{{\QueuedTransactionBytes}_{k}}{\PeakMemoryBandwidth} + \RowConflictCount (\RowPrechargeTime + \RowActivationDelay)$$ {#eq-placement-dram-queuing}
+where $\QueuedTransactionSet$ holds the transactions ahead of the read, ${\QueuedTransactionBytes}_{k}$ is each one's byte count, $\RowConflictCount$ counts changes to a different row within an already active bank, and $\PeakMemoryBandwidth$ is an optimistic service rate. The application SoC achieves that aggregate peak bandwidth across parallel `{python} PlacementDramTiming.channel_bits_str`-bit LPDDR5 channels, each containing its own `{python} PlacementDramTiming.banks_word_str` internal banks, so dividing a backlog by $\PeakMemoryBandwidth$ holds only when physical address bits interleave transactions evenly across all channels rather than funneling them into a single channel queue. Arbitration overhead and refresh add to the result. Exceeding the sensing allowance first violates the allocation to that subtask; it does not by itself imply that the whole tick misses its deadline. The worked comparison keeps the sense allocation, declared execution bound, and physical deadline separate.
 
 ::: {#nbk-placement-loaded-read .callout-notebook title="The backlog budget"}
 
@@ -1300,7 +1333,7 @@ Heat completes the set of couplings, and placing it beside the other two shows h
 
 1. **$10^{-9}\,\text{s}$ (Nanoseconds)**: Simultaneous tensor core switching generates $\PackageInductance \cdot d\ConductorCurrent/d\TimeInstant$ inductive rail collapse, stretching transistor gate delays under the $\VelocitySaturationExponent$-power law within individual clock cycles.
 2. **$10^{-6}\,\text{s}$ (Microseconds)**: AXI4 crossbar arbitration and head-of-line FIFO queueing stall memory reads, as row-buffer precharge and activation penalties ($\RowPrechargeTime + \RowActivationDelay$) of tens of nanoseconds each accumulate across a queue.
-3. **$10^{-4}\text{--}10^{-3}\,\text{s}$ (Sub-milliseconds to milliseconds)**: The protected work itself. Sensor ingestion and the control barrier filter's quadratic program run inside the permission tick, and fieldbus frames (such as EtherCAT) repeat on deterministic 1 ms cycles.
+3. **$10^{-4}\text{--}10^{-3}\,\text{s}$ (Sub-milliseconds to milliseconds)**: The protected work itself. Sensor ingestion and the control barrier filter's quadratic program run inside the permission tick, and fieldbus frames (such as EtherCAT) repeat on deterministic `{python} PlacementMachine.fieldbus_cycle_str` cycles.
 4. **$10^0\text{--}10^1\,\text{s}$ (Seconds)**: Macroscopic silicon die and package heatsink thermal capacitance stores dissipated energy, enforcing governor throttling hysteresis (at least `{python} RejectedPlacementThrottle.t_recov_str` in this scenario) that degrades thousands of control ticks.
 5. **$10^2\text{--}10^4\,\text{s}$ (Minutes to hours)**: Structural chassis thermal mass and battery Joule heating accumulate heat, shifting bay ambient temperature $\AmbientTemperature$ upward and eroding cooling headroom across a multi-hour shift.
 
@@ -1391,7 +1424,7 @@ Suppose a loaded test catches one of these couplings, a tick that exceeds the de
 
 A remedy that does not match the active coupling channel leaves the deadline overrun intact and strands compute capacity. Examples include reserving CPU cores when the stall lives in the DRAM controller queue, and coloring cache sets while miss status holding registers remain shared. A queueing bottleneck requires an enforced bound on service time, a cache capacity conflict requires physical separation of working sets, and a power-supply or clock disturbance requires an isolated fault domain. Trimming proposal demand can recover operating headroom, but only a bound on worst-case residual interference can support a safety claim.
 
-The first remedy is **static reservation**\index{Static reservation},[^fn-time-partitioning-tdma] under which physical workload placement stays the same while the critical path gets dedicated CPU time slices or interconnect slots. Reserving CPU time alone does not bound memory access latency, so the interconnect needs its own service guarantee, such as periodic time-division multiple access (TDMA) slots with fixed transaction beat quotas. The cost is stranded capacity, because memory throughput stays reserved for the safety path even when the enforcer is idle. Had the warehouse mobile manipulator kept its permission path on the SoC, reserving memory-bus slots for sporadic 4,096-byte sensor reads would throttle policy weight streaming across the accelerator even with the robot base parked.
+The first remedy is **static reservation**\index{Static reservation},[^fn-time-partitioning-tdma] under which physical workload placement stays the same while the critical path gets dedicated CPU time slices or interconnect slots. Reserving CPU time alone does not bound memory access latency, so the interconnect needs its own service guarantee, such as periodic time-division multiple access (TDMA) slots with fixed transaction beat quotas. The cost is stranded capacity, because memory throughput stays reserved for the safety path even when the enforcer is idle. Had the warehouse mobile manipulator kept its permission path on the SoC, reserving memory-bus slots for sporadic `{python} PlacementLoadedRead.snapshot_bytes_str`-byte sensor reads would throttle policy weight streaming across the accelerator even with the robot base parked.
 
 When hardware crossbars lack TDMA slot arbitration, system software must bound interconnect demand instead. **Memory-bandwidth regulation**\index{Memory bandwidth regulation!MemGuard} gives each core an access budget per regulation epoch, counts memory transactions with hardware performance counters, and stalls any aggressor core with an interrupt once it spends its quota until the next epoch begins [@yun2013memguard]. Capping how much traffic an aggressor can queue ahead of a critical transaction gives bandwidth regulation a demand bound from which the controller model and service guarantee can bound the queueing multiplier $\InterferenceSlowdownFactor$ of @sec-placement-interference-mechanisms. Throttling reads alone is not enough; defending against writeback-buffer saturation requires charging both reads and dirty-line writebacks against the aggressor's budget [@bechtel2019denial]. On the real-time core itself, the predictable execution model pairs with regulation by splitting each task into an initial memory phase that pulls its working set into private scratchpad memory and an isolated compute phase that touches no shared interconnect resources [@pellizzoni2011predictable]. That two-phase structure matches the boundary contract of @sec-placement-boundary-contract, which performs one bounded read followed by local computation.
 
@@ -1593,7 +1626,7 @@ These remediation pathways determine which computing resources engineers must st
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Literature
 from mlsysim.core.units import millisecond, second, hertz
-from mlsysim.fmt import fmt, fmt_latency, fmt_frequency, check
+from mlsysim.fmt import fmt_int, fmt, fmt_latency, fmt_frequency, check
 
 class PlacementOffload:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1633,10 +1666,13 @@ class PlacementOffload:
     check(t_grasp_fog < t_grasp_local, "Prose says fog planning is faster than local planning")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    rt2_large_params_b_str = fmt_int(rt2_large_params_b)
+    rt2_small_params_b_str = fmt_int(rt2_small_params_b)
     lease_str = fmt_latency(lease, unit=millisecond, precision=0)
     w_renew_str = fmt_latency(w_renew, unit=millisecond, precision=0)
     t_ceiling_str = fmt_latency(t_ceiling, unit=millisecond, precision=1)
     f_rt2_5b_str = fmt_frequency(f_rt2_5b, precision=0)
+    f_rt2_55b_max_str = fmt_frequency(f_rt2_55b_max, precision=0)
     t_step_5b_str = fmt_latency(t_step_5b, unit=millisecond, precision=0)
     t_step_55b_str = fmt_latency(t_step_55b, unit=millisecond, precision=1)
     ratio_renew_str = fmt(ratio_renew, precision=1)
@@ -1648,7 +1684,7 @@ A remote policy queried over factory Wi-Fi or private 5G faces variable delays f
 $$\OffloadTailNetworkTime + \OffloadTailProcessingTime \le \OffloadTransactionWindow,$$ {#eq-placement-offload-window}
 where $\OffloadTransactionWindow$ is the allocation for the network-and-remote-processing interval of a particular transaction. The complete dispatch-to-admission interval must also charge host validation, local deserialization and admission, activation, and tick waiting against the `{python} PlacementOffload.t_ceiling_str` ceiling (napkin math \ref{nbk-placement-transport-budget}). Overlapping requests require enough stage capacity to supply the first renewal on time and sustain the cadence under load. Qualification must measure the end-to-end tail and the gaps between admissions at the required reliability level. Only results that meet the local evidence, state, and deadline checks count toward renewal.
 
-The published RT-2 vision-language-action (VLA) deployment illustrates a throughput limit. In RT-2, large VLA models ran in a multi-TPU data center queried over wireless networks; under real network conditions, the 55-billion-parameter model executed at only 1 to 3 Hz, while the 5-billion-parameter model reached approximately `{python} PlacementOffload.f_rt2_5b_str` [@brohan2023rt2]. At `{python} PlacementOffload.f_rt2_5b_str`, the mean interval between outputs is `{python} PlacementOffload.t_step_5b_str`, `{python} PlacementOffload.ratio_renew_str` times the renewal window, while the 55-billion-parameter model delivers outputs at a mean interval of at least `{python} PlacementOffload.t_step_55b_str`. Neither remote pipeline could sustain lease renewal on the running machine. Because the published study documents overall throughput frequencies rather than separating network latency from remote execution, those rates alone cannot show whether a lower-latency wireless link would close the gap; qualifying any remote lease-renewal pipeline requires profiling the full tail distributions of both components.
+The published RT-2 vision-language-action (VLA) deployment illustrates a throughput limit. In RT-2, large VLA models ran in a multi-TPU data center queried over wireless networks; under real network conditions, the `{python} PlacementOffload.rt2_large_params_b_str`-billion-parameter model executed at only 1 to `{python} PlacementOffload.f_rt2_55b_max_str`, while the `{python} PlacementOffload.rt2_small_params_b_str`-billion-parameter model reached approximately `{python} PlacementOffload.f_rt2_5b_str` [@brohan2023rt2]. At `{python} PlacementOffload.f_rt2_5b_str`, the mean interval between outputs is `{python} PlacementOffload.t_step_5b_str`, approximately `{python} PlacementOffload.ratio_renew_str` times the renewal window, while the `{python} PlacementOffload.rt2_large_params_b_str`-billion-parameter model delivers outputs at a mean interval of at least `{python} PlacementOffload.t_step_55b_str`. Neither remote pipeline could sustain lease renewal on the running machine. Because the published study documents overall throughput frequencies rather than separating network latency from remote execution, those rates alone cannot show whether a lower-latency wireless link would close the gap; qualifying any remote lease-renewal pipeline requires profiling the full tail distributions of both components.
 
 Off-board compute fits workloads that operate above the lease-renewal loop, such as coarse semantic goal selection or second-scale planning, leaving high-frequency action chunk generation to an onboard policy. FogROS2, for example, offloads ROS 2 compute graphs to cloud and fog instances, reducing grasp-planning latency from `{python} PlacementOffload.t_grasp_local_str` on local edge silicon to `{python} PlacementOffload.t_grasp_fog_str` [@ichnowski2023fogros2]. That speedup shortens macro-task completion while leaving high-frequency microcontroller execution untouched. Even for task-level offload, packet loss or complete link disconnection must leave the onboard enforcer and its certified safe-stop routine fully operational, because neither remote offloading nor offline compilation removes the obligation to guarantee timely execution on local silicon.
 
@@ -1684,9 +1720,10 @@ The thermal hangover refuted candidate (b) from a model, but a placement that su
 # │      Scenarios.WarehouseChunkLease; trace percentiles from the illustrative
 # │      Scenarios.WarehouseRejectedPlacementTrace.
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim import *
 from mlsysim.core.units import microsecond, millisecond, millimeter, meter, second
-from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_length, fmt_velocity, check
+from mlsysim.fmt import fmt_math, fmt, fmt_int, fmt_latency, fmt_length, fmt_velocity, check
 
 class PlacementSeparationBudget:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1710,6 +1747,8 @@ class PlacementSeparationBudget:
     warm_max = trace.warm["max"]  # category: illustrative
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    trace_exponent = math.log10(n_ticks)
+    ticks_millions = n_ticks / 1e6
     j_brake = aisle_stop.jerk.to(meter / second**3)
     budget = aisle_stop.result.required_distance.to(millimeter)
     spare = aisle_stop.result.spare.to(millimeter)
@@ -1720,6 +1759,8 @@ class PlacementSeparationBudget:
     trace_h, trace_min, trace_sec = trace.hours_minutes_seconds
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(trace_exponent == 7, "Prose: the trace spans ten to the seventh ticks.")
+    check(ticks_millions == 10, "Prose: the stress trace spans ten million ticks.")
     check(wcet < deadline < tick, "Declared WCET < deadline < tick.")
     check(abs(j_brake.magnitude - 64.0 / 9.0) < 1e-9, "Canon: jerk bound is the reference polynomial's 7.11 m/s^3 peak.")
     check(abs(budget.magnitude - 968.9925) < 5e-3, "Canon: budget at 1.3 m/s is 968.99 mm.")
@@ -1739,6 +1780,8 @@ class PlacementSeparationBudget:
     check(warm_p50 <= warm_p99 <= warm_p999 <= warm_max, "Warm percentiles must be ordered through the reported maximum")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    trace_ticks_math = fmt_math(rf"10^{fmt_int(trace_exponent)}")
+    ticks_millions_str = fmt_int(ticks_millions)
     wcet_str = fmt_latency(wcet, unit=microsecond, precision=0)
     deadline_str = fmt_latency(deadline, unit=microsecond, precision=0)
     tick_str = fmt_latency(tick, unit=millisecond, precision=0)
@@ -1816,11 +1859,11 @@ Because interference compounds across physical, thermal, and architectural domai
 
 The factorial matrix exists to uncover co-runner collisions that escape isolated unit testing. Consider what happens on the rejected shared-die placement when an unexpected obstacle steps into the warehouse aisle. Detecting the obstacle forces the enforcer to execute its cold refusal branch to initiate an emergency stop. Simultaneously, the application processor flags the anomalous visual scene and triggers a high-priority diagnostic core dump over the shared DMA interconnect. If tested in isolation, the refusal branch executes within its latency budget, and diagnostic dumping runs without error. When triggered concurrently, however, the diagnostic DMA burst floods the shared memory controller precisely when the enforcer must fetch its cold refusal instructions from DRAM. The resulting contention spike stalls the enforcer at the exact moment safe physical actuation is most urgent.
 
-To see how empirical traces refute invalid isolation claims, evaluate an illustrative $10^7$-tick stress test of the rejected shared-die configuration (where the enforcer executes on a real-time core cluster within the application SoC). Operating at one tick per `{python} PlacementSeparationBudget.tick_str`, this campaign would run for `{python} PlacementSeparationBudget.trace_s_str`, or `{python} PlacementSeparationBudget.trace_h_str` h `{python} PlacementSeparationBudget.trace_min_str` min `{python} PlacementSeparationBudget.trace_sec_str` s of continuous physical execution, excluding platform setup and reset overheads. Under cold, unloaded conditions, enforcer latency remains well within limits: the trace shows a median $\text{p50} =$ `{python} PlacementSeparationBudget.cold_p50_str`, a 99th percentile $\text{p99} =$ `{python} PlacementSeparationBudget.cold_p99_str`, and a maximum recorded latency of `{python} PlacementSeparationBudget.cold_max_str`. Under warm, heavily contended conditions, however, resource conflicts degrade the tail latency: $\text{p50}$ rises to `{python} PlacementSeparationBudget.warm_p50_str`, $\text{p99}$ climbs to `{python} PlacementSeparationBudget.warm_p99_str`, $\text{p99.9}$ reaches `{python} PlacementSeparationBudget.warm_p999_str`, and the observed maximum spikes to `{python} PlacementSeparationBudget.warm_max_str`.
+To see how empirical traces refute invalid isolation claims, evaluate an illustrative `{python} PlacementSeparationBudget.trace_ticks_math`-tick stress test of the rejected shared-die configuration (where the enforcer executes on a real-time core cluster within the application SoC). Operating at one tick per `{python} PlacementSeparationBudget.tick_str`, this campaign would run for `{python} PlacementSeparationBudget.trace_s_str`, or `{python} PlacementSeparationBudget.trace_h_str` h `{python} PlacementSeparationBudget.trace_min_str` min `{python} PlacementSeparationBudget.trace_sec_str` s of continuous physical execution, excluding platform setup and reset overheads. Under cold, unloaded conditions, enforcer latency remains well within limits: the trace shows a median $\text{p50} =$ `{python} PlacementSeparationBudget.cold_p50_str`, a 99th percentile $\text{p99} =$ `{python} PlacementSeparationBudget.cold_p99_str`, and a maximum recorded latency of `{python} PlacementSeparationBudget.cold_max_str`. Under warm, heavily contended conditions, however, resource conflicts degrade the tail latency: $\text{p50}$ rises to `{python} PlacementSeparationBudget.warm_p50_str`, $\text{p99}$ climbs to `{python} PlacementSeparationBudget.warm_p99_str`, $\text{p99.9}$ reaches `{python} PlacementSeparationBudget.warm_p999_str`, and the observed maximum spikes to `{python} PlacementSeparationBudget.warm_max_str`.
 
 Because the loaded $\text{p99}$ alone exceeds the declared isolated bound $\PermissionTickWcet =$ `{python} PlacementSeparationBudget.wcet_str`, the trace invalidates the joint claim that the isolated baseline is bounded and proposal-side interference is zero. The overrun alone does not distinguish an underestimated baseline from interference; attributing it to interference requires independently justifying the baseline. Once the `{python} PlacementMachine.b_plus_i_str` of local blocking and RTOS task interference is charged, the loaded 99th percentile also pushes the response beyond the enforcer deadline $\EnforcerDeadline =$ `{python} PlacementSeparationBudget.deadline_str`. A loaded trace of this shape would reach the verdict that the thermal analysis of @sec-placement-thermal-timing-coupling reached from a model, without relying on that model, and the verdict would stand even if the model were wrong. The percentiles here are illustrative; the point is that a real trace on the target, not an argument, is what can refute a placement.
 
-Even if a 10-million-tick stress trace records zero deadline violations, that outcome demonstrates only that interference remained bounded across the specific microarchitectural states generated during the test. A qualification report must document the full latency distribution, observed maximums, total sample counts, and test durations, while explicitly listing all unexercised physical conditions, such as long-term power delivery degradation, transient electromagnetic interference, and silicon aging.[^fn-transistor-aging-guardband] When an empirical contention test fails, the engineering team must re-evaluate its architecture: partition memory channels, implement strict arbiter bandwidth caps, restrict proposal workload concurrency, or relocate the enforcer to physically isolated silicon. Conversely, when a campaign passes, it provides empirical evidence that supports the analytical model within the tested parameters, without mistaking a finite empirical sample for an absolute mathematical proof.
+Even if a `{python} PlacementSeparationBudget.ticks_millions_str`-million-tick stress trace records zero deadline violations, that outcome demonstrates only that interference remained bounded across the specific microarchitectural states generated during the test. A qualification report must document the full latency distribution, observed maximums, total sample counts, and test durations, while explicitly listing all unexercised physical conditions, such as long-term power delivery degradation, transient electromagnetic interference, and silicon aging.[^fn-transistor-aging-guardband] When an empirical contention test fails, the engineering team must re-evaluate its architecture: partition memory channels, implement strict arbiter bandwidth caps, restrict proposal workload concurrency, or relocate the enforcer to physically isolated silicon. Conversely, when a campaign passes, it provides empirical evidence that supports the analytical model within the tested parameters, without mistaking a finite empirical sample for an absolute mathematical proof.
 
 [^fn-transistor-aging-guardband]: **Transistor Aging (BTI and HCI)**\index{Silicon aging!timing margins}: Bias temperature instability (BTI) and hot-carrier injection (HCI) gradually increase transistor threshold voltages over operational lifetimes. This shift degrades switching speeds across logic gates, an impairment exacerbated during transient voltage droops. Because engineers cannot measure multi-year degradation on fresh silicon, production designs incorporate explicit end-of-life timing guardbands. A physical stress campaign on new development boards cannot certify silicon against aging; the placement qualification record must formally log aging as an analytically budgeted, rather than empirically measured, condition.
 
@@ -1873,7 +1916,7 @@ For the warehouse mobile manipulator, the header records the nominal `{python} P
 
 The external test report inventories all shared silicon and platform resources: memory channels, cache partitions, DMA engines, and power rails, alongside every competing bus master. For each resource, the report documents the hardware arbitration configuration and the resulting contention latency. For the safety permission rail, it records the selected `{python} PlacementMachine.rail_holdup_str` hold-up time and its pending qualification by a supply-loss fault-injection campaign. The report also defines the electrical isolation boundary by enumerating allowable rail claimants, restricting access strictly to the microcontroller, the gate-drive logic, and the spring-applied brake release coils, while entirely excluding unverified proposal-side compute loads.
 
-Any contention measurement is meaningful only in the context of its exact operating state. The test report therefore qualifies each latency distribution with cryptographic hashes of the active neural model and system firmware, DVFS policies, enclosure thermal interface materials, ambient and junction temperatures, power rail voltages, interconnect arbitration weights, synthetic traffic generation profiles, sensor sampling rates, measurement instrumentation calibration, sample counts, and total test duration. The report records these parameters alongside full latency histograms and explicit enumerations of unexercised operational states, while the fixed header exposes only the scalar maxima for fast verification. For example, the $10^7$-tick trace evaluated in @sec-placement-testing-separation spans only `{python} PlacementSeparationBudget.trace_h_str` h `{python} PlacementSeparationBudget.trace_min_str` min `{python} PlacementSeparationBudget.trace_sec_str` s of operation on one machine under the assumed conditions. The illustrative maximum exceeds the timing bound, but the trace does not exclude rare multi-contender collisions or provide a statistical bound across an entire production fleet.
+Any contention measurement is meaningful only in the context of its exact operating state. The test report therefore qualifies each latency distribution with cryptographic hashes of the active neural model and system firmware, DVFS policies, enclosure thermal interface materials, ambient and junction temperatures, power rail voltages, interconnect arbitration weights, synthetic traffic generation profiles, sensor sampling rates, measurement instrumentation calibration, sample counts, and total test duration. The report records these parameters alongside full latency histograms and explicit enumerations of unexercised operational states, while the fixed header exposes only the scalar maxima for fast verification. For example, the `{python} PlacementSeparationBudget.trace_ticks_math`-tick trace evaluated in @sec-placement-testing-separation spans only `{python} PlacementSeparationBudget.trace_h_str` h `{python} PlacementSeparationBudget.trace_min_str` min `{python} PlacementSeparationBudget.trace_sec_str` s of operation on one machine under the assumed conditions. The illustrative maximum exceeds the timing bound, but the trace does not exclude rare multi-contender collisions or provide a statistical bound across an entire production fleet.
 
 Every placement record entry requires a predeclared falsification criterion formulated before executing hardware tests. This criterion defines the physical boundary that constitutes architectural failure, such as any safety enforcement cycle exceeding the declared `{python} PlacementMachine.wcet_str` worst case during concurrent neural accelerator bursts and DMA transfers\index{DMA}. The record documents the empirical execution distribution against this criterion and registers whether the isolation hypothesis survived or failed. When contention violates the latency budget and forces an architectural revision, the record details the specific mitigation deployed, such as configuring bandwidth throttling on the neural accelerator memory bus. The test entry must also explicitly report boundary conditions left unexercised during the test run, such as operating temperatures above the `{python} RejectedPlacementThrottle.t_ambient_str` $^{\circ}\text{C}$ bay ambient, multi-bit error injection in tightly coupled memory, or cascading sensor transceiver failures.
 

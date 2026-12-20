@@ -547,7 +547,7 @@ Causal attribution is narrower than the execution record, because an audit log e
 # │       values, not measurements (Scenarios.CheckedWindowBlameSearch).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import fmt_math
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_qty, fmt_word
 
 class CreditSearch:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -569,6 +569,8 @@ class CreditSearch:
     check(18 * minute < search_time < 22 * minute, f"Window search should take about twenty minutes, got {search_time}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    branch_word_str = fmt_word(branch)
+    window_word_str = fmt_word(window)
     full_paths_math = fmt_math(rf"{branch}^{{{horizon}}} \approx 10^{{{full_exp}}}")
     window_paths_str = fmt_int(window_paths)
     window_paths_math = fmt_math(rf"{branch}^{{{window}}} = {window_paths_str}")
@@ -582,9 +584,9 @@ A second attribution problem arises inside long trajectories, which this inciden
 ↩ Replaying a recorded run to its first divergence point is established in @sec-vol3-persistence-non-determinism.
 :::
 
-Showing which step was *responsible*, meaning that a different choice there would have passed, is a counterfactual problem whose search space spans every untaken branch. That counterfactual search space grows as the branching factor raised to the task horizon $\TurnHorizon$, the same exponent that drives the reliability decay of @eq-vol3-horizon-compounding. It is the credit-assignment problem of @sec-vol3-rlvr-baselines-credit seen from the debugging side, with one terminal verdict and every turn a candidate for blame.\index{Credit assignment!trajectory attribution} With an illustrative four candidate actions per step over a fifty-step task, that space spans `{python} CreditSearch.full_paths_math` paths, far beyond any practical replay budget.
+Showing which step was *responsible*, meaning that a different choice there would have passed, is a counterfactual problem whose search space spans every untaken branch. That counterfactual search space grows as the branching factor raised to the task horizon $\TurnHorizon$, the same exponent that drives the reliability decay of @eq-vol3-horizon-compounding. It is the credit-assignment problem of @sec-vol3-rlvr-baselines-credit seen from the debugging side, with one terminal verdict and every turn a candidate for blame.\index{Credit assignment!trajectory attribution} With an illustrative `{python} CreditSearch.branch_word_str` candidate actions per step over a fifty-step task, that space spans `{python} CreditSearch.full_paths_math` paths, far beyond any practical replay budget.
 
-Passing checks every five steps can change this arithmetic. If check coverage establishes that the defect occurred after the last passing check, and the window's state is isolated and safely restorable, the search covers a single five-step window of `{python} CreditSearch.window_paths_math` alternatives, about `{python} CreditSearch.search_min_str` minutes of replay at `{python} CreditSearch.t_check_str` per check. Without those two conditions, the investigation must keep earlier steps and external changes as possible causes.
+Passing checks every `{python} CreditSearch.window_word_str` steps can change this arithmetic. If check coverage establishes that the defect occurred after the last passing check, and the window's state is isolated and safely restorable, the search covers a single `{python} CreditSearch.window_word_str`-step window of `{python} CreditSearch.window_paths_math` alternatives, about `{python} CreditSearch.search_min_str` minutes of replay at `{python} CreditSearch.t_check_str` per check. Without those two conditions, the investigation must keep earlier steps and external changes as possible causes.
 
 That restorability condition often fails even within digital systems, the scope of this book, which routinely produce effects that cannot be restored: spent compute and API budgets, third-party financial transactions, messages sent to people, and credentials leaked to external logs. Physical actuation adds sensing, kinematics, continuous dynamics, and hard real-time deadlines, which lie beyond this book's scope. Software agents are nonetheless not confined to reversible simulation. Both kinds of system act across the causal boundary into a world whose state cannot be rolled back by terminating a process, and in both the engineer must catalog what state can be observed, what actions can be controlled, what effects can be restored, and which residual risks escalate to an accountable human principal.
 
@@ -625,7 +627,7 @@ Accepting an automated remediation safely depends on keeping four concerns apart
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_ratio
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_ratio, fmt_word
 
 class FallacyPrices:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -645,11 +647,16 @@ class FallacyPrices:
     p_any_violation = residual.trajectory_violation
     violating_per_day = residual.violating_per_day
     invalid_share = passing.result.posterior
+    invalid_denominator = 1 / invalid_share
     widen = window.interval_widening
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.04 < p_any_violation < 0.06, "About one trajectory in twenty carries a violating proposal")
     check(400 < violating_per_day < 600, "Hundreds of trajectories with a violating proposal per day")
+    check(passing.defect_rate == 0.70, "Prose: seventy percent of candidates are invalid before checking")
+    check(math.isclose(alpha_fa, 0.05, rel_tol=1e-9), "Prose: the verifier passes five percent of invalid proposals")
+    check(math.isclose(beta_miss, 0.10, rel_tol=1e-9), "Prose: the verifier misses ten percent of valid proposals")
+    check(math.isclose(invalid_share, 0.11475409836065571), "Prose: about one in nine passing candidates is invalid")
     check(0.10 < invalid_share < 0.13, "Roughly one passing candidate in nine is invalid")
     check(abs(widen - math.sqrt(2)) < 1e-12, "Halving the window widens the interval by sqrt(2)")
     check(round(100 * p_valid) == 30, "Prose: candidate bar starts with thirty percent valid")
@@ -664,6 +671,8 @@ class FallacyPrices:
     p_valid_pct_str = fmt_percent(p_valid, precision=0, style="prose")
     alpha_fa_pct_str = fmt_percent(alpha_fa, precision=0, style="prose")
     beta_miss_pct_str = fmt_percent(beta_miss, precision=0, style="prose")
+    defect_rate_pct_str = fmt_percent(passing.defect_rate, precision=0, style="prose")
+    invalid_denominator_word_str = fmt_word(round(invalid_denominator))  # Caption says "about one in".
     invalid_share_pct_str = fmt_percent(invalid_share, precision=1, style="prose")
     widen_str = fmt_ratio(widen, precision=2)
 ```
@@ -680,7 +689,7 @@ Deploying a more capable model improves diagnostic accuracy and produces fewer m
 ::: {.column-margin}
 ![](images/svg/vol3_conclusion_passing_set.svg){width="100%" fig-alt="Two stacked vertical bars on the same 0 to 100 percent height, joined by an arrow labeled check, with a top key showing diagonally hatched red for invalid and solid green for valid. The left bar, Candidates, is 70 percent red (invalid) with diagonal hatching over 30 percent green (valid). The right bar, Passing set, has a thin hatched red top segment labeled 11.5 percent invalid over a large green valid remainder."}
 
-*An accurate check shrinks the invalid share from 70 percent to about one in nine, not to zero.*
+*An accurate check shrinks the invalid share from `{python} FallacyPrices.defect_rate_pct_str` to about one in `{python} FallacyPrices.invalid_denominator_word_str`, not to zero.*
 :::
 
 Observing acceptable service latency does not prove that an approved operation occurred, because external traffic might have simply subsided. Conversely, confirming that a configuration change took effect does not guarantee that the service has returned to healthy operation. A valid completion certificate, such as the acceptance record, must assemble evidence of both correct execution and restored service behavior, alongside all mandatory policy checks. Passing a check is also weaker assurance than the check's accuracy suggests, because under verifier precision (@eq-vol3-verifier-precision) the base rate dominates. If only `{python} FallacyPrices.p_valid_pct_str` of proposed candidate actions are valid, a verifier that misses `{python} FallacyPrices.beta_miss_pct_str` of valid proposals while mistakenly passing `{python} FallacyPrices.alpha_fa_pct_str` of invalid ones still leaves `{python} FallacyPrices.invalid_share_pct_str` of its passing set invalid. That base-rate effect is the verification asymmetry (principle \ref{pri-vol3-verification-asymmetry}) in numbers; high nominal accuracy does not ensure correctness when candidate quality is low. A defensible safety case therefore documents the scope and blind spots of each check and assigns an owner to any residual monitoring.

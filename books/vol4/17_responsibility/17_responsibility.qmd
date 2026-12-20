@@ -106,6 +106,8 @@ class CruiseRecord:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(d_drag_m.magnitude - 6.096) < 1e-3, "20 ft is 6.1 m")
     check(abs(v_drag_ms.magnitude - 3.442) < 1e-3, "7.7 mph is 3.4 m/s")
+    check(PENALTIES.others["NHTSA"] == 1_500_000, "Prose: NHTSA imposed a $1.5 million penalty")
+    check(PENALTIES.others["DOJ"] == 500_000, "Prose: the DOJ fine was $500,000")
     check(cpuc_penalty == cpuc_penalty_reported, "15 days at the daily maximum reproduces the stated CPUC penalty")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -114,6 +116,8 @@ class CruiseRecord:
     v_drag_str = fmt_velocity(v_drag, unit=mph, precision=1)
     days_withheld_str = fmt_int(days_withheld)
     cpuc_daily_usd_str = fmt_usd(cpuc_daily_max)
+    nhtsa_penalty_usd_str = fmt_usd(PENALTIES.others["NHTSA"], scale="million", precision=1)
+    doj_fine_usd_str = fmt_usd(PENALTIES.others["DOJ"])
     cpuc_penalty_usd_str = fmt_usd(cpuc_penalty)
 ```
 
@@ -153,7 +157,7 @@ Responsibility for a physical machine therefore has to be engineered like any ot
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import meter, second
-from mlsysim.fmt import fmt, fmt_int, fmt_velocity, fmt_percent, fmt_math, check
+from mlsysim.fmt import fmt, fmt_int, fmt_velocity, fmt_percent, fmt_math, fmt_word, check
 
 class DecisionChain:
     """Completeness of a chain of independently kept decision records."""
@@ -171,6 +175,7 @@ class DecisionChain:
     c_poor = CHAIN.completeness(p_poor)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(k_links == 6, "Prose: six decisions underlie the admitted command")
     check(abs(c_good - 0.9415) < 5e-4, "six links at 0.99 resolve 94 percent of the time")
     check(abs(c_mid - 0.7351) < 5e-4, "six links at 0.95 resolve 74 percent of the time")
     check(abs(c_poor - 0.5314) < 5e-4, "six links at 0.90 resolve 53 percent of the time")
@@ -179,6 +184,7 @@ class DecisionChain:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_aisle_str = fmt_velocity(v_aisle, unit=meter / second, precision=1)
+    k_links_word_str = fmt_word(k_links)
     k_links_str = fmt_int(k_links)
     p_good_str = fmt(p_good, precision=2)
     p_mid_str = fmt(p_mid, precision=2)
@@ -189,7 +195,7 @@ class DecisionChain:
     chain_good_math = fmt_math(f"{p_good:.2f}^{{{k_links}}} = {c_good:.2f}")
 ```
 
-Consider one command the enforcer admitted in the aisle: a base velocity of `{python} DecisionChain.v_aisle_str` toward a rack end. The enforcement record shows that it passed the stopping check at that tick, under the thresholds in force, yet behind that single log line stand at least six decisions made by different people at different times. Four of them leave traces in the engineering records built in earlier chapters. The learning team trained and approved the policy weights that proposed the command. The safety engineering team built and signed the enforcer and its thresholds. The intervention design and the remote assistant on shift set the authority state at that tick. The lead systems adjudicator signed the operating envelope into the release manifest, including the aisle speed and the floor-friction premise beneath it. The other two decisions govern the site rather than the machine: facility management wrote the crossing rule that lets people enter the aisle only at marked points, while operations decided how many machines one remote assistant would serve. @Fig-17-decision-chain draws the six links and the record, if any, that holds each one.
+Consider one command the enforcer admitted in the aisle: a base velocity of `{python} DecisionChain.v_aisle_str` toward a rack end. The enforcement record shows that it passed the stopping check at that tick, under the thresholds in force, yet behind that single log line stand at least `{python} DecisionChain.k_links_word_str` decisions made by different people at different times. Four of them leave traces in the engineering records built in earlier chapters. The learning team trained and approved the policy weights that proposed the command. The safety engineering team built and signed the enforcer and its thresholds. The intervention design and the remote assistant on shift set the authority state at that tick. The lead systems adjudicator signed the operating envelope into the release manifest, including the aisle speed and the floor-friction premise beneath it. The other two decisions govern the site rather than the machine: facility management wrote the crossing rule that lets people enter the aisle only at marked points, while operations decided how many machines one remote assistant would serve. @Fig-17-decision-chain draws the `{python} DecisionChain.k_links_word_str` links and the record, if any, that holds each one.
 
 ::: {.column-margin .margin-pointer}
 ↩ The lead systems adjudicator, whose signature binds the release verdict to a named person, is established in @sec-release-three-verdicts.
@@ -450,7 +456,7 @@ A warehouse has no public permit office, yet the same ladder governs its floor. 
 import math
 from mlsysim import *
 from mlsysim.core.units import hour, day
-from mlsysim.fmt import fmt, fmt_int, check
+from mlsysim.fmt import fmt, fmt_int, fmt_math, fmt_percent, fmt_word, check
 
 class StageExit:
     """Failure-free exposure needed to leave the supervised stage."""
@@ -463,15 +469,30 @@ class StageExit:
     hours_per_day = STAGE.hours_per_day  # category: illustrative (two shifts)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    tail = 1 - confidence
+    intervals = STAGE.ln_inv_alpha
+    target_hours = 1 / rate_target.to(1 / hour).magnitude
     t_required = STAGE.exposure(rate_target)
     days_required = STAGE.calendar_days(rate_target)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(confidence == 0.95, "Prose: stage exit requires 95 percent confidence")
+    check(math.isclose(tail, 0.05), "Prose: the zero-event tail probability is 0.05")
+    check(math.isclose(intervals, 2.99573227355399), "Prose: exposure spans nearly three target intervals")
+    check(target_hours == 1000, "Target mean interval must be 1,000 operating hours")
+    check(
+        math.isclose(intervals, (t_required * rate_target).to("").magnitude, rel_tol=1e-12),
+        "Stage exposure times target rate must equal the registry multiplier",
+    )
     check(abs(t_required.magnitude - 2995.7) < 0.1, "about 3,000 failure-free hours at 95 percent")
     check(abs(days_required.magnitude - 18.72) < 0.01, "ten machines on two shifts need about 19 days")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    rate_str = fmt_int(round(1 / rate_target.to(1 / hour).magnitude))
+    confidence_pct_str = fmt_percent(confidence, precision=0, style="prose")
+    tail_str = fmt(tail, precision=2)
+    exposure_math = fmt_math(rf"\ln(1/{tail_str})")
+    intervals_word_str = fmt_word(math.ceil(intervals))  # nearly three
+    rate_str = fmt_int(target_hours)
     t_required_str = fmt_int(t_required.magnitude)
     n_machines_str = fmt_int(n_machines)
     hours_per_day_str = fmt_int(hours_per_day.to(hour / day).magnitude)
@@ -484,13 +505,13 @@ A stage is left on evidence, not on a calendar date, and the evidence a lower st
 ↩ Interventions that end a trial before its outcome is known, and how they are counted, are established in @sec-evaluation-closed-loop-survival.
 :::
 
-The exposure arithmetic sets how long a stage must run. Under the zero-failure Poisson exposure bound of @sec-evaluation-limits, ruling out an intervention rate at 95 percent confidence with zero observed events requires an exposure of $\ln(1/0.05)$, or nearly three times the target mean interval between interventions. Claiming fewer than one safety-relevant intervention per `{python} StageExit.rate_str` operating hours after observing none therefore requires the machines to accumulate about `{python} StageExit.t_required_str` failure-free operating hours. A fleet of `{python} StageExit.n_machines_str` machines running `{python} StageExit.hours_per_day_str` hours a day reaches that in `{python} StageExit.days_required_str` days. Those hours support the claim only for the configuration that ran them. A new policy, a new enforcer build, or a new site layout starts its own count, because the evidence belongs to a configuration, and so does the stage it supports.
+The exposure arithmetic sets how long a stage must run. Under the zero-failure Poisson exposure bound of @sec-evaluation-limits, ruling out an intervention rate at `{python} StageExit.confidence_pct_str` confidence with zero observed events requires an exposure of `{python} StageExit.exposure_math`, or nearly `{python} StageExit.intervals_word_str` times the target mean interval between interventions. Claiming fewer than one safety-relevant intervention per `{python} StageExit.rate_str` operating hours after observing none therefore requires the machines to accumulate about `{python} StageExit.t_required_str` failure-free operating hours. A fleet of `{python} StageExit.n_machines_str` machines running `{python} StageExit.hours_per_day_str` hours a day reaches that in `{python} StageExit.days_required_str` days. Those hours support the claim only for the configuration that ran them. A new policy, a new enforcer build, or a new site layout starts its own count, because the evidence belongs to a configuration, and so does the stage it supports.
 
 ### Withdrawal and disclosure {#sec-responsibility-revocation}
 
 Permission is withdrawn the way it is granted, one stage at a time. The DMV's October 2023 order suspended Cruise's driverless testing and deployment permits but left in place its permit to test with a safety driver [@cadmv2023cruise], stepping the company back down the ladder rather than off it. The grounds the DMV cited show what a permit protects. One was that the vehicles were not safe for public operation, a finding about the motion. Another was that the company had misrepresented information related to the safety of its technology, a finding about the record.
 
-The regulatory fines that followed were for the record. The CPUC counted the `{python} CruiseRecord.days_withheld_str` days in which it lacked a full account, applied its daily maximum of `{python} CruiseRecord.cpuc_daily_usd_str` to each, and fined Cruise `{python} CruiseRecord.cpuc_penalty_usd_str` [@cpuc2024cruisedecision]. In September 2024, NHTSA imposed a consent order with a \$1.5 million penalty for crash reports that omitted the dragging [@nhtsa2024cruiseconsent]. In November 2024, Cruise entered a deferred prosecution agreement and paid a \$500,000 criminal fine for submitting a false record to influence the federal investigation [@doj2024cruise]. Regulators withdrew authority from the company because of what its vehicle did and because of what the company did not tell them about it.
+The regulatory fines that followed were for the record. The CPUC counted the `{python} CruiseRecord.days_withheld_str` days in which it lacked a full account, applied its daily maximum of `{python} CruiseRecord.cpuc_daily_usd_str` to each, and fined Cruise `{python} CruiseRecord.cpuc_penalty_usd_str` [@cpuc2024cruisedecision]. In September 2024, NHTSA imposed a consent order with a `{python} CruiseRecord.nhtsa_penalty_usd_str` penalty for crash reports that omitted the dragging [@nhtsa2024cruiseconsent]. In November 2024, Cruise entered a deferred prosecution agreement and paid a `{python} CruiseRecord.doj_fine_usd_str` criminal fine for submitting a false record to influence the federal investigation [@doj2024cruise]. Regulators withdrew authority from the company because of what its vehicle did and because of what the company did not tell them about it.
 
 The **incident disclosure duty**\index{Incident disclosure duty!definition} is the obligation, attached to an operating permit, to report an incident completely and on time to the parties the permit names. It is a decision with an owner like any other: someone decides what an incident report contains, someone signs it, and someone decides when a record has been withheld long enough to break the permit. The permit block of the approval record therefore lists, for each stage, the regulator or grantor, the configuration the stage covers, the reporting duties with their deadlines, and a disclosure log of every report sent, with its author and the evidence attached. A release manifest that binds raw traces to the configuration that produced them, and that an assessor can open, is the engineering half of that duty. The disclosure log is the other half, because it shows what was actually sent, to whom, and when. Once a machine enters an open-floor stage among coworkers or pedestrians, however, its safety case rests on a sensor premise that aggregate stage-exit hours can hide: whether its detectors see every group of people in its path equally well.
 
@@ -789,6 +810,8 @@ class SubgroupIntervals:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_total_str = fmt_int(n_total)
+    coverage_pct_str = fmt_percent(SAMPLE.confidence, precision=0, style="prose")
+    difference_confidence_pct_str = fmt_percent(1 - alpha, precision=0, style="prose")
     share_small_pct_str = fmt_percent(share_small, precision=0, style="prose")
     n_small_str, n_large_str = fmt_int(n_small), fmt_int(n_large)
     recall_str = fmt(recall, precision=2)
@@ -804,13 +827,13 @@ class SubgroupIntervals:
     share_needed_pct_str = fmt_percent(round(share_needed, 2), precision=0, style="prose")  # whole percent
 ```
 
-A detection gap can be managed only if it can be measured, and measuring it per group takes more data than measuring it overall. Suppose an evaluation set holds `{python} SubgroupIntervals.n_total_str` people, of whom `{python} SubgroupIntervals.share_small_pct_str` belong to a smaller group, `{python} SubgroupIntervals.n_small_str` people, and the detector finds `{python} SubgroupIntervals.recall_str` of both groups. The exact 95 percent interval for the larger group runs from `{python} SubgroupIntervals.lo_l_str` to `{python} SubgroupIntervals.hi_l_str`. For the smaller group it runs from `{python} SubgroupIntervals.lo_s_str` to `{python} SubgroupIntervals.hi_s_str`, about `{python} SubgroupIntervals.width_ratio_mult_str` wider, too wide to tell a detection rate of `{python} SubgroupIntervals.p_a_str` from one of `{python} SubgroupIntervals.p_b_str`. Pooling the two groups leaves the observed detection rate unchanged but hides the greater uncertainty in the smaller group's estimate.
+A detection gap can be managed only if it can be measured, and measuring it per group takes more data than measuring it overall. Suppose an evaluation set holds `{python} SubgroupIntervals.n_total_str` people, of whom `{python} SubgroupIntervals.share_small_pct_str` belong to a smaller group, `{python} SubgroupIntervals.n_small_str` people, and the detector finds `{python} SubgroupIntervals.recall_str` of both groups. The exact `{python} SubgroupIntervals.coverage_pct_str` interval for the larger group runs from `{python} SubgroupIntervals.lo_l_str` to `{python} SubgroupIntervals.hi_l_str`. For the smaller group it runs from `{python} SubgroupIntervals.lo_s_str` to `{python} SubgroupIntervals.hi_s_str`, about `{python} SubgroupIntervals.width_ratio_mult_str` wider, too wide to tell a detection rate of `{python} SubgroupIntervals.p_a_str` from one of `{python} SubgroupIntervals.p_b_str`. Pooling the two groups leaves the observed detection rate unchanged but hides the greater uncertainty in the smaller group's estimate.
 
 ::: {.column-margin .margin-pointer}
 ↩ The exact binomial bound, and why a few observed failures drop it sharply, are established in @sec-evaluation-bounds-with-failures.
 :::
 
-Telling a detection rate of `{python} SubgroupIntervals.p_a_str` from one of `{python} SubgroupIntervals.p_b_str` at a two-sided significance level $\HypothesisTestSignificanceLevel =$ `{python} SubgroupIntervals.alpha_str` with `{python} SubgroupIntervals.power_pct_str` statistical power (an `{python} SubgroupIntervals.power_pct_str` probability, when a gap of that size is real, that a two-sided 95 percent confidence interval for the difference excludes zero) takes about `{python} SubgroupIntervals.n_needed_str` people in each group, about `{python} SubgroupIntervals.share_needed_pct_str` of the whole evaluation set for every group the evaluation must resolve. A group that makes up a few percent of the people a site employs will not reach that count by chance; the evaluation has to recruit it deliberately. The same arithmetic sets the sample size per group needed to detect that gap in the field and helps determine how long monitoring must run, and it is why the sample size for each group belongs in the plan before data collection begins, not in the report after it.
+Telling a detection rate of `{python} SubgroupIntervals.p_a_str` from one of `{python} SubgroupIntervals.p_b_str` at a two-sided significance level $\HypothesisTestSignificanceLevel =$ `{python} SubgroupIntervals.alpha_str` with `{python} SubgroupIntervals.power_pct_str` statistical power (an `{python} SubgroupIntervals.power_pct_str` probability, when a gap of that size is real, that a two-sided `{python} SubgroupIntervals.difference_confidence_pct_str` confidence interval for the difference excludes zero) takes about `{python} SubgroupIntervals.n_needed_str` people in each group, about `{python} SubgroupIntervals.share_needed_pct_str` of the whole evaluation set for every group the evaluation must resolve. A group that makes up a few percent of the people a site employs will not reach that count by chance; the evaluation has to recruit it deliberately. The same arithmetic sets the sample size per group needed to detect that gap in the field and helps determine how long monitoring must run, and it is why the sample size for each group belongs in the plan before data collection begins, not in the report after it.
 
 ::: {.column-margin .margin-pointer}
 ↩ Sizing a two-proportion comparison by statistical power (whose arcsine formula agrees with the pooled normal approximation used here to within about `{python} SubgroupIntervals.relative_gap_pct_str` on this gap) is established in @sec-evaluation-policy-comparison.
@@ -1007,7 +1030,7 @@ The declarations of @sec-release-recorded-people are where the line is drawn. A 
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import hour, minute, day
-from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_percent, check
+from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_percent, fmt_word, check
 
 class ShiftedLabor:
     """Human hours a 20-machine fleet moves into rescue, sweeping, and monitoring."""
@@ -1019,6 +1042,7 @@ class ShiftedLabor:
     day_hours = LABOR.operating_day  # category: illustrative (two shifts of operation)
     sweeps_per_day = LABOR.sweeps  # category: illustrative (inspections of the restricted corridors)
     t_sweep = LABOR.sweep_time  # category: illustrative (one corridor sweep)
+    shift_threshold = 2  # scenario assumption: compare daily labor with two full shifts
     shift = LABOR.shift  # category: illustrative (one full-time shift)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -1033,7 +1057,7 @@ class ShiftedLabor:
     check(abs(assist_h.magnitude - 8.0) < 1e-9, "8 h of the assistant's day are spent on requests")
     check(abs(sweep_h.magnitude - 1.3333) < 1e-3, "sweeps take 1.3 h a day")
     check(abs(total_h.magnitude - 17.3333) < 1e-3, "17.3 person-hours a day in all")
-    check(2.0 < shifts < 2.3, "a little over two full-time shifts")
+    check(shift_threshold == 2 and shift_threshold < shifts < 2.3, "Prose: daily work exceeds two full-time shifts")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_machines_str = fmt_int(n_machines)
@@ -1046,6 +1070,7 @@ class ShiftedLabor:
     sweep_h_str = fmt_latency(sweep_h, unit=hour, precision=1)
     monitor_h_str = fmt_latency(monitor_h, unit=hour, precision=0)
     total_h_str = fmt(total_h.to(hour).magnitude, precision=1)
+    threshold_word_str = fmt_word(shift_threshold)
     shifts_str = fmt(shifts, precision=1)
 ```
 
@@ -1066,7 +1091,7 @@ Automating a task does not remove the labor the task needs. It moves that labor 
 
 **Math**: The assistant must be staffed for all `{python} ShiftedLabor.monitor_h_str` of operation, of which `{python} ShiftedLabor.assist_h_str` go to requests and `{python} ShiftedLabor.idle_h_str` to watching and waiting. Sweeps add `{python} ShiftedLabor.sweep_h_str`. The fleet creates `{python} ShiftedLabor.total_h_str` person-hours of work a day, about `{python} ShiftedLabor.shifts_str` full-time shifts.
 
-**Result**: The fleet needs more than two people's working days of human labor every day it runs, before counting maintenance, charging, or the collection of new demonstrations.
+**Result**: The fleet needs more than `{python} ShiftedLabor.threshold_word_str` people's working days of human labor every day it runs, before counting maintenance, charging, or the collection of new demonstrations.
 
 **Systems insight**: The waiting hours are labor too. A person paid to watch a console for half a shift on average, ready to act within seconds, does a job that monitoring research has long shown people perform poorly [@bainbridge1983ironies], and the design that creates the job owns its conditions.
 

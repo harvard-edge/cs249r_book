@@ -485,7 +485,7 @@ Classical checkpointing models address a harsher failure regime: one where a cra
 import math
 from mlsysim import Scenarios
 from mlsysim.physics.reliability import calc_checkpoint_waste
-from mlsysim.fmt import fmt_int, fmt_percent, check
+from mlsysim.fmt import fmt_int, fmt_percent, fmt_word, check
 
 class YoungInterval:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -493,6 +493,7 @@ class YoungInterval:
     scenario = Scenarios.ReexecutedWorkCheckpointInterval
     t_save_s = scenario.t_write.to("second").magnitude  # pause per checkpoint, including durable publication
     mtbf_min = scenario.mtbf.to("minute").magnitude  # mean time between work-losing failures, minutes
+    waste_floor = 5  # scenario assumption: lower bound for the large miss waste ratio
     miss_small, miss_big = scenario.miss_factors  # interval off by 2, and by an order of magnitude
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -509,13 +510,20 @@ class YoungInterval:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Prose claims
+    check(t_save_s == 2, "Reference checkpoint pause is 2 seconds")
+    check(mtbf_min == 10, "Reference MTBF is 10 minutes")
+    check(miss_small == 2, "Small interval miss factor is 2")
+    check(miss_big == 10, "Large interval miss factor is 10")
+    check(abs(w_star - 0.08164965809277261) < 1e-12, "Optimal waste matches the reference pause and MTBF")
+    check(abs(w_small - 0.10206207261596575) < 1e-12, "Waste matches the reference doubled interval")
+    check(abs(w_big - 0.4123307733685017) < 1e-12, "Waste matches the reference tenfold shorter interval")
     check(48 < tau_star_s < 50, "tau* is about 49 s")
     check(abs(w_star - math.sqrt(2 * t_save_s / mtbf_s)) < 1e-12, "Overhead at optimum is sqrt(2 T/M)")
     check(abs(overhead(tau_star_s / miss_small) - w_small) < 1e-12, "Missing by x or 1/x costs the same")
     check(abs(small_penalty - 0.25) < 1e-9, "A factor-of-two miss costs 25 percent more")
     check(0.10 < w_small < 0.105, "Factor-of-two miss gives about 10.2 percent overhead")
     check(abs(w_big / w_star - (miss_big + 1 / miss_big) / 2) < 1e-9, "Order-of-magnitude miss ratio")
-    check(w_big / w_star > 5, "Tenfold miss raises overhead more than fivefold")
+    check(waste_floor == 5 and w_big > waste_floor * w_star, "Prose: a tenfold miss raises overhead more than fivefold")
     check(0.40 < w_big < 0.42, "Tenfold miss gives about 41 percent overhead")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -525,9 +533,10 @@ class YoungInterval:
     w_star_pct_str = fmt_percent(w_star, precision=1, style="prose")
     w_small_pct_str = fmt_percent(w_small, precision=1, style="prose")
     miss_small_str = fmt_int(miss_small)
+    waste_floor_word_str = fmt_word(waste_floor) + "fold"
     miss_big_str = fmt_int(miss_big)
     small_penalty_pct_str = fmt_percent(small_penalty, style="prose")
-    w_big_str = fmt_percent(round(w_big, 2), precision=0, style="prose")
+    w_big_str = fmt_percent(w_big, precision=1, style="prose")
 ```
 
 ::: {#thrm-11-young-checkpoint-interval .callout-theorem title="Optimal checkpoint interval (Young's approximation)"}
@@ -539,7 +548,7 @@ $$\OptimalCheckpointInterval \approx \sqrt{2\,\CheckpointWriteTime\,\MeanTimeBet
 *   **Checkpoint write time** ($\CheckpointWriteTime$): Time execution stops to capture and durably publish one checkpoint.
 *   **Mean time between failures** ($\MeanTimeBetweenFailures$): Expected time between crashes that lose unrecorded work.
 *   **Overhead at the optimum**: The cadence-dependent overhead is $\sqrt{2\,\CheckpointWriteTime/\MeanTimeBetweenFailures}$ of useful time. @Sec-vol3-appendix-math-daly derives the interval, from which this overhead follows, and @daly2006 refines both for failures during saving and recovery.
-*   **Sensitivity**: For a `{python} YoungInterval.t_save_str` s pause and a mean time between failures of `{python} YoungInterval.mtbf_str` minutes, $\OptimalCheckpointInterval \approx$ `{python} YoungInterval.tau_star_str` s and the overhead is `{python} YoungInterval.w_star_pct_str`. The minimum is flat: an interval off by a factor of `{python} YoungInterval.miss_small_str` in either direction raises overhead by only `{python} YoungInterval.small_penalty_pct_str` (to `{python} YoungInterval.w_small_pct_str`), while a factor-of-`{python} YoungInterval.miss_big_str` miss raises it more than fivefold, to `{python} YoungInterval.w_big_str`.
+*   **Sensitivity**: For a `{python} YoungInterval.t_save_str` s pause and a mean time between failures of `{python} YoungInterval.mtbf_str` minutes, $\OptimalCheckpointInterval \approx$ `{python} YoungInterval.tau_star_str` s and the overhead is about `{python} YoungInterval.w_star_pct_str`. The minimum is flat: an interval off by a factor of `{python} YoungInterval.miss_small_str` in either direction raises overhead by only `{python} YoungInterval.small_penalty_pct_str` (to about `{python} YoungInterval.w_small_pct_str`), while a factor-of-`{python} YoungInterval.miss_big_str` miss raises it more than `{python} YoungInterval.waste_floor_word_str`, to about `{python} YoungInterval.w_big_str`.
 
 :::
 
@@ -780,11 +789,13 @@ which accounts for acquiring the ownership fence, fetching and verifying the che
 # │       (Scenarios.ResumedContextColdPrefill, ModelCallModel).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.core.units import flop, second, count
+from mlsysim.core.units import flop, second, count, PRECISION_MAP
+from mlsysim.fmt import check, fmt, fmt_int
 
 class ResumePrefill:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.ResumedContextColdPrefill  # 8-bit Llama-3 70B floors on one H100
+    peak_bits = PRECISION_MAP[scenario.floors.peak_precision].to("bit").magnitude
     model = scenario.floors.workload
     accel = scenario.floors.hardware
     context_tokens = scenario.prompt_tokens  # scenario: recovered context of a long trajectory
@@ -794,6 +805,8 @@ class ResumePrefill:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Prose claims
+    check(context_tokens == 32768, "Reference resume context has 32,768 tokens")
+    check(peak_bits == 8, "Prose: peak tensor throughput uses 8-bit precision")
     check(2.0 < t_prefill_s < 2.7, f"Prefill floor should be about 2.3 s, got {t_prefill_s:.2f}")
     check(
         (scenario.floors.peak_precision or scenario.floors.precision).split("_")[0] in ("fp8", "int8"),
@@ -801,11 +814,12 @@ class ResumePrefill:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    peak_bits_str = fmt_int(peak_bits)
     context_str = fmt_int(context_tokens)
     t_prefill_str = fmt(t_prefill_s, precision=1)
 ```
 
-The final term marks a divergence between agent recovery and classical database crash recovery. In database systems such as ARIES [@mohan1992aries], recovery time is dominated by reading the write-ahead log and redoing logged updates to dirty data pages on disk. In agent systems, deterministic log folding is cheap, because it executes local harness logic and updates in-memory tables without calling foundation models. Rebuilding the serving state, however, forces the system to recompute attention keys and values across the entire context history whenever no compatible cache prefix survives. Applying the weight-only prefill floor derived in @sec-vol3-appendix-inference-roofline to the reference model and accelerator, the arithmetic compute floor alone for a `{python} ResumePrefill.context_str`-token context requires roughly `{python} ResumePrefill.t_prefill_str` s of an accelerator's peak 8-bit tensor throughput, even before memory bandwidth overhead, kernel launch delays, or queueing contention.
+The final term marks a divergence between agent recovery and classical database crash recovery. In database systems such as ARIES [@mohan1992aries], recovery time is dominated by reading the write-ahead log and redoing logged updates to dirty data pages on disk. In agent systems, deterministic log folding is cheap, because it executes local harness logic and updates in-memory tables without calling foundation models. Rebuilding the serving state, however, forces the system to recompute attention keys and values across the entire context history whenever no compatible cache prefix survives. Applying the weight-only prefill floor derived in @sec-vol3-appendix-inference-roofline to the reference model and accelerator, the arithmetic compute floor alone for a `{python} ResumePrefill.context_str`-token context requires roughly `{python} ResumePrefill.t_prefill_str` s of an accelerator's peak `{python} ResumePrefill.peak_bits_str`-bit tensor throughput, even before memory bandwidth overhead, kernel launch delays, or queueing contention.
 
 ::: {.column-margin .margin-pointer}
 ↪ The reference model and accelerator values behind that prefill floor, ready to substitute for other hardware, are collected for reference in @sec-vol3-appendix-inference-assumptions.
@@ -990,6 +1004,7 @@ from mlsysim.core.units import TB, month
 
 class RetentionCost:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    share_limit = 0.01  # scenario assumption: upper bound on annual retention as a share of attempt cost
     scenario = Scenarios.RepairTrajectoryRetention
     turns = scenario.turns  # registry: the coding harness's step limit
     rate = scenario.rate  # registry: standard object storage
@@ -1012,10 +1027,18 @@ class RetentionCost:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Prose claims
+    check(envelope_kb == 4, "Reference envelopes occupy 4 KB per turn")
+    check(payload_kb == 128, "Reference payload occupies 128 KB per turn")
+    check(workspace_mb == 50, "Reference workspace occupies 50 MB")
+    check(abs(attempt_usd - 2.1) < 1e-12, "Reference attempt costs 2.10 USD")
+    check(abs(cost_usd - 0.01489296) < 1e-12, "Annual retention cost matches the reference storage bill")
+    check(abs(attempt_share - 0.007091885714285714) < 1e-12, "Retention share matches the reference attempt cost")
+    check(abs(log_share - 0.0005204571428571429) < 1e-12, "Log share matches the reference attempt cost")
+    check(abs(workspace_bytes_share - 0.9266123054114158) < 1e-12, "Workspace share matches the reference byte counts")
     check(turns == 30, "Reference coding harness runs 30 steps")
     check(abs(usd_per_gb_month - 0.023) < 1e-9, "Standard object storage at 0.023 USD/GB-month")
     check(abs(log_mb - 3.96) < 1e-9, "Log is about 4 MB")
-    check(attempt_share < 0.01, "A year of retention is under 1 percent of an attempt")
+    check(share_limit == 0.01 and attempt_share < share_limit, "Prose: annual retention costs under 1 percent of an attempt")
     check(log_share < 0.001, "The log alone is under 0.1 percent of an attempt")
     check(workspace_bytes_share > 0.9, "The workspace dominates the bytes")
     check(months == 12, "Prose: the replay bill covers one full year")
@@ -1033,9 +1056,10 @@ class RetentionCost:
     total_mb_str = fmt_int(total_mb)
     retained_size_str = fmt(total_mb / 1e3, precision=3)
     cost_cents_str = fmt(cost_usd * 100, precision=1)
+    share_limit_pct_str = fmt_percent(share_limit, precision=0, style="prose")
     attempt_share_pct_str = fmt_percent(attempt_share, precision=1, style="prose")
     log_share_pct_str = fmt_percent(log_share, precision=2, style="prose")
-    workspace_share_str = fmt_percent(round(workspace_bytes_share, 2), precision=0, style="prose")
+    workspace_share_str = fmt_percent(workspace_bytes_share, precision=1, style="prose")
 ```
 
 ::: {#nbk-11-retention-cost .callout-notebook title="The price of keeping every recovery input"}
@@ -1044,9 +1068,9 @@ class RetentionCost:
 
 **Math**: The log holds `{python} RetentionCost.turns_str` $\times$ (`{python} RetentionCost.envelope_str` + `{python} RetentionCost.payload_str`) KB = `{python} RetentionCost.log_mb_str` MB, and the workspace brings the total to about `{python} RetentionCost.total_mb_str` MB. Retention costs `{python} RetentionCost.retained_size_str` GB $\times$ \$`{python} RetentionCost.rate_fine_str` per GB-month $\times$ `{python} RetentionCost.months_str` months $\approx$ `{python} RetentionCost.cost_cents_str` cents.
 
-**Result**: About `{python} RetentionCost.attempt_share_pct_str` of the attempt's cost, of which the log alone is `{python} RetentionCost.log_share_pct_str`.
+**Result**: About `{python} RetentionCost.attempt_share_pct_str` of the attempt's cost, of which the log alone is about `{python} RetentionCost.log_share_pct_str`.
 
-**Systems insight**: A year of full recovery and replay retention adds under 1 percent to $\AttemptCost$ in @eq-vol3-cost-per-accepted-task, and the workspace snapshot, not the log, is `{python} RetentionCost.workspace_share_str` of the bytes. The bill grows linearly with retention months and bytes per turn, so the effective lever is sharing workspace bases by content address across trajectories of the same repository; truncating the log saves almost nothing. Set retention by the recovery and replay promise, because deleting the entire log forfeits a reconstruction claim to save `{python} RetentionCost.log_share_pct_str` of an attempt.
+**Systems insight**: A year of full recovery and replay retention adds under `{python} RetentionCost.share_limit_pct_str` to $\AttemptCost$ in @eq-vol3-cost-per-accepted-task, and the workspace snapshot, not the log, is about `{python} RetentionCost.workspace_share_str` of the bytes. The bill grows linearly with retention months and bytes per turn, so the effective lever is sharing workspace bases by content address across trajectories of the same repository; truncating the log saves almost nothing. Set retention by the recovery and replay promise, because deleting the entire log forfeits a reconstruction claim to save about `{python} RetentionCost.log_share_pct_str` of an attempt.
 
 :::
 
@@ -1242,17 +1266,18 @@ Each problem states its constraints and ends in a decision about what to record,
 # │       the storage price that the second-lighthouse problems use.
 # │ Show: Session context, shared prefix, customer reply time; research turns
 # │       and reads; approval rate, approval wait, wrong-change impact; storage
-# │       price per GB-month.
-# │ How:  Registry reads only; the exercises ask the student for every
-# │       derived value.
+# │       price per GB-month, intent rate, and time between arrivals.
+# │ How:  Read registry values and convert the assumed admission rate to
+# │       milliseconds between evenly spaced arrivals.
 # │ Note: Every other exercise given is a stated hypothetical.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Agents, Infrastructure, USD, GB, ureg
-from mlsysim.fmt import fmt, fmt_int, check
-from mlsysim.core.units import month
+from mlsysim.fmt import fmt, fmt_int, fmt_time, check
+from mlsysim.core.units import MS_PER_SEC, millisecond, month
 
 class DurableExercises:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    intents_per_s = 2_000  # scenario assumption: even admission rate for the group commit exercise
     support = Agents.Support.CustomerOps
     research = Agents.Research.OrchestratorWorker
     remed = Agents.Remediation.OnCall
@@ -1268,10 +1293,12 @@ class DurableExercises:
     usd_per_gb_month = storage.to(USD / (GB * month)).magnitude
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # None: the exercises ask the student for every derived value.
+    arrival_ms = MS_PER_SEC / intents_per_s
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # The problems need these shapes
+    check(intents_per_s == 2_000, "Prose: the harness admits 2,000 intents per second")
+    check(arrival_ms == 0.5, "Prose: evenly spaced intents arrive every 0.5 ms")
     check(0 < prefix_tok < ctx_tok, "Shared prefix is a proper part of the session context")
     check(think_s > 5, "Customer think time must exceed the per-session resume time")
     check(research_reads > research_turns, "Research reads more pages than it takes turns")
@@ -1279,6 +1306,8 @@ class DurableExercises:
     check(0 < usd_per_gb_month < 1, "Storage price per GB-month is a small positive rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    intent_rate_str = fmt_int(intents_per_s)
+    arrival_str = fmt_time(arrival_ms * millisecond, unit=millisecond, precision=1)
     ctx_str = fmt_int(ctx_tok)
     prefix_str = fmt_int(prefix_tok)
     think_str = fmt_int(think_s)
@@ -1302,7 +1331,7 @@ Use @eq-vol3-snapshot-bytes to compute the bytes written by full snapshots and b
 
 Compute $\OptimalCheckpointInterval$ and the overhead at the optimum from @eq-vol3-young-interval. The current policy checkpoints every 10 s. Compute its overhead and the factor by which it exceeds the optimum. A second proposal checkpoints every 200 s to cut pause time. Compute its overhead, decide between the two proposals, and explain from the shape of the overhead curve why the comparison depends on the ratio to $\OptimalCheckpointInterval$ rather than on the direction of the error.
 
-**4. Group commit against a dispatch budget (Intermediate).** A harness admits 2,000 intents per second, arriving evenly every 0.5 ms. Its replicated store takes 5 ms per durable flush regardless of batch size. A batch starts its flush as soon as it holds its last intent and the store can accept a flush. The dispatch budget allows at most 8 ms from an intent's arrival to its acknowledgment.
+**4. Group commit against a dispatch budget (Intermediate).** A harness admits `{python} DurableExercises.intent_rate_str` intents per second, arriving evenly every `{python} DurableExercises.arrival_str`. Its replicated store takes 5 ms per durable flush regardless of batch size. A batch starts its flush as soon as it holds its last intent and the store can accept a flush. The dispatch budget allows at most 8 ms from an intent's arrival to its acknowledgment.
 
 Without batching, with one flush at a time, what intent rate can the store sustain, and what happens to the queue? Find the smallest batch that keeps up, and use @eq-vol3-group-commit-latency to compute the steady-state waits of a batch's first and last arrivals. Does that policy meet the budget, and how much utilization margin does it leave? The store can instead keep two flushes in flight at once. Recompute the smallest batch, its first arrival's wait, and the amortized storage work per intent. A teammate suggests acknowledging from the page cache and flushing in the background. Evaluate the suggestion against the design rule that closes @sec-vol3-persistence-wal.
 

@@ -42,7 +42,46 @@ notation-local: [\BaselineToolCallDistribution, \BaselineTrajectoryGoodput, \Can
 
 _Why does a configuration that clears its offline evaluation still need evidence gathered while it runs?_
 
-An offline evaluation picks its tasks, fixtures, and graders in advance, and live traffic honors none of those choices. Production brings inputs no fixture anticipated, dependencies that slow down under load, and tool results cut short without warning, while every admitted task acts with real authority. When the rate of accepted tasks drops, the count says that something failed but not where, because one trial spreads its model calls, tool executions, and checks across processes and hosts. Finding the cause takes a record of each trial, yet keeping every record costs too much and exposes private data, and sampling records at random discards exactly the rare failures engineers most need. A failure that recurs ten times under a one-percent sample leaves no detailed record about nine times in ten. Even a kept record shows only what happened. It can show that an observation was truncated and that the runtime refused an action, but whether a complete observation would have produced an accepted repair is a question only a controlled rerun from the saved state can answer. Releasing a change raises its own questions. If allocation changes only how quickly independent labels arrive, a monitor needs the same expected number of labeled tasks to decide at any traffic share. A small canary limits both exposure while labels are pending and harm from problems no monitor measures. Rolling back stops new work but does not recall requests already sent or restore files already changed. Operating an agent therefore means deciding in advance what to record, how to test an explanation, how much live work to expose, and what a release must show before it widens, and then writing down what is still unknown. Every exposure the agent carries reaches production at once: the state a failure leaves behind, the horizon over which harm builds before a monitor decides, and the authority whose effects outlast a rollback.
+```{python}
+#| echo: false
+#| label: calc-vol3-operations-opening-sample
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MISSED FAILURE RECORDS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Opening paragraph of @sec-vol3-operations.
+# │
+# │ Goal:    Estimate how often sampling misses every recurrence.
+# │ Show:    Sets with no record per ten sets of failures.
+# │ How:     Scale the independent miss probability by the set count.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt_word
+
+class OpeningSample:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    sample = Scenarios.RareFailureUnderHeadSampling.variant(
+        occurrences=10,  # scenario assumption: recurrences per set
+        retention_probability=0.01,  # scenario assumption: independent trace retention
+    )
+    sets = 10  # scenario assumption: express the frequency per ten sets
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    missed_sets = sets * sample.miss
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(sample.occurrences == 10, "Prose: ten recurrences per set")
+    check(sample.retention_probability == 0.01, "Prose: one percent retention")
+    check(sets == 10, "Prose: frequency per ten sets")
+    check(abs(missed_sets - 9.043820750088043) < 1e-12, "Prose: about nine sets lack a record")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    occurrences_word_str = fmt_word(sample.occurrences)
+    retention_word_str = fmt_word(100 * sample.retention_probability)
+    missed_word_str = fmt_word(round(missed_sets))  # prose says "about"
+    sets_word_str = fmt_word(sets)
+```
+
+An offline evaluation picks its tasks, fixtures, and graders in advance, and live traffic honors none of those choices. Production brings inputs no fixture anticipated, dependencies that slow down under load, and tool results cut short without warning, while every admitted task acts with real authority. When the rate of accepted tasks drops, the count says that something failed but not where, because one trial spreads its model calls, tool executions, and checks across processes and hosts. Finding the cause takes a record of each trial, yet keeping every record costs too much and exposes private data, and sampling records at random discards exactly the rare failures engineers most need. A failure that recurs `{python} OpeningSample.occurrences_word_str` times under a `{python} OpeningSample.retention_word_str`-percent sample leaves no detailed record about `{python} OpeningSample.missed_word_str` times in `{python} OpeningSample.sets_word_str`. Even a kept record shows only what happened. It can show that an observation was truncated and that the runtime refused an action, but whether a complete observation would have produced an accepted repair is a question only a controlled rerun from the saved state can answer. Releasing a change raises its own questions. If allocation changes only how quickly independent labels arrive, a monitor needs the same expected number of labeled tasks to decide at any traffic share. A small canary limits both exposure while labels are pending and harm from problems no monitor measures. Rolling back stops new work but does not recall requests already sent or restore files already changed. Operating an agent therefore means deciding in advance what to record, how to test an explanation, how much live work to expose, and what a release must show before it widens, and then writing down what is still unknown. Every exposure the agent carries reaches production at once: the state a failure leaves behind, the horizon over which harm builds before a monitor decides, and the authority whose effects outlast a rollback.
 
 ::: {.content-visible when-format="pdf"}
 
@@ -1209,7 +1248,46 @@ Each problem states its constraints and ends in a decision about what the eviden
 
 **5. Size a canary against a deadline (Advanced).** A repair-agent canary monitors acceptance with the SPRT of @eq-vol3-release-sprt, comparing $\StreamAcceptanceProbability_0=0.80$ with $\StreamAcceptanceProbability_1=0.70$ at design targets $\StatisticalSignificanceLevel=0.05$ and $\StatisticalFalseNegativeRate=0.10$. Eligible tasks arrive regularly at 40 per hour, each label arrives 2 hours after admission when the regression suite finishes, and under $\StreamAcceptanceProbability_1$ the planning target is an approximate expected decision time of at most 24 hours from the first admission. Separately, a harm the monitor does not measure occurs in 0.5 percent of candidate tasks, and release policy requires the candidate to run for 7 days at its allocation before any wider release. (a) Compute $\SprtUpperLogBoundary$, $\SprtLowerLogBoundary$, $\SprtExpectedLogIncrement_1$, and the no-overshoot $\mathbb{E}_1[\SprtStoppingSampleCount]$. (b) Find the smallest allocation $\CanaryAllocationFraction$ that meets that expected-time target. (c) Compute the expected excess failures from the measured regression at that $\CanaryAllocationFraction$ and at $\CanaryAllocationFraction=25$ percent. (d) If the allocation continues for all seven days, compute the expected count of unmeasured harms over the 7-day period at both allocations. Choose $\CanaryAllocationFraction$ and justify it from parts (b) through (d). Explain why this exposure calculation is not an instruction to keep admitting the candidate after a degradation alarm. (e) A teammate proposes replacing the SPRT with a fixed-sample test rerun after every new label, stopping at the first value below 0.05. Critique the proposal.
 
-**6. Critique a release report and build its safety case (Advanced).** A team asks to promote a repair-agent candidate with the following evidence. On 100 newly sampled tasks (with 12 pending regression suites dropped from the denominator), the candidate accepted 69 of 88 finished trials (reported as 78 percent) vs. 72 percent for a baseline run last month; report quality was scored by an uncalibrated LLM judge; and the release-note failure rate was computed from tail-sampled traces. The team also proposes evaluating $\TestFamilySize = 4$ release metrics simultaneously and running $\TestFamilySize = 4$ disjunctive canary alarms, each at $\StatisticalSignificanceLevel = 0.05$, while checking @eq-vol3-eval-release-gate with $\NoninferiorityTolerance = 0.02$, $\GoodputRelativeTolerance = 0.05$, and $\CompletionDeadline = 120$ s. (a) Under the four-verdict rule and the accounting-record separation of @sec-vol3-evaluation-budgets, bound the candidate's true accepted fraction on its 100-task cohort, identify why the tail-sampled failure rate is invalid, and explain why @eq-vol3-eval-release-gate returns $\ShipDecision = 0$ even if the candidate's goodput and latency look strong. (b) Under additive family-wise error accounting (@sec-vol3-evaluation-synthesis-math), bound the probability that at least one of the $\TestFamilySize = 4$ disjunctive canary alarms fires falsely at $\StatisticalSignificanceLevel = 0.05$ per alarm, and compute the per-alarm threshold $\StatisticalSignificanceLevel/\TestFamilySize$ required to keep the combined false-alarm probability at most 0.05. Contrast that with the conjunctive promotion rule of @eq-vol3-eval-release-gate: explain why applying $\StatisticalSignificanceLevel/\TestFamilySize$ to every conjunctive predicate increases false-hold risk while pushing false-promotion probability below a bound the conjunction already meets, and why peeking repeatedly across sequential checkpoints invalidates a fixed-sample threshold. (c) Draft two rows of an empirical safety case (@sec-vol3-evaluation-synthesis-architecture) for this candidate—one scoped to pre-dispatch scope enforcement and one scoped to fleet-wide release noninferiority—specifying for each row its scoped claim, architectural or experimental argument, required empirical evidence, explicit assumptions, and residual uncertainty. (d) State the release disposition now and specify the three operational obligations the team must close before re-evaluating @eq-vol3-eval-release-gate.
+```{python}
+#| echo: false
+#| label: calc-vol3-operations-release-report
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ REPORTED ACCEPTANCE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Exercise 6 in @sec-vol3-14_agent_operations-exercises.
+# │
+# │ Goal:    Reproduce the candidate report with pending trials excluded.
+# │ Show:    Finished trials and the reported acceptance percentage.
+# │ How:     Divide accepted trials by sampled tasks less pending trials.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class ReleaseReport:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    sampled = 100  # scenario assumption: newly sampled tasks
+    pending = 12  # scenario assumption: regression suites still pending
+    accepted = 69  # scenario assumption: accepted trials
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    finished = sampled - pending
+    reported = accepted / finished
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(sampled == 100, "Prose: the cohort contains 100 tasks")
+    check(pending == 12, "Prose: 12 suites are pending")
+    check(accepted == 69, "Prose: the candidate accepted 69 trials")
+    check(finished == 88, "Prose: 88 trials finished")
+    check(reported == 69 / 88, "Prose: reported acceptance uses finished trials")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    sampled_str = fmt_int(sampled)
+    pending_str = fmt_int(pending)
+    accepted_str = fmt_int(accepted)
+    finished_str = fmt_int(finished)
+    reported_percent_value_str = fmt_int(100 * reported)
+```
+
+**6. Critique a release report and build its safety case (Advanced).** A team asks to promote a repair-agent candidate with the following evidence. On `{python} ReleaseReport.sampled_str` newly sampled tasks (with `{python} ReleaseReport.pending_str` pending regression suites dropped from the denominator), the candidate accepted `{python} ReleaseReport.accepted_str` of `{python} ReleaseReport.finished_str` finished trials (reported as `{python} ReleaseReport.reported_percent_value_str` percent) vs. 72 percent for a baseline run last month; report quality was scored by an uncalibrated LLM judge; and the release-note failure rate was computed from tail-sampled traces. The team also proposes evaluating $\TestFamilySize = 4$ release metrics simultaneously and running $\TestFamilySize = 4$ disjunctive canary alarms, each at $\StatisticalSignificanceLevel = 0.05$, while checking @eq-vol3-eval-release-gate with $\NoninferiorityTolerance = 0.02$, $\GoodputRelativeTolerance = 0.05$, and $\CompletionDeadline = 120$ s. (a) Under the four-verdict rule and the accounting-record separation of @sec-vol3-evaluation-budgets, bound the candidate's true accepted fraction on its `{python} ReleaseReport.sampled_str`-task cohort, identify why the tail-sampled failure rate is invalid, and explain why @eq-vol3-eval-release-gate returns $\ShipDecision = 0$ even if the candidate's goodput and latency look strong. (b) Under additive family-wise error accounting (@sec-vol3-evaluation-synthesis-math), bound the probability that at least one of the $\TestFamilySize = 4$ disjunctive canary alarms fires falsely at $\StatisticalSignificanceLevel = 0.05$ per alarm, and compute the per-alarm threshold $\StatisticalSignificanceLevel/\TestFamilySize$ required to keep the combined false-alarm probability at most 0.05. Contrast that with the conjunctive promotion rule of @eq-vol3-eval-release-gate: explain why applying $\StatisticalSignificanceLevel/\TestFamilySize$ to every conjunctive predicate increases false-hold risk while pushing false-promotion probability below a bound the conjunction already meets, and why peeking repeatedly across sequential checkpoints invalidates a fixed-sample threshold. (c) Draft two rows of an empirical safety case (@sec-vol3-evaluation-synthesis-architecture) for this candidate—one scoped to pre-dispatch scope enforcement and one scoped to fleet-wide release noninferiority—specifying for each row its scoped claim, architectural or experimental argument, required empirical evidence, explicit assumptions, and residual uncertainty. (d) State the release disposition now and specify the three operational obligations the team must close before re-evaluating @eq-vol3-eval-release-gate.
 
 ::: {.callout-chapter-connection title="From operational evidence to trajectory learning"}
 

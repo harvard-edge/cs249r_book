@@ -738,20 +738,6 @@ The unit of scheduling admission is a `READY` trajectory's **next model call**, 
 
 ### Fair sharing and the scheduling charge {#sec-vol3-agent-harness-scheduling-charge}
 
-A single maintenance prompt containing extensive code diffs can consume 40,000 tokens while a concise interactive query requires only 2,000 tokens, so granting an equal number of model calls across classes does not deliver equal service. A scheduler must therefore define what resource its allocations apportion. The policy used here bills each admitted request a declared **scheduling charge**\index{Scheduling charge!definition} equal to its full input-token count plus its maximum allowed output-token reservation, $\SequenceLength + \OutputLimit$. This conservative metric measures admitted token commitments rather than actual generated output, monetary cost, accelerator occupancy, or task utility. Cached prompt tokens remain part of this upfront charge because serving-engine cache hits cannot be guaranteed before dispatch.
-
-**Weighted deficit round-robin**\index{Deficit round-robin!definition} provides an effective, low-overhead mechanism for apportioning this declared token charge across diverse service classes. For each class, the scheduler keeps a credit counter and a queue of the class's `READY` trajectories, served in rotation from a pointer that persists between rounds. At the beginning of each scheduling round, the system increments each class's credit counter by a base quantum multiplied by its assigned weight $\SchedulingClassWeight$. The scheduler then steps through the classes, admitting calls as long as their token charges fit within the available credit and all downstream capacity checks pass. Each admission deducts the call's charge from the class balance. Unspent credit carries over into subsequent rounds, allowing a class with large requests to gradually accumulate enough deficit credit to admit a multi-thousand-token prompt. When a class exhausts its active work, the scheduler resets its credit counter to zero so it cannot hoard unearned allocations during idle periods. This design adapts the deficit carryover mechanism[^fn-fair-queueing-lineage] of deficit round-robin [@shreedhar1995efficient] from network packet scheduling to language model admission control.
-
-Credit belongs to the service class rather than to individual trajectories, so a tenant cannot enlarge its share by spawning hundreds of concurrent tasks. Within a class, the rotation pointer persists across passes; a scan that restarted at the head of the queue on every pass would let trajectories near the front absorb fresh credit while those near the tail starved. Every class expected to make progress needs a positive weight, and any ceiling on accumulated credit must accommodate the largest single request the policy permits. A credit cap below that size leaves the largest calls stalled indefinitely despite repeated replenishment rounds.
-
-[^fn-fair-queueing-lineage]: **From Fair Queueing to Deficit Round-Robin**: Fair queueing for packet networks [@demers1989analysis] emulated a bit-by-bit round-robin across flows, ensuring that high-volume sources could not exceed their fair shares, but it required ordering packets by computed finish times. Deficit round-robin reached comparable fairness with constant work per packet by giving each queue a quantum and carrying unspent credit forward [@shreedhar1995efficient]. Because model-call charges span orders of magnitude, deficit carryover, rather than simple queue rotation, is what enforces proportional fairness here. \index{Fair queueing!model-call admission}
-
-For a continuously backlogged class with positive weight $\SchedulingClassWeight$ and fixed call charge $\SequenceLength + \OutputLimit$, when no capacity limit constrains admission and no credit is lost to a cap, carried credit converts the per-round increment $\SchedulingClassWeight \times \text{quantum}$ into a long-run admission rate of
-
-$$\text{calls per round} = \frac{\SchedulingClassWeight \times \text{quantum}}{\SequenceLength + \OutputLimit}$$
-
-Napkin math \ref{nbk-10-drr-charge-vs-calls} applies this relation to an interactive and a maintenance class whose prompts differ sharply in size.
-
 ```{python}
 #| echo: false
 #| label: calc-vol3-harness-drr
@@ -788,6 +774,8 @@ class DrrShares:
     calls_mnt = _r.calls_per_round["maintenance"]
     call_ratio = _r.call_ratio
     share_int = _r.charge_share["interactive"]
+    share_mnt = _r.charge_share["maintenance"]
+    admission_share = calls_int / sum(_r.calls_per_round.values())
     rounds_mnt_half = compacted.result.rounds_per_call["maintenance"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
@@ -795,14 +783,19 @@ class DrrShares:
     check(call_ratio > 10 * (w_int / w_mnt), "Call ratio must far exceed the weight ratio")
     check(in_mnt == 40_000, "Prose sets maintenance input at 40k")
     check(in_int == 2_000, "Prose sets interactive input at 2k")
+    check(q == 8_000, "Prose sets the base quantum at 8,000 tokens")
+    check((w_int, w_mnt) == (3, 1), "Prose weights interactive and maintenance 3 to 1")
+    check((out_int, out_mnt) == (500, 2_000), "Prose sets output allowances of 500 and 2,000 tokens")
+    check(abs(calls_int - 9.6) < 1e-12, "Prose: 9.6 interactive calls per round, exactly")
+    check(abs(rounds_mnt - 5.25) < 1e-12, "Prose: 5.25 rounds of credit per maintenance call, exactly")
     check(2 * compacted.classes["maintenance"]["input"] == in_mnt, "Prose halves maintenance input")
     check(
         {k: v["weight"] for k, v in compacted.classes.items()} == {k: v["weight"] for k, v in drr.classes.items()}, "Prose keeps both weights fixed"
     )
     check(rounds_mnt_half < rounds_mnt, "Prose predicts fewer credit rounds after compaction")
-    check(round(100 * share_int) == 75, "Alt assigns three quarters of charge to interactive")
-    check(round(100 * _r.charge_share["maintenance"]) == 25, "Alt assigns one quarter of charge to maintenance")
-    check(round(100 * calls_int / sum(_r.calls_per_round.values())) == 98, "Alt assigns interactive 98% of admissions")
+    check(abs(share_int - 0.75) < 1e-12, "Interactive charge share changed")
+    check(abs(share_mnt - 0.25) < 1e-12, "Maintenance charge share changed")
+    check(abs(admission_share - 0.9805447470817121) < 1e-12, "Interactive admission share changed")
     check(compacted.quantum == q, "Compaction comparison holds the base quantum fixed")
     check(compacted.classes["maintenance"]["output"] == out_mnt, "Compaction changes maintenance input alone")
 
@@ -821,6 +814,20 @@ class DrrShares:
     in_mnt_half_str = fmt_int(in_mnt / 2)
 ```
 
+A single maintenance prompt containing extensive code diffs can consume `{python} DrrShares.in_mnt_str` tokens while a concise interactive query requires only `{python} DrrShares.in_int_str` tokens, so granting an equal number of model calls across classes does not deliver equal service. A scheduler must therefore define what resource its allocations apportion. The policy used here bills each admitted request a declared **scheduling charge**\index{Scheduling charge!definition} equal to its full input-token count plus its maximum allowed output-token reservation, $\SequenceLength + \OutputLimit$. This conservative metric measures admitted token commitments rather than actual generated output, monetary cost, accelerator occupancy, or task utility. Cached prompt tokens remain part of this upfront charge because serving-engine cache hits cannot be guaranteed before dispatch.
+
+**Weighted deficit round-robin**\index{Deficit round-robin!definition} provides an effective, low-overhead mechanism for apportioning this declared token charge across diverse service classes. For each class, the scheduler keeps a credit counter and a queue of the class's `READY` trajectories, served in rotation from a pointer that persists between rounds. At the beginning of each scheduling round, the system increments each class's credit counter by a base quantum multiplied by its assigned weight $\SchedulingClassWeight$. The scheduler then steps through the classes, admitting calls as long as their token charges fit within the available credit and all downstream capacity checks pass. Each admission deducts the call's charge from the class balance. Unspent credit carries over into subsequent rounds, allowing a class with large requests to gradually accumulate enough deficit credit to admit a multi-thousand-token prompt. When a class exhausts its active work, the scheduler resets its credit counter to zero so it cannot hoard unearned allocations during idle periods. This design adapts the deficit carryover mechanism[^fn-fair-queueing-lineage] of deficit round-robin [@shreedhar1995efficient] from network packet scheduling to language model admission control.
+
+Credit belongs to the service class rather than to individual trajectories, so a tenant cannot enlarge its share by spawning hundreds of concurrent tasks. Within a class, the rotation pointer persists across passes; a scan that restarted at the head of the queue on every pass would let trajectories near the front absorb fresh credit while those near the tail starved. Every class expected to make progress needs a positive weight, and any ceiling on accumulated credit must accommodate the largest single request the policy permits. A credit cap below that size leaves the largest calls stalled indefinitely despite repeated replenishment rounds.
+
+[^fn-fair-queueing-lineage]: **From Fair Queueing to Deficit Round-Robin**: Fair queueing for packet networks [@demers1989analysis] emulated a bit-by-bit round-robin across flows, ensuring that high-volume sources could not exceed their fair shares, but it required ordering packets by computed finish times. Deficit round-robin reached comparable fairness with constant work per packet by giving each queue a quantum and carrying unspent credit forward [@shreedhar1995efficient]. Because model-call charges span orders of magnitude, deficit carryover, rather than simple queue rotation, is what enforces proportional fairness here. \index{Fair queueing!model-call admission}
+
+For a continuously backlogged class with positive weight $\SchedulingClassWeight$ and fixed call charge $\SequenceLength + \OutputLimit$, when no capacity limit constrains admission and no credit is lost to a cap, carried credit converts the per-round increment $\SchedulingClassWeight \times \text{quantum}$ into a long-run admission rate of
+
+$$\text{calls per round} = \frac{\SchedulingClassWeight \times \text{quantum}}{\SequenceLength + \OutputLimit}$$
+
+Napkin math \ref{nbk-10-drr-charge-vs-calls} applies this relation to an interactive and a maintenance class whose prompts differ sharply in size.
+
 ::: {#nbk-10-drr-charge-vs-calls .callout-notebook title="Charge shares vs. call shares"}
 
 **Problem**: An interactive class has weight `{python} DrrShares.w_int_str` and a maintenance class has weight `{python} DrrShares.w_mnt_str`, with a base quantum of `{python} DrrShares.q_str` charge tokens per unit weight per round. An interactive call carries `{python} DrrShares.in_int_str` input tokens and a `{python} DrrShares.out_int_str`-token output allowance; a maintenance call carries `{python} DrrShares.in_mnt_str` input tokens and a `{python} DrrShares.out_mnt_str`-token output allowance. Assume both classes remain continuously backlogged at these fixed call sizes, no provider or local-capacity limit constrains admission, and unused credit carries over without a cap. Over many rounds, how many calls does each class admit?
@@ -834,7 +841,7 @@ class DrrShares:
 :::
 
 ::: {.column-margin}
-![](images/svg/vol3_harness_drr_margin.svg){width="100%" fig-alt="Two horizontal stacked bars. The upper bar, token charge, is 75 percent blue for the interactive class and 25 percent gray for maintenance. The lower bar, calls admitted, is 98 percent blue with a thin gray sliver for maintenance."}
+![](images/svg/vol3_harness_drr_margin.svg){width="100%" fig-alt="Two horizontal stacked bars. The upper bar, token charge, is 75 percent blue for the interactive class and 25 percent gray for maintenance. The lower bar, calls admitted, is about 98 percent blue with a thin gray sliver for maintenance."}
 
 *Weights split the token charge; request size then sets a far larger split in calls.*
 :::
@@ -885,7 +892,91 @@ The harness may safely expose current budget metrics to the model, enabling the 
 
 ### Reservation and settlement {#sec-vol3-agent-harness-reservation-settlement}
 
-If the harness checks only settled invoices before admitting a new model call, a trajectory with an unbilled test job in flight and a 4,096-token generation ahead can pass admission and then leave its final checks underfunded, or overrun its dollar ceiling to pay for them, once both bills arrive. A budget serves as a hard ceiling only when the admission check sets aside the worst-case cost of in-flight and proposed work before authorizing new liabilities.[^fn-reservation-escrow-method] The amount set aside for an admitted operation is its **budget reservation**\index{Budget reservation!definition}, the operation's maximum additional charge, withheld from the allowance at admission and released only when evidence settles the operation. The chapter keeps the word escrow for held proposals awaiting approval, which hold an action rather than an amount. Test-time search reserved each candidate's maximum completion before dispatch and kept unsettled reservations against its quota; the harness extends that discipline from one search to every operation of the trajectory, including tool jobs and the finalization reserve.
+```{python}
+#| echo: false
+#| label: calc-vol3-harness-admission
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ BOUNDED-LIABILITY ADMISSION VS. A SPEND CHECK
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @eq-vol3-bounded-liability-admission and
+# │          nbk-10-bounded-liability-admission in
+# │          @sec-vol3-agent-harness-reservation-settlement; the measured-spend
+# │          and settlement pitfalls in @sec-vol3-agent-harness-fallacies;
+# │          @tbl-vol3-agent-harness-key-equations; @sec-vol3-controlplane-summary.
+# │ Goal:    Show a call that a spend check admits and the reservation test refuses.
+# │ Show:    Both headrooms, the call's liability and its input share, the largest
+# │          admissible input, and the context cost of each unsettled dollar.
+# │ How:     liability = n_in * p_in + k_out * p_out (undiscounted input rate).
+# │ Note:    Hypothetical prices and allowance, not a provider schedule
+# │          (Scenarios.RepairNextCallAdmission).
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt, fmt_int, fmt_usd, fmt_percent
+
+class Admission:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Scenario inputs
+    adm = Scenarios.RepairNextCallAdmission
+    c_max = adm.allowance.to("USD").magnitude  # hypothetical dollar allowance for the trajectory
+    actual = adm.settled.to("USD").magnitude  # settled spend so far
+    reserved = adm.reserved.to("USD").magnitude  # outstanding reservation on the unsettled test job
+    fin = adm.finalization_reserve.to("USD").magnitude  # protected finalization reserve
+    n_in = adm.input_tokens  # next call's input tokens
+    k_out = adm.output_allowance  # next call's output allowance
+    p_in = adm.input_price.to("USD / Mtoken").magnitude  # hypothetical dollars per million tokens
+    p_out = adm.output_price.to("USD / Mtoken").magnitude
+    probe = adm.probe.to("USD").magnitude  # an unsettled amount used to express sensitivity
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    _r = adm.result
+    c_input, c_output, liability = _r.input_liability, _r.output_liability, _r.liability
+    spend_headroom = _r.spend_headroom
+    true_headroom = _r.headroom
+    input_share = _r.input_share
+    n_in_max = _r.max_input_tokens
+    fin_short = _r.finalization_shortfall
+    tokens_per_probe = _r.tokens_per_probe
+    reserved_share = _r.reservation_share
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(liability < spend_headroom, "The spend check must admit the call")
+    check(c_input > true_headroom > c_output, "Input alone exceeds headroom while the output allowance fits")
+    check(abs(fin_short - (liability - true_headroom)) < 1e-12, "Shortfall must match the amount above headroom")
+    check(abs(input_share - 0.7094211123723042) < 1e-12, "Input share of the call liability changed")
+    check(n_in_max % 1 == 0, "The worked prices must buy a whole number of input tokens")
+    check(adm.variant(input_tokens=int(n_in_max)).result.admitted, "The last affordable token must fit")
+    check(not adm.variant(input_tokens=int(n_in_max) + 1).result.admitted, "One more token must exceed headroom")
+    check(k_out == 4096, "Prose assumes a 4096-token output cap")
+    check(abs(c_max - 3.50) < 1e-12, "Prose: a $3.50 allowance")
+    check(abs(actual - 2.58) < 1e-12, "Prose: $2.58 settled")
+    check(abs(reserved - 0.50) < 1e-12, "Prose: a $0.50 reservation")
+    check(abs(fin - 0.30) < 1e-12, "Prose: a $0.30 finalization reserve")
+    check(abs(spend_headroom - 0.92) < 1e-12, "Spend headroom changed")
+    check(abs(true_headroom - 0.12) < 1e-12, "Headroom after reservations changed")
+    check(abs(liability - 0.21144) < 1e-12, "Next call liability changed")
+    check(abs(probe - 0.1) < 1e-12, "Settlement probe changed")
+    check(abs(tokens_per_probe - 33333.333333333336) < 1e-12, "Input tokens per probe changed")
+    check(abs(reserved_share - 0.14285714285714285) < 1e-12, "Reservation share changed")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    c_max_str, actual_str = fmt_usd(c_max, precision=2), fmt_usd(actual, precision=2)
+    reserved_str, fin_str = fmt_usd(reserved, precision=2), fmt_usd(fin, precision=2)
+    n_in_str, k_out_str = fmt_int(n_in), fmt_int(k_out)
+    p_in_str, p_out_str = fmt_usd(p_in), fmt_usd(p_out)
+    c_input_str, c_output_str = fmt_usd(c_input, precision=2), fmt_usd(c_output, precision=5)
+    liability_usd_str = fmt_usd(liability, precision=5)
+    spend_headroom_usd_str = fmt_usd(spend_headroom, precision=2)
+    true_headroom_usd_str = fmt_usd(true_headroom, precision=2)
+    input_share_pct_str = fmt_percent(input_share, style="prose")
+    n_in_max_str = fmt_int(n_in_max)
+    fin_short_usd_str = fmt_usd(fin_short, precision=5)
+    probe_usd_str = fmt_usd(probe, precision=2)
+    # Grouped whole tokens, rounded to the nearest hundred; the prose says "about".
+    tokens_per_probe_str = fmt_int(round(tokens_per_probe, -2))
+    reserved_share_pct_str = fmt_percent(reserved_share, style="prose")
+```
+
+If the harness checks only settled invoices before admitting a new model call, a trajectory with an unbilled test job in flight and a `{python} Admission.k_out_str`-token generation ahead can pass admission and then leave its final checks underfunded, or overrun its dollar ceiling to pay for them, once both bills arrive. A budget serves as a hard ceiling only when the admission check sets aside the worst-case cost of in-flight and proposed work before authorizing new liabilities.[^fn-reservation-escrow-method] The amount set aside for an admitted operation is its **budget reservation**\index{Budget reservation!definition}, the operation's maximum additional charge, withheld from the allowance at admission and released only when evidence settles the operation. The chapter keeps the word escrow for held proposals awaiting approval, which hold an action rather than an amount. Test-time search reserved each candidate's maximum completion before dispatch and kept unsettled reservations against its quota; the harness extends that discipline from one search to every operation of the trajectory, including tool jobs and the finalization reserve.
 
 ::: {.column-margin .margin-pointer}
 ↩ Reserving a candidate's maximum completion before dispatch, within a task-wide quota, is established in @sec-vol3-test-time-compute-admission-limits.
@@ -954,81 +1045,6 @@ Here $\SequenceLength$ counts the whole prompt, unlike the uncached count used f
 
 Even when the unreserved balance remains strictly positive, it may prove insufficient to cover the maximum liability of the next operation. A naive spend check admits such a call on the basis of past settled invoices, only to exceed the budget ceiling once the provider bills the resulting tokens. While shrinking the requested maximum output tokens can lower the call's worst-case liability, this optimization succeeds only if prompt tokens and outstanding tool charges still fit within the margin. External paid tools that lack enforceable execution timeouts or bounded billing tiers cannot provide a finite liability ceiling either. Under a strict enforcement policy, the harness must either reject such open-ended tools outright, substitute bounded proxies, or explicitly declare an approximate threshold that tolerates financial overshoot. Enforcing a client-side network timeout does not provide an immutable cost ceiling because the remote provider may continue billing until its own worker processes finish.
 
-```{python}
-#| echo: false
-#| label: calc-vol3-harness-admission
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ BOUNDED-LIABILITY ADMISSION VS. A SPEND CHECK
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @eq-vol3-bounded-liability-admission and
-# │          nbk-10-bounded-liability-admission in
-# │          @sec-vol3-agent-harness-reservation-settlement; the measured-spend
-# │          and settlement pitfalls in @sec-vol3-agent-harness-fallacies;
-# │          @tbl-vol3-agent-harness-key-equations; @sec-vol3-controlplane-summary.
-# │ Goal:    Show a call that a spend check admits and the reservation test refuses.
-# │ Show:    Both headrooms, the call's liability and its input share, the largest
-# │          admissible input, and the context cost of each unsettled dollar.
-# │ How:     liability = n_in * p_in + k_out * p_out (undiscounted input rate).
-# │ Note:    Hypothetical prices and allowance, not a provider schedule
-# │          (Scenarios.RepairNextCallAdmission).
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt_int, fmt_usd, fmt_percent
-
-class Admission:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Scenario inputs
-    adm = Scenarios.RepairNextCallAdmission
-    c_max = adm.allowance.to("USD").magnitude  # hypothetical dollar allowance for the trajectory
-    actual = adm.settled.to("USD").magnitude  # settled spend so far
-    reserved = adm.reserved.to("USD").magnitude  # outstanding reservation on the unsettled test job
-    fin = adm.finalization_reserve.to("USD").magnitude  # protected finalization reserve
-    n_in = adm.input_tokens  # next call's input tokens
-    k_out = adm.output_allowance  # next call's output allowance
-    p_in = adm.input_price.to("USD / Mtoken").magnitude  # hypothetical dollars per million tokens
-    p_out = adm.output_price.to("USD / Mtoken").magnitude
-    probe = adm.probe.to("USD").magnitude  # an unsettled amount used to express sensitivity
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    _r = adm.result
-    c_input, c_output, liability = _r.input_liability, _r.output_liability, _r.liability
-    spend_headroom = _r.spend_headroom
-    true_headroom = _r.headroom
-    input_share = _r.input_share
-    n_in_max = int(_r.max_input_tokens)
-    fin_short = _r.finalization_shortfall
-    tokens_per_probe = _r.tokens_per_probe
-    reserved_share = _r.reservation_share
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(liability < spend_headroom, "The spend check must admit the call")
-    check(c_input > true_headroom > c_output, "Input alone exceeds headroom while the output allowance fits")
-    check(abs(fin_short - (liability - true_headroom)) < 1e-12, "Shortfall must match the amount above headroom")
-    check(n_in_max == _r.max_input_tokens, "The worked prices must buy a whole number of input tokens")
-    check(adm.variant(input_tokens=n_in_max).result.admitted, "The last affordable token must fit")
-    check(not adm.variant(input_tokens=n_in_max + 1).result.admitted, "One more token must exceed headroom")
-    check(k_out == 4096, "Prose assumes a 4096-token output cap")
-    check(round(spend_headroom, 2) == 0.92, "Alt labels spend_headroom as $0.92")
-    check(round(true_headroom, 2) == 0.12, "Alt labels true_headroom as $0.12")
-    check(round(liability, 2) == 0.21, "Alt labels liability as $0.21")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    c_max_str, actual_str = fmt_usd(c_max, precision=2), fmt_usd(actual, precision=2)
-    reserved_str, fin_str = fmt_usd(reserved, precision=2), fmt_usd(fin, precision=2)
-    n_in_str, k_out_str = fmt_int(n_in), fmt_int(k_out)
-    p_in_str, p_out_str = fmt_usd(p_in), fmt_usd(p_out)
-    c_input_str, c_output_str = fmt_usd(c_input, precision=2), fmt_usd(c_output, precision=5)
-    liability_usd_str = fmt_usd(liability, precision=5)
-    spend_headroom_usd_str = fmt_usd(spend_headroom, precision=2)
-    true_headroom_usd_str = fmt_usd(true_headroom, precision=2)
-    input_share_pct_str = fmt_percent(input_share, style="prose")
-    n_in_max_str = fmt_int(n_in_max)
-    fin_short_usd_str = fmt_usd(fin_short, precision=5)
-    probe_usd_str = fmt_usd(probe, precision=2)
-    tokens_per_probe_str = fmt_int(round(tokens_per_probe, -2))
-    reserved_share_pct_str = fmt_percent(reserved_share, style="prose")
-```
-
 ::: {#nbk-10-bounded-liability-admission .callout-notebook title="A call the spend check admits"}
 
 **Problem**: A repair trajectory has a `{python} Admission.c_max_str` allowance, `{python} Admission.actual_str` of settled spend, a `{python} Admission.reserved_str` reservation on its unsettled test job, and a `{python} Admission.fin_str` finalization reserve. The next model call carries `{python} Admission.n_in_str` input tokens and a `{python} Admission.k_out_str`-token output allowance, reserved at hypothetical prices of `{python} Admission.p_in_str` and `{python} Admission.p_out_str` per million input and output tokens. Should the harness admit it?
@@ -1037,12 +1053,12 @@ class Admission:
 
 **Result**: The spend check admits the call. Accounting for outstanding commitments rules it out because the final checks would fall `{python} Admission.fin_short_usd_str` short once the test settles in full.
 
-**Systems insight**: Input alone accounts for `{python} Admission.input_share_pct_str` of the liability and exceeds the available headroom. Even cutting output to zero would leave the call over budget. Keep the output allowance fixed and subtract its cost from `{python} Admission.true_headroom_usd_str`. At `{python} Admission.p_in_str` per million input tokens, the remainder buys exactly `{python} Admission.n_in_max_str` input tokens. The harness can compact the prompt to that limit or repeat the admission check when the test job settles. The original call fits only if settlement releases at least `{python} Admission.fin_short_usd_str` of the reservation. Settlement in full releases nothing. Each `{python} Admission.probe_usd_str` released buys room for about `{python} Admission.tokens_per_probe_str` more input tokens.
+**Systems insight**: Input alone accounts for about `{python} Admission.input_share_pct_str` of the liability and exceeds the available headroom. Even cutting output to zero would leave the call over budget. Keep the output allowance fixed and subtract its cost from `{python} Admission.true_headroom_usd_str`. At `{python} Admission.p_in_str` per million input tokens, the remainder buys exactly `{python} Admission.n_in_max_str` input tokens. The harness can compact the prompt to that limit or repeat the admission check when the test job settles. The original call fits only if settlement releases at least `{python} Admission.fin_short_usd_str` of the reservation. Settlement in full releases nothing. Each `{python} Admission.probe_usd_str` released buys room for about `{python} Admission.tokens_per_probe_str` more input tokens.
 
 :::
 
 ::: {.column-margin}
-![](images/svg/vol3_harness_admission_margin.svg){width="100%" fig-alt="Two horizontal bars on one dollar scale. The upper bar, labeled spend check, is long and reads 0.92 dollars. The lower bar, labeled after reservations, is short and red and reads 0.12 dollars. A dashed vertical line marks the next call at 0.21 dollars, inside the upper bar and beyond the end of the lower bar."}
+![](images/svg/vol3_harness_admission_margin.svg){width="100%" fig-alt="Two horizontal bars on one dollar scale. The upper bar, labeled spend check, is long and reads 0.92 dollars. The lower bar, labeled after reservations, is short and red and reads 0.12 dollars. A dashed vertical line marks the next call at about 0.21 dollars, inside the upper bar and beyond the end of the lower bar."}
 
 *The spend check sees room for the call; after reservations, it no longer fits.*
 :::
@@ -1199,13 +1215,13 @@ Baseline profiling under unconstrained budgets reveals the empirical completion 
 import statistics
 import numpy as np
 from mlsysim import load_series
-from mlsysim.fmt import check, fmt_int, fmt_percent
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_word
 
 class CeilingEvidence:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _traj_rows = load_series("vol3/10_agent_harness/data/swe_bench_verified_trajectories.csv").entries
     _osw_rows = load_series("vol3/10_agent_harness/data/osworld_step_budget.csv").entries
-    q = 0.90  # ceiling at the accepted runs' 90th percentile of calls
+    q = 0.90  # scenario assumption: set the ceiling at the accepted runs' 90th percentile
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     configurations = []
@@ -1240,10 +1256,10 @@ class CeilingEvidence:
     cap_hi = max(c["cap"] for c in configurations)
     # Two configurations share one model; their ceilings still differ.
     _same = [c["cap"] for c in configurations if "claude-4-sonnet" in c["submission"] or "claude_4_sonnet" in c["submission"]]
-    _steps = sorted({int(r["steps"]) for r in _osw_rows})
+    _steps = sorted({r["steps"] for r in _osw_rows})
     _raw_scores = {}
     for _r in _osw_rows:
-        _raw_scores.setdefault(_r["model"], {})[int(_r["steps"])] = _r["score_pct"]
+        _raw_scores.setdefault(_r["model"], {})[_r["steps"]] = _r["score_pct"]
     by_model = (lambda rs=_raw_scores, st=_steps: {m: {s: v[s] for s in st} for m, v in rs.items() if all(s in v for s in st)})()
     _low, _mid, _high = _steps[0], _steps[len(_steps) // 2], _steps[-1]
     n_flat_after_50 = (lambda bm=by_model, hi=_high, md=_mid: sum(1 for v in bm.values() if v[hi] <= v[md]))()
@@ -1255,9 +1271,20 @@ class CeilingEvidence:
     _top, _bottom = _ranked[0], _ranked[-1]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(n_tasks == 500, "Caption specifies 500 tasks per full submission")
+    check(subsample_tasks == 100, "Caption specifies a 100-task subsample")
+    check(q == 0.90, "Caption specifies the 90th percentile")
+    check(abs(fail_halt_lo - 0.14864864864864866) < 1e-12, "Minimum failed-run share above the ceiling changed")
+    check(abs(fail_halt_hi - 0.3102409638554217) < 1e-12, "Maximum failed-run share above the ceiling changed")
+    check(abs(best_gain - 20.0) < 1e-12, "Largest OSWorld gain must be 20 percentage points")
     check(longer_when_failed, "Prose says failed runs take more calls in every configuration")
+    check(abs(ok_halt_hi - 0.10052910052910052) < 1e-12, "Maximum accepted share above the ceiling changed")
+    check(abs(cap_lo - 46.3) < 1e-12, "Minimum ceiling changed")
+    check(abs(cap_hi - 101.0) < 1e-12, "Maximum ceiling changed")
+    check(abs(min(_same) - 82.0) < 1e-12, "Lower same-model ceiling changed")
+    check(abs(max(_same) - 101.0) < 1e-12, "Upper same-model ceiling changed")
     check(ok_halt_hi <= 0.11 and fail_halt_lo > 0.12, "Prose contrasts ~10% of accepted runs with more failed runs")
-    check(n_flat_after_50 >= 3 and best_gain > 15, "Prose says several models stop gaining after 50 steps while one gains >15 pts")
+    check(n_flat_after_50 >= 3 and best_gain > 15, f"Prose says several models stop gaining after {fmt_int(_mid)} steps while one gains >15 pts")
     check(len(_same) == 2 and abs(_same[0] - _same[1]) >= 15, "Prose says two agents on the same model need different ceilings")
     check(len(configurations) == 5, "Caption requires five submissions")
     check(_task_sets.count(_full_ids) == 4, "Prose requires four complete task sets")
@@ -1273,13 +1300,13 @@ class CeilingEvidence:
     check(len(by_model) == 5, "Caption requires five complete model series")
     check(sum(v[100] > v[50] for v in by_model.values()) == 2, "Caption requires 2 strict changes (>)")
     check(sum(v[100] < v[50] for v in by_model.values()) == 3, "Caption requires 3 strict changes (<)")
-    check(round(_top[15]) == 43, "Alt gives top series 43% at 15 steps")
-    check(round(_top[100]) == 63, "Alt gives top series 63% at 100 steps")
+    check(_top[15] == 42.9, "OSWorld top score at 15 steps changed")
+    check(_top[100] == 62.9, "OSWorld top score at 100 steps changed")
     check(
         all(a[s] > b[s] for a, b in zip([_top] * len(_ranked), _ranked[1:]) for s in (15, 50, 100)), "Alt identifies a unique top series throughout"
     )
-    check(round(_bottom[15]) == 9, "Alt gives bottom series 9% at 15 steps")
-    check(round(_bottom[100]) == 23, "Alt gives bottom series 23% at 100 steps")
+    check(_bottom[15] == 9.1, "OSWorld bottom score at 15 steps changed")
+    check(_bottom[100] == 23.0, "OSWorld bottom score at 100 steps changed")
     check(
         all(a[s] < b[s] for a, b in zip([_bottom] * len(_ranked), _ranked[:-1]) for s in (15, 50, 100)),
         "Alt identifies a unique bottom series throughout",
@@ -1291,22 +1318,26 @@ class CeilingEvidence:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_tasks_str = fmt_int(n_tasks)
     subsample_tasks_str = fmt_int(subsample_tasks)
-    q_str = fmt_int(round(q * 100))
-    ok_halt_pct_str = fmt_percent(round(ok_halt_hi, 2), precision=0, style="prose")
-    fail_halt_lo_str = fmt_int(round(fail_halt_lo * 100))
-    fail_halt_hi_pct_str = fmt_percent(round(fail_halt_hi, 2), precision=0, style="prose")
-    cap_lo_str = fmt_int(round(cap_lo))
-    cap_hi_str = fmt_int(round(cap_hi))
-    same_lo_str = fmt_int(round(min(_same)))
-    same_hi_str = fmt_int(round(max(_same)))
+    q_str = fmt_percent(q, precision=0, style="number")
+    ok_halt_hi_str = fmt_int(ok_halt_hi * 100)
+    fail_halt_lo_str = fmt_int(fail_halt_lo * 100)
+    fail_halt_hi_str = fmt_int(fail_halt_hi * 100)
+    cap_lo_str = fmt_int(cap_lo)
+    cap_hi_str = fmt_int(cap_hi)
+    same_lo_str = fmt_int(min(_same))
+    same_hi_str = fmt_int(max(_same))
+    n_steps_word_str = fmt_word(len(_steps))
+    low_steps_str = fmt_int(_low)
+    mid_steps_str = fmt_int(_mid)
+    high_steps_str = fmt_int(_high)
     n_models_str = fmt_int(len(by_model))
     n_flat_str = fmt_int(n_flat_after_50)
-    best_gain_str = fmt_int(round(best_gain))
+    best_gain_str = fmt_int(best_gain)
 ```
 
 Baseline profiling of public repair-agent runs shows what such distributions look like. @Fig-vol3-model-calls-resolved-vs-failed plots the distribution of model calls per trajectory for five published agent configurations on a `{python} CeilingEvidence.n_tasks_str`-task repository-repair benchmark [@jimenez2024swebench] (four full runs and one `{python} CeilingEvidence.subsample_tasks_str`-task random subsample), split by whether the patch was accepted.
 
-::: {#fig-vol3-model-calls-resolved-vs-failed fig-env="figure" fig-pos="htb" fig-cap="**Model Calls in Accepted and Failed Runs**: Cumulative distribution of model calls per trajectory for five public agent configurations on the repository-repair benchmark (four `{python} CeilingEvidence.n_tasks_str`-task runs and one `{python} CeilingEvidence.subsample_tasks_str`-task subsample), accepted runs solid and failed runs dashed. The vertical line marks the accepted runs' `{python} CeilingEvidence.q_str`th percentile, with each panel reporting that call threshold and the share of each group above it. In each configuration a larger share of failed runs exceeds the threshold. Call counts come from the trajectory transcripts submitted to SWE-bench [@jimenez2024swebench]." fig-alt="Five panels, one per agent configuration, each plotting the cumulative fraction of runs from 0 to 1 against model calls per trajectory. At the vertical gray line in each panel, the solid curve for accepted runs is above the dashed curve for failed runs. Each panel prints the numeric call threshold beside the vertical line and reports the threshold and the percentage of each group beyond that call count below the panel."}
+::: {#fig-vol3-model-calls-resolved-vs-failed fig-env="figure" fig-pos="htb" fig-cap="**Model Calls in Accepted and Failed Runs**: Cumulative distribution of model calls per trajectory for five public agent configurations on the repository-repair benchmark (four 500-task runs and one 100-task subsample), accepted runs solid and failed runs dashed. The vertical line marks the accepted runs' 90th percentile, with each panel reporting that call threshold and the share of each group above it. In each configuration a larger share of failed runs exceeds the threshold. Call counts come from the trajectory transcripts submitted to SWE-bench [@jimenez2024swebench]." fig-alt="Five panels, one per agent configuration, each plotting the cumulative fraction of runs from 0 to 1 against model calls per trajectory. At the vertical gray line in each panel, the solid curve for accepted runs is above the dashed curve for failed runs. Each panel prints the numeric call threshold beside the vertical line and reports the threshold and the percentage of each group beyond that call count below the panel."}
 
 ```{python}
 #| echo: false
@@ -1339,7 +1370,7 @@ for ax, c in zip(flat[:5], configs):
     cap_label = f"{round(cap, 1):g}"
     ax.plot(ok, np.arange(1, len(ok) + 1) / len(ok), color=COLORS["BlueLine"], lw=1.8, label="Accepted runs")
     ax.plot(bad, np.arange(1, len(bad) + 1) / len(bad), color=COLORS["RedLine"], lw=1.8, ls="--", label="Failed runs")
-    ax.axvline(cap, color=COLORS["secondary"], lw=1.0, ls=":", label="90th-pct ceiling")
+    ax.axvline(cap, color=COLORS["secondary"], lw=1.0, ls=":", label=f"{CeilingEvidence.q_str}th-pct ceiling")
     ax.annotate(
         cap_label,
         (cap, 0.0),
@@ -1389,9 +1420,9 @@ plt.close()
 
 :::
 
-Across every configuration in @fig-vol3-model-calls-resolved-vs-failed, failed runs have a higher median call count than accepted runs. Setting each candidate ceiling at the `{python} CeilingEvidence.q_str`th percentile of a configuration's accepted runs leaves at most about `{python} CeilingEvidence.ok_halt_pct_str` of accepted runs above that cutoff by construction, while intercepting `{python} CeilingEvidence.fail_halt_lo_str` to `{python} CeilingEvidence.fail_halt_hi_pct_str` of failed runs. Even so, in configurations where accepted runs outnumber failures, the raw counts of accepted and failed runs beyond the ceiling can still be comparable. Those candidate thresholds span about `{python} CeilingEvidence.cap_lo_str` to `{python} CeilingEvidence.cap_hi_str` calls across configurations, and even the two agents built on the same model yield distinct cutoffs (`{python} CeilingEvidence.same_lo_str` and `{python} CeilingEvidence.same_hi_str`). Because an agent that observes its remaining budget can spend its calls differently, these traces identify candidate ceilings rather than final settings; validating a ceiling still requires running the agent with that limit enforced.
+Across every configuration in @fig-vol3-model-calls-resolved-vs-failed, failed runs have a higher median call count than accepted runs. Setting each candidate ceiling at the `{python} CeilingEvidence.q_str`th percentile of a configuration's accepted runs leaves at most about `{python} CeilingEvidence.ok_halt_hi_str` percent of accepted runs above that cutoff by construction, while intercepting about `{python} CeilingEvidence.fail_halt_lo_str` to `{python} CeilingEvidence.fail_halt_hi_str` percent of failed runs. Even so, in configurations where accepted runs outnumber failures, the raw counts of accepted and failed runs beyond the ceiling can still be comparable. Those candidate thresholds span about `{python} CeilingEvidence.cap_lo_str` to `{python} CeilingEvidence.cap_hi_str` calls across configurations, and even the two agents built on the same model yield distinct cutoffs (`{python} CeilingEvidence.same_lo_str` and `{python} CeilingEvidence.same_hi_str`). Because an agent that observes its remaining budget can spend its calls differently, these traces identify candidate ceilings rather than final settings; validating a ceiling still requires running the agent with that limit enforced.
 
-A computer-use benchmark illustrates how success rates change under enforced ceilings. Its archive records `{python} CeilingEvidence.n_models_str` frontier models evaluated at all three step limits of 15, 50, and 100 actions [@xie2024osworld; @epochai2026benchmarks], plotted in @fig-vol3-step-ceiling-curves.
+A computer-use benchmark illustrates how success rates change under enforced ceilings. Its archive records `{python} CeilingEvidence.n_models_str` frontier models evaluated at all `{python} CeilingEvidence.n_steps_word_str` step limits of `{python} CeilingEvidence.low_steps_str`, `{python} CeilingEvidence.mid_steps_str`, and `{python} CeilingEvidence.high_steps_str` actions [@xie2024osworld; @epochai2026benchmarks], plotted in @fig-vol3-step-ceiling-curves.
 
 ::: {#fig-vol3-step-ceiling-curves fig-env="figure" fig-pos="htb" fig-cap="**Raising the Ceiling Helps Some Models, Not Others**: Task success for the five frontier models evaluated at all three enforced step ceilings on a computer-use benchmark. Two configurations score higher at 100 steps than at 50. The other three score lower. Data from @xie2024osworld via @epochai2026benchmarks." fig-alt="Line chart of tasks completed from 0 to 70 percent against step ceilings of 15, 50, and 100. Five colored lines with markers, each labeled at its right end with a model name. The top line rises from about 43 to 63 percent. The next three rise from 15 to 50 steps and stay level or fall slightly at 100. The bottom line rises steadily from about 9 to 23 percent."}
 
@@ -1426,8 +1457,16 @@ markers = ["o", "s", "^", "D", "v"]
 for (m, v), col, mk in zip(sorted(by_model.items(), key=lambda kv: -max(kv[1].values())), palette, markers):
     xs = sorted(v)
     ax.plot(xs, [v[x] for x in xs], "-", marker=mk, color=COLORS[col], lw=2.0, ms=5.5)
-    ax.text(103, v[100], names.get(m, m), va="center", fontsize=9, color=COLORS[col])
-ax.set_xticks([15, 50, 100])
+    ax.annotate(
+        names.get(m, m),
+        xy=(CeilingEvidence._high, v[CeilingEvidence._high]),
+        xytext=(7, 0),
+        textcoords="offset points",
+        va="center",
+        fontsize=9,
+        color=COLORS[col],
+    )
+ax.set_xticks([CeilingEvidence._low, CeilingEvidence._mid, CeilingEvidence._high])
 ax.set_xlim(8, 146)
 ax.set_ylim(0, 70)
 ax.set_xlabel("Step ceiling enforced on the agent")
@@ -1438,7 +1477,7 @@ plt.close()
 
 :::
 
-Among the `{python} CeilingEvidence.n_models_str` models in @fig-vol3-step-ceiling-curves, `{python} CeilingEvidence.n_flat_str` have no increase in reported success rate from 50 to 100 steps. Across the full range of ceilings, the largest increase is `{python} CeilingEvidence.best_gain_str` percentage points. To weigh that gain against cost, an operator also needs the number and cost of the actions each run actually takes.
+Among the `{python} CeilingEvidence.n_models_str` models in @fig-vol3-step-ceiling-curves, `{python} CeilingEvidence.n_flat_str` have no increase in reported success rate from `{python} CeilingEvidence.mid_steps_str` to `{python} CeilingEvidence.high_steps_str` steps. Across the full range of ceilings, the largest increase is `{python} CeilingEvidence.best_gain_str` percentage points. To weigh that gain against cost, an operator also needs the number and cost of the actions each run actually takes.
 
 ::: {.column-margin .margin-pointer}
 ↪ Matched-budget comparison of complete policies under one fixed resource envelope is developed in @sec-vol3-evaluation-matched-budgets.
@@ -1525,7 +1564,7 @@ When an invocation is canceled mid-stream due to a timeout or an operator signal
 ::: {.fallacy-pitfall}
 **Pitfall**: *Treating a pause, timeout, or terminal state as settlement.*
 
-Stopping a wait after a timeout is not equivalent to settling the underlying resource obligation. Releasing a test job's reservation upon a local timeout returns `{python} Admission.reserved_str`, which is `{python} Admission.reserved_share_pct_str` of the total trajectory allowance in napkin math \ref{nbk-10-bounded-liability-admission}, to the uncommitted pool. If subsequent turns claim that capacity before the remote job finishes and reports its actual bill, the trajectory overshoots its budget ceiling by up to the reallocated amount. A correct settlement rule separates observation eligibility from settlement. When an operation times out, the harness revokes the agent's eligibility to observe the late output, keeps its charges open in the operation table, and routes authenticated late evidence to the settlement owner rather than injecting it into an obsolete model turn.
+Stopping a wait after a timeout is not equivalent to settling the underlying resource obligation. Releasing a test job's reservation upon a local timeout returns `{python} Admission.reserved_str`, which is about `{python} Admission.reserved_share_pct_str` of the total trajectory allowance in napkin math \ref{nbk-10-bounded-liability-admission}, to the uncommitted pool. If subsequent turns claim that capacity before the remote job finishes and reports its actual bill, the trajectory overshoots its budget ceiling by up to the reallocated amount. A correct settlement rule separates observation eligibility from settlement. When an operation times out, the harness revokes the agent's eligibility to observe the late output, keeps its charges open in the operation table, and routes authenticated late evidence to the settlement owner rather than injecting it into an obsolete model turn.
 :::
 
 ::: {.column-margin}

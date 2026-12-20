@@ -960,7 +960,7 @@ A probe is a concrete network operation, not a cost-free diagnostic abstraction.
 # │          exhausts its allowance.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt_int, check
+from mlsysim.fmt import fmt_int, fmt_word, check
 
 class RetryLayers:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -972,24 +972,31 @@ class RetryLayers:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Nested layers multiply attempts.
+    initial_attempts = scen.result.by_layer[0]  # root before any retry layer
+    retries = attempts - initial_attempts
     downstream = scen.result.layered
     coordinated = scen.result.coordinated  # one owner holds a single allowance
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(layers == 3 and attempts == 3, "Prose: three layers allow three attempts each")
+    check(initial_attempts == 1 and retries == 2, "Prose: one initial try plus two retries per layer")
     check(downstream == 27 and coordinated == 3, "Nested vs. coordinated attempts")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     layers_str, attempts_str = fmt_int(layers), fmt_int(attempts)
+    layers_word_str = fmt_word(layers, capitalize=True)
+    initial_attempts_word_str = fmt_word(initial_attempts)
+    retries_word_str = fmt_word(retries)
     downstream_str, coordinated_str = fmt_int(downstream), fmt_int(coordinated)
 ```
 
 ::: {.column-margin}
 ![](images/svg/vol3_failure_recovery_margin_retry_layers.svg){width="100%" fig-alt="A tree from one red square on the left branching into 3 violet dots, then 9 violet dots, then 27 small violet dots, with the counts 1, 3, 9, and 27 printed beneath the columns."}
 
-*Three independent retry layers turn one failing call into 27 attempts.*
+*`{python} RetryLayers.layers_word_str` independent retry layers turn `{python} RetryLayers.initial_attempts_word_str` failing call into `{python} RetryLayers.downstream_str` attempts.*
 :::
 
-Even before a dependency's failure rate trips its circuit breaker, when a client library, an intermediate API gateway, and an agent planning loop each retry a failing call on independent allowances, their retries multiply downstream load just when the dependency is failing. If each of those `{python} RetryLayers.layers_str` layers allows `{python} RetryLayers.attempts_str` attempts (one try plus two retries) on its own allowance, a single failing logical operation sends `{python} RetryLayers.downstream_str` requests downstream, one for every path through the `{python} RetryLayers.layers_str` layers. A single owner holding the same allowance would send `{python} RetryLayers.coordinated_str` [@brooker2019timeouts]. The multiplier grows exponentially with the number of layers; delegating retry authorization to a single designated component and accounting for attempts across all layers in one shared budget removes it.
+Even before a dependency's failure rate trips its circuit breaker, when a client library, an intermediate API gateway, and an agent planning loop each retry a failing call on independent allowances, their retries multiply downstream load just when the dependency is failing. If each of those `{python} RetryLayers.layers_str` layers allows `{python} RetryLayers.attempts_str` attempts (`{python} RetryLayers.initial_attempts_word_str` try plus `{python} RetryLayers.retries_word_str` retries) on its own allowance, a single failing logical operation sends `{python} RetryLayers.downstream_str` requests downstream, one for every path through the `{python} RetryLayers.layers_str` layers. A single owner holding the same allowance would send `{python} RetryLayers.coordinated_str` [@brooker2019timeouts]. The multiplier grows exponentially with the number of layers; delegating retry authorization to a single designated component and accounting for attempts across all layers in one shared budget removes it.
 
 Before scheduling any retry, the governing component must apply the settlement rules and idempotency contracts. The system preserves the original logical operation identifier while distinguishing individual network transport attempts. If the agent mutates the request payload, for example by adjusting a flag after an intermediate reflection step, the runtime treats the invocation as a brand-new logical operation rather than a retry attempt. Once scheduled, the retry must pass through all admission checks exactly like fresh traffic; waiting out a backoff window confers no privileged bypass of gateway admission policies.
 

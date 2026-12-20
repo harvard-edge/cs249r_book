@@ -155,53 +155,84 @@ An agent trajectory spends compute and memory across repeated model calls, growi
 
 A model call is bounded by its window and by limits the runtime sets on each request. A trajectory is bounded by a budget under runtime-owned accounting; model visibility does not confer authority to change the meter.
 
+```{python}
+#| echo: false
+#| label: notation-tokens-context-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FORWARD PASS OPERATIONS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the #sec-notation-tokens-context table.
+# │
+# │ Goal:    State the operation count per parameter and token.
+# │ Show:    The shared count for prefill and weight-only step time.
+# │ How:     Read the Chinchilla forward-pass coefficient.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Literature
+from mlsysim.fmt import check, fmt_word
+
+class ForwardPassCost:
+    """State the operation count per parameter and token."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    ops = Literature.Chinchilla.DecodeConstant
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # The table uses the constant directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(ops == 2, "Prose: two operations per parameter per token")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    ops_word_str = fmt_word(ops)
+```
+
 ::: {tbl-colwidths="[14,22,12,52]"}
 
-| **Symbol**                         | **Definition**                         | **Unit**        | **Notes**                                                                                                                                                                                                                                                                                                |
-|:-----------------------------------|:---------------------------------------|:----------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **$\SequenceLength$**              | **Sequence length**                    | Tokens          | The shared symbol for sequence length, used here for the prompt a call reads. The State exposure is always written with a level, $\StateExposureLevel_0$ to $\StateExposureLevel_3$.                                                                                                                     |
-| **$\BasePromptLength$**            | **Base prompt length**                 | Tokens          | First prompt of a trajectory before any turn appends to it, as in the resend sum. Subscripted because $\StateExposureLevel_0$ is a State level.                                                                                                                                                          |
-| **$\TurnAppendLength$**            | **Per-turn append**                    | Tokens          | Tokens one turn adds to the next prompt: the action, its observation, and any evidence kept in context.                                                                                                                                                                                                  |
-| **$\PromptTokensSent$**            | **Prompt tokens sent**                 | Tokens          | Cumulative prompt tokens a trajectory sends across its calls. With a fixed append and no compaction, the resend sum is $\PromptTokensSent = \TurnHorizon\,\BasePromptLength + \TurnAppendLength\,\TurnHorizon(\TurnHorizon-1)/2$.                                                                        |
-| **$\OutputLength$**                | **Output length**                      | Tokens          | Tokens a call generates; $\OutputLength_t$ is the output of turn $\TurnIndex$. Lowercase $\Glyph{k}$ counts samples, as in pass@$\IndependentAttemptCount$.                                                                                                                                              |
-| **$\TokenVocabulary$**             | **Vocabulary**                         | Set of tokens   | The token set a call samples from; $\lvert\TokenVocabulary\rvert$ is the vocabulary size.                                                                                                                                                                                                                |
-| **$\ContextWindow$**               | **Context window**                     | Tokens          | Hard per-call context limit; when inputs and outputs share it, $\SequenceLength+ \OutputLimit \le \ContextWindow$.                                                                                                                                                                                       |
-| **$\OutputLimit$**                 | **Output limit**                       | Tokens          | Maximum tokens the runtime lets a call generate.                                                                                                                                                                                                                                                         |
-| **$\PerTokenDecodeTime$**          | **Per-token decode time**              | Seconds         | Time to generate one output token on a single stream. A call's whole decode interval is $\DecodeInterval$.                                                                                                                                                                                               |
-| **$\DecodeInterval$**              | **Decode interval**                    | Seconds         | A call's whole output-generation interval, $\DecodeInterval(\OutputLength) \approx \OutputLength\,\PerTokenDecodeTime$ at a stable per-token time. One term of the call latency $\CallLatency$.                                                                                                          |
-| **$\CallLatency$**                 | **Call latency**                       | Seconds         | Elapsed time from request preparation to normalized response, the sum of nonoverlapping intervals $\CallLatency = \CallPreparationTime+ \RequestQueueTime+ \PrefillTime+ \DecodeInterval + \CallPostprocessingTime$. $\RequestQueueTime$ is the wait before service that the queueing models compute.    |
-| **$\CompletionDeadline$**          | **Deadline**                           | Seconds         | Wall-clock ceiling enforced by the runtime, on one call or on a whole trajectory. The text names the scope. Inside the budget $\TrajectoryBudget$ the trajectory deadline is written $\TrajectoryTimeLimit$; everywhere else a deadline is $\CompletionDeadline$.                                        |
-| **$\CostCeiling$**                 | **Cost ceiling**                       | Dollars         | Cost allowance checked against actual consumption, outstanding liability, and newly proposed work while preserving finalization resources.                                                                                                                                                               |
-| **$\KvCacheBytesPerToken$**        | **KV bytes per token**                 | Bytes per token | $\KvCacheBytesPerToken = 2 \cdot \LayerCount\cdot \KvHeadCount \cdot \AttentionHeadDimension \cdot \ElementStorageSize$, in the shared symbols for layers, KV heads, head dimension, and element size.                                                                                                   |
-| **$\KvCacheMemory$**               | **KV-Cache Memory**                    | Bytes           | Logical full-attention state ($\KvCacheMemory = \SequenceLength\cdot \KvCacheBytesPerToken$) at the specified geometry and precision. Allocation overhead and shared physical ownership require separate accounting.                                                                                     |
-| **$\KvBlockSize$**                 | **KV block size**                      | Tokens          | Token positions per fixed block in paged KV storage. Not $\Glyph{p}$, which is a probability, or $\Glyph{B}$, which is batch size.                                                                                                                                                                       |
-| **$\MemoryHoldDuringWait$**        | **Memory held during a wait**          | Byte-seconds    | Constant uniquely resident bytes multiplied by wait duration; $\KvCacheMemory \cdot \ExternalWait$ applies when that payload is fully resident and unshared. Pool accounting counts shared blocks once.                                                                                                  |
-| **$\ObservationTokenCount$**       | **Observation tokens per call**        | Tokens          | Tokens one call devotes to immediate tool observations and user steering: the observation buffer, one partition term of the context budget.                                                                                                                                                              |
-| **$\DecodingConstraintState$**     | **Decoding constraint state**          | State           | State of the parser or output-constraint automaton that constrains decoding, indexed by decoding step; the initial state carries index zero. Elements of the automaton's state set $\AutomatonStateSet$.                                                                                                 |
-| **$\AutomatonStateSet$**           | **Constraint automaton state set**     | Set             | Finite set of states of an output-constraint automaton. The appendix on inference sizes a dense mask table from its cardinality and the vocabulary size.                                                                                                                                                 |
-| **$\MaskedTokenLogit$**            | **Masked token logit**                 | Scalar          | Logit of one vocabulary token at a decoding step after the constraint mask: its raw logit when the token is allowed and negative infinity otherwise. Written with step and token indices. Dimensionless.                                                                                                 |
-| **$\NormalizerTokenIndex$**        | **Normalizer token index**             | Token           | Token of the vocabulary that a softmax normalizer sums over. Bound variable of the normalizing sum, kept distinct from the evaluated token.                                                                                                                                                              |
-| **$\CallPreparationTime$**         | **Call preparation time**              | Seconds         | Time a runtime spends preparing a model call: assembling context, serializing the payload, and dispatching it. First term of $\CallLatency$. Not the host-side preparation time of a serving node, which shares the glyph.                                                                               |
-| **$\CallPostprocessingTime$**      | **Call postprocessing time**           | Seconds         | Time after generation until a model call's normalized response is ready: response transfer, deserialization, and schema validation. Last term of $\CallLatency$.                                                                                                                                         |
-| **$\SystemInstructionTokenCount$** | **System instruction tokens per call** | Tokens          | Tokens one call devotes to static system instructions, one term of the context budget partition.                                                                                                                                                                                                         |
-| **$\ToolDeclarationTokenCount$**   | **Tool declaration tokens per call**   | Tokens          | Tokens one call devotes to API schemas and tool declarations, one term of the context budget partition.                                                                                                                                                                                                  |
-| **$\TaskStateTokenCount$**         | **Task state tokens per call**         | Tokens          | Tokens one call devotes to task state such as constraints, progress records, and source or test excerpts, one term of the context budget partition.                                                                                                                                                      |
-| **$\TrajectoryTurnLimit$**         | **Trajectory turn limit**              | Turns           | Largest number of turns the harness admits for one trajectory; the first element of $\TrajectoryBudget$. Each admitted model call increments the turn meter. It caps $\TurnHorizon$, the number of turns actually run.                                                                                   |
-| **$\TrajectoryTokenLimit$**        | **Trajectory token limit**             | Tokens          | Largest cumulative number of tokens, input plus output, one trajectory may consume; the second element of $\TrajectoryBudget$. The meter counts every input token, cached or not. Not the per-call limits $\ContextWindow$ or $\OutputLimit$.                                                            |
-| **$\TrajectoryTimeLimit$**         | **Trajectory time limit**              | Seconds         | Elapsed wall-clock time a trajectory budget allows; the third element of $\TrajectoryBudget$. Outside the budget a deadline is $\CompletionDeadline$.                                                                                                                                                    |
-| **$\SequenceToken$**               | **Sequence token**                     | Token           | One token of a serialized input sequence, written with its position as an index. Its prefix before a position is $\TokenPrefix$. Not an input feature vector.                                                                                                                                            |
-| **$\TokenPrefix$**                 | **Token prefix**                       | Token sequence  | Tokens of a sequence that precede the current position, the context an autoregressive model conditions on. The range is part of the symbol, not an index, so the prefix has its own row.                                                                                                                 |
-| **$\VocabularyToken$**             | **Vocabulary token**                   | Token           | One token of the model vocabulary $\TokenVocabulary$, the variable a next-token distribution, a logit, or a sum over candidate tokens ranges over. Not the verification evidence $\Glyph{v_t}$.                                                                                                          |
-| **$\ValidTokenSet$**               | **Valid token set**                    | Set of tokens   | Vocabulary tokens whose decoded strings keep the output a viable prefix of the target grammar from a parser state. Written with its constraint state as argument; a subset of $\TokenVocabulary$.                                                                                                        |
-| **$\SamplingTemperature$**         | **Sampling temperature**               | Dimensionless   | Positive scalar that divides the logits before the softmax at sampling time, sharpening the distribution below one and flattening it above. Zero means greedy decoding, not a division. Bare $\Glyph{\tau}$ is still a trajectory.                                                                       |
-| **$\PerTokenPrefillTime$**         | **Per-token prefill time**             | Seconds         | Time prefill spends per prompt token at the compute-bound floor, about two operations per parameter at the peak rate $\PeakRate$. Pairs with $\PerTokenDecodeTime$.                                                                                                                                      |
-| **$\PrefillTime$**                 | **Prefill time**                       | Seconds         | Time a model call spends processing its whole prompt, about the sequence length $\SequenceLength$ times $\PerTokenPrefillTime$.                                                                                                                                                                          |
-| **$\WeightOnlyStepTime$**          | **Weight-only step time**              | Seconds         | Estimate of one serving forward pass: the larger of the weight-read time and the time for two weight operations per parameter per token position. Written with the token count as argument; omits attention traffic and per-iteration overhead. Not the turn index $\TurnIndex$, which shares the glyph. |
-| **$\RuntimeReserveMemory$**        | **Runtime reserve memory**             | Bytes           | Accelerator memory a serving runtime reserves for dynamic activations and scratch buffers, excluded from the KV pool $\KvPoolMemory$.                                                                                                                                                                    |
-| **$\PrefixHitRate$**               | **Prefix hit rate**                    | Fraction        | Token-weighted share of prompt tokens over a workload window whose compatible key-value state was attached without recomputation. Counts tokens actually served, not potential matches. Not the serving utilization $\ServingUtilization$.                                                               |
-| **$\DraftTokenCount$**             | **Draft token count**                  | Count           | Number of draft tokens a speculative decoder proposes per verification step before the target model accepts or rejects them.                                                                                                                                                                             |
-| **$\SelectedDescriptorCount$**     | **Selected descriptor count**          | Count           | Number of tool descriptors selected for inclusion in one model call's active prompt context.                                                                                                                                                                                                             |
-| **$\ToolDescriptorSize$**          | **Tool descriptor size**               | Tokens          | Token size of one tool descriptor schema included in the prompt context.                                                                                                                                                                                                                                 |
+| **Symbol**                         | **Definition**                         | **Unit**        | **Notes**                                                                                                                                                                                                                                                                                                                                    |
+|:-----------------------------------|:---------------------------------------|:----------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **$\SequenceLength$**              | **Sequence length**                    | Tokens          | The shared symbol for sequence length, used here for the prompt a call reads. The State exposure is always written with a level, $\StateExposureLevel_0$ to $\StateExposureLevel_3$.                                                                                                                                                         |
+| **$\BasePromptLength$**            | **Base prompt length**                 | Tokens          | First prompt of a trajectory before any turn appends to it, as in the resend sum. Subscripted because $\StateExposureLevel_0$ is a State level.                                                                                                                                                                                              |
+| **$\TurnAppendLength$**            | **Per-turn append**                    | Tokens          | Tokens one turn adds to the next prompt: the action, its observation, and any evidence kept in context.                                                                                                                                                                                                                                      |
+| **$\PromptTokensSent$**            | **Prompt tokens sent**                 | Tokens          | Cumulative prompt tokens a trajectory sends across its calls. With a fixed append and no compaction, the resend sum is $\PromptTokensSent = \TurnHorizon\,\BasePromptLength + \TurnAppendLength\,\TurnHorizon(\TurnHorizon-1)/2$.                                                                                                            |
+| **$\OutputLength$**                | **Output length**                      | Tokens          | Tokens a call generates; $\OutputLength_t$ is the output of turn $\TurnIndex$. Lowercase $\Glyph{k}$ counts samples, as in pass@$\IndependentAttemptCount$.                                                                                                                                                                                  |
+| **$\TokenVocabulary$**             | **Vocabulary**                         | Set of tokens   | The token set a call samples from; $\lvert\TokenVocabulary\rvert$ is the vocabulary size.                                                                                                                                                                                                                                                    |
+| **$\ContextWindow$**               | **Context window**                     | Tokens          | Hard per-call context limit; when inputs and outputs share it, $\SequenceLength+ \OutputLimit \le \ContextWindow$.                                                                                                                                                                                                                           |
+| **$\OutputLimit$**                 | **Output limit**                       | Tokens          | Maximum tokens the runtime lets a call generate.                                                                                                                                                                                                                                                                                             |
+| **$\PerTokenDecodeTime$**          | **Per-token decode time**              | Seconds         | Time to generate one output token on a single stream. A call's whole decode interval is $\DecodeInterval$.                                                                                                                                                                                                                                   |
+| **$\DecodeInterval$**              | **Decode interval**                    | Seconds         | A call's whole output-generation interval, $\DecodeInterval(\OutputLength) \approx \OutputLength\,\PerTokenDecodeTime$ at a stable per-token time. One term of the call latency $\CallLatency$.                                                                                                                                              |
+| **$\CallLatency$**                 | **Call latency**                       | Seconds         | Elapsed time from request preparation to normalized response, the sum of nonoverlapping intervals $\CallLatency = \CallPreparationTime+ \RequestQueueTime+ \PrefillTime+ \DecodeInterval + \CallPostprocessingTime$. $\RequestQueueTime$ is the wait before service that the queueing models compute.                                        |
+| **$\CompletionDeadline$**          | **Deadline**                           | Seconds         | Wall-clock ceiling enforced by the runtime, on one call or on a whole trajectory. The text names the scope. Inside the budget $\TrajectoryBudget$ the trajectory deadline is written $\TrajectoryTimeLimit$; everywhere else a deadline is $\CompletionDeadline$.                                                                            |
+| **$\CostCeiling$**                 | **Cost ceiling**                       | Dollars         | Cost allowance checked against actual consumption, outstanding liability, and newly proposed work while preserving finalization resources.                                                                                                                                                                                                   |
+| **$\KvCacheBytesPerToken$**        | **KV bytes per token**                 | Bytes per token | $\KvCacheBytesPerToken = 2 \cdot \LayerCount\cdot \KvHeadCount \cdot \AttentionHeadDimension \cdot \ElementStorageSize$, in the shared symbols for layers, KV heads, head dimension, and element size.                                                                                                                                       |
+| **$\KvCacheMemory$**               | **KV-Cache Memory**                    | Bytes           | Logical full-attention state ($\KvCacheMemory = \SequenceLength\cdot \KvCacheBytesPerToken$) at the specified geometry and precision. Allocation overhead and shared physical ownership require separate accounting.                                                                                                                         |
+| **$\KvBlockSize$**                 | **KV block size**                      | Tokens          | Token positions per fixed block in paged KV storage. Not $\Glyph{p}$, which is a probability, or $\Glyph{B}$, which is batch size.                                                                                                                                                                                                           |
+| **$\MemoryHoldDuringWait$**        | **Memory held during a wait**          | Byte-seconds    | Constant uniquely resident bytes multiplied by wait duration; $\KvCacheMemory \cdot \ExternalWait$ applies when that payload is fully resident and unshared. Pool accounting counts shared blocks once.                                                                                                                                      |
+| **$\ObservationTokenCount$**       | **Observation tokens per call**        | Tokens          | Tokens one call devotes to immediate tool observations and user steering: the observation buffer, one partition term of the context budget.                                                                                                                                                                                                  |
+| **$\DecodingConstraintState$**     | **Decoding constraint state**          | State           | State of the parser or output-constraint automaton that constrains decoding, indexed by decoding step; the initial state carries index zero. Elements of the automaton's state set $\AutomatonStateSet$.                                                                                                                                     |
+| **$\AutomatonStateSet$**           | **Constraint automaton state set**     | Set             | Finite set of states of an output-constraint automaton. The appendix on inference sizes a dense mask table from its cardinality and the vocabulary size.                                                                                                                                                                                     |
+| **$\MaskedTokenLogit$**            | **Masked token logit**                 | Scalar          | Logit of one vocabulary token at a decoding step after the constraint mask: its raw logit when the token is allowed and negative infinity otherwise. Written with step and token indices. Dimensionless.                                                                                                                                     |
+| **$\NormalizerTokenIndex$**        | **Normalizer token index**             | Token           | Token of the vocabulary that a softmax normalizer sums over. Bound variable of the normalizing sum, kept distinct from the evaluated token.                                                                                                                                                                                                  |
+| **$\CallPreparationTime$**         | **Call preparation time**              | Seconds         | Time a runtime spends preparing a model call: assembling context, serializing the payload, and dispatching it. First term of $\CallLatency$. Not the host-side preparation time of a serving node, which shares the glyph.                                                                                                                   |
+| **$\CallPostprocessingTime$**      | **Call postprocessing time**           | Seconds         | Time after generation until a model call's normalized response is ready: response transfer, deserialization, and schema validation. Last term of $\CallLatency$.                                                                                                                                                                             |
+| **$\SystemInstructionTokenCount$** | **System instruction tokens per call** | Tokens          | Tokens one call devotes to static system instructions, one term of the context budget partition.                                                                                                                                                                                                                                             |
+| **$\ToolDeclarationTokenCount$**   | **Tool declaration tokens per call**   | Tokens          | Tokens one call devotes to API schemas and tool declarations, one term of the context budget partition.                                                                                                                                                                                                                                      |
+| **$\TaskStateTokenCount$**         | **Task state tokens per call**         | Tokens          | Tokens one call devotes to task state such as constraints, progress records, and source or test excerpts, one term of the context budget partition.                                                                                                                                                                                          |
+| **$\TrajectoryTurnLimit$**         | **Trajectory turn limit**              | Turns           | Largest number of turns the harness admits for one trajectory; the first element of $\TrajectoryBudget$. Each admitted model call increments the turn meter. It caps $\TurnHorizon$, the number of turns actually run.                                                                                                                       |
+| **$\TrajectoryTokenLimit$**        | **Trajectory token limit**             | Tokens          | Largest cumulative number of tokens, input plus output, one trajectory may consume; the second element of $\TrajectoryBudget$. The meter counts every input token, cached or not. Not the per-call limits $\ContextWindow$ or $\OutputLimit$.                                                                                                |
+| **$\TrajectoryTimeLimit$**         | **Trajectory time limit**              | Seconds         | Elapsed wall-clock time a trajectory budget allows; the third element of $\TrajectoryBudget$. Outside the budget a deadline is $\CompletionDeadline$.                                                                                                                                                                                        |
+| **$\SequenceToken$**               | **Sequence token**                     | Token           | One token of a serialized input sequence, written with its position as an index. Its prefix before a position is $\TokenPrefix$. Not an input feature vector.                                                                                                                                                                                |
+| **$\TokenPrefix$**                 | **Token prefix**                       | Token sequence  | Tokens of a sequence that precede the current position, the context an autoregressive model conditions on. The range is part of the symbol, not an index, so the prefix has its own row.                                                                                                                                                     |
+| **$\VocabularyToken$**             | **Vocabulary token**                   | Token           | One token of the model vocabulary $\TokenVocabulary$, the variable a next-token distribution, a logit, or a sum over candidate tokens ranges over. Not the verification evidence $\Glyph{v_t}$.                                                                                                                                              |
+| **$\ValidTokenSet$**               | **Valid token set**                    | Set of tokens   | Vocabulary tokens whose decoded strings keep the output a viable prefix of the target grammar from a parser state. Written with its constraint state as argument; a subset of $\TokenVocabulary$.                                                                                                                                            |
+| **$\SamplingTemperature$**         | **Sampling temperature**               | Dimensionless   | Positive scalar that divides the logits before the softmax at sampling time, sharpening the distribution below one and flattening it above. Zero means greedy decoding, not a division. Bare $\Glyph{\tau}$ is still a trajectory.                                                                                                           |
+| **$\PerTokenPrefillTime$**         | **Per-token prefill time**             | Seconds         | Time prefill spends per prompt token at the compute-bound floor, about `{python} ForwardPassCost.ops_word_str` operations per parameter at the peak rate $\PeakRate$. Pairs with $\PerTokenDecodeTime$.                                                                                                                                      |
+| **$\PrefillTime$**                 | **Prefill time**                       | Seconds         | Time a model call spends processing its whole prompt, about the sequence length $\SequenceLength$ times $\PerTokenPrefillTime$.                                                                                                                                                                                                              |
+| **$\WeightOnlyStepTime$**          | **Weight-only step time**              | Seconds         | Estimate of one serving forward pass: the larger of the weight-read time and the time for `{python} ForwardPassCost.ops_word_str` weight operations per parameter per token position. Written with the token count as argument; omits attention traffic and per-iteration overhead. Not the turn index $\TurnIndex$, which shares the glyph. |
+| **$\RuntimeReserveMemory$**        | **Runtime reserve memory**             | Bytes           | Accelerator memory a serving runtime reserves for dynamic activations and scratch buffers, excluded from the KV pool $\KvPoolMemory$.                                                                                                                                                                                                        |
+| **$\PrefixHitRate$**               | **Prefix hit rate**                    | Fraction        | Token-weighted share of prompt tokens over a workload window whose compatible key-value state was attached without recomputation. Counts tokens actually served, not potential matches. Not the serving utilization $\ServingUtilization$.                                                                                                   |
+| **$\DraftTokenCount$**             | **Draft token count**                  | Count           | Number of draft tokens a speculative decoder proposes per verification step before the target model accepts or rejects them.                                                                                                                                                                                                                 |
+| **$\SelectedDescriptorCount$**     | **Selected descriptor count**          | Count           | Number of tool descriptors selected for inclusion in one model call's active prompt context.                                                                                                                                                                                                                                                 |
+| **$\ToolDescriptorSize$**          | **Tool descriptor size**               | Tokens          | Token size of one tool descriptor schema included in the prompt context.                                                                                                                                                                                                                                                                     |
 
 :::
 
@@ -249,6 +280,37 @@ Verification, multi-agent coordination, recovery, evaluation, and learning attac
 
 Test-time compute spends extra samples or search on one decision, and a verifier decides which result to keep. Test-time compute distinguishes per-attempt test passage ($\AttemptPassProbability$) from the underlying valid-candidate base rate ($\ValidCandidateRate$), and each chapter states which probability it uses where it introduces it.
 
+```{python}
+#| echo: false
+#| label: notation-sampling-verification-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RANK FUSION SMOOTHING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the #sec-notation-sampling-verification table.
+# │
+# │ Goal:    Identify the usual reciprocal rank fusion constant.
+# │ Show:    The offset added to each rank.
+# │ How:     Use the smoothing constant from Cormack et al.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+from mlsysim.physics import RRF_RANK_OFFSET
+
+class RankFusion:
+    """Identify the usual reciprocal rank fusion constant."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    k = RRF_RANK_OFFSET  # @cormack2009reciprocal (registry)
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # The table uses the constant directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(k == 60, "Prose: the usual rank offset is 60")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    k_str = fmt_int(k)
+```
+
 ::: {tbl-colwidths="[14,22,12,52]"}
 
 | **Symbol**                                                        | **Definition**                                       | **Unit**      | **Notes**                                                                                                                                                                                                                                                                                                                                                            |
@@ -279,7 +341,7 @@ Test-time compute spends extra samples or search on one decision, and a verifier
 | **$\PassAtKEstimate$**                                            | **Pass-at-k estimate**                               | Probability   | Unbiased estimate of pass@$\IndependentAttemptCount$ for one task from a set of generated candidates: one minus the share of size-$\IndependentAttemptCount$ subsets with no passing candidate. The plug-in form is biased.                                                                                                                                          |
 | **$\PassingSampleCount$**                                         | **Passing sample count**                             | Count         | Number of the $\GeneratedSampleCount$ candidates generated for one task that pass the test criterion. At most $\GeneratedSampleCount$.                                                                                                                                                                                                                               |
 | **$\SearchBranchingFactor$**                                      | **Search branching factor**                          | Count         | Number of candidate extensions each expanded node of a search tree proposes before any pruning. Not the survivors per node after pruning.                                                                                                                                                                                                                            |
-| **$\RankFusionSmoothingConstant$**                                | **Rank-fusion smoothing constant**                   | Dimensionless | Positive constant that reciprocal rank fusion adds to each rank before taking the reciprocal, compressing score differences between adjacent ranks. The usual choice is 60.                                                                                                                                                                                          |
+| **$\RankFusionSmoothingConstant$**                                | **Rank-fusion smoothing constant**                   | Dimensionless | Positive constant that reciprocal rank fusion adds to each rank before taking the reciprocal, compressing score differences between adjacent ranks. The usual choice is `{python} RankFusion.k_str`.                                                                                                                                                                 |
 | **$\SearchQueryEmbedding$**                                       | **Search query embedding**                           | Vector        | Embedding of a search query, the full-precision vector a vector index compares with its stored vectors. Not the attention query.                                                                                                                                                                                                                                     |
 | **$\StoredIndexVector$**                                          | **Stored index vector**                              | Vector        | One vector stored in a vector index, scored against the search query embedding $\SearchQueryEmbedding$.                                                                                                                                                                                                                                                              |
 | **$\TrialPassProbability$**                                       | **Trial pass probability**                           | Probability   | Probability that a fixed candidate passes one verification trial under a specified protocol. A flaky check can produce different outcomes across trials even when this probability stays fixed.                                                                                                                                                                      |
@@ -548,6 +610,66 @@ Consistent units, numerical precisions, and symbol conventions keep calculations
 
 ### Units and precision {#sec-notation-conventions-units-precision-fdaf .unlisted}
 
+```{python}
+#| echo: false
+#| label: notation-precision-widths
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PRECISION WIDTHS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the #sec-notation-conventions-units-precision-fdaf table.
+# │
+# │ Goal:    Identify the width of each precision format.
+# │ Show:    Storage bytes or bit widths in the precision list.
+# │ How:     Read storage sizes and compute bit widths from MLSysIM layouts.
+# └─────────────────────────────────────────────────────────────────────────────
+import mlsysim
+from mlsysim.core.units import BYTES_FP64, FLOAT_FORMAT_BITS, FP4_FORMAT_BITS, float_format_width
+from mlsysim.fmt import check, fmt_int
+
+class PrecisionWidths:
+    """Identify the width of each precision format."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fp64_bytes = BYTES_FP64.to("byte").magnitude
+    tf32_layout = FLOAT_FORMAT_BITS["tf32"]
+    fp4_layout = FP4_FORMAT_BITS["e2m1"]
+    fp32_bytes = mlsysim.BYTES_FP32.to("byte").magnitude
+    fp16_bytes = mlsysim.BYTES_FP16.to("byte").magnitude
+    bf16_bytes = mlsysim.PRECISION_MAP['bf16'].to("byte").magnitude
+    fp8_bytes = mlsysim.PRECISION_MAP['fp8'].to("byte").magnitude
+    int8_bits = mlsysim.INT8_BITS
+    int8_bytes = mlsysim.BYTES_INT8.to("byte").magnitude
+    int4_bits = mlsysim.INT4_BITS
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    tf32_compute_bits = float_format_width(tf32_layout)
+    fp4_bits = float_format_width(fp4_layout)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(fp64_bytes == 8, "Prose: FP64 uses 8 bytes")
+    check(tf32_compute_bits == 19, "Prose: TF32 uses 19 bits")
+    check(fp4_bits == 4, "Prose: FP4 uses 4 bits")
+    check(fp32_bytes == 4, "Prose: FP32 uses 4 bytes")
+    check(fp16_bytes == 2, "Prose: FP16 uses 2 bytes")
+    check(bf16_bytes == 2, "Prose: BF16 uses 2 bytes")
+    check(fp8_bytes == 1, "Prose: FP8 uses 1 byte")
+    check(int8_bits == 8, "Prose: INT8 uses 8 bits")
+    check(int8_bytes == 1, "Prose: INT8 uses 1 byte")
+    check(int4_bits == 4, "Prose: INT4 uses 4 bits")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fp64_bytes_str = fmt_int(fp64_bytes)
+    tf32_compute_bits_str = fmt_int(tf32_compute_bits)
+    fp4_bits_str = fmt_int(fp4_bits)
+    fp32_bytes_str = fmt_int(fp32_bytes)
+    fp16_bytes_str = fmt_int(fp16_bytes)
+    bf16_bytes_str = fmt_int(bf16_bytes)
+    fp8_bytes_str = fmt_int(fp8_bytes)
+    int8_bits_str = fmt_int(int8_bits)
+    int8_bytes_str = fmt_int(int8_bytes)
+    int4_bits_str = fmt_int(int4_bits)
+```
+
 *   Physical units: This book uses SI (metric) units throughout, including meters, kilograms, seconds, watts, and °C, consistent with standard engineering and scientific practice. Where source data was originally reported in imperial units, the book converts to SI and notes the original values parenthetically. A space always separates the number from the unit (for example, 100 ms, 2 TB/s).
 *   Data and memory: This book uses **decimal SI prefixes only**: KB = $10^3$ bytes, MB = $10^6$, GB = $10^9$, TB = $10^{12}$. Binary-prefixed units do not appear in prose; model sizes, activation footprints, throughputs, and transfer volumes are reported in decimal units (for example, 2 TB/s, 102 MB). Hardware memory capacities retain the vendor's nameplate figure and label. A modeled accelerator labeled 80 GB may assume $80 \times 2^{30}$ bytes; this byte capacity is a device assumption, not a universal interpretation of vendor labels. When comparing capacity with decimal footprints, express the assumed byte capacity in decimal GB.
 *   Compute: The notation distinguishes operation counts from rates. Total work uses FLOPs (for example, GFLOPs, TFLOPs), while throughput uses FLOP/s with decimal prefixes (for example, GFLOP/s, TFLOP/s).
@@ -558,15 +680,15 @@ Consistent units, numerical precisions, and symbol conventions keep calculations
 *   Latency percentiles: Written p50, p95, and p99 in upright type, inside math as well as in prose.
 *   Currency: Dollar amounts use the dollar sign (`$`); unless otherwise noted, dollar-denominated costs are U.S. dollars (USD).
 *   Precision:
-    *   **FP64**: Double precision (8 bytes)
-    *   **FP32**: Single precision (4 bytes)
-    *   **TF32**: TensorFloat-32 (19-bit Tensor Core compute mode; inputs and storage remain FP32)
-    *   **FP16**: Half precision (2 bytes, standard range)
-    *   **BF16**: Brain float (2 bytes, wide dynamic range)
-    *   **FP8**: Quarter precision (1 byte, E4M3 or E5M2 format)
-    *   **FP4**: 4-bit floating-point format
-    *   **INT8**: 8-bit integer (1 byte)
-    *   **INT4**: 4-bit integer; lower integer precisions follow the same uppercase `INTn` pattern (for example, INT3, INT2)
+    *   **FP64**: Double precision (`{python} PrecisionWidths.fp64_bytes_str` bytes)
+    *   **FP32**: Single precision (`{python} PrecisionWidths.fp32_bytes_str` bytes)
+    *   **TF32**: TensorFloat-32 (`{python} PrecisionWidths.tf32_compute_bits_str`-bit Tensor Core compute mode; inputs and storage remain FP32)
+    *   **FP16**: Half precision (`{python} PrecisionWidths.fp16_bytes_str` bytes, standard range)
+    *   **BF16**: Brain float (`{python} PrecisionWidths.bf16_bytes_str` bytes, wide dynamic range)
+    *   **FP8**: Quarter precision (`{python} PrecisionWidths.fp8_bytes_str` byte, E4M3 or E5M2 format)
+    *   **FP4**: `{python} PrecisionWidths.fp4_bits_str`-bit floating-point format
+    *   **INT8**: `{python} PrecisionWidths.int8_bits_str`-bit integer (`{python} PrecisionWidths.int8_bytes_str` byte)
+    *   **INT4**: `{python} PrecisionWidths.int4_bits_str`-bit integer; lower integer precisions follow the same uppercase `INTn` pattern (for example, INT3, INT2)
 
 ### Additional units in agentic systems {#sec-notation-agentic-units}
 

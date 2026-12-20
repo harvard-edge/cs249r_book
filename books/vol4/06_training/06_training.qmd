@@ -82,6 +82,7 @@ A learned policy acquires its behavior from the experience its training supplies
 # │      computes every deadline from AISLE; the periods come from RM.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
+from mlsysim.fmt import check, fmt_force, fmt_latency, fmt_velocity, fmt_word
 
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 AISLE = Embodied.Scenario.WarehouseAisle
@@ -100,6 +101,7 @@ class LatchContactDeadline:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_chunk = (1 / chunk_rate).to(millisecond)  # chunk renewal period, the asynchronous inference deadline
+    steps_per_renewal = (t_chunk / t_step).to("").magnitude
     t_yield_guarded = deadlines.deadline_guarded.to(millisecond)
     t_yield_fast = deadlines.deadline_fast.to(millisecond)
     t_trip_fast = deadlines.tripwire_fast.to(millisecond)
@@ -115,6 +117,7 @@ class LatchContactDeadline:
     check(
         abs(t_chunk.to(millisecond).magnitude - 50.0) < 1e-9, f"chunk period {t_chunk}"
     )  # 25 ms and 50 ms are hand-drawn in fig06_privileged_distillation.svg
+    check(steps_per_renewal == 2, "Prose: each renewal spans two playback steps")
     check(t_chunk > t_step, "the chunk period must exceed the setpoint period that paces playback")
     check(abs(t_yield_guarded.to(millisecond).magnitude - 8.333) < 0.001, f"guarded deadline {t_yield_guarded}")
     check(abs(v_guarded.to(meter / second).magnitude - 0.03) < 1e-9, f"guarded approach {v_guarded}")
@@ -134,6 +137,7 @@ class LatchContactDeadline:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_step_str = fmt_latency(t_step, unit=millisecond, precision=0)
+    steps_per_renewal_word_str = fmt_word(steps_per_renewal)
     t_chunk_str = fmt_latency(t_chunk, unit=millisecond, precision=0)
     v_guarded_str = fmt_velocity(v_guarded, precision=2)
     v_fast_str = fmt_velocity(v_fast, precision=2)
@@ -604,7 +608,7 @@ Two deadlines apply, the setpoint step for a decoder that must supply every tick
 
 **Variables**:
 
-- Setpoint step $\SetpointStepInterval =$ `{python} LatchContactDeadline.t_step_str` (chosen) and renewal period $\ChunkRenewalPeriod =$ `{python} LatchContactDeadline.t_chunk_str` (derived, two steps)
+- Setpoint step $\SetpointStepInterval =$ `{python} LatchContactDeadline.t_step_str` (chosen) and renewal period $\ChunkRenewalPeriod =$ `{python} LatchContactDeadline.t_chunk_str` (derived, `{python} LatchContactDeadline.steps_per_renewal_word_str` steps)
 - ACT inference `{python} DecoderBudget.t_act_str` at p99, including vision (illustrative target)
 - Diffusion head: $\DecoderEvaluationCount =$ `{python} DecoderBudget.k_ddim_str`, $\ObservationEncodingTime =$ `{python} DecoderBudget.t_enc_str`, $\ProposerInferenceTime =$ `{python} DecoderBudget.t_ddim_str` (illustrative, stipulated)
 - Flow-matching candidate: $\DecoderEvaluationCount =$ `{python} DecoderBudget.k_flow_str` at the same per-evaluation cost (illustrative)
@@ -843,6 +847,7 @@ Because each physical rollout dissipates heat in motor windings, cycles actuator
 # │      (t_rollout + t_reset_auto)), in Scenarios.LatchTrialCampaign;
 # │      literature values from cited literature.
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim import *
 from mlsysim.core.units import degC
 from mlsysim.fmt import fmt_sci, fmt_temperature
@@ -878,7 +883,7 @@ class TrialWallClock:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_exec.to(day).magnitude - 92.59) < 0.01, f"execution time {t_exec.to(day)}")
-    check(abs(t_auto.to(day).magnitude - 138.89) < 0.01, f"automated-reset time {t_auto.to(day)}")
+    check(math.isclose(t_auto.to(day).magnitude, 138.88888888888889, rel_tol=1e-9), f"automated-reset time {t_auto.to(day)}")
     check(abs(t_manual.to(day).magnitude - 439.81) < 0.01, f"manual-reset time {t_manual.to(day)}")
     check(t_manual > 3 * t_auto, "manual resets must dominate the calendar")
     check(n_reversals == 4_000_000, f"load reversals {n_reversals}")
@@ -995,38 +1000,6 @@ A reinforcement learning policy trained on door latching learned an aggressive, 
 
 Like any physical subsystem, a simulator requires a formal interface contract stated in quantities that engineers can measure and budget. This interface contract specifies observation dimensions, action bounds, simulation time step $\FiniteChange \TimeInstant$, transport latency between command issuance and physical actuation, actuator torque and current limits, sensor noise distributions, reset distributions, and termination conditions. For instance, if a simulator executes an observation loop at 100 Hz with an assumed zero-delay sensor channel and Gaussian noise of variance $\SensorNoiseStandardDeviation^2 = 1.0 \times 10^{-4}\text{ (rad/s)}^2$, the policy tunes its feedback gains to those exact signal statistics. An unmodeled 15 ms bus transport delay on the physical machine then removes $\CrossoverFrequency \PureTransportDelay$ of phase at the loop's crossover frequency $\CrossoverFrequency$ (@eq-nervous-delay-phase), and the loop goes unstable whenever that loss exceeds the phase margin the learned gains left.
 
-OpenAI's Dactyl project faced this contract at full scale, with a 24-DoF Shadow Hand in a motion-capture cage and its MuJoCo twin (@fig-06-sim2real-dactyl) [@andrychowicz2020learning]. The team calibrated the simulator against the physical hand and then randomized physical parameters around those calibrated values, so that the policy met the remaining discrepancies as variation it had already seen in training.
-
-::: {#fig-06-sim2real-dactyl fig-env="figure" fig-pos="t" fig-cap="**Sim-to-real transfer setup**: OpenAI's Dactyl apparatus, a 24-DoF Shadow Hand inside a motion-capture cage beside the MuJoCo digital twin it was trained in [@andrychowicz2020learning]. Transfer is bought with domain randomization (@sec-training-sim-to-real-gap), training across randomly varied simulator parameters such as friction, damping, actuator gains, masses, dimensions, and lighting, together with modeled backlash and action delay. A recurrent policy with memory could identify and adapt to the variation it met, so transfer did not depend on making the simulator exact. Attribution: @andrychowicz2020learning." fig-alt="Two side-by-side panels. On the left, headed real-world environment, a photograph of an aluminum frame cage with many cameras mounted on it and a robot hand at its center. On the right, headed simulation environment, a rendering on an orange background of a robot hand holding a lettered cube beside a purple cylindrical housing."}
-![](images/jpg/fig06_real_sim2real_dactyl.jpg){width="95%"}
-:::
-
-Calibrating and randomizing modeled parameters still leaves hardware exposed whenever the simulator omits the actuation mechanics that transmit force to the joints. Because a virtual plant neither wears nor breaks under load, those omitted drivetrain dynamics surface during physical evaluation as mechanical failure (war story \ref{ws-training-dactyl-tendon-snap}).
-
-::: {#ws-training-dactyl-tendon-snap .callout-war-story title="Sim-to-real hardware breakage (2018)"}
-**Context**: OpenAI trained a reinforcement learning policy entirely in a randomized MuJoCo simulation to reorient a block in a 24-DoF Shadow Dexterous Hand, whose joints are driven through tendons by motors in its base [@andrychowicz2020learning].
-
-**Mechanism**: The simulated hand applied torque directly at its joints, while the physical hand is tendon-actuated and has substantial backlash. The authors smoothed every action with an exponential moving average, in simulation and on the robot, to avoid abrupt changes in the action signal that could harm the physical hand.
-
-**Impact**: The authors reported frequent hardware breakages during physical evaluation, concentrated at the wrist vertical joint under heavy load. Each repair altered tendon tension, joint friction, and sensor calibration, shifting the physical plant across trials and lengthening the evaluation campaign.
-
-**Response**: Physical ablations revealed the mechanisms enabling successful transfer. Policies trained without domain randomization, or without modeling hardware traits such as drivetrain backlash and action delay, achieved far fewer consecutive rotations. Mechanically locking the fragile wrist pitch joint also produced substantially higher physical reliability.
-
-**Systems lesson**: A simulator that neither wears nor breaks cannot price hardware exposure into the reward. The limits that protected the hand, an action filter and a locked joint, were imposed outside the learned policy, and every repair changed the plant on which the policy was being evaluated.
-:::
-
-Calibration and randomization can only adjust parameters that already appear in the simulator's equations. When a simulator uses an inaccurate rotor inertia, assigning $\RotorInertia = 2.0 \times 10^{-3}\text{ kg}\cdot\text{m}^2$ instead of the true $2.5 \times 10^{-3}\text{ kg}\cdot\text{m}^2$, the underlying equations of motion still contain the acceleration-dependent inertial-torque term, with the wrong magnitude. The parameter error alters the size of the response, but the causal relationship holds. In contrast, omitting an entire physical mechanism, such as drivetrain backlash, structural compliance, or bus communication jitter, removes that governing physical constraint entirely. An omitted delay or compliance represents an unmodeled physical degree of freedom. For instance, a simulator that treats robot joints as perfectly rigid permits instantaneous torque reversals. When commanded on a physical machine, those instantaneous reversals shock the drivetrain, load gear teeth beyond their fatigue limits, and excite destructive structural resonances.
-
-Whether a simulator's modeling compromises are acceptable depends on two properties: throughput (the rate of experience generated per wall-clock hour) and contact fidelity (how faithfully the contact model reflects physical strike-plate dynamics). Pure throughput motivates teams to adopt simulation in the first place.
-
-### Massively parallel simulation and on-policy learning {#sec-training-parallel-simulation}
-
-Stepping thousands of virtual workcells in parallel on a single GPU compresses months of trial-and-error into minutes, making on-policy methods such as **proximal policy optimization** (PPO)\index{Proximal policy optimization} [@schulman2017ppo] practical without continuous machine wear. Because PPO collects rollouts with the current policy, takes several gradient steps on that batch, and then discards the data, replacing the batch before policy drift makes its policy-ratio correction less reliable, it requires a simulator that produces fresh rollouts in bulk. To maintain training stability across those gradient steps, PPO constrains policy drift using the clipped surrogate objective of @eq-training-ppo-clip:
-$$\PpoClippedSurrogateObjective(\ModelParameters) = {\EmpiricalTimestepAverage{}}_t\left[\min\left(\PolicyProbabilityRatio_t(\ModelParameters)\,{\EstimatedHistoryAdvantage{}}_t,\ \operatorname{clip}\left(\PolicyProbabilityRatio_t(\ModelParameters), 1 - \RatioClippingWidth, 1 + \RatioClippingWidth\right){\EstimatedHistoryAdvantage{}}_t\right)\right], \qquad \PolicyProbabilityRatio_t(\ModelParameters) = \frac{\Policy(\CognitivePolicyAction_{t} \mid \PhysicalWorldState_{t})}{\LearnerPolicy_{\RolloutPolicyParameters}(\CognitivePolicyAction_{t} \mid \PhysicalWorldState_{t})},$$ {#eq-training-ppo-clip}
-where $\PolicyProbabilityRatio_t(\ModelParameters)$ measures the probability ratio between updated and rollout policies, and $\RatioClippingWidth$ clips the surrogate incentive for favorable probability-ratio changes; it does not impose a hard trust-region bound on the updated policy. Once the first gradient step updates the network, the current policy no longer matches the rollout policy that collected the batch, so each logged transition is reweighted by the importance-sampling ratio $\PolicyProbabilityRatio_t(\ModelParameters)$ between the two distributions. Taking the minimum of the unclipped and clipped terms removes the gradient incentive to push that ratio above $1 + \RatioClippingWidth$ when the advantage ${\EstimatedHistoryAdvantage{}}_t$ is positive or below $1 - \RatioClippingWidth$ when the advantage is negative.
-
-GPU-resident simulation achieves this scale by maintaining the state of thousands of parallel environments directly in accelerator memory. Physics solvers advance all environments concurrently using batched GPU compute kernels, streaming observation tensors directly into the policy network without crossing the PCIe bus to host CPU memory [@makoviychuk2021isaac]. Policy inference evaluates concurrently across the entire population, turning an environment step into a deterministic sequence of GPU kernel launches rather than thousands of separate CPU process calls.
-
 ```{python}
 #| echo: false
 #| label: calc-training-parallel-sim-budget
@@ -1046,7 +1019,8 @@ GPU-resident simulation achieves this scale by maintaining the state of thousand
 # │      t_train (the paper reports "under 20 minutes"); Rudin et al. (2022),
 # │      in Scenarios.LeggedGymQuadrupedRun and Scenarios.LatchTrialCampaign.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_multiple
+import math
+from mlsysim.fmt import check, fmt_frequency, fmt_int, fmt_multiple, fmt_sci, fmt_time
 from mlsysim import *
 
 class ParallelSimBudget:
@@ -1070,18 +1044,21 @@ class ParallelSimBudget:
     speedup = campaign.simulation_speedup
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(n_env == 4_096, f"parallel robots {n_env}")
+    check(n_steps == 24, f"steps per update {n_steps}")
     check(batch == 98_304, f"batch {batch}")
     check(samples == 147_456_000, f"samples {samples}")
     check(abs(rate_min.magnitude - 122_880.0) < 1e-6, f"throughput {rate_min}")
-    check(abs(t_sim_experience.magnitude - 34.13) < 0.01, f"simulated experience {t_sim_experience}")
+    check(math.isclose(t_sim_experience.magnitude, 34.13333333333333, rel_tol=1e-9), f"simulated experience {t_sim_experience}")
     check(latch_steps == 320_000_000, f"latch policy steps {latch_steps}")
-    check(abs(t_latch_sim.magnitude - 43.4) < 0.05, f"latch time at reported throughput {t_latch_sim}")
+    check(math.isclose(t_latch_sim.magnitude, 43.40277777777777, rel_tol=1e-9), f"latch time at reported throughput {t_latch_sim}")
     # margin_latch_trial_calendar_ladder.svg fig-alt hand-types 440, 139, and 93 days and 43 minutes;
     # the three day values are guarded in TrialWallClock, the minutes here.
-    check(speedup > 1000, "simulation must beat the hardware calendar by three orders of magnitude")
+    check(math.isclose(speedup, 4_608, rel_tol=1e-9), f"simulation speedup {speedup}")
     check(shadow_hand_dof == 24, "Dactyl hand has twenty-four degrees of freedom")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    shadow_hand_dof_str = fmt_int(shadow_hand_dof)
     n_env_str = fmt_int(n_env, commas=True)
     n_steps_str = fmt_int(n_steps)
     batch_str = fmt_int(batch, commas=True)
@@ -1093,20 +1070,52 @@ class ParallelSimBudget:
     t_sim_experience_str = fmt_time(t_sim_experience, day, precision=1, style="word")
     latch_steps_str = fmt_sci(latch_steps, precision=1)
     t_latch_sim_str = fmt_time(t_latch_sim, minute, precision=1)
-    speedup_mult_str = fmt_multiple(round(speedup, -2), precision=0, commas=True)  # about 4,600x against the automated fixture
+    speedup_mult_str = fmt_multiple(speedup, precision=0, commas=True)
 ```
 
-Rudin and colleagues trained an agile quadruped locomotion policy using this architecture with `{python} ParallelSimBudget.n_env_str` parallel simulated robots, each gathering `{python} ParallelSimBudget.n_steps_str` environment steps per update cycle to form a batch of `{python} ParallelSimBudget.batch_str` transitions. Completing `{python} ParallelSimBudget.n_updates_str` policy updates required less than `{python} ParallelSimBudget.t_train_str` on a single workstation GPU [@rudin2022learning]. This run processed `{python} ParallelSimBudget.samples_str` total policy steps, sustaining an aggregate throughput of at least `{python} ParallelSimBudget.rate_min_str` steps per second and accumulating `{python} ParallelSimBudget.t_sim_experience_str` of simulated locomotion at the policy's `{python} ParallelSimBudget.f_policy_str` control frequency.
+OpenAI's Dactyl project faced this contract at full scale, with a `{python} ParallelSimBudget.shadow_hand_dof_str`-DoF Shadow Hand in a motion-capture cage and its MuJoCo twin (@fig-06-sim2real-dactyl) [@andrychowicz2020learning]. The team calibrated the simulator against the physical hand and then randomized physical parameters around those calibrated values, so that the policy met the remaining discrepancies as variation it had already seen in training.
+
+::: {#fig-06-sim2real-dactyl fig-env="figure" fig-pos="t" fig-cap="**Sim-to-real transfer setup**: OpenAI's Dactyl apparatus, a 24-DoF Shadow Hand inside a motion-capture cage beside the MuJoCo digital twin it was trained in [@andrychowicz2020learning]. Transfer is bought with domain randomization (@sec-training-sim-to-real-gap), training across randomly varied simulator parameters such as friction, damping, actuator gains, masses, dimensions, and lighting, together with modeled backlash and action delay. A recurrent policy with memory could identify and adapt to the variation it met, so transfer did not depend on making the simulator exact. Attribution: @andrychowicz2020learning." fig-alt="Two side-by-side panels. On the left, headed real-world environment, a photograph of an aluminum frame cage with many cameras mounted on it and a robot hand at its center. On the right, headed simulation environment, a rendering on an orange background of a robot hand holding a lettered cube beside a purple cylindrical housing."}
+![](images/jpg/fig06_real_sim2real_dactyl.jpg){width="95%"}
+:::
+
+Calibrating and randomizing modeled parameters still leaves hardware exposed whenever the simulator omits the actuation mechanics that transmit force to the joints. Because a virtual plant neither wears nor breaks under load, those omitted drivetrain dynamics surface during physical evaluation as mechanical failure (war story \ref{ws-training-dactyl-tendon-snap}).
+
+::: {#ws-training-dactyl-tendon-snap .callout-war-story title="Sim-to-real hardware breakage (2018)"}
+**Context**: OpenAI trained a reinforcement learning policy entirely in a randomized MuJoCo simulation to reorient a block in a `{python} ParallelSimBudget.shadow_hand_dof_str`-DoF Shadow Dexterous Hand, whose joints are driven through tendons by motors in its base [@andrychowicz2020learning].
+
+**Mechanism**: The simulated hand applied torque directly at its joints, while the physical hand is tendon-actuated and has substantial backlash. The authors smoothed every action with an exponential moving average, in simulation and on the robot, to avoid abrupt changes in the action signal that could harm the physical hand.
+
+**Impact**: The authors reported frequent hardware breakages during physical evaluation, concentrated at the wrist vertical joint under heavy load. Each repair altered tendon tension, joint friction, and sensor calibration, shifting the physical plant across trials and lengthening the evaluation campaign.
+
+**Response**: Physical ablations revealed the mechanisms enabling successful transfer. Policies trained without domain randomization, or without modeling hardware traits such as drivetrain backlash and action delay, achieved far fewer consecutive rotations. Mechanically locking the fragile wrist pitch joint also produced substantially higher physical reliability.
+
+**Systems lesson**: A simulator that neither wears nor breaks cannot price hardware exposure into the reward. The limits that protected the hand, an action filter and a locked joint, were imposed outside the learned policy, and every repair changed the plant on which the policy was being evaluated.
+:::
+
+Calibration and randomization can only adjust parameters that already appear in the simulator's equations. When a simulator uses an inaccurate rotor inertia, assigning $\RotorInertia = 2.0 \times 10^{-3}\text{ kg}\cdot\text{m}^2$ instead of the true $2.5 \times 10^{-3}\text{ kg}\cdot\text{m}^2$, the underlying equations of motion still contain the acceleration-dependent inertial-torque term, with the wrong magnitude. The parameter error alters the size of the response, but the causal relationship holds. In contrast, omitting an entire physical mechanism, such as drivetrain backlash, structural compliance, or bus communication jitter, removes that governing physical constraint entirely. An omitted delay or compliance represents an unmodeled physical degree of freedom. For instance, a simulator that treats robot joints as perfectly rigid permits instantaneous torque reversals. When commanded on a physical machine, those instantaneous reversals shock the drivetrain, load gear teeth beyond their fatigue limits, and excite destructive structural resonances.
+
+Whether a simulator's modeling compromises are acceptable depends on two properties: throughput (the rate of experience generated per wall-clock hour) and contact fidelity (how faithfully the contact model reflects physical strike-plate dynamics). Pure throughput motivates teams to adopt simulation in the first place.
+
+### Massively parallel simulation and on-policy learning {#sec-training-parallel-simulation}
+
+Stepping thousands of virtual workcells in parallel on a single GPU compresses months of trial-and-error into minutes, making on-policy methods such as **proximal policy optimization** (PPO)\index{Proximal policy optimization} [@schulman2017ppo] practical without continuous machine wear. Because PPO collects rollouts with the current policy, takes several gradient steps on that batch, and then discards the data, replacing the batch before policy drift makes its policy-ratio correction less reliable, it requires a simulator that produces fresh rollouts in bulk. To maintain training stability across those gradient steps, PPO constrains policy drift using the clipped surrogate objective of @eq-training-ppo-clip:
+$$\PpoClippedSurrogateObjective(\ModelParameters) = {\EmpiricalTimestepAverage{}}_t\left[\min\left(\PolicyProbabilityRatio_t(\ModelParameters)\,{\EstimatedHistoryAdvantage{}}_t,\ \operatorname{clip}\left(\PolicyProbabilityRatio_t(\ModelParameters), 1 - \RatioClippingWidth, 1 + \RatioClippingWidth\right){\EstimatedHistoryAdvantage{}}_t\right)\right], \qquad \PolicyProbabilityRatio_t(\ModelParameters) = \frac{\Policy(\CognitivePolicyAction_{t} \mid \PhysicalWorldState_{t})}{\LearnerPolicy_{\RolloutPolicyParameters}(\CognitivePolicyAction_{t} \mid \PhysicalWorldState_{t})},$$ {#eq-training-ppo-clip}
+where $\PolicyProbabilityRatio_t(\ModelParameters)$ measures the probability ratio between updated and rollout policies, and $\RatioClippingWidth$ clips the surrogate incentive for favorable probability-ratio changes; it does not impose a hard trust-region bound on the updated policy. Once the first gradient step updates the network, the current policy no longer matches the rollout policy that collected the batch, so each logged transition is reweighted by the importance-sampling ratio $\PolicyProbabilityRatio_t(\ModelParameters)$ between the two distributions. Taking the minimum of the unclipped and clipped terms removes the gradient incentive to push that ratio above $1 + \RatioClippingWidth$ when the advantage ${\EstimatedHistoryAdvantage{}}_t$ is positive or below $1 - \RatioClippingWidth$ when the advantage is negative.
+
+GPU-resident simulation achieves this scale by maintaining the state of thousands of parallel environments directly in accelerator memory. Physics solvers advance all environments concurrently using batched GPU compute kernels, streaming observation tensors directly into the policy network without crossing the PCIe bus to host CPU memory [@makoviychuk2021isaac]. Policy inference evaluates concurrently across the entire population, turning an environment step into a deterministic sequence of GPU kernel launches rather than thousands of separate CPU process calls.
+
+Rudin and colleagues trained an agile quadruped locomotion policy using this architecture with `{python} ParallelSimBudget.n_env_str` parallel simulated robots, each gathering `{python} ParallelSimBudget.n_steps_str` environment steps per update cycle to form a batch of `{python} ParallelSimBudget.batch_str` transitions. Completing `{python} ParallelSimBudget.n_updates_str` policy updates required less than `{python} ParallelSimBudget.t_train_str` on a single workstation GPU [@rudin2022learning]. This run processed `{python} ParallelSimBudget.samples_str` total policy steps, sustaining an aggregate throughput of at least `{python} ParallelSimBudget.rate_min_str` steps per second and accumulating about `{python} ParallelSimBudget.t_sim_experience_str` of simulated locomotion at the policy's `{python} ParallelSimBudget.f_policy_str` control frequency.
 
 ::: {.column-margin}
 <!-- fig-alt hand-types 440, 139, and 93 days and 43 minutes; TrialWallClock and ParallelSimBudget guard them.
      Drawn by generate_margin_figures.py (ch06_trial_calendar_ladder); --check fails on drift. -->
 ![](images/svg/margin_latch_trial_calendar_ladder.svg){width="100%" fig-alt="Four horizontal bars on a logarithmic time axis for the same million latch trials: manual reset 440 days, automated reset 139 days, execution only 93 days, and simulated at the quadruped benchmark's throughput floor, 43 minutes, a sliver at the bottom."}
 
-*At the quadruped benchmark's throughput floor, simulation turns `{python} TrialWallClock.t_auto_days_str` of automated trials into `{python} ParallelSimBudget.t_latch_sim_str`.*
+*At the quadruped benchmark's throughput floor, simulation turns about `{python} TrialWallClock.t_auto_days_str` of automated trials into about `{python} ParallelSimBudget.t_latch_sim_str`.*
 :::
 
-Applying that throughput to the latch scenario illustrates the appeal. The from-scratch training budget from @sec-training-learning-by-trial requires `{python} ParallelSimBudget.latch_steps_str` policy steps. At the throughput floor inferred from the quadruped run, the latch run would take `{python} ParallelSimBudget.t_latch_sim_str`, compared to `{python} TrialWallClock.t_auto_days_str` on an automated physical test fixture.
+Applying that throughput to the latch scenario illustrates the appeal. The from-scratch training budget from @sec-training-learning-by-trial requires `{python} ParallelSimBudget.latch_steps_str` policy steps. At the throughput floor inferred from the quadruped run, the latch run would take about `{python} ParallelSimBudget.t_latch_sim_str`, compared to about `{python} TrialWallClock.t_auto_days_str` on an automated physical test fixture.
 
 While this roughly `{python} ParallelSimBudget.speedup_mult_str` speedup over the automated fixture, at the quadruped benchmark's throughput floor, explains why modern robotic reinforcement learning relies heavily on simulation, raw step throughput can easily mislead. In the quadruped benchmark, which measured locomotion across smooth heightfield terrain, the authors noted that simulation execution time varied by a factor of two over the course of training. As the robots dispersed and ceased colliding with one another, computational cost dropped precipitously because narrow-phase contact detection and linear complementarity solving dominate simulator runtime. Manipulating a latch involves complex multi-body interactions (an articulated door, a sliding cam, and a high-stiffness strike plate) where contact resolution operates at its slowest, and rendering camera observations introduces additional memory and compute bottlenecks.
 
@@ -2011,6 +2020,35 @@ Six foundational works trace the trajectory from classical dynamic programming t
 - @andrychowicz2020learning offers one of the most comprehensive engineering case studies of an end-to-end sim-to-real deployment, detailing the distributed training pipeline, dynamics randomization ablations, and physical maintenance challenges encountered while reorienting a block with an anthropomorphic hand.
 - @ljung1999system provides the definitive treatise on classical system identification, detailing the input-output parameter estimation techniques, excitation design, and validation metrics that ground modern actuator modeling and paired physical probing.
 
+```{python}
+#| echo: false
+#| label: calc-training-latch-evaluation
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ NOMINAL DOOR TRIALS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Closing chapter connection to @sec-evaluation in @sec-training-history.
+# │ Goal: State the sample size for the demonstration checkpoint.
+# │ Show: Successful consecutive trials in words.
+# │ How: Read the nominal run count from Scenarios.LatchEvaluationCampaign.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt_word
+
+class LatchEvaluationSample:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    campaign = Scenarios.LatchEvaluationCampaign
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    clean_runs = campaign.clean_runs
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(clean_runs == 20, "Prose: the nominal campaign has twenty successful trials")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    runs_cap_word_str = fmt_word(clean_runs, capitalize=True)
+    runs_word_str = fmt_word(clean_runs)
+```
+
 ::: {.callout-chapter-connection title="From policy manifests to evidence"}
-Twenty successful consecutive trials provide limited statistical confidence for a demonstration checkpoint whose manifest declares a single nominal cell and inherits none of the simulator's omissions. @Sec-evaluation takes the formal policy manifest as its contractual input. It opens with an illustrative campaign of twenty nominal door trials of `latch-bc-01`, the single cell its manifest declares, and evaluates the bound so small a physical sample can establish. It then evaluates `latch-bc-recovery-02` through nominal regression and displaced-plate trials to decide whether the new recovery experience earns the wider claim its manifest requests within the guarded approach.
+`{python} LatchEvaluationSample.runs_cap_word_str` successful consecutive trials provide limited statistical confidence for a demonstration checkpoint whose manifest declares a single nominal cell and inherits none of the simulator's omissions. @Sec-evaluation takes the formal policy manifest as its contractual input. It opens with an illustrative campaign of `{python} LatchEvaluationSample.runs_word_str` nominal door trials of `latch-bc-01`, the single cell its manifest declares, and evaluates the bound so small a physical sample can establish. It then evaluates `latch-bc-recovery-02` through nominal regression and displaced-plate trials to decide whether the new recovery experience earns the wider claim its manifest requests within the guarded approach.
 :::

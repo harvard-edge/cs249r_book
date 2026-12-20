@@ -581,6 +581,10 @@ class LidarSweep:
     check(precision_hz == 10, "Prose: OS1 test condition for scan frequency in Hz is 10")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    precision_threshold_str = fmt(precision_threshold_m, precision=0)
+    precision_columns_str = fmt(precision_columns, precision=0, commas=False)
+    precision_rate_str = fmt(precision_hz, precision=0)
+    precision_mode_str = fmt_int(precision_columns, commas=False, suffix=f"×{precision_rate_str}")  # Ouster mode name, columns×rate
     wavelength_str = fmt(wavelength.to(nanometer).magnitude, precision=0)
     f_scan_str = fmt_frequency(f_scan, unit=hertz, precision=0)
     sigma_r_min_str = fmt_length(sigma_r_min, unit=millimeter, precision=0)
@@ -647,7 +651,7 @@ class ActiveSensorScales:
 
 Spatial uncertainty in this unprojected 3D point decomposes into two distinct physical mechanisms:
 
-1. **Radial uncertainty ($\RadialRangeStandardDeviation$)**: Governed by receiver discriminator timing jitter $\ReceiverTimingJitter$ and pulse rise time, $\RadialRangeStandardDeviation = \frac{\VacuumLightSpeed}{2} \ReceiverTimingJitter$ remains approximately constant across operating distances until return signal attenuation drops photon counts near the detection threshold. The manufacturer datasheet for the robot's OS1-64 specifies a one-standard-deviation precision between `{python} LidarSweep.sigma_r_min_str` and `{python} LidarSweep.sigma_r_max_str` beyond 1 m. It also specifies a systematic accuracy bias of `{python} LidarSweep.bias_r_str` on diffuse targets in the specified 1024×10 Hz mode [@ouster2025os1]. These are datasheet scales, not qualified bounds for the running machine's selected scan mode, surfaces, and motion. The accuracy figure describes the bias of the mean, a calibration offset that temporal averaging cannot remove.
+1. **Radial uncertainty ($\RadialRangeStandardDeviation$)**: Governed by receiver discriminator timing jitter $\ReceiverTimingJitter$ and pulse rise time, $\RadialRangeStandardDeviation = \frac{\VacuumLightSpeed}{2} \ReceiverTimingJitter$ remains approximately constant across operating distances until return signal attenuation drops photon counts near the detection threshold. The manufacturer datasheet for the robot's OS1-64 specifies a one-standard-deviation precision between `{python} LidarSweep.sigma_r_min_str` and `{python} LidarSweep.sigma_r_max_str` beyond `{python} LidarSweep.precision_threshold_str` m. It also specifies a systematic accuracy bias of `{python} LidarSweep.bias_r_str` on diffuse targets in the specified `{python} LidarSweep.precision_mode_str` Hz mode [@ouster2025os1]. These are datasheet scales, not qualified bounds for the running machine's selected scan mode, surfaces, and motion. The accuracy figure describes the bias of the mean, a calibration offset that temporal averaging cannot remove.
 2. **Transverse footprint**: Governed by optical beam divergence $\BeamDivergenceAngle$; internal angular encoder quantization contributes a separate bearing error. The laser pulse expands into a narrow cone rather than propagating along an infinitesimal line. Taking $\BeamDivergenceAngle$ as the full-angle divergence, the transverse spot diameter scales as range times divergence. At $\RadialRange =$ `{python} ActiveSensorScales.r_spot_str`, the illustrative `{python} ActiveSensorScales.div_str` divergence gives a `{python} ActiveSensorScales.spot_str` spot diameter. This geometric footprint is not a standard deviation of position error. When it strikes a surface boundary, the detector receives mixed returns from foreground and background, blurring geometric edges; the resulting error distribution must be measured.
 
 How far a LiDAR can hold those radial and angular bounds depends on its optical wavelength and scanning mechanics. Most terrestrial systems operate either at near-infrared wavelengths below $1{,}000\,\text{nm}$, where silicon detectors respond, or at an eye-safe $1{,}550\,\text{nm}$ (permitting higher pulse energies under IEC 60825-1 Class 1 laser regulations).[^fn-laser-class1-safety] The machine's OS1-64 is of the first kind; it emits at `{python} LidarSweep.wavelength_str` nm as a Class 1 laser product [@ouster2025os1]. Mechanical spinning LiDAR systems rotate an array of 16 to 128 laser diodes and avalanche photodiode (APD) detectors across an internal spindle at $10\text{--}20\,\text{Hz}$ to sweep a $360^\circ$ panoramic point cloud.
@@ -857,7 +861,8 @@ In an **eye-to-hand**\index{Eye-to-hand calibration!definition} calibration rig,
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt, fmt_int, fmt_length, check
+import math
+from mlsysim.fmt import fmt, fmt_int, fmt_math, MarkdownStr, fmt_length, check
 
 class LinkThermalExpansion:
     """Length change of a uniformly warmed aluminum link."""
@@ -868,19 +873,26 @@ class LinkThermalExpansion:
     d_temp = Scenarios.AluminumLinkWarming.temperature_rise  # category: illustrative (uniform warming)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    alpha_per_k = alpha.to(1 / kelvin).magnitude
     dl = Scenarios.AluminumLinkWarming.result.expansion.to(millimeter)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(dl.magnitude - 0.23) < 0.005, f"Unexpected expansion: {dl}")
+    check(alpha_per_k == 2.31e-5, "Prose: aluminum expands by approximately 23 ppm per kelvin")
+    check(l_link.to(meter).magnitude == 1, f"Expected a 1 m link, got {l_link}")
+    check(d_temp.to(kelvin).magnitude == 10, f"Expected a 10 K rise, got {d_temp}")
+    check(math.isclose(dl.to(millimeter).magnitude, 0.231, rel_tol=1e-9), f"Unexpected expansion: {dl}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    alpha_str = fmt_int(round(alpha.to(1 / kelvin).magnitude * 1e6))  # 23.1e-6/K shown as the prose's approximate 23
+    alpha_str = fmt_int(alpha_per_k * 1e6)
+    exponent_str = fmt_int(math.log10(alpha_per_k / float(str(alpha_str))))
+    alpha_scale_math = fmt_math(rf"\times 10^{{{exponent_str}}}/\text{{K}}")
+    alpha_scaled_str = MarkdownStr(alpha_str + alpha_scale_math)
     l_link_str = fmt_length(l_link, unit=meter, precision=0)
     d_temp_str = fmt(d_temp.to(kelvin).magnitude, precision=0)
     dl_str = fmt_length(dl, unit=millimeter, precision=2)
 ```
 
-Treating the nominal rigid transform chain from CAD as an exact physical calibration ignores load and temperature effects. Physical manipulators deflect under payload mass, accumulate lost motion and torsional wind-up in the joints (strain wave gears have near-zero backlash, but their flexsplines still twist under load), and expand with temperature (structural aluminum expands at $\ThermalExpansionCoefficient \approx$ `{python} LinkThermalExpansion.alpha_str`$\times 10^{-6}/\text{K}$). For an illustrative `{python} LinkThermalExpansion.l_link_str` aluminum link that warms uniformly by `{python} LinkThermalExpansion.d_temp_str`$^\circ\text{C}$, the corresponding expansion is `{python} LinkThermalExpansion.dl_str`. A motor temperature rise alone does not establish that link-temperature change, as localized thermal gradients across structural members and encoder mountings require direct measurement before updating calibration parameters.
+Treating the nominal rigid transform chain from CAD as an exact physical calibration ignores load and temperature effects. Physical manipulators deflect under payload mass, accumulate lost motion and torsional wind-up in the joints (strain wave gears have near-zero backlash, but their flexsplines still twist under load), and expand with temperature (structural aluminum expands at $\ThermalExpansionCoefficient \approx$ `{python} LinkThermalExpansion.alpha_scaled_str`). For an illustrative `{python} LinkThermalExpansion.l_link_str` aluminum link that warms uniformly by `{python} LinkThermalExpansion.d_temp_str`$^\circ\text{C}$, the corresponding expansion is about `{python} LinkThermalExpansion.dl_str`. A motor temperature rise alone does not establish that link-temperature change, as localized thermal gradients across structural members and encoder mountings require direct measurement before updating calibration parameters.
 
 ```{python}
 #| echo: false
@@ -1393,7 +1405,7 @@ Per-column timestamps also enable continuous motion de-skew. Over a single LiDAR
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_latency, fmt_frequency, check
+from mlsysim.fmt import fmt_latency, fmt_frequency, fmt_word, check
 
 class TemporalBatching:
     """Age added by batching successive navigation-camera frames."""
@@ -1414,6 +1426,7 @@ class TemporalBatching:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(f_frame.to(hertz).magnitude - 60.0) < 1e-9, f"Unexpected frame rate: {f_frame}")
+    check(n_batch == 4, "Prose: a temporal batch contains four frames")
     check(abs(wait_1.magnitude - 50.0) < 0.05, f"Unexpected oldest-frame wait: {wait_1}")
     check(abs(t_age_batched.magnitude - 101.6) < 0.05, f"Unexpected batched age: {t_age_batched}")
     check(1.8 < ratio < 2.2, f"Prose says batching roughly doubles the age: {ratio}")
@@ -1421,13 +1434,14 @@ class TemporalBatching:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     f_frame_str = fmt_frequency(f_frame, unit=hertz, precision=0)
     t_period_str = fmt_latency(t_period, unit=millisecond, precision=1)
+    n_batch_word_str = fmt_word(n_batch)
     wait_1_str = fmt_latency(wait_1, unit=millisecond, precision=0)
     wait_2_str = fmt_latency(wait_2, unit=millisecond, precision=1)
     wait_3_str = fmt_latency(wait_3, unit=millisecond, precision=1)
     t_age_batched_str = fmt_latency(t_age_batched, unit=millisecond, precision=1)
 ```
 
-At the navigation camera's `{python} TemporalBatching.f_frame_str` sampling rate ($\CameraFramePeriod \approx$ `{python} TemporalBatching.t_period_str`), forming a batch of four consecutive frames to amortize kernel launch overhead or raise systolic-array utilization requires holding the first frame for `{python} TemporalBatching.wait_1_str`, the second for `{python} TemporalBatching.wait_2_str`, and the third for `{python} TemporalBatching.wait_3_str`, while only the fourth enters immediately. Accumulating frames across successive capture times ages the earliest samples: appending that `{python} TemporalBatching.wait_1_str` queueing delay to the baseline `{python} RackEndOpeningAge.t_age_str` observation age roughly doubles total age to `{python} TemporalBatching.t_age_batched_str`. Because row five of the stopping budget charges only the single-frame age, the observation contract at the end of this chapter sets its dispatch threshold at that age plus a sub-millisecond clock bound (@sec-perception-observation-contract). The batched frame is therefore refused before candidate admission begins. When multi-camera systems synchronize exposure pulses in hardware, grouping frames from distinct sensors across spatial dimensions can improve throughput safely; however, temporal batching across successive timestamps directly erodes closed-loop timeliness.
+At the navigation camera's `{python} TemporalBatching.f_frame_str` sampling rate ($\CameraFramePeriod \approx$ `{python} TemporalBatching.t_period_str`), forming a batch of `{python} TemporalBatching.n_batch_word_str` consecutive frames to amortize kernel launch overhead or raise systolic-array utilization requires holding the first frame for `{python} TemporalBatching.wait_1_str`, the second for `{python} TemporalBatching.wait_2_str`, and the third for `{python} TemporalBatching.wait_3_str`, while only the fourth enters immediately. Accumulating frames across successive capture times ages the earliest samples: appending that `{python} TemporalBatching.wait_1_str` queueing delay to the baseline `{python} RackEndOpeningAge.t_age_str` observation age roughly doubles total age to `{python} TemporalBatching.t_age_batched_str`. Because row five of the stopping budget charges only the single-frame age, the observation contract at the end of this chapter sets its dispatch threshold at that age plus a sub-millisecond clock bound (@sec-perception-observation-contract). The batched frame is therefore refused before candidate admission begins. When multi-camera systems synchronize exposure pulses in hardware, grouping frames from distinct sensors across spatial dimensions can improve throughput safely; however, temporal batching across successive timestamps directly erodes closed-loop timeliness.
 
 Beyond spending forward stopping clearance ($\AgeBlindTravel = \SpeedAtDetection \cdot \DispatchObservationAge$), observation age also consumes phase margin in any feedback loop closed through perception (@sec-nervous-time-constants-phase-lag), so each consequence is checked on its own terms without double-counting latency in the stopping budget. Rigorous capture timestamps, qualified reference frames, and explicit error bounds make these physical consequences observable throughout the software stack. Holding observation age within its budgeted stages begins at host ingestion, where buffer copies and shared-memory bus contention can stall frames before inference even starts.
 
@@ -1658,7 +1672,7 @@ class StereoDepthError:
     )
 ```
 
-On the running machine, the rack-end range comes from the OS1-64 LiDAR, whose datasheet quotes one-standard-deviation precision of `{python} LidarSweep.sigma_r_min_str` to `{python} LidarSweep.sigma_r_max_str` beyond 1 m in the 1024×10 Hz mode. Applying that scale to the selected scan mode requires bias and residual-tail qualification under the intended surfaces and motion. A design that tried to range with cameras alone would have to triangulate, because the navigation camera by itself recovers only the bearing ray of @eq-percep-bearing-ray. An illustrative stereo pair shows where such a design meets a range wall, by asking how far down the aisle its depth error stays inside the stopping budget's allowances. Napkin math \ref{nbk-perception-stereo-range-wall} evaluates @eq-percep-stereo-uncertainty on that rig, and @fig-08-depth-uncertainty-clearance plots the curve.
+On the running machine, the rack-end range comes from the OS1-64 LiDAR, whose datasheet quotes one-standard-deviation precision of `{python} LidarSweep.sigma_r_min_str` to `{python} LidarSweep.sigma_r_max_str` beyond `{python} LidarSweep.precision_threshold_str` m in the `{python} LidarSweep.precision_mode_str` Hz mode. Applying that scale to the selected scan mode requires bias and residual-tail qualification under the intended surfaces and motion. A design that tried to range with cameras alone would have to triangulate, because the navigation camera by itself recovers only the bearing ray of @eq-percep-bearing-ray. An illustrative stereo pair shows where such a design meets a range wall, by asking how far down the aisle its depth error stays inside the stopping budget's allowances. Napkin math \ref{nbk-perception-stereo-range-wall} evaluates @eq-percep-stereo-uncertainty on that rig, and @fig-08-depth-uncertainty-clearance plots the curve.
 
 ::: {#nbk-perception-stereo-range-wall .callout-notebook title="The stereo range wall"}
 
@@ -1716,7 +1730,7 @@ Here $\|\SpatialErrorVector\|_{\text{p99}}$ is an empirically certified 99th-per
 
 :::
 
-The two halves of the argument sit side by side in @fig-08-depth-uncertainty-clearance. In the upper panel, the stereo depth scale climbs quadratically past the LiDAR's flat datasheet precision for the specified 1024×10 Hz mode. In the lower panel, the inset holds the estimate far enough out that only the measured residual tail, which unmodeled bias can enlarge, falls inside $\RequiredClearance$.
+The two halves of the argument sit side by side in @fig-08-depth-uncertainty-clearance. In the upper panel, the stereo depth scale climbs quadratically past the LiDAR's flat datasheet precision for the specified `{python} LidarSweep.precision_mode_str` Hz mode. In the lower panel, the inset holds the estimate far enough out that only the measured residual tail, which unmodeled bias can enlarge, falls inside $\RequiredClearance$.
 
 ::: {#fig-08-depth-uncertainty-clearance fig-env="figure" fig-pos="t" fig-cap="**Depth error scale and clearance inset**: (a) For the illustrative stereo rig, the one-standard-deviation depth scale grows with squared range, from `{python} StereoDepthError.sigma_z_near_str` at `{python} StereoDepthError.z_near_str` to `{python} StereoDepthError.sigma_z_far_str` at `{python} StereoDepthError.z_far_str`; the gray band is the OS1-64 datasheet range precision beyond 1 m in the specified 1024×10 Hz mode. Its transfer to the selected operating mode requires residual qualification. (b) A schematic error distribution along the viewing ray. Holding the estimate at $\ClearanceInset = \RequiredClearance + \|\SpatialErrorVector\|_{\text{p99}}$ keeps the true surface beyond $\RequiredClearance$ except in the shaded residual tail, which the quantile leaves and which bias can enlarge." fig-alt="Two stacked panels. Top: a line plot of one-sigma depth error in millimeters against range in meters, a curve rising quadratically with the point at 2 meters inside the flat gray band for OS1 datasheet precision at 1024 by 10 hertz and the point at 10 meters above it. Bottom: a schematic bell-shaped distribution with heavy tails along a distance axis with ticks for body, C safe, and C inset; the estimate sits at the dashed C inset line, an arrow between C safe and C inset is labeled with the 99th-percentile error norm, and the small part of the distribution closer than C safe is shaded red and labeled residual tail and bias."}
 
@@ -1779,11 +1793,11 @@ viz.set_book_style()
 fig, (ax, bx) = plt.subplots(2, 1, figsize=(6.6, 5.8), gridspec_kw=dict(hspace=0.45))
 
 # (a) depth error scale
-ax.axhspan(lid_lo, lid_hi, xmin=1.0 / (1.2 * z_far_m), color=PALE, alpha=0.45, lw=0)
+ax.axhspan(lid_lo, lid_hi, xmin=LS.precision_threshold_m / (1.2 * z_far_m), color=PALE, alpha=0.45, lw=0)
 ax.text(
     1.2 * z_far_m * 0.98,
     lid_hi + 10,
-    f"OS1 1024×10 Hz\n$\\sigma_R$: {LS.sigma_r_min_str} to {LS.sigma_r_max_str}",
+    f"OS1 {LS.precision_columns_str}×{LS.precision_rate_str} Hz\n$\\sigma_R$: {LS.sigma_r_min_str} to {LS.sigma_r_max_str}",
     ha="right",
     va="bottom",
     fontsize=9,
@@ -1906,6 +1920,7 @@ class ErrorQualification:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     RM = Embodied.MobileManipulator.WarehouseMobileManipulator  # registry alias, local to this cell
+    intent_rate_hz = RM.intent_rate.to(hertz).magnitude
     alpha = Scenarios.ClearanceInsetConformalRank.alpha  # category: chosen (tail mass for the clearance inset)
     n_resid = Scenarios.ClearanceInsetConformalRank.calibration_count  # category: chosen (calibration residuals)
     drift_ppm = Scenarios.WarehouseLidarClockConversion.drift_rate.to(ppm).magnitude  # category: datasheet (registry: OS1 Rev7 internal clock drift)
@@ -1919,11 +1934,13 @@ class ErrorQualification:
     drift = Scenarios.WarehouseLidarClockConversion.result.drift_per_interval.to(microsecond)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(intent_rate_hz == 2, "Prose: the vision-language model runs at 2 Hz")
     check(n_min == 99, f"Unexpected minimum calibration size: {n_min}")
     check(k_rank == 991 and k_from_top == 10, f"Unexpected conformal rank: {k_rank}")
     check(abs(drift.magnitude - 10.0) < 1e-9, f"Unexpected clock drift: {drift}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    intent_rate_str = fmt(intent_rate_hz, precision=0)
     alpha_pct_str = fmt_percent(alpha, precision=0, style="prose")
     n_min_str = fmt_int(n_min)
     n_resid_str = fmt_int(n_resid, commas=True)
@@ -1967,7 +1984,7 @@ Because the depth-bin distributions produced by learned lifting stages are uncal
 :::
 
 ::: {#psp-perception-metric-veto-invariant .callout-perspective title="The metric veto invariant"}
-**Safety is an invariant of metric clearance, not semantic understanding.** Suppose a slow 2 Hz vision-language foundation model classifies a pathway as "clear aisle" or dismisses an object as a harmless shadow. If the `{python} LidarSweep.f_scan_str` LiDAR, or the occupancy grid built from it, detects a physical obstacle return within the stopping envelope, the permission path must honor the qualified occupied-region evidence rather than let semantic confidence erase it. The permission path halts or slows the machine regardless of the semantic model's high confidence. Semantic models propose high-level task goals; qualified metric sensing supplies clearance evidence to the permission path. Neither sensor pipeline itself owns actuator authority.
+**Safety is an invariant of metric clearance, not semantic understanding.** Suppose a slow `{python} ErrorQualification.intent_rate_str` Hz vision-language foundation model classifies a pathway as "clear aisle" or dismisses an object as a harmless shadow. If the `{python} LidarSweep.f_scan_str` LiDAR, or the occupancy grid built from it, detects a physical obstacle return within the stopping envelope, the permission path must honor the qualified occupied-region evidence rather than let semantic confidence erase it. The permission path halts or slows the machine regardless of the semantic model's high confidence. Semantic models propose high-level task goals; qualified metric sensing supplies clearance evidence to the permission path. Neither sensor pipeline itself owns actuator authority.
 :::
 
 That metric veto, like the clearance inset and clock bound behind it, closes the error budget only while each sensor operates as calibrated. Error propagation and empirical residual quantiles bound the scatter of a working transducer, not a detector that has saturated, iced over, or lost clock lock while still delivering frames at its nominal rate.

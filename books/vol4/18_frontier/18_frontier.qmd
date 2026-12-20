@@ -88,6 +88,8 @@ The release verdict is where the four laws meet. In the baseline audit of @sec-r
 # │ How:     Compare each drawn label with the registered machine value.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
+import math
+from mlsysim.fmt import check, fmt_word
 from mlsysim.core.units import Hz, kHz, ms, volt
 
 class LoopSynthesisFigure:
@@ -107,13 +109,15 @@ class LoopSynthesisFigure:
     }
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: each drawn label is compared with its registry value.
+    span_orders = math.log10((RM.current_loop_rate / RM.intent_rate).to("").magnitude)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(span_orders == 4, "Prose: the current and intent loops span four orders of magnitude.")
     for _name, (_label, _value) in drawn.items():
         check(abs(_label - _value) < 1e-9, f"closed-loop figure label for {_name} is stale ({_label} vs {_value})")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    span_orders_word_str = fmt_word(span_orders)
     intent_rate_str = fmt_frequency(RM.intent_rate, unit=Hz, precision=0)
     renewal_str = fmt_latency(1 / RM.chunk_rate, unit=ms, precision=0)
     setpoint_str = fmt_latency(RM.chunk_step, unit=ms, precision=0)
@@ -122,7 +126,7 @@ class LoopSynthesisFigure:
     current_loop_str = fmt_frequency(RM.current_loop_rate, unit=kHz, precision=0)
 ```
 
-Assembled, these parts close one causal loop through the physical world (@fig-18-causal-loop-synthesis). The loop runs at rates four orders of magnitude apart: the Brain proposes at `{python} LoopSynthesisFigure.intent_rate_str`, the permission path on the discrete safety microcontroller admits, corrects, or refuses at `{python} LoopSynthesisFigure.permission_str`, and the drives close their current loops at `{python} LoopSynthesisFigure.current_loop_str`. The loop closes only through the World, and the World returns only what its sensors capture, with capture times, to the permission path and to the Brain. A state the sensors never carry, such as the friction under a clear film, is invisible to every level at once. Governance surrounds all five levels and changes on the timescale of releases, so it sets the budgets and standing conditions that the fast loop enforces without taking part in any single control cycle.
+Assembled, these parts close one causal loop through the physical world (@fig-18-causal-loop-synthesis). The loop runs at rates `{python} LoopSynthesisFigure.span_orders_word_str` orders of magnitude apart: the Brain proposes at `{python} LoopSynthesisFigure.intent_rate_str`, the permission path on the discrete safety microcontroller admits, corrects, or refuses at `{python} LoopSynthesisFigure.permission_str`, and the drives close their current loops at `{python} LoopSynthesisFigure.current_loop_str`. The loop closes only through the World, and the World returns only what its sensors capture, with capture times, to the permission path and to the Brain. A state the sensors never carry, such as the friction under a clear film, is invisible to every level at once. Governance surrounds all five levels and changes on the timescale of releases, so it sets the budgets and standing conditions that the fast loop enforces without taking part in any single control cycle.
 
 ::: {#fig-18-causal-loop-synthesis fig-env="figure" fig-pos="t" fig-cap="**Closed causal loop**: Ordered along the causal path rather than the abstraction stack of @sec-boundary-machine-model, the Brain proposes across the proposal boundary, and the permission path in the Nervous System admits, modifies, or refuses each proposal. An admitted command crosses the Boundary at an actuator register write (the causal boundary) to drive current through the Body's windings, the Body delivers force and motion to the World, and the Boundary returns sensor measurements with capture times to the permission path and the Brain. Not every state of the World reaches a sensor. The governance envelope surrounds all five levels and changes on the timescale of releases rather than control cycles. The labels are this machine's values: the intent model proposes at `{python} LoopSynthesisFigure.intent_rate_str`, the chunk is renewed every `{python} LoopSynthesisFigure.renewal_str`, the application processor sends a setpoint every `{python} LoopSynthesisFigure.setpoint_str` over a black-channel link to a discrete safety microcontroller unit (MCU) whose permission path ticks at `{python} LoopSynthesisFigure.permission_str`, and the drives close their current loops at `{python} LoopSynthesisFigure.current_loop_str` from a `{python} LoopSynthesisFigure.bus_str` bus. Another machine sets its own rates." fig-alt="Five stacked levels inside a dashed governance envelope, ordered along the causal path: Brain, Nervous System, Boundary, Body, and World, with a dashed proposal boundary between the Brain and the Nervous System. Inside the Nervous System an application processor sends setpoints over a black-channel link to a discrete safety MCU that runs the permission path. Downward arrows run from the Brain to the application processor, labeled proposal, from the safety MCU to the Boundary, labeled admitted command, from the Boundary to the Body, labeled current in a winding, and from the Body to the World, labeled force and motion. On the right perimeter, a return arrow runs from the World to the Boundary, labeled light and force, and a separate feedback path leaves the Boundary, labeled capture, and rises to the safety MCU, labeled fresh state, and to the Brain, labeled observations. Labels give the intent model 2 Hz with 336 ms inference, chunk renewal every 50 ms, a setpoint every 25 ms, a 1 kHz permission tick, a 20 kHz current loop in the drives, and a 47.7 V drive bus; the Boundary marks actuator register write (causal boundary) and sensor capture as event-timed, the World is continuous, and governance has no control rate."}
 ![](images/svg/fig18_closed_loop_synthesis.svg){width="100%"}
@@ -195,6 +199,7 @@ The first law asks what the machine cannot undo, so the audit begins by catalogi
 # │          and kinetic energy. These are not measurements.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
+from mlsysim.fmt import check, fmt_word
 from mlsysim.core.units import dimensionless, kHz, kg, meter, mm, ms, second
 
 class PackagingCell:
@@ -237,6 +242,8 @@ class PackagingCell:
     v_ceiling_half_decel = _HALF.result.speed_ceiling.to(meter / second)
     blind_clamp = mode.delay_travel
     brake_clamp = mode.braking_travel
+    delay_ratio = (blind_nom / blind_clamp).to(dimensionless).magnitude
+    braking_ratio = (brake_nom / brake_clamp).to(dimensionless).magnitude
     stop_clamp = mode.stop_distance
     remaining = _MODE.remaining
     energy_nom = _NOM.kinetic_energy
@@ -247,6 +254,10 @@ class PackagingCell:
     v_ceiling_check = _CHECK.result.speed_ceiling.to(meter / second)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(blind_nom == 96 * mm and blind_clamp == 32 * mm, "Prose: delay travel falls from 96 to 32 mm.")
+    check(brake_nom == 75 * mm and abs(brake_clamp.to(mm).magnitude - 25 / 3) < 1e-9, "Prose: braking travel falls from 75 to 25/3 mm.")
+    check(delay_ratio == 3, "Prose: delay travel falls threefold.")
+    check(braking_ratio == 9, "Prose: braking distance falls ninefold.")
     # 2026-09-28: pin the complete hypothetical budget and the claimed reserve.
     check(delay == 64 * ms, "All four delay allocations must total 64 ms.")
     check(blind_nom > clearance, "Nominal speed must exhaust clearance before braking.")
@@ -272,6 +283,8 @@ class PackagingCell:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    delay_ratio_word_str = fmt_word(delay_ratio)
+    braking_ratio_word_str = fmt_word(braking_ratio)
     mass_str = fmt_qty(mass, unit=kg, precision=0)
     v_nom_str = fmt_velocity(v_nom, precision=2)
     v_clamp_str = fmt_velocity(v_clamp, precision=2)
@@ -336,7 +349,7 @@ Because the carriage's momentum is already committed, the permission path must a
 
 :::
 
-The slower mode is therefore worth qualifying. Cutting speed to a third shrinks the two terms of the stop unequally (@fig-18-packaging-cell). Delay travel is linear in speed and falls threefold, from `{python} PackagingCell.blind_nom_str` to `{python} PackagingCell.blind_clamp_str`; braking distance is quadratic and falls ninefold, to `{python} PackagingCell.brake_clamp_str`. At the restricted speed the delay chain, not the brake, therefore sets most of the stop, which is why the next question is which premise moves the ceiling most.
+The slower mode is therefore worth qualifying. Cutting speed to a third shrinks the two terms of the stop unequally (@fig-18-packaging-cell). Delay travel is linear in speed and falls `{python} PackagingCell.delay_ratio_word_str`fold, from `{python} PackagingCell.blind_nom_str` to `{python} PackagingCell.blind_clamp_str`; braking distance is quadratic and falls `{python} PackagingCell.braking_ratio_word_str`fold, to about `{python} PackagingCell.brake_clamp_str`. At the restricted speed the delay chain, not the brake, therefore sets most of the stop, which is why the next question is which premise moves the ceiling most.
 
 ```{python}
 #| echo: false
@@ -735,7 +748,7 @@ import math
 from mlsysim import *
 from mlsysim.core.units import hour
 from mlsysim.core.units import day
-from mlsysim.fmt import fmt_sci, fmt, fmt_int, check
+from mlsysim.fmt import fmt_sci, fmt, fmt_int, fmt_math, fmt_word, check
 
 class ArchitecturalShieldDilution:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -754,6 +767,7 @@ class ArchitecturalShieldDilution:
     proposal_events_hypothetical = _BILL.hazardous_proposals  # category: illustrative (adjudicated counterfactual-oracle proposal log)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    target_exponent = math.log10(p_target)
     # Proposal-log bound and shield decomposition.
     # The adjudicated proposal log covers one full cycle of the fleet; zero
     # hazardous proposals bound the proposal rate (one-sided Poisson). The
@@ -794,6 +808,7 @@ class ArchitecturalShieldDilution:
     check(n_coverage_joint == 36887, f"Coverage campaign at 97.5 percent should be 36,887 trials, got {n_coverage_joint}")
     check(abs(p_proposal_upper_joint - 1.7078e-5) < 1e-8, f"Unexpected 97.5 percent proposal bound: {p_proposal_upper_joint}")
     check(abs(p_system_joint - 1.7078e-9) < 1e-12, f"Unexpected joint residual: {p_system_joint}")
+    check(p_target == 1e-9 and target_exponent == -9, "Prose: the illustrative target is ten to the minus nine per hour.")
     check(p_hw_assumed == 0, "Notebook: no hardware or shared failure contribution")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -819,6 +834,10 @@ class ArchitecturalShieldDilution:
     neg_ln_alpha_half_str = fmt(bill.ln_inv_half_alpha, precision=3)
     c_shield_str = fmt(c_shield_assumed, precision=4)
     one_minus_c_sci_str = fmt_sci(1.0 - c_shield_assumed, precision=0)
+    p_hw_assumed_str = fmt_int(p_hw_assumed)
+    p_hw_assumed_word_str = fmt_word(p_hw_assumed)
+    target_exponent_str = fmt_int(target_exponent)
+    target_power_math = fmt_math(rf"10^{{{target_exponent_str}}}")
     p_target_sci_str = fmt_sci(p_target, precision=0)
     confidence_pct_str = fmt_percent(confidence, precision=0, style="prose")
     confidence_split_pct_str = fmt_percent(confidence_split, precision=1, style="prose")
@@ -827,9 +846,9 @@ class ArchitecturalShieldDilution:
 p_target = ArchitecturalShieldDilution.p_target
 ```
 
-Consider an illustrative system target of `{python} ArchitecturalShieldDilution.p_target_sci_str` $\text{h}^{-1}$. This number comes from civil aviation certification, where catastrophic failure conditions must be shown to be "extremely improbable," on the order of $10^{-9}$ per flight hour[^fn-extremely-improbable-band] [@faa1988ac251309]. While no industrial robotics standard requires this threshold, examining it shows the statistical burden a borrowed safety target imposes. As the exposure wall established, physical operating hours alone cannot certify failure rates of this scale.[^fn-pooling-evidence-updates] The practical engineering question is what safety margin a runtime shield genuinely contributes against that target, and what supporting evidence its own operation requires.
+Consider an illustrative system target of `{python} ArchitecturalShieldDilution.p_target_sci_str` $\text{h}^{-1}$. This number comes from civil aviation certification, where catastrophic failure conditions must be shown to be "extremely improbable," on the order of `{python} ArchitecturalShieldDilution.target_power_math` per flight hour[^fn-extremely-improbable-band] [@faa1988ac251309]. While no industrial robotics standard requires this threshold, examining it shows the statistical burden a borrowed safety target imposes. As the exposure wall established, physical operating hours alone cannot certify failure rates of this scale.[^fn-pooling-evidence-updates] The practical engineering question is what safety margin a runtime shield genuinely contributes against that target, and what supporting evidence its own operation requires.
 
-[^fn-extremely-improbable-band]: **Extremely Improbable Band**\index{Extremely improbable!failure condition}: The advisory circular offers its probability bands as aids to engineering judgment, expressed per flight hour of a mean-duration flight and applied to each failure condition separately, and it grounds such criteria in historical accident data [@faa1988ac251309]. The $10^{-9}$ figure is therefore one catastrophic condition's share of a certified design's risk, not a rate for a whole aircraft, let alone for another kind of machine. Applying it elsewhere without the allocation argument that set its share leaves the number without its basis.
+[^fn-extremely-improbable-band]: **Extremely Improbable Band**\index{Extremely improbable!failure condition}: The advisory circular offers its probability bands as aids to engineering judgment, expressed per flight hour of a mean-duration flight and applied to each failure condition separately, and it grounds such criteria in historical accident data [@faa1988ac251309]. The `{python} ArchitecturalShieldDilution.target_power_math` figure is therefore one catastrophic condition's share of a certified design's risk, not a rate for a whole aircraft, let alone for another kind of machine. Applying it elsewhere without the allocation argument that set its share leaves the number without its basis.
 
 [^fn-pooling-evidence-updates]: **Pooling Evidence Across Updates**\index{Exposure wall!retraining reset}: An updated model may alter the proposal distribution. Earlier data can be pooled only with a justified configuration-equivalence and exposure argument; an update does not automatically erase every observation. The exposure wall's constant-rate model also requires a defensible treatment of shared fleet conditions and correlated faults.
 
@@ -859,18 +878,18 @@ Bounding the system hazard rate requires bounding the raw proposal rate $\Hazard
 
 - System target $\TargetHazardRate$ = `{python} ArchitecturalShieldDilution.p_target_sci_str` $\text{h}^{-1}$ (Illustrative)
 - Proposal log $\FailureObservationInterval$ = `{python} ArchitecturalShieldDilution.fleet_units_str` units $\times$ `{python} ArchitecturalShieldDilution.t_cycle_days_str` days $\times$ `{python} ArchitecturalShieldDilution.hours_per_day_str` h/day = `{python} ArchitecturalShieldDilution.n_proposal_sci_str` proposal-hours with zero hazardous proposals (Illustrative)
-- Class-specific coverage $\ShieldInterceptionCoverage$ = `{python} ArchitecturalShieldDilution.c_shield_str` and $\HardwareCommonCauseRate$ = 0 (Illustrative; the hardware and common-cause term is set to zero for this calculation)
+- Class-specific coverage $\ShieldInterceptionCoverage$ = `{python} ArchitecturalShieldDilution.c_shield_str` and $\HardwareCommonCauseRate$ = `{python} ArchitecturalShieldDilution.p_hw_assumed_str` (Illustrative; the hardware and common-cause term is set to `{python} ArchitecturalShieldDilution.p_hw_assumed_word_str` for this calculation)
 - Confidence `{python} ArchitecturalShieldDilution.confidence_pct_str`, significance $\HypothesisTestSignificanceLevel$ = `{python} ArchitecturalShieldDilution.alpha_str` (Chosen)
 
 **Math**:
 
 1. **Proposal bound** (rule of three with hours in place of trials): $-\ln\HypothesisTestSignificanceLevel / \FailureObservationInterval$ = `{python} ArchitecturalShieldDilution.neg_ln_alpha_str` $/$ `{python} ArchitecturalShieldDilution.n_proposal_sci_str` h = `{python} ArchitecturalShieldDilution.p_proposal_upper_sci_str` $\text{h}^{-1}$.
-2. **Residual**: `{python} ArchitecturalShieldDilution.p_proposal_upper_sci_str` $\times$ `{python} ArchitecturalShieldDilution.one_minus_c_sci_str` $+$ 0 = `{python} ArchitecturalShieldDilution.p_system_conditional_sci_str` $\text{h}^{-1}$, **above** the target. Meeting it at this bound needs $\ShieldInterceptionCoverage \ge 1 -$ `{python} ArchitecturalShieldDilution.p_target_sci_str` $/$ `{python} ArchitecturalShieldDilution.p_proposal_upper_sci_str` = `{python} ArchitecturalShieldDilution.c_required_str`.
+2. **Residual**: `{python} ArchitecturalShieldDilution.p_proposal_upper_sci_str` $\times$ `{python} ArchitecturalShieldDilution.one_minus_c_sci_str` $+$ `{python} ArchitecturalShieldDilution.p_hw_assumed_str` = `{python} ArchitecturalShieldDilution.p_system_conditional_sci_str` $\text{h}^{-1}$, **above** the target. Meeting it at this bound needs $\ShieldInterceptionCoverage \ge 1 -$ `{python} ArchitecturalShieldDilution.p_target_sci_str` $/$ `{python} ArchitecturalShieldDilution.p_proposal_upper_sci_str` = `{python} ArchitecturalShieldDilution.c_required_str`.
 3. **Proposal evidence at the assumed coverage**: The bound must fall to `{python} ArchitecturalShieldDilution.p_target_sci_str` $/$ `{python} ArchitecturalShieldDilution.one_minus_c_sci_str` = `{python} ArchitecturalShieldDilution.p_brain_sci_str` $\text{h}^{-1}$, which takes `{python} ArchitecturalShieldDilution.neg_ln_alpha_str` $/$ `{python} ArchitecturalShieldDilution.p_brain_sci_str` = `{python} ArchitecturalShieldDilution.n_brain_sci_str` proposal-hours, or `{python} ArchitecturalShieldDilution.t_test_days_str` days for the fleet, `{python} ArchitecturalShieldDilution.test_overrun_days_str` days beyond the cycle.
 4. **Coverage evidence**: To bound $\ShieldInterceptionCoverage$, divide $\ln$ `{python} ArchitecturalShieldDilution.alpha_str` by $\ln$ `{python} ArchitecturalShieldDilution.c_shield_str` and round up to the next whole trial. This requires `{python} ArchitecturalShieldDilution.n_coverage_str` independent seeded hazardous proposals of that class with no miss, drawn from the states in which the policy errs.
 5. **Joint confidence**: The probability that at least one of two bounds fails is at most the sum of their failure probabilities. Splitting the error budget equally gives each bound `{python} ArchitecturalShieldDilution.confidence_split_pct_str` confidence, sufficient for a joint `{python} ArchitecturalShieldDilution.confidence_pct_str` statement by the Bonferroni inequality. The proposal bound becomes `{python} ArchitecturalShieldDilution.neg_ln_alpha_half_str` $/$ `{python} ArchitecturalShieldDilution.n_proposal_sci_str` h = `{python} ArchitecturalShieldDilution.p_proposal_upper_joint_sci_str` $\text{h}^{-1}$, the coverage campaign `{python} ArchitecturalShieldDilution.n_coverage_joint_str` trials, and the residual `{python} ArchitecturalShieldDilution.p_system_joint_sci_str` $\text{h}^{-1}$.
 
-**Result**: The modeled residual misses the target even with the common-cause term set to zero. Supporting the claim takes both a proposal log longer than the release cycle and tens of thousands of seeded interceptions, and the confidence of the combined claim must be budgeted across them.
+**Result**: The modeled residual misses the target even with the common-cause term set to `{python} ArchitecturalShieldDilution.p_hw_assumed_word_str`. Supporting the claim takes both a proposal log longer than the release cycle and tens of thousands of seeded interceptions, and the confidence of the combined claim must be budgeted across them.
 
 **Systems insight**: A shield changes the system claim only for hazard classes it can detect and intercept in time. Proposal frequency, conditional interception coverage, hardware faults, and common-cause failures need separate evidence. Oil or material failure outside the shield's sensing coverage stays in the residual-claims register.
 
@@ -1041,6 +1060,7 @@ A weakened door latch poses the same observability barrier on a millisecond time
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import *
+from mlsysim.fmt import fmt_int, fmt_math
 from mlsysim.core.units import kg, kilonewton, meter, millimeter, ms, newton, second
 
 class LatchCompliance:
@@ -1097,6 +1117,8 @@ class LatchCompliance:
     check(f_pre == 0 * newton, "Prose: unloaded spring starts at zero force")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    preload_str = fmt_int(f_pre.to(newton).magnitude)
+    preload_math = fmt_math(rf"\CompliantElementPreload = {preload_str}")
     k_plate_str = fmt_sci_qty(k_plate, newton / meter, precision=1)
     v_guarded_str = fmt_velocity(v_guarded, precision=2)
     v_fast_str = fmt_velocity(v_fast, precision=2)
@@ -1119,7 +1141,7 @@ Adding a passive compliant element to the structure can mechanically cap interac
 $$\ContactTripwireForce + \EquivalentSeriesStiffness\,\PostContactDrivenStroke \le \LatchStrengthFloor \quad\Longleftrightarrow\quad \EquivalentSeriesStiffness \le \frac{\LatchStrengthFloor-\ContactTripwireForce}{\SpeedAtDetection\,\ContactResponseLatency + \SpeedAtDetection^2/(2\ArmStoppingDeceleration)}.$$ {#eq-frontier-passive-compliance}
 In addition, for a compliant element of stiffness $\CompliantElementStiffness$ and preload $\CompliantElementPreload$ (requiring $\CompliantElementPreload \le \ContactTripwireForce$ so the element deflects throughout the post-tripwire stroke of @eq-frontier-passive-compliance), its allowable stroke must exceed its deflection under the peak allowable force, $(\LatchStrengthFloor-\CompliantElementPreload)/\CompliantElementStiffness$, so the spring never bottoms out against a hard stop. The threshold $\LatchStrengthFloor$ is not the latch's actual yield strength, which remains unobserved between proof tests; it is a chosen lower strength bound recorded as an assumption in the register until physical evidence supports it. Accountable judgment chooses the design bound; it cannot create material strength.
 
-The warehouse door latch shows what passive compliance buys. On this task, the arm operates with a `{python} LatchCompliance.t_resp_str` controller response latency ($\ContactResponseLatency$), a `{python} LatchCompliance.f_trip_str` contact tripwire ($\ContactTripwireForce$), and a `{python} LatchCompliance.f_floor_str` strength floor ($\LatchStrengthFloor$). With those values, a guarded approach at `{python} LatchCompliance.v_guarded_str` against a stiff strike plate of stiffness `{python} LatchCompliance.k_plate_str` satisfies @eq-frontier-passive-compliance with a required arm deceleration of `{python} LatchCompliance.a_arm_str`, matching the guarded latch stop derived in @sec-enforcement-intentional-contact. At a faster approach speed of `{python} LatchCompliance.v_fast_str`, however, the same stiff contact would require an impossible arm deceleration of `{python} LatchCompliance.a_arm_fast_rigid_str`, forcing the permission path to refuse the trajectory. Holding arm deceleration to the guarded stopping bound instead drives the arm through `{python} LatchCompliance.stroke_fast_str` after it crosses the `{python} LatchCompliance.f_trip_str` tripwire, capping the allowable series stiffness at `{python} LatchCompliance.k_eq_max_str`. Because series compliance combines inversely ($1/\EquivalentSeriesStiffness = 1/\CompliantElementStiffness + 1/\LatchPlateStiffness$), pairing the compliant element with the strike plate requires a spring stiffness of at most `{python} LatchCompliance.k_spring_max_str` and, without preload ($\CompliantElementPreload = 0$), an available stroke of at least `{python} LatchCompliance.stroke_needed_str` to stay within the `{python} LatchCompliance.f_floor_str` design force.
+The warehouse door latch shows what passive compliance buys. On this task, the arm operates with a `{python} LatchCompliance.t_resp_str` controller response latency ($\ContactResponseLatency$), a `{python} LatchCompliance.f_trip_str` contact tripwire ($\ContactTripwireForce$), and a `{python} LatchCompliance.f_floor_str` strength floor ($\LatchStrengthFloor$). With those values, a guarded approach at `{python} LatchCompliance.v_guarded_str` against a stiff strike plate of stiffness `{python} LatchCompliance.k_plate_str` satisfies @eq-frontier-passive-compliance with a required arm deceleration of `{python} LatchCompliance.a_arm_str`, matching the guarded latch stop derived in @sec-enforcement-intentional-contact. At a faster approach speed of `{python} LatchCompliance.v_fast_str`, however, the same stiff contact would require an impossible arm deceleration of `{python} LatchCompliance.a_arm_fast_rigid_str`, forcing the permission path to refuse the trajectory. Holding arm deceleration to the guarded stopping bound instead drives the arm through `{python} LatchCompliance.stroke_fast_str` after it crosses the `{python} LatchCompliance.f_trip_str` tripwire, capping the allowable series stiffness at `{python} LatchCompliance.k_eq_max_str`. Because series compliance combines inversely ($1/\EquivalentSeriesStiffness = 1/\CompliantElementStiffness + 1/\LatchPlateStiffness$), pairing the compliant element with the strike plate requires a spring stiffness of at most `{python} LatchCompliance.k_spring_max_str` and, without preload (`{python} LatchCompliance.preload_math`), an available stroke of at least `{python} LatchCompliance.stroke_needed_str` to stay within the `{python} LatchCompliance.f_floor_str` design force.
 
 This kinematic calculation assumes a stiff position-tracking drive that enforces the commanded $\ArmStoppingDeceleration$ deceleration profile throughout the post-tripwire stroke regardless of contact reaction. Once the spring's compression force exceeds $\EffectiveImpactMass\,\ArmStoppingDeceleration$, the passive spring alone would decelerate the $\EffectiveImpactMass$ effective mass faster than $\ArmStoppingDeceleration$, so a controller that tracks the gentler kinematic ramp keeps pushing forward into the spring until the stroke completes. If the safety response instead cuts motor torque immediately at the tripwire (neglecting any response delay), the arm's effective mass `{python} LatchCompliance.m_eff_str` coasts into the spring, and energy conservation sets the peak force. A spring compressed to force $\SpringCompressionForce$ stores potential energy $\SpringCompressionForce^2/(2\EquivalentSeriesStiffness)$; at the tripwire, the spring already holds $\ContactTripwireForce^2/(2\EquivalentSeriesStiffness)$, and the coasting mass adds its kinetic energy $\EffectiveImpactMass{}\SpeedAtDetection^2/2$. The resulting peak impact force is $\sqrt{\ContactTripwireForce^2 + \EquivalentSeriesStiffness\,\EffectiveImpactMass\,\SpeedAtDetection^2}$, the dynamic impact regime that governs high-speed robot collisions [@haddadin2009requirements]. With the series spring installed, this coasting peak is `{python} LatchCompliance.f_coast_compliant_fast_str`, below the `{python} LatchCompliance.f_floor_str` that the braked case reaches.
 
@@ -1339,7 +1361,7 @@ The error is safe in the narrow sense that it never admits an unsafe stop, which
 ::: {.fallacy-pitfall}
 **Fallacy**: *A safety shield makes the proposer's error rate irrelevant.*
 
-A shield attenuates hazardous proposals; it does not erase them. In napkin math \ref{nbk-frontier-fleet-exposure-and-shielded-decomposition}, a full release cycle of adjudicated proposals with no hazardous event still bounds the proposal rate only at `{python} ArchitecturalShieldDilution.p_proposal_upper_sci_str` $\text{h}^{-1}$. A shield with interception coverage `{python} ArchitecturalShieldDilution.c_shield_str` then leaves a modeled residual of `{python} ArchitecturalShieldDilution.p_system_conditional_sci_str` $\text{h}^{-1}$, above the `{python} ArchitecturalShieldDilution.p_target_sci_str` $\text{h}^{-1}$ target even with the common-cause term set to zero. Meeting the target at that proposal bound would need coverage of `{python} ArchitecturalShieldDilution.c_required_str`, and showing the assumed coverage alone takes `{python} ArchitecturalShieldDilution.n_coverage_str` seeded hazardous proposals with no miss.
+A shield attenuates hazardous proposals; it does not erase them. In napkin math \ref{nbk-frontier-fleet-exposure-and-shielded-decomposition}, a full release cycle of adjudicated proposals with no hazardous event still bounds the proposal rate only at `{python} ArchitecturalShieldDilution.p_proposal_upper_sci_str` $\text{h}^{-1}$. A shield with interception coverage `{python} ArchitecturalShieldDilution.c_shield_str` then leaves a modeled residual of `{python} ArchitecturalShieldDilution.p_system_conditional_sci_str` $\text{h}^{-1}$, above the `{python} ArchitecturalShieldDilution.p_target_sci_str` $\text{h}^{-1}$ target even with the common-cause term set to `{python} ArchitecturalShieldDilution.p_hw_assumed_word_str`. Meeting the target at that proposal bound would need coverage of `{python} ArchitecturalShieldDilution.c_required_str`, and showing the assumed coverage alone takes `{python} ArchitecturalShieldDilution.n_coverage_str` seeded hazardous proposals with no miss.
 
 The residual of @eq-frontier-shielded-hazard is a product, so both factors need evidence, and a common-cause failure that blinds the shield in the same states where the proposer errs lowers coverage exactly where it matters. The shield is the reason the proposer need not be perfect, not a reason to stop measuring how often it errs.
 :::

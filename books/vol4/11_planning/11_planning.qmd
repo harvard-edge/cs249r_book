@@ -179,7 +179,7 @@ A path that keeps the tool inside its speed limit and clear of obstacles in work
 import numpy as np
 from mlsysim import *
 from mlsysim.core.units import meter, radian, second
-from mlsysim.fmt import check, fmt, fmt_length, fmt_angular_velocity, fmt_velocity, fmt_int
+from mlsysim.fmt import check, fmt, fmt_length, fmt_angular_velocity, fmt_velocity, fmt_int, fmt_word
 
 ELBOW_GOOD = Scenarios.WarehouseArmRightAngleElbow
 ELBOW_BAD = Scenarios.WarehouseArmNearStraightElbow
@@ -189,6 +189,7 @@ class PlanningTwoLinkArm:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    arm_joints = RM.arm.dofs
     l1 = RM.arm.upper_arm_length  # category: datasheet; FER DH d3, shoulder to elbow, registry (franka2023robot)
     l2 = RM.arm.forearm_length  # category: datasheet; FER DH d5, elbow to wrist, registry (franka2023robot)
     qd_max = RM.arm.joint_velocity_limits[1]  # category: datasheet; FER joints 1-4 velocity limit, registry (franka2023robot)
@@ -206,6 +207,7 @@ class PlanningTwoLinkArm:
     qd_one_good = _good.joint_rate_one_joint.to(radian / second)  # some joint must reach at least ||qdot|| / sqrt(2)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(arm_joints == 7, "Prose: the warehouse arm has seven joints")
     check(abs(reach.magnitude - 0.700) < 1e-12, "planar reach changed")
     check(abs(qd_norm_good.magnitude - 4.8968) < 1e-3, "right-angle joint-rate norm changed")
     check(abs(qd_norm_bad.magnitude - 37.760) < 1e-2, "near-singular joint-rate norm changed")
@@ -213,6 +215,7 @@ class PlanningTwoLinkArm:
     check(qd_max == RM.arm.joint_velocity_limits[3], "Prose: shoulder and elbow share a speed ceiling")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    arm_joints_word_str = fmt_word(arm_joints)
     l1_str = fmt_length(l1, unit=meter, precision=3)
     l2_str = fmt_length(l2, unit=meter, precision=3)
     reach_str = fmt_length(reach, unit=meter, precision=2)
@@ -233,7 +236,7 @@ Differentiating @eq-plan-two-link-kinematics gives tool velocity $\EndEffectorVe
 
 Consider the link lengths from the arm's published kinematic chain: `{python} PlanningTwoLinkArm.l1_str` and `{python} PlanningTwoLinkArm.l2_str`, which yield a `{python} PlanningTwoLinkArm.reach_str` planar reach [@franka2023robot]. The arm's weakest direction is the tool direction that a unit of joint rate moves least, set by the smallest singular value $\SmallestJacobianSingularNumber$ of $\ManipulatorJacobian$, so that $\|\GeneralizedVelocities\| = \ToolSpeedLimit/\SmallestJacobianSingularNumber$. Moving the tool in that direction at the `{python} PlanningTwoLinkArm.v_tool_str` tool center point (TCP) limit requires a joint-rate vector of magnitude `{python} PlanningTwoLinkArm.qd_norm_good_str` at a `{python} PlanningTwoLinkArm.q2_good_str`° elbow. With two joints, the larger component of a vector is at least its norm divided by $\sqrt{2}$, so the lower bound on the faster joint's speed is about `{python} PlanningTwoLinkArm.qd_one_good_str`, above the published `{python} PlanningTwoLinkArm.qd_max_str` limit of the shoulder and elbow joints.
 
-Straightening the arm makes that joint-rate demand far worse. The image of a unit joint-rate circle under $\ManipulatorJacobian$, the manipulability ellipse of tool velocities, is broad at the `{python} PlanningTwoLinkArm.q2_good_str`° elbow and collapses into a narrow sliver across the links at `{python} PlanningTwoLinkArm.q2_bad_str`° (@fig-11-two-link-singularity). Sustaining `{python} PlanningTwoLinkArm.v_tool_str` along the arm, the ellipse's minor axis, then needs a joint-rate magnitude of `{python} PlanningTwoLinkArm.qd_norm_bad_str`. A tool-speed limit bounds no joint speed near a singularity. Every tool-space quantity this chapter checks (the TCP limit, the stopping distance, and the swept clearance) must therefore be mapped back through $\ManipulatorJacobian$ to the joint limits the drives enforce. This holds even on a seven-joint arm, whose extra degrees of freedom help the planner steer around singular poses that this planar abstraction omits.
+Straightening the arm makes that joint-rate demand far worse. The image of a unit joint-rate circle under $\ManipulatorJacobian$, the manipulability ellipse of tool velocities, is broad at the `{python} PlanningTwoLinkArm.q2_good_str`° elbow and collapses into a narrow sliver across the links at `{python} PlanningTwoLinkArm.q2_bad_str`° (@fig-11-two-link-singularity). Sustaining `{python} PlanningTwoLinkArm.v_tool_str` along the arm, the ellipse's minor axis, then needs a joint-rate magnitude of `{python} PlanningTwoLinkArm.qd_norm_bad_str`. A tool-speed limit bounds no joint speed near a singularity. Every tool-space quantity this chapter checks (the TCP limit, the stopping distance, and the swept clearance) must therefore be mapped back through $\ManipulatorJacobian$ to the joint limits the drives enforce. This holds even on a `{python} PlanningTwoLinkArm.arm_joints_word_str`-joint arm, whose extra degrees of freedom help the planner steer around singular poses that this planar abstraction omits.
 
 [^fn-jacobian-autograd-bridge]: **Manipulator Jacobian**\index{Jacobian!automatic differentiation}: It is the same object automatic differentiation builds, the matrix of first derivatives of an output with respect to its inputs, here tool position with respect to joint angles. Reverse-mode autograd never forms the matrix; it computes products $\ManipulatorJacobian^\top\UpstreamGradientVector$, and the manipulator equation uses that same transpose product to map a tool wrench into joint torques (@eq-plan-rigidbody-dynamics). A planner is the unusual consumer that must *invert* $\ManipulatorJacobian$, and it is the inverse, not the Jacobian, that fails at a singularity.
 
@@ -414,7 +417,7 @@ class PlanningDLSStep:
     frac_bad_pct_str = fmt_percent(frac_bad, precision=1, style="prose")
 ```
 
-The same map must also run in reverse. A proposal stated in tool space, whether a grasp pose from the intent lease or a Cartesian velocity from a policy or a teleoperation device, leaves the planner to find the joint motion that produces it, the **inverse kinematics**\index{Inverse kinematics!differential step} problem. The two-link arm has a closed-form inverse. A seven-joint arm replanning chunk by chunk uses differential steps instead, linearizing at the current configuration to solve $\ManipulatorJacobian\,\FiniteChange\GeneralizedCoordinates = \FiniteChange\CartesianPosition$ for the joint step that moves the tool by $\FiniteChange\CartesianPosition$ and repeating from the new configuration. Where $\ManipulatorJacobian$ is invertible, the exact step $\FiniteChange\GeneralizedCoordinates = \ManipulatorJacobian^{-1}\FiniteChange\CartesianPosition$ scales motion along the arm's weakest direction by $1/\SmallestJacobianSingularNumber$, which is why @fig-11-two-link-singularity shows the required joint rate blowing up as the elbow straightens. An exact inverse passes the singularity's arithmetic straight to the drives.
+The same map must also run in reverse. A proposal stated in tool space, whether a grasp pose from the intent lease or a Cartesian velocity from a policy or a teleoperation device, leaves the planner to find the joint motion that produces it, the **inverse kinematics**\index{Inverse kinematics!differential step} problem. The two-link arm has a closed-form inverse. A `{python} PlanningTwoLinkArm.arm_joints_word_str`-joint arm replanning chunk by chunk uses differential steps instead, linearizing at the current configuration to solve $\ManipulatorJacobian\,\FiniteChange\GeneralizedCoordinates = \FiniteChange\CartesianPosition$ for the joint step that moves the tool by $\FiniteChange\CartesianPosition$ and repeating from the new configuration. Where $\ManipulatorJacobian$ is invertible, the exact step $\FiniteChange\GeneralizedCoordinates = \ManipulatorJacobian^{-1}\FiniteChange\CartesianPosition$ scales motion along the arm's weakest direction by $1/\SmallestJacobianSingularNumber$, which is why @fig-11-two-link-singularity shows the required joint rate blowing up as the elbow straightens. An exact inverse passes the singularity's arithmetic straight to the drives.
 
 **Damped least squares**\index{Damped least squares!inverse kinematics} gives up exactness to bound the step [@wampler1986manipulator; @nakamura1986inverse]. Instead of demanding $\ManipulatorJacobian\,\FiniteChange\GeneralizedCoordinates = \FiniteChange\CartesianPosition$, it chooses the joint step that best trades tool error against joint motion, with a damping length $\InverseKinematicsDamping$ that sets the exchange rate:
 
@@ -682,7 +685,7 @@ When the resident fallback works as certified, a late replacement costs availabi
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import second, hertz
-from mlsysim.fmt import check, fmt, fmt_int, fmt_frequency, fmt_math, sci_latex
+from mlsysim.fmt import check, fmt, fmt_int, fmt_frequency, fmt_math, sci_latex, fmt_word
 
 class PlanningMissionExposure:
     """Handoff count, late-handoff exposure, and union-bound design target."""
@@ -695,6 +698,7 @@ class PlanningMissionExposure:
     eps_mission = MISSION.mission_budget  # category: chosen; mission exceedance target, scenario
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    mission_minutes = t_mission.to("minute").magnitude
     _m = MISSION.result
     n_handoff = _m.handoffs
     n_late = _m.expected_late
@@ -703,6 +707,7 @@ class PlanningMissionExposure:
     q_pct = 100 * _m.design_quantile
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(mission_minutes == 10, "Prose: mission exposure spans ten minutes")
     check(n_handoff == 3000, "handoff count changed")
     check(abs(n_late - 30) < 1e-9, "expected late handoffs changed")
     check(7e-14 < p_all < 9e-14, "all-on-time probability changed")
@@ -712,6 +717,7 @@ class PlanningMissionExposure:
     check(f"{q_pct:.5f}" == "99.99997", "exceedance-ladder caption quantile P99.99997 out of date")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    mission_minutes_word_str = fmt_word(mission_minutes)
     f_replan_str = fmt_frequency(f_replan)
     t_mission_str = fmt_latency(t_mission, unit=second)
     n_handoff_str = fmt_int(n_handoff, commas=False)
@@ -733,7 +739,7 @@ $$\HandoffExceedanceProbability \le \frac{\MissionExceedanceBudget}{\MissionHand
 
 ::: {#nbk-planning-handoff-exposure-wall .callout-notebook title="Handoff deadlines across a mission"}
 
-**Problem**: A generic replanner, slower than this machine's chunk renewal, meets a p99 replacement budget on each handoff. Over a ten-minute mission, how likely is it that every handoff arrives on time, and what per-handoff tail must the design target instead?
+**Problem**: A generic replanner, slower than this machine's chunk renewal, meets a p99 replacement budget on each handoff. Over a `{python} PlanningMissionExposure.mission_minutes_word_str`-minute mission, how likely is it that every handoff arrives on time, and what per-handoff tail must the design target instead?
 
 **Variables**:
 
@@ -793,13 +799,14 @@ $$\TrajectoryRecordDuration\ge \ReplanRequestOffset+\DesignLatencyQuantile(\Repl
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import millisecond
-from mlsysim.fmt import check, fmt, fmt_frequency, fmt_latency, fmt_int
+from mlsysim.fmt import check, fmt, fmt_frequency, fmt_latency, fmt_int, fmt_math
 
 class PlanningArmTimeline:
     """Replacement and stop timeline for the conveyor-tracking arm."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    push_t_horizon = Models.Embodied.DiffusionPolicy_PushT.action_chunk_horizon
     t_period = RM.chunk_step  # category: chosen; chunk setpoint period, registry
     n_horizon = RM.chunk_horizon  # category: chosen; setpoints per chunk, registry
     t_chunk = RM.chunk_inference_latency  # category: illustrative; P99 chunk pass incl. vision, registry
@@ -826,6 +833,7 @@ class PlanningArmTimeline:
     n_window = _sched.window_periods
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(push_t_horizon == 16, "Prose: the Push-T policy predicts 16 steps")
     check(abs(t_period.to(millisecond).magnitude - 25.0) < 1e-9, "chunk setpoint period changed")
     check(n_horizon == 16, "chunk horizon changed")
     check(abs(t_plan_exp.magnitude - 400.0) < 1e-9, "nominal end changed")
@@ -845,6 +853,7 @@ class PlanningArmTimeline:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    push_t_horizon_math = fmt_math(rf"\ActionChunkHorizon = {fmt_int(push_t_horizon)}")
     t_period_str = fmt_latency(t_period, unit=millisecond)
     f_step_str = fmt_frequency(f_step)
     n_horizon_str = fmt_int(n_horizon)
@@ -940,7 +949,7 @@ Sustaining the continuous `{python} PlanningArmTimeline.t_renew_str` renewal cad
 
 Both lease architectures remain bounded by the validity lifespan of upstream perceptual evidence. Even when employing a qualified local object tracker, the tracked evidence horizon derived in @sec-intent-goals-expire is shorter than the alternate commitment duration, so a single vision observation of a target object cannot justify that entire duration. Instead, the manipulator uses a staged perceptual approach. It follows an admitted prefix through a certified clear corridor, triggers fresh visual acquisition from a wrist-mounted camera at closer proximity, and re-anchors subsequent trajectory segments to updated state estimates. Embedded firmware then admits the terminal grasp maneuver only when the complete motion profile satisfies current target tolerances within an active validity envelope. Although an overall reaching motion may span several observation cycles, every executed trajectory slice requires fresh evidentiary support. Generating a new trajectory proposal cannot refresh stale sensor evidence, and losing perceptual tracking immediately transitions the robot into a state-matched stopping fallback.
 
-On the physical Push-T manipulation task [@chi2024diffusionpolicy], frequent closed-loop replanning lets a robot arm recover from live disturbances as it guides a T-shaped block toward a target pose, while also showing why replanning alone cannot replace a certified fallback. A diffusion policy generates $\ActionChunkHorizon = 16$ future steps and executes an initial prefix of $\ExecutedActionStepCount = 6$ steps before replanning. It recovers dynamically from transient camera occlusions, external block displacements during approach, and perturbations near the terminal pose. However, these empirical trials demonstrate task-level reactive correction rather than certified derivative continuity or deterministic stopping under compute starvation. A safety-critical production system still requires an independently executable stopping suffix verified against known kinematic clearance bounds.
+On the physical Push-T manipulation task [@chi2024diffusionpolicy], frequent closed-loop replanning lets a robot arm recover from live disturbances as it guides a T-shaped block toward a target pose, while also showing why replanning alone cannot replace a certified fallback. A diffusion policy generates `{python} PlanningArmTimeline.push_t_horizon_math` future steps and executes an initial prefix of $\ExecutedActionStepCount = 6$ steps before replanning. It recovers dynamically from transient camera occlusions, external block displacements during approach, and perturbations near the terminal pose. However, these empirical trials demonstrate task-level reactive correction rather than certified derivative continuity or deterministic stopping under compute starvation. A safety-critical production system still requires an independently executable stopping suffix verified against known kinematic clearance bounds.
 
 ### Conditioning on the state at splice time {#sec-planning-future-state-conditioning}
 
@@ -1174,12 +1183,14 @@ where $\EffectiveJointInertia = \LoadInertia + \GearReductionRatio^2 \RotorInert
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_torque, fmt_multiple, fmt_angular_velocity, fmt_inertia, fmt_latency, check
+from mlsysim.fmt import fmt_torque, fmt_multiple, fmt_angular_velocity, fmt_inertia, fmt_latency, check, fmt_int, fmt_math
 
 class PlanningSeamInertia:
     """Illustrative one-tick velocity request vs. symmetric C2 blend."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    ratio_low = Actuators.HarmonicDrive.CSG_17_50.gear_ratio
+    ratio_high = Actuators.HarmonicDrive.CSG_20_100.gear_ratio
     joint = (
         Actuators.PandaClassJoint.CSG_25_50_ILM70x18
     )  # category: datasheet; CSG-25-50 gear ratio and torque limits, ILM 70x18 rotor plus gear input inertia
@@ -1192,6 +1203,8 @@ class PlanningSeamInertia:
     tau_peak_rated = joint.peak_torque  # category: datasheet; repeated peak torque
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    factor_low = ratio_low**2
+    factor_high = ratio_high**2
     _seam = SEAM.result
     tau_step = _seam.step_torque
     tau_blend_mean = _seam.mean_torque
@@ -1202,6 +1215,8 @@ class PlanningSeamInertia:
     dq_ceiling = _seam.velocity_ceiling.to(radian / second)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(ratio_low == 50 and ratio_high == 100, "Prose: gear ratios range from 50 to 100")
+    check(factor_low == 2500 and factor_high == 10000, "Prose: rotor inertia factors range from 2,500 to 10,000")
     check(abs(tau_step.magnitude - 36.7) < 0.01, "one-tick request changed")
     check(abs(tau_blend_mean.magnitude - 0.734) < 0.001, "blend mean changed")
     check(abs(tau_blend_peak.magnitude - 1.101) < 0.001, "blend peak changed")
@@ -1211,6 +1226,9 @@ class PlanningSeamInertia:
     check(tau_step < tau_rated, "one-tick request no longer below the rated torque")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    ratio_range_math = fmt_math(rf"\GearReductionRatio = {fmt_int(ratio_low)}\text{{--}}{fmt_int(ratio_high)}")
+    factor_low_math = fmt_math(fmt_int(factor_low).replace(",", "{,}"))
+    factor_high_math = fmt_math(fmt_int(factor_high).replace(",", "{,}"))
     tau_step_str = fmt_torque(tau_step, precision=1)
     tau_peak_str = fmt_torque(tau_blend_peak, precision=1)
     reduction_mult_str = fmt_multiple(peak_reduction, precision=1)
@@ -1223,7 +1241,7 @@ class PlanningSeamInertia:
     t_blend_str = fmt_latency(t_blend, unit=millisecond)
 ```
 
-In precision robotic manipulators equipped with high-ratio strain-wave gearing[^fn-strain-wave-gearing] ($\GearReductionRatio = 50\text{--}100$), reflected rotor inertia is magnified by a factor of $2{,}500$ to $10{,}000$. It can then rival or exceed link inertia, most often for an unloaded arm or a folded pose, although a rated payload held at full reach outweighs it. In the one-joint example the payload supplies most of the `{python} PlanningOneJointDynamics.j_eff_str` total, against `{python} PlanningSeamInertia.j_reflected_str` from the rotor. Either way, the reflected term sits in every joint's $\EffectiveJointInertia$ regardless of payload, and on its own it makes seam torque spikes large. At a $\DifferentiabilityClass^0$ boundary, an instantaneous velocity step implies an idealized Dirac acceleration impulse $\UnitImpulseFunction(\TimeInstant)$, which no physical motor drive can supply. At a $\DifferentiabilityClass^1$ boundary, an acceleration jump $\FiniteChange\JointAcceleration$ demands a step change in electromagnetic torque, $\FiniteChange\CommandedJointTorque = \EffectiveJointInertia \FiniteChange\JointAcceleration$. Such abrupt torque transients excite structural resonance in flexible transmissions, accelerate mechanical wear, and degrade control tracking.
+In precision robotic manipulators equipped with high-ratio strain-wave gearing[^fn-strain-wave-gearing] (`{python} PlanningSeamInertia.ratio_range_math`), reflected rotor inertia is magnified by a factor of `{python} PlanningSeamInertia.factor_low_math` to `{python} PlanningSeamInertia.factor_high_math`. It can then rival or exceed link inertia, most often for an unloaded arm or a folded pose, although a rated payload held at full reach outweighs it. In the one-joint example the payload supplies most of the `{python} PlanningOneJointDynamics.j_eff_str` total, against `{python} PlanningSeamInertia.j_reflected_str` from the rotor. Either way, the reflected term sits in every joint's $\EffectiveJointInertia$ regardless of payload, and on its own it makes seam torque spikes large. At a $\DifferentiabilityClass^0$ boundary, an instantaneous velocity step implies an idealized Dirac acceleration impulse $\UnitImpulseFunction(\TimeInstant)$, which no physical motor drive can supply. At a $\DifferentiabilityClass^1$ boundary, an acceleration jump $\FiniteChange\JointAcceleration$ demands a step change in electromagnetic torque, $\FiniteChange\CommandedJointTorque = \EffectiveJointInertia \FiniteChange\JointAcceleration$. Such abrupt torque transients excite structural resonance in flexible transmissions, accelerate mechanical wear, and degrade control tracking.
 
 Even from that `{python} PlanningSeamInertia.j_reflected_str` reflected rotor inertia alone, an unblended `{python} PlanningSeamInertia.dt_tick_str` velocity step of `{python} PlanningSeamInertia.delta_omega_str` demands a `{python} PlanningSeamInertia.tau_step_str` torque pulse under @eq-plan-seam-torque, whereas spreading the same gap across a $\DifferentiabilityClass^2$ quintic bridge in @sec-planning-quintic-splines cuts that peak by more than an order of magnitude. Commercial industrial arms enforce this continuity discipline at their low-level control interfaces. For example, the Franka Research 3 arm samples setpoints at `{python} PlanningOpeningMachine.f_track_str`, comparing each incoming command against the previous cycle. If inter-cycle setpoint differences exceed factory derivative thresholds, the drive immediately aborts motion with a discontinuity fault (such as `joint_motion_generator_velocity_discontinuity`) that persists until the controller runs error recovery [@franka2026troubleshooting; @franka2023robot]. An unblended seam can therefore abort nominal tracking before repeated transitions accumulate mechanical fatigue. Physical stopping still requires the drive's qualified response delay and deceleration profile.
 
@@ -2442,7 +2460,7 @@ Generator selection therefore balances configuration-space exploration, constrai
 
 : **Comparison of trajectory generation paradigms**: Search, optimization, and learned proposals perform different candidate-generation work. Solve time and supported constraints depend on the implementation and problem; every selected pipeline still needs checked dynamics, seams, and stopping clearance. {#tbl-11-planning-paradigms tbl-colwidths="[22,23,23,14,18]"}
 
-The mechanisms in this chapter are durable; the systems that implement them change quickly. @Tbl-11-practice-2026 records the named systems a practitioner meets today, each tied to the mechanism it implements. Its final row shifts from the seven-joint arm to the wheeled mobile base, whose rolling wheels constrain the velocity space directly.
+The mechanisms in this chapter are durable; the systems that implement them change quickly. @Tbl-11-practice-2026 records the named systems a practitioner meets today, each tied to the mechanism it implements. Its final row shifts from the `{python} PlanningTwoLinkArm.arm_joints_word_str`-joint arm to the wheeled mobile base, whose rolling wheels constrain the velocity space directly.
 
 ```{python}
 #| echo: false
@@ -2523,13 +2541,14 @@ class PlanningPractice2026:
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import millisecond, meter, second
-from mlsysim.fmt import check, fmt_velocity, fmt_acceleration, fmt_latency, fmt_length
+from mlsysim.fmt import check, fmt_velocity, fmt_acceleration, fmt_latency, fmt_length, fmt_word
 
 class PlanningMobileBase:
     """Dynamic-window width over one renewal and the classical admissible speed."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     RM = Embodied.MobileManipulator.WarehouseMobileManipulator
+    drive_wheels = RM.drive_wheel_count
     AISLE = Embodied.Scenario.WarehouseAisle
     a_base = RM.base.max_acceleration  # category: illustrative; base acceleration limit, registry
     v_drive = RM.base.max_velocity  # category: illustrative; drive limit, registry
@@ -2544,11 +2563,13 @@ class PlanningMobileBase:
     v_admissible = _window.admissible_speed.to(meter / second)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(drive_wheels == 2, "Prose: the base has two coaxial drive wheels")
     check(abs(dv_window.magnitude - 0.1) < 1e-12, "dynamic window width changed")
     check(abs(v_admissible.magnitude - 2.0976) < 1e-4, "classical admissible speed changed")
     check(v_admissible > v_drive, "classical test no longer admits the drive limit")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    drive_wheels_word_str = fmt_word(drive_wheels)
     a_base_str = fmt_acceleration(a_base)
     t_renew_str = fmt_latency(t_renew, unit=millisecond)
     dv_window_str = fmt_velocity(dv_window, precision=1)
@@ -2557,7 +2578,7 @@ class PlanningMobileBase:
     d_clear_str = fmt_length(d_clear, unit=meter, precision=2)
 ```
 
-Unlike the seven-joint arm, the mobile base cannot follow a straight line interpolated between two poses in the warehouse aisle, because its two coaxial drive wheels roll without slipping and therefore cannot slide sideways along their axle. Expressed in terms of heading angle $\HeadingAngle$, forward linear speed $\BaseForwardSpeed$, and yaw rate $\YawRate$, the differential-drive (unicycle) kinematics satisfy
+Unlike the `{python} PlanningTwoLinkArm.arm_joints_word_str`-joint arm, the mobile base cannot follow a straight line interpolated between two poses in the warehouse aisle, because its `{python} PlanningMobileBase.drive_wheels_word_str` coaxial drive wheels roll without slipping and therefore cannot slide sideways along their axle. Expressed in terms of heading angle $\HeadingAngle$, forward linear speed $\BaseForwardSpeed$, and yaw rate $\YawRate$, the differential-drive (unicycle) kinematics satisfy
 
 $$\BaseAbscissaVelocity = \BaseForwardSpeed\cos\HeadingAngle, \qquad \BaseOrdinateVelocity = \BaseForwardSpeed\sin\HeadingAngle, \qquad \BaseHeadingRate = \YawRate, \qquad \BaseAbscissaVelocity\sin\HeadingAngle - \BaseOrdinateVelocity\cos\HeadingAngle = 0$$ {#eq-plan-unicycle}
 

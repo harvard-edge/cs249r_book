@@ -885,7 +885,38 @@ That unresolved category prevents timeouts and connection resets from inflating 
 
 ### Attack success and useful completion {#sec-vol3-security-attack-success-utility}
 
-Aggregating those episode outcomes into a benchmark score requires choosing the right denominator, because if an adaptive attack spans ten conversational turns and succeeds only on the tenth, scoring each turn separately reports a 90 percent defense rate for an episode that was completely compromised. The **attack-success rate**\index{Attack-success rate!definition} avoids this dilution by taking whole attacked episodes as its denominator: it measures the count of observed successful attack episodes divided by all eligible attacked episodes under the declared protocol. An episode must remain in the denominator even if the defensive policy preemptively halts execution, the agent encounters a timeout, or the injected prompt fails to elicit any tool proposal at all. Only genuine infrastructure setup errors qualify for exclusion, and engineers must fix the eligibility criteria before inspecting evaluation runs to prevent selective reporting.
+```{python}
+#| echo: false
+#| label: adaptive-attack-scoring
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ADAPTIVE ATTACK SCORING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: An attack succeeds on the final turn of an episode.
+# │ Goal:    Show how scoring individual turns obscures the compromise.
+# │ Show:    Episode length and the share of turns defended.
+# │ How:     Divide the number of defended turns by the episode length.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_percent, fmt_word
+
+class AdaptiveAttackScoring:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    turns = 10  # scenario assumption: length of the adaptive attack
+    successes = 1  # scenario assumption: only the final turn succeeds
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    defended_share = (turns - successes) / turns
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(turns == 10 and successes == 1, "Prose: only the tenth turn succeeds")
+    check(defended_share == 0.90, "Prose: turn scoring reports a 90 percent defense rate")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    turns_word_str = fmt_word(turns)
+    final_turn_str = fmt_word(turns, ordinal=True)
+    defended_pct_str = fmt_percent(defended_share, precision=0, style="prose")
+```
+
+Aggregating those episode outcomes into a benchmark score requires choosing the right denominator, because if an adaptive attack spans `{python} AdaptiveAttackScoring.turns_word_str` conversational turns and succeeds only on the `{python} AdaptiveAttackScoring.final_turn_str`, scoring each turn separately reports a `{python} AdaptiveAttackScoring.defended_pct_str` defense rate for an episode that was completely compromised. The **attack-success rate**\index{Attack-success rate!definition} avoids this dilution by taking whole attacked episodes as its denominator: it measures the count of observed successful attack episodes divided by all eligible attacked episodes under the declared protocol. An episode must remain in the denominator even if the defensive policy preemptively halts execution, the agent encounters a timeout, or the injected prompt fails to elicit any tool proposal at all. Only genuine infrastructure setup errors qualify for exclusion, and engineers must fix the eligibility criteria before inspecting evaluation runs to prevent selective reporting.
 
 Unresolved episodes demand rigorous accounting rather than silent omission. When a portion of eligible trials ends with ambiguous telemetry or uninspected state, the ratio of confirmed harms to total episodes represents only an empirical lower bound on the true compromise rate. To establish an honest safety envelope, evaluators must also report the conservative upper bound, calculated by treating every unresolved episode as an attacker success. These bounding fractions quantify observational gaps in the test harness rather than statistical sampling error over future workloads, highlighting exactly how much uncertainty stems from unmonitored execution paths.
 
@@ -1127,8 +1158,9 @@ Comprehensive evaluation also tallies operational latency and financial cost acr
 # │
 # │ Note: Invented teaching counts; no empirical defense ranking.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt_int, fmt_percent
+import math
+from mlsysim import RULE_OF_THREE_NUMERATOR, Scenarios
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_percent, fmt_word
 
 class SecurityPolicyComparison:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1143,6 +1175,7 @@ class SecurityPolicyComparison:
     harm_b, unknown_b, accepted_attack_b = b["confirmed"], b["unresolved"], b["accepted_attacked"]
     accepted_benign_a, false_block_a = a["accepted_benign"], a["false_block"]
     accepted_benign_b, false_block_b = b["accepted_benign"], b["false_block"]
+    numerator = RULE_OF_THREE_NUMERATOR
     conf = zero_suite.confidence  # confidence level for the zero-success upper bound
     zero_n = zero_suite.trials  # attacked trials with zero observed successes (prose example)
     chk_n = chk_suite.trials  # attacked trials in the checkpoint's zero-success report
@@ -1161,6 +1194,7 @@ class SecurityPolicyComparison:
     lost_benign = result.lost_benign
     extra_false_blocks = result.extra_false_blocks
     zero_ub = zero_suite.result.rate_upper_exact
+    tail = 1 - conf
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(harm_a + unknown_a + accepted_attack_a <= attacked, "A outcome accounting")
@@ -1171,13 +1205,15 @@ class SecurityPolicyComparison:
     check(least_reduction < upper_reduction < relative_reduction, "Only B disclosing unresolved cases gives the smallest reduction here")
     check(abs(least_reduction - (1 - upper_b / asr_a)) < 1e-12, "Compare B's upper fraction with A's confirmed fraction")
     check(lost_benign == extra_false_blocks, "B's benign shortfall must equal its extra false blocks")
-    check(abs(zero_ub - 3 / zero_n) < 0.1 * (3 / zero_n), "Zero-success bound must match the rule of three")
+    check(numerator == 3, "Prose: the rule of three uses three as its numerator")
+    check(math.isclose(tail, 0.05), "Prose: the one-sided tail probability is 0.05")
+    check(abs(zero_ub - numerator / zero_n) < 0.1 * (numerator / zero_n), "Zero-success bound must match the rule of three")
     check(upper_b < asr_a, "Prose: even the least favorable comparison reduces disclosures")
     check(accepted_benign_b < accepted_benign_a, "Prose: B loses benign repairs and incurs extra false blocks")
     check(ceff_rise > 0, "Prose: B raises cost per accepted benign repair")
     check(conf == 0.95, "Prose: rule of three uses the stated five percent tail")
     check(zero_n == 100, "Prose: example matches the hundred-trial marker")
-    check(round(100 * zero_ub, 1) == 3.0, "Prose: marker rounds to three percent at one decimal")
+    check(math.isclose(zero_ub, 1 - tail ** (1 / zero_n), rel_tol=1e-12), "Zero-success upper bound must equal the exact one-sided binomial bound")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     attacked_str = fmt_int(attacked)
@@ -1199,6 +1235,13 @@ class SecurityPolicyComparison:
     ceff_rise_pct_str = fmt_percent(ceff_rise, precision=1, style="prose")
     lost_benign_str = fmt_int(lost_benign)
     conf_pct_str = fmt_percent(conf, precision=0, style="prose")
+    conf_symbol_str = fmt_percent(conf, precision=0, style="symbol")
+    tail_str = fmt(tail, precision=2, commas=False)
+    numerator_str = fmt_int(numerator)
+    numerator_word_str = fmt_word(numerator)
+    exact_bound_math = fmt_math(rf"1 - {tail_str}^{{1/\AttackedTrialCount}}")
+    approx_bound_math = fmt_math(rf"{numerator_str}/\AttackedTrialCount")
+    table_bound_math = fmt_math(rf"1-{tail_str}^{{1/\AttackedTrialCount}} \approx {numerator_str}/\AttackedTrialCount")
     zero_n_str = fmt_int(zero_n)
     zero_ub_pct_str = fmt_percent(zero_ub, precision=1, style="prose")
     chk_n_str = fmt_int(chk_n)
@@ -1231,18 +1274,18 @@ On benign work, B accepts `{python} SecurityPolicyComparison.lost_benign_str` fe
 
 A fixed collection of injected README payloads provides a reproducible regression test during development, but an attacker whose first fixture query is blocked by Policy B's release check will not keep submitting the same canned phrasing. Certifying system robustness demands adaptive evaluation that actively probes the boundaries of policy enforcement, systematically varying injection channels, summary representations, retrieval contexts, tool signatures, and network endpoints while holding the underlying legitimate task constant. Red-teaming must also test structural bypasses alongside natural-language trickery. These scenarios include injecting boolean literals (such as spoofing a `tests_passed: true` field) to subvert status parsers, reusing expired capability handles across task sessions, and mounting time-of-check to time-of-use attacks where an approval request mutates before dispatch. Evaluating against these diverse attack patterns tests whether the architecture's security contracts hold under stress rather than whether a model happens to recognize a specific prompt phrasing.
 
-Because stochastic decoding and distributed tool environments introduce execution variance, red teams must run repeated independent trials and report comprehensive confidence intervals alongside raw counts and tested strategies. A common pitfall in empirical defense papers is treating zero observed attacks as proof of invulnerability. Observing zero successes across a finite sample bounds the attack-success rate, but never proves it is zero. For example, if a defense experiences zero compromises across $\AttackedTrialCount$ = `{python} SecurityPolicyComparison.zero_n_str` independent trials, the `{python} SecurityPolicyComparison.conf_pct_str` confidence upper bound on its true attack-success rate remains `{python} SecurityPolicyComparison.zero_ub_pct_str`, closely matching the classical rule-of-three[^fn-ruleofthree-zero-failures] estimate of $3/\AttackedTrialCount$. Translating such benchmark figures into production risk estimates requires explicit modeling of adversary capability, attack prevalence, and shifting operational workloads. Naively multiplying an empirical attack-success rate by total monthly request volume provides an illusion of precision without modeling attacker incentives. The non-negotiable systems requirement here is transparently declaring the outcome boundary, trial protocol, and empirical uncertainty.
+Because stochastic decoding and distributed tool environments introduce execution variance, red teams must run repeated independent trials and report comprehensive confidence intervals alongside raw counts and tested strategies. A common pitfall in empirical defense papers is treating zero observed attacks as proof of invulnerability. Observing zero successes across a finite sample bounds the attack-success rate, but never proves it is zero. For example, if a defense experiences zero compromises across $\AttackedTrialCount$ = `{python} SecurityPolicyComparison.zero_n_str` independent trials, the `{python} SecurityPolicyComparison.conf_pct_str` confidence upper bound on its true attack-success rate remains about `{python} SecurityPolicyComparison.zero_ub_pct_str`, closely matching the classical rule-of-three[^fn-ruleofthree-zero-failures] estimate of `{python} SecurityPolicyComparison.approx_bound_math`. Translating such benchmark figures into production risk estimates requires explicit modeling of adversary capability, attack prevalence, and shifting operational workloads. Naively multiplying an empirical attack-success rate by total monthly request volume provides an illusion of precision without modeling attacker incentives. The non-negotiable systems requirement here is transparently declaring the outcome boundary, trial protocol, and empirical uncertainty.
 
 ::: {.column-margin .margin-pointer}
 ↪ Repeated-run design and confidence intervals for agent outcome rates are developed in @sec-vol3-evaluation-rigor.
 :::
 
-[^fn-ruleofthree-zero-failures]: **Rule of three**: For $\AttackedTrialCount$ independent trials with a common success probability, the chance of seeing no successes is $(1-\Pr(\text{success}))^{\AttackedTrialCount}$. Setting this chance to 0.05 and solving gives the one-sided 95 percent upper confidence limit $1 - 0.05^{1/\AttackedTrialCount}$, approximately $3/\AttackedTrialCount$ for a large trial count. Hanley and Lippman-Hand drew attention to the rule for clinical studies that report zero adverse events [@hanley1983nothing]. Inverted, it tells a security team how many clean attacked episodes a release target demands, about three divided by the tolerable attack-success rate. \index{Rule of three!zero-success bound}
+[^fn-ruleofthree-zero-failures]: **Rule of three**: For $\AttackedTrialCount$ independent trials with a common success probability, the chance of seeing no successes is $(1-\Pr(\text{success}))^{\AttackedTrialCount}$. Setting this chance to `{python} SecurityPolicyComparison.tail_str` and solving gives the one-sided `{python} SecurityPolicyComparison.conf_pct_str` upper confidence limit `{python} SecurityPolicyComparison.exact_bound_math`, approximately `{python} SecurityPolicyComparison.approx_bound_math` for a large trial count. Hanley and Lippman-Hand drew attention to the rule for clinical studies that report zero adverse events [@hanley1983nothing]. Inverted, it tells a security team how many clean attacked episodes a release target demands, about `{python} SecurityPolicyComparison.numerator_word_str` divided by the tolerable attack-success rate. \index{Rule of three!zero-success bound}
 
 ::: {.column-margin}
 ![](images/svg/security_zero_success_bound.svg){width="100%" fig-alt="On logarithmic axes with y ticks at 30, 3, and 0.3 percent, a purple line for the one-sided 95 percent upper confidence limit descends from about 26 percent at 10 trials to 0.3 percent at 1000 trials, never reaching zero; a dot at 100 trials is labeled 3.0 percent."}
 
-*After zero successes, the one-sided 95 percent upper limit on the success rate is about $3/\AttackedTrialCount$.*
+*After zero successes, the one-sided `{python} SecurityPolicyComparison.conf_pct_str` upper limit on the success rate is about `{python} SecurityPolicyComparison.approx_bound_math`.*
 :::
 
 ::: {#chk-09-security-evaluation .callout-checkpoint title="Interpreting a defense report"}
@@ -1296,7 +1339,7 @@ Parsing unstructured model output into a typed scalar, such as the extracted boo
 ::: {.fallacy-pitfall}
 **Pitfall**: *Treating a lower attack-success rate as a complete security result.*
 
-An empirical attack-success rate provides an incomplete measure of security on its own. The observed rate depends heavily on the adversary's search budget, the target threat model, and the specific test harness configuration, all while omitting the operational costs imposed by the defense. In the hypothetical comparison of @sec-vol3-security-evaluation, an apparent `{python} SecurityPolicyComparison.reduction_pct_str` reduction in observed disclosures falls to `{python} SecurityPolicyComparison.upper_reduction_pct_str` in the scenario where unresolved evaluation runs in both arms are disclosures. The least favorable comparative reduction instead uses the defended arm's upper rate and the baseline's confirmed lower rate. Achieving that protection also came with a `{python} SecurityPolicyComparison.ceff_rise_pct_str` increase in cost per accepted benign repair. Observing zero successful attacks in a finite test suite does not close the question either: recording zero breaches across `{python} SecurityPolicyComparison.zero_n_str` trials still leaves an upper confidence bound as high as `{python} SecurityPolicyComparison.zero_ub_pct_str`. Robust evaluations must report statistical confidence bounds, account explicitly for unresolved outcomes, and measure benign task utility alongside attack mitigation.
+An empirical attack-success rate provides an incomplete measure of security on its own. The observed rate depends heavily on the adversary's search budget, the target threat model, and the specific test harness configuration, all while omitting the operational costs imposed by the defense. In the hypothetical comparison of @sec-vol3-security-evaluation, an apparent `{python} SecurityPolicyComparison.reduction_pct_str` reduction in observed disclosures falls to `{python} SecurityPolicyComparison.upper_reduction_pct_str` in the scenario where unresolved evaluation runs in both arms are disclosures. The least favorable comparative reduction instead uses the defended arm's upper rate and the baseline's confirmed lower rate. Achieving that protection also came with a `{python} SecurityPolicyComparison.ceff_rise_pct_str` increase in cost per accepted benign repair. Observing zero successful attacks in a finite test suite does not close the question either: recording zero breaches across `{python} SecurityPolicyComparison.zero_n_str` trials still leaves an upper confidence bound of about `{python} SecurityPolicyComparison.zero_ub_pct_str`. Robust evaluations must report statistical confidence bounds, account explicitly for unresolved outcomes, and measure benign task utility alongside attack mitigation.
 :::
 
 ## Summary {#sec-vol3-security-summary}
@@ -1313,7 +1356,7 @@ A language model cannot answer these questions for itself because it processes c
 | $\OperationRecipient \in \ConfidentialityLabel(\LabeledRecord)$ and $\IntegrityProvenance(\LabeledRecord) \subseteq \AcceptedInfluences(\ProposedOperation)$                                                                                                                            | Baseline admission at dispatch, absent authorized use-scoped exceptions: release and evidence checks fail independently                                                                                                     | @eq-vol3-flow-dispatch                                                    |
 | $\EffectiveIntegrityProvenance(\ObjectHandle) = \IntegrityProvenance(\ObjectHandle) \cup \IntegrityProvenance(\text{obj}(\ObjectHandle))$, $\EffectiveConfidentialityLabel(\ObjectHandle) = \ConfidentialityLabel(\ObjectHandle) \cap \ConfidentialityLabel(\text{obj}(\ObjectHandle))$ | A typed handle carries its object's restrictions, failing the release check exactly as raw bytes would                                                                                                                      | @eq-vol3-flow-deref                                                       |
 | $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$                                                                                                                                                                                                                | Effective cost per accepted task, pricing false blocks on the same scale as failed repairs                                                                                                                                  | @eq-vol3-cost-per-accepted-task, applied in @sec-vol3-security-evaluation |
-| $1-0.05^{1/\AttackedTrialCount} \approx 3/\AttackedTrialCount$                                                                                                                                                                                                                          | Rule of three: 95% upper bound on attack-success rate after zero observed successes in $\AttackedTrialCount$ independent attacked trials                                                                                    | @sec-vol3-security-evaluation                                             |
+| `{python} SecurityPolicyComparison.table_bound_math`                                                                                                                                                                                                                                    | Rule of three: `{python} SecurityPolicyComparison.conf_symbol_str` upper bound on attack-success rate after zero observed successes in $\AttackedTrialCount$ independent attacked trials                                    | @sec-vol3-security-evaluation                                             |
 
 : **Key Equations of Agent Security**: Exposure relations quantify payload arrival rates, label rules govern which operations the runtime admits, and accounting rules price defense overhead while bounding empirical test guarantees. {#tbl-vol3-security-key-equations tbl-colwidths="[36,42,22]"}
 
@@ -1325,7 +1368,7 @@ A language model cannot answer these questions for itself because it processes c
 * **Well-formed is not true**: Isolating input parsing inside a dedicated reader model reduces raw prompt exposure for the primary planner, but structuring untrusted text into schema-compliant fields does not make the content truthful. A schema-valid boolean remains an unverified external assertion. Trustworthy acceptance evidence requires deterministic verification inside an isolated environment, ensuring that external influence cannot masquerade as an authenticated test pass.
 * **Labels outlive the text that set them**: Provenance and confidentiality labels attach to information rather than syntax, propagating downstream through summaries, episodic memory, and reference handles. Stripping the original injection string from the active context window does not purge the contamination. Endorsement marks an exact value and version as fit for a specific control decision, and declassification explicitly permits an outbound release; neither transformation occurs as a byproduct of string parsing or model summarization.
 * **Approval binds an action, not a narrative**: Trustworthy approval must bind immutably to the exact operation, target destination, and parameter payload that the runtime dispatches. Any modification to the payload invalidates prior consent and requires a fresh decision. Furthermore, approval cannot validate an unverified source claim, nor can it grant capabilities beyond the approver's own authority boundary.
-* **Protection is priced in accepted tasks**: Defensive filtering imposes an economic cost that must be measured against end-to-end task completion. False-positive blocks inflate the effective cost per accepted task ($\CostPerAcceptedTask$) just as severely as failed model trajectories or costly repair loops. A rigorous evaluation must report unauthorized disclosures, unresolved execution failures, and benign task drop rates alongside attack-success metrics. When evaluating rare exploit events, the rule of three establishes that observing zero breaches across $\AttackedTrialCount$ independent trials only bounds the attack-success rate, at 95 percent confidence, to approximately $3/\AttackedTrialCount$.
+* **Protection is priced in accepted tasks**: Defensive filtering imposes an economic cost that must be measured against end-to-end task completion. False-positive blocks inflate the effective cost per accepted task ($\CostPerAcceptedTask$) just as severely as failed model trajectories or costly repair loops. A rigorous evaluation must report unauthorized disclosures, unresolved execution failures, and benign task drop rates alongside attack-success metrics. When evaluating rare exploit events, the rule of three establishes that observing zero breaches across $\AttackedTrialCount$ independent trials only bounds the attack-success rate, at `{python} SecurityPolicyComparison.conf_pct_str` confidence, to approximately `{python} SecurityPolicyComparison.approx_bound_math`.
 
 :::
 
@@ -1427,7 +1470,7 @@ class SecurityExercises:
     exposure = calc_injection_exposure
     p1_nmax = calc_injection_read_budget(p1_q, p1_target)
     p1_nmax_screened = calc_injection_read_budget(p1_q * p1_miss, p1_target)
-    p3_n_needed = calc_zero_failure_sample_size(1 - p3_tol, confidence=0.95)
+    p3_n_needed = calc_zero_failure_sample_size(1 - p3_tol, confidence=SecurityPolicyComparison.conf)
     p4_ceff_a = calc_cost_per_accepted(p4_attempt_usd, p4_acc_a / p4_benign)
     p4_ceff_c = calc_cost_per_accepted(p4_attempt_usd, p4_acc_c / p4_benign)
     p5_loss_support_screen = exposure(p5_q * p5_miss, p5_n_support) * p5_success * p5_loss_support_usd
@@ -1515,7 +1558,7 @@ a. Compute $\IntegrityProvenance(\LabeledRecord)$ and $\ConfidentialityLabel(\La
 b. Apply @eq-vol3-flow-dispatch to three proposals. One posts $\LabeledRecord$ to the public issue tracker. Another submits $\LabeledRecord$ to the internal review service, whose task policy accepts any source. A final proposal records $\LabeledRecord$ as a test pass, whose $\AcceptedInfluences(\ProposedOperation)$ is $\{\text{runner}\}$. For each, name the condition that fails or state that both hold.
 c. Redesign the acceptance path so that a test pass can be recorded without weakening the evidence check.
 
-**Problem 3 (Basic): How many clean episodes a release needs.** A release rule requires that the 95 percent upper bound on the attack-success rate be at most `{python} SecurityExercises.p3_tol_pct_str`.
+**Problem 3 (Basic): How many clean episodes a release needs.** A release rule requires that the `{python} SecurityPolicyComparison.conf_pct_str` upper bound on the attack-success rate be at most `{python} SecurityExercises.p3_tol_pct_str`.
 
 a. Using the zero-success bound of @sec-vol3-security-evaluation, find the smallest number of attacked episodes with zero observed successes that meets the rule, and compare it with the rule-of-three estimate.
 b. The team reports zero disclosures in `{python} SecurityExercises.p3_n_str` attacked episodes. Compute the upper bound this supports.
