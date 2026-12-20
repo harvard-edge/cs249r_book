@@ -30,9 +30,9 @@ sp.save = _save_with_commas
 sp.hbars_steps(out / 'energy_answer', [('One prompt (Google, measured)', 864.0, 'compute', '864 J'), ('Charging a phone', 40000.0, 'neutral', '40,000 J = 46 prompts')], 'J', log=False, xlabel='Energy (joules)')
 sp.hbars_steps(out / 'fleet_daily', [('Chat prompts, one day (estimate)', 600.0, 'compute', 'about 600 MWh'), ('Training GPT-3, once', 1287.0, 'neutral', '1,287 MWh')], 'MWh', log=False, xlabel='Energy (megawatt-hours)', size=sp.SHORT)
 sp.hbars_steps(out / 'datacenter_electricity', [('2024', 415.0, 'neutral'), ('2030 (projected)', 945.0, 'danger')], 'TWh', log=False, xlabel='Datacenter electricity per year (TWh)', size=sp.SHORT)
-TIER_LABEL = {'Cloud': '3 MW', 'Edge': '200 W', 'Mobile': '5 W', 'TinyML': '1 mW'}
+TIER_LABEL = {'Cloud': '3 MW', 'Edge': '140 W', 'Mobile': '5 W', 'TinyML': '1 mW'}
 with sp.plt.rc_context({'xtick.labelsize': 14}):
-    sp.hbars_steps(out / 'power_tiers', [('Cloud', 3000000.0, 'neutral', '3 MW'), ('Edge', 200, 'neutral', '200 W'), ('Mobile', 5.0, 'neutral', '5 W'), ('TinyML', 0.001, 'neutral', '1 mW')], 'W', xlabel='Power (watts, log scale)', value_fmt='{:g}')
+    sp.hbars_steps(out / 'power_tiers', [('Cloud', 3000000.0, 'neutral', '3 MW'), ('Edge', 140, 'neutral', '140 W'), ('Mobile', 5.0, 'neutral', '5 W'), ('TinyML', 0.001, 'neutral', '1 mW')], 'W', xlabel='Power (watts, log scale)', value_fmt='{:g}')
 kit_vol1 = Path(__file__).resolve().parents[3] / 'assets' / 'kit' / 'vol1'
 stack_svg = (kit_vol1 / 'stack_build8.svg').read_text()
 ACCENT = '#A51C30'

@@ -53,7 +53,7 @@ value is sourced:
 
   - Llama 3 Table 5 rows (frame 28) are typeset in the .tex, quoted from the
     paper; the hours compared in llama_mtbf come from calcs.py.
-  - Power ladder (power_tiers.svg): 3 MW, 200 W, 5 W, 1 mW (System
+  - Power ladder (power_tiers.svg): 3 MW, 140 W, 5 W, 1 mW (System
     Paradigms Sec. 2.1, as in Lecture 0), redrawn here at slot size.
 
 Every derived value drawn is imported from calcs.py (2026-10-19). The script
@@ -296,7 +296,7 @@ sp.hbars(str(out / 'tail_illus.svg'), [('Mean TTFT', 50.0, 'neutral', '50 ms'), 
 sp.hbars(str(out / 'tail_measured.svg'), [('One leaf, median', 1.0, 'memory', '1 ms'), ('One leaf, p99', 10.0, 'memory', '10 ms'), ('All leaves, median', 40.0, 'danger', '40 ms'), ('All leaves, p99', 140.0, 'danger', '140 ms (14×)')], 'ms', log=False, xlabel='Latency (ms)', size=(3.4, 2.1))
 bars(out / 'mtbf.svg', [('One GPU (MTTF)', 50000.0, 'neutral', '50,000 h (5.7 years)'), ('A three-week run', 504.0, 'memory', '504 h'), ('1,024 GPUs (MTBF)', 48.8, 'danger', f'48.8 h ({2.034505208:.0f} days)')], size=(2.4, 1.05), log=True, xlim=(10, 3000000.0), ticks=[(10, '10'), (1000, '1,000'), (100000, '100,000')], xlabel='Hours (log scale)', fs=10)
 bars(out / 'llama_mtbf.svg', [('Model, 16,384 GPUs', 3.05, 'neutral', '3.05 h'), ('Llama 3, measured', 3.1, 'danger', '3.1 h')], size=(1.5, 0.62), xlim=(0, 4.5), ticks=[(0, '0'), (1, '1'), (2, '2'), (3, '3'), (4, '4')], xlabel='Hours between interruptions', fs=10)
-bars(out / 'power_tiers.svg', [('Cloud', 3.0 * 1000000.0, 'neutral', '3 MW'), ('Edge', 200.0, 'neutral', '200 W'), ('Mobile', 5.0, 'neutral', '5 W'), ('TinyML', 1.0 * 0.001, 'neutral', '1 mW')], size=(1.85, 1.45), log=True, xlim=(0.0001, 1000000000.0), ticks=[(0.001, '1 mW'), (1, '1 W'), (1000000.0, '1 MW')], xlabel='Power (log scale)', fs=10)
+bars(out / 'power_tiers.svg', [('Cloud', 3.0 * 1000000.0, 'neutral', '3 MW'), ('Edge', 140.0, 'neutral', '140 W'), ('Mobile', 5.0, 'neutral', '5 W'), ('TinyML', 1.0 * 0.001, 'neutral', '1 mW')], size=(1.85, 1.45), log=True, xlim=(0.0001, 1000000000.0), ticks=[(0.001, '1 mW'), (1, '1 W'), (1000000.0, '1 MW')], xlabel='Power (log scale)', fs=10)
 g = Svg(900, 290)
 nodes = {'ret': (10, 96, 'Retrieval', '50 ms'), 'ta': (245, 6, 'Tool A', '110 ms'), 'tb': (245, 186, 'Tool B', '70 ms'), 'gen': (480, 96, 'Generation', '180 ms'), 'ver': (715, 96, 'Verifier', '30 ms')}
 crit = {'ret', 'ta', 'gen', 'ver'}

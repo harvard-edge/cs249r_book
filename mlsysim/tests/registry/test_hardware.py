@@ -17,7 +17,7 @@ def test_hardware_registry():
 @pytest.mark.parametrize("precision", ["fp8", "int4", "unlisted"])
 def test_ridge_point_missing_rate_falls_back_to_peak(precision):
     hw = Hardware.Cloud.A100
-    with pytest.warns(UserWarning, match="using default peak_flops"):
+    with pytest.warns(UserWarning, match="using the headline peak_flops"):
         ridge = hw.ridge_point(precision)
     assert ridge == (hw.compute.peak_flops / hw.memory.bandwidth).to("flop/byte")
 
@@ -288,9 +288,51 @@ def test_tpu_v2_matches_jouppi_2020_table3():
     assert v2.tdp.m_as("W") == pytest.approx(280)
     assert v2.memory.bandwidth.m_as("GB/s") == pytest.approx(700)
     assert v2.memory.capacity.m_as("GiB") == pytest.approx(16)
+    # Table 3 ICI "4 x 496" Gbits/s per chip, per direction (added 2026-12-18).
+    assert v2.nvlink.direction == "per_direction"
+    assert v2.nvlink.bandwidth_per_direction.m_as("Gbit/s") == pytest.approx(4 * 496)
     assert v2.ridge_point().m_as("flop/byte") == pytest.approx(65.71, rel=1e-3)
     assert v2.metadata.provenance.url == "https://doi.org/10.1145/3360307"
     assert v2.release_year == 2017
     assert Hardware.Cloud.TPUv1.release_year == 2015
     assert Hardware.Cloud.TPUv1.release_year < v2.release_year
     assert v2.compute.peak_flops < Hardware.Cloud.TPUv3.compute.peak_flops
+
+
+# substituted_rate (2026-12-20): a declared substitution silences only its own
+# fallback warning, and only when the fallback is exactly the declared rate.
+def test_substituted_rate_silences_only_the_declared_fallback():
+    import warnings
+
+    hw = Hardware.Cloud.H100
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        with hw.substituted_rate("int4", uses="fp16") as rate:
+            assert hw.peak_for_precision("int4") == rate == hw.peak_for_precision("fp16", strict=True)
+    with hw.substituted_rate("int4", uses="fp16"):
+        with pytest.warns(UserWarning, match="Precision 'unlisted'"):
+            hw.peak_for_precision("unlisted")  # a different substitution still warns
+
+
+@pytest.mark.parametrize(
+    "precision, uses, why",
+    [("fp16", "fp16", "registers its own"), ("int4", "fp4", "registers no"), (None, "fp16", "registers its own")],
+)
+def test_substituted_rate_rejects_a_wrong_declaration(precision, uses, why):
+    with pytest.raises(ValueError, match=why):
+        with Hardware.Cloud.H100.substituted_rate(precision, uses=uses):
+            pass
+
+
+def test_substituted_rate_rejects_a_rate_other_than_the_fallback():
+    # The A100 falls back to its FP16 headline for INT4, not to its INT8 rate.
+    hw = Hardware.Cloud.A100
+    assert hw.peak_for_precision("int8", strict=True) is not None
+    with pytest.raises(ValueError, match="not the declared int8 rate"):
+        with hw.substituted_rate("int4", uses="int8"):
+            pass
+
+
+def test_substituted_rate_none_declares_nothing():
+    with Hardware.Cloud.H100.substituted_rate("int4", uses=None) as rate:
+        assert rate is None

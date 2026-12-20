@@ -274,3 +274,161 @@ def test_missing_profile_energy_round_trips_as_null_and_preserves_joule_api():
         serialized = unavailable.model_dump_json()
         assert json.loads(serialized)["energy"] is None
         assert not type(unavailable).model_validate_json(serialized).energy_available
+
+
+def test_mcu_training_state_must_fit_sram_not_flash():
+    """STM32F4 capacity is 1 MiB flash (weights execute in place); a 32,768-param
+    FP32 training step needs 640 KiB of weights, gradients, and Adam state, which
+    must fit the 192 KiB working SRAM (WP1 audit, 2026-12-17)."""
+    from mlsysim import Q_
+
+    model = Models.Tiny.DS_CNN.model_copy(update={"parameters": Q_(32768, "param")})
+    infer = Engine.solve(model, Hardware.Tiny.STM32F4, precision="fp32", raise_errors=False)
+    train = Engine.solve(model, Hardware.Tiny.STM32F4, precision="fp32", is_training=True, raise_errors=False)
+    assert infer.feasible
+    assert not train.feasible
+    # Assert on quantities, not on a formatted trace string (Codex WP3 audit B09).
+    from mlsysim.core.exceptions import OOMError
+    with pytest.raises(OOMError) as err:
+        Engine.solve(model, Hardware.Tiny.STM32F4, precision="fp32", is_training=True, raise_errors=True)
+    assert err.value.available_bytes.m_as("KiB") == pytest.approx(192)
+    assert err.value.required_bytes.m_as("KiB") == pytest.approx(640)
+
+
+def test_mcu_lora_keeps_frozen_weights_in_flash():
+    """LoRA leaves the base weights frozen in flash; only the adapter state
+    (here 10% of the weight bytes) needs SRAM (Codex WP3 audit B03, 2026-12-17)."""
+    from mlsysim import Q_
+
+    model = Models.Tiny.DS_CNN.model_copy(update={"parameters": Q_(100_000, "param")})
+    lora = Engine.solve(model, Hardware.Tiny.STM32F4, precision="fp32", is_training=True,
+                        is_lora=True, raise_errors=False)
+    full = Engine.solve(model, Hardware.Tiny.STM32F4, precision="fp32", is_training=True,
+                        raise_errors=False)
+    assert lora.feasible      # 40 KB adapter state <= 192 KiB SRAM; 400 KB weights <= 1 MiB flash
+    assert not full.feasible  # weights + gradients + Adam = 2 MB > 192 KiB SRAM
+
+
+# Codex final audit finding 7 (2026-12-18): LoRA on an execute-in-place MCU
+# checks the frozen base against flash and the mutable state against SRAM,
+# both local to the rank, and reports no PCIe spill. Expected bytes below are
+# written out from the stated formulas, not read back from the solver.
+_FP32_BYTES = 4
+_ADAM_STATE_BYTES = 12  # FP32 master copy + two moments
+
+
+def _xip_mcu(flash_bytes=None, sram_bytes=None):
+    """STM32F4 with optional flash (= execute-in-place capacity) or SRAM override."""
+    from mlsysim import Q_
+
+    mcu = Hardware.Tiny.STM32F4
+    update = {}
+    if flash_bytes is not None:
+        flash = Q_(flash_bytes, "byte")
+        update.update(capacity=flash, flash_capacity=flash)
+    if sram_bytes is not None:
+        update["sram_capacity"] = Q_(sram_bytes, "byte")
+    return mcu.model_copy(update={"memory": mcu.memory.model_copy(update=update)})
+
+
+def _lora_step(model, hardware, **kw):
+    return Engine.solve(model, hardware, precision="fp32", is_training=True,
+                        is_lora=True, **kw)
+
+
+def test_mcu_lora_reports_the_flash_deficit_without_a_pcie_spill():
+    """A 300,000-param FP32 DS-CNN: 1,200,000 B of frozen weights exceed the
+    1 MiB flash by 151,424 B, while 120,000 B of adapter state fit the
+    192 KiB SRAM. The failure names flash, not SRAM, and no host spill exists."""
+    from mlsysim import Q_
+    from mlsysim.core.exceptions import OOMError
+
+    params = 300_000
+    frozen = params * _FP32_BYTES              # 1,200,000 B
+    mutable = frozen // 10                     # LoRA fallback: 10% of weight bytes
+    flash, sram = 1024 * 1024, 192 * 1024
+    mcu = Hardware.Tiny.STM32F4
+    assert mcu.memory.flash_capacity.m_as("byte") == flash
+    assert mcu.memory.sram_capacity.m_as("byte") == sram
+    assert frozen - flash == 151_424 and mutable <= sram
+
+    model = Models.Tiny.DS_CNN.model_copy(update={"parameters": Q_(params, "param")})
+    result = _lora_step(model, mcu, raise_errors=False)
+    assert not result.feasible
+    assert result.offload_spill_bytes is None
+    assert result.offload_effective_bw is None
+    with pytest.raises(OOMError) as err:
+        _lora_step(model, mcu, raise_errors=True)
+    assert err.value.required_bytes.m_as("byte") == pytest.approx(frozen)
+    assert err.value.available_bytes.m_as("byte") == pytest.approx(flash)
+    assert "flash" in str(err.value)
+
+    # The SRAM pool is checked on its own: with ample flash, SRAM one byte
+    # short of the adapter state is the failure that is reported.
+    tight = _xip_mcu(flash_bytes=2 * frozen, sram_bytes=mutable - 1)
+    with pytest.raises(OOMError) as err:
+        _lora_step(model, tight, raise_errors=True)
+    assert err.value.required_bytes.m_as("byte") == pytest.approx(mutable)
+    assert err.value.available_bytes.m_as("byte") == pytest.approx(mutable - 1)
+    assert _lora_step(model, _xip_mcu(flash_bytes=2 * frozen, sram_bytes=mutable)).feasible
+
+
+def test_mcu_full_training_failure_has_no_pcie_spill():
+    from mlsysim import Q_
+
+    model = Models.Tiny.DS_CNN.model_copy(update={"parameters": Q_(32768, "param")})
+    train = Engine.solve(model, Hardware.Tiny.STM32F4, precision="fp32", is_training=True)
+    assert not train.feasible
+    assert train.offload_spill_bytes is None and train.offload_effective_bw is None
+
+
+def test_zero3_lora_pools_are_local_to_the_rank():
+    """ZeRO-3 over two ranks, a 300,000-param Transformer (hidden 64, 4 heads,
+    1 layer, seq_len 1): each rank holds half the frozen base (600,000 B) and
+    86,312 B of mutable state, so the step fits flash and SRAM."""
+    from mlsysim import Q_
+    from mlsysim.core.exceptions import OOMError
+    from mlsysim.models.types import TransformerWorkload
+
+    params, hidden, heads, layers, seq, batch, dp, rank = 300_000, 64, 4, 1, 1, 1, 2, 16
+    adapter = 2 * rank * hidden * 4 * layers       # A and B on Q, K, V, O: 8,192
+    frozen = params * _FP32_BYTES // dp            # 600,000 B
+    adapter_weights = adapter * _FP32_BYTES // dp  # 16,384 B
+    gradients = adapter * _FP32_BYTES // dp        # 16,384 B
+    optimizer = adapter * _ADAM_STATE_BYTES // dp  # 49,152 B
+    # Korthikanti saved activations without recomputation, scaled FP16 -> FP32:
+    # 34*s*b*h + 5*heads*s^2*b, times 4/2.
+    activations = (34 * seq * batch * hidden + 5 * heads * seq**2 * batch) * layers * _FP32_BYTES // 2
+    mutable = adapter_weights + gradients + optimizer + activations
+    assert (frozen, mutable) == (600_000, 86_312)
+
+    model = TransformerWorkload(name="probe", architecture="Transformer",
+                                parameters=Q_(params, "param"), hidden_dim=hidden,
+                                heads=heads, layers=layers)
+    pools = model.training_memory_pools(batch, seq, precision="fp32", strategy="none",
+                                        zero_stage=3, dp_size=dp, is_lora=True, lora_rank=rank)
+    assert [p.m_as("byte") for p in pools] == pytest.approx([frozen, mutable])
+
+    kw = dict(zero_stage=3, dp_size=dp, seq_len=seq, batch_size=batch)
+    result = _lora_step(model, Hardware.Tiny.STM32F4, **kw)
+    assert result.feasible
+    assert result.memory_footprint.m_as("byte") == pytest.approx(frozen + mutable)
+    assert result.offload_spill_bytes is None
+
+    # Each pool is compared with its own capacity at its exact boundary.
+    for hw, required, available in (
+        (_xip_mcu(flash_bytes=frozen - 1), frozen, frozen - 1),
+        (_xip_mcu(sram_bytes=mutable - 1), mutable, mutable - 1),
+    ):
+        with pytest.raises(OOMError) as err:
+            _lora_step(model, hw, raise_errors=True, **kw)
+        assert err.value.required_bytes.m_as("byte") == pytest.approx(required)
+        assert err.value.available_bytes.m_as("byte") == pytest.approx(available)
+    assert _lora_step(model, _xip_mcu(flash_bytes=frozen, sram_bytes=mutable), **kw).feasible
+
+
+def test_full_training_pools_have_no_frozen_part():
+    model = Models.Language.Llama3_8B
+    frozen, mutable = model.training_memory_pools(1, 128)
+    assert frozen.m_as("byte") == 0
+    assert mutable.to("GiB").magnitude == pytest.approx(model.training_memory(1, 128).magnitude)

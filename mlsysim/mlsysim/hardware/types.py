@@ -1,9 +1,101 @@
+import contextlib
+import math
+import re
 import warnings
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing import Optional, Dict, List, Literal
 from ..core.units import Q_, ureg
 from ..core.types import Quantity, Metadata, require_dimensionality, require_unit_family
+
+# Compute-rate formats a device can quote. One key set, shared by the
+# ComputeCore validator, HardwareNode.peak_for_precision and the registry tests
+# (2026-12-18, Codex final audit finding 9: the validator accepted spellings
+# the strict resolver could not find).
+COMPUTE_FORMATS = frozenset(
+    {"fp32", "tf32", "bf16", "fp16", "fp8", "fp4", "int16", "int8", "int4", "mxint8", "mxint4"}
+)
+_COMPUTE_FORMAT_ALIASES = {"float16": "fp16", "bfloat16": "bf16"}
+
+
+def normalize_compute_key(name: str) -> str:
+    """Spell a compute-rate key one way: lowercase, short format name, no ``_dense``.
+
+    Vendors quote dense rates unless they say sparse, so ``fp16_dense`` and
+    ``fp16`` name the same rate; ``_sparse`` stays part of the key. Unknown
+    names pass through unchanged (the resolver's fallback handles them).
+
+    Examples
+    --------
+    >>> normalize_compute_key("FP16_dense"), normalize_compute_key("bfloat16")
+    ('fp16', 'bf16')
+    """
+    base, suffix = _split_compute_key(name)
+    if base not in COMPUTE_FORMATS:
+        # Unknown or compound ("fp16_sparse_dense"): leave it unmatched rather
+        # than strip a suffix into a valid key (2026-12-18, Codex re-audit N10).
+        return name.lower()
+    return base + suffix
+
+
+def _split_compute_key(name: str) -> tuple[str, str]:
+    """Split a key into its aliased base format and one optional suffix.
+
+    Returns ``(base, "_sparse")`` or ``(base, "")``; ``_dense`` is dropped.
+    Only one suffix is parsed, so a compound name keeps the rest in ``base``.
+
+    Examples
+    --------
+    >>> _split_compute_key("bfloat16_sparse"), _split_compute_key("fp16_sparse_dense")
+    (('bf16', '_sparse'), ('fp16_sparse', ''))
+    """
+    key = name.lower()
+    suffix = ""
+    for tail in ("_sparse", "_dense"):
+        if key.endswith(tail):
+            key, suffix = key[: -len(tail)], ("_sparse" if tail == "_sparse" else "")
+            break
+    return _COMPUTE_FORMAT_ALIASES.get(key, key), suffix
+
+
+def compute_format_of(key: str) -> str:
+    """The format a normalized key runs in, without its sparsity suffix.
+
+    The ComputeCore validator and the resolver both test supported_precisions
+    with this predicate (2026-12-18, Codex re-audit N9).
+
+    Examples
+    --------
+    >>> compute_format_of("fp16_sparse")
+    'fp16'
+    """
+    return key.removesuffix("_sparse")
+
+
+def _require_positive_rate(q, label: str):
+    """Reject a zero, negative or nonfinite compute rate (Codex re-audit N11)."""
+    magnitude = q.magnitude
+    if not (math.isfinite(magnitude) and magnitude > 0):
+        raise ValueError(f"{label} must be a finite positive rate; got {q:~P}")
+    return q
+
+
+def canonical_compute_key(name: str) -> str:
+    """Return ``normalize_compute_key(name)``, rejecting a name outside COMPUTE_FORMATS.
+
+    Examples
+    --------
+    >>> canonical_compute_key("fp16_sparse")
+    'fp16_sparse'
+    """
+    key = normalize_compute_key(name)
+    if compute_format_of(key) not in COMPUTE_FORMATS:
+        raise ValueError(
+            f"{name!r} is not a known compute format: use one of {', '.join(sorted(COMPUTE_FORMATS))}, "
+            "optionally with '_sparse' (or '_dense', which is the same rate as the bare name)"
+        )
+    return key
+
 
 class ComputeCore(BaseModel):
     """
@@ -15,6 +107,17 @@ class ComputeCore(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
     peak_flops: Quantity
     precision_flops: Dict[str, Quantity] = Field(default_factory=dict)
+    # Numeric format the headline peak_flops is quoted in (added 2026-12-17,
+    # SSOT audit decision D2): "fp16", "bf16", "fp8", "int8", "fp32", ... and a
+    # "_sparse" suffix when the vendor publishes only a sparse rate
+    # (Cerebras CS-3, whose datasheet does not name the sparsity pattern). Dense unless suffixed. Before this field, consumers had
+    # to guess, and sparse or INT8 TOPS headlines were taught as dense FP16.
+    # tests/registry/test_peak_precision.py requires it on every device.
+    peak_precision: Optional[str] = None
+    # True when the vendor quotes the headline rate without naming its format,
+    # so peak_precision is an MLSysIM assumption (Apple's "35 TOPS" for the
+    # A17 Pro). Tables mark such rows (added 2026-12-17, SSOT audit B05).
+    peak_precision_assumed: bool = False
     # Numeric formats the silicon can execute, set only where the source states
     # them (added 2026-12-10). When present, asking for any other precision
     # raises instead of treating peak_flops as that precision's rate: TPU v1 has
@@ -153,15 +256,72 @@ class ComputeCore(BaseModel):
     @field_validator("peak_flops", mode="after")
     @classmethod
     def _validate_peak_flops(cls, v):
-        return require_unit_family(v, ureg.flop / ureg.second, "peak_flops", "operation")
+        q = require_unit_family(v, ureg.flop / ureg.second, "peak_flops", "operation")
+        return _require_positive_rate(q, "peak_flops")
+
+    @field_validator("peak_precision", mode="after")
+    @classmethod
+    def _validate_peak_precision(cls, v):
+        # A typo here would silently mislabel every table and lookup that names
+        # the headline format (2026-12-17, Codex WP3 audit partial 12). Stored
+        # in its canonical spelling, so "fp16_dense" is the "fp16" that the
+        # strict resolver looks up (2026-12-18, Codex final audit finding 9).
+        if v is None:
+            return None
+        try:
+            return canonical_compute_key(v)
+        except ValueError as err:
+            raise ValueError(f"peak_precision: {err}") from None
 
     @field_validator("precision_flops", mode="after")
     @classmethod
     def _validate_precision_flops(cls, v):
         return {
-            key: require_unit_family(val, ureg.flop / ureg.second, f"precision_flops[{key!r}]", "operation")
+            key: _require_positive_rate(
+                require_unit_family(val, ureg.flop / ureg.second, f"precision_flops[{key!r}]", "operation"),
+                f"precision_flops[{key!r}]",
+            )
             for key, val in v.items()
         }
+
+    @model_validator(mode="after")
+    def _validate_rates_agree(self):
+        # Cross-field checks (2026-12-18, Codex final audit finding 9): each
+        # precision_flops key is a known format named once, the headline rate
+        # agrees with any entry for its own format, and declared formats lie
+        # inside supported_precisions when the device lists them.
+        seen = {}
+        for name in self.precision_flops:
+            try:
+                key = canonical_compute_key(name)
+            except ValueError as err:
+                raise ValueError(f"precision_flops[{name!r}]: {err}") from None
+            if key in seen:
+                raise ValueError(
+                    f"precision_flops names the {key} rate twice ({seen[key]!r} and {name!r}); keep one key"
+                )
+            seen[key] = name
+        headline_key = seen.get(self.peak_precision) if self.peak_precision else None
+        if headline_key is not None:
+            listed = self.precision_flops[headline_key].to(self.peak_flops.units).magnitude
+            if not math.isclose(listed, self.peak_flops.magnitude, rel_tol=1e-6):
+                raise ValueError(
+                    f"peak_flops {self.peak_flops:~P} is declared as the {self.peak_precision} rate, but "
+                    f"precision_flops[{headline_key!r}] is {self.precision_flops[headline_key]:~P}"
+                )
+        if self.supported_precisions is not None:
+            try:
+                supported = {canonical_compute_key(name) for name in self.supported_precisions}
+            except ValueError as err:
+                raise ValueError(f"supported_precisions: {err}") from None
+            declared = set(seen) | ({self.peak_precision} if self.peak_precision else set())
+            outside = sorted(k for k in declared if compute_format_of(k) not in supported)
+            if outside:
+                raise ValueError(
+                    f"rates are declared for {', '.join(outside)}, outside supported_precisions "
+                    f"{list(self.supported_precisions)}"
+                )
+        return self
 
     @field_validator("clock_rate", mode="after")
     @classmethod
@@ -182,7 +342,10 @@ class MemoryHierarchy(BaseModel):
     hierarchy, from primary HBM/DRAM down to on-chip SRAM or Flash storage.
     """
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
-    capacity: Quantity           # Primary memory (HBM for GPUs, SRAM for MCUs)
+    # Model-holding memory: HBM/DRAM for accelerators and SoCs, on-chip flash
+    # for MCUs (weights execute in place). An MCU's working SRAM is
+    # sram_capacity (clarified 2026-12-17; STM32F4 had stored SRAM here).
+    capacity: Quantity
     bandwidth: Quantity          # Primary memory bandwidth
     latency: Optional[Quantity] = None
     # On-chip SRAM (optional — for modeling FlashAttention tiling on GPUs,
@@ -298,8 +461,9 @@ class IOInterconnect(BaseModel):
     - ``per_direction`` (default): the one-way deliverable rate. PCIe entries
       (64 GB/s Gen5 x16) and Ethernet/RoCE entries use this.
     - ``bidirectional_total``: send + receive summed. NVIDIA quotes NVLink
-      this way (H100 "900 GB/s" = 450 GB/s each direction); Google quotes
-      TPU ICI the same way.
+      this way (H100 "900 GB/s" = 450 GB/s each direction), and so do the
+      TPU v5p and v6e ICI entries. The TPU v3 and v4 ICI entries store a
+      per-direction figure; read each entry's ``direction``, never assume.
 
     Formulas that divide bytes by a link rate (transfer time, ring-collective
     beta terms) need the ONE-WAY rate: always consume
@@ -373,6 +537,28 @@ class MigProfile(BaseModel):
     @classmethod
     def _validate_gpu_memory(cls, v):
         return require_unit_family(v, ureg.byte, "gpu_memory", "data")
+
+
+class _SilencedFallback(contextlib.AbstractContextManager):
+    """Silence one rate-fallback warning inside a block; ``as`` gives the declared rate.
+
+    A plain class rather than a generator: numpydoc requires a Yields section
+    for a generator and quartodoc cannot render one (2026-12-20).
+    """
+
+    def __init__(self, message: str, rate: Quantity):
+        self._message = message
+        self._rate = rate
+        self._caught = None
+
+    def __enter__(self) -> Quantity:
+        self._caught = warnings.catch_warnings()
+        self._caught.__enter__()
+        warnings.filterwarnings("ignore", message=self._message, category=UserWarning)
+        return self._rate
+
+    def __exit__(self, *exc_info):
+        return self._caught.__exit__(*exc_info)
 
 
 class HardwareNode(BaseModel):
@@ -523,7 +709,7 @@ class HardwareNode(BaseModel):
         peak = self.peak_for_precision(precision, warn_on_fallback=True)
         return (peak / self.memory.bandwidth).to('flop/byte')
 
-    def peak_for_precision(self, precision: Optional[str], *, warn_on_fallback: bool = False) -> Quantity:
+    def peak_for_precision(self, precision: Optional[str], *, warn_on_fallback: bool = False, strict: bool = False) -> Optional[Quantity]:
         """Return the registry compute ceiling used by Roofline solvers.
 
         Parameters
@@ -534,6 +720,13 @@ class HardwareNode(BaseModel):
             None selects the device's generic peak.
         warn_on_fallback : bool, optional
             Emit a warning when the requested format has no matching rate.
+        strict : bool, optional
+            Return only a rate registered for the requested format (its own key,
+            its ``_dense`` alias, or the headline rate when quoted in that
+            format); otherwise return None, including for a format the device
+            does not execute. No proxy, fallback, or exception (added 2026-12-17,
+            WP1 audit; semantics tightened after the WP3 audit), so a caller can
+            report the rate as unavailable rather than substitute.
 
         Returns
         -------
@@ -544,7 +737,8 @@ class HardwareNode(BaseModel):
         ------
         ValueError
             If the device declares ``compute.supported_precisions`` and the
-            requested format is not among them (TPU v1 executes INT8 only).
+            requested format is not among them (TPU v1 executes INT8 only),
+            unless ``strict`` is set.
 
         Notes
         -----
@@ -570,24 +764,124 @@ class HardwareNode(BaseModel):
         """
         if precision is None:
             return self.compute.peak_flops
-        key = precision.lower()
-        key = {"float16": "fp16", "bfloat16": "bf16"}.get(key, key)
+        # "<fmt>_dense" names the same rate as "<fmt>" (vendors quote dense
+        # unless they say sparse), so it must not warn when only "<fmt>" is
+        # registered (2026-12-17, WP1 audit finding 11). Requests, registered
+        # keys and the headline all pass through the one normalization the
+        # ComputeCore validator uses (2026-12-18, Codex final audit finding 9).
+        base = normalize_compute_key(precision)
         supported = self.compute.supported_precisions
-        if supported is not None and key not in {s.lower() for s in supported}:
+        if supported is not None and compute_format_of(base) not in {normalize_compute_key(s) for s in supported}:
+            if strict:
+                return None
             raise ValueError(
                 f"{self.name} does not execute {precision}; it supports {', '.join(supported)}."
             )
-        rates = {name.lower(): rate for name, rate in self.compute.precision_flops.items()}
-        candidates = (key, "fp16_dense", "fp16", "bf16") if key in ("fp16", "bf16") else (key,)
-        for name in candidates:
-            if name in rates:
-                return rates[name]
-        if warn_on_fallback:
+        rates = {normalize_compute_key(name): rate for name, rate in self.compute.precision_flops.items()}
+        headline = normalize_compute_key(self.compute.peak_precision or "")
+        # 1. The requested format itself, under its own key or its dense alias.
+        #    This runs before any proxy, so bf16_dense finds a registered bf16
+        #    rate rather than the fp16 one (2026-12-17, Codex WP3 audit B01).
+        if base in rates:
+            return rates[base]
+        if headline == base:
+            return self.compute.peak_flops
+        # 2. strict=True answers only with a rate registered for the requested
+        #    format: no 16-bit proxy, no headline fallback, no exception for an
+        #    unsupported format (2026-12-17, Codex WP3 audit B02).
+        if strict:
+            return None
+        # 3. Documented proxy: the other 16-bit format's dense rate stands in
+        #    for a missing FP16 or BF16 rate (equal on most tensor units).
+        if base in ("fp16", "bf16"):
+            other = "bf16" if base == "fp16" else "fp16"
+            proxy = rates.get(other)
+            if proxy is None and headline == other:
+                proxy = self.compute.peak_flops
+            if proxy is not None:
+                if warn_on_fallback:
+                    warnings.warn(
+                        f"Precision '{precision}' not found in hardware '{self.name}'; using its "
+                        f"{other} rate as a proxy.",
+                        stacklevel=2,
+                    )
+                return proxy
+        # 4. Any other request falls back to the headline rate and always warns
+        #    when the headline format is declared, because the answer is then a
+        #    different format's rate (INT8 TOPS for an FP16 ask).
+        if warn_on_fallback or headline:
+            returned = headline or "undeclared format"
             warnings.warn(
-                f"Precision '{precision}' not found in hardware '{self.name}'; using default peak_flops.",
+                f"Precision '{precision}' not found in hardware '{self.name}'; using the "
+                f"headline peak_flops, which is the {returned} rate.",
                 stacklevel=2,
             )
         return self.compute.peak_flops
+
+    def substituted_rate(self, precision: Optional[str], uses: Optional[str]) -> contextlib.AbstractContextManager:
+        """Declare that ``precision`` runs at the registered ``uses`` rate on this device.
+
+        Parameters
+        ----------
+        precision : str or None
+            The format a calculation requests, which the device registers no
+            rate for (INT4 weights on an H100, FP16 on an INT8-rated phone NPU).
+        uses : str or None
+            The format whose registered rate stands in. None declares nothing:
+            the block runs unchanged, so a scenario can pass its optional field.
+
+        Returns
+        -------
+        contextlib.AbstractContextManager
+            A context whose ``as`` target is the substituted rate (a Quantity),
+            or None when ``uses`` is None.
+
+        Raises
+        ------
+        ValueError
+            If the device registers its own ``precision`` rate (nothing is
+            substituted), registers no ``uses`` rate, or would fall back to a
+            rate other than the declared one.
+
+        Notes
+        -----
+        Equation: inside the block, ``peak_for_precision(precision)`` must equal
+        ``peak_for_precision(uses, strict=True)``; this is checked when called.
+        Assumptions: only the fallback warning for this device and ``precision``
+        is silenced, so any other substitution inside the block still warns.
+        Excludes: thread safety (``warnings.catch_warnings`` is process-global).
+        Added 2026-12-20: the always-on fallback warning printed into rendered
+        book pages where a chapter makes the substitution on purpose.
+
+        References
+        ----------
+        Derivation: a declared substitution replaces a silent one; the rate the
+        caller gets is the one it names.
+
+        Examples
+        --------
+        >>> from mlsysim import Hardware
+        >>> h100 = Hardware.Cloud.H100
+        >>> with h100.substituted_rate("int4", uses="fp16") as rate:
+        ...     rate == h100.peak_for_precision("int4")
+        True
+        """
+        if uses is None:
+            return contextlib.nullcontext()
+        if self.peak_for_precision(precision, strict=True) is not None:
+            raise ValueError(f"{self.name} registers its own {precision} rate; nothing is substituted")
+        declared = self.peak_for_precision(uses, strict=True)
+        if declared is None:
+            raise ValueError(f"{self.name} registers no {uses} rate to stand in for {precision}")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            fallback = self.peak_for_precision(precision)
+        if fallback != declared:
+            raise ValueError(
+                f"{self.name} would run {precision} at {fallback:~P}, not the declared {uses} rate {declared:~P}"
+            )
+        # filterwarnings matches the message prefix, case-insensitively.
+        return _SilencedFallback(re.escape(f"Precision '{precision}' not found in hardware '{self.name}';"), declared)
 
     def __repr__(self):
         return f"HardwareNode({self.name}, {self.release_year})"

@@ -331,14 +331,13 @@ from mlsysim import *
 from mlsysim.core.units import *
 import pint
 from mlsysim.fmt import fmt, check, MarkdownStr, fmt_math
-from IPython.display import Markdown
 ```
 
 In practice, the stages between problem definition and deployment run as two pipelines on different clocks. The model pipeline repeats once per training-and-evaluation cycle, which takes hours to a week, whereas the data pipeline and the production feedback that reshapes it turn over in weeks to months. @Fig-ml-lifecycle zooms into that work as ten finer-grained blocks. It covers data collection through deployment and splits stage 4 into a model-evaluation block and a system-validation block; its feedback arrows stand in for the monitoring stage.
 
-The upper data pipeline, the substance of stage 2, continuously transforms raw operational streams through ingestion, curation, annotation, and validation into versioned, ML-ready datasets. The lower model pipeline runs the inner loop of stages 3 and 4, the fast cycle that trains architectures, computes evaluation metrics, validates system constraints, and packages approved artifacts for deployment; the figure draws stage 4's release manifest as an ML certificate. The feedback arrows form the slower outer loop that monitoring drives. They carry production telemetry (logs of what the system does in service) and data-validation findings (checks on incoming data, distinct from stage 4's model validation) back to the upstream data stages.
+The upper data pipeline, the substance of stage 2, continuously transforms raw operational streams through ingestion, curation, annotation, and validation into versioned, ML-ready datasets. The lower model pipeline runs the inner loop of stages 3 and 4, the fast cycle that trains architectures, computes evaluation metrics, validates system constraints, and packages approved artifacts for deployment; the figure draws stage 4's release manifest as an ML certificate. The upper and deployment feedback arrows form the slower outer loop that monitoring drives. They carry production telemetry (logs of what the system does in service) and data-validation findings (checks on incoming data, distinct from stage 4's model validation) back to the upstream data stages.
 
-::: {#fig-ml-lifecycle fig-env="figure" fig-pos="htb" fig-cap="**Dual-Pipeline ML Development**: Machine learning engineering decouples into parallel data and model pipelines operating on different timescales. While the model pipeline executes rapid inner-loop training and evaluation, outer-loop feedback from production deployment and data validation continuously reshapes upstream collection and curation." fig-alt="Two parallel pipelines: a green data pipeline of six stages above a blue model pipeline of four stages. A deployment feedback arrow returns to data collection; curved arrows labeled Data fixes and Data needs loop back to earlier data stages."}
+::: {#fig-ml-lifecycle fig-env="figure" fig-pos="htb" fig-cap="**Dual-Pipeline ML Development**: Machine learning engineering decouples into parallel data and model pipelines operating on different timescales. While the model pipeline executes rapid inner-loop training and evaluation, outer-loop feedback from production deployment and data validation continuously reshapes upstream collection and curation." fig-alt="Two parallel pipelines: a green data pipeline of six stages above a blue model pipeline of four stages. A curved Retrain arrow loops from model evaluation back to model training; a deployment feedback arrow returns to data collection, and upper curved arrows labeled Data fixes and Data needs loop back to earlier data stages."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\sffamily]
@@ -593,7 +592,7 @@ The upper data pipeline, the substance of stage 2, continuously transforms raw o
   % ============================================================
   \node[Box1]at(D3)(2B4){};
   \node[Box1Up,above=of 2B4](2B41){Model\\ Evaluation};
-  \node[Box1Down,below=of 2B4](2B42){ Compute\\ model KPIs};
+  \node[Box1Down,below=of 2B4,text width=28mm](2B42){Compute\\ evaluation metrics};
   \draw[LineB](2B4.south west)--(2B4.south east);
   \pic[shift={(-0.90,-0.66)}] at  (2B4) {
     performanceGauge={
@@ -679,7 +678,7 @@ The upper data pipeline, the substance of stage 2, continuously transforms raw o
   % ============================================================
   \draw[Line](B62)|-node[left,Text,pos=0.2]{ML-ready\\ datasets}(2B5);
   \draw[Line](2B5)--node[below,Text]{Models}(2B4);
-  \draw[Line](2B4)--node[below,Text]{KPIs}(2B3);
+  \draw[Line](2B4)--node[below,Text]{Metrics}(2B3);
   \draw[Line](2B3)--node[below,Text]{Validated\\ ML System}
   node[above,Text]{ML\\ Certificate}(2B2);
   \draw[Line](2B2)-|node[below,Text,pos=0.3]{Online\\ ML System}
@@ -693,18 +692,20 @@ The upper data pipeline, the substance of stage 2, continuously transforms raw o
   (current bounding box.north east) coordinate (bbNE);
 
   % ============================================================
-  % Data feedback loops
+  % Data and model feedback loops
   % ============================================================
   \draw[overlay,DLine,distance=44](B31.north)to[out=110,in=90]
   node[below]{Data fixes}(B11.north);
   \draw[DLine,distance=44,overlay](B51.north)to[out=110,in=90]
   node[below]{Data needs}(B31.north);
+  \draw[overlay,DLine](2B42.south)to[out=-50,in=-130,looseness=1.15]
+  node[above=1pt]{Retrain}(2B52.south);
 
   % ============================================================
   % Final diagram bounding box
   % ============================================================
   \path[use as bounding box]
-  ($(bbSW)+(0mm,-1mm)$)
+  ($(bbSW)+(0mm,-14mm)$)
   rectangle
   ($(bbNE)+(0mm,11.5mm)$);
 \end{tikzpicture}
@@ -816,6 +817,9 @@ class DrCase:
     req = Scenarios.RetinopathyScreenerRequirements
     late = Scenarios.RetinopathyScreenerLateMemoryLimit
     upload = Scenarios.RuralClinicRetinalUpload
+    gulshan_images = 128175  # @gulshan2016 development set
+    eyepacs_auc = 0.991  # @gulshan2016 EyePACS-1
+    eyepacs_sensitivity = 0.975  # @gulshan2016 EyePACS-1 high-sensitivity operating point
     (day_a, sens_a), (day_b, sens_b) = sorted(late.validation_sensitivity.items())
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -825,6 +829,27 @@ class DrCase:
     check(sens_a > req.sensitivity_floor and sens_b > sens_a, "Validation sensitivity clears the floor and then improves.")
     check(late.handoff_day < late.discovery_day < late.discard_day, "Handoff, discovery, and discard happen in that order.")
     check(over_budget > 1, "The trained model must exceed the device reservation.")
+    check(late.request_day == 1, "Prose: goal set on day one")
+    check(28 <= day_b - day_a <= 31, "Prose: one month between validations")
+    check(late.request_day < day_a < day_b < late.handoff_day, "Prose: validation follows request and precedes handoff")
+    check(round((late.discard_day - late.request_day) / 30) == 5, "Prose: five months to discard")
+    check(round(100 * req.sensitivity_floor) == 90, "Prose: sensitivity threshold 90%")
+    check(round(100 * req.specificity_floor) == 80, "Prose: specificity threshold 80%")
+    check(
+        (round(late.device_memory_low.to(GB).magnitude), round(late.device_memory_high.to(GB).magnitude)) == (4, 8),
+        "Prose: shared device range 4 to 8 GB",
+    )
+    check(round(gulshan_images, -3) == 128000, "Prose: gulshan_images rounds to 128000")
+    check(round(eyepacs_auc, 2) == 0.99, "Prose: eyepacs_auc rounds to 0.99")
+    check(round(eyepacs_sensitivity * 100, 1) == 97.5, "Prose: eyepacs_sensitivity rounds to 97.5")
+    check(round(100 * req.slice_sensitivity["all clinic photos"]) == 94, "Prose: 94 percent overall sensitivity")
+    check(100 * req.slice_sensitivity["cataract patients"] < 80, "Prose: fall below 80 percent")
+    check(upload.files_per_case >= 2, "Prose: multiple views per patient")
+    check(upload.file_size >= 3 * MB, "Prose: several MB per photograph")
+    check(
+        (upload.files_per_case * upload.file_size / upload.uplink).to(second).magnitude >= 10,
+        "Prose: raw upload exceeds a single-digit seconds target",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     device_range_str = fmt_range(
@@ -856,7 +881,7 @@ To put concrete numbers on each stage, our running scenario adapts that case stu
 
 A team that runs these stages as a line rather than a loop fails in a predictable way. Day one sets the goal: build a diabetic retinopathy screening model for rural clinics. Day `{python} DrCase.day_a_str` reaches `{python} DrCase.sens_a_pct_str` validation sensitivity; day `{python} DrCase.day_b_str` reaches `{python} DrCase.sens_b_pct_str` after a month of architecture tuning; day `{python} DrCase.handoff_day_str` hands the model to deployment engineers. On day `{python} DrCase.discovery_day_str`, deployment engineers report that the model requires `{python} DrCase.model_mem_str` of memory against the clinic device's `{python} DrCase.budget_str` reservation, and on day `{python} DrCase.discard_day_str` the team learns how much of five months of work must be redone.
 
-The model's accuracy and the team's machine learning skills were both strong; *the failure was a workflow failure*. Discovering the `{python} DrCase.budget_str` budget at deployment instead of propagating it into day one let each component optimize in isolation until integration rejected the result. This chapter formalizes that constraint propagation principle, quantifies where practitioner hours and rework accumulate across the loop, defines explicit stage interface contracts, and then walks through stages 1 through 6 on the DR screening system before synthesizing how systems thinking ties the loop together.
+The model's validation sensitivity and the team's machine learning skills were both strong; *the failure was a workflow failure*. Discovering the `{python} DrCase.budget_str` budget at deployment instead of propagating it into day one let each component optimize in isolation until integration rejected the result. This chapter formalizes that constraint propagation principle, quantifies where practitioner hours and rework accumulate across the loop, defines explicit stage interface contracts, and then walks through stages 1 through 6 on the DR screening system before synthesizing how systems thinking ties the loop together.
 
 ## How Decisions Cascade: The Constraint Propagation Principle {#sec-ml-workflow-decisions-cascade-system-98f4}
 
@@ -937,6 +962,17 @@ class DataScientistTime:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_pct == 100, f"Survey buckets sum to {total_pct} points instead of 100.")
     check(data_work_pct > model_focused_pct, "Data work should dominate model-focused buckets.")
+    check(
+        "CrowdFlower 2016" in load_series("vol1/03_ml_lifecycle/data/crowdflower_2016_time_survey.csv").provenance["source"],
+        "Prose: CrowdFlower 2016 survey",
+    )
+    check(len(_rows) == 6, "Prose: six bars enumerated in alt text")
+    check(_by_activity["Cleaning and organizing data"] == 60, "Prose: 60 percent cleaning and organizing data")
+    check(_by_activity["Collecting datasets"] == 19, "Prose: 19 percent collecting datasets")
+    check(_by_activity["Mining data for patterns"] == 9, "Prose: 9 percent mining data for patterns")
+    check(_by_activity["Refining algorithms"] == 4, "Prose: 4 percent refining algorithms")
+    check(_by_activity["Building training sets"] == 3, "Prose: 3 percent building training sets")
+    check(_by_activity["Other"] == 5, "Prose: 5 percent other")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cleaning_pct_str = fmt_percent(cleaning_pct / 100, precision=0, commas=False, style="prose")
@@ -1024,7 +1060,7 @@ plt.close()
 
 The survey supports one conclusion, that data work is a major time sink for these practitioners, which is reason enough for data engineering, developed in @sec-data-engineering, to receive explicit planning rather than treatment as setup work. The survey does not measure how all engineering hours were divided, so a team must still find its own bottleneck rather than set priorities from response shares. In the DR project, each image must be graded by multiple ophthalmologists before it can train anything, so collection and labeling can delay useful experiments more than training does. Improving that pipeline can then reduce iteration time before model or training optimizations become the limiting concern.
 
-Wherever the hours concentrate, iteration velocity\index{Machine learning lifecycle!iteration cycles} governs project progress. The feedback arrows in @fig-ml-lifecycle (the *Data fixes* loop from curation back to collection, the *Data needs* loop from validation back to curation, and the *Online Performance* path from production deployment back to collection) are not rare exceptions; they are paths teams traverse repeatedly. Drifting clinic images or wrong labels send the DR team back to collection, and a candidate that exceeds the clinic device's memory sends it back to model design. Each loop consumes calendar time and compute budget, so the length of one cycle bounds how much a team can learn.
+Wherever the hours concentrate, iteration velocity\index{Machine learning lifecycle!iteration cycles} governs project progress. The feedback arrows in @fig-ml-lifecycle (the *Retrain* loop from evaluation back to training, the *Data fixes* loop from curation back to collection, the *Data needs* loop from validation back to curation, and the *Online Performance* path from production deployment back to collection) are not rare exceptions; they are paths teams traverse repeatedly. Drifting clinic images or wrong labels send the DR team back to collection, and a candidate that exceeds the clinic device's memory sends it back to model design. Each loop consumes calendar time and compute budget, so the length of one cycle bounds how much a team can learn.
 
 Time spent waiting on slow training runs or cumbersome validation pipelines reduces how many candidate models a team can test, and that loss is the **iteration tax**\index{Iteration tax!definition}. Over a fixed project calendar, cycle time determines whether a slower model's initial accuracy advantage outweighs a faster model's room to test hypotheses (napkin math \ref{nbk-ml-workflow-iteration-tax}).
 
@@ -1100,6 +1136,12 @@ class IterationTax:
     check(3.5 <= ideas_ratio <= 4.5, f"Fast-cycle team should test about four times as many ideas, got {ideas_ratio:.1f}x.")
     check(ideas_ratio < 4, f"Margin caption says nearly four times as many ideas, got {ideas_ratio:.2f}x.")
     check(abs(start_gap_pp - 5) < 0.01, f"Takeaway says the small model starts 5 points behind, got {start_gap_pp}.")
+    check(small_effective_iters == 100, "Prose: 100 effective experiments")
+    check(small_cycle_time_hours == 1, "Prose: hourly fast cycle")
+    check(large_iters == 26, "Prose: 26 weekly experiments over six months")
+    check(round(ideas_ratio, 1) == 3.8, "Prose: alt text rounds to 3.8 times")
+    check(small_total_capacity > small_effective_iters, "Prose: machine capacity exceeds useful runs")
+    check(small_uncapped_acc > acc_ceiling, "Prose: ceiling clips the fast result")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weeks_str = fmt_time(weeks_total, "week", precision=0, commas=False, style="word")
@@ -1135,7 +1177,7 @@ class IterationTax:
 1. Large model: `{python} IterationTax.weeks_str` of calendar time at `{python} IterationTax.large_time_weeks_str` per experiment gives `{python} IterationTax.large_iters_str` experiments.
 2. Small model: `{python} IterationTax.weeks_str` of calendar time at `{python} IterationTax.hours_week_str` gives `{python} IterationTax.small_total_capacity_str` possible experiments at `{python} IterationTax.small_time_hours_str` each. Machine time does not limit the small model at that cycle length, so the team's pace of a few experiments per working week sets its count at `{python} IterationTax.small_iters_str` effective experiments.
 
-**Result**: The small model starts at `{python} IterationTax.small_acc_pct_str` and would reach `{python} IterationTax.small_uncapped_pct_str` after `{python} IterationTax.small_iters_str` effective iterations, so the ceiling holds it at `{python} IterationTax.small_final_pct_str`. The large model starts at `{python} IterationTax.large_acc_pct_str` and reaches `{python} IterationTax.large_final_pct_str` after `{python} IterationTax.large_iters_str` slower iterations. Both end near the ceiling, but the fast-cycle team tested `{python} IterationTax.ideas_ratio_mult_str` as many ideas, so it also learned which augmentations (input transformations that leave the diagnosis unchanged) and preprocessing choices matter, knowledge the slow-cycle team never acquired. Because the gains, the ceiling, and the experiment pace are assumptions, the calculation demonstrates a difference in search breadth, not an accuracy lead.
+**Result**: The small model starts at `{python} IterationTax.small_acc_pct_str` and would reach `{python} IterationTax.small_uncapped_pct_str` after `{python} IterationTax.small_iters_str` effective iterations, so the ceiling holds it at `{python} IterationTax.small_final_pct_str`. The large model starts at `{python} IterationTax.large_acc_pct_str` and reaches `{python} IterationTax.large_final_pct_str` after `{python} IterationTax.large_iters_str` slower iterations. Both end near the ceiling, but the fast-cycle team tested `{python} IterationTax.ideas_ratio_mult_str` as many ideas, giving it more opportunities to learn which augmentations (input transformations that leave the diagnosis unchanged) and preprocessing choices matter. Because the gains, the ceiling, and the experiment pace are assumptions, the calculation demonstrates a difference in search breadth, not an accuracy lead.
 
 **Systems insight**: *Iteration velocity is a feature.* Its value lies in search breadth rather than in a guaranteed accuracy lead. When candidate systems have comparable attainable quality, shorter cycles expand how much of the design space a team can test. Speed alone cannot guarantee that a smaller model will outperform a larger one. In the DR screening scenario, the lightweight model's rapid iteration cycle enables the team to experiment with augmentations, preprocessing pipelines, and architecture variations far more quickly.
 
@@ -1186,7 +1228,7 @@ class MobilenetSpecs:
     mobilenet_mflop_str = fmt_flops(mobilenet_flops_q, unit=MFLOPs, precision=0, commas=False)
 ```
 
-A single model choice in the DR project touches every stage. Problem definition fixed the clinic device's `{python} DrCase.budget_str` model budget, so model development starts from architectures designed for budgets of that kind. MobileNetV2\index{MobileNetV2!workflow constraints}, the book's mobile lighthouse workload (@sec-introduction-lighthouse-models-9b1c), is a natural candidate backbone (the network that extracts visual features from each image), at about `{python} MobilenetSpecs.mobilenet_size_mb_str` of FP32 weights and about `{python} MobilenetSpecs.mobilenet_mflop_str` per inference. It reaches that operation count by replacing standard image-processing layers with a cheaper variant[^fn-depthwise-mobile-workflow] rather than by pruning a larger model.
+A single model choice in the DR project touches every stage. Problem definition fixed the clinic device's `{python} DrCase.budget_str` model budget, so model development starts from architectures designed for budgets of that kind. MobileNetV2\index{MobileNetV2!workflow constraints}, the book's mobile lighthouse workload (@sec-introduction-lighthouse-models-9b1c), is a natural candidate backbone (the network that extracts visual features from each image). The full ImageNet classifier at its default input resolution uses about `{python} MobilenetSpecs.mobilenet_size_mb_str` of FP32 weights and about `{python} MobilenetSpecs.mobilenet_mflop_str` per inference. It reaches that operation count by replacing standard image-processing layers with a cheaper variant[^fn-depthwise-mobile-workflow] rather than by pruning a larger model.
 
 Choosing MobileNetV2 immediately constrains the other stages. Data preparation must produce images at the capture resolution that keeps small hemorrhages visible, since that resolution rather than the backbone's default sets the input size. Evaluation must measure latency on the clinic device as well as sensitivity. Deployment must confirm that weights, activations (the intermediate values each layer produces while processing an image), and runtime together fit the budget. If on-device evaluation then misses the latency target, the fix loops back to architecture or input resolution, so the stage sequence in the diagram is traversed as a cycle rather than once.
 
@@ -1279,6 +1321,15 @@ class ConstraintPropagation:
     check(
         all(duration > 0 * day for duration in (preparation_q, training_q, validation_q, packaging_q)),
         "Each affected task must have a positive duration.",
+    )
+    check(scenario.model_memory > stage5_memory_q, "Prose: trained model exceeds the repair case budget")
+    check(
+        stage5_memory_q == Scenarios.RetinopathyScreenerRequirements.memory_budget,
+        "Prose: repair uses the same clinic reservation as the running case",
+    )
+    check(
+        sum(round(t.to(day).magnitude) for t in (preparation_q, training_q, validation_q, packaging_q)) == elapsed_q.to(day).magnitude,
+        "Prose: displayed sequential task days sum to repair time",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────

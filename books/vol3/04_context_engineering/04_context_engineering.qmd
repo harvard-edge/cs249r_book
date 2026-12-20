@@ -183,6 +183,16 @@ class UsableContextBudget:
     check(fixed + obs_selected <= input_limit, "The selecting policy fits every turn")
     check(window_needed > window, "The appending policy's last request exceeds the window")
     check(1.5 < bill_ratio < 3, "Appending bills roughly twice the selected input")
+    check(obs_budget == horizon * digest_max, "Notebook division gives an exact whole-token allowance")
+    check(r.overflow_turn <= 0.9 * horizon, "Overflow leaves at least a tenth of the run unfinished")
+    check(horizon == 30, "Bill plot ends on the thirtieth call")
+    check(round(bill_ratio, 1) == 2.1, "Bill annotation rounds to 2.1x")
+    check(system_tokens == 3000, "Exercise 1 retains 3k instruction tokens")
+    check(state_tokens == 24000, "Exercise 1 retains 24k state tokens")
+    check(obs_per_turn == 4000, "Exercises 1 and 2 append 4k per call")
+    check(fixed == 39000, "Exercise 2 carries a 39k fixed block")
+    check(obs_selected == 8000, "Exercise 2 selects 8k observations")
+    check(output_reserve == 8000, "Exercise 4 keeps the baseline 8k reserve")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     window_str = fmt_int(window)
@@ -319,7 +329,7 @@ class ContextLengthComprehension:
     _scored = (lambda rows=_rows, cols=_cols: [r for r in rows if all(r[c] is not None for c in cols)])()
     _arr = (lambda scored=_scored, cols=_cols: np.array([[r[c] for c in cols] for r in scored]))()
     questions = 36  # questions per length from 400 to 60K tokens, from the benchmark methodology
-    questions_0 = 8  # questions at the 0-token shortest rewrite
+    questions_0 = 8  # questions on the shortest rewrite (benchmark bucket 0)
     questions_long = 32  # questions at 120K and 192K tokens
     hold_bar = 0.90  # scenario assumption: the score a model must hold at 60K
 
@@ -334,11 +344,37 @@ class ContextLengthComprehension:
     n_hold = (lambda scored=_scored, hb=hold_bar: sum(1 for r in scored if r["score_60k"] >= hb))()
     lo_60k = min(r["score_60k"] for r in _scored)
     hi_60k = max(r["score_60k"] for r in _scored)
+    _by_model = {r["model"]: r for r in _rows}
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(median_short > median_8k >= median_60k, "Prose says the median falls with length")
     check(n_hold < n_scored / 10, "Prose says only a few models hold 90% at 60K")
     check(median_short - median_60k > 1 / 3, "Caption says the median model loses more than a third by 60K")
+    check(q25["0"] >= 0.85, "Even the lower quartile starts within 15 points of perfect")
+    check(0.35 <= q25["60k"] < 0.45, "Lower band edge rounds to 40% at 60K")
+    check(0.65 <= q75["60k"] < 0.75, "Upper band edge rounds to 70% at 60K")
+    check(
+        (lambda rows, cols: all(0.75 <= (r[c] or 0) <= 1 for r in rows for c in cols))(
+            [_by_model["gpt-5-2025-08-07_medium"], _by_model["grok-4-0709"], _by_model["kimi-k2.5_high"]], _cols + ["score_120k", "score_192k"]
+        ),
+        "Top three traces remain near 80% or better at every plotted length",
+    )
+    check(0.45 <= (_by_model["deepinfra/Qwen3-Next-80B-A3B-Thinking"]["score_192k"] or 0) < 0.55, "Orange endpoint rounds to half")
+    check(
+        all(
+            (r["score_8k"] if r["score_8k"] is not None else 1) < 0.4
+            for r in (_by_model["chutes/gpt-oss-120b"], _by_model["nvidia-nemotron-nano-9b-v2"])
+        ),
+        "Brown and red traces are under 40% at 8K",
+    )
+    check(
+        all(
+            r["score_60k"] is not None and r["score_120k"] is None and r["score_192k"] is None
+            for r in (_by_model["chutes/gpt-oss-120b"], _by_model["nvidia-nemotron-nano-9b-v2"])
+        ),
+        "Both low traces end at 60K",
+    )
+    check(median_8k > median_60k, "Displayed median drops again from 8K to 60K")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_scored_str = fmt_int(n_scored)
@@ -354,7 +390,7 @@ class ContextLengthComprehension:
     hi_60k_pct_str = fmt_percent(round(hi_60k, 2), precision=0, style="prose")
 ```
 
-::: {#fig-vol3-context-length-comprehension fig-env="figure" fig-pos="htb" fig-cap="**Comprehension Falls with Context Length**: Comprehension accuracy on versions of the same stories, ranging from the shortest rewrite to 192K tokens. The shaded band spans the middle half of the `{python} ContextLengthComprehension.n_scored_str` models scored at every length through 60K tokens; colored lines trace six individual models. A few models stay near the top at every length, while the median model loses more than a third of its accuracy by 60K tokens. Each point from 400 to 60K tokens rests on `{python} ContextLengthComprehension.questions_str` questions (`{python} ContextLengthComprehension.questions_0_str` at 0 tokens and `{python} ContextLengthComprehension.questions_long_str` at 120K and 192K), limiting the precision of comparisons at individual lengths. Data from @fictionlive2025bench via @epochai2026benchmarks." fig-alt="Line chart of comprehension accuracy from 0 to 100 percent against story length placed in context, with eleven categories from 0 to 192k tokens. A gray band falls from near 100 percent at 0 tokens to roughly between 40 and 70 percent at 60k. Three colored lines stay between about 80 and 100 percent across all lengths. One orange line falls to about 50 percent, and two lines fall below 40 percent by 8k tokens and stop at 60k. A legend below the chart names the band and six models."}
+::: {#fig-vol3-context-length-comprehension fig-env="figure" fig-pos="htb" fig-cap="**Comprehension Falls with Context Length**: Comprehension accuracy on versions of the same stories, ranging from the shortest rewrite to 192K tokens. The shaded band spans the middle half of the `{python} ContextLengthComprehension.n_scored_str` models scored at every length through 60K tokens; colored lines trace six individual models. A few models stay near the top at every length, while median accuracy falls by more than a third from the shortest version to 60K tokens. Each point from 400 to 60K tokens rests on `{python} ContextLengthComprehension.questions_str` questions (`{python} ContextLengthComprehension.questions_0_str` on the shortest rewrite, benchmark bucket 0, and `{python} ContextLengthComprehension.questions_long_str` at 120K and 192K), limiting the precision of comparisons at individual lengths. Data from @fictionlive2025bench via @epochai2026benchmarks." fig-alt="Line chart of comprehension accuracy from 0 to 100 percent against story length placed in context, with eleven categories from the shortest rewrite (benchmark bucket 0) to 192k tokens. A gray band falls from near 100 percent on the shortest rewrite to roughly between 40 and 70 percent at 60k. Three colored lines stay between about 80 and 100 percent across all lengths. One orange line falls to about 50 percent, and two lines fall below 40 percent by 8k tokens and stop at 60k. A legend below the chart names the band and six models."}
 
 ```{python}
 #| echo: false
@@ -410,7 +446,7 @@ for key, label, color, marker in traces:
 
 # ┌── 3. DECORATE ─────────────────────────────────────────────────────────────
 ax.set_xticks(x)
-ax.set_xticklabels(lengths)
+ax.set_xticklabels(["shortest"] + lengths[1:])
 ax.set_ylim(0, 105)
 ax.set_xlabel("Story length placed in context (tokens)")
 ax.set_ylabel("Comprehension accuracy (%)")
@@ -469,6 +505,9 @@ class SoftmaxDilution:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < alpha_long < alpha_short < 1, "More fixed-logit keys lower the target weight")
     check(alpha_short > 0.9 and alpha_long < 0.05, "Toy endpoints show the stated contrast")
+    check(long_len <= Scenarios.RepairContextBudget.result.input_limit, "Long sequence fits the harness input allowance")
+    check(scenario.target_logit == 6, "Exercise 3 uses a target score of six")
+    check(scenario.background_logit == -2, "Exercise 3 uses minus two for distractors")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     z_target_str = fmt_int(z_target)
@@ -499,7 +538,7 @@ Single-head dilution under fixed logits is a first-order mechanism, not a determ
 
 ### Choosing a working budget {#sec-vol3-context-engineering-working-budget}
 
-Sizing a working budget from the window's admission bound alone can still leave a request too long for the model to use reliably. Choosing a working budget therefore takes two steps, and only the first can be computed from the window. In napkin math \ref{nbk-04-evidence-budget}, the admission bound leaves `{python} UsableContextBudget.obs_budget_str` tokens for observations in any one request. An appending policy must hold each result to `{python} UsableContextBudget.digest_max_str` tokens to last all `{python} UsableContextBudget.horizon_str` turns, whereas a selecting policy can spend up to that whole share on every request because it does not accumulate. The ceiling says what fits, not what the next decision can use, so the second step searches beneath it empirically.
+Sizing a working budget from the window's admission bound alone can still leave a request too long for the model to use reliably. Choosing a working budget therefore takes two steps, and only the first can be computed from the window. In napkin math \ref{nbk-04-evidence-budget}, the admission bound leaves `{python} UsableContextBudget.obs_budget_str` tokens for observations in any one request. An appending policy must keep the average result size at or below `{python} UsableContextBudget.digest_max_str` tokens to last all `{python} UsableContextBudget.horizon_str` turns, whereas a selecting policy can spend up to that whole share on every request because it does not accumulate. The ceiling says what fits, not what the next decision can use, so the second step searches beneath it empirically.
 
 To find that working point, engineers test complete context policies on representative task suites (@sec-vol3-context-engineering-evaluation) and choose the budget that meets the workload's quality criterion at the lowest effective cost. Because a context policy sets a token limit alongside what material is retrieved, how structured data is formatted, and where each piece sits in the prompt, decision quality must be weighed alongside input size, latency, and token spend. Additional context can supply needed grounding, add harmless noise, or degrade reasoning through dilution, which means the quality curve is rarely monotonic and seldom has a single sharp peak. A documented operating envelope must therefore name the workload, model configuration, quality threshold, and test conditions.
 
@@ -613,6 +652,11 @@ class ContextLayoutPrice:
     check(3 < cost_ratio < 3.5, "Unstable layout bills a little over three times the stable one")
     check(stable_prefill + stable_cached == total_input, "Every input token is billed once")
     check(0 < stable_cost < unstable_cost, "The assumed discount must reduce this input bill")
+    check(
+        input_price.to(USD / Mtoken).magnitude == round(input_price.to(USD / Mtoken).magnitude),
+        "Whole-dollar input quote reproduces the billing rate",
+    )
+    check(abs(100 * cached_fraction - round(100 * cached_fraction)) < 1e-9, "Whole-percent discount reproduces the cache rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     turns_str = fmt_int(turns)
@@ -826,6 +870,9 @@ class CompactionCadence:
     check(narrow_trigger + output_reserve <= window, "Alternate reserve fits")
     check(frequency_ratio == 4, "Narrow gap compacts four times as often")
     check(passes == 2, "Two passes in the step budget, matching the layout notebook's trunk-rewrite count")
+    check(horizon == 30, "Sawtooth covers thirty turns")
+    check(low == Scenarios.RepairContextBudget.result.selected_request, "Reset length equals the selected request")
+    check(overshoot > 0, "Trigger is crossed rather than reached exactly")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     window_str = fmt_int(window)
@@ -1115,6 +1162,7 @@ class ContextInvalidationTokens:
     check(removed_suffix == 31_150 * count, "Removal suffix must exclude 850 old tokens")
     check(replaced_suffix == 31_174 * count, "Replacement includes the 24-token marker")
     check(200 < suffix_ratio < 300, "Replacement reprocesses a few hundred times the notice")
+    check(notice == 128 * count, "Exercise 5 appends 128 framed tokens")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     original_str = fmt_tokens(original)
@@ -1141,7 +1189,7 @@ class ContextInvalidationTokens:
 
 Replacing the excerpt with a tombstone leaves `{python} ContextInvalidationTokens.removed_total_str` + `{python} ContextInvalidationTokens.marker_str` = `{python} ContextInvalidationTokens.replaced_total_str` resident tokens and an uncached suffix of `{python} ContextInvalidationTokens.replaced_total_str` − `{python} ContextInvalidationTokens.prefix_str` = `{python} ContextInvalidationTokens.replaced_suffix_str` tokens. Appending a notice leaves all earlier tokens untouched, giving `{python} ContextInvalidationTokens.original_str` + `{python} ContextInvalidationTokens.notice_str` = `{python} ContextInvalidationTokens.appended_total_str` resident tokens with only the new `{python} ContextInvalidationTokens.appended_suffix_str`-token tail beyond the cached prefix.
 
-**Systems insight**: For the invalidation edit alone, appending preserves the cached prefix and prefills only `{python} ContextInvalidationTokens.appended_suffix_str` tokens against `{python} ContextInvalidationTokens.replaced_suffix_str` under in-place replacement, roughly `{python} ContextInvalidationTokens.suffix_mult_str` fewer. On a real next call that also replaces the `{python} ContextLayoutPrice.leaf_tokens_str`-token leaf, both choices prefill that new leaf as well, narrowing the per-call difference to the trunk that replacement recomputes. That one-turn cache saving from appending turns into a recurring cost on every later call because all `{python} ContextInvalidationTokens.old_excerpt_str` superseded tokens remain in the prompt, diluting attention on current evidence (@eq-vol3-softmax-dilution) and inviting ghost-symptom chasing. Runtimes therefore use the dependency graph to match the policy to each entry's role. Historical observations that the agent cites only as background receive an appended notice. Code regions that upcoming edits target are instead replaced or tombstoned immediately, or batched into the next scheduled trunk rewrite when the trunk prefix will be recomputed anyway (napkin math \ref{nbk-04-quantitative-impact-of-prefix-layout}). Because none of the three options loads the new code, the read of `r18` and the output reserve must be budgeted separately.
+**Systems insight**: For the invalidation edit alone, appending preserves the cached prefix and prefills only `{python} ContextInvalidationTokens.appended_suffix_str` tokens. In-place replacement prefills `{python} ContextInvalidationTokens.replaced_suffix_str` tokens, roughly `{python} ContextInvalidationTokens.suffix_mult_str` as many. If the next call changes the `{python} ContextLayoutPrice.leaf_tokens_str`-token leaf from its first token, both choices prefill the new leaf. The difference narrows to the revised trunk length minus the notice length. That one-turn cache saving from appending turns into a recurring cost on every later call because all `{python} ContextInvalidationTokens.old_excerpt_str` superseded tokens remain in the prompt, diluting attention on current evidence (@eq-vol3-softmax-dilution) and inviting ghost-symptom chasing. Runtimes therefore use the dependency graph to match the policy to each entry's role. Historical observations that the agent cites only as background receive an appended notice. Code regions that upcoming edits target are instead replaced or tombstoned immediately, or batched into the next scheduled trunk rewrite when the trunk prefix will be recomputed anyway (napkin math \ref{nbk-04-quantitative-impact-of-prefix-layout}). Because none of the three options loads the new code, the read of `r18` and the output reserve must be budgeted separately.
 
 :::
 
@@ -1219,6 +1267,10 @@ class ConstraintRetention:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < survive_long < survive_short < 1, "Survival falls with more rounds")
     check(survive_long < 0.2 < 0.5 < survive_short, "Endpoints show the stated contrast")
+    check(short_rounds == 10, "Green marker is at round ten")
+    check(round(100 * survive_short, 1) == 59.9, "Green annotation shows 59.9%")
+    check(long_rounds == 40, "Red marker is at round forty")
+    check(round(100 * survive_long, 1) == 12.9, "Red annotation shows 12.9%")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     loss_pct_str = fmt_percent(loss_per_round, style="prose", precision=0)
@@ -1323,14 +1375,14 @@ A structured schema verifies syntactic presence, but it cannot guarantee that ta
 ::: {.fallacy-pitfall}
 **Pitfall**: *Keeping obsolete support solely to preserve a prefix hit.*
 
-Appending corrections to the end of a transcript preserves prefix-cache hits for the next call. In napkin math \ref{nbk-04-invalidation-tokens}, the invalidation edit alone makes in-place replacement reprocess roughly `{python} ContextInvalidationTokens.suffix_mult_str` as many tokens beyond the prefix, a gap that narrows to the size of the trunk once the next call's new leaf is counted. However, prioritizing short-term cache hits retains `{python} ContextInvalidationTokens.old_excerpt_str` superseded tokens across all subsequent requests, forcing the model to repeatedly reconcile stale text with appended errata. The dependency graph decides which rule applies. Evidence in any region that a later edit or current-state decision targets should be replaced, and appended notices reserved for inert history that the agent cites only as rationale (@sec-vol3-context-engineering-context-rot).
+Appending corrections to the end of a transcript preserves prefix-cache hits for the next call. In napkin math \ref{nbk-04-invalidation-tokens}, the invalidation edit alone makes in-place replacement reprocess roughly `{python} ContextInvalidationTokens.suffix_mult_str` as many tokens beyond the prefix, a gap that narrows to the revised trunk length minus the notice length when the next call changes the leaf from its first token. However, prioritizing short-term cache hits retains `{python} ContextInvalidationTokens.old_excerpt_str` superseded tokens across all subsequent requests, forcing the model to repeatedly reconcile stale text with appended errata. The dependency graph decides which rule applies. Evidence in any region that a later edit or current-state decision targets should be replaced, and appended notices reserved for inert history that the agent cites only as rationale (@sec-vol3-context-engineering-context-rot).
 
 :::
 
 ::: {.fallacy-pitfall}
 **Fallacy**: *A larger context window removes the need to select and compact.*
 
-Expanding context windows raises physical token limits, but it does not eliminate the compounding latency, cost, and attention dilution of unmanaged histories. As demonstrated in napkin math \ref{nbk-04-evidence-budget}, an append-only transcript policy running across a `{python} UsableContextBudget.horizon_str`-turn horizon needs a `{python} UsableContextBudget.window_needed_str`-token window, output reserve included, to admit its final request. While an expanded window accommodates this trajectory, it bills `{python} UsableContextBudget.append_bill_str` input tokens compared to `{python} UsableContextBudget.select_bill_str` tokens for a selective policy that maintains a compact working set of `{python} UsableContextBudget.obs_selected_str` observation tokens, a factor of `{python} UsableContextBudget.bill_mult_str` in token volume. The extra tokens also dilute attention over the evidence required for subsequent tool calls. Structured selection and compaction remain necessary, reducing both the effective cost per accepted task $\CostPerAcceptedTask$ and the distraction within the request regardless of window capacity.
+Expanding context windows raises physical token limits, but it does not eliminate the compounding latency, cost, and attention dilution of unmanaged histories. As demonstrated in napkin math \ref{nbk-04-evidence-budget}, an append-only transcript policy running across a `{python} UsableContextBudget.horizon_str`-turn horizon needs a `{python} UsableContextBudget.window_needed_str`-token window, output reserve included, to admit its final request. While an expanded window accommodates this trajectory, it bills `{python} UsableContextBudget.append_bill_str` input tokens compared to `{python} UsableContextBudget.select_bill_str` tokens for a selective policy that maintains a compact working set of `{python} UsableContextBudget.obs_selected_str` observation tokens, a factor of `{python} UsableContextBudget.bill_mult_str` in token volume. The extra tokens also dilute attention over the evidence required for subsequent tool calls. Structured selection and compaction can limit distraction even in a larger window. Whether they reduce the effective cost per accepted task $\CostPerAcceptedTask$ depends on their overhead and the probability of acceptance.
 
 :::
 
@@ -1351,18 +1403,18 @@ Keeping every token is no safer than cutting carelessly. Nominal capacity is an 
 
 The runtime selects and compacts the working set, tracks each observation's dependencies, and invalidates its support for current claims when those dependencies change. The working context stages task-relevant evidence for the next decision, external stores hold verified history, and host gates enforce action boundaries. Heuristics or model calls can propose which items to select or how to compact older turns, provided the runtime checks those candidates against the task's requirements and retained evidence before admitting them into the prompt. @Tbl-vol3-context-engineering-key-equations collects the relations that size, schedule, and evaluate a context policy.
 
-| **Equation**                                                                                                                                                                                                                                                                          | **What it bounds or decides**                                                                               | **Where derived**                                                                   |
-|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------|
-| $\SystemInstructionTokenCount + \ToolDeclarationTokenCount + \TaskStateTokenCount + \ObservationTokenCount \le \ContextWindow - \OutputLimit$                                                                                                                                         | Partitioning of input token capacity across roles after reserving output generation headroom                | @eq-vol3-context-budget-partition                                                   |
-| $\TurnHorizon(\SystemInstructionTokenCount + \ToolDeclarationTokenCount + \TaskStateTokenCount) + \TurnAppendLength \TurnHorizon(\TurnHorizon+1)/2$ against $\TurnHorizon(\SystemInstructionTokenCount + \ToolDeclarationTokenCount + \TaskStateTokenCount + \ObservationTokenCount)$ | Cumulative input token scaling: quadratic growth for naive appending vs. linear growth for active selection | Adapted from @eq-vol3-trajectory-resend in napkin math \ref{nbk-04-evidence-budget} |
-| $\TargetKeyAttentionWeight = e^{\TargetKeyLogit} / \left(e^{\TargetKeyLogit} + \sum_{j=1}^{\CompetingKeyCount} e^{\CompetingKeyLogit_j}\right)$                                                                                                                                       | Attention weight retained by a target token as competing staged keys accumulate                             | @eq-vol3-softmax-dilution                                                           |
-| $\CompactionCycleTurnCount = \lceil (\CompactionTriggerLength - \CompactionTargetLength) / \TurnAppendLength \rceil$                                                                                                                                                                  | Turn count between compaction passes under high and low watermarks, setting rewrite frequency               | @eq-vol3-hysteretic-compaction-cadence                                              |
-| $\AmortizedTurnCost = \left(\sum_{i=1}^{\CompactionCycleTurnCount} {\TaskTurnCost}_{i} + \CompactionPassCost\right) / \CompactionCycleTurnCount$                                                                                                                                      | Amortized per-turn cost accounting for periodic compaction passes across an execution cycle                 | @eq-vol3-hysteretic-compaction-cost                                                 |
-| $\ObservationBinding(\TrajectoryObservation_{t}) = \langle \text{artifact}, \text{kind}, \text{revision}, \text{range}, \text{content id} \rangle$                                                                                                                                    | Observation provenance tuple used to identify and invalidate stale entries upon mutation                    | @eq-vol3-observation-binding                                                        |
-| $\ConstraintRetentionFraction(\CompactionBoundaryCount)$; $(1-\CompactionLossProbability)^{\CompactionBoundaryCount}$ under independent per-round loss                                                                                                                                | Fraction of a constraint set retained across $\CompactionBoundaryCount$ consecutive compaction boundaries   | @eq-vol3-constraint-retention                                                       |
-| $\StaleSupportRate$ = superseded-support decisions / decisions requiring current evidence                                                                                                                                                                                             | Proportion of decisions that erroneously rely on superseded observations rather than current evidence       | @eq-vol3-stale-support                                                              |
-| $\EstimatedAcceptanceProbability = \AcceptedTrialCount/\EvaluationTrialCount$, entering $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$                                                                                                                      | Effective deployment cost per accepted task completion across all assigned trials                           | @eq-vol3-task-acceptance                                                            |
-| $\RequestCompressionRatio = \ReferenceRequestLength / \PolicyRequestLength$                                                                                                                                                                                                           | Token reduction relative to an uncompacted reference; reflects size rather than reasoning quality           | @eq-vol3-request-compression                                                        |
+| **Equation**                                                                                                                                                                                                                                                                          | **What it bounds or decides**                                                                                                                  | **Where derived**                                                                   |
+|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------|
+| $\SystemInstructionTokenCount + \ToolDeclarationTokenCount + \TaskStateTokenCount + \ObservationTokenCount \le \ContextWindow - \OutputLimit$                                                                                                                                         | Partitioning of input token capacity across roles after reserving output generation headroom                                                   | @eq-vol3-context-budget-partition                                                   |
+| $\TurnHorizon(\SystemInstructionTokenCount + \ToolDeclarationTokenCount + \TaskStateTokenCount) + \TurnAppendLength \TurnHorizon(\TurnHorizon+1)/2$ against $\TurnHorizon(\SystemInstructionTokenCount + \ToolDeclarationTokenCount + \TaskStateTokenCount + \ObservationTokenCount)$ | Cumulative input token scaling: quadratic growth for naive appending vs. linear growth for active selection                                    | Adapted from @eq-vol3-trajectory-resend in napkin math \ref{nbk-04-evidence-budget} |
+| $\TargetKeyAttentionWeight = e^{\TargetKeyLogit} / \left(e^{\TargetKeyLogit} + \sum_{j=1}^{\CompetingKeyCount} e^{\CompetingKeyLogit_j}\right)$                                                                                                                                       | Attention weight retained by a target token as competing staged keys accumulate                                                                | @eq-vol3-softmax-dilution                                                           |
+| $\CompactionCycleTurnCount = \lceil (\CompactionTriggerLength - \CompactionTargetLength) / \TurnAppendLength \rceil$                                                                                                                                                                  | Turn count between compaction passes under high and low watermarks, setting rewrite frequency                                                  | @eq-vol3-hysteretic-compaction-cadence                                              |
+| $\AmortizedTurnCost = \left(\sum_{i=1}^{\CompactionCycleTurnCount} {\TaskTurnCost}_{i} + \CompactionPassCost\right) / \CompactionCycleTurnCount$                                                                                                                                      | Amortized per-turn cost accounting for periodic compaction passes across an execution cycle                                                    | @eq-vol3-hysteretic-compaction-cost                                                 |
+| $\ObservationBinding(\TrajectoryObservation_{t}) = \langle \text{artifact}, \text{kind}, \text{revision}, \text{range}, \text{content id} \rangle$                                                                                                                                    | Observation provenance tuple used to identify and invalidate stale entries upon mutation                                                       | @eq-vol3-observation-binding                                                        |
+| $\ConstraintRetentionFraction(\CompactionBoundaryCount)$; $(1-\CompactionLossProbability)^{\CompactionBoundaryCount}$ under independent per-round loss                                                                                                                                | Observed fraction of constraints retained across all $\CompactionBoundaryCount$ boundaries and modeled survival probability for one constraint | @eq-vol3-constraint-retention                                                       |
+| $\StaleSupportRate$ = superseded-support decisions / decisions requiring current evidence                                                                                                                                                                                             | Proportion of decisions that erroneously rely on superseded observations rather than current evidence                                          | @eq-vol3-stale-support                                                              |
+| $\EstimatedAcceptanceProbability = \AcceptedTrialCount/\EvaluationTrialCount$, entering $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$                                                                                                                      | Effective deployment cost per accepted task completion across all assigned trials                                                              | @eq-vol3-task-acceptance                                                            |
+| $\RequestCompressionRatio = \ReferenceRequestLength / \PolicyRequestLength$                                                                                                                                                                                                           | Token reduction relative to an uncompacted reference; reflects size rather than reasoning quality                                              | @eq-vol3-request-compression                                                        |
 
 : **Key equations**: Each relation counts complete serialized requests under the chapter's stated assumptions; the attention share uses fixed toy logits and bounds no accuracy. {#tbl-vol3-context-engineering-key-equations tbl-colwidths="[48,36,16]"}
 
@@ -1432,6 +1484,11 @@ class ContextExerciseGivens:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(window == 128_000 and horizon == 30, "Worked solutions assume the registry harness profile")
     check(0 < cached_price < input_price < output_price, "Reused input is cheapest, output dearest")
+    check(
+        round(cached_price.to(USD / Mtoken).magnitude, 2)
+        == round(round(input_price.to(USD / Mtoken).magnitude) * round(100 * cached_fraction) / 100, 2),
+        "Cent quote preserves the stated fraction of full price",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     window_str = fmt_int(window)
@@ -1482,7 +1539,7 @@ Unless a problem states otherwise, use the reference repair harness and the hypo
 (c) Each pass independently loses each of 10 unprotected constraints with probability 0.02. Compute the probability that all 10 survive every pass of the step budget under each trigger.
 (d) Choose a trigger and explain why the narrow gap loses on both cost and retention even though each of its passes is cheaper. What measured property of the workload would justify the narrow gap anyway?
 
-**5. Replace now, or ride the next rewrite? (Intermediate).** Start from the request of napkin math \ref{nbk-04-invalidation-tokens}: 47,000 tokens behind a 15,000-token root, with an 850-token `r17` excerpt opening the trunk, a 24-token replacement marker, and a 128-token appended notice. Twenty calls remain, and each later call reuses the whole previous request; the new leaf content is the same under both policies and can be ignored.
+**5. Replace now, or ride the next rewrite? (Intermediate).** Start from the request of napkin math \ref{nbk-04-invalidation-tokens}: a 47,000-token request that opens with a 15,000-token root, with an 850-token `r17` excerpt opening the trunk, a 24-token replacement marker, and a 128-token appended notice. Twenty calls remain, and each later call reuses the whole previous request; the new leaf content is the same under both policies and can be ignored.
 
 (a) Compute the input cost of the next call under replacement and under an appended notice.
 (b) How many more tokens does the appended policy keep resident on every later call, what do they cost per call at the reused-prefix price, and after how many calls would the two policies break even on price alone?

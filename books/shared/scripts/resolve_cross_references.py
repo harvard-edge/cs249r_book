@@ -44,6 +44,7 @@ HOW TO USE:
 from html import escape
 from html.parser import HTMLParser
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -74,11 +75,12 @@ CROSSREF_PREFIXES = "(?:" + "|".join(CROSSREF_PREFIXES_LIST) + ")"
 # ---------------------------------------------------------------------------
 
 def _extract_heading_text(line: str) -> str:
-    """Strip Markdown heading markers, {#...} anchors, and attributes from a line."""
+    """Strip Markdown heading markers and Quarto heading attribute blocks from a line."""
     # Remove leading # chars and space
     text = re.sub(r'^#+\s*', '', line)
-    # Remove {#id ...} block (Quarto heading attribute)
-    text = re.sub(r'\{[^}]*\}', '', text)
+    # Remove ONLY trailing Quarto heading attribute blocks ({#id ...} or {.unnumbered ...}),
+    # never braces inside inline math such as C$^{3}$ or \text{...}.
+    text = re.sub(r'\s*\{(?:#|\.|[a-zA-Z0-9_-]+=)[^}]*\}\s*$', '', text)
     return _to_visible_title_text(text.strip())
 
 
@@ -105,23 +107,151 @@ _TITLE_GLYPHS = (
     (r"\to", "→"),
     (r"\leftarrow", "←"),
     (r"\infty", "∞"),
+    (r"\varepsilon", "ε"),
+    (r"\epsilon", "ε"),
+    (r"\delta", "δ"),
+    (r"\gamma", "γ"),
+    (r"\sigma", "σ"),
+    (r"\lambda", "λ"),
+    (r"\theta", "θ"),
+    (r"\tau", "τ"),
+    (r"\omega", "ω"),
+    (r"\pi", "π"),
+    (r"\varphi", "φ"),
+    (r"\phi", "φ"),
     (r"\mu", "μ"),
     (r"\alpha", "α"),
     (r"\beta", "β"),
     (r"\rho", "ρ"),
+    (r"\Delta", "Δ"),
+    (r"\Sigma", "Σ"),
+    (r"\Omega", "Ω"),
+    (r"\Pi", "Π"),
 )
+_SUPERSCRIPT_MAP = str.maketrans("0123456789+-ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿⁱ")
+_SUBSCRIPT_MAP = str.maketrans("0123456789+-", "₀₁₂₃₄₅₆₇₈₉₊₋")
+_INLINE_MATH_RE = re.compile(r"(?<!\$)\$(?!\$)([^$]+?)\$(?!\$)")
+_MATH_SUP_BRACED_RE = re.compile(r"\^\{([0-9+\-ni]+)\}")
+_MATH_SUP_SINGLE_RE = re.compile(r"\^([0-9+\-ni])")
+_MATH_SUB_BRACED_RE = re.compile(r"_\{([0-9+\-]+)\}")
+_MATH_SUB_SINGLE_RE = re.compile(r"_([0-9])")
+_MACRO_CMD_RE = re.compile(r"\\([A-Za-z]+)(?![A-Za-z])")
 _TITLE_CURRENCY_SENTINEL = "\x00USD\x00"
+_NOTATION_MACROS: dict[str, str] | None = None
+
+
+def _get_notation_macros() -> dict[str, str]:
+    """Load zero-argument macro -> latex expansions from the notation YAML registry.
+
+    Reads `mlsysim/mlsysim/notation/data/*.yaml` directly without importing
+    mlsysim or numpy (safe inside Quarto's Python environment).
+    """
+    global _NOTATION_MACROS
+    if _NOTATION_MACROS is not None:
+        return _NOTATION_MACROS
+
+    macros: dict[str, str] = {}
+    repo_root = Path(__file__).resolve().parents[3]
+    data_dir = repo_root / "mlsysim" / "mlsysim" / "notation" / "data"
+    if not data_dir.is_dir():
+        _NOTATION_MACROS = macros
+        return macros
+
+    try:
+        import yaml  # type: ignore
+    except Exception:
+        yaml = None
+
+    for yaml_file in sorted(data_dir.glob("*.yaml")):
+        try:
+            raw = yaml_file.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if yaml is not None:
+            try:
+                parsed = yaml.safe_load(raw)
+            except Exception:
+                parsed = None
+            if isinstance(parsed, dict) and isinstance(parsed.get("symbols"), list):
+                for entry in parsed["symbols"]:
+                    if not isinstance(entry, dict):
+                        continue
+                    macro = entry.get("macro")
+                    latex = entry.get("latex")
+                    args = entry.get("args", 0)
+                    if (
+                        isinstance(macro, str)
+                        and macro.startswith("\\")
+                        and isinstance(latex, str)
+                        and not args
+                        and "#1" not in latex
+                    ):
+                        macros[macro] = latex
+                continue
+        # Stdlib fallback if PyYAML is unavailable
+        cur_macro: str | None = None
+        for line in raw.splitlines():
+            m_mac = re.match(r"^\s*-\s*macro:\s*(\\[A-Za-z]+)\s*$", line)
+            if m_mac:
+                cur_macro = m_mac.group(1)
+                continue
+            if cur_macro:
+                m_tex = re.match(r"^\s*latex:\s*(.+?)\s*$", line)
+                if m_tex:
+                    val = m_tex.group(1).strip().strip("\"'")
+                    if "#1" not in val:
+                        macros[cur_macro] = val
+                    cur_macro = None
+
+    _NOTATION_MACROS = macros
+    return macros
+
+
+def _normalize_math_segment(math_body: str) -> str:
+    """Normalize one inline math span ($...$) to readable plain Unicode text."""
+    seg = math_body
+    macros = _get_notation_macros()
+    if macros and "\\" in seg:
+        for _ in range(4):
+            def _sub_macro(m: re.Match) -> str:
+                cmd = "\\" + m.group(1)
+                return macros.get(cmd, cmd)
+            new_seg = _MACRO_CMD_RE.sub(_sub_macro, seg)
+            if new_seg == seg:
+                break
+            seg = new_seg
+
+    for _ in range(3):
+        seg, changed = _TITLE_TEXT_WRAP_RE.subn(r"\1", seg)
+        if not changed:
+            break
+
+    seg = seg.replace(r"\%", "%")
+    for command, glyph in _TITLE_GLYPHS:
+        seg = re.sub(re.escape(command) + r"(?![A-Za-z])", glyph, seg)
+    seg = _TITLE_SPACING_RE.sub("", seg)
+
+    seg = _MATH_SUP_BRACED_RE.sub(lambda m: m.group(1).translate(_SUPERSCRIPT_MAP), seg)
+    seg = _MATH_SUP_SINGLE_RE.sub(lambda m: m.group(1).translate(_SUPERSCRIPT_MAP), seg)
+    seg = _MATH_SUB_BRACED_RE.sub(lambda m: m.group(1).translate(_SUBSCRIPT_MAP), seg)
+    seg = _MATH_SUB_SINGLE_RE.sub(lambda m: m.group(1).translate(_SUBSCRIPT_MAP), seg)
+    # Remove any leftover empty grouping braces around normalized tokens
+    seg = re.sub(r"\{([^{}]*)\}", r"\1", seg)
+    return seg
 
 
 def _to_visible_title_text(text: str) -> str:
-    """Convert simple inline math in source-extracted titles to visible text.
+    """Convert inline math and registered macros in source-extracted titles to clean visible text.
 
     Cross-chapter xrefs are patched after rendering, so titles pulled from QMD
-    source do not pass through Pandoc's math parser. This handles short title
-    fragments such as ``$\\times$`` without treating captions themselves as
-    invalid math contexts.
+    source do not pass through Pandoc's math parser. This expands registered
+    notation macros (e.g. ``\\DifferentiabilityClass^2`` -> ``C²``,
+    ``\\PrivacyBudget`` -> ``ε``), converts numeric superscripts (``C$^3$`` -> ``C³``),
+    and converts common math glyphs (``$\\times$`` -> ``×``).
     """
     text = text.replace(r"\$", _TITLE_CURRENCY_SENTINEL)
+    # Normalize delimited inline math segments first so non-math carets/underscores stay untouched.
+    text = _INLINE_MATH_RE.sub(lambda m: _normalize_math_segment(m.group(1)), text)
     for _ in range(3):
         text, changed = _TITLE_TEXT_WRAP_RE.subn(r"\1", text)
         if not changed:
@@ -132,7 +262,15 @@ def _to_visible_title_text(text: str) -> str:
     text = _TITLE_SPACING_RE.sub("", text)
     text = text.replace("$$", "").replace("$", "")
     text = text.replace(_TITLE_CURRENCY_SENTINEL, "$")
-    return re.sub(r"\s+", " ", text).strip()
+    cleaned = re.sub(r"\s+", " ", text).strip()
+    leftover = _MACRO_CMD_RE.findall(cleaned)
+    if leftover:
+        print(
+            f"⚠️  Unexpanded TeX command(s) in extracted title {cleaned!r}: "
+            f"{', '.join('\\' + c for c in leftover)}",
+            file=sys.stderr,
+        )
+    return cleaned
 
 
 def _extract_bold_title(text: str) -> str | None:
@@ -168,9 +306,45 @@ def _fallback_label(ref_id: str) -> str:
     }.get(prefix, ref_id)
 
 
-def build_qmd_mapping(qmd_roots: list[Path]) -> tuple[dict, dict]:
+_INCLUDE_DIRECTIVE_RE = re.compile(r"^\s*\{\{<\s*include\s+([^\s>]+)\s*>\}\}\s*$")
+
+
+def _read_qmd_with_includes(qmd_file: Path, _seen: set[Path] | None = None) -> list[str]:
+    """Read QMD lines, recursively expanding Quarto {{< include ... >}} partials inline.
+
+    Ensures labels defined inside included fragments (e.g. `_conventions.qmd`)
+    register against the including page's HTML output path rather than a
+    non-existent partial `.html` file.
     """
-    Scan QMD source trees to build section ID → (html_path, title) mappings.
+    resolved = qmd_file.resolve()
+    seen = set() if _seen is None else set(_seen)
+    if resolved in seen:
+        return []
+    seen.add(resolved)
+    try:
+        raw_lines = qmd_file.read_text(encoding="utf-8").splitlines()
+    except Exception:
+        return []
+
+    out: list[str] = []
+    in_code = False
+    for line in raw_lines:
+        if line.startswith("```"):
+            in_code = not in_code
+        if not in_code:
+            m = _INCLUDE_DIRECTIVE_RE.match(line)
+            if m:
+                inc_target = (qmd_file.parent / m.group(1)).resolve()
+                if inc_target.is_file():
+                    out.extend(_read_qmd_with_includes(inc_target, seen))
+                    continue
+        out.append(line)
+    return out
+
+
+def build_qmd_mapping(qmd_roots: list) -> tuple[dict, dict]:
+    """
+    Scan QMD source trees (or explicit QMD files) to build section ID → (html_path, title) mappings.
 
     For each QMD file we:
       - Find heading-level IDs:  ## Heading Text {#sec-foo}
@@ -178,12 +352,12 @@ def build_qmd_mapping(qmd_roots: list[Path]) -> tuple[dict, dict]:
     The HTML output path is derived by replacing .qmd → .html, keeping the same
     relative path from the project root (which mirrors the build output layout).
 
-    Each qmd_root is a (scan_dir, path_prefix) pair — scan_dir is where we recurse,
-    path_prefix is prepended to every output path so it matches the Quarto build tree.
+    Each qmd_root is a (scan_target, path_prefix) pair — scan_target may be either
+    a directory (recursed, skipping `_*.qmd` partials) or a single `.qmd` file, and
+    path_prefix is the Quarto project root for relative HTML path derivation.
 
     Args:
-        qmd_roots: list of (scan_dir, path_prefix) tuples, or plain Path objects
-                   (plain Path → scan_dir == path_prefix parent == scan_dir)
+        qmd_roots: list of (scan_target, path_prefix) tuples, or plain Path objects
 
     Returns:
         (chapter_mapping, chapter_titles) — same shape as the old hardcoded dicts
@@ -206,42 +380,49 @@ def build_qmd_mapping(qmd_roots: list[Path]) -> tuple[dict, dict]:
 
     # Caption-attribute label syntax (Quarto table & listing captions).
     # Example:  : **Bold Title**: explanation. {#tbl-foo tbl-colwidths="..."}
-    # Captures (caption_text, label_id) where label_id starts with tbl-/lst-/fig-.
-    # We also accept any other prefix in case a future caption-attribute form
-    # appears for another type; the prefix filter in CROSSREF_PREFIXES gates the
-    # patching pass anyway.
     caption_id_re = re.compile(r'^:\s+(.+?)\s*\{[^}]*#([\w-]+)[^}]*\}')
 
     # Equation label syntax:  $$ ... $$ {#eq-foo}
-    # Single-line equations always have the {#eq-id} on the same line as the
-    # closing $$. For multi-line equations Pandoc accepts the label on a line
-    # immediately after the closing $$ as well — both cases land here because
-    # we walk every line and match the {#eq-id} fragment anywhere.
     equation_id_re = re.compile(r'\{[^}]*#(eq-[\w-]+)[^}]*\}')
 
     # Normalise qmd_roots: accept plain Path (scan from project root)
-    # We need paths relative to the *project* root, not the contents/ subdir
     normalised: list[tuple[Path, Path]] = []
     for entry in qmd_roots:
         if isinstance(entry, tuple):
             normalised.append(entry)
         else:
-            # entry is a Path like Path("contents"); its parent is the project root
             normalised.append((entry, entry.parent))
 
-    for scan_dir, path_root in normalised:
-        if not scan_dir.exists():
+    seen_files: set[Path] = set()
+    for scan_target, path_root in normalised:
+        if not scan_target.exists():
             continue
 
-        for qmd_file in sorted(scan_dir.rglob("*.qmd")):
+        if scan_target.is_file():
+            qmd_files = [scan_target]
+        else:
+            # Skip `_*.qmd` partials and `_build`/`_book` outputs during directory walks;
+            # partials are pulled into their including chapter via _read_qmd_with_includes.
+            qmd_files = [
+                f
+                for f in sorted(scan_target.rglob("*.qmd"))
+                if not f.name.startswith("_")
+                and not any(part.startswith("_") for part in f.relative_to(path_root).parts[:-1])
+            ]
+
+        for qmd_file in qmd_files:
+            resolved_qmd = qmd_file.resolve()
+            if resolved_qmd in seen_files:
+                continue
+            seen_files.add(resolved_qmd)
+
             # Derive the relative HTML path from the project root
             rel_qmd = qmd_file.relative_to(path_root)
             rel_html = rel_qmd.with_suffix(".html")
             html_path_str = str(rel_html).replace("\\", "/")
 
-            try:
-                lines = qmd_file.read_text(encoding="utf-8").splitlines()
-            except Exception:
+            lines = _read_qmd_with_includes(qmd_file)
+            if not lines:
                 continue
 
             # Equations are numbered per page in the HTML edition, in label order.
@@ -324,44 +505,151 @@ def build_qmd_mapping(qmd_roots: list[Path]) -> tuple[dict, dict]:
     return chapter_mapping, chapter_titles
 
 
-def _find_qmd_roots() -> list[tuple[Path, Path]]:
-    """
-    Locate the Quarto project source tree from common run locations.
+_VOLUME_TOKEN_RE = re.compile(r"(?:^|[/\\_-])(vol\d+)(?:$|[/\\._-])")
 
-    Quarto post-render hooks run from the project root (where _quarto.yml lives).
-    Manual runs may happen from the scripts/ directory or the repo root.
 
-    Returns list of (scan_dir, path_root) tuples for build_qmd_mapping.
-    """
+def _extract_volume_token(value: str | Path | None) -> str | None:
+    """Extract a volume identifier (e.g. 'vol2') from a build dir or file path."""
+    if value is None:
+        return None
+    m = _VOLUME_TOKEN_RE.search(str(value))
+    return m.group(1) if m else None
+
+
+def _find_project_root() -> Path | None:
+    """Locate the Quarto books/ project root from common run locations."""
     candidates = [
         Path("."),                 # run from the project root (most common)
         Path("..") / "..",         # run from books/shared/scripts/
         Path("books"),             # run from the repo root
     ]
-    # Since 2026-09 the volumes sit directly under the Quarto project root
-    # (books/vol1, books/vol2, ...) rather than under a contents/ subdirectory,
-    # so the project root and the scan root are the same directory.
     for c in candidates:
-        if (c / "vol1").exists():
-            return [(c, c)]
+        if (c / "vol1").exists() or (c / "_quarto.yml").exists():
+            return c
+    return None
+
+
+def _active_render_extra_qmds(project_root: Path, active_volume: str) -> list[tuple[Path, Path]]:
+    """Return non-sibling QMD files explicitly listed in _quarto.yml's project.render.
+
+    Keeps shared pages (e.g. `shared/frontmatter/socratiq/socratiq.qmd`) and
+    `index.qmd` mapped during a volume build while never pulling in sibling volumes.
+    """
+    cfg = project_root / "_quarto.yml"
+    if not cfg.exists():
+        return []
+    try:
+        raw = cfg.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    # Only honor _quarto.yml's render list when its output-dir agrees with active_volume
+    m_out = re.search(r"^\s*output-dir:\s*(\S+)\s*$", raw, re.M)
+    if m_out:
+        cfg_vol = _extract_volume_token(m_out.group(1).strip().strip("\"'"))
+        if cfg_vol and cfg_vol != active_volume:
+            return []
+
+    render_paths: list[str] = []
+    try:
+        import yaml  # type: ignore
+        parsed = yaml.safe_load(raw)
+        if isinstance(parsed, dict):
+            proj = parsed.get("project")
+            if isinstance(proj, dict) and isinstance(proj.get("render"), list):
+                render_paths = [str(p) for p in proj["render"] if isinstance(p, str)]
+    except Exception:
+        in_render = False
+        for line in raw.splitlines():
+            if re.match(r"^\s*render:\s*$", line):
+                in_render = True
+                continue
+            if in_render:
+                m_item = re.match(r"^\s*-\s*([^\s#]+)\s*", line)
+                if m_item:
+                    render_paths.append(m_item.group(1).strip("\"'"))
+                elif line.strip() and not line.strip().startswith("#"):
+                    in_render = False
+
+    extras: list[tuple[Path, Path]] = []
+    for rel in render_paths:
+        if not rel.endswith(".qmd"):
+            continue
+        first_part = Path(rel).parts[0] if Path(rel).parts else ""
+        if re.fullmatch(r"vol\d+", first_part):
+            continue  # active volume dir is scanned whole; sibling volumes are excluded
+        cand = project_root / rel
+        if cand.is_file():
+            extras.append((cand, project_root))
+    return extras
+
+
+def _detect_active_volume(project_root: Path | None = None) -> str | None:
+    """Infer the active volume ('vol1'..'vol4') from explicit state, _quarto.yml, or env."""
+    if _ACTIVE_VOLUME is not None:
+        return _ACTIVE_VOLUME
+    if project_root is not None:
+        cfg = project_root / "_quarto.yml"
+        if cfg.exists():
+            try:
+                m = re.search(r"^\s*output-dir:\s*(\S+)\s*$", cfg.read_text(encoding="utf-8"), re.M)
+                if m:
+                    vol = _extract_volume_token(m.group(1).strip().strip("\"'"))
+                    if vol:
+                        return vol
+            except OSError:
+                pass
+    env_vol = _extract_volume_token(os.environ.get("QUARTO_PROJECT_OUTPUT_DIR"))
+    if env_vol:
+        return env_vol
+    return None
+
+
+def _find_qmd_roots(volume: str | None = None) -> list[tuple[Path, Path]]:
+    """
+    Locate the Quarto project source tree scoped to the active volume when known.
+
+    Scoping prevents cross-volume ID collisions (e.g. vol1's `#sec-appdx-dam-taxonomy`
+    or `#sec-conclusion` hijacking links inside vol2's HTML build).
+    """
+    project_root = _find_project_root()
+    if project_root is None:
+        return []
+
+    active_vol = volume or _detect_active_volume(project_root)
+    if active_vol and (project_root / active_vol).is_dir():
+        roots: list[tuple[Path, Path]] = [(project_root / active_vol, project_root)]
+        roots.extend(_active_render_extra_qmds(project_root, active_vol))
+        return roots
+
+    if (project_root / "vol1").exists():
+        return [(project_root, project_root)]
     return []
 
 
-# Build the mapping once at import time (lazy cache via module-level variable)
-_CHAPTER_MAPPING: dict | None = None
-_CHAPTER_TITLES: dict | None = None
-_PRINCIPLE_NUMBERS: dict | None = None
+# Build the mapping lazily, keyed by (project_root, active_volume) so successive
+# volumes in one process never inherit a stale sibling-volume cache.
+_ACTIVE_VOLUME: str | None = None
+_MAPPING_CACHE: dict[tuple[Path | None, str | None], tuple[dict, dict]] = {}
+_PRINCIPLE_CACHE: dict[tuple[Path | None, str | None], dict[str, str]] = {}
+
+
+def set_active_volume(volume: str | None) -> None:
+    """Explicitly set the active volume scope (e.g. 'vol2') for mapping lookups."""
+    global _ACTIVE_VOLUME
+    _ACTIVE_VOLUME = volume
 
 
 def get_mappings() -> tuple[dict, dict]:
-    global _CHAPTER_MAPPING, _CHAPTER_TITLES
-    if _CHAPTER_MAPPING is None:
-        roots = _find_qmd_roots()
+    project_root = _find_project_root()
+    active_vol = _detect_active_volume(project_root)
+    key = (project_root.resolve() if project_root else None, active_vol)
+    if key not in _MAPPING_CACHE:
+        roots = _find_qmd_roots(volume=active_vol)
         if roots:
-            _CHAPTER_MAPPING, _CHAPTER_TITLES = build_qmd_mapping(roots)
+            _MAPPING_CACHE[key] = build_qmd_mapping(roots)
         else:
-            _CHAPTER_MAPPING, _CHAPTER_TITLES = {}, {}
-    return _CHAPTER_MAPPING, _CHAPTER_TITLES
+            _MAPPING_CACHE[key] = ({}, {})
+    return _MAPPING_CACHE[key]
 
 
 # ---------------------------------------------------------------------------
@@ -415,12 +703,15 @@ PRINCIPLE_PARTS_ORDER: dict[str, list[str]] = {
 }
 
 
-def build_principle_numbers(roots: list[tuple[Path, Path]]) -> dict[str, str]:
+def build_principle_numbers(
+    roots: list[tuple[Path, Path]], volume: str | None = None
+) -> dict[str, str]:
     """
     Walk the parts/*_principles.qmd files in declared order and count
     `.callout-principle` divs to compute each principle's assigned number.
 
-    Returns {pri_id: number_str}. Per-volume independent numbering.
+    Returns {pri_id: number_str}. Per-volume independent numbering; when
+    `volume` is specified, only that volume's parts are counted.
     """
     # Match a div opener that carries BOTH `.callout-principle` and `#pri-X`.
     # Attributes can appear in any order inside the {...} block.
@@ -428,11 +719,17 @@ def build_principle_numbers(roots: list[tuple[Path, Path]]) -> dict[str, str]:
     pri_id_re = re.compile(r'#(pri-[\w-]+)')
     has_callout_principle = re.compile(r'\.callout-principle\b')
 
+    vol_items = (
+        [(volume, PRINCIPLE_PARTS_ORDER[volume])]
+        if volume and volume in PRINCIPLE_PARTS_ORDER
+        else list(PRINCIPLE_PARTS_ORDER.items())
+    )
+
     result: dict[str, str] = {}
     for _, path_root in roots:
         if not isinstance(path_root, Path):
             continue
-        for vol, parts_paths in PRINCIPLE_PARTS_ORDER.items():
+        for _, parts_paths in vol_items:
             counter = 0
             for rel in parts_paths:
                 qmd = path_root / rel
@@ -461,14 +758,16 @@ def build_principle_numbers(roots: list[tuple[Path, Path]]) -> dict[str, str]:
 
 
 def get_principle_numbers() -> dict:
-    global _PRINCIPLE_NUMBERS
-    if _PRINCIPLE_NUMBERS is None:
-        roots = _find_qmd_roots()
+    project_root = _find_project_root()
+    active_vol = _detect_active_volume(project_root)
+    key = (project_root.resolve() if project_root else None, active_vol)
+    if key not in _PRINCIPLE_CACHE:
+        roots = _find_qmd_roots(volume=active_vol)
         if roots:
-            _PRINCIPLE_NUMBERS = build_principle_numbers(roots)
+            _PRINCIPLE_CACHE[key] = build_principle_numbers(roots, volume=active_vol)
         else:
-            _PRINCIPLE_NUMBERS = {}
-    return _PRINCIPLE_NUMBERS
+            _PRINCIPLE_CACHE[key] = {}
+    return _PRINCIPLE_CACHE[key]
 
 
 # ---------------------------------------------------------------------------
@@ -664,7 +963,7 @@ def fix_cross_reference_link(match, from_file, build_dir, epub_mapping=None):
 
     if abs_path and title:
         rel_path = calculate_relative_path(from_file, abs_path, build_dir, epub_mapping)
-        return f'<a href="{rel_path}">{title}</a>'
+        return f'<a href="{rel_path}">{escape(title, quote=False)}</a>'
     else:
         print(f"   ⚠️  No mapping found for: {sec_ref}")
         return full_match
@@ -995,15 +1294,17 @@ def main():
     """
     Main entry point. Runs in three modes:
     1. Post-render hook (no args): Processes HTML or EPUB builds from _build/
-    2. Directory mode (dir arg): Processes extracted EPUB directory
-    3. Manual mode (file arg): Processes a specific file
+    2. Manual mode (file arg, optional --volume volN): Processes a specific file
     """
-    # Pre-load mappings and report count
-    chapter_mapping, chapter_titles = get_mappings()
-    if chapter_mapping:
-        print(f"📖 Loaded {len(chapter_mapping)} section IDs from QMD sources")
-    else:
-        print("⚠️  No QMD sources found — cross-reference mapping will be empty")
+    args = sys.argv[1:]
+    explicit_volume: str | None = None
+    if "--volume" in args:
+        idx = args.index("--volume")
+        if idx + 1 >= len(args):
+            print("Usage: python3 resolve_cross_references.py [--volume volN] [<html-or-xhtml-file>]")
+            sys.exit(1)
+        explicit_volume = args[idx + 1]
+        args = args[:idx] + args[idx + 2:]
 
     # Matched against the file NAME, never as a substring of the whole path.
     # A substring test silently skipped any chapter whose slug ends in one of
@@ -1016,18 +1317,11 @@ def main():
     }
     skip_dirs = {"site_libs"}
 
-    if len(sys.argv) == 1:
+    if len(args) == 0:
         # MODE 1: Running as Quarto post-render hook
         build_root = Path("_build")
 
-        # Prefer the output-dir declared by the *active* _quarto.yml. The old
-        # behaviour picked whichever _build/html* directory had the newest mtime,
-        # which is only correct when a single volume has ever been built in the
-        # tree. Building several volumes in sequence locally (vol4, then vol3,
-        # then vol1...) leaves stale sibling build dirs whose mtime can win the
-        # race, so the hook patched the wrong volume and left the volume that was
-        # actually just rendered with literal `?@sec-...` refs. CI never hit this
-        # because each volume builds in a fresh checkout. (Fixed 2026-09-07.)
+        # Prefer the output-dir declared by the *active* _quarto.yml.
         active_out = _active_output_dir()
         if active_out is None and os.environ.get("QUARTO_PROJECT_OUTPUT_DIR"):
             p = Path(os.environ["QUARTO_PROJECT_OUTPUT_DIR"])
@@ -1074,6 +1368,18 @@ def main():
                 print("⚠️  No HTML or EPUB build directory found — skipping")
                 sys.exit(0)
 
+        # Select active volume scope BEFORE loading mappings so duplicate section IDs
+        # across sibling volumes (e.g. vol1 vs vol2) can never hijack links.
+        active_vol = explicit_volume or _extract_volume_token(build_dir)
+        set_active_volume(active_vol)
+        _CALLOUT_NUMBER_CACHE.clear()
+        chapter_mapping, _ = get_mappings()
+        if chapter_mapping:
+            scope_note = f" ({active_vol})" if active_vol else ""
+            print(f"📖 Loaded {len(chapter_mapping)} section IDs from QMD sources{scope_note}")
+        else:
+            print("⚠️  No QMD sources found — cross-reference mapping will be empty")
+
         files = list(build_dir.rglob(file_pattern))
         search_files = [build_dir / "search.json"] if (build_dir / "search.json").exists() else []
         print(
@@ -1112,12 +1418,20 @@ def main():
         if all_unmapped:
             print(f"⚠️  Unmapped references: {', '.join(sorted(all_unmapped))}")
 
-    elif len(sys.argv) == 2:
+    elif len(args) == 1:
         # MODE 2: Running with explicit file argument
-        html_file = Path(sys.argv[1])
+        html_file = Path(args[0])
         if not html_file.exists():
             print(f"❌ File not found: {html_file}")
             sys.exit(1)
+
+        active_vol = explicit_volume or _extract_volume_token(html_file)
+        set_active_volume(active_vol)
+        _CALLOUT_NUMBER_CACHE.clear()
+        chapter_mapping, _ = get_mappings()
+        if chapter_mapping:
+            scope_note = f" ({active_vol})" if active_vol else ""
+            print(f"📖 Loaded {len(chapter_mapping)} section IDs from QMD sources{scope_note}")
 
         epub_mapping = None
         if "text" in html_file.parts and html_file.suffix == ".xhtml":
@@ -1143,7 +1457,7 @@ def main():
             print("✅ No cross-reference fixes needed")
 
     else:
-        print("Usage: python3 resolve_cross_references.py [<html-or-xhtml-file>]")
+        print("Usage: python3 resolve_cross_references.py [--volume volN] [<html-or-xhtml-file>]")
         sys.exit(1)
 
 

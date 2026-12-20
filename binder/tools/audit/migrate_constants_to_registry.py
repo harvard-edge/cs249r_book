@@ -26,7 +26,7 @@ INTERCONNECT_MAP = {
     "INFINIBAND_HDR_BW": "Systems.Fabrics.InfiniBand_HDR.bandwidth",
     "INFINIBAND_NDR_BW": "Systems.Fabrics.InfiniBand_NDR.bandwidth",
     "INFINIBAND_XDR_BW": "Systems.Fabrics.InfiniBand_XDR.bandwidth",
-    "INFINIBAND_GXDR_BW": "Systems.Fabrics.InfiniBand_GXDR.bandwidth",
+    "INFINIBAND_GDR_BW": "Systems.Fabrics.InfiniBand_GDR.bandwidth",
     "H100_FLOPS_FP32_CUDA": 'Hardware.Cloud.H100.compute.precision_flops["fp32"]',
     "CPU_FLOPS_FP32": "Hardware.Cloud.ReferenceCPU.compute.peak_flops",
     "H100_L2_CACHE": "Hardware.Cloud.H100.memory.l2_cache",

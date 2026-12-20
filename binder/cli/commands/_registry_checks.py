@@ -26,28 +26,6 @@ def repo_root_from_here() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-def yaml_dir(root: Path) -> Path:
-    """Return the directory expected to hold the MLSysIM constants audit YAML files."""
-    return root / "binder" / "tools" / "audits" / "mlsysim_constants"
-
-
-def count_should_change(root: Path) -> int:
-    """Count constants marked ``should_change: true`` across the audit YAML files.
-
-    Returns 0 when the YAML directory is missing or holds no ``*.yaml`` files.
-    """
-    import yaml
-
-    total = 0
-    for path in yaml_dir(root).glob("*.yaml"):
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        for cell in data.get("python_cells") or []:
-            for entry in cell.get("constants") or []:
-                if entry.get("should_change") is True:
-                    total += 1
-    return total
-
-
 def _load_script_module(name: str, script: Path):
     """Import the Python file *script* as module *name* and register it in ``sys.modules``."""
     spec = importlib.util.spec_from_file_location(name, script)
@@ -287,24 +265,50 @@ def verify_paper_anchors(root: Path) -> list[RegistryIssue]:
     )]
 
 
-def check_yaml_pending(root: Path) -> list[RegistryIssue]:
-    """Fail when audit YAML still has should_change=true entries, or when there is no YAML to read."""
-    if not any(yaml_dir(root).glob("*.yaml")):
-        return [RegistryIssue(
-            code="yaml_missing",
-            message=f"No audit YAML found in {yaml_dir(root).relative_to(root)}; nothing was checked.",
-            suggestion="Regenerate it: python3 binder/tools/audit/refresh_mlsysim_constants_yamls.py",
-        )]
-    pending = count_should_change(root)
-    if pending == 0:
+def verify_drift_table(root: Path) -> list[RegistryIssue]:
+    """Fail when the drift tool's hand-kept CANONICAL table disagrees with the live registry.
+
+    Added 2026-12-17 (SSOT audit L1-14/15): the table carried B200 sparse rates
+    under dense registry paths, unnoticed because nothing compared it with MLSysIM.
+    """
+    import os
+
+    script = root / "binder" / "tools" / "audit" / "audit_mlsysim_drift.py"
+    pythonpath = os.pathsep.join(p for p in (str(root / "mlsysim"), os.environ.get("PYTHONPATH", "")) if p)
+    proc = subprocess.run([sys.executable, str(script), "--verify-table"], cwd=root,
+                          capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=pythonpath))
+    if proc.returncode == 0:
         return []
-    return [RegistryIssue(
-        code="yaml_should_change",
-        message=(
-            f"{pending} audit YAML constant(s) still marked should_change=true."
-        ),
-        suggestion="python3 binder/tools/audit/refresh_mlsysim_constants_yamls.py --finalize",
-    )]
+    lines = [ln for ln in (proc.stdout or "").splitlines() if ln.startswith("✗")]
+    if lines:
+        return [RegistryIssue(code="drift_table", message=ln[2:]) for ln in lines]
+    output = (proc.stdout or proc.stderr or "").strip()
+    return [RegistryIssue(code="drift_table",
+                          message=output[:500] or f"verify-table failed (exit {proc.returncode})")]
+
+
+def check_registry_pins(root: Path) -> list[RegistryIssue]:
+    """Fail when a pinned hand-typed number no longer matches its source, or its quote is gone.
+
+    Added 2026-12-17 (SSOT audit, Phase 5). Pins live beside the content they
+    check, in <unit>_pins.yml files; see binder/tools/audit/registry_pins.py.
+    """
+    script = root / "binder" / "tools" / "audit" / "registry_pins.py"
+    proc = subprocess.run([sys.executable, str(script), "--check"], cwd=root,
+                          capture_output=True, text=True)
+    if proc.returncode == 0:
+        return []
+    issues = []
+    for ln in (proc.stdout or "").splitlines():
+        if not ln.startswith("✗ "):
+            continue
+        rel, _, msg = ln[2:].partition(": ")
+        issues.append(RegistryIssue(code="registry_pin", message=msg, file=rel))
+    if issues:
+        return issues
+    output = (proc.stdout or proc.stderr or "").strip()
+    return [RegistryIssue(code="registry_pin",
+                          message=output[-500:] or f"pin check failed (exit {proc.returncode})")]
 
 
 def check_lego_cell_architecture(root: Path, paths: list[Path] | None = None) -> list[RegistryIssue]:
