@@ -2377,7 +2377,7 @@ Meeting all three streaming requirements without growing the model alongside the
 
 ### Algorithmic structure {#sec-network-architectures-algorithmic-structure-9dea}
 
-That state machine takes the form of directed cycles in the computational graph (@sec-network-architectures-pattern-processing-needs-241d). An RNN maintains a persistent vector, the **hidden state**\index{Hidden state!definition}, that updates iteratively at each time step as a running summary of the past.
+That state machine takes the form of directed cycles in the computational graph. An RNN maintains a persistent vector, the **hidden state**\index{Hidden state!definition}, that updates iteratively at each time step as a running summary of the past.
 
 The fundamental state transition in @eq-rnn computes the current hidden state $\RecurrentHiddenState_t$ by combining the incoming token vector $\LayerInputVector_t$ with the preceding state $\RecurrentHiddenState_{t-1}$:
 $$
@@ -4208,8 +4208,8 @@ class AutoregressiveInferenceCost:
 # └─────────────────────────────────────────────────────────────────────────────
 
 from mlsysim import Hardware, Models
-from mlsysim.core.units import GB, byte
-from mlsysim.fmt import fmt, fmt_memory, fmt_multiple, fmt_params, fmt_percent, check
+from mlsysim.core.units import GB, GiB, byte
+from mlsysim.fmt import fmt, fmt_memory, fmt_memory_capacity, fmt_multiple, fmt_params, fmt_percent, check
 
 class MoeTotalVsActive:
     """Mixtral 8x7B: resident weights, streamed weights, and the batch union."""
@@ -4243,7 +4243,8 @@ class MoeTotalVsActive:
     active_params_str = fmt_params(m.active_parameters, scale="B", precision=1, commas=False)
     total_gb_str = fmt_memory(total_bytes, precision=1)
     active_gb_str = fmt_memory(active_bytes, precision=1)
-    h100_mem_str = fmt_memory(h100_mem, binary=True, precision=0)
+    h100_mem_str = fmt_memory_capacity(h100_mem, unit=GiB, precision=0, commas=False)
+    h100_mem_decimal_str = fmt_memory(h100_mem, unit=GB, precision=1, commas=False)
     traffic_ratio_mult_str = fmt_multiple(traffic_ratio, precision=1, commas=False)
     batch_str = fmt(batch, precision=0, commas=False)
     touched_pct_str = fmt_percent(round(touched, 2), precision=0, commas=False, style="prose")
@@ -4252,7 +4253,7 @@ class MoeTotalVsActive:
 
 Batch-one decoding streams every weight for every token, so a dense transformer's capacity and its per-token cost grow together. A **mixture-of-experts (MoE)**\index{MoE!definition}\index{Mixture of experts|see{MoE}} transformer separates them. It replaces the feed-forward network in each block with several parallel feed-forward networks, called experts, and adds a small router that sends each token to only a few of them [@shazeer2017outrageously]. Attention stays dense, and only the feed-forward work becomes conditional on the token.
 
-Mixtral 8x7B shows what the split buys and what it costs [@jiang2024mixtral]. Each block holds `{python} MoeTotalVsActive.experts_str` experts and routes every token to `{python} MoeTotalVsActive.k_str` of them. All `{python} MoeTotalVsActive.total_params_str` parameters must stay resident, `{python} MoeTotalVsActive.total_gb_str` in BF16, more than one H100's `{python} MoeTotalVsActive.h100_mem_str` of memory. A single token, however, touches only the `{python} MoeTotalVsActive.active_params_str` active parameters, so a batch-one decoding step streams about `{python} MoeTotalVsActive.active_gb_str` of weights, the traffic of a dense model `{python} MoeTotalVsActive.traffic_ratio_mult_str` smaller. Memory capacity follows the total parameter count, while per-token bandwidth and arithmetic follow the active count.
+Mixtral 8x7B shows what the split buys and what it costs [@jiang2024mixtral]. Each block holds `{python} MoeTotalVsActive.experts_str` experts and routes every token to `{python} MoeTotalVsActive.k_str` of them. All `{python} MoeTotalVsActive.total_params_str` parameters must stay resident, `{python} MoeTotalVsActive.total_gb_str` in 16-bit BF16, more than one H100's `{python} MoeTotalVsActive.h100_mem_str` (`{python} MoeTotalVsActive.h100_mem_decimal_str` decimal) of memory. A single token, however, touches only the `{python} MoeTotalVsActive.active_params_str` active parameters, so a batch-one decoding step streams about `{python} MoeTotalVsActive.active_gb_str` of weights, the traffic of a dense model `{python} MoeTotalVsActive.traffic_ratio_mult_str` smaller. Memory capacity follows the total parameter count, while per-token bandwidth and arithmetic follow the active count.
 
 Batching erodes that advantage in a way it does not for a dense model. Different tokens choose different experts, so a batch streams the union of the experts its tokens select (@fig-moe-batch-union). If routing were uniform and independent, a batch of `{python} MoeTotalVsActive.batch_str` tokens would touch about `{python} MoeTotalVsActive.touched_pct_str` of the experts in every block, and the weight traffic per step would approach the full footprint. Each expert would also receive only about `{python} MoeTotalVsActive.tokens_per_expert_str` of those tokens, so its matrix products keep the low arithmetic intensity of batch-one decoding. When the total weights exceed accelerator memory, inactive experts can live in host memory and be fetched as tokens select them, which trades capacity for transfers over a far slower link. An MoE model therefore suits a machine whose memory capacity is plentiful relative to its bandwidth, and its routing is a runtime decision that static shapes and schedules cannot anticipate.
 
@@ -4610,7 +4611,7 @@ With DLRM, the roster of five families is complete, and each has been analyzed o
 
 The three requests that opened this chapter can now be costed in numbers. A single ResNet-50 frame performs about `{python} LighthouseSpecs.resnet_gflop_str` of arithmetic against `{python} LighthouseSpecs.resnet_fp32_mb_str` of FP32 weights, and each convolutional filter is reused across its feature map, creating opportunities to keep arithmetic units busy. A single GPT-2 token at batch size one performs about `{python} LighthouseSpecs.gpt2_gflop_per_token_str` against `{python} AutoregressiveInferenceCost.fp16_weight_gb_str` of FP16 weights. Streaming those weights once gives a weight-only arithmetic intensity of roughly `{python} AutoregressiveInferenceCost.intensity_fp16_str`, making bandwidth a likely limit. A DLRM request gathers a handful of embedding rows from tables totaling `{python} LighthouseSpecs.dlrm_model_size_gb_str`, more than the accelerator's `{python} CapacityWall.a100_mem_gb_str` of memory, so before any question of speed arises the system must decide where those tables live.
 
-The silicon is identical in all three cases, but the demands differ. Convolutional reuse favors arithmetic throughput, streamed token projections stress bandwidth, and oversized embedding tables impose a capacity constraint that decides which bandwidth their lookups pay. The iron law (@sec-introduction-iron-law-ml-systems-c32a) then predicts which term dominates, given the execution conditions and machine balance.
+The silicon is identical in all three cases, but the demands differ. Convolutional reuse favors arithmetic throughput, streamed token projections stress bandwidth, and oversized embedding tables impose a capacity constraint that decides which bandwidth their lookups pay. The iron law (principle \ref{pri-iron-law}) then predicts which term dominates, given the execution conditions and machine balance.
 
 Each of those costs is part of a family's cost signature, and each comes from a counting rule derived in that family's section. @Tbl-nn-architectures-cost-formulas collects the rules in exact form, so that a new model can be estimated on paper in the same order: count the weights, count the multiply-accumulates, count the bytes that must move or stay resident, then compare those counts with the machine.
 
@@ -4721,10 +4722,10 @@ Match the architectural choice to its systems implication:
 
 :::
 
-Comparing this spectrum with the target machine's balance helps determine whether faster arithmetic or faster memory would improve performance. The roofline model\index{Roofline model!architecture comparison} [@williams2009] plots achievable throughput against arithmetic intensity to show where a workload turns from memory bound to compute bound. This chapter needs only the comparison introduced with system balance, a workload's intensity set against the machine's ratio of peak compute to memory bandwidth. The full construction, including the ridge point of an H100 and how the same operation falls on either side of it, is collected for reference in @sec-appdx-machine-foundations-concrete-example-a100-analysis-5b30.
+Comparing this spectrum with the target machine's balance helps determine whether faster arithmetic or faster memory would improve performance. The Roofline Model\index{Roofline model!architecture comparison} [@williams2009] plots achievable throughput against arithmetic intensity to show where a workload turns from memory bound to compute bound. This chapter needs only the comparison introduced with system balance, a workload's intensity set against the machine's ratio of peak compute to memory bandwidth. The full construction, including the ridge point of an H100 and how the same operation falls on either side of it, is collected for reference in @sec-appdx-machine-foundations-concrete-example-a100-analysis-5b30.
 
 ::: {.column-margin .margin-pointer}
-↪ The roofline model's analytical treatment, from the memory-bound slope to the ridge point, is developed in @sec-hardware-acceleration-roofline-model-42ff.
+↪ The Roofline Model's analytical treatment, from the memory-bound slope to the ridge point, is developed in @sec-hardware-acceleration-roofline-model-42ff.
 :::
 
 Intensity is one column of a fuller profile. Persistent state, activation state, the axis along which the work parallelizes, and the iron-law term that dominates complete the comparison.
