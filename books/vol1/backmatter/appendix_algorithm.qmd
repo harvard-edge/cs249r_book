@@ -109,6 +109,7 @@ class GemmIntensityExample:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(h100_ridge > 150, f"H100 ridge point ({h100_ridge}) unexpectedly low.")
+    check(small_intensity < h100_ridge / 2, "Prose: well below the H100 ridge")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bytes_fp16_value_str = fmt_int(bytes_fp16, commas=False)
@@ -196,7 +197,7 @@ To see the trade-off concretely, consider a vocabulary embedding matrix with `{p
 
 *   **Dense (FP32)**: `{python} SparseEmbeddingExample.total_elements_str` parameters $\times$ `{python} SparseEmbeddingExample.bytes_fp32_value_str` bytes each = `{python} SparseEmbeddingExample.dense_gb_str`.
 *   **Sparse** (`{python} SparseEmbeddingExample.sparsity_pct_str` density): CSR stores roughly `{python} SparseEmbeddingExample.nonzeros_str` entries $\times$ (`{python} SparseEmbeddingExample.bytes_fp32_value_str`-byte value + `{python} SparseEmbeddingExample.bytes_int32_value_str`-byte column index), plus one row pointer per row and a final pointer, totaling ≈ `{python} SparseEmbeddingExample.sparse_mb_str`.
-*   **Result**: A `{python} SparseEmbeddingExample.reduction_factor_mult_str` reduction in memory footprint, fitting a model that would otherwise trigger an out-of-memory (OOM) error.
+*   **Result**: CSR reduces the matrix footprint by about `{python} SparseEmbeddingExample.reduction_factor_mult_str` and can prevent an out-of-memory (OOM) error when the matrix determines whether the model fits.
 
 The saving holds only at low density. Each stored nonzero carries its index, so at high density CSR occupies more memory than the dense tensor it replaces. @Sec-model-compression-sparse-break-even-7e4a finds that break-even density for pruned weights, and @sec-hardware-acceleration-nm-structured-sparsity-mechanics-9a71 shows the fixed pattern of two nonzeros in every four that an accelerator datapath decodes without a general index.
 
@@ -393,7 +394,7 @@ To see how these four components interact on a single accelerator, consider a co
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_int, fmt, fmt_ratio, check, sci_latex, fmt_math, fmt_display_math, fmt_percent, fmt_memory, fmt_memory_capacity
 from mlsysim.core.units import GiB, GB
-from mlsysim.physics import calc_activation_memory
+from mlsysim.physics import calc_activation_memory, KORTHIKANTI_PER_TOKEN_BYTES
 
 class GPT2TrainingMem:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -407,6 +408,7 @@ class GPT2TrainingMem:
     batch_large = 64
     seq_len = 1024
     optimizer_bytes_per_param = int((BYTES_ADAM_STATE + BYTES_FP32).to(byte).magnitude)  # FP32 master + momentum + variance
+    korthikanti_bytes = KORTHIKANTI_PER_TOKEN_BYTES  # Korthikanti et al. (2023): bytes per token per hidden unit per layer
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     weights_q = P * bf16 * byte
@@ -416,8 +418,9 @@ class GPT2TrainingMem:
     remaining_q = accel_q - model_state_q
 
     # Per-layer retained activation estimate excluding full S^2 attention-score storage:
-    # input(1d) + QKV(3d) + attn_out(1d) + FFN(4d) + output(1d) + norms/masks(2d)
-    act_factor = 12
+    # input(1d) + QKV(3d) + attn_out(1d) + FFN(4d) + output(1d) + two layer-norm inputs(2d)
+    act_terms = {"input": 1, "qkv": 3, "attn_out": 1, "ffn": 4, "output": 1, "layer_norm_inputs": 2}
+    act_factor = sum(act_terms.values())
     act_small_q = layers * act_factor * batch_small * seq_len * d * bf16 * byte
     total_small_q = model_state_q + act_small_q
 
@@ -429,11 +432,15 @@ class GPT2TrainingMem:
     full_max_batch = int((remaining_q / full_per_sample_q).to("").magnitude)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(act_factor == 12, f"Prose prints a factor of twelve and lists its terms, got {act_factor}.")
     check(model_state_q < accel_q, "Model state must fit on accelerator")
     check(total_small_q < accel_q, "Small batch must fit on the accelerator")
     check(act_large_q > remaining_q, "Large batch should exceed remaining capacity")
     check(batch_small < max_batch < batch_large, "Crossover batch must sit between the two examples")
     check(20 <= full_max_batch < 32, f"Full count must match the training chapter's resident limit (20-31), got {full_max_batch}.")
+    check(round(P / 1e9, 1) == 1.5, "Prose: GPT-2 (1.5B)")
+    check(act_large_q >= 1.25 * remaining_q, "Prose: activations well beyond remaining capacity")
+    check(full_max_batch == 23, "Prose: same resident batch limit as the training walkthrough")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     P_math = fmt_math(sci_latex(P, precision=1))  # LaTeX-safe: 1.5 \times 10^{9} (avoids 1.5e+09)
@@ -459,6 +466,7 @@ class GPT2TrainingMem:
     act_per_sample_gb_str = fmt_memory(act_per_sample_q, unit=GB, precision=1, commas=False, approx=True)
     max_batch_str = fmt(max_batch, precision=0, commas=False)
     full_max_batch_str = fmt(full_max_batch, precision=0, commas=False)
+    korthikanti_bytes_str = fmt(korthikanti_bytes, precision=0, commas=False)  # prose adds "bytes per token per hidden unit"
     accel_class_gb_str = fmt_memory_capacity(accel_q, unit=GiB, precision=0, commas=False)
     act_small_display_math = fmt_display_math(
         rf"{layers_str} \times {act_factor_str} \times {batch_small_str} \times {seq_len_str} \times "
@@ -479,11 +487,11 @@ class GPT2TrainingMem:
 
 **Activations (scale with batch)**:
 
-Per-layer retained activations for this quick estimate are approximately $12 \times \BatchSize\times \SequenceLength\times \HiddenDimension$ BF16 elements, or $12 \times \BatchSize\times \SequenceLength\times \HiddenDimension\times 2$ bytes, where $\BatchSize$ is batch size and $\SequenceLength$ is sequence length. The factor twelve accounts for the major intermediate tensors retained for backpropagation: input activations, QKV projections ($3\HiddenDimension$), attention output, FFN intermediate ($4\HiddenDimension$), and layer norm inputs. This estimate assumes the implementation does not retain the full $\BatchSize\times \AttentionHeadCount \times \SequenceLength^2$ attention-score tensor, as in recomputation- or tiled-attention-friendly accounting. With `{python} GPT2TrainingMem.layers_str` layers, batch size `{python} GPT2TrainingMem.batch_small_str`, and sequence length `{python} GPT2TrainingMem.seq_len_str`:
+Per-layer retained activations for this quick estimate are approximately $12 \times \BatchSize\times \SequenceLength\times \HiddenDimension$ BF16 elements, or $12 \times \BatchSize\times \SequenceLength\times \HiddenDimension\times 2$ bytes, where $\BatchSize$ is batch size and $\SequenceLength$ is sequence length. The factor twelve counts the major intermediate tensors retained for backpropagation, in units of $\HiddenDimension$ per token: the layer input (1), QKV projections (3), attention output (1), FFN intermediate (4), the layer output (1), and the two layer norm inputs (2). This estimate assumes the implementation does not retain the full $\BatchSize\times \AttentionHeadCount \times \SequenceLength^2$ attention-score tensor, as in recomputation- or tiled-attention-friendly accounting. With `{python} GPT2TrainingMem.layers_str` layers, batch size `{python} GPT2TrainingMem.batch_small_str`, and sequence length `{python} GPT2TrainingMem.seq_len_str`:
 
 `{python} GPT2TrainingMem.act_small_display_math`
 
-**Systems insight**: Total memory reaches `{python} GPT2TrainingMem.total_small_gb_str` under this activation-accounting convention, which fits on one `{python} GPT2TrainingMem.accel_gb_str` accelerator. Each additional sample adds `{python} GPT2TrainingMem.act_per_sample_gb_str` of activations, so under this quick estimate the remaining capacity fills near batch `{python} GPT2TrainingMem.max_batch_str`. At batch `{python} GPT2TrainingMem.batch_large_str`, activations grow to `{python} GPT2TrainingMem.act_large_gb_str`, well beyond it. The estimate omits smaller retained tensors such as dropout masks and softmax inputs. The full per-layer count of 34 bytes per token per hidden unit [@korthikanti2023activation] fills the same room near batch `{python} GPT2TrainingMem.full_max_batch_str`, the limit @sec-model-training-putting-together-gpt2-optimization-walkthrough-def7 works from. That crossover is the threshold where gradient checkpointing or another memory-saving method becomes necessary; its savings and recomputation overhead depend on checkpoint placement and implementation.
+**Systems insight**: Total memory reaches `{python} GPT2TrainingMem.total_small_gb_str` under this activation-accounting convention, which fits on one `{python} GPT2TrainingMem.accel_gb_str` accelerator. Each additional sample adds `{python} GPT2TrainingMem.act_per_sample_gb_str` of activations, so under this quick estimate the remaining capacity fills near batch `{python} GPT2TrainingMem.max_batch_str`. At batch `{python} GPT2TrainingMem.batch_large_str`, activations grow to `{python} GPT2TrainingMem.act_large_gb_str`, well beyond it. The estimate omits smaller retained tensors such as dropout masks and softmax inputs. With selective recomputation, the per-layer count of `{python} GPT2TrainingMem.korthikanti_bytes_str` bytes per token per hidden unit [@korthikanti2023activation] fills the same room near batch `{python} GPT2TrainingMem.full_max_batch_str`, the limit @sec-model-training-putting-together-gpt2-optimization-walkthrough-def7 works from. Beyond that batch size, further checkpointing or another memory-saving method is necessary. The savings and recomputation overhead depend on checkpoint placement and implementation.
 
 :::
 
@@ -540,6 +548,7 @@ class LogitOverflowExample:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # ln(FP32 max) is about 88.72 and ln(FP64 max) about 709.78.
     check(88.73 < logit_val < 709.78, f"Logit {logit_val} must overflow FP32 but not FP64")
+    check(round(logit_val) < 709.78, "Prose: displayed logit exponential fits FP64")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     logit_val_str = fmt(logit_val, precision=0, commas=False)
@@ -597,6 +606,10 @@ class LogSumExp:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(sum(softmax) - 1.0) < 1e-10, "Softmax must sum to 1")
     check(all(0 <= s <= 1 for s in softmax), "Softmax values must be in [0,1]")
+    check(len(z) == 3, "Prose: three-class classifier")
+    check(min(naive_exp) > (2 - 2**-23) * 2**127, "Prose: all naive exponentials overflow FP32")
+    check(a == round(a), "Prose: printed maximum equals the shift")
+    check(shifted[2] == 0, "Prose: third exponential equals its exact one-decimal display")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # fmt_math wraps in $...$ so prose needs no extra delimiters
@@ -961,6 +974,10 @@ class ChinchillaGpt3BudgetPair:
     check(gpt3_tokens < matched_tokens < chin_tokens, "Chinchilla used more tokens than the matched budget permits.")
     check(gpt3_params > chin_params, "Prose says GPT-3 is the larger model.")
     check(gpt3_tokens_per_param < chin_tokens_per_param, "Prose says GPT-3 is undertrained relative to Chinchilla.")
+    check(
+        gpt3_budget.magnitude == 6 * gpt3_params.to(param).magnitude * gpt3_tokens.to(count).magnitude,
+        "Prose: training budget equals six times parameters times tokens",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_str = fmt_params(gpt3_params, scale="B", scale_style="word", attributive=True)
@@ -1027,12 +1044,64 @@ $$ \DatasetSize^*(\Operations) = \left( \frac{\DataScalingExponent \DataScaleCoe
 
 ##### Empirical exponents and the $\DatasetSize/\Parameters\approx 20$ rule {.unnumbered}
 
+```{python}
+#| echo: false
+#| label: chinchilla-exponent-substitution
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CHINCHILLA EXPONENT SUBSTITUTION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-algorithm-chinchilla-derivation, "Empirical exponents"
+# │          paragraph and the display equation after it.
+# │
+# │ Goal:    Substitute the fitted exponents into the compute-optimal exponents.
+# │ Show:    beta/(alpha+beta) ~ 0.45 for parameters, alpha/(alpha+beta) ~ 0.55
+# │          for tokens, from the two-decimal alpha = 0.34 and beta = 0.28.
+# │ How:     Literature.Chinchilla.ParametricLossAlpha and ParametricLossBeta,
+# │          rounded to the two decimals the prose prints, then divided.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Literature
+from mlsysim.fmt import check, fmt, fmt_display_math
+
+class ChinchillaExponentSubstitution:
+    """Compute-optimal parameter and token exponents from the fitted loss exponents."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    alpha = round(Literature.Chinchilla.ParametricLossAlpha, 2)  # as printed: 0.34
+    beta = round(Literature.Chinchilla.ParametricLossBeta, 2)  # as printed: 0.28
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    params_exponent = beta / (alpha + beta)
+    tokens_exponent = alpha / (alpha + beta)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(alpha == 0.34 and beta == 0.28, f"Prose prints alpha ~ 0.34 and beta ~ 0.28, got {alpha} and {beta}.")
+    check(abs(params_exponent + tokens_exponent - 1) < 1e-12, "The two exponents must sum to one.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    exponents_display_math = fmt_display_math(
+        r" \frac{\DataScalingExponent}{\ParameterScalingExponent+ \DataScalingExponent} \approx "
+        + fmt(params_exponent, precision=2, commas=False)
+        + r", \qquad \frac{\ParameterScalingExponent}{\ParameterScalingExponent+ \DataScalingExponent} \approx "
+        + fmt(tokens_exponent, precision=2, commas=False)
+        + " "
+    )
+    # 2026-12-18 (Codex gate 13): the power law below repeated 0.45/0.55 by hand.
+    power_law_display_math = fmt_display_math(
+        r" \Parameters^*(\Operations) \propto \Operations^{"
+        + fmt(params_exponent, precision=2, commas=False)
+        + r"}, \qquad \DatasetSize^*(\Operations) \propto \Operations^{"
+        + fmt(tokens_exponent, precision=2, commas=False)
+        + "} "
+    )
+```
+
 Fitting the parametric loss surface to over 400 experimental runs, @hoffmann2022chinchilla estimated $\ParameterScalingExponent\approx 0.34$ and $\DataScalingExponent\approx 0.28$. Substituting these values gives exponents close to the paper's parametric-model result:
 
-$$ \frac{\DataScalingExponent}{\ParameterScalingExponent+ \DataScalingExponent} \approx 0.45, \qquad \frac{\ParameterScalingExponent}{\ParameterScalingExponent+ \DataScalingExponent} \approx 0.55 $$
+`{python} ChinchillaExponentSubstitution.exponents_display_math`
 
 Thus the parametric model predicts:
-$$ \Parameters^*(\Operations) \propto \Operations^{0.45}, \qquad \DatasetSize^*(\Operations) \propto \Operations^{0.55} $$
+
+`{python} ChinchillaExponentSubstitution.power_law_display_math`
 
 The paper's two direct empirical approaches report near-balanced exponents of $(0.50, 0.50)$ and $(0.49, 0.51)$, which motivate the common square-root shorthand. Under the parametric fit, however, $\DatasetSize^*/\Parameters^*$ grows slowly with compute rather than remaining strictly constant. Across the regime studied, the direct approaches give roughly 20 training tokens per parameter, a useful Chinchilla heuristic rather than a universal invariant; the parametric fit implies a higher ratio.
 

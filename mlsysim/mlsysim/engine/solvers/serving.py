@@ -1009,6 +1009,7 @@ class WeightStreamingModel(ForwardModel):
         precision: str = "fp16",
         efficiency: float = 0.5,
         phase: str = "decode",
+        compute_precision: Optional[str] = None,
     ) -> WeightStreamingResult:
         """Estimate layer-wise weight streaming time and on-device state capacity.
 
@@ -1030,6 +1031,11 @@ class WeightStreamingModel(ForwardModel):
             Compute utilization in (0, 1]; default 0.5.
         phase : str, optional
             'prefill' processes seq_len tokens; 'decode' processes one token.
+        compute_precision : str, optional
+            Registry rate key for the compute ceiling when it differs from the
+            storage format, e.g. ``"fp16_sparse"`` for a device that publishes
+            only a sparse rate. Default: ``precision`` (added 2026-12-17, SSOT
+            audit, so the ceiling is chosen explicitly instead of by fallback).
 
         Returns
         -------
@@ -1070,7 +1076,22 @@ class WeightStreamingModel(ForwardModel):
         True
         """
         precision, bpp = resolve_precision(precision)
-        peak_flops = hardware.peak_for_precision(precision)
+        if compute_precision is not None:
+            # An explicit ceiling must name a rate the device registers: no proxy,
+            # so a misspelled key fails instead of silently using another rate
+            # (final audit 2026-12-18).
+            peak_flops = hardware.peak_for_precision(compute_precision, strict=True)
+            if peak_flops is None:
+                raise ValueError(
+                    f"compute_precision={compute_precision!r} names no rate registered for {hardware.name}"
+                )
+        else:
+            peak_flops = hardware.peak_for_precision(precision)
+        # model_copy(update=...) skips the schema check, so a hand-built
+        # device can still carry a zero, negative or nonfinite rate
+        # (2026-12-18, Codex re-audit N11).
+        if not (math.isfinite(peak_flops.magnitude) and peak_flops.magnitude > 0):
+            raise ValueError(f"{hardware.name} has no finite positive compute rate ({peak_flops:~P})")
 
         if phase not in ("prefill", "decode"):
             raise ValueError("phase must be 'prefill' or 'decode'")
@@ -1088,7 +1109,12 @@ class WeightStreamingModel(ForwardModel):
         # to KV at these batch sizes, but not free.
         total_memory_required = (total_kv_bytes * 1.1).to("GB")
 
-        feasible = total_memory_required <= hardware.memory.capacity
+        # Compare whole byte counts (11 x KV <= 10 x capacity): rounding the
+        # requirement through decimal GB rejected a batch that exactly fills a
+        # binary capacity (CS-3 R1 batch 128 of 44 GiB; fixed 2026-12-18).
+        kv_bytes = total_kv_bytes.to("byte").magnitude
+        capacity_bytes = hardware.memory.capacity.to("byte").magnitude
+        feasible = 11 * round(kv_bytes) <= 10 * round(capacity_bytes)
         # Convert to dimensionless before reading the magnitude: GB / GiB left
         # unreduced overstated utilization by 2^30 / 10^9 = 7.4% (fixed 2026-09-15).
         utilization = (
@@ -1130,6 +1156,10 @@ class WeightStreamingModel(ForwardModel):
         # Each weight injection serves the entire prompt or one new token per request.
         tokens_per_request = seq_len if phase == "prefill" else 1
         linear_work_per_request = calc_transformer_decode_flops(layer_active_params, tokens_per_request)
+        if linear_work_per_request.magnitude <= 0:
+            raise ValueError(
+                f"{model.name} has no linear work per layer; the weight-streaming crossover needs positive parameters"
+            )
         layer_flops = linear_work_per_request * batch_size
         if phase == "prefill":
             # Causal attention counts half the full square; query heads govern
@@ -1152,6 +1182,15 @@ class WeightStreamingModel(ForwardModel):
 
         # 3. Linear-work crossover in requests per batch, before attention and dispatch.
         optimal_batch = (layer_injection_time * peak_flops * efficiency) / linear_work_per_request
+        # A finite but extreme rate (1e-320 or 1e308 TFLOP/s) still overflows
+        # these in float arithmetic; refuse it rather than report inf or crash
+        # (2026-12-18, Codex second re-audit F11).
+        derived = (layer_compute_time.m_as("ms"), optimal_batch.to_base_units().magnitude)
+        if not all(math.isfinite(v) for v in derived):
+            raise ValueError(
+                f"{hardware.name}'s compute rate {peak_flops:~P} overflows the weight-streaming model; "
+                "use a physically plausible rate"
+            )
         optimal_batch_int = max(1, int(optimal_batch.to_base_units().magnitude))
 
         # Short-circuit: if infeasible (SRAM overflow), report zero throughput

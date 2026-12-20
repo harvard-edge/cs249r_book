@@ -8,7 +8,6 @@ source hardware/model/fabric values from typed registries (``Hardware.*``,
 Usage:
     python3 generate_appendix_constants.py --verify
     python3 generate_appendix_constants.py --write interconnect
-    python3 generate_appendix_constants.py --refresh-yaml
 """
 
 from __future__ import annotations
@@ -42,7 +41,7 @@ INTERCONNECT_FIELDS: list[tuple[str, str]] = [
     ("INFINIBAND_HDR_BW", "Systems.Fabrics.InfiniBand_HDR.bandwidth"),
     ("INFINIBAND_NDR_BW", "Systems.Fabrics.InfiniBand_NDR.bandwidth"),
     ("INFINIBAND_XDR_BW", "Systems.Fabrics.InfiniBand_XDR.bandwidth"),
-    ("INFINIBAND_GXDR_BW", "Systems.Fabrics.InfiniBand_GXDR.bandwidth"),
+    ("INFINIBAND_GDR_BW", "Systems.Fabrics.InfiniBand_GDR.bandwidth"),
     ("PCIE_GEN4_BW", "Hardware.Cloud.A100.interconnect.bandwidth"),
     ("PCIE_GEN5_BW", "Hardware.Cloud.H100.interconnect.bandwidth"),
     ("NVME_SEQUENTIAL_BW", "Hardware.Tech.Storage.NvmeGen4.bandwidth"),
@@ -235,8 +234,8 @@ def _render_interconnect_cell() -> str:
         "```"
     )
 
-def _replace_cell_by_label(text: str, label: str, new_cell: str) -> str | None:
-    """Replace a single ```{python} cell identified by ``#| label: <label>``."""
+def _cell_bounds(text: str, label: str) -> tuple[int, int] | None:
+    """Return (start, end) of the ```{python} cell identified by ``#| label: <label>``."""
     label_pat = re.compile(rf"^#\|\s*label:\s*{re.escape(label)}\s*$", re.MULTILINE)
     match = label_pat.search(text)
     if not match:
@@ -248,7 +247,15 @@ def _replace_cell_by_label(text: str, label: str, new_cell: str) -> str | None:
     end = text.find("\n```", match.start())
     if end == -1:
         return None
-    end += len("\n```")
+    return start, end + len("\n```")
+
+
+def _replace_cell_by_label(text: str, label: str, new_cell: str) -> str | None:
+    """Replace a single ```{python} cell identified by ``#| label: <label>``."""
+    bounds = _cell_bounds(text, label)
+    if bounds is None:
+        return None
+    start, end = bounds
     return text[:start] + new_cell + text[end:]
 
 def write_interconnect() -> bool:
@@ -270,6 +277,21 @@ def write_interconnect() -> bool:
         return False
     if updated == text:
         print("InterconnectConstants cell unchanged")
+        return False
+    # 2026-12-17 (SSOT audit L1-18): the spec had fallen behind the hand-extended
+    # cell, so a write silently replaced 45 attributes with 26 and broke every
+    # inline reference to the rest. Refuse any write that drops an attribute.
+    attr_re = re.compile(r"^\s{4}([A-Za-z_][A-Za-z0-9_]*)\s*=", re.MULTILINE)
+    start, end = _cell_bounds(text, "appendix-interconnectconstants")
+    old_cell = text[start:end]
+    dropped = sorted(set(attr_re.findall(old_cell)) - set(attr_re.findall(new_cell)))
+    if dropped:
+        print(
+            f"ERROR: --write interconnect would drop {len(dropped)} attribute(s) the current "
+            f"cell defines ({', '.join(dropped[:8])}{', ...' if len(dropped) > 8 else ''}). "
+            "Add them to appendix_registry_specs.py first.",
+            file=sys.stderr,
+        )
         return False
     path.write_text(updated, encoding="utf-8")
     print(f"Wrote {path.name}: appendix-interconnectconstants")
@@ -296,23 +318,6 @@ def verify_interconnect_spec() -> list[str]:
             errors.append(f"{name}: {source} -> {exc}")
     return errors
 
-def refresh_yaml() -> int:
-    """Load ``refresh_mlsysim_constants_yamls.py`` from this directory and run its ``main()``.
-
-    Returns that script's exit code. The script rewrites the audit YAML
-    inventory files in place.
-    """
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "refresh_mlsysim_constants_yamls",
-        Path(__file__).parent / "refresh_mlsysim_constants_yamls.py",
-    )
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.main()
-
 def _check_ast_no_legacy_imports(cell: PythonCell) -> list[str]:
     """Flag ``from mlsysim.core.units import H100_*`` style imports in table cells."""
     issues: list[str] = []
@@ -330,15 +335,13 @@ def _check_ast_no_legacy_imports(cell: PythonCell) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point; returns the process exit code.
 
-    At least one of ``--verify``, ``--write interconnect`` or ``--refresh-yaml``
-    is required; with none, help is printed and 2 is returned.
+    At least one of ``--verify`` or ``--write interconnect`` is required; with none, help is printed and 2 is returned.
     ``--write interconnect`` first checks that every spec field resolves, then
     rewrites the vol1 cell, returning 1 on a spec error, a missing cell, or a
     cell that was already up to date. ``--verify`` reports spec errors, executes
     every appendix class cell, and warns on stderr about uppercase imports from
     ``mlsysim.core.units`` in ``*Constants`` cells (warnings do not affect the
-    exit code); any spec error or failed cell yields 1. ``--refresh-yaml`` runs
-    the YAML refresh and ignores its return code.
+    exit code); any spec error or failed cell yields 1.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -351,14 +354,9 @@ def main(argv: list[str] | None = None) -> int:
         choices=["interconnect"],
         help="Regenerate a spec-driven appendix cell",
     )
-    parser.add_argument(
-        "--refresh-yaml",
-        action="store_true",
-        help="Refresh binder/tools/audits/mlsysim_constants/*.yaml target_source fields",
-    )
     args = parser.parse_args(argv)
 
-    if not any([args.verify, args.write, args.refresh_yaml]):
+    if not any([args.verify, args.write]):
         parser.print_help()
         return 2
 
@@ -407,9 +405,6 @@ def main(argv: list[str] | None = None) -> int:
 
         if failed:
             exit_code = 1
-
-    if args.refresh_yaml:
-        refresh_yaml()
 
     return exit_code
 

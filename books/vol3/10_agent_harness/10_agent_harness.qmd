@@ -426,6 +426,8 @@ class BoundaryWait:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(60 * second < t_wait < 120 * second, "Boundary wait exceeds one minute")
+    check(call.floors.batch_size == 1, "Prose assumes a single-request decode floor")
+    check(call.floors.tp_size == 1, "Prose assumes a single-accelerator decode floor")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_dec_ms_str = fmt_time(t_dec, unit=ms, precision=3)
@@ -644,6 +646,7 @@ class EscrowByWorkload:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(l_repair > 5 and l_remed < 1, "Repair holds many; remediation holds under one")
     check(approval_share == max(t_diag, w_remed, t_apply) / ttm, "Approval is the largest mitigation term")
+    check(w_remed > max(t_diag, t_apply), "Prose gives approval the sole lead in mitigation time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     lam_repair_str, w_repair_str = fmt_int(lam_repair), fmt_int(w_repair)
@@ -790,6 +793,18 @@ class DrrShares:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(c_mnt > q_mnt, "A maintenance call must need credit carried over several rounds")
     check(call_ratio > 10 * (w_int / w_mnt), "Call ratio must far exceed the weight ratio")
+    check(in_mnt == 40_000, "Prose sets maintenance input at 40k")
+    check(in_int == 2_000, "Prose sets interactive input at 2k")
+    check(2 * compacted.classes["maintenance"]["input"] == in_mnt, "Prose halves maintenance input")
+    check(
+        {k: v["weight"] for k, v in compacted.classes.items()} == {k: v["weight"] for k, v in drr.classes.items()}, "Prose keeps both weights fixed"
+    )
+    check(rounds_mnt_half < rounds_mnt, "Prose predicts fewer credit rounds after compaction")
+    check(round(100 * share_int) == 75, "Alt assigns three quarters of charge to interactive")
+    check(round(100 * _r.charge_share["maintenance"]) == 25, "Alt assigns one quarter of charge to maintenance")
+    check(round(100 * calls_int / sum(_r.calls_per_round.values())) == 98, "Alt assigns interactive 98% of admissions")
+    check(compacted.quantum == q, "Compaction comparison holds the base quantum fixed")
+    check(compacted.classes["maintenance"]["output"] == out_mnt, "Compaction changes maintenance input alone")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     q_str = fmt_int(q)
@@ -935,7 +950,7 @@ When that turn's reserve step prices a model call, the proposed bounded liabilit
 
 $$\text{liability} = \InputTokenPrice\, \SequenceLength + \OutputTokenPrice\, \OutputLimit$$ {#eq-vol3-harness-liability}
 
-Here $\SequenceLength$ counts the whole prompt, unlike the uncached-only count used for settled charges in @sec-vol3-harness-metered-accounting. Pricing the prompt at full rate keeps the bound valid when an expected cache hit fails to materialize, and charging the whole allowance keeps it valid when the model generates up to its cap; settlement later replaces both worst cases with reported usage.
+Here $\SequenceLength$ counts the whole prompt, unlike the uncached count used for the full-rate portion of settled input charges in @sec-vol3-harness-metered-accounting. Pricing the prompt at full rate keeps the bound valid when an expected cache hit fails to materialize, and charging the whole allowance keeps it valid when the model generates up to its cap; settlement later replaces both worst cases with reported usage.
 
 Even when the unreserved balance remains strictly positive, it may prove insufficient to cover the maximum liability of the next operation. A naive spend check admits such a call on the basis of past settled invoices, only to exceed the budget ceiling once the provider bills the resulting tokens. While shrinking the requested maximum output tokens can lower the call's worst-case liability, this optimization succeeds only if prompt tokens and outstanding tool charges still fit within the margin. External paid tools that lack enforceable execution timeouts or bounded billing tiers cannot provide a finite liability ceiling either. Under a strict enforcement policy, the harness must either reject such open-ended tools outright, substitute bounded proxies, or explicitly declare an approximate threshold that tolerates financial overshoot. Enforcing a client-side network timeout does not provide an immutable cost ceiling because the remote provider may continue billing until its own worker processes finish.
 
@@ -992,6 +1007,10 @@ class Admission:
     check(n_in_max == _r.max_input_tokens, "The worked prices must buy a whole number of input tokens")
     check(adm.variant(input_tokens=n_in_max).result.admitted, "The last affordable token must fit")
     check(not adm.variant(input_tokens=n_in_max + 1).result.admitted, "One more token must exceed headroom")
+    check(k_out == 4096, "Prose assumes a 4096-token output cap")
+    check(round(spend_headroom, 2) == 0.92, "Alt labels spend_headroom as $0.92")
+    check(round(true_headroom, 2) == 0.12, "Alt labels true_headroom as $0.12")
+    check(round(liability, 2) == 0.21, "Alt labels liability as $0.21")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     c_max_str, actual_str = fmt_usd(c_max, precision=2), fmt_usd(actual, precision=2)
@@ -1098,6 +1117,7 @@ class HarnessBudget:
     check(rho_turns == max(rho_turns, rho_tokens, rho_wall, rho_dollars), "Largest current cached-case fraction is turns")
     check(rho_dollars_nocache > max(rho_turns, rho_tokens, rho_wall), "Largest current uncached-case fraction is dollars")
     check(max(rho_turns, rho_tokens, rho_wall, rho_dollars_nocache) < 1, "No scenario allowance is exhausted")
+    check(rho_turns > max(rho_tokens, rho_wall, rho_dollars), "Prose gives turns the sole lead with reuse")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Every display export is consumed below.
@@ -1122,7 +1142,7 @@ class HarnessBudget:
 
 **Problem**: The coding workload has completed `{python} HarnessBudget.turns_str` turns under hypothetical allowances of `{python} HarnessBudget.h_max_str` turns, `{python} HarnessBudget.n_max_m_str` million effective input-plus-output tokens, `{python} HarnessBudget.t_max_str` s elapsed, and `{python} HarnessBudget.c_max_usd_str`. The clock reads `{python} HarnessBudget.t_wall_str` s. Assume all usage is settled, no paid-tool charges, and prices of `{python} HarnessBudget.p_in_str` per million uncached input tokens, `{python} HarnessBudget.p_cache_str` per million cached input tokens, and `{python} HarnessBudget.p_out_str` per million output tokens. Which allowance has the largest current used fraction in the reuse and no-reuse cases?
 
-**Math**: With a base prompt of `{python} HarnessBudget.s_base_str` tokens, `{python} HarnessBudget.delta_str` tokens appended per turn, and `{python} HarnessBudget.k_out_str` output tokens per turn, @eq-vol3-trajectory-resend gives `{python} HarnessBudget.n_in_str` input tokens over the trajectory, `{python} HarnessBudget.n_total_str` with output. Under prefix reuse, every turn's earlier prefix is billed as cached input, `{python} HarnessBudget.n_cached_str` tokens, so the model charge is `{python} HarnessBudget.c_total_str`. Billed entirely as uncached input, the same tokens cost `{python} HarnessBudget.c_total_nocache_str`.
+**Math**: With a base prompt of `{python} HarnessBudget.s_base_str` tokens, `{python} HarnessBudget.delta_str` tokens appended per turn, and `{python} HarnessBudget.k_out_str` output tokens per turn, @eq-vol3-trajectory-resend gives `{python} HarnessBudget.n_in_str` input tokens over the trajectory, `{python} HarnessBudget.n_total_str` with output. Under prefix reuse, every turn's earlier prefix is billed as cached input, `{python} HarnessBudget.n_cached_str` tokens, so the model charge is `{python} HarnessBudget.c_total_str`. With all input billed at the uncached rate, the same trajectory costs `{python} HarnessBudget.c_total_nocache_str`.
 
 **Result**: With reuse, the trajectory has used `{python} HarnessBudget.rho_turns_pct_str` of its turns, `{python} HarnessBudget.rho_tokens_pct_str` of its tokens, `{python} HarnessBudget.rho_wall_pct_str` of its time, and `{python} HarnessBudget.rho_dollars_pct_str` of its dollars, so turns lead. Without reuse, dollars lead at `{python} HarnessBudget.rho_dollars_nocache_pct_str`.
 
@@ -1228,12 +1248,45 @@ class CeilingEvidence:
     _low, _mid, _high = _steps[0], _steps[len(_steps) // 2], _steps[-1]
     n_flat_after_50 = (lambda bm=by_model, hi=_high, md=_mid: sum(1 for v in bm.values() if v[hi] <= v[md]))()
     best_gain = (lambda bm=by_model, hi=_high, lo=_low: max(v[hi] - v[lo] for v in bm.values()))()
+    _over = [(sum(x > c["cap"] for x in c["accepted_calls"]), sum(x > c["cap"] for x in c["failed_calls"])) for c in configurations]
+    _full_ids = {r["instance_id"] for r in _traj_rows}
+    _task_sets = (lambda rows=_traj_rows, cs=configurations: [{r["instance_id"] for r in rows if r["submission"] == c["submission"]} for c in cs])()
+    _ranked = sorted(by_model.values(), key=lambda v: max(v.values()), reverse=True)
+    _top, _bottom = _ranked[0], _ranked[-1]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(longer_when_failed, "Prose says failed runs take more calls in every configuration")
     check(ok_halt_hi <= 0.11 and fail_halt_lo > 0.12, "Prose contrasts ~10% of accepted runs with more failed runs")
     check(n_flat_after_50 >= 3 and best_gain > 15, "Prose says several models stop gaining after 50 steps while one gains >15 pts")
     check(len(_same) == 2 and abs(_same[0] - _same[1]) >= 15, "Prose says two agents on the same model need different ceilings")
+    check(len(configurations) == 5, "Caption requires five submissions")
+    check(_task_sets.count(_full_ids) == 4, "Prose requires four complete task sets")
+    check((lambda full, sets: sum(ids < full for ids in sets))(_full_ids, _task_sets), "Caption requires one proper subset")
+    check(all(len(ids) == c["runs"] for ids, c in zip(_task_sets, configurations)), "Task counts require unique tasks within a submission")
+    check(any(2 * c["accepted"] > c["runs"] for c in configurations), "Prose requires an accepted majority somewhere")
+    check(any(0 < f / 2 <= a <= 2 * f for a, f in _over), "Prose requires comparable over-cap counts in at least one panel")
+    check(
+        len({c["model"] for c in configurations if "claude-4-sonnet" in c["submission"] or "claude_4_sonnet" in c["submission"]}) == 1,
+        "Compared submissions must report the same model",
+    )
+    check(_steps == [15, 50, 100], "Prose specifies the OSWorld step grid")
+    check(len(by_model) == 5, "Caption requires five complete model series")
+    check(sum(v[100] > v[50] for v in by_model.values()) == 2, "Caption requires 2 strict changes (>)")
+    check(sum(v[100] < v[50] for v in by_model.values()) == 3, "Caption requires 3 strict changes (<)")
+    check(round(_top[15]) == 43, "Alt gives top series 43% at 15 steps")
+    check(round(_top[100]) == 63, "Alt gives top series 63% at 100 steps")
+    check(
+        all(a[s] > b[s] for a, b in zip([_top] * len(_ranked), _ranked[1:]) for s in (15, 50, 100)), "Alt identifies a unique top series throughout"
+    )
+    check(round(_bottom[15]) == 9, "Alt gives bottom series 9% at 15 steps")
+    check(round(_bottom[100]) == 23, "Alt gives bottom series 23% at 100 steps")
+    check(
+        all(a[s] < b[s] for a, b in zip([_bottom] * len(_ranked), _ranked[:-1]) for s in (15, 50, 100)),
+        "Alt identifies a unique bottom series throughout",
+    )
+    check(_bottom[15] < _bottom[50] < _bottom[100], "Alt requires two increases for the lowest series")
+    check(all(v[15] < v[50] for v in _ranked[1:-1]), "Alt requires all middle curves to climb initially")
+    check(all(0 <= v[50] - v[100] <= 3 for v in _ranked[1:-1]), "Alt limits middle declines to a few points")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_tasks_str = fmt_int(n_tasks)
@@ -1253,7 +1306,7 @@ class CeilingEvidence:
 
 Baseline profiling of public repair-agent runs shows what such distributions look like. @Fig-vol3-model-calls-resolved-vs-failed plots the distribution of model calls per trajectory for five published agent configurations on a `{python} CeilingEvidence.n_tasks_str`-task repository-repair benchmark [@jimenez2024swebench] (four full runs and one `{python} CeilingEvidence.subsample_tasks_str`-task random subsample), split by whether the patch was accepted.
 
-::: {#fig-vol3-model-calls-resolved-vs-failed fig-env="figure" fig-pos="htb" fig-cap="**Model Calls in Accepted and Failed Runs**: Cumulative distribution of model calls per trajectory for five public agent configurations on the repository-repair benchmark (four `{python} CeilingEvidence.n_tasks_str`-task runs and one `{python} CeilingEvidence.subsample_tasks_str`-task subsample), accepted runs solid and failed runs dashed. The vertical line marks the accepted runs' `{python} CeilingEvidence.q_str`th percentile. The label gives the share of each group above that threshold. In each configuration a larger share of failed runs exceeds the threshold. Each agent recorded its own call counts in its @jimenez2024swebench submission." fig-alt="Five panels, one per agent configuration, each plotting the cumulative fraction of runs from 0 to 1 against model calls per trajectory. At the vertical gray line in each panel, the solid curve for accepted runs is above the dashed curve for failed runs. The label gives the percentage of each group beyond that call count."}
+::: {#fig-vol3-model-calls-resolved-vs-failed fig-env="figure" fig-pos="htb" fig-cap="**Model Calls in Accepted and Failed Runs**: Cumulative distribution of model calls per trajectory for five public agent configurations on the repository-repair benchmark (four `{python} CeilingEvidence.n_tasks_str`-task runs and one `{python} CeilingEvidence.subsample_tasks_str`-task subsample), accepted runs solid and failed runs dashed. The vertical line marks the accepted runs' `{python} CeilingEvidence.q_str`th percentile, with each panel reporting that call threshold and the share of each group above it. In each configuration a larger share of failed runs exceeds the threshold. Call counts come from the trajectory transcripts submitted to SWE-bench [@jimenez2024swebench]." fig-alt="Five panels, one per agent configuration, each plotting the cumulative fraction of runs from 0 to 1 against model calls per trajectory. At the vertical gray line in each panel, the solid curve for accepted runs is above the dashed curve for failed runs. Each panel prints the numeric call threshold beside the vertical line and reports the threshold and the percentage of each group beyond that call count below the panel."}
 
 ```{python}
 #| echo: false
@@ -1278,23 +1331,35 @@ book_style.set_book_style()
 plt = book_style.plt
 COLORS = book_style.COLORS
 configs = CeilingEvidence.configurations
-fig, axes = plt.subplots(2, 3, figsize=(6.2, 4.6), sharey=True)
+fig, axes = plt.subplots(2, 3, figsize=(6.2, 5.4), sharey=True)
 flat = axes.ravel()
 
 for ax, c in zip(flat[:5], configs):
     ok, bad, cap = np.array(c["accepted_calls"]), np.array(c["failed_calls"]), c["cap"]
+    cap_label = f"{round(cap, 1):g}"
     ax.plot(ok, np.arange(1, len(ok) + 1) / len(ok), color=COLORS["BlueLine"], lw=1.8, label="Accepted runs")
     ax.plot(bad, np.arange(1, len(bad) + 1) / len(bad), color=COLORS["RedLine"], lw=1.8, ls="--", label="Failed runs")
     ax.axvline(cap, color=COLORS["secondary"], lw=1.0, ls=":", label="90th-pct ceiling")
-    ax.text(
-        0.96,
-        0.06,
-        f"Halts {100 * c['failed_halted']:.0f}% failed\nvs. {100 * c['accepted_halted']:.0f}% accepted",
-        transform=ax.transAxes,
-        ha="right",
+    ax.annotate(
+        cap_label,
+        (cap, 0.0),
+        xytext=(3, 4),
+        textcoords="offset points",
+        ha="left",
         va="bottom",
         fontsize=9,
-        bbox=dict(fc="white", ec="none", pad=0.4, alpha=0.9),
+        color=COLORS["secondary"],
+    )
+    ax.text(
+        0.0,
+        -0.38,
+        f"Over cap ({cap_label} calls):\n{100 * c['failed_halted']:.0f}% failed, {100 * c['accepted_halted']:.0f}% accepted",
+        transform=ax.transAxes,
+        ha="left",
+        va="top",
+        fontsize=9,
+        color=COLORS["secondary"],
+        linespacing=1.25,
     )
     ax.set_title(f"{c['scaffold']}\n{c['model']}", fontsize=9, loc="left")
     ax.set_xlim(left=0)
@@ -1317,7 +1382,7 @@ flat[5].legend(
     fancybox=True,
     borderpad=0.6,
 )
-fig.tight_layout()
+fig.tight_layout(h_pad=1.6)
 plt.show()
 plt.close()
 ```
@@ -1429,6 +1494,8 @@ class InstructionHold:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.1 < p_break < 0.5, "A per-turn 99% instruction must fail a visible share of trajectories")
+    check(round(100 * p_hold) == 74, "Alt endpoint requires 74 percent")
+    check(turns == 30, "Alt endpoint requires 30 turns")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     turns_str = fmt_int(turns)

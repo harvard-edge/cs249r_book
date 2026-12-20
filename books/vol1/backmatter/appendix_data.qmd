@@ -83,6 +83,11 @@ class DataGravity:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_1tb_1g.to(second).magnitude - 8_000.0) < 1e-6, "1 TB at 1 Gbps should take 8,000 seconds")
     check(truck_total_time == 48 * hour, "Truck transfer example should total two days")
+    check(t_1pb_1g.to(day).magnitude >= 2 * DAYS_PER_MONTH, "Prose: the transfer takes multiple months")
+    check(bw_10g == 10 * Gbps, "Table: 10 Gbps (High-End WAN)")
+    check(bw_100g == 100 * Gbps, "Table: 100 Gbps (Direct Connect)")
+    check(vol_100tb == 100 * TB, "Table: 100 TB")
+    check(vol_1pb == 1 * PB, "Table: 1 PB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_1tb_1g_str = fmt_time(t_1tb_1g, hour, precision=1, commas=False, style="word")
@@ -154,6 +159,8 @@ class SerializationCost:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup == 10.0, f"Expected 10x speedup for Parquet over CSV, got {speedup}")
+    check(csv_cycles >= 10 * parquet_cycles, "Prose: an order of magnitude in CPU cost")
+    check(csv_cycles > proto_cycles > parquet_cycles, "Table: CSV High, Protobuf Medium, Parquet Low")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Categorical labels are non-numeric table values.
@@ -311,9 +318,15 @@ class DataAlgebra:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     waste_pct = (1 - (BYTES_INT32 / row_size_q).to("").magnitude) * 100
     join_network_q = 2 * join_table_q
+    display_row_bytes = (round(row_size_q.to(KB).magnitude) * KB).to(byte).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(waste_pct > 99, "Row-format waste should be >99%")
+    check(
+        display_row_bytes != 0 and round(waste_pct, 1) == round(100 * (1 - int_size_bytes / display_row_bytes), 1),
+        "Prose: waste matches the displayed row size",
+    )
+    check(round(join_network_q.to(TB).magnitude) == 2 * round(join_table_q.to(TB).magnitude), "Prose: both displayed tables cross the network")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     row_size_kb_str = fmt_memory(row_size_q, unit=KB, precision=0, commas=False)
@@ -488,6 +501,9 @@ class SamplingEstimation:
     check(chi2 > chi2_crit, "The paired example must resolve the drop")
     check(kws_n_half == 4 * kws_n or abs(kws_n_half - 4 * kws_n) <= 3, "Halving the width must quadruple the sample")
     check(740_000 <= ab_n <= 750_000, f"A/B sample size must match the ML operations scenario, got {ab_n:,}")
+    check(clip_duration == 1 * second, "Prose: one-second clips")
+    check(n_base_only > n_comp_only, "Prose: INT8 loses accuracy")
+    check(abs(net_drop_pp) < diff_half_pp / 2, "Prose: well inside the unpaired interval")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     z_str = fmt(z, precision=2, commas=False)
@@ -526,7 +542,7 @@ $$ \EstimatedAccuracy \pm \ConfidenceCriticalQuantile \sqrt{\frac{\EstimatedAccu
 
 at the confidence level $\ConfidenceCriticalQuantile$ encodes (`{python} SamplingEstimation.z_str` for `{python} SamplingEstimation.confidence_pct_str`). ResNet-50 at `{python} SamplingEstimation.resnet_top1_pct_str` top-1 on the `{python} SamplingEstimation.n_val_str`-image ImageNet validation set is therefore known only to within about `{python} SamplingEstimation.ci_half_pp_str`. Two models scored on independent samples of that size have a difference interval about $\sqrt{2}$ times wider, because the variances of the two estimates add, roughly `{python} SamplingEstimation.diff_half_pp_str`. A smaller accuracy gap between them cannot be resolved that way. @Sec-benchmarking-statistical-methodological-issues-7aa5 applies the interval to benchmark reports and shows why a single accuracy number without one is not a result.
 
-When the evaluation set has not yet been collected, solving @eq-appdx-data-rate-interval for $\EvaluationSampleCount$ gives the required **sample size for a rate**\index{Sample size!rate estimation}: the critical value squared, times $\EstimatedAccuracy(1-\EstimatedAccuracy)$, divided by the square of the target half-width. Because the half-width falls only as the square root of the count, halving it quadruples the labeling cost. A keyword spotter expected to detect `{python} SamplingEstimation.kws_detect_pct_str` of wake words needs `{python} SamplingEstimation.kws_n_str` labeled one-second clips to pin that rate within `{python} SamplingEstimation.kws_half_pp_str` (about `{python} SamplingEstimation.kws_audio_min_str` of audio). Reaching `{python} SamplingEstimation.kws_half_half_pp_str` takes `{python} SamplingEstimation.kws_n_half_str` clips (`{python} SamplingEstimation.kws_audio_half_h_str`). The count applies to every slice that must be certified separately. @Sec-responsible-engineering-predeployment-assessment-2324 multiplies it across demographic subgroups, where a rare group must be oversampled to reach the count at all. @Sec-data-selection-validating-reduced-dataset needs it per class, to confirm that a curated subset has not quietly lost accuracy on a rare class while holding aggregate accuracy. The interval and the sample-size formula both rest on the normal approximation, which holds only when a slice contains a reasonable number of both correct and incorrect examples. For a rate near 0 or 1 or a small slice, an exact binomial or Wilson interval is the safer report, and a slice with no observed failures calls for the zero-event bound used for false wakes in @sec-data-engineering-accepting-the-kws-pipeline.
+When the evaluation set has not yet been collected, solving @eq-appdx-data-rate-interval for $\EvaluationSampleCount$ gives the required **sample size for a rate**\index{Sample size!rate estimation}: the critical value squared, times $\EstimatedAccuracy(1-\EstimatedAccuracy)$, divided by the square of the target half-width. The half-width varies inversely with the square root of the count, so halving it quadruples the labeling cost at a constant cost per example. A keyword spotter expected to detect `{python} SamplingEstimation.kws_detect_pct_str` of wake words needs `{python} SamplingEstimation.kws_n_str` labeled one-second clips to pin that rate within `{python} SamplingEstimation.kws_half_pp_str` (about `{python} SamplingEstimation.kws_audio_min_str` of audio). Reaching `{python} SamplingEstimation.kws_half_half_pp_str` takes `{python} SamplingEstimation.kws_n_half_str` clips (`{python} SamplingEstimation.kws_audio_half_h_str`). The count applies to every slice that must be certified separately. @Sec-responsible-engineering-predeployment-assessment-2324 multiplies it across demographic subgroups, where a rare group must be oversampled to reach the count at all. @Sec-data-selection-validating-reduced-dataset needs it per class, to confirm that a curated subset has not quietly lost accuracy on a rare class while holding aggregate accuracy. The interval and the sample-size formula both rest on the normal approximation, which holds only when a slice contains a reasonable number of both correct and incorrect examples. For a rate near 0 or 1 or a small slice, an exact binomial or Wilson interval is the safer report, and a slice with no observed failures calls for the zero-event bound used for false wakes in @sec-data-engineering-accepting-the-kws-pipeline.
 
 When a baseline and a compressed model are scored on the same validation set, **McNemar's test**\index{McNemar's test!appendix refresher} sharpens the comparison because the examples both models get right or both get wrong cancel out. Only the discordant counts matter: $\BaselineOnlyCorrectCount$ examples that only the baseline gets right and $\CompressedOnlyCorrectCount$ that only the compressed model gets right. The test statistic is
 
@@ -588,6 +604,10 @@ class KLDrift:
     check(abs(kl_pq - 0.0458) < 0.001, f"KL(P_0 lVert P_t) drifted: {kl_pq:.4f}")
     check(abs(kl_qp - 0.0464) < 0.001, f"KL(P_t lVert P_0) drifted: {kl_qp:.4f}")
     check(abs(psi - 0.0922) < 0.001, f"PSI drifted: {psi:.4f}")
+    check(len(P0) == len(Pt) == 3, "Prose: three bins in both distributions")
+    check(math.isclose(sum(P0), 1.0), "Prose: Training distribution has unit mass")
+    check(math.isclose(sum(Pt), 1.0), "Prose: Serving distribution has unit mass")
+    check(round(kl_pq, 4) != round(kl_qp, 4), "Prose: displayed KL directions differ")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Internal interpolation helpers (no _str suffix — not exported to prose).
@@ -762,7 +782,7 @@ class PsiThreshold:
     psi_critical_str = fmt(psi_critical, precision=2, commas=False)
 ```
 
-**Systems insight**: Since $\PopulationStabilityScore =$ `{python} KLDrift.psi_str` $<$ `{python} PsiThreshold.psi_threshold_str`, this drift sits just below the conventional warning threshold and well short of the critical threshold of `{python} PsiThreshold.psi_critical_str` used in @sec-ml-operations. The right response is to keep the feature on the monitoring dashboard and look for corroborating drift signals rather than retraining from this statistic alone. The statistic is also cheap to collect on an always-on device, which can report three bin counters per interval instead of raw audio, so the check fits the power budget and raw recordings never need to leave the device.
+**Systems insight**: Since $\PopulationStabilityScore =$ `{python} KLDrift.psi_str` $<$ `{python} PsiThreshold.psi_threshold_str`, this drift sits just below the conventional warning threshold and well short of the critical threshold of `{python} PsiThreshold.psi_critical_str` used in @sec-ml-operations. The right response is to keep the feature on the monitoring dashboard and look for corroborating drift signals rather than retraining from this statistic alone. The statistic is also cheap to collect on an always-on device, which can report three bin counters per interval instead of raw audio, so raw recordings never need to leave the device.
 
 :::
 
@@ -774,7 +794,7 @@ KL divergence and PSI compare binned or categorical distributions. For a continu
 
 $$\KolmogorovSmirnovStatistic= \max_{\MonitoredFeatureLevel}|\TrainingEmpiricalCdf(\MonitoredFeatureLevel) - \ServingEmpiricalCdf(\MonitoredFeatureLevel)|.$$
 
-Its critical value shrinks with the square root of the sample sizes, so a large serving sample flags even a tiny shift as significant. Whether that shift matters is a separate question. @Sec-data-engineering-quality-validation-monitoring-498f works the test through with its critical value. While the KS statistic is a dimensionless probability gap, KL divergence and PSI rest on information theory\index{Information theory}, which supplies their units.
+When both samples grow by the same factor, the critical value falls by the square root of that factor, so even a tiny shift can become statistically significant. Whether that shift matters is a separate question. @Sec-data-engineering-quality-validation-monitoring-498f works the test through with its critical value. While the KS statistic is a dimensionless probability gap, KL divergence and PSI rest on information theory\index{Information theory}, which supplies their units.
 
 ### Information theory for systems {#sec-appdx-data-foundations-information-theory-systems-c033}
 

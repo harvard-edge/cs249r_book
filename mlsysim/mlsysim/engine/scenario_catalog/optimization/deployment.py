@@ -103,7 +103,7 @@ IllustrativeMemoryWall = _st.GrowthGapScenario(
 
 AlwaysOnObjectDetectorPhone = _st.BatteryBudgetScenario(
     name="An always-on object detector on a phone",
-    description="A background detector drawing 2 W continuously against a 15 Wh battery and a day.",
+    description="A background detector drawing 2 W continuously against an iPhone 15 Pro battery (12.7 Wh) and a day.",
     battery_energy=_Hardware.Mobile.iPhone15Pro.battery_capacity,
     power_draw=_ReferenceStats.MobilePower.ObjectDetector,
     required_runtime=Q_(24, "hour"),  # scenario assumption: a full day of use
@@ -129,6 +129,10 @@ MobileNetV2PhoneBatch1 = _st.SingleNodeInferenceScenario(
     description="Whole-phone energy over the batch-1 window (solver defaults).",
     workload=_Models.Vision.MobileNetV2,
     hardware=_Hardware.Mobile.iPhone15Pro,
+    precision="fp16",  # the solver default, stated so the substitution below names it
+    # The A17 Pro registers only its 35 TOPS INT8 rate; FP16 runs at that rate
+    # here, an upper bound on FP16 speed (2026-12-20, made explicit).
+    rate_substitution="int8",
 )
 
 
@@ -160,7 +164,7 @@ EnergyPerInferenceTiers = _st.EnergyPerInferenceScenario(
 
 RadioUploadVsMobileNetV2 = _st.OffloadEnergyScenario(
     name="Sending 1 MB by radio against one MobileNetV2 inference on the phone",
-    description="Wi-Fi/LTE transmission energy against the NPU alone and against the whole phone.",
+    description="5G transmission energy against the NPU alone and against the whole phone.",
     payload=Q_(1, "MB"),  # scenario assumption: one raw sensor payload
     transmit_energy_per_byte=_NetworkEnergy.Per5gMb,
     local_run=MobileNetV2PhoneBatch1,
@@ -173,6 +177,9 @@ SmartDoorbellFrame = _st.SingleNodeInferenceScenario(
     workload=SmartDoorbell.workload,
     hardware=SmartDoorbell.system,
     precision="fp16",
+    # The ESP32-S3 registers only its FP32 rate; 16-bit math runs at that rate
+    # (2026-12-20, made explicit).
+    rate_substitution="fp32",
 )
 
 

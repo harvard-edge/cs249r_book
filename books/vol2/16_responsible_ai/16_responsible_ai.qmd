@@ -490,11 +490,18 @@ class FairnessWorkedExample:
     fpr_b = _S.fpr("B")  # 0.20
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The bullets type the repaid/defaulted split of each approved group.
+    check(
+        (_S.groups["A"]["tp"], _S.groups["A"]["fp"], _S.groups["B"]["tp"], _S.groups["B"]["fp"]) == (40, 30, 30, 10),
+        "Prose: A approved 40 repaid, 30 defaulted; B 30 repaid, 10 defaulted",
+    )
     check(a_total == a_approved + a_rejected and b_total == b_approved + b_rejected, "Approved + rejected must equal each group's applicant total")
     check(
         abs(parity_gap - 0.30) < 0.005 and abs(tpr_gap - 0.29) < 0.005,
         f"Callout states a 0.30 parity gap and a 0.29 TPR gap favoring Group A; got {parity_gap:.3f} and {tpr_gap:.3f}",
     )
+    check((_S.groups["A"]["fn"], _S.groups["A"]["tn"]) == (5, 25), "Prose: group A rejected repayment and default counts")
+    check((_S.groups["B"]["fn"], _S.groups["B"]["tn"]) == (20, 40), "Prose: group B rejected repayment and default counts")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     parity_gap_str = fmt(parity_gap, precision=2, commas=False)
@@ -511,6 +518,16 @@ class FairnessWorkedExample:
     tpr_b_pct_str = fmt_percent(tpr_b, precision=0, commas=False, style='prose')
     fpr_a_pct_str = fmt_percent(round(fpr_a, 2), precision=0, commas=False, style='prose')
     fpr_b_pct_str = fmt_percent(round(fpr_b, 2), precision=0, commas=False, style='prose')
+    a_approved_str = fmt(a_approved, precision=0, commas=False)
+    a_rejected_str = fmt(a_rejected, precision=0, commas=False)
+    b_approved_str = fmt(b_approved, precision=0, commas=False)
+    b_rejected_str = fmt(b_rejected, precision=0, commas=False)
+    approval_a_math = fmt_math(
+        rf"\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \FirstComparedGroupLabel) = \frac{{{fmt(a_approved, precision=0, commas=False)}}}{{{fmt(a_total, precision=0, commas=False)}}} = {_approval_a}"
+    )
+    approval_b_math = fmt_math(
+        rf"\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \SecondComparedGroupLabel) = \frac{{{fmt(b_approved, precision=0, commas=False)}}}{{{fmt(b_total, precision=0, commas=False)}}} = {_approval_b}"
+    )
 ```
 
 ::: {#nbk-responsible-ai-calculating-fairness-metrics .callout-notebook title="Calculating fairness metrics"}
@@ -519,13 +536,13 @@ class FairnessWorkedExample:
 
 **Variables**:
 
-- Group A: 70 approved (40 repaid, 30 defaulted), 30 rejected.
-- Group B: 40 approved (30 repaid, 10 defaulted), 60 rejected.
+- Group A: `{python} FairnessWorkedExample.a_approved_str` approved (40 repaid, 30 defaulted), `{python} FairnessWorkedExample.a_rejected_str` rejected.
+- Group B: `{python} FairnessWorkedExample.b_approved_str` approved (30 repaid, 10 defaulted), `{python} FairnessWorkedExample.b_rejected_str` rejected.
 
 **Math**:
 
-1. **Group A approval rate**: $\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \FirstComparedGroupLabel) = \frac{70}{100} = 0.70$.
-2. **Group B approval rate**: $\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \SecondComparedGroupLabel) = \frac{40}{100} = 0.40$.
+1. **Group A approval rate**: `{python} FairnessWorkedExample.approval_a_math`.
+2. **Group B approval rate**: `{python} FairnessWorkedExample.approval_b_math`.
 3. **Parity gap**: `{python} FairnessWorkedExample.parity_gap_math` (`{python} FairnessWorkedExample.parity_gap_pp_attr_str` gap).
 
 **Systems insight**: Evaluating demographic parity exposes group approval rate disparities regardless of ground-truth repayment capability, requiring explicit metric selection during model threshold calibration.
@@ -646,7 +663,7 @@ Because the admissions conflict concerns hard decisions and the impossibility th
 
 The conflict persists as the classification threshold moves. In the synthetic two-group example of @fig-fairness-metric-disagreement, where the groups have unequal base rates, every threshold from 0.15 to 0.85 leaves at least one of demographic parity, equalized odds, and equal opportunity substantially violated. The exact pattern depends on the chosen score distributions. A threshold that reduces one measured gap need not minimize the others, so the policy must specify which criterion governs the decision and evaluate the remaining gaps.
 
-::: {#fig-fairness-metric-disagreement fig-env="figure" fig-pos="htb" fig-cap="**Fairness Metric Disagreement Across Thresholds**: Three fairness metrics on the [0, 1] scale—demographic parity (absolute selection-rate gap), equalized odds (average absolute odds difference, the mean of the absolute TPR and FPR gaps), and equal opportunity (absolute TPR gap)—computed on synthetic scores for two groups with differing base rates as the classification threshold varies over a nontrivial operating range. At every evaluated threshold, at least one metric is substantially violated, and different metrics dominate across different threshold ranges, illustrating practical trade-offs among selection-rate, error-rate, and opportunity criteria. Trivial always-positive or always-negative classifiers fall outside the evaluated range. The shaded region marks the largest of the three violations at each threshold." fig-alt="Line plot of demographic parity (solid), equalized odds via average absolute odds difference (dashed), and equal opportunity (dash-dot) violations against classification threshold from 0.15 to 0.85, all on the 0 to 1 scale. Demographic parity forms the upper boundary from 0.15 to about 0.58, equal opportunity forms the upper boundary above about 0.58, and equalized odds tracks below the outer envelope. A gray shaded area under the highest curve marks the largest violation at each threshold. A dotted horizontal line marks the lowest value of that envelope, an open circle at the left end labeled smallest worst-case gap sits on it, and a hatched band between zero and that line is labeled as a band the worst-case gap never falls into."}
+::: {#fig-fairness-metric-disagreement fig-env="figure" fig-pos="htb" fig-cap="**Fairness Metric Disagreement Across Thresholds**: Three fairness metrics on the [0, 1] scale—demographic parity (absolute selection-rate gap), equalized odds (average absolute odds difference, the mean of the absolute TPR and FPR gaps), and equal opportunity (absolute TPR gap)—computed on synthetic scores for two groups with differing base rates as the classification threshold varies over a nontrivial operating range. At every evaluated threshold, at least one metric is substantially violated, and different metrics dominate across different threshold ranges, illustrating practical trade-offs among selection-rate, error-rate, and opportunity criteria. Trivial always-positive or always-negative classifiers fall outside the evaluated range. The shaded region marks the largest of the three violations at each threshold." fig-alt="Line plot of demographic parity (solid), equalized odds via average absolute odds difference (dashed), and equal opportunity (dash-dot) violations against classification threshold from 0.15 to 0.85, all on the 0 to 1 scale. Demographic parity forms the upper boundary from 0.15 to about 0.59, equal opportunity forms the upper boundary above about 0.59, and equalized odds tracks below the outer envelope. A gray shaded area under the highest curve marks the largest violation at each threshold. A dotted horizontal line marks the lowest value of that envelope, an open circle at the left end labeled smallest worst-case gap sits on it, and a hatched band between zero and that line is labeled as a band the worst-case gap never falls into."}
 
 ```{python}
 #| echo: false
@@ -721,6 +738,12 @@ dp_arr = np.array(dp_diff)
 eo_arr = np.array(eo_diff)
 eqopp_arr = np.array(eqopp_diff)
 max_violation = np.maximum(np.maximum(dp_arr, eo_arr), eqopp_arr)
+
+# Threshold where equal opportunity overtakes demographic parity (fig-alt cites it;
+# registry pin keeps the alt text in step): linear interpolation at the sign change.
+_j = int(np.where(np.diff(np.sign(dp_arr - eqopp_arr)))[0][0])
+_d0, _d1 = dp_arr[_j] - eqopp_arr[_j], dp_arr[_j + 1] - eqopp_arr[_j + 1]
+dp_eqopp_crossover = float(thresholds[_j] + (thresholds[_j + 1] - thresholds[_j]) * _d0 / (_d0 - _d1))
 
 # Worst-case violation envelope: the largest of the three gaps at each threshold
 v_min = float(max_violation.min())
@@ -893,7 +916,7 @@ class FairnessMetricsTable:
     _delta_fpr = fmt(delta_fpr_display, precision=2, commas=False)
     aod_math = fmt_math(r"\tfrac{1}{2}[" + eod_str + " + " + _delta_fpr + "] = " + aod_str)
 ```
-Four point metrics turn the preceding fairness criteria into numbers an auditor can threshold. Each one equalizes a different quantity, so each exposes a different failure of the same classifier. On the running loan example (@tbl-responsible-ai-fairness-metrics), Group A is approved at `{python} FairnessMetricsTable.approval_a_str` and Group B at `{python} FairnessMetricsTable.approval_b_str`. Qualified-applicant true-positive rates are `{python} FairnessMetricsTable.tpr_a_str` and `{python} FairnessMetricsTable.tpr_b_str`, and unqualified-applicant false-positive rates are `{python} FairnessMetricsTable.fpr_a_str` and `{python} FairnessMetricsTable.fpr_b_str`.
+Four point metrics turn the preceding fairness criteria into numbers an auditor can threshold. Two compare approval rates by ratio and difference, while the others compare true-positive rates alone or together with false-positive rates. On the running loan example (@tbl-responsible-ai-fairness-metrics), Group A is approved at `{python} FairnessMetricsTable.approval_a_str` and Group B at `{python} FairnessMetricsTable.approval_b_str`. Qualified-applicant true-positive rates are `{python} FairnessMetricsTable.tpr_a_str` and `{python} FairnessMetricsTable.tpr_b_str`, and unqualified-applicant false-positive rates are `{python} FairnessMetricsTable.fpr_a_str` and `{python} FairnessMetricsTable.fpr_b_str`.
 
 | **Metric**                                                                                                                                                 | **Equalizes**                                       | **Formula** $(\FirstComparedGroupLabel, \SecondComparedGroupLabel)$                                                                                                                                      |                 **Loan value**                | **Choose it when**                                                                             |
 |:-----------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------:|:-----------------------------------------------------------------------------------------------|
@@ -961,6 +984,12 @@ class FairnessZTest:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(z > z_critical, "z must exceed the critical value to reject H0")
     check(z_small < z_critical, "the same gap on the small sample must not reach the critical value")
+    check(n_a == n_b == 100, "Prose: 100 per group")
+    check(p_a == 0.70, "Prose: First group approval 0.70")
+    check(p_b == 0.40, "Prose: Second group approval 0.40")
+    check(round(z_critical, 2) == 1.96, "Prose: 95 percent critical value 1.96")
+    check(math.erfc(abs(z) / math.sqrt(2)) < 0.001, "Prose: two-sided p below 0.001")
+    check(2 * n_small == 20, "Prose: 20 applications in the small example")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     z_str = fmt(z, precision=2, commas=False)
@@ -975,7 +1004,7 @@ class FairnessZTest:
 
 With `{python} FairnessZTest.z_math` (far exceeding critical value $\ConfidenceCriticalQuantile = 1.96$, the value the statistic exceeds in magnitude only 5 percent of the time when the null hypothesis holds), the test rejects $\StatisticalHypothesis_0$ and concludes the demographic parity violation is statistically significant at $\ObservedSignificanceLevel < 0.001$, where the p-value $\ObservedSignificanceLevel$ is the probability of a gap at least this large under $\StatisticalHypothesis_0$. A confidence interval reports the same evidence as a range of plausible gaps, the observed gap plus or minus the critical value times the gap's standard error, and it narrows only with the square root of the group sample sizes. For the loan example, the 95 percent interval on the `{python} FairnessZTest.gap_str` gap runs from `{python} FairnessZTest.ci_low_str` to `{python} FairnessZTest.ci_high_str`, whereas the same rates on `{python} FairnessZTest.n_small_str` applicants per group give only `{python} FairnessZTest.z_small_math`, below the critical value. A test of equal opportunity compares true positive rates across groups among applicants with $\TrueOutcome=1$. Equalized odds also requires comparing false positive rates among applicants with $\TrueOutcome=0$.
 
-Statistical significance does not establish the severity or acceptability of a disparity. Even a small rate difference can affect many people at fleet scale; the decision depends on the consequences and approved criteria as well as magnitude. Conversely, as the `{python} FairnessZTest.n_small_str`-applicant case shows, large disparities in small samples may not reach statistical significance but still warrant investigation or intervention. A significant gap also says nothing about its cause, the question that @sec-responsible-ai-causal-fairness addresses.
+Statistical significance does not establish the severity or acceptability of a disparity. Even a small rate difference can affect many people at fleet scale; the decision depends on the consequences and approved criteria as well as magnitude. Conversely, as the case with `{python} FairnessZTest.n_small_str` applicants per group shows, large disparities in small samples may not reach statistical significance but still warrant investigation or intervention. A significant gap also says nothing about its cause, the question that @sec-responsible-ai-causal-fairness addresses.
 
 #### Intersectional fairness {#sec-responsible-ai-intersectional-fairness-af99}
 
@@ -1004,6 +1033,8 @@ class GenderShadesIntersection:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(30 < gap_pp < 40, f"Gender Shades IBM light-male vs dark-female gap should be about 34 points, got {gap_pp:.1f}")
+    check(round(light_male_pct, 1) == 99.7, "Prose: light_male_pct 99.7")
+    check(round(dark_female_pct, 1) == 65.3, "Prose: dark_female_pct 65.3")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     light_male_pct_str = fmt_percent(light_male_pct / 100, precision=1, commas=False, style='prose')
@@ -1056,12 +1087,45 @@ class GenderShadesReaudit:
     facepp_before, facepp_after = _df(rows, "Face++", "may2017"), _df(rows, "Face++", "aug2018")
     msft_before, msft_after = _df(rows, "Microsoft", "may2017"), _df(rows, "Microsoft", "aug2018")
     amazon_after, kairos_after = _df(rows, "Amazon", "aug2018"), _df(rows, "Kairos", "aug2018")
+    _audit = {(r["company"], r["subgroup"]): r for r in rows}
+    _paired = [r for r in rows if r["target"]]
+    _controls = [r for r in rows if not r["target"]]
+    _drops = {(r["company"], r["subgroup"]): r["error_may2017_pct"] - r["error_aug2018_pct"] for r in rows if r["error_may2017_pct"] is not None}
+    _others = [r["error_aug2018_pct"] for r in _controls if r["subgroup"] != "darker female"]
+    _source = viz.load_series("vol2/16_responsible_ai/data/gender_shades_audit.csv").provenance["source"]
+    _by_company = [
+        (_drops[c, "darker female"], _drops[c, "darker male"], _drops[c, "lighter female"], _drops[c, "lighter male"])
+        for c, _drops in zip(("IBM", "Face++", "Microsoft"), [_drops] * 3)
+    ]
+    _other_pairs = [r for r in _paired if r["subgroup"] != "darker female"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs((100 - ibm_df_acc_ref) - ibm_before) < 0.05, "Series IBM darker-female error must match the registry accuracy.")
     check(abs(facepp_df_err_ref - facepp_before) < 0.05, "Series Face++ darker-female error must match the registry.")
     check(ibm_after < ibm_before and facepp_after < facepp_before and msft_after < msft_before, "Prose says every named company improved.")
     check(min(amazon_after, kairos_after) > max(facepp_after, msft_after), "Prose says unnamed companies trailed the improved ones.")
+    check("April-May 2017" in _source, "Prose: original spring 2017 audit")
+    check("August 2018" in _source, "Prose: August 2018 re-audit")
+    check(
+        len(rows) == len(_audit) == 5 * 4 == len({r["company"] for r in rows}) * 4 == len({r["subgroup"] for r in rows}) * 5,
+        "Prose: five companies by four subgroups",
+    )
+    check({r["company"] for r in _paired} == {"IBM", "Microsoft", "Face++"}, "Prose: three original companies")
+    check(all(r["error_may2017_pct"] is None for r in _controls), "Prose: controls first measured in 2018")
+    check(all(d > max(rest) for d, *rest in _by_company), "Prose: largest reduction within each company for darker women")
+    check(round(ibm_after, 1) == 17.0, "Prose: ibm_after 17.0")
+    check(round(facepp_after, 1) == 4.1, "Prose: facepp_after 4.1")
+    check(round(msft_before, 1) == 20.8, "Prose: msft_before 20.8")
+    check(round(msft_after, 1) == 1.5, "Prose: msft_after 1.5")
+    check(round(amazon_after, 1) == 31.4, "Prose: amazon_after 31.4")
+    check(round(kairos_after, 1) == 22.5, "Prose: kairos_after 22.5")
+    check(round(_err(rows, "Face++", "darker male", "may2017"), 1) == 0.7, "Prose: Face++ darker men may2017 0.7")
+    check(round(_err(rows, "Face++", "darker male", "aug2018"), 1) == 1.3, "Prose: Face++ darker men aug2018 1.3")
+    check(round(max(_others)) == 7, "Prose: control subgroup maximum about seven")
+    check(
+        sum(r["error_aug2018_pct"] < 1 and r["error_aug2018_pct"] < r["error_may2017_pct"] for r in _other_pairs) > len(_other_pairs) / 2,
+        "Prose: majority of other paired errors fall to less than one percent",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ibm_before_str, ibm_after_str = fmt(ibm_before, precision=1), fmt(ibm_after, precision=1)
@@ -1072,7 +1136,7 @@ class GenderShadesReaudit:
 
 Errors fell after the disparity was published, although the evidence shows an association rather than a controlled effect. In August 2018, about six months after the Gender Shades results were published, @raji2019 repeated the audit on the same benchmark. Each of the three companies that had been named had reduced its error on darker-skinned women: IBM from `{python} GenderShadesReaudit.ibm_before_str` to `{python} GenderShadesReaudit.ibm_after_str` percent, Face++ from `{python} GenderShadesReaudit.facepp_before_str` to `{python} GenderShadesReaudit.facepp_after_str`, and Microsoft from `{python} GenderShadesReaudit.msft_before_str` to `{python} GenderShadesReaudit.msft_after_str` (@fig-gender-shades-audit). Two systems the original audit had not named, from Amazon and Kairos, measured for the first time in 2018, misclassified `{python} GenderShadesReaudit.amazon_after_str` and `{python} GenderShadesReaudit.kairos_after_str` percent of darker-skinned women, comparable to the named systems' 2017 levels. The result still suggests that a specific, published intersectional audit can act as an operational lever as well as a measurement.
 
-::: {#fig-gender-shades-audit fig-env="figure" fig-pos="htb" fig-cap="**Audit and Re-audit**: Gender-classification error by skin-type and gender subgroup on the Pilot Parliaments Benchmark, for the three systems named in the 2018 Gender Shades audit (measured in spring 2017, red) and in an August 2018 re-audit (blue), and for two systems first measured in the re-audit (blue only). Errors fell most for the darker-skinned women the audit had highlighted. Data from @buolamwini2018gender (Table 4) and @raji2019 (Table 1)." fig-alt="Dumbbell chart with five company groups of four subgroup rows each, error rate from 0 to about 35 percent. For IBM, Face++, and Microsoft, red dots mark 2017 errors and blue dots 2018 errors joined by gray bars: darker-skinned women fall from 34.7 to 17.0 percent for IBM, 34.5 to 4.1 for Face++, and 20.8 to 1.5 for Microsoft, and most other subgroups fall to near zero, although Face++ error for darker-skinned men rises from 0.7 to 1.3 percent. Amazon and Kairos show only 2018 values, with darker-skinned women at 31.4 and 22.5 percent and other subgroups below about 7 percent."}
+::: {#fig-gender-shades-audit fig-env="figure" fig-pos="htb" fig-cap="**Audit and Re-audit**: Gender-classification error by skin-type and gender subgroup on the Pilot Parliaments Benchmark, for the three systems named in the 2018 Gender Shades audit (measured in spring 2017, red) and in an August 2018 re-audit (blue), and for two systems first measured in the re-audit (blue only). Errors fell most for the darker-skinned women the audit had highlighted. Data from @buolamwini2018gender (Table 4) and @raji2019 (Table 1)." fig-alt="Dumbbell chart with five company groups of four subgroup rows each, error rate from 0 to about 35 percent. For IBM, Face++, and Microsoft, red dots mark 2017 errors and blue dots 2018 errors joined by gray bars: darker-skinned women fall from 34.7 to 17.0 percent for IBM, 34.5 to 4.1 for Face++, and 20.8 to 1.5 for Microsoft, and most other subgroups fall to near zero, although Face++ error for darker-skinned men rises from 0.7 to 1.3 percent. Amazon and Kairos show only 2018 values, with darker-skinned women at 31.4 and 22.5 percent and other subgroups at up to about 7 percent."}
 
 ```{python}
 #| echo: false
@@ -1167,6 +1231,11 @@ class ConfusionMatrixAudit:
     tpr_gap = round(tpr_a, 3) - tpr_b  # 0.338
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The bullets type each group's confusion counts in math.
+    check(
+        _S.groups["A"] == {"tp": 450, "fp": 50, "fn": 30, "tn": 470} and _S.groups["B"] == {"tp": 180, "fp": 70, "fn": 120, "tn": 630},
+        "Prose: TP/FP/FN/TN 450/50/30/470 (A) and 180/70/120/630 (B)",
+    )
     check(a_n == b_n, "Both groups must hold the same number of records")
     check(four_fifths < four_fifths_rule, "Flag-rate ratio must match the illustrative disparity")
 
@@ -1184,6 +1253,8 @@ class ConfusionMatrixAudit:
     tpr_a_math = fmt_math(f"{a_tp} / ({a_tp}+{a_fn}) = " + _tpr_a)
     tpr_b_math = fmt_math(f"{b_tp} / ({b_tp}+{b_fn}) = " + _tpr_b)
     tpr_gap_str = fmt(tpr_gap, precision=3, commas=False)
+    a_n_math = fmt_math(rf"\AuditGroupRecordCount={a_n}")
+    b_n_math = fmt_math(rf"\AuditGroupRecordCount={b_n}")
 ```
 
 ::: {#nbk-responsible-ai-auditing-confusion-matrix .callout-notebook title="Auditing a confusion matrix"}
@@ -1192,8 +1263,8 @@ class ConfusionMatrixAudit:
 
 **Variables**:
 
-- **Group A (majority)**: $\text{TP}=450$, $\text{FP}=50$, $\text{FN}=30$, $\text{TN}=470$ ($\AuditGroupRecordCount=1000$).
-- **Group B (minority)**: $\text{TP}=180$, $\text{FP}=70$, $\text{FN}=120$, $\text{TN}=630$ ($\AuditGroupRecordCount=1000$).
+- **Group A (majority)**: $\text{TP}=450$, $\text{FP}=50$, $\text{FN}=30$, $\text{TN}=470$ (`{python} ConfusionMatrixAudit.a_n_math`).
+- **Group B (minority)**: $\text{TP}=180$, $\text{FP}=70$, $\text{FN}=120$, $\text{TN}=630$ (`{python} ConfusionMatrixAudit.b_n_math`).
 
 **Math**:
 
@@ -1255,6 +1326,7 @@ class FairnessGapCalc:
     check(tpr_gap == 30, f"TPR gap: {tpr_gap}")
     check(fpr_gap == 0, f"FPR gap: {fpr_gap}")
     check(ppv_gap == 7, f"PPV gap: {ppv_gap}")
+    check(a_fpr_frac == b_fpr_frac == 0.20, "Prose: both false positive rates exactly 20 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     approval_gap_pp_str = fmt_pp(approval_gap, precision=0, style="symbol")
@@ -1319,12 +1391,6 @@ For equalized odds, both true positive and false positive rate constraints must 
 
 Threshold adjustment still requires evaluating the other criteria. When base rates differ (that is, $\Pr(\TrueOutcome=1 \mid \ProtectedGroupMembership=\FirstComparedGroupLabel) \neq \Pr(\TrueOutcome=1 \mid \ProtectedGroupMembership=\SecondComparedGroupLabel)$), calibration and error-rate constraints can conflict under the conditions discussed earlier. The effect of a particular threshold policy must be measured on the joint score and label distribution; a base-rate difference alone does not determine its accuracy cost.
 
-::: {.column-margin}
-![](images/svg/responsible_ai_fairness_tax.svg){width="100%" fig-alt="Two slope panels separated by a thin rule and drawn at the same scale, comparing a base policy with a parity policy. Top panel, labeled approval: a thin light-gray line labeled A stays flat at 80 percent while a heavy dark line labeled B rises from 60 to 80 percent. Bottom panel, labeled acc.: a dark line falls from 85 to 81 percent."}
-
-*Lifting Group B's approval rate to parity costs 4 points of accuracy.*
-:::
-
 ```{python}
 #| echo: false
 #| label: fairness-tax-calc
@@ -1332,6 +1398,7 @@ Threshold adjustment still requires evaluating the other criteria. When base rat
 # │ THE FAIRNESS TAX
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-responsible-ai-threshold-setting-fairness-tradeoffs-89fc
+# │          and the fairness-tax margin figure caption above the notebook.
 # │
 # │ Goal: Quantify the unweighted classification accuracy loss from enforcing
 # │       demographic parity on a calibrated credit-scoring model.
@@ -1341,7 +1408,7 @@ Threshold adjustment still requires evaluating the other criteria. When base rat
 # │ How: Compute exact accuracy delta = w_B * delta_approval_B * (1 - 2 * d_new).
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_percent, fmt_pp
+from mlsysim.fmt import check, fmt, fmt_percent, fmt_pp
 
 class FairnessTaxAnalysis:
     """Quantify the cost of algorithmic fairness constraints."""
@@ -1380,11 +1447,16 @@ class FairnessTaxAnalysis:
     )
     check(abs(acc_constrained - _S.constrained_accuracy) < 1e-9, "Derived parity accuracy must match scenario")
     check(abs(fairness_tax - 4.0) < 0.01, f"Expected 4.0 pp fairness tax, got {fairness_tax}")
+    check(round(group_a_approval_pct) == 80, "Prose: group_a_approval_pct 80 percent")
+    check(round(group_b_approval_unconstrained_pct) == 60, "Prose: group_b_approval_unconstrained_pct 60 percent")
+    check(round(acc_baseline) == 85, "Prose: acc_baseline 85 percent")
+    check(round(acc_constrained) == 81, "Prose: acc_constrained 81 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     acc_unconstrained_pct_str = fmt_percent(round(acc_baseline) / 100, precision=0, commas=False, style='prose')
     acc_parity_pct_str = fmt_percent(round(acc_constrained) / 100, precision=0, commas=False, style='prose')
     fairness_tax_pp_str = fmt_pp(fairness_tax, precision=0, commas=False)
+    fairness_tax_points_str = fmt_int(round(fairness_tax), commas=False)  # caption: "N points"
     fairness_tax_relative_pct_str = fmt_percent(fairness_tax_relative / 100, precision=1, commas=False, style='prose')
     group_a_share_pct_str = fmt_percent(group_a_share, precision=0, commas=False, style='prose')
     group_b_share_pct_str = fmt_percent(group_b_share, precision=0, commas=False, style='prose')
@@ -1399,6 +1471,12 @@ class FairnessTaxAnalysis:
     flipped_slice_repay_pct_str = fmt_percent(flipped_slice_repay_rate, precision=0, commas=False, style='prose')
     delta_acc_b_drop_pp_str = fmt_pp(abs(delta_acc_b_pp), precision=0, commas=False)
 ```
+
+::: {.column-margin}
+![](images/svg/responsible_ai_fairness_tax.svg){width="100%" fig-alt="Two slope panels separated by a thin rule and drawn at the same scale, comparing a base policy with a parity policy. Top panel, labeled approval: a thin light-gray line labeled A stays flat at 80 percent while a heavy dark line labeled B rises from 60 to 80 percent. Bottom panel, labeled acc.: a dark line falls from 85 to 81 percent."}
+
+*Lifting Group B's approval rate to parity costs `{python} FairnessTaxAnalysis.fairness_tax_points_str` points of accuracy.*
+:::
 
 The accuracy cost of a threshold policy becomes concrete on a separate credit model, distinct from the running loan example. Its score is a predicted default probability, so a lower score favors approval and each cutoff admits applicants below it. The scenario enforces demographic parity, the preceding demographic-parity threshold equation, and prices the accuracy that enforcement costs.
 
@@ -1416,7 +1494,7 @@ Under unweighted classification accuracy on calibrated default probabilities, th
     *   Total accuracy: `{python} FairnessTaxAnalysis.acc_unconstrained_pct_str`.
 2.  **Constrained (parity)**: Holding Group A's rate fixed, approve Group B at the `{python} FairnessTaxAnalysis.group_a_approval_pct_str` rate.
     *   New threshold for Group B: approve predicted default probability below `{python} FairnessTaxAnalysis.default_prob_threshold_parity_pct_str`.
-    *   That change flips the additional `{python} FairnessTaxAnalysis.flipped_share_b_pct_str` slice of Group B applicants (with predicted default probability between `{python} FairnessTaxAnalysis.default_prob_threshold_pct_str` and `{python} FairnessTaxAnalysis.default_prob_threshold_parity_pct_str`) from reject to approve. Because that slice averages a `{python} FairnessTaxAnalysis.flipped_slice_default_pct_str` default rate, each flipped decision replaces a `{python} FairnessTaxAnalysis.flipped_slice_default_pct_str` accurate rejection with a `{python} FairnessTaxAnalysis.flipped_slice_repay_pct_str` accurate approval, reducing Group B accuracy by `{python} FairnessTaxAnalysis.delta_acc_b_drop_pp_str`.
+    *   That change flips the additional `{python} FairnessTaxAnalysis.flipped_share_b_pct_str` slice of Group B applicants (with predicted default probability between `{python} FairnessTaxAnalysis.default_prob_threshold_pct_str` and `{python} FairnessTaxAnalysis.default_prob_threshold_parity_pct_str`) from reject to approve. Because that slice averages a `{python} FairnessTaxAnalysis.flipped_slice_default_pct_str` default rate, accuracy on that slice falls from `{python} FairnessTaxAnalysis.flipped_slice_default_pct_str` to `{python} FairnessTaxAnalysis.flipped_slice_repay_pct_str`, reducing Group B accuracy by `{python} FairnessTaxAnalysis.delta_acc_b_drop_pp_str`.
     *   Weighted by Group B's `{python} FairnessTaxAnalysis.group_b_share_pct_str` share of applicants, total accuracy drops by `{python} FairnessTaxAnalysis.fairness_tax_pp_str` to `{python} FairnessTaxAnalysis.acc_parity_pct_str`.
 
 **Systems insight**: This parity policy cost `{python} FairnessTaxAnalysis.fairness_tax_pp_str` of accuracy (about a `{python} FairnessTaxAnalysis.fairness_tax_relative_pct_str` relative accuracy drop in this credit-scoring scenario). The drop is the fairness cost of this scenario, not a universal property of fairness constraints. Accuracy still measures prediction against the specified default labels; whether those labels capture the legitimate lending objective, or whether cost-sensitive profit rather than unweighted accuracy governs the cutoff, is a separate question. Engineers must report the predictive trade-off while making the target, group weights, and policy assumptions explicit.
@@ -1813,22 +1891,13 @@ class RealTimeFairnessMonitor:
 
 This simplified pattern separates metric availability from metric values, because an unavailable comparison is not a zero disparity. A production monitor must also enforce required group coverage, sample-size policies, and freshness before interpreting a result. The overhead ranges summarized in @tbl-responsible-ai-overhead explain why fairness monitoring, privacy transformations, and explanation generation need explicit capacity budgets. Request metadata collection may be synchronous, while metric aggregation, delayed-label analysis, and explanation generation can run asynchronously under their own freshness requirements. These overheads must be balanced against reliability and compliance requirements when designing production systems.
 
-::: {.column-margin}
-```{=latex}
-\vspace*{-5mm}
-```
-![](images/svg/responsible_ai_monitoring_scale.svg){width="100%" fig-alt="A grid of 150 small gray squares labeled 150 metrics times 5 percent. Seven and a half squares are red, labeled about 7.5 false alerts per interval."}
-
-*At a 5 percent false-alarm rate, 150 metrics raise about 7.5 spurious alerts per interval.*
-:::
-
 ```{python}
 #| echo: false
 #| label: monitoring-scale-calc
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ RESPONSIBLE-AI MONITORING AT FLEET SCALE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: The monitoring-scale paragraph immediately below
+# │ Context: The monitoring-scale margin figure caption and paragraph below
 # │          (@sec-responsible-ai-realtime-fairness-monitoring-architecture-15ee).
 # │ Goal:    Size the data-engineering load of fleet-scale fairness monitoring.
 # │ Show:    Daily inferences (864 million), tracked metrics (150), sampled
@@ -1877,6 +1946,15 @@ class MonitoringScale:
     sampling_pct_str = fmt_percent(sampling_rate, precision=0, commas=False, style='prose')
     false_alarm_pct_str = fmt_percent(false_alarm_rate, precision=0, commas=False, style='prose')
 ```
+
+::: {.column-margin}
+```{=latex}
+\vspace*{-5mm}
+```
+![](images/svg/responsible_ai_monitoring_scale.svg){width="100%" fig-alt="A grid of 150 small gray squares labeled 150 metrics times 5 percent. Seven and a half squares are red, labeled about 7.5 false alerts per interval."}
+
+*At a 5 percent false-alarm rate, `{python} MonitoringScale.metrics_str` metrics raise about `{python} MonitoringScale.alerts_str` spurious alerts per interval.*
+:::
 
 At the scale of a global production fleet, fairness monitoring becomes a substantial data engineering challenge. This sizing scenario assumes roughly `{python} MonitoringScale.inferences_str` inferences per day at `{python} MonitoringScale.qps_str` queries/s across `{python} MonitoringScale.groups_str` demographic subgroups, with `{python} MonitoringScale.metrics_str` metrics (false positive rate, true positive rate, and calibration error for each of the `{python} MonitoringScale.groups_str` groups). A `{python} MonitoringScale.sampling_pct_str` sampling rate yields `{python} MonitoringScale.events_str` monitoring events daily. At an assumed `{python} MonitoringScale.bytes_per_record_str` bytes per record, those events require approximately `{python} MonitoringScale.storage_gb_str` per day before additional audit records or storage overhead. Actual record contents and retention follow the approved measurement and privacy requirements; outcome-dependent metrics also require labels that may arrive later. The monitoring infrastructure itself must therefore be reliable, secure, and cost-effective.
 
@@ -2223,9 +2301,13 @@ class UnlearningCostAnalysis:
     from mlsysim.fmt import check
 
     check(sisa_cost_m < 0.1, f"Expected <$100k SISA cost, got {sisa_cost_m:.2f}")
+    check(abs(full_cost_m / sisa_cost_m - n_shards) < 1e-6, "One isolated erasure retrains one shard of n_shards")
     check(20 < full_time_days < 60, f"Full retrain should take about a month, got {full_time_days:.1f} days")
     check(abs(single_fp16_weights.to(GB).magnitude - 350.0) < 1.0, "Unexpected FP16 checkpoint size")
     check(abs(sisa_fp16_weights.to(TB).magnitude - 35.0) < 0.1, "Unexpected 100-shard FP16 weight footprint")
+    check(round(full_cost_m, 1) == 4.6, "Prose: full run 4.6 million dollars")
+    check(round(sisa_cost_m * 1000) == 46, "Prose: shard cost 46 thousand dollars")
+    check(1 - (1 - 1 / n_shards) ** deletion_requests_per_day >= 0.95, "Prose: nearly all shards touched (at least 95 percent expected coverage)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     from mlsysim.fmt import (
@@ -2248,6 +2330,7 @@ class UnlearningCostAnalysis:
     full_cost_m_usd_str = fmt_usd(full_cost_m * MILLION, scale="M", precision=1, commas=False)
     shard_fraction_pct_str = fmt_percent(shard_fraction, precision=0, commas=False, style='prose')
     n_shards_str = fmt(n_shards, precision=0, commas=False)
+    full_to_sisa_cost_ratio_str = fmt_int(round(full_cost_m / sisa_cost_m), commas=False)
     sisa_cost_usd_str = fmt_usd(sisa_cost_m * MILLION, precision=0)
     sisa_time_hr_str = fmt_time(sisa_time_hr, 'hour', precision=1, commas=False, style='word')
     full_retrain_gpus_str = fmt(full_retrain_gpus, precision=0, commas=True)
@@ -2264,7 +2347,7 @@ class UnlearningCostAnalysis:
 ::: {.column-margin}
 ![](images/svg/responsible_ai_unlearning_cost_ladder.svg){width="100%" fig-alt="Two-rung cost ladder on a log scale. Top rung, full retraining at 4.6 million dollars; bottom rung, SISA sharded unlearning at 46 thousand dollars, about 100× cheaper."}
 
-*For one isolated erasure, SISA cuts retraining cost about 100 times; a daily batch that touches most shards erodes the saving.*
+*For one isolated erasure, SISA cuts retraining cost about `{python} UnlearningCostAnalysis.full_to_sisa_cost_ratio_str` times; a daily batch that touches most shards erodes the saving.*
 :::
 
 ::: {#nbk-responsible-ai-cost-forgetting .callout-notebook title="The cost of forgetting"}
@@ -2952,7 +3035,7 @@ A common multi-stage alignment pipeline uses reinforcement learning from human f
 # │      the low and high ends.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_count, fmt_usd
+from mlsysim.fmt import MarkdownStr, check, fmt_count, fmt_usd
 
 class RlhfLabelBudget:
     """Human-preference labeling budget for reward-model training."""
@@ -2979,9 +3062,10 @@ class RlhfLabelBudget:
     label_price_high_usd_str = fmt_usd(usd_per_label_high, precision=0)
     budget_low_usd_str = fmt_usd(budget_low, precision=0)
     budget_high_usd_str = fmt_usd(budget_high, precision=1, scale="M", commas=False)
+    spread_word_str = MarkdownStr({100: "hundredfold"}[round(_S.spread)])
 ```
 
-Collecting the human comparisons that train the reward model in @fig-rlhf-pipeline carries a direct data-acquisition cost. In this scenario, `{python} RlhfLabelBudget.comparisons_low_str` to `{python} RlhfLabelBudget.comparisons_high_str` pairwise comparisons at `{python} RlhfLabelBudget.label_price_low_usd_str` to `{python} RlhfLabelBudget.label_price_high_usd_str` per label put the labeling budget between `{python} RlhfLabelBudget.budget_low_usd_str` and `{python} RlhfLabelBudget.budget_high_usd_str`, a hundredfold spread set by how many judgments the organization buys and how expert its raters must be. Updating the policy with PPO against those learned rewards can also create an alignment tax\index{Alignment tax!capability trade-off}, a regression in some capability metrics when optimization shifts toward preference or safety objectives; its direction and magnitude depend on the model, data, objectives, and evaluation suite rather than following a universal percentage.
+Collecting the human comparisons that train the reward model in @fig-rlhf-pipeline carries a direct data-acquisition cost. In this scenario, `{python} RlhfLabelBudget.comparisons_low_str` to `{python} RlhfLabelBudget.comparisons_high_str` pairwise comparisons at `{python} RlhfLabelBudget.label_price_low_usd_str` to `{python} RlhfLabelBudget.label_price_high_usd_str` per label put the labeling budget between `{python} RlhfLabelBudget.budget_low_usd_str` and `{python} RlhfLabelBudget.budget_high_usd_str`, a `{python} RlhfLabelBudget.spread_word_str` spread set by how many judgments the organization buys and how expert its raters must be. Updating the policy with PPO against those learned rewards can also create an alignment tax\index{Alignment tax!capability trade-off}, a regression in some capability metrics when optimization shifts toward preference or safety objectives; its direction and magnitude depend on the model, data, objectives, and evaluation suite rather than following a universal percentage.
 
 The reliance on human raters introduces a representativeness gap\index{Representativeness gap!preference modeling} as well. If the labeling budget buys judgments from only a narrow demographic slice, the resulting model may encode that pool's preferences while performing differently for other populations. Constitutional AI\index{Constitutional AI!alignment} offers an alternative engineering path, using explicit principles to guide AI feedback on outputs [@bai2022constitutional], which changes rather than eliminates the questions of whose values are represented and how they are governed.
 
@@ -3235,11 +3319,44 @@ class DriverlessExposure:
     injury = _bench(rates, "Any-injury-reported")
     fatal = _bench(rates, "Any Fatal (Dynamic)")
     implied_injury_count = injury["waymo_ipmm"] * last["cumulative_ro_miles_millions"]
+    _month = {r["data_through"]: r for r in miles}
+    first, last = _month["2024-06"], _month["2026-06"]
+    _distance = [r["cumulative_ro_miles_millions"] for r in miles]
+    _series = viz.load_series("vol2/16_responsible_ai/data/waymo_vs_human_benchmark.csv")
+    _locator = _series.provenance["locator"]
+    _shown = [_bench(rs, b) for (b, label), rs in zip(outcomes, [rates] * len(outcomes))]
+    _mile_source = viz.load_series("vol2/16_responsible_ai/data/waymo_rider_only_miles.csv").provenance["source"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(implied_injury_count - injury["waymo_count"]) / injury["waymo_count"] < 0.02, "Rate times final miles must reproduce the injury count.")
     check(injury["waymo_hi"] < injury["bench_lo"], "Prose says the injury rate is below the benchmark beyond the confidence intervals.")
     check(10 <= growth <= 14, f"Prose says about twelvefold in two years, got {growth:.1f}.")
+    check("June 2024 to June 2026" in _mile_source, "Prose: mileage release window June 2024 to June 2026")
+    check(
+        last["cumulative_ro_miles_millions"] + first["cumulative_ro_miles_millions"] > 2 * _month["2025-06"]["cumulative_ro_miles_millions"],
+        "Prose: second year adds more miles than first",
+    )
+    check(all(r["waymo_ipmm"] < r["bench_ipmm"] for r in _shown), "Prose: all plotted rates below benchmark")
+    check(
+        [r["data_through"] for r in miles] == sorted(_month) and (min(_month), max(_month)) == ("2024-06", "2026-06"),
+        "Prose: unique chronological June 2024 to June 2026 window",
+    )
+    check("-202606-" in _locator, "Prose: benchmark through June 2026")
+    check(all(a < b for a, b in zip(_distance, _distance[1:])), "Prose: cumulative mileage rises")
+    check(round(first["cumulative_ro_miles_millions"]) == 22, "Prose: first about 22 million")
+    check(round(last["cumulative_ro_miles_millions"]) == 271, "Prose: last about 271 million")
+    check(len(outcomes) == len({b for b, label in outcomes}) == 5, "Prose: five distinct plotted outcomes")
+    check(round(_bench(rates, "Police-reported")["waymo_ipmm"], 1) == 1.4, "Prose: Police-reported crash waymo_ipmm about 1.4")
+    check(round(_bench(rates, "Police-reported")["bench_ipmm"], 1) == 5.6, "Prose: Police-reported crash bench_ipmm about 5.6")
+    check(round(_bench(rates, "Any-injury-reported")["waymo_ipmm"], 2) == 0.67, "Prose: Any injury waymo_ipmm about 0.67")
+    check(round(_bench(rates, "Any-injury-reported")["bench_ipmm"], 1) == 3.8, "Prose: Any injury bench_ipmm about 3.8")
+    check(round(_bench(rates, "Any Airbag Deployment")["waymo_ipmm"], 2) == 0.29, "Prose: Airbag deployment waymo_ipmm about 0.29")
+    check(round(_bench(rates, "Any Airbag Deployment")["bench_ipmm"], 1) == 1.6, "Prose: Airbag deployment bench_ipmm about 1.6")
+    check(round(_bench(rates, "Suspected Serious Injury+")["waymo_ipmm"], 3) == 0.011, "Prose: Serious injury or worse waymo_ipmm about 0.011")
+    check(round(_bench(rates, "Suspected Serious Injury+")["bench_ipmm"], 2) == 0.21, "Prose: Serious injury or worse bench_ipmm about 0.21")
+    check(round(_bench(rates, "Any Fatal (Dynamic)")["waymo_ipmm"], 3) == 0.007, "Prose: Fatal waymo_ipmm about 0.007")
+    check(round(_bench(rates, "Any Fatal (Dynamic)")["bench_ipmm"], 3) == 0.037, "Prose: Fatal bench_ipmm about 0.037")
+    check(round(fatal["waymo_ipmm"] * last["cumulative_ro_miles_millions"]) == fatal["waymo_count"], "Prose: fatal count at that exposure")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     first_miles_str = fmt_int(round(first["cumulative_ro_miles_millions"]))
@@ -3642,6 +3759,9 @@ class AutomationBias:
     check(0 < fail_prob < 1, "Accepted-error failure probability must be a fraction")
     check(sensitivity < 1, "Rubber-stamped AI errors keep sensitivity below 100 percent")
     check(alpha_low < alpha < alpha_high, "Representative automation-bias rate should sit inside the range.")
+    check(s_human > 0.5, "Prose: unaided sensitivity exceeds half")
+    check(alpha > 0.5, "Prose: most misses accepted")
+    check(0 < sensitivity - s_ai <= 0.05, "Prose: positive gain of at most five percentage points")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     _fail_prob = fmt(fail_prob, precision=3, commas=False)
@@ -3956,6 +4076,11 @@ class RepresentationTax:
     from mlsysim.fmt import fmt_usd, check
 
     check(acquisition_total_m == 125, "Expected $125M acquisition total")
+    check(round(subgroup_acc) < round(overall_acc), "Prose: lower displayed subgroup accuracy")
+    check(round(100 * overhead_low) == 30, "Prose: low overhead 30 percent")
+    check(round(harmonized_low_m, 1) == 162.5, "Prose: low total 162.5 million")
+    check(round(100 * overhead_high) == 50, "Prose: high overhead 50 percent")
+    check(round(harmonized_high_m, 1) == 187.5, "Prose: high total 187.5 million")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     from mlsysim.fmt import fmt, fmt_count, fmt_percent, fmt_usd

@@ -17,11 +17,11 @@ notation-local: [\ApproximatingDistribution, \ArchitectureResourceCost, \Archite
 
 ::: {.content-visible when-format="pdf"}
 \noindent
-![](images/png/cover_model_compression_blueprint_labeled_print.png){fig-alt="Isometric compression workshop where a large model passes through pruning, distillation, and quantization stations before fitting into a constrained device envelope."}
+![](images/png/cover_model_compression_blueprint_labeled_print.png){fig-alt="Isometric compression workshop where a large model passes through pruning, quantization, and distillation stations before fitting into a constrained device envelope."}
 :::
 
 ::: {.content-visible unless-format="pdf"}
-![](images/webp/cover_model_compression_blueprint_labeled.webp){fig-alt="Isometric compression workshop where a large model passes through pruning, distillation, and quantization stations before fitting into a constrained device envelope."}
+![](images/webp/cover_model_compression_blueprint_labeled.webp){fig-alt="Isometric compression workshop where a large model passes through pruning, quantization, and distillation stations before fitting into a constrained device envelope."}
 :::
 
 :::
@@ -122,6 +122,8 @@ class CompressionDeploymentScale:
     check(260 < token_stream_time.to(millisecond).magnitude < 290, f"Prose says about 270 ms per token, got {token_stream_time}.")
     check(2.0 < token_stream_energy.to(joule).magnitude < 2.5, f"Prose says about 2 J of DRAM energy per token, got {token_stream_energy}.")
     check(token_stream_power.to(watt).magnitude > phone_tdp_max_w, "Prose says the DRAM traffic alone exceeds the phone's sustained power envelope.")
+    check(round(llm_175b_params) == 175, "Alt 175B frontier model")
+    check(10**5.5 <= (llm_175b_mem_fp16 / mcu_ram).to("").magnitude < 10**6.5, "Prose about six orders of magnitude")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     llm_7b_str = fmt(llm_7b_params, precision=0, commas=False)
@@ -202,11 +204,22 @@ class SmallestCapableModel:
     first, last = frontier[0], frontier[-1]
     shrink = first["parameters"] / last["parameters"]
     span_years = (dt.date.fromisoformat(last["date"]) - dt.date.fromisoformat(first["date"])).days / (SEC_PER_YEAR_LEAP / SEC_PER_DAY)
+    named_records = ["Chinchilla 70B", "LLAMA 2 34B", "Mistral 7B", "Phi-3-mini", "Qwen2.5-Coder-3B"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(first["model"].startswith("Gopher") and last["model"] == "Qwen3-1.7B-Base", "Prose names Gopher and Qwen3-1.7B-Base.")
     check(120 <= shrink <= 200, f"Expected ~165x shrink, got {shrink:.0f}.")
     check(3 < span_years < 4, f"Expected about 3.4 years, got {span_years:.1f}.")
+    check(threshold == 0.60, "Caption MMLU cutoff 60 percent")
+    check("2021-10" <= first["date"][:7] <= "2021-12", "Alt Gopher in late 2021")
+    check(last["date"][:7] == "2025-05", "Alt Qwen3 in May 2025")
+    check(list(filter(named_records.__contains__, (r["model"] for r in frontier))) == named_records, "Alt named intermediate records in order")
+    check("2020-04" <= min(r["date"] for r in rows)[:7] <= "2020-09", "Alt series begins mid-2020")
+    check("2025-04" <= max(r["date"] for r in rows)[:7] <= "2025-09", "Alt series ends mid-2025")
+    check(10**8.65 <= min(r["parameters"] for r in rows) < 10**8.75, "Alt lower extent about 10 to the 8.7")
+    check(10**11.65 <= max(r["parameters"] for r in rows) < 10**11.75, "Alt upper extent about 10 to the 11.7")
+    check(round(first["parameters"] / 1e9) == 280, "Alt Gopher 280B")
+    check(round(last["parameters"] / 1e9, 1) == 1.7, "Alt Qwen3 1.7B")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     threshold_pct_str = fmt_percent(threshold, precision=0, style="prose")
@@ -475,6 +488,9 @@ class ModelDeviceComparison:
     )
     check(dlrm_mem > h100_mem, "The reference DLRM weights must exceed the HBM capacity of one H100.")
     check(11.6 < dlrm_mobile_overflow < 11.7, "DLRM should require about 11.6 times the modeled phone RAM.")
+    check(mobilenet_mem == 4 * mobilenet_int8_mem, "Prose fourfold MobileNet payload cut")
+    check(resnet.parameters.to("param").magnitude > 25e6, "Prose ResNet over 25 million parameters")
+    check(resnet.inference_flops > mobilenet.inference_flops, "Prose ResNet requires more arithmetic")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dlrm_gb_str = fmt_memory(dlrm_mem, unit=GB, precision=0, commas=False)
@@ -565,13 +581,13 @@ class CameraRunningCase:
     fp32_cpu_frame_ms_str = fmt_time(round(fp32_cpu_frame.magnitude), "millisecond", precision=0, commas=False)
 ```
 
-On commodity mobile hardware, hardware-supported precision matters as much as raw memory capacity. In the chapter's illustrative camera pipeline, a mid-tier smartphone runs a MobileNetV2 segmentation model for real-time background blur at `{python} ModelDeviceComparison.frame_rate_str` FPS. Because the phone's neural processing unit (NPU) or digital signal processor (DSP) accelerates integer matrix arithmetic rather than FP32, an uncompressed FP32 MobileNetV2 model falls back to the phone CPU at only `{python} CameraRunningCase.fp32_cpu_fps_str` FPS (about `{python} CameraRunningCase.fp32_cpu_frame_ms_str` per frame against the `{python} ModelDeviceComparison.frame_budget_ms_str` budget) while holding the CPU above its sustainable thermal envelope. Quantizing the model to INT8 cuts raw parameter payload fourfold and unlocks the integer accelerator to reach `{python} CameraRunningCase.int8_npu_fps_str` FPS; the precision change enables the move off the CPU that supplies most of the illustrative speedup, which device measurement must still verify.
+On commodity mobile hardware, hardware-supported precision matters as much as raw memory capacity. In the chapter's illustrative camera pipeline, a mid-tier smartphone runs a MobileNetV2 segmentation model for real-time background blur at `{python} ModelDeviceComparison.frame_rate_str` FPS. Because the phone's neural processing unit (NPU) or digital signal processor (DSP) accelerates integer matrix arithmetic rather than FP32, an uncompressed FP32 MobileNetV2 model falls back to the phone CPU at only `{python} CameraRunningCase.fp32_cpu_fps_str` FPS (about `{python} CameraRunningCase.fp32_cpu_frame_ms_str` per frame against the `{python} ModelDeviceComparison.frame_budget_ms_str` budget). Quantizing the model to INT8 cuts raw parameter payload fourfold and unlocks the integer accelerator to reach `{python} CameraRunningCase.int8_npu_fps_str` FPS. The illustrative speedup combines a change in precision with a change in processor. Measuring INT8 inference on the same CPU would help separate their effects.
 
 The chapter follows that camera pipeline through the structural and hardware tiers of the stack. Its model is one of the book's lighthouses (@sec-introduction-lighthouse-models-9b1c), the recurring reference workloads that are each chosen because one physical resource limits them. MobileNetV2 is the compute-bound lighthouse in its efficient form. Depthwise separable convolutions keep its arithmetic small, and at batch one on a phone its frame time goes to arithmetic and activation traffic rather than to reading weights. The precision tier needs a workload whose time is set by bytes, so it follows GPT-2 XL decoding on the same phone. GPT-2 XL is the bandwidth-bound lighthouse, and every token it generates streams every weight.
 
 Two more lighthouses mark the ends of the memory constraint within the precision tier. DLRM [@naumov2019deep], the capacity-bound lighthouse, shows precision deciding whether embedding tables fit, and keyword spotting (KWS) [@zhang2017hello], the power-bound lighthouse, shows precision deciding whether a model fits a microcontroller's SRAM and energy budget. The fifth, ResNet-50, is the compute-bound lighthouse at full size, and it has two roles. In the structural tier it is the teacher that distills into MobileNetV2, and at the chapter's close it is the subject of an INT8 deployment profile on the H100, the book's reference data center accelerator, because a full-size model is served there rather than on a phone. Rather than running every technique on all five, the chapter returns to each workload where it exposes the limiting resource most clearly.
 
-@Tbl-model-vs-device places the cases' weight bytes and work beside the deployment budget, and two of its rows explain how the chapter divides the work. MobileNetV2's FP32 weights stream across the phone's `{python} ModelDeviceComparison.phone_bw_gb_per_s_str` memory bus in about `{python} ModelDeviceComparison.mobilenet_stream_ms_str`, roughly `{python} ModelDeviceComparison.mobilenet_stream_share_pct_str` of the `{python} ModelDeviceComparison.frame_budget_ms_str` frame budget. The frame is therefore spent on its `{python} ModelDeviceComparison.mobilenet_mflop_str` of arithmetic and on activation traffic, so the structural and execution tiers are the levers that matter. GPT-2 XL's FP16 weights fit in the phone's memory but take about `{python} ModelDeviceComparison.gpt2_stream_ms_str` to stream for every generated token, so precision, which shrinks the bytes behind each weight, is the lever that matters. Even at INT8, MobileNetV2 needs about `{python} ModelDeviceComparison.mobilenet_int8_tiny_ratio_mult_str` the TinyML memory budget. The purpose-built depthwise separable convolutional network (DS-CNN) keyword spotter fits after INT8 quantization.
+@Tbl-model-vs-device places the cases' weight bytes and work beside the deployment budget, and two of its rows explain how the chapter divides the work. MobileNetV2's FP32 weights stream across the phone's `{python} ModelDeviceComparison.phone_bw_gb_per_s_str` memory bus in about `{python} ModelDeviceComparison.mobilenet_stream_ms_str`, roughly `{python} ModelDeviceComparison.mobilenet_stream_share_pct_str` of the `{python} ModelDeviceComparison.frame_budget_ms_str` frame budget. The frame is therefore spent on its `{python} ModelDeviceComparison.mobilenet_mflop_str` of arithmetic and on activation traffic, so the structural and execution tiers are the levers that matter. GPT-2 XL's FP16 weights fit in the phone's memory but take about `{python} ModelDeviceComparison.gpt2_stream_ms_str` to stream for every generated token, so precision, which shrinks the bytes behind each weight, is the lever that matters. Even at INT8, MobileNetV2 needs about `{python} ModelDeviceComparison.mobilenet_int8_tiny_ratio_mult_str` the TinyML memory budget. The weights of the purpose-built depthwise separable convolutional network (DS-CNN) keyword spotter fit after INT8 quantization.
 
 | **Model and precision**       |                   **Weight memory**                    |                      **Work per result**                       |               **Weight streaming on the phone**               |    **Phone (`{python} ModelDeviceComparison.mobile_cap_gb_str`)**   |      **TinyML (`{python} ModelDeviceComparison.tiny_cap_kb_str`)**       |
 |:------------------------------|:------------------------------------------------------:|:--------------------------------------------------------------:|:-------------------------------------------------------------:|:-------------------------------------------------------------------:|:------------------------------------------------------------------------:|
@@ -1629,6 +1645,10 @@ class PruningScheduleAccuracy:
     check(abs(iter_loss - 0.0040) < 0.0002, f"Prose says a 0.4 percent iterative loss, got {iter_loss:.4f}.")
     check(abs(oneshot_loss - 0.0523) < 0.001, f"Prose says about a 5 percent one-shot loss, got {oneshot_loss:.4f}.")
     check(oneshot_loss > iter_loss, "One-shot pruning must end below the iterative schedule.")
+    check(round(acc_iter_first_cut, 3) == 0.971, "Caption first cut 0.971")
+    check(round(acc_iter_first_tune, 3) == 0.992, "Caption first recovery 0.992")
+    check(round(acc_oneshot_cut, 3) == 0.914, "Caption one-shot cut 0.914")
+    check(round(acc_oneshot_final, 3) == 0.943, "Caption one-shot recovery 0.943")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     acc_base_str = fmt(acc_base, precision=3, commas=False)
@@ -2163,6 +2183,7 @@ class LowRankFactorization:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(data_reduction > 10, f"Low-rank reduction ({data_reduction:.1f}x) is too low for K=128.")
     check(abs(kept_share - 0.0625) < 1e-9, f"Prose says the factors keep 6.25 percent, got {kept_share:.4f}.")
+    check(lowrank.bytes_per_param.to("byte").magnitude == 4, "Prose FP32 factorization")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mat_dim_str = fmt(mat_dim, precision=0, commas=False)
@@ -2174,7 +2195,7 @@ class LowRankFactorization:
     discarded_share_pct_str = fmt_percent(discarded_share, precision=2, commas=False, style='prose')
 ```
 
-When a layer's weights concentrate their variation along a small number of directions, replacing the full matrix with a product of two thin factors removes parameters without introducing irregular sparse indices. Consider a $4096 \times 4096$ weight block whose outputs vary along only about `{python} LowRankFactorization.rank_k_value_str` independent directions, so that a rank-`{python} LowRankFactorization.rank_k_value_str` matrix, one built from that many directions, reproduces nearly all of the layer's output. Two thin rank-`{python} LowRankFactorization.rank_k_value_str` factors can then stand in for the block, so about `{python} LowRankFactorization.discarded_share_pct_str` of the bytes fetched from DRAM and the multiply-accumulates spent on the full dense block are avoidable. Low-rank factorization exploits this algebraic redundancy by decomposing a dense $\WeightMatrixRowCount \times \WeightMatrixColumnCount$ weight matrix into thin factors that store only a fraction of the original parameters (`{python} LowRankFactorization.kept_share_pct_str` in the rank-`{python} LowRankFactorization.rank_k_value_str` case).
+When a layer's weights concentrate their variation along a small number of directions, replacing the full matrix with a product of two thin factors removes parameters without introducing irregular sparse indices. Consider a $4096 \times 4096$ weight block whose outputs vary along only about `{python} LowRankFactorization.rank_k_value_str` independent directions, so that a rank-`{python} LowRankFactorization.rank_k_value_str` matrix, one built from that many directions, reproduces nearly all of the layer's output. Two thin rank-`{python} LowRankFactorization.rank_k_value_str` factors can then stand in for the block, so about `{python} LowRankFactorization.discarded_share_pct_str` of the weight bytes fetched from DRAM and the multiply-accumulates spent on the full dense block are avoidable. Low-rank factorization exploits this algebraic redundancy by decomposing a dense $\WeightMatrixRowCount \times \WeightMatrixColumnCount$ weight matrix into thin factors that store only a fraction of the original parameters (`{python} LowRankFactorization.kept_share_pct_str` in the rank-`{python} LowRankFactorization.rank_k_value_str` case).
 
 Tensor decomposition extends low-rank factorization to weights with more than two axes, and the two together are called **structured approximation**\index{Structured approximation!definition}. Despite the shared word, structured approximation differs from structured pruning, because it replaces a dense matrix with smaller dense factors instead of removing whole units. In the camera pipeline, the natural candidates are MobileNetV2's pointwise $1{\times}1$ convolutions, which act as dense matrix multiplications across channels; factoring one trades fewer multiply-accumulates against an extra kernel launch and an intermediate activation tensor.
 
@@ -2516,7 +2537,7 @@ Pruning and factorization both modify the parameterization of an existing model,
 
 ### Knowledge distillation {#sec-model-compression-knowledge-distillation-1842}
 
-The camera pipeline's MobileNetV2 does not have to learn its task from labels alone. A ResNet-50 trained for the same task needs `{python} ModelDeviceComparison.resnet_mb_str` of FP32 weights and `{python} ModelDeviceComparison.resnet_gflop_str` per image against MobileNetV2's `{python} ModelDeviceComparison.mobilenet_mb_str` and `{python} ModelDeviceComparison.mobilenet_mflop_str` (@tbl-model-vs-device). That is far too much arithmetic for the phone's frame budget, yet its output distribution carries information that labels do not. Knowledge distillation\index{Knowledge distillation!overview} trains a compact *student* network, here MobileNetV2, to reproduce the output behavior and representations of an overparameterized *teacher*, here ResNet-50 [@hinton2015distilling; @sanh2019distilbert]. While the term borrows from chemical purification,[^fn-distillation-etymology-chemistry] the systems mechanism is algorithmic. Distillation transfers the information in the teacher's outputs across architectures, amortizing a one-time training phase across millions of lower-latency inference queries.
+The camera pipeline's MobileNetV2 does not have to learn its task from labels alone. A ResNet-50 trained for the same task needs `{python} ModelDeviceComparison.resnet_mb_str` of FP32 weights and `{python} ModelDeviceComparison.resnet_gflop_str` per image against MobileNetV2's `{python} ModelDeviceComparison.mobilenet_mb_str` and `{python} ModelDeviceComparison.mobilenet_mflop_str` (@tbl-model-vs-device). ResNet-50 requires more arithmetic per frame, yet its output distribution carries information that labels do not. Knowledge distillation\index{Knowledge distillation!overview} trains a compact *student* network, here MobileNetV2, to reproduce the output behavior and representations of an overparameterized *teacher*, here ResNet-50 [@hinton2015distilling; @sanh2019distilbert]. While the term borrows from chemical purification,[^fn-distillation-etymology-chemistry] the systems mechanism is algorithmic. Distillation transfers the information in the teacher's outputs across architectures, amortizing a one-time training phase across millions of lower-latency inference queries.
 
 ::: {#dfn-model-compression-knowledge-distillation .callout-definition title="Knowledge distillation"}
 
@@ -2646,7 +2667,7 @@ anchor=north]{Teacher model};
 %
 \node[Box2, right= 0.65of S1,fill=BlueL,draw=BlueLine](SL1){Soft labels};
 \node[Box2, right= 0.65of S2,fill=BlueL,draw=BlueLine](SL2){Soft predictions};
-\node[Box2, right= 0.65of S3,fill=BlueL,draw=BlueLine](SL3){Hard predictions};
+\node[Box2, right= 0.65of S3,fill=BlueL,draw=BlueLine](SL3){Unscaled\\ predictions};
 \node[Box, rounded corners=7pt, below =1.0of SL3.250](HL){Hard\\ label y};
 %
 \node[Box,right=1.5of $(SL1)!0.5!(SL2)$,fill=OliveL,draw=OliveLine](L1){Loss Fn};
@@ -2739,12 +2760,18 @@ class NASCostCalc:
     gpus = 800
     days = 28
     weight_sharing_reduction = 1000
+    darts_first_order_gpu_days = 1.5  # @liu2019darts Table 1, CIFAR-10 search, first order
+    darts_second_order_gpu_days = 4  # @liu2019darts Table 1, CIFAR-10 search, second order
+    amoebanet_gpu_days = 3150  # @real2019 Table 1, AmoebaNet search cost
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     gpu_days = gpus * days
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gpu_days == 22_400, "NAS GPU-day arithmetic changed unexpectedly.")
+    check(round(amoebanet_gpu_days) == 3150, "Table AmoebaNet 3150 GPU-days")
+    check(round(darts_first_order_gpu_days, 1) == 1.5, "Table DARTS lower endpoint 1.5")
+    check(round(darts_second_order_gpu_days) == 4, "Table DARTS upper endpoint 4")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpus_str = fmt_count(gpus, label="GPU")
@@ -2928,13 +2955,13 @@ Search spaces also encode hardware constraints by restricting candidate operatio
 
 #### Search strategies (optional depth) {#sec-model-compression-search-strategies-84ad}
 
-Search strategies trade search cost against architectural diversity (@tbl-nas-strategies). Reinforcement learning treats search as a sequential decision in which a controller proposes architectures and receives an accuracy reward. The first such search [@zoph2017neural] found a CIFAR-10 architecture competitive with the best human-designed networks, but every reward requires training a candidate. That search evaluated roughly 12,800 architectures on `{python} NASCostCalc.gpus_str` for `{python} NASCostCalc.days_str`, a total of `{python} NASCostCalc.gpu_days_str`\index{NAS!search cost}, a cost that pushed practical NAS toward weight sharing and cheaper performance predictors. Evolutionary algorithms instead mutate and recombine a population of candidates and keep the fittest. AmoebaNet reached ImageNet accuracy competitive with top human-designed models after 3,150 GPU-days [@real2019], a cost that needs proxy tasks, weight sharing, or extensive parallelism to control. Gradient-based methods such as DARTS (Differentiable Architecture Search) [@liu2019darts] relax the search space into weighted combinations of all operations. They optimize architecture weights and model weights jointly by gradient descent, which reduces search cost from hundreds of GPU-days to one to four, though the relaxation may miss discrete patterns that discrete search finds.
+Search strategies trade search cost against architectural diversity (@tbl-nas-strategies). Reinforcement learning treats search as a sequential decision in which a controller proposes architectures and receives an accuracy reward. The first such search [@zoph2017neural] found a CIFAR-10 architecture competitive with the best human-designed networks, but every reward requires training a candidate. That search evaluated roughly 12,800 architectures on `{python} NASCostCalc.gpus_str` for `{python} NASCostCalc.days_str`, a total of `{python} NASCostCalc.gpu_days_str`\index{NAS!search cost}, a cost that pushed practical NAS toward weight sharing and cheaper performance predictors. Evolutionary algorithms instead mutate and recombine a population of candidates and keep the fittest. AmoebaNet reached ImageNet accuracy competitive with top human-designed models after 3,150 GPU-days [@real2019], a cost that needs proxy tasks, weight sharing, or extensive parallelism to control. Gradient-based methods such as DARTS (Differentiable Architecture Search) [@liu2019darts] relax the search space into weighted combinations of all operations. They optimize architecture weights and model weights jointly by gradient descent, which reduces the CIFAR-10 search cost from thousands of GPU-days to between 1.5 and 4, though the relaxation may miss discrete patterns that discrete search finds.
 
 | **Strategy**                | **Search Efficiency**               | **When to Use**                     | **Key Challenge**                       |
 |:----------------------------|:------------------------------------|:------------------------------------|:----------------------------------------|
 | **Reinforcement Learning**  | `{python} NASCostCalc.gpu_days_str` | Novel domains, unconstrained search | High computational cost                 |
 | **Evolutionary Algorithms** | 3,150 GPU-days                      | Parallel infrastructure available   | Requires large populations              |
-| **Gradient-Based (DARTS)**  | 1--4 GPU-days                       | Limited compute budget              | May converge to suboptimal local minima |
+| **Gradient-Based (DARTS)**  | 1.5--4 GPU-days                     | Limited compute budget              | May converge to suboptimal local minima |
 
 : **NAS Search Strategy Comparison**: Representative trade-offs between search efficiency, use cases, and limitations for different NAS approaches. The costs are method-specific results from early reinforcement-learning and evolutionary searches and from DARTS, not universal ranges for each strategy [@zoph2017neural; @real2019; @liu2019darts]. {#tbl-nas-strategies tbl-colwidths="[23,18,34,25]"}
 
@@ -3194,8 +3221,10 @@ Where that cliff sits depends first on how the target number format partitions i
 # │          @sec-model-compression-numerical-format-comparison-8fa2.
 # │
 # │ Goal:    Give FP8 a registry-backed peak-rate entry on the H100.
-# │ Show:    FP8 and INT8 peak rates relative to the dense FP16 peak.
-# │ How:     Ratio of H100 precision_flops entries.
+# │ Show:    FP8 and INT8 peak rates relative to the dense FP16 peak; the
+# │          Ampere (A100) FP16-over-TF32 and TF32-over-FP32 peak ratios in
+# │          the FP16 and TF32 rows.
+# │ How:     Ratio of H100 and A100 precision_flops entries.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.core.units import FLOAT_FORMAT_BITS
@@ -3211,33 +3240,39 @@ class FormatThroughput:
     fp8_rate = rates["fp8"]
     int8_rate = rates["int8"]
     fp16_bits = FLOAT_FORMAT_BITS["fp16"]  # (exponent, fraction) bits
+    a100_rates = Hardware.Cloud.A100.compute.precision_flops  # NVIDIA Ampere Tensor Cores
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     fp8_over_fp16 = (fp8_rate / fp16_rate).to("").magnitude
     fp8_over_int8 = fp8_rate.to(TFLOPs / second).magnitude / int8_rate.to(TOPS).magnitude
     fp16_max = calc_float_range(*fp16_bits)[0]
+    a100_fp16_over_tf32 = (a100_rates["fp16_dense"] / a100_rates["tf32"]).to("").magnitude
+    a100_tf32_over_fp32 = (a100_rates["tf32"] / a100_rates["fp32"]).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1.9 < fp8_over_fp16 < 2.1, f"Prose says FP8 peak is about 2x dense FP16 on the H100, got {fp8_over_fp16:.2f}x.")
     check(abs(fp8_over_int8 - 1) < 0.01, "Prose says FP8 and INT8 share one peak rate on the H100.")
+    check(abs(a100_fp16_over_tf32 - 2) < 0.01, f"@tbl-numerics says Ampere FP16 is twice the TF32 peak, got {a100_fp16_over_tf32:.2f}x.")
+    check(abs(a100_tf32_over_fp32 - 8) < 0.01, f"@tbl-numerics says TF32 is up to 8x FP32 peak on Ampere, got {a100_tf32_over_fp32:.2f}x.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp8_over_fp16_mult_str = fmt_multiple(round(fp8_over_fp16), precision=0, commas=False)
     fp16_max_str = fmt(fp16_max, precision=0, commas=True)
+    a100_tf32_over_fp32_mult_str = fmt_multiple(round(a100_tf32_over_fp32), precision=0, commas=False)
 ```
 
 Cutting a tensor from 32 bits to 16 or 8 bits can still overflow on large activation outliers if the format lacks exponent range, or stall in software unpacking if the target processor lacks a native datapath for that bit width. How a format divides its bits between exponent range and fraction precision decides which values survive conversion, and whether the silicon provides a matching execution unit decides whether narrower values run any faster. Because neither property follows from bit count alone, selecting a numerical format requires balancing dynamic range and hardware execution support against memory traffic rather than minimizing bit width blindly. The formats commonly deployed across accelerator architectures differ in raw storage, peak arithmetic rate, and hardware support, each measured against standard 32-bit floating point (FP32) (@tbl-numerics).
 
-| **Precision Format**             | **Bit-Width** | **Storage Reduction (vs. FP32)** |                            **Compute Speed (vs. FP32)**                            |         **Power Effect**         | **Use Cases**                                                             |
-|:---------------------------------|:-------------:|:--------------------------------:|:----------------------------------------------------------------------------------:|:--------------------------------:|:--------------------------------------------------------------------------|
-| **FP32**                         |     32-bit    |       Baseline (1$\times$)       |                                Baseline (1$\times$)                                |             Baseline             | Training & inference (general-purpose)                                    |
-| **FP16**                         |     16-bit    |        2$\times$ smaller         |       Hardware-dependent; on NVIDIA Ampere Tensor Cores, twice the TF32 peak       | Hardware- and workload-dependent | Accelerated training, inference (NVIDIA Tensor Cores, TPUs)               |
-| **BF16 (Brain Floating Point)**  |     16-bit    |        2$\times$ smaller         |                          Hardware- and workload-dependent                          | Hardware- and workload-dependent | Training on TPUs, transformer-based models                                |
-| **TF32 (TensorFloat-32)**        |     19-bit    |      None (stored as FP32)       |                 Up to 8$\times$ peak on NVIDIA Ampere Tensor Cores                 | Hardware- and workload-dependent | Training on NVIDIA GPUs                                                   |
-| **FP8 (E4M3, E5M2)**             |     8-bit     |        4$\times$ smaller         | `{python} FormatThroughput.fp8_over_fp16_mult_str` the dense FP16 peak on the H100 | Hardware- and workload-dependent | Inference and training on recent data-center accelerators                 |
-| **INT8 (8-bit Integer)**         |     8-bit     |        4$\times$ smaller         |                          Hardware- and workload-dependent                          | Hardware- and workload-dependent | Quantized inference (Edge AI, mobile AI, NPUs)                            |
-| **INT4 (4-bit Integer)**         |     4-bit     |        8$\times$ smaller         |                          Hardware- and workload-dependent                          | Hardware- and workload-dependent | Weight-only LLM inference, memory-constrained and ultra-low-power edge AI |
-| **Binary/Ternary (1-bit/2-bit)** |    1–2-bit    |      16--32$\times$ smaller      |                          Hardware- and workload-dependent                          | Hardware- and workload-dependent | Extreme efficiency (binary/ternary neural networks)                       |
+| **Precision Format**             | **Bit-Width** | **Storage Reduction (vs. FP32)** |                                    **Compute Speed (vs. FP32)**                                   |         **Power Effect**         | **Use Cases**                                                             |
+|:---------------------------------|:-------------:|:--------------------------------:|:-------------------------------------------------------------------------------------------------:|:--------------------------------:|:--------------------------------------------------------------------------|
+| **FP32**                         |     32-bit    |       Baseline (1$\times$)       |                                        Baseline (1$\times$)                                       |             Baseline             | Training & inference (general-purpose)                                    |
+| **FP16**                         |     16-bit    |        2$\times$ smaller         |               Hardware-dependent; on NVIDIA Ampere Tensor Cores, twice the TF32 peak              | Hardware- and workload-dependent | Accelerated training, inference (NVIDIA Tensor Cores, TPUs)               |
+| **BF16 (Brain Floating Point)**  |     16-bit    |        2$\times$ smaller         |                                  Hardware- and workload-dependent                                 | Hardware- and workload-dependent | Training on TPUs, transformer-based models                                |
+| **TF32 (TensorFloat-32)**        |     19-bit    |      None (stored as FP32)       | Up to `{python} FormatThroughput.a100_tf32_over_fp32_mult_str` peak on NVIDIA Ampere Tensor Cores | Hardware- and workload-dependent | Training on NVIDIA GPUs                                                   |
+| **FP8 (E4M3, E5M2)**             |     8-bit     |        4$\times$ smaller         |         `{python} FormatThroughput.fp8_over_fp16_mult_str` the dense FP16 peak on the H100        | Hardware- and workload-dependent | Inference and training on recent data-center accelerators                 |
+| **INT8 (8-bit Integer)**         |     8-bit     |        4$\times$ smaller         |                                  Hardware- and workload-dependent                                 | Hardware- and workload-dependent | Quantized inference (Edge AI, mobile AI, NPUs)                            |
+| **INT4 (4-bit Integer)**         |     4-bit     |        8$\times$ smaller         |                                  Hardware- and workload-dependent                                 | Hardware- and workload-dependent | Weight-only LLM inference, memory-constrained and ultra-low-power edge AI |
+| **Binary/Ternary (1-bit/2-bit)** |    1–2-bit    |      16--32$\times$ smaller      |                                  Hardware- and workload-dependent                                 | Hardware- and workload-dependent | Extreme efficiency (binary/ternary neural networks)                       |
 
 : **Numerical Precision Formats**: Storage ratios reflect raw value width; compute speed and power effects depend on hardware support and workload behavior. {#tbl-numerics tbl-colwidths="[15,12,13,18,18,24]"}
 
@@ -3434,7 +3469,7 @@ Recommendation models show the placement benefit at its largest, at the far extr
 
 In DLRM, memory capacity, rather than compute throughput or memory bandwidth, is the limiting constraint [@naumov2019deep]. Even the reference configuration in @tbl-model-vs-device needs `{python} ModelDeviceComparison.dlrm_gb_str` of weights, more than the reference H100's `{python} ModelDeviceComparison.h100_cap_gb_str` of HBM. Production embedding tables can grow to terabytes that must be sharded across many devices.
 
-For DLRM, quantization targets storage density rather than arithmetic throughput. Reducing embedding-table precision from FP32 to INT8 (or lower) shrinks the memory footprint by 4--8$\times$, allowing larger tables to fit on fewer GPUs when accuracy and lookup kernels tolerate the lower precision. Compressing the lookup tables ensures that physical device memory can accommodate the algorithmic model.
+For DLRM, quantization targets storage density rather than arithmetic throughput. Reducing embedding-table precision from FP32 to packed INT8 or INT4 shrinks the embedding payload by 4--8$\times$, allowing larger tables to fit on fewer GPUs when accuracy and lookup kernels tolerate the lower precision. Compressing the lookup tables can help the model fit in device memory.
 
 :::
 
@@ -3933,7 +3968,8 @@ Mapping an unnecessarily wide real-valued interval to the 256 discrete bins of a
 # │ How: Load vol1/10_model_compression/data/wu2020_resnet50_activation_profile.csv.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import viz
-from mlsysim.fmt import check, fmt
+from mlsysim import INT8_BITS
+from mlsysim.fmt import check, fmt, fmt_int
 
 class ResNetActivationProfile:
     """Digitized ResNet-50 layer1.0.conv2 post-ReLU activation histogram."""
@@ -3947,22 +3983,41 @@ class ResNetActivationProfile:
     entropy_thr = rows[0]["entropy_threshold"]
     max_thr = rows[0]["max_threshold"]
     max_bin_count = rows[-1]["count"]
+    # INT8 levels a max-calibrated range spends above each clipping threshold.
+    int8_levels = 2**INT8_BITS  # 256 codes
+    levels_above_entropy = int8_levels * (max_thr - entropy_thr) / max_thr
+    levels_above_p9999 = int8_levels * (max_thr - p9999_thr) / max_thr
+    at_one = next(r for r in rows if r["bin_left"] <= 1.0 < r["bin_right"])
+    tail_count = sum(r["count"] for r in filter(lambda r, cutoff=entropy_thr: r["bin_left"] >= cutoff, rows))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(peak_row["count"] > 1e6, "Peak bin exceeds 10^6 activations.")
     check(1.05 <= p9999_thr <= 1.20 < entropy_thr < 1.50, "Percentile and KL-entropy thresholds bracket [1.1, 1.4].")
     check(max_thr > 2.0 and max_bin_count == 1.0, "Extreme tail ends at a single outlier past 2.0.")
+    check(int8_levels == 256, "Prose 256 bins")
+    check(10**2.5 <= peak_row["count"] / at_one["count"] < 1000, "Prose nearly three decades down near one")
+    check(tail_count < 0.001 * sum(r["count"] for r in rows), "Prose almost empty entropy tail under one per thousand")
+    check(len(rows) == 100, "Caption 100 bins")
+    check(round(peak_row["bin_center"], 2) == 0.12, "Alt peak near 0.12")
+    check(at_one["count"] < 10000, "Alt below ten thousand near 1.0")
+    check(max(rows, key=lambda r: r["bin_right"])["count"] == 1, "Caption one activation at upper edge")
+    check(round(p9999_thr, 2) == 1.12, "Alt percentile 1.12")
+    check(round(entropy_thr, 2) == 1.39, "Alt entropy 1.39")
+    check(round(max_thr, 2) == 2.09, "Alt maximum 2.09")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     peak_x_str = fmt(peak_row["bin_center"], precision=2, commas=False)
     p9999_thr_str = fmt(p9999_thr, precision=2, commas=False)
     entropy_thr_str = fmt(entropy_thr, precision=2, commas=False)
     max_thr_str = fmt(max_thr, precision=2, commas=False)
+    int8_levels_str = fmt_int(int8_levels, commas=False)
+    levels_above_entropy_str = fmt_int(round(levels_above_entropy), commas=False)
+    levels_above_p9999_str = fmt_int(round(levels_above_p9999), commas=False)
 ```
 
-In one ResNet-50 convolutional layer (`layer1.0.conv2` post-ReLU activations [@wu2020integer]), bin counts peak above $10^6$ near `{python} ResNetActivationProfile.peak_x_str` and drop by nearly three orders of magnitude before reaching 1.0, while a sparse tail extends to a single-activation maximum at `{python} ResNetActivationProfile.max_thr_str` (@fig-resnet-activations-histogram). Setting the range with the **max** threshold (`{python} ResNetActivationProfile.max_thr_str`) devotes roughly one third of the 256 INT8 levels to an almost empty tail, whereas the **percentile** (99.99 percent, `{python} ResNetActivationProfile.p9999_thr_str`) and KL **entropy** (`{python} ResNetActivationProfile.entropy_thr_str`) thresholds clip those rare outliers so more integer bins resolve the dense bulk. Task validation must still verify that clipping the extreme tail preserves accuracy on rare inputs.
+In one ResNet-50 convolutional layer (`layer1.0.conv2` post-ReLU activations [@wu2020integer]), bin counts peak above $10^6$ near `{python} ResNetActivationProfile.peak_x_str` and drop by nearly three orders of magnitude before reaching 1.0, while a sparse tail extends to a single-activation maximum at `{python} ResNetActivationProfile.max_thr_str` (@fig-resnet-activations-histogram). Setting the range with the **max** threshold (`{python} ResNetActivationProfile.max_thr_str`) spends about `{python} ResNetActivationProfile.levels_above_entropy_str` of the `{python} ResNetActivationProfile.int8_levels_str` INT8 levels on the almost empty range above the KL-entropy threshold and about `{python} ResNetActivationProfile.levels_above_p9999_str` on the range above the percentile threshold, whereas the **percentile** (99.99 percent, `{python} ResNetActivationProfile.p9999_thr_str`) and KL **entropy** (`{python} ResNetActivationProfile.entropy_thr_str`) thresholds clip those rare outliers so more integer bins resolve the dense bulk. Task validation must still verify that clipping the extreme tail preserves accuracy on rare inputs.
 
-::: {#fig-resnet-activations-histogram data-explore="original-v1-activation-clipping" data-explore-key="vol1:fig-resnet-activations-histogram" fig-env="figure" fig-pos="htb" fig-cap="**Activation Distribution and Calibration Thresholds**: Logarithmic activation-count histogram for ResNet-50 `layer1.0.conv2` post-ReLU inputs across 100 bins. Counts peak above one million near `{python} ResNetActivationProfile.peak_x_str` and fall across six orders of magnitude to a single outlier near `{python} ResNetActivationProfile.max_thr_str`; vertical dashed lines compare the percentile (99.99 percent, `{python} ResNetActivationProfile.p9999_thr_str`), KL-entropy (`{python} ResNetActivationProfile.entropy_thr_str`), and max (`{python} ResNetActivationProfile.max_thr_str`) calibration thresholds. Digitized from @wu2020integer." fig-alt="Histogram of ResNet-50 layer1.0.conv2 post-ReLU activation values from 0.0 to 2.1 on a logarithmic count vertical axis spanning 1 to 10 million. Counts peak above one million near 0.12, decay below ten thousand near 1.0, and end at isolated single-element outliers near 2.09. Three vertical dashed lines mark the 99.99 percent clipping threshold at 1.12, the KL-entropy threshold at 1.39, and the maximum threshold at 2.09."}
+::: {#fig-resnet-activations-histogram data-explore="original-v1-activation-clipping" data-explore-key="vol1:fig-resnet-activations-histogram" fig-env="figure" fig-pos="htb" fig-cap="**Activation Distribution and Calibration Thresholds**: Logarithmic activation-count histogram for ResNet-50 `layer1.0.conv2` post-ReLU inputs across 100 bins. Counts peak above one million near `{python} ResNetActivationProfile.peak_x_str` and fall by more than six orders of magnitude to a single outlier near `{python} ResNetActivationProfile.max_thr_str`; vertical dashed lines compare the percentile (99.99 percent, `{python} ResNetActivationProfile.p9999_thr_str`), KL-entropy (`{python} ResNetActivationProfile.entropy_thr_str`), and max (`{python} ResNetActivationProfile.max_thr_str`) calibration thresholds. Digitized from @wu2020integer." fig-alt="Histogram of ResNet-50 layer1.0.conv2 post-ReLU activation values from 0.0 to 2.1 on a logarithmic count vertical axis spanning 1 to 10 million. Counts peak above one million near 0.12, decay below ten thousand near 1.0, and end at isolated single-element outliers near 2.09. Three vertical dashed lines mark the 99.99 percent clipping threshold at 1.12, the KL-entropy threshold at 1.39, and the maximum threshold at 2.09."}
 
 ```{python}
 #| echo: false
@@ -4210,6 +4265,8 @@ class QuantizationMathCalc:
     check(round(zp_quotient) == zero_point, "Displayed zero-point must match rounded quotient.")
     check(q_00 == 0 and q_11 == int_steps, "Range endpoints must map to the integer endpoints.")
     check(q_10 == zero_point, "Real zero must map exactly to the zero-point.")
+    check(bits == 8, "Prose UINT8 grid")
+    check(all(v == round(v) for v in grid.values), "Example input matrix must survive integer formatting")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_str = fmt_int(alpha, commas=False)
@@ -4529,7 +4586,7 @@ The ratio $\RequantizationScale$ follows from what the integers stand for. Ignor
 ↪ How a single Tensor Core matrix instruction takes low-precision input tiles into higher-precision accumulator registers is developed in @sec-hardware-acceleration-tensor-cores-771f.
 :::
 
-::: {#fig-weight-activations-quantization data-explore="original-quantization" data-explore-key="vol1:fig-weight-activations-quantization" fig-env="figure" fig-pos="H" fig-cap="**Quantized Matrix Multiplication Pipeline**: Floating-point weights and activation inputs are quantized to INT8 (violet), fed into integer SIMD/Tensor Core matrix multiplication (blue), accumulated in 32-bit registers (red), and requantized back to INT8 (green) before non-linear activation. From the HarvardX TinyML course." fig-alt="Matrix multiplication diagram. Violet boxes quantize floating-point inputs to INT8 before matrix multiplication, a blue block performs the multiplication, a red box shows the INT32 intermediate output, a green block requantizes before activation, and a green box shows the final INT8 output."}
+::: {#fig-weight-activations-quantization data-explore="original-quantization" data-explore-key="vol1:fig-weight-activations-quantization" fig-env="figure" fig-pos="H" fig-cap="**Quantized Matrix Multiplication Pipeline**: Floating-point weights and activation inputs are quantized to INT8 (violet), fed into integer SIMD/Tensor Core matrix multiplication (blue), accumulated in 32-bit registers (red), and requantized back to INT8 (green) before non-linear activation. From the HarvardX TinyML course." fig-alt="Matrix multiplication diagram. Violet boxes quantize floating-point activations and weights to INT8 before matrix multiplication, a blue block performs the multiplication, a red box shows the INT32 intermediate output, a green block requantizes before activation (with an inset showing labeled ReLU, sigmoid, and tanh curves), and a green box shows the final INT8 output."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily]
@@ -4548,29 +4605,33 @@ Box/.style={inner xsep=2pt,
 
 \node[Box](B1){Matrix\\ Multiplication};
 \node[Box,right=of B1,fill=RedL,draw=RedLine](B2){INT32\\ Output};
-\node[Box,right=of B2,fill=GreenL,draw=GreenLine](B3){Requantization};
+\node[Box,right=of B2,fill=GreenL,draw=GreenLine,inner xsep=1pt,text width=19.7mm,minimum width=19.7mm,font=\fontsize{8.2pt}{9.5pt}\selectfont\sffamily](B3){Requantization};
 \node[Box,node distance=1.4,right=of B3,fill=BrownL,draw=BrownLine](B4){Activation};
 \node[Box,right=of B4,fill=GreenL,draw=GreenLine](B5){INT8\\ Output};
 \node[Box,above left=0.2 and 0 of B1,fill=VioletL2,draw=VioletLine2](GB2){Quantization};
-\node[Box,left=of GB2,fill=VioletL2,draw=VioletLine2](GB1){Float input};
+\node[Box,left=of GB2,fill=VioletL2,draw=VioletLine2](GB1){Float\\ activations};
 \node[Box,below left=0.2 and 0 of B1,fill=VioletL2,draw=VioletLine2](DB2){Quantization};
-\node[Box,left=of DB2,fill=VioletL2,draw=VioletLine2](DB1){Float input};
+\node[Box,left=of DB2,fill=VioletL2,draw=VioletLine2](DB1){Float\\ weights};
 %%%
 \begin{scope}[font=\fontsize{7pt}{7}\selectfont\sffamily,scale=0.75,shift={($(B4)+(0,-3.25)$)}]
 \draw[line width=0.5pt, -{Latex[length=6pt,width=4pt]}] (-3,0)--(3,0)node[below, xshift=-0.12cm]{$x$};
 \draw[line width=0.5pt, -{Latex[length=6pt,width=4pt]}] (0,-1.8)--(0,2.2)node[left, yshift=-0.15cm]{$y$};
-\draw[xscale=1, yscale=1, line width=1.25pt, domain=-2.9:2.9,smooth,
-            variable=\x, BlueLine] plot ({\x},{rad(atan(\x))});
-\draw[line width=0.5pt] (0,1.4)--(2.95,1.4);
-\draw[line width=0.5pt] (0,-1.4)--(-2.95,-1.4);
+\draw[line width=0.45pt, dashed, GrayLine!80] (0,1.4)--(2.95,1.4);
+\draw[line width=0.45pt, dashed, GrayLine!80] (0,-1.4)--(-2.95,-1.4);
 \draw[line width=0.5pt] (-0.1,1.4)node[left]{1}--(0,1.4);
 \draw[line width=0.5pt] (-0.1,0.7)node[left]{0.5}--(0.1,0.7);
 \draw[line width=0.5pt] (-0.1,-0.7)--(0.1,-0.7)node[right]{–0.5};
 \draw[line width=0.5pt] (-0.1,-1.4)--(0,-1.4)node[right]{–1};
-%
-\draw[red, line width=1.0pt](-2.9,0.1)to[out=0,in=180](2.9,1.3);
-\draw[green!90!red!90, line width=1.0pt](0,0)--++(190:3);
-\draw[VioletLine,line width=1.0pt](0,0)--++(45:3);
+% Mathematically exact curves (1 math unit = 1.4 vertical TikZ units)
+\draw[line width=1.15pt, domain=-2.9:2.9, smooth, variable=\x, BlueLine]
+    plot ({\x},{1.4*tanh(\x)});
+\draw[line width=1.1pt, domain=-2.9:2.9, smooth, variable=\x, RedLine]
+    plot ({\x},{1.4/(1+exp(-\x))});
+\draw[line width=1.15pt, VioletLine] (-2.9,0)--(0,0)--(1.45,2.03);
+% Curve labels
+\node[VioletLine, right=1.5pt, inner sep=1pt] at (1.45,1.98) {ReLU};
+\node[RedLine, above=1.5pt, inner sep=1pt] at (-1.85,0.28) {sigmoid};
+\node[BlueLine, above=1.5pt, inner sep=1pt] at (-2.05,-1.18) {tanh};
 \end{scope}
 %%
 \draw[Line,-latex](GB1)--(GB2);
@@ -4616,7 +4677,7 @@ PTQ is limited because it freezes the trained weights. Calibration can move clip
 
 Quantization-aware training (QAT) supplies that weight adaptation by incorporating numerical rounding noise directly into the optimization graph (@sec-model-compression-training-mathematics-699e), retraining or fine-tuning a checkpoint on the training dataset so its parameters adjust to low-precision discretization error (@fig-qat). Throughout that training, the optimizer updates master weights, the full-precision copy of each weight, and the quantized values are recomputed from them on every forward pass.
 
-::: {#fig-qat fig-env="figure" fig-pos="htb" fig-cap="**Quantization-Aware Training Pipeline**: QAT inserts fake-quantization nodes into the forward graph to simulate low-precision clipping and rounding errors during training. Backpropagation updates floating-point master weights using straight-through estimators (STE), allowing network parameters to adapt to numerical noise before exporting fixed integer scales for inference." fig-alt="Vertical flowchart showing QAT process. Pretrained model feeds into quantization step, then retraining/fine-tuning step with training data input, producing final quantized model output."}
+::: {#fig-qat fig-env="figure" fig-pos="htb" fig-cap="**Quantization-Aware Training Pipeline**: QAT inserts fake-quantization nodes into the forward graph to simulate low-precision clipping and rounding errors during training. Backpropagation updates floating-point master weights using straight-through estimators (STE), allowing network parameters to adapt to numerical noise before exporting fixed integer scales for inference." fig-alt="Vertical flowchart showing the quantization-aware training pipeline. A pretrained model enters an insert fake quantization step, which combines with training data to fine-tune floating-point master weights using straight-through estimators (STE), and then exports the final quantized model."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\footnotesize\sffamily]
@@ -4632,12 +4693,12 @@ Quantization-aware training (QAT) supplies that weight adaptation by incorporati
   },
 Line/.style={line width=1.0pt,black!50,-latex}
 }
-\node[Box,fill=GreenL](B1){Quantized model};
-\node[Box,fill=BlueL,above=of B1](B2){Retraining/Finetuning};
-\node[Box,fill=BlueL,above=of B2.north west,minimum width=30mm,
-anchor= south west](B3){Quantization};
+\node[Box,fill=GreenL](B1){Export quantized model};
+\node[Box,fill=BlueL,above=of B1](B2){Fine-tune FP master weights (STE)};
+\node[Box,fill=BlueL,above=of B2.north west,minimum width=30mm,minimum height=9mm,
+anchor= south west](B3){Insert fake\\ quantization};
 \node[Box,fill=GreenL,above=of B3.north east,minimum width=30mm,
-anchor= south east](B4){Pre-trained model};
+anchor= south east](B4){Pretrained model};
 \node[Box,fill=none,above=of B2.north east,minimum width=30mm,
 draw=none,anchor= south east](B5){};
 \draw[Line](B2)--(B1);
@@ -4657,7 +4718,7 @@ draw=none,anchor= south east](B5){};
 
 Rather than training from scratch or cold-starting scale parameters, production workflows frequently initialize QAT using scale factors derived during an initial PTQ calibration pass. In this two-phase pipeline, a PTQ phase feeds calibration data into the pretrained model to establish initial scale metadata, and the resulting PTQ checkpoint enters a QAT phase in which the full training data drives fine-tuning (@fig-ptq-qat).
 
-::: {#fig-ptq-qat fig-env="figure" fig-pos="htb" fig-cap="**PTQ-to-QAT Pipeline**: PTQ calibration can initialize ranges and scales before QAT fine-tunes the pretrained weights with simulated quantization. Calibration data feeds the PTQ stage, and training data feeds QAT." fig-alt="Vertical flowchart with two grouped stages. PTQ stage shows pretrained model through calibrate and quantize steps. QAT stage shows fine-tuning step. Calibrate data feeds PTQ; training data feeds QAT."}
+::: {#fig-ptq-qat fig-env="figure" fig-pos="htb" fig-cap="**PTQ-to-QAT Pipeline**: PTQ calibration can initialize ranges and scales before QAT fine-tunes the pretrained weights with simulated quantization. Calibration data feeds the PTQ stage, and training data feeds QAT." fig-alt="Vertical flowchart with two grouped stages. A pretrained model with floating-point weights enters the PTQ stage, where calibration data feeds model calibration to compute ranges and scales, passing the floating-point checkpoint with PTQ scales to the QAT stage. Training data feeds fine-tuning with fake quantization to export the final QAT model."}
 
 ```{.tikz}
 \scalebox{0.8}{
@@ -4671,19 +4732,19 @@ Box/.style={inner xsep=2pt,
     draw=GreenLine,
     line width=0.75pt,
     fill=GreenL,
-    text width=27mm,align=flush center,
-    minimum width=27mm, minimum height=9mm
+    text width=33mm,align=flush center,
+    minimum width=33mm, minimum height=9.5mm
   },
 }
 
-\node[Box](B1){Pretrained model};
+\node[Box](B1){Pretrained model\\ (FP weights)};
 \node[Box,below=of B1,fill=RedL,draw=RedLine](B2){Calibrate model};
-\node[Box,below=of B2,fill=RedL,draw=RedLine](B3){Quantize model};
-\node[Box,below=of B3](B4){PTQ model};
-\node[Box,below=of B4,fill=RedL,draw=RedLine](B5){Fine-tune model};
-\node[Box,below=of B5](B6){QAT model};
+\node[Box,below=of B2,fill=RedL,draw=RedLine](B3){Compute ranges\\ \& scales};
+\node[Box,below=of B3](B4){FP checkpoint +\\ PTQ scales};
+\node[Box,below=of B4,fill=RedL,draw=RedLine](B5){Fine-tune with\\ fake quantization};
+\node[Box,below=of B5](B6){Export QAT model};
 %
-\node[Box,node distance=1.6,left=of B2,fill=BlueL,draw=BlueLine](B7){Calibrate data};
+\node[Box,node distance=1.6,left=of B2,fill=BlueL,draw=BlueLine](B7){Calibration data};
 \node[Box,node distance=1.6,left=of B5,fill=BlueL,draw=BlueLine](B8){Training data};
 
 \foreach \x in{1,...,5}{
@@ -4704,7 +4765,7 @@ anchor=north,fill=BackColor]{PTQ};
 yshift=0mm,
 fill=OliveL!30,fit=(B5)(B8),line width=0.75pt](BB2){};
 \node[below=4pt of  BB2.north,inner sep=0pt,
-anchor=north,fill=BackColor]{QAT};
+anchor=north,fill=OliveL!30]{QAT};
 \end{tikzpicture}}
 ```
 
@@ -4810,7 +4871,7 @@ PTQ serves as the low-effort baseline; QAT spends training cycles when PTQ degra
 
 ### Extreme quantization {#sec-model-compression-extreme-quantization-aba4}
 
-On a microcontroller whose runtime buffers and audio feature extraction leave barely 100 KB of SRAM for weights, or on an energy-harvesting sensor whose power envelope cannot afford hardware multipliers, even 8-bit and 4-bit integers exceed the deployment budget. Extreme quantization pushes numerical precision down to 1 or 2 bits per value for those targets [@courbariaux2015binaryconnect; @Zhu2017].
+On a microcontroller whose runtime buffers and audio feature extraction leave barely 100 KB of SRAM for weights, or on an energy-harvesting sensor whose power envelope cannot afford hardware multipliers, even 8-bit and 4-bit integers can exceed the deployment budget. Extreme quantization pushes numerical precision down to 1 or 2 bits per value for those targets [@courbariaux2015binaryconnect; @Zhu2017].
 
 Binarization\index{Binarization!definition} constrains weights and activations to two values, typically encoded as $\{-1, +1\}$. In digital logic, mapping $-1$ to binary $0$ and $+1$ to binary $1$ renders scalar multiplication isomorphic to the bitwise `XNOR` operation, replacing floating-point or integer MAC units with bitwise logic and population count (`popcount`) instructions [@Rastegari2016]. Because a 64-bit register packs 64 binary values, a single 64-bit `XNOR` instruction computes 64 binary products in parallel. A hardware `popcount` instruction then counts the matching bits to accumulate the dot product ($2 \times \text{popcount}(\BinaryWeightVector\text{ XNOR } \BinaryActivationVector) - 64$), which eliminates hardware multipliers altogether. That efficiency comes at a steep cost in expressiveness, since 1-bit representations degrade accuracy sharply on complex perceptual and language tasks [@Hubara2018].
 
@@ -4997,6 +5058,10 @@ class GPT2DecodeQuantization:
     check(fp16_total < phone_ram, "GPT-2 XL FP16 weights plus a full KV cache should fit the phone's memory.")
     check(2.9 <= speedup <= 3.3, f"INT4 weights with an FP16 KV cache should yield about 3.1x here, got {speedup:.2f}x")
     check(60 < fp16_latency.to(ms).magnitude < 70, f"Prose says about 65 ms per FP16 token, got {fp16_latency}.")
+    check(context_tokens == model.context_length, "Prose full context")
+    check(int4_decode.kv_cache_bytes == kv_cache, "Prose unchanged cache traffic")
+    check(round(speedup, 1) == 3.1, "Alt memory speedup 3.1x")
+    check(4 * int4_weights == fp16_weights, "Prose quarter weight bytes")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(model.parameters, scale="B", precision=1, commas=False)
@@ -5043,7 +5108,7 @@ class GPT2DecodeQuantization:
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ LITERT CNN INT8 STORAGE AND CPU LATENCY
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Lead-in paragraph to @fig-quantization-impact.
+# │ Context: Lead-in paragraph to @fig-quantization-impact and its caption.
 # │
 # │ Goal: Quantify measured serialized FlatBuffer size reduction (~4x) vs
 # │       architecture-dependent ARM CPU speedup (1.6x–2.1x) on Google Pixel 2.
@@ -5069,11 +5134,26 @@ class IllustrativeInt8Storage:
     size_cuts = [r["size_fp32_mb"] / r["size_quant_mb"] for r in int8_rows]
     qat_speedups = [r["latency_fp32_ms"] / r["latency_qat_ms"] for r in int8_rows]
     min_speedup, max_speedup = min(qat_speedups), max(qat_speedups)
+    min_size_cut, max_size_cut = min(size_cuts), max(size_cuts)
+    by_name = {r["display_name"]: r for r in int8_rows}
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(len(int8_rows) == 3, "Three CNNs have full-integer INT8 QAT benchmarks in LiteRT Table 1.")
     check(all(3.85 <= c <= 4.05 for c in size_cuts), f"Expected ~4x serialized size cut, got {size_cuts}.")
     check(1.5 <= min_speedup < max_speedup <= 2.2, f"Expected 1.6x-2.1x CPU speedup, got {min_speedup:.2f}-{max_speedup:.2f}.")
+    check(round(by_name["MobileNet v1"]["latency_fp32_ms"], 0) == 124, "Alt MobileNet v1 latency_fp32_ms 124")
+    check(round(by_name["MobileNet v1"]["latency_qat_ms"], 0) == 64, "Alt MobileNet v1 latency_qat_ms 64")
+    check(round(by_name["MobileNet v1"]["size_fp32_mb"], 1) == 16.9, "Alt MobileNet v1 size_fp32_mb 16.9")
+    check(round(by_name["MobileNet v1"]["size_quant_mb"], 1) == 4.3, "Alt MobileNet v1 size_quant_mb 4.3")
+    check(round(by_name["MobileNet v2"]["latency_fp32_ms"], 0) == 89, "Alt MobileNet v2 latency_fp32_ms 89")
+    check(round(by_name["MobileNet v2"]["latency_qat_ms"], 0) == 54, "Alt MobileNet v2 latency_qat_ms 54")
+    check(round(by_name["MobileNet v2"]["size_fp32_mb"], 1) == 14, "Alt MobileNet v2 size_fp32_mb 14")
+    check(round(by_name["MobileNet v2"]["size_quant_mb"], 1) == 3.6, "Alt MobileNet v2 size_quant_mb 3.6")
+    check(round(by_name["Inception v3"]["latency_fp32_ms"], 0) == 1130, "Alt Inception v3 latency_fp32_ms 1130")
+    check(round(by_name["Inception v3"]["latency_qat_ms"], 0) == 543, "Alt Inception v3 latency_qat_ms 543")
+    check(round(by_name["Inception v3"]["size_fp32_mb"], 1) == 95.7, "Alt Inception v3 size_fp32_mb 95.7")
+    check(round(by_name["Inception v3"]["size_quant_mb"], 1) == 23.9, "Alt Inception v3 size_quant_mb 23.9")
+    check([r["display_name"] for r in int8_rows] == ["MobileNet v1", "MobileNet v2", "Inception v3"], "Alt CNN order for size pairs")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     inception_fp32_mb_str = fmt_memory(inception_fp32, unit=MB, precision=1, commas=False)
@@ -5081,11 +5161,13 @@ class IllustrativeInt8Storage:
     size_cut_mult_str = fmt_multiple(round(inception_size_cut), precision=0)
     min_speedup_mult_str = fmt_multiple(min_speedup, precision=1)
     max_speedup_mult_str = fmt_multiple(max_speedup, precision=1)
+    min_size_cut_mult_str = fmt_multiple(min_size_cut, precision=1)
+    max_size_cut_mult_str = fmt_multiple(max_size_cut, precision=1)
 ```
 
 Vision networks show the same split between bytes and time. Across three convolutional classifiers benchmarked in LiteRT on a single Google Pixel 2 big-core ARM CPU (MobileNet v1, MobileNet v2, and Inception v3), 8-bit quantization contracts serialized model size by about `{python} IllustrativeInt8Storage.size_cut_mult_str` (`{python} IllustrativeInt8Storage.inception_fp32_mb_str` to `{python} IllustrativeInt8Storage.inception_int8_mb_str` on Inception v3), whereas full-integer INT8 inference speedup spans `{python} IllustrativeInt8Storage.min_speedup_mult_str` to `{python} IllustrativeInt8Storage.max_speedup_mult_str` depending on layer geometry and kernel efficiency (@fig-quantization-impact) [@litert2024quantization; @jacob2018].
 
-::: {#fig-quantization-impact fig-env="figure" fig-pos="htb" fig-cap="**Measured Quantization Impact on CNN Size and Latency**: Paired bars compare FP32 baselines against full-integer INT8 models on a single Google Pixel 2 big-core ARM CPU across MobileNet v1, MobileNet v2, and Inception v3. Serialized FlatBuffer size (right) shrinks uniformly by roughly fourfold (3.9$\times$ to 4.0$\times$), whereas CPU inference latency (left, log scale) improves by `{python} IllustrativeInt8Storage.min_speedup_mult_str` to `{python} IllustrativeInt8Storage.max_speedup_mult_str` depending on operator structure and integer kernel overhead. Data from @litert2024quantization." fig-alt="Two side-by-side paired bar charts compare FP32 and full-integer INT8 across MobileNet v1, MobileNet v2, and Inception v3 on a Google Pixel 2 CPU. The left chart plots inference time in milliseconds on a logarithmic axis, falling from 124 to 64 milliseconds for MobileNet v1, 89 to 54 milliseconds for MobileNet v2, and 1,130 to 543 milliseconds for Inception v3. The right chart plots serialized model size in megabytes, falling nearly fourfold from 16.9 to 4.3 megabytes, 14.0 to 3.6 megabytes, and 95.7 to 23.9 megabytes."}
+::: {#fig-quantization-impact fig-env="figure" fig-pos="htb" fig-cap="**Measured Quantization Impact on CNN Size and Latency**: Paired bars compare FP32 baselines against full-integer INT8 models on a single Google Pixel 2 big-core ARM CPU across MobileNet v1, MobileNet v2, and Inception v3. Serialized FlatBuffer size (right) shrinks uniformly by roughly fourfold (`{python} IllustrativeInt8Storage.min_size_cut_mult_str` to `{python} IllustrativeInt8Storage.max_size_cut_mult_str`), whereas CPU inference latency (left, log scale) improves by `{python} IllustrativeInt8Storage.min_speedup_mult_str` to `{python} IllustrativeInt8Storage.max_speedup_mult_str` depending on operator structure and integer kernel overhead. Data from @litert2024quantization." fig-alt="Two side-by-side paired bar charts compare FP32 and full-integer INT8 across MobileNet v1, MobileNet v2, and Inception v3 on a Google Pixel 2 CPU. The left chart plots inference time in milliseconds on a logarithmic axis, falling from 124 to 64 milliseconds for MobileNet v1, 89 to 54 milliseconds for MobileNet v2, and 1,130 to 543 milliseconds for Inception v3. The right chart plots serialized model size in megabytes, falling nearly fourfold from 16.9 to 4.3 megabytes, 14.0 to 3.6 megabytes, and 95.7 to 23.9 megabytes."}
 
 ```{python}
 #| echo: false
@@ -5220,6 +5302,7 @@ class TheoryPracticeSpeedup:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(theoretical_speedup == 8.0, "Expected paper speedup anchor should be 8x.")
     check(realized_speedup < theoretical_speedup, "The realized speedup should remain below the idealized paper speedup.")
+    check(realized_speedup > 1, "Prose deployment runs faster")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pruning_speedup_mult_str = fmt_multiple(round(pruning_speedup), precision=0, commas=False)
@@ -5229,7 +5312,7 @@ class TheoryPracticeSpeedup:
     realized_fraction_pct_str = fmt_percent(realized_fraction_pct / 100, precision=1, commas=False, style='prose')
 ```
 
-Pruning a model structurally to half its weights and quantizing the survivors from FP32 to INT8 cuts stored weight bytes by `{python} TheoryPracticeSpeedup.pruning_speedup_mult_str` and `{python} TheoryPracticeSpeedup.quant_speedup_mult_str`, or `{python} TheoryPracticeSpeedup.theoretical_speedup_mult_str` in all, which would be the speedup if run time scaled with weight bytes. The byte reduction is real, because the stored artifact does shrink by that product; it is the speed that fails to multiply. In an illustrative deployment, such a model runs only `{python} TheoryPracticeSpeedup.realized_speedup_mult_str` faster, roughly `{python} TheoryPracticeSpeedup.realized_fraction_pct_str` of that paper projection. Profiling shows where the missing speedup goes. The structurally pruned layers are smaller dense tensors, but their new shapes can leave tiles partly empty. Reduced-precision operators trigger unfused type conversions that flood the memory bus, and small layers spend more time launching kernels and moving intermediates than doing arithmetic. Paper metrics (parameter counts, theoretical FLOPs, and nominal bit depths) establish upper bounds that hold only when a workload is limited purely by weight traffic and every kernel exploits the new representation. Bridging the divide between paper reduction and measured hardware speedup is the job of the third tier of the stack, efficient **hardware implementation**\index{Hardware implementation!theory-practice gap}.
+Pruning a model structurally to half its weights and quantizing the survivors from FP32 to INT8 cuts stored weight bytes by `{python} TheoryPracticeSpeedup.pruning_speedup_mult_str` and `{python} TheoryPracticeSpeedup.quant_speedup_mult_str`, or `{python} TheoryPracticeSpeedup.theoretical_speedup_mult_str` in all, which would be the speedup if run time scaled with weight bytes. The byte reduction is real, because the stored artifact does shrink by that product; it is the speed that fails to multiply. In an illustrative deployment, such a model runs only `{python} TheoryPracticeSpeedup.realized_speedup_mult_str` faster, roughly `{python} TheoryPracticeSpeedup.realized_fraction_pct_str` of that paper projection. Profiling can reveal where the missing speedup goes. The structurally pruned layers are smaller dense tensors, but their new shapes can leave tiles partly empty. Reduced-precision operators trigger unfused type conversions that flood the memory bus, and small layers spend more time launching kernels and moving intermediates than doing arithmetic. Paper metrics (parameter counts, theoretical FLOPs, and nominal bit depths) establish upper bounds that hold only when a workload is limited purely by weight traffic and every kernel exploits the new representation. Bridging the divide between paper reduction and measured hardware speedup is the job of the third tier of the stack, efficient **hardware implementation**\index{Hardware implementation!theory-practice gap}.
 
 The measured bottleneck selects the implementation technique. Kernel fusion consolidates memory-bound operator chains, custom dequantization loops keep packed low-precision weights inside cache, and hardware sparsity engines align with tensor layouts to bypass zeroed arithmetic.
 
@@ -5386,6 +5469,8 @@ class FusionCalc:
         round(displayed_ratio, 2) == round(fusion_speedup, 2),
         "The displayed traffic times must reproduce the stated speedup.",
     )
+    check((fusion.height, fusion.width) == (28, 28), "Prose spatial shape 28 by 28")
+    check("H100" in fusion.hardware.name, "Prose traffic times use H100")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     conv_channels_str = fmt_int(conv_channels, commas=False)
@@ -5403,7 +5488,7 @@ class FusionCalc:
     fusion_speedup_mult_str = fmt_multiple(fusion_speedup, precision=2, commas=False)
 ```
 
-A ResNet-50 layer with `{python} FusionCalc.conv_channels_str` channels and a $28{\times}28$ spatial size puts numbers on Conv-BN-ReLU fusion with offline batch-normalization folding. Its feature map occupies `{python} FusionCalc.feat_map_kb_str`, so the four intermediate transfers that fusion removes amount to `{python} ConvFusionCalc.conv_bn_relu_mem_math` per layer. The full accounting also counts weights and parameters. Without fusion, each operation performs its own memory round-trip: Conv reads input (`{python} FusionCalc.feat_map_kb_str`) plus weights (`{python} FusionCalc.weights_mb_str`) and writes output (`{python} FusionCalc.feat_map_kb_str`), totaling `{python} FusionCalc.unfused_conv_mb_str`. BN then reads that output, adds its per-channel scale and shift parameters (`{python} FusionCalc.bn_params_kb_str`), and writes again, for `{python} FusionCalc.unfused_bn_mb_str`. ReLU repeats the pattern for another `{python} FusionCalc.unfused_relu_mb_str`. The total unfused memory traffic is `{python} FusionCalc.total_unfused_mb_str`. With offline batch-normalization folding and fused ReLU, the entire sequence reads input and folded weights once and writes the final output once, dropping both the four intermediate transfers and the `{python} FusionCalc.bn_params_kb_str` normalization-parameter read to require only `{python} FusionCalc.total_fused_mb_str`, a `{python} FusionCalc.traffic_reduction_pct_str` reduction in total traffic. Runtime fusion without offline folding saves the same intermediate feature-map transfers while retaining the normalization-parameter read, a negligible fraction of the `{python} FusionCalc.total_fused_mb_str` total.
+A ResNet-50 layer with `{python} FusionCalc.conv_channels_str` channels and a $28{\times}28$ spatial size puts numbers on Conv-BN-ReLU fusion with offline batch-normalization folding. Its feature map occupies `{python} FusionCalc.feat_map_kb_str`, so the four intermediate transfers that fusion removes amount to `{python} ConvFusionCalc.conv_bn_relu_mem_math` per layer. The full accounting also counts weights and parameters. Without fusion, each operation performs its own memory round-trip: Conv reads input (`{python} FusionCalc.feat_map_kb_str`) plus weights (`{python} FusionCalc.weights_mb_str`) and writes output (`{python} FusionCalc.feat_map_kb_str`), totaling `{python} FusionCalc.unfused_conv_mb_str`. BN then reads that output, adds its per-channel scale and shift parameters (`{python} FusionCalc.bn_params_kb_str`), and writes again, for `{python} FusionCalc.unfused_bn_mb_str`. ReLU repeats the pattern for another `{python} FusionCalc.unfused_relu_mb_str`. The total unfused memory traffic is `{python} FusionCalc.total_unfused_mb_str`. With offline batch-normalization folding and fused ReLU, the entire sequence reads input and folded weights once and writes the final output once, dropping both the four intermediate transfers and the `{python} FusionCalc.bn_params_kb_str` normalization-parameter read to require only `{python} FusionCalc.total_fused_mb_str`, a `{python} FusionCalc.traffic_reduction_pct_str` reduction in total traffic. Runtime fusion without offline folding saves the same intermediate feature-map transfers while retaining the normalization-parameter read, a negligible addition to the folded total of `{python} FusionCalc.total_fused_mb_str`.
 
 ```{python}
 #| echo: false
@@ -5523,6 +5608,8 @@ class MobileNetCompressionAnchor:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(80 <= pruning_pct <= 90, "MobileNet pruning anchor should be near 85%.")
     check(abs(fp16_break_even_sparsity - 0.5) < 1e-9, "Prose says a 16-bit index doubles a 16-bit value, so break-even is 50 percent.")
+    check(pruned_size == flash_budget, "Prose surviving values fill flash exactly")
+    check(2 * BYTES_INT16 == wearable.value_bytes, "Prose index adds half to FP32 values")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Typed formatters own the percent and memory-unit display policy.
@@ -6313,6 +6400,10 @@ class BertCompression:
     # graph, also the distillation student), its accuracy after each stage, the
     # mobile CPU speedup, and the loss when quantization precedes pruning.
     bert = Scenarios.BertBaseMobileCompression
+    vgg16_svd_cliff_pct = 15  # @han2016deep Fig. 6, approximate SVD cliff
+    vgg16_pruning_cliff_pct = 8  # @han2016deep Fig. 6, approximate pruning cliff
+    vgg16_combined_plateau_pct = 3  # @han2016deep Fig. 6, approximate joint plateau limit
+    distilbert_speed_gain_pct = 60  # @sanh2019distilbert, abstract, reported inference speed gain
     teacher_params = bert.teacher.parameters
     student_params = bert.student_params
     baseline_accuracy = bert.baseline_accuracy
@@ -6336,6 +6427,11 @@ class BertCompression:
     check(full_size > compressed_size, "Compressed model must be smaller than the original.")
     check(compression_ratio == 16, f"BERT raw-weight compression should be 16x, got {compression_ratio}.")
     check(0 < final_accuracy_loss_pp < wrong_order_loss_pp, "Sequenced compression should lose less accuracy than quantization-first compression.")
+    check(round(distilbert_speed_gain_pct / 10) == 6, "Prose DistilBERT about 60 percent faster")
+    check(distilled_accuracy > pruned_accuracy, "Prose distillation recovers accuracy")
+    check(abs(vgg16_svd_cliff_pct - 15) <= 1, "Prose SVD cliff about 15 percent")
+    check(round(vgg16_pruning_cliff_pct) == 8, "Prose pruning cliff 8 percent")
+    check(round(vgg16_combined_plateau_pct) == 3, "Prose plateau roughly 3 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     full_mb_str = fmt_qty_int(full_size, MB, commas=False)
@@ -6389,6 +6485,8 @@ class MobileNetWidthMultiplier:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.65 < flop_fraction < 0.75, f"Prose says width 0.75 keeps about 70 percent of the arithmetic, got {flop_fraction:.2f}.")
     check(flop_fraction > 0.75**2, "Prose says the measured arithmetic falls less than the ideal square law.")
+    check(narrow.parameters < full.parameters, "Prose narrower network cuts parameters")
+    check("alpha=0.75" in narrow.name, "Prose MobileNet width 0.75")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     full_params_m_str = fmt_params(full.parameters, scale="M", precision=1, commas=False)
@@ -6453,6 +6551,8 @@ class CameraCompressionWaterfall:
     check(pruned_int8_frame < frame_budget, "Caption says pruned INT8 on the accelerator meets the budget.")
     check(int8_saving > pruning_saving, "Caption says the INT8 stage supplies most of the frame-time reduction.")
     check(abs(int8_byte_cut - 4) < 1e-9, f"Caption says INT8 cuts the weights 4x, got {int8_byte_cut}.")
+    check(pruned_mem - pruned_int8_mem > fp32_mem - pruned_mem, "Alt largest weight drop at INT8")
+    check(pruned_mem < fp32_mem, "Alt pruning reduces weight memory")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp32_mem_str = fmt_memory(fp32_mem, unit=MB, precision=1, commas=False)
@@ -6699,7 +6799,7 @@ A complete compression workflow matches levers to the limiting resource, sequenc
 
 ## Measuring Compression Gains {#sec-model-compression-efficiency-measurement-2424}
 
-Shrinking a model's weights by $4\times$ with INT8 quantization rarely cuts end-to-end latency by $4\times$, because cache residency, memory bus contention, and kernel launch overhead absorb much of the theoretical gain. Every saving computed so far in this chapter is a paper bound, and only a measurement on the target device turns a bound into a result. Profiling on the deployment hardware identifies which resource limits each layer, fixes an honest baseline, and separates model execution time from runtime and pipeline overhead.
+Shrinking a model's weights by `{python} CameraCompressionWaterfall.int8_byte_cut_mult_str` with INT8 quantization rarely cuts end-to-end latency by $4\times$, because cache residency, memory bus contention, and kernel launch overhead absorb much of the theoretical gain. Savings inferred from weight bytes alone are paper bounds, and only a measurement on the target device turns a bound into a result. Profiling on the deployment hardware identifies which resource limits each layer, fixes an honest baseline, and separates model execution time from runtime and pipeline overhead.
 
 ### Profiling and opportunity analysis {#sec-model-compression-profiling-opportunity-analysis-477f}
 
@@ -6812,6 +6912,7 @@ class ResNet50Int8Metrics:
     calibration_error_fp32 = profile_case.float_calibration_error_pct
     calibration_error_int8 = profile_case.int_calibration_error_pct
     top1_limit = profile_case.top1_limit_pct
+    calibration_error_limit = profile_case.calibration_error_limit_pct
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Batch-one latency: compiled engine, FP32 math on TF32 Tensor Cores vs INT8.
@@ -6842,6 +6943,9 @@ class ResNet50Int8Metrics:
         profile_case.passes_top1 and not profile_case.passes_calibration,
         "Prose says the INT8 candidate passes the accuracy limit and fails the calibration limit.",
     )
+    check(calibration_error_limit == 3.0, f"The acceptance example fails INT8 on a 3 percent calibration-error limit, got {calibration_error_limit}.")
+    check(round(calibration_error_fp32, 1) == 2.1, "Alt FP32 calibration 2.1 percent")
+    check(round(calibration_error_int8, 1) == 3.4, "Alt INT8 calibration 3.4 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp32_top1_pct_str = fmt_percent(fp32_top1 / 100, precision=1, commas=False, style='symbol')
@@ -6868,6 +6972,7 @@ class ResNet50Int8Metrics:
     size_reduction_mult_str = fmt_multiple(round(size_reduction), precision=0, commas=False)
     energy_improvement_mult_str = fmt_multiple(energy_improvement, precision=1, commas=False)
     top1_limit_prose_pct_str = fmt_percent(top1_limit / 100, precision=1, commas=False, style='prose')
+    calibration_limit_prose_pct_str = fmt_percent(calibration_error_limit / 100, precision=0, commas=False, style='prose')
 ```
 
 ResNet-50, the camera pipeline's teacher and the book's compute-bound lighthouse, shows how one compression decision ripples across physical and statistical dimensions. A deployment profile for its FP32 and INT8 versions on the reference H100 must report latency, throughput, artifact size, energy, accuracy, and confidence calibration (@tbl-resnet50-int8-profile).
@@ -6882,17 +6987,17 @@ ResNet-50, the camera pipeline's teacher and the book's compute-bound lighthouse
 | **Top-1 accuracy**               | `{python} ResNet50Int8Metrics.fp32_top1_pct_str`              | `{python} ResNet50Int8Metrics.int8_top1_pct_str` (`{python} ResNet50Int8Metrics.top1_drop_pp_str` drop)        | Aggregate accuracy mostly holds, but subgroup checks still matter.    |
 | **Batch-one latency**            | `{python} ResNet50Int8Metrics.fp32_latency_ms_str`            | `{python} ResNet50Int8Metrics.int8_latency_ms_str` (`{python} ResNet50Int8Metrics.latency_speedup_mult_str`)   | Fixed per-request costs dilute the gain for one image.                |
 | **Large-batch throughput**       | `{python} ResNet50Int8Metrics.fp32_throughput_str`            | `{python} ResNet50Int8Metrics.int8_throughput_str` (`{python} ResNet50Int8Metrics.throughput_gain_mult_str`)   | Measure both precisions on the same stack at the same batch size.     |
-| **Model size**                   | `{python} ResNet50Int8Metrics.fp32_size_mb_str`               | `{python} ResNet50Int8Metrics.int8_size_mb_str` (`{python} ResNet50Int8Metrics.size_reduction_mult_str`)       | The artifact becomes easier to cache, transmit, and deploy on edge.   |
+| **Weight size**                  | `{python} ResNet50Int8Metrics.fp32_size_mb_str`               | `{python} ResNet50Int8Metrics.int8_size_mb_str` (`{python} ResNet50Int8Metrics.size_reduction_mult_str`)       | Smaller weights are easier to cache and transmit to edge devices.     |
 | **Energy/inference**             | `{python} ResNet50Int8Metrics.fp32_energy_mj_str`             | `{python} ResNet50Int8Metrics.int8_energy_mj_str` (`{python} ResNet50Int8Metrics.energy_improvement_mult_str`) | Assumes full board power at large batch; measure it directly.         |
 | **Confidence-calibration error** | `{python} ResNet50Int8Metrics.calibration_error_fp32_pct_str` | `{python} ResNet50Int8Metrics.calibration_error_int8_pct_str`                                                  | Confidence calibration can drift even when accuracy looks acceptable. |
 
-: **ResNet-50 INT8 Deployment Profile on the Reference H100**: Latency and FP32 throughput come from the modeled H100 engine profile, INT8 throughput is the MLPerf Inference measurement, and the accuracy and calibration values are illustrative. A real profile must measure all six on the target system. {#tbl-resnet50-int8-profile tbl-colwidths="[21,19,24,36]"}
+: **ResNet-50 INT8 Deployment Profile on the Reference H100**: Latency and FP32 throughput come from the modeled H100 engine profile with a TF32 Tensor Core baseline, INT8 throughput is the MLPerf Inference measurement, and the accuracy and calibration values are illustrative. A real profile must measure all six on the target system. {#tbl-resnet50-int8-profile tbl-colwidths="[21,19,24,36]"}
 
 ```{=latex}
 \endgroup
 ```
 
-Converting weights to INT8 shrinks the artifact by `{python} ResNet50Int8Metrics.size_reduction_mult_str` (from `{python} ResNet50Int8Metrics.fp32_size_mb_str` to `{python} ResNet50Int8Metrics.int8_size_mb_str`), but the speed gain depends on how the model is served. At batch one, the modeled INT8 engine is only `{python} ResNet50Int8Metrics.latency_speedup_mult_str` faster than its FP32 counterpart (`{python} ResNet50Int8Metrics.int8_latency_ms_str` against `{python} ResNet50Int8Metrics.fp32_latency_ms_str`), because narrower weights shorten the weight read while the launch overhead and the minimum time per kernel remain. At large batch, MLPerf Inference measured `{python} ResNet50Int8Metrics.int8_throughput_str` at INT8, or `{python} ResNet50Int8Metrics.throughput_gain_mult_str` the FP32 rate modeled for a different software stack. To determine whether INT8 improves throughput, measure both precisions on the target system with the same software stack, inputs, and batch size. The energy estimate divides an assumed board power of `{python} ResNet50Int8Metrics.tdp_w_str` by each throughput. With equal power, the estimated energy ratio of `{python} ResNet50Int8Metrics.energy_improvement_mult_str` equals the throughput ratio. Testing the energy saving requires measuring power and throughput for both precisions. The runtime comparison in @sec-model-serving-inference-runtime-selection-5eef derives both latency figures from the same engine profile.
+Converting weights to INT8 shrinks the raw weight payload by `{python} ResNet50Int8Metrics.size_reduction_mult_str` (from `{python} ResNet50Int8Metrics.fp32_size_mb_str` to `{python} ResNet50Int8Metrics.int8_size_mb_str`), but the speed gain depends on how the model is served. At batch one, the modeled INT8 engine is only `{python} ResNet50Int8Metrics.latency_speedup_mult_str` faster than its FP32 counterpart (`{python} ResNet50Int8Metrics.int8_latency_ms_str` against `{python} ResNet50Int8Metrics.fp32_latency_ms_str`), because narrower weights shorten the weight read while the launch overhead and the minimum time per kernel remain. At large batch, MLPerf Inference measured `{python} ResNet50Int8Metrics.int8_throughput_str` at INT8, or `{python} ResNet50Int8Metrics.throughput_gain_mult_str` the FP32 rate modeled for a different software stack. To determine whether INT8 improves throughput, measure both precisions on the target system with the same software stack, inputs, and batch size. The energy estimate divides an assumed board power of `{python} ResNet50Int8Metrics.tdp_w_str` by each throughput. With equal power, the estimated energy ratio of `{python} ResNet50Int8Metrics.energy_improvement_mult_str` equals the throughput ratio. Testing the energy saving requires measuring power and throughput for both precisions. The runtime comparison in @sec-model-serving-inference-runtime-selection-5eef derives both latency figures from the same engine profile.
 
 The quality side of the profile moves less visibly. While aggregate top-1 accuracy drops by only `{python} ResNet50Int8Metrics.top1_drop_pp_prose_str` (from `{python} ResNet50Int8Metrics.fp32_top1_prose_pct_str` to `{python} ResNet50Int8Metrics.int8_top1_prose_pct_str`), confidence-calibration error (the gap between predicted probability and observed accuracy, distinct from the range calibration of quantization) increases from `{python} ResNet50Int8Metrics.calibration_error_fp32_prose_pct_str` to `{python} ResNet50Int8Metrics.calibration_error_int8_prose_pct_str`. Post-quantization probability distributions drift, which can compromise safety-critical confidence thresholds even when top-1 classification accuracy appears preserved. Production deployment decisions require corresponding quality, latency, and energy measurements using a supported execution path on target hardware.
 
@@ -6902,7 +7007,7 @@ The quality side of the profile moves less visibly. While aggregate top-1 accura
 *The INT8 candidate fails the calibration limit despite holding accuracy.*
 :::
 
-Suppose the application requires at least `{python} ResNet50Int8Metrics.top1_limit_prose_pct_str` top-1 accuracy and no more than 3.0 percent confidence-calibration error, measured with the same validation data and calibration metric as the profile. The INT8 candidate passes the accuracy limit but fails the calibration limit. Its modeled resource savings therefore do not justify acceptance. Retain the baseline for comparison, try confidence recalibration or a less aggressive quantization configuration, and repeat the quality checks before validating resource gains on the target runtime.
+Suppose the application requires at least `{python} ResNet50Int8Metrics.top1_limit_prose_pct_str` top-1 accuracy and no more than `{python} ResNet50Int8Metrics.calibration_limit_prose_pct_str` confidence-calibration error, measured with the same validation data and calibration metric as the profile. The INT8 candidate passes the accuracy limit but fails the calibration limit. Its modeled resource savings therefore do not justify acceptance. Retain the baseline for comparison, try confidence recalibration or a less aggressive quantization configuration, and repeat the quality checks before validating resource gains on the target runtime.
 
 ### Diagnostic visualization {#sec-model-compression-diagnostic-visualization}
 
@@ -7553,6 +7658,7 @@ class FallaciesAnalysis:
     check(abs(prune_share - 0.5) < 1e-9, f"Prose says 50 percent pruning, got {prune_share:.3f}.")
     check(abs(bert_fp32_size.to(MB).magnitude - 440) < 1e-9, f"Prose says 440 MB in FP32, got {bert_fp32_size}.")
     check(abs(bert_int8_size.to(MB).magnitude - 110) < 1e-9, f"Prose says 110 MB in INT8, got {bert_int8_size}.")
+    check(0 < trace.latency_reduction < trace.work_reduction, "Prose latency falls less than parameter count")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     int8_size_reduction_mult_str = fmt_multiple(round(quant_speedup), commas=False, precision=0)
@@ -7577,7 +7683,7 @@ Engineers assume optimization gains compose independently and multiply, so pairi
 
 **Pitfall**: *Assuming theoretical metrics or compression ratios translate directly into proportional deployment speedup.*
 
-Teams frequently reduce FLOPs or parameter counts substantially without realizing proportional latency gains on physical hardware. In one representative trace, a pruned model with `{python} FallaciesAnalysis.param_removal_str` percent fewer parameters achieves only a `{python} FallaciesAnalysis.latency_reduction_str` percent latency reduction because irregular sparsity prevents efficient execution. Similarly, reducing a transformer from `{python} FallaciesAnalysis.bert_fp32_mb_str` to `{python} FallaciesAnalysis.bert_int8_mb_str` through INT8 quantization yields a `{python} FallaciesAnalysis.int8_size_reduction_mult_str` raw weight-payload reduction, yet format conversion and scalar fallback on hardware without a native low-precision datapath erode the latency gain. In the chapter's illustrative composed pipeline combining `{python} FallaciesAnalysis.prune_share_pct_str` structured pruning and INT8 quantization, the realized speedup reaches only `{python} TheoryPracticeSpeedup.realized_speedup_mult_str` against an `{python} FallaciesAnalysis.expected_speedup_mult_str` paper target. Measure wall-clock latency on the target execution units rather than extrapolating from nominal compression ratios.
+Teams frequently reduce FLOPs or parameter counts substantially without realizing proportional latency gains on physical hardware. In one illustrative scenario, a pruned model with `{python} FallaciesAnalysis.param_removal_str` percent fewer parameters achieves only a `{python} FallaciesAnalysis.latency_reduction_str` percent latency reduction. Irregular sparsity can limit execution efficiency. Similarly, reducing a transformer from `{python} FallaciesAnalysis.bert_fp32_mb_str` to `{python} FallaciesAnalysis.bert_int8_mb_str` through INT8 quantization yields a `{python} FallaciesAnalysis.int8_size_reduction_mult_str` raw weight-payload reduction, yet format conversion and scalar fallback on hardware without a native low-precision datapath erode the latency gain. In the chapter's illustrative composed pipeline combining `{python} FallaciesAnalysis.prune_share_pct_str` structured pruning and INT8 quantization, the realized speedup reaches only `{python} TheoryPracticeSpeedup.realized_speedup_mult_str` against an `{python} FallaciesAnalysis.expected_speedup_mult_str` paper target. Measure wall-clock latency on the target execution units rather than extrapolating from nominal compression ratios.
 
 :::
 
@@ -7674,7 +7780,7 @@ In the camera pipeline, pruning and distillation change the weight and activatio
 
 * **Compression spends surplus capacity**: Production models trade unused parameters, precision, and capacity for latency, memory, power, or cost limits the deployment cannot violate. The target is an artifact that meets the deployment objective and all required quality and resource constraints.
 * **Bytes multiply; speed does not**: Structural pruning, distillation, quantization, and architecture changes multiply raw footprint reductions, as the modeled BERT mobile pipeline's `{python} BertCompression.compression_ratio_mult_str` ratio illustrates. Speed compounds far less, because each step changes what the next one sees, and it becomes real only when task quality holds and the resulting operators match the target runtime and accelerator.
-* **Precision is a deployment decision**: Where the target runtime supports it, INT8 post-training quantization is a useful first experiment because it reduces raw FP32 weight payload by 4$\times$ without retraining. QAT, distillation, or mixed precision become candidates when range calibration or layer sensitivity exposes unacceptable error.
+* **Precision is a deployment decision**: Where the target runtime supports it, INT8 post-training quantization is a useful first experiment because it reduces raw FP32 weight payload by `{python} FallaciesAnalysis.int8_size_reduction_mult_str` without retraining. QAT, distillation, or mixed precision become candidates when range calibration or layer sensitivity exposes unacceptable error.
 * **Hardware decides what a saving is worth**: Unstructured sparsity and theoretical FLOP cuts do not imply latency gains unless kernels and memory layouts can exploit them. The gap between the chapter's hypothetical `{python} TheoryPracticeSpeedup.theoretical_speedup_mult_str` paper target and its `{python} TheoryPracticeSpeedup.realized_speedup_mult_str` realized outcome is why target-hardware profiling is mandatory.
 * **End-to-end latency caps model wins**: Compression reduces end-to-end latency only when it accelerates the critical path; capacity or energy savings can remain valuable elsewhere. When inference is `{python} AmdahlCompression.model_fraction_pct_str` of total request latency, Amdahl's law (principle \ref{pri-amdahl}) caps even perfect model acceleration at `{python} AmdahlCompression.max_speedup_mult_str`, so preprocessing, dispatch, and data movement may be the true optimization target.
 

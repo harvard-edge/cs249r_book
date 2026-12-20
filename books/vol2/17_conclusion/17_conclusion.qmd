@@ -161,6 +161,10 @@ class ConclusionScaleFacts:
     check(3.0 < llama_hours_per_failure < 3.2, "Failure cadence changed")
     check(round(straggler_drop * 100) == 20, "Straggler throughput drop changed")
     check(llama_ref_ratio == 16, "Llama 3 cluster ratio changed")
+    check(
+        round(100 * tail_hit_probability, 1) == round(100 * (1 - (round(100 * tail_percentile) / 100) ** tail_servers), 1),
+        "Prose: fan-out probability at the displayed percentile",
+    )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tail_servers_str = fmt_count(tail_servers, commas=False, label="server")
     tail_percentile_str = fmt_int(tail_percentile * 100, commas=False)
@@ -331,6 +335,10 @@ class ConclusionExpansion:
     check(ref_gpus == 1024, "Reference cluster changed")
     check(abs(ckpt_overhead_growth - math.sqrt(expansion_factor)) < 1e-9, "Young-Daly scaling changed")
     check(ft_cluster_gpus > exp_gpus, "Failure-analysis cluster should exceed the expanded cluster")
+    check(exp_gpus == 2 * ref_gpus, "Prose: expansion doubles the reference cluster")
+    check(ft_cluster_gpus == Scenarios.FullSystemFailures10K.n_devices, "Prose: cluster size in the full-system analysis")
+    check(Scenarios.FullSystemFailures10K.per_node.get("pcie", 0) >= 1, "Prose: full-system analysis includes pcie failures")
+    check(Scenarios.FullSystemFailures10K.per_node.get("network", 0) >= 1, "Prose: full-system analysis includes network failures")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ref_gpus_str = fmt_count(ref_gpus, label="GPU", commas=True)
     exp_gpus_str = fmt_count(exp_gpus, label="GPU", commas=True)
@@ -398,6 +406,7 @@ class ConclusionExpansionOverhead:
     check(0.015 < overhead_ref < 0.018, "Reference overhead should be ~1.7%")
     check(0.022 < overhead_exp < 0.025, "Expanded overhead should be ~2.4%")
     check(1.0 < breakeven_speedup < 1.02, "Break-even speedup should be just above 1")
+    check(ideal_speedup == 2, "Prose: ideal 2x speedup")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ckpt_tb_str = fmt_memory(ckpt_bytes, unit=TB, precision=2, commas=False)
     t_write_s_str = fmt_time(t_write_h * 3600, "second", precision=1, commas=False, style="word")
@@ -437,6 +446,7 @@ class ConclusionScalingGain:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(alpha_compute - 0.050) < 1e-9, "Kaplan compute exponent changed")
     check(0.03 < loss_reduction < 0.04, "Doubling-compute loss reduction should be ~3.4 percent")
+    check(compute_multiple == 2, "Prose: doubling compute")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     neg_alpha_compute_math = fmt_math(rf"-{alpha_compute:.3f}")
     loss_factor_math = fmt_math(rf"2^{{-{alpha_compute:.3f}}} \approx {loss_factor:.3f}")
@@ -572,7 +582,7 @@ The three lighthouse archetypes show that no single corner of the C$^3$ taxonomy
 
 * **The fleet is the object**: The six principles reduce to one habit, following the binding constraint\index{Binding constraint!cross-layer analysis} across infrastructure, communication, coordination, serving, and governance. The fleet, not any single model or component, is the unit to build, measure, and optimize.
 * **Growth must earn its price**: Within a fitted regime, each doubling of compute buys a smaller absolute loss reduction, while interruption exposure and checkpoint overhead grow with the fleet and exposed communication can grow with it. Expansion is a decision justified by measurements and release evidence, not a default.
-* **Scale changes the probability model**: When server delays are independent, a request that touches `{python} ConclusionScaleFacts.tail_servers_str` has a `{python} ConclusionScaleFacts.tail_hit_pct_str` chance that at least one responds beyond its `{python} ConclusionScaleFacts.tail_percentile_str`th-percentile latency, and a job that needs every one of $\RequiredComponentCount$ independent components sees its interval between interruptions shrink as $1/\RequiredComponentCount$. Fleet behavior is not single-node behavior repeated.
+* **Scale changes the probability model**: When server delays are independent, a request that touches `{python} ConclusionScaleFacts.tail_servers_str` has a `{python} ConclusionScaleFacts.tail_hit_pct_str` chance that at least one responds beyond its `{python} ConclusionScaleFacts.tail_percentile_str`th-percentile latency, and a job that needs every one of $\RequiredComponentCount$ components, each failing independently at the same constant rate, sees its mean interval between interruptions shrink as $1/\RequiredComponentCount$. Fleet behavior is not single-node behavior repeated.
 * **Orchestration gains require system measurements**: Scheduling, placement, and communication overlap\index{Orchestration!efficiency gains} improve useful throughput only when their gains survive recovery costs, serving deadlines, and resource budgets. Measure the complete operating path before accepting a local improvement as a fleet-wide gain.
 * **Obligations belong in the path**: Security, privacy, fairness, robustness, carbon, and auditability are production constraints\index{Governance!operating path integration}, not external reviews. The discipline is to design them into data pipelines, schedulers, serving paths, and operating procedures before scale makes the trade-off irreversible.
 
@@ -580,7 +590,7 @@ The three lighthouse archetypes show that no single corner of the C$^3$ taxonomy
 
 @Sec-vol2-introduction-scale-moment traced the scale moment through a training run that stopped every few hours. Meta's Llama 3 cluster of `{python} ConclusionScaleFacts.llama_gpus_str` GPUs recorded `{python} ConclusionScaleFacts.llama_failures_str` in `{python} ConclusionScaleFacts.llama_days_str` and still kept more than `{python} ConclusionScaleFacts.llama_effective_pct_str` of elapsed time as useful training [@dubey2024llama]. Those numbers now read as engineering. An unexpected interruption every `{python} ConclusionScaleFacts.llama_hours_per_failure_str` is the reliability gap of a job that needs every one of its accelerators at once, and it measures the run's recovery exposure. The effective training fraction, the run's runtime goodput, measures how much progress the recovery machinery retained across elapsed time. The report credits faster startup, checkpointing, and diagnosis, including communication traces that made stalled collectives inspectable, for that retained fraction, so the fraction summarizes all of them together rather than measuring any single Fleet Law term. Each worker still computed, exchanged, and waited, as in the synchronous step with which the book began; compute, communication, and coordination are those three activities, measured.
 
-A proposed larger run can now be judged rather than presumed necessary. Under the expansion example's independent, identical constant-rate failure model and unchanged checkpoint write time, doubling the fleet halves the expected interruption interval and raises optimized checkpoint-and-rework overhead by about `{python} ConclusionExpansion.ckpt_overhead_growth_mult_str`. It buys calendar time only by spending more accelerator-hours on the same work. Whether that run should be built depends on the shrinking quality gain its fitted scaling curve predicts for the doubling, the measured time and energy required to deliver it, and the evidence its release requires. The engineering achievement is a justified decision, including the decision to retain the current fleet when expansion cannot meet those conditions. The same discipline applies whether the work scales training compute across thousands of accelerators or serves a model to millions of users under a latency contract. The engineer follows the binding constraint across the fleet, accounts for every displaced cost, and accepts a design only when the evidence supports it.
+A proposed larger run can now be judged rather than presumed necessary. Under the expansion example's independent, identical constant-rate failure model and unchanged checkpoint write time, doubling the fleet halves the expected interruption interval and raises optimized checkpoint-and-rework overhead by about `{python} ConclusionExpansion.ckpt_overhead_growth_mult_str`. Short of a superlinear step speedup, it buys calendar time only by spending more accelerator-hours on the same work. Whether that run should be built depends on the value of finishing sooner or of the diminishing quality gain that the fitted scaling curve predicts for more training compute, the measured time and energy required to deliver it, and the evidence its release requires. The engineering achievement is a justified decision, including the decision to retain the current fleet when expansion cannot meet those conditions. The same discipline applies whether the work scales training compute across thousands of accelerators or serves a model to millions of users under a latency contract. The engineer follows the binding constraint across the fleet, accounts for every displaced cost, and accepts a design only when the evidence supports it.
 
 *Prof. Vijay Janapa Reddi, Harvard University*
 

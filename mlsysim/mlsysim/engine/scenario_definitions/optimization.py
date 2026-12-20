@@ -513,6 +513,7 @@ class SingleNodeInferenceScenario(BaseScenario):
     batch_size: int = 1
     precision: Optional[str] = None  # None: the solver's default
     efficiency: Optional[float] = None
+    rate_substitution: Optional[str] = None  # format whose registered rate stands in for `precision`; see HardwareNode.substituted_rate
 
     @property
     def result(self):
@@ -528,7 +529,8 @@ class SingleNodeInferenceScenario(BaseScenario):
             kw["precision"] = self.precision
         if self.efficiency is not None:
             kw["efficiency"] = self.efficiency
-        return SingleNodeModel().solve(self.workload, self.hardware, batch_size=self.batch_size, **kw)
+        with self.hardware.substituted_rate(self.precision, self.rate_substitution):
+            return SingleNodeModel().solve(self.workload, self.hardware, batch_size=self.batch_size, **kw)
 
     @property
     def traffic(self) -> Quantity:

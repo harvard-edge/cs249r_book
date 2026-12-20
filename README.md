@@ -363,19 +363,20 @@ Engineers in industry also urged me to teach responsible AI. It can look like a 
 ## FAQ
 
 <details>
-<summary><b>Why do you do all this?</b></summary>
+<summary><b>Is it free, and how do I read it?</b></summary>
 
 <br>
 
-When I began teaching machine learning systems, there was no textbook for the course. Books covered the models, and papers covered individual systems, but nothing taught the infrastructure underneath them as one subject. The field was changing too quickly for anyone to have written one. So I started writing it myself, because I have always learned best by building from scratch and teaching others.
+Yes. Every volume is free to read online at [mlsysbook.ai](https://mlsysbook.ai), and each one can be downloaded as a PDF or an EPUB:
 
-When I want to understand an emerging or complex systems area, writing about it and writing code for it force me to slow down. They force me to find the principles that last, work through the math, and separate what is fundamentally true about physics and hardware from what is merely current.
+- Volume I: [PDF](https://mlsysbook.ai/vol1/assets/downloads/Machine-Learning-Systems-Vol1.pdf) · [EPUB](https://mlsysbook.ai/vol1/assets/downloads/Machine-Learning-Systems-Vol1.epub)
+- Volume II: [PDF](https://mlsysbook.ai/vol2/assets/downloads/Machine-Learning-Systems-Vol2.pdf) · [EPUB](https://mlsysbook.ai/vol2/assets/downloads/Machine-Learning-Systems-Vol2.epub)
+- Volume III (draft): [PDF](https://mlsysbook.ai/vol3/assets/downloads/Machine-Learning-Systems-Vol3.pdf) · [EPUB](https://mlsysbook.ai/vol3/assets/downloads/Machine-Learning-Systems-Vol3.epub)
+- Volume IV (draft): [PDF](https://mlsysbook.ai/vol4/assets/downloads/Machine-Learning-Systems-Vol4.pdf) · [EPUB](https://mlsysbook.ai/vol4/assets/downloads/Machine-Learning-Systems-Vol4.epub)
 
-This repository is my open workshop and teaching lab. It is where I work out ideas for my students at Harvard, my research lab, and open benchmarking efforts like MLPerf. Volumes III and IV are that process happening in public.
+Volume I is also available in print from [MIT Press](https://mitpress.mit.edu/9780262058889/introduction-to-machine-learning-systems/).
 
-There is also a deeper reason. In the late 1990s, as an undergraduate, I wrote to a professor at Stanford because I was fascinated by genetic algorithms. I did not expect an answer. Then a brown package arrived at my house with a VHS tape on genetic algorithms inside, sent from the professor's office. I no longer remember the professor's name, so I never got to say thank you, but I have not forgotten what it felt like to have someone I had never met take the time to share what they knew with a curious student. That package sparked my curiosity, and the feeling has stayed with me.
-
-Students write to me now the way I once wrote to that professor, far more than I can answer one by one. This curriculum is my way of sending the package back out, to a much bigger classroom than any lecture hall can hold.
+The textbook is released under a Creative Commons license ([CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/)), the same license as the MIT Press print edition. It may be read and shared for non-commercial use with attribution. Translations and other modified versions need permission. The companion software is open source under its own licenses, listed under [License](#license).
 
 </details>
 
@@ -386,7 +387,7 @@ Students write to me now the way I once wrote to that professor, far more than I
 
 It is for anyone who wants to understand how intelligent systems run, not only how models are trained: students, software engineers moving into ML infrastructure, hardware architects, and educators designing courses.
 
-The only assumptions are that the reader can program in Python and has met basic machine learning ideas, such as a neural network or a loss function. The systems concepts are built from the ground up. No prior background in computer architecture, networking, or distributed systems is needed.
+I assume only that the reader can program in Python and has met basic machine learning ideas, such as a neural network or a loss function. The books build the systems concepts from the ground up, so no prior background in computer architecture, networking, or distributed systems is needed.
 
 </details>
 
@@ -399,7 +400,7 @@ No. The two volumes differ in scope, not in depth or rigor.
 
 Volume I covers one machine with a handful of accelerators, from the memory hierarchy and kernel efficiency to quantization and on-device deployment. Volume II covers the fleet, with thousands of accelerators connected by high-speed networks, the parallelism that spans them, fault tolerance, and serving at datacenter scale.
 
-Volume II does not assume that a reader has finished Volume I, so a reader with strong single-machine foundations can start there. Reading Volume I first gives the cleanest mental model from the silicon up, in the same way that Hennessy and Patterson's *Computer Organization and Design* precedes *Computer Architecture: A Quantitative Approach*.
+Volume II does not assume that a reader has finished Volume I, so a reader with strong single-machine foundations can start there. I still recommend reading Volume I first, because it builds the cleanest mental model from the silicon up, in the same way that Hennessy and Patterson's *Computer Organization and Design* precedes *Computer Architecture: A Quantitative Approach*.
 
 </details>
 
@@ -408,7 +409,7 @@ Volume II does not assume that a reader has finished Volume I, so a reader with 
 
 <br>
 
-Each volume stands on its own as a textbook. The companions are there for readers who want to go further. Reading builds the mental model, and building and measuring make it last. Start with the book and add the hands-on pieces when an idea needs to become practice.
+Each volume stands on its own as a textbook. We built the companions for readers who want to go further. Reading builds the mental model, and building and measuring make it last. Start with the book and add the hands-on pieces when an idea needs to become practice.
 
 </details>
 
@@ -430,7 +431,7 @@ This curriculum starts where those books stop. It treats the model as one compon
 
 MLOps books, such as Chip Huyen's *Designing Machine Learning Systems*, focus on operational pipelines: feature stores, workflow orchestration, and deployment with current industry tools. They are valuable practical guides.
 
-This curriculum focuses on what lies underneath: the hardware limits, quantitative trade-offs, and first principles that explain why those tools are designed as they are, and the limits no tool escapes, such as memory bandwidth, network latency, energy, and failure rates.
+This curriculum focuses on what lies underneath those tools. It teaches the first principles and quantitative trade-offs that explain why the tools are designed as they are. It also covers the limits no tool escapes, such as memory bandwidth, network latency, energy, and failure rates.
 
 The two differ the way a recipe differs from an understanding of how heat, salt, fat, and time interact. A recipe works until the oven changes or the batch grows tenfold. Understanding the chemistry lets a cook work in any kitchen, fix a dish that went wrong, and invent new ones.
 
@@ -450,21 +451,6 @@ Barroso, Hölzle, and Clidaras give a firsthand account of how one organization 
 </details>
 
 <details>
-<summary><b>Do you use AI tools?</b></summary>
-
-<br>
-
-Yes, and I would rather say so plainly than leave readers to guess. I use generative AI tools to write code and the checks that test it, to survey the literature before I read the papers myself, to draft passages that I then rewrite, to help produce figures that I once drew by hand, and to audit the books for consistency. I use them on the companions as well, from TinyTorch and the labs to the slides and the StaffML question bank. They are also how I learn a new area quickly. The tools take on mechanical work, which leaves my time for the parts that need a teacher: what to include, how to explain it, and whether it is right.
-
-A tool can write text that sounds right and is wrong, so I do not take its output on trust. I check the work in ways that do not depend on the tool. Every number in the books is computed by code, and automated checks run whenever something changes. Practitioners review the chapters, and students test them in class. In StaffML, each question records whether it began as a machine draft and whether a person has reviewed it.
-
-I researched, wrote, and rewrote every chapter. The decisions about what goes in, what stays out, and how an idea is taught are mine, and so is every mistake. Because all of the work is open, anyone can check it and [tell me](https://github.com/harvard-edge/cs249r_book/issues/new/choose) what they find.
-
-Volumes III and IV have not yet been through the classroom or practitioner review, which is why they are marked as drafts. Each volume includes a full [Note on AI Assistance](https://mlsysbook.ai/vol1/frontmatter/ai_use.html).
-
-</details>
-
-<details>
 <summary><b>Why read a textbook in the age of LLMs?</b></summary>
 
 <br>
@@ -473,20 +459,43 @@ Language models are good at retrieval, code generation, and summarizing facts. A
 
 What a textbook provides is perspective and a coherent mental model: the order in which to learn ideas, how trade-offs constrain one another, and what not to worry about. Deciding what to leave out is one of the most important choices an author makes.
 
-Bruce Davie made this point in his essay [“Textbooks in Tokenland”](https://systemsapproach.org/2026/06/01/textbooks-in-tokenland/) (Systems Approach). A language model generates text without communicative intent, he writes, while a textbook is a deliberate path from a teacher to a student toward a shared understanding of how the world works.
+Bruce Davie made this point in his essay [“Textbooks in Tokenland”](https://systemsapproach.org/2026/06/01/textbooks-in-tokenland/) (Systems Approach). He draws on Emily Bender and her coauthors, who argued that a language model generates text without communicative intent. A textbook begins with that intent. It is a deliberate path from a teacher to a student toward a shared understanding of how the world works.
 
 The two are not in opposition. The book provides the structure and the quantitative argument, and interactive tools let a reader test that understanding. The study sheets give each chapter practice questions with answers to check against, and the SocratiQ tutor answers questions about the page being read.
 
 </details>
 
 <details>
-<summary><b>Is it free, and how do I read it?</b></summary>
+<summary><b>Do you use AI tools?</b></summary>
 
 <br>
 
-Yes. Every volume is free to read online at [mlsysbook.ai](https://mlsysbook.ai).
+Yes, and I would rather say so plainly than leave readers to guess. I use generative AI tools to write code and the checks that test it, to survey the literature before I read the papers myself, to draft passages that I then rewrite, to help produce figures that I once drew by hand, and to audit the books for consistency. I use them on the companions as well, from TinyTorch and the labs to the slides and the StaffML question bank. They are also how I learn a new area quickly.
 
-The textbook is released under a Creative Commons license ([CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/)), the same license as the MIT Press print edition. It may be read and shared for non-commercial use with attribution. Translations and other modified versions need permission. The companion software is open source under its own licenses, listed under [License](#license).
+The line I draw is between what a chapter teaches and how its sentences are worded. What a teacher needs to teach is a set of decisions: which ideas belong, the order in which a student should meet them, and the example that makes each one clear. The same intent can then be put into words in many ways. The tools help with that wording and with the mechanical work around it.
+
+Some of that mechanical work is the code behind the numbers. Every derived number in the books is computed by a small block of Python in the chapter, and each block draws its values from [MLSys·im](https://mlsysbook.ai/mlsysim/), the single source of truth for the series. MLSys·im works like a calculator for the book. The tools help me write the code that calls it, but the number itself comes from the calculator. Automated tests run whenever something changes.
+
+People check the work as well. I review the chapters with practitioners, and students test them in class. In StaffML, each question records whether it began as a machine draft and whether a person has reviewed it. Volumes III and IV have not yet been through the classroom or practitioner review, which is why they are marked as drafts.
+
+I researched and wrote every chapter, and I rewrote every passage a tool drafted. The decisions about what goes in, what stays out, and how an idea is taught are mine, and so is every mistake. Because all of the work is open, anyone can check it and [tell me](https://github.com/harvard-edge/cs249r_book/issues/new/choose) what they find. Each volume includes a full [Note on AI Assistance](https://mlsysbook.ai/vol1/frontmatter/ai_use.html).
+
+</details>
+
+<details>
+<summary><b>Why do you do all this?</b></summary>
+
+<br>
+
+When I began teaching machine learning systems, there was no textbook for the course. Books covered the models, and papers covered individual systems, but nothing taught the infrastructure underneath them as one subject. The field was changing too quickly for anyone to have written one. So my students and I started writing it. They wrote the first class notes in CS249r, one topic per group, and we published them on GitHub. I have been rewriting and extending them ever since.
+
+I have always learned best by building from scratch and teaching others. When I want to understand an emerging or complex systems area, writing about it and writing code for it force me to slow down. They force me to find the principles that last, work through the math, and separate what is fundamentally true about physics and hardware from what is merely current.
+
+This repository is my open workshop and teaching lab. It is where I work out ideas for my students at Harvard, my research lab, and open benchmarking efforts like MLPerf. Volumes III and IV are that process happening in public.
+
+There is also a deeper reason. In the late 1990s, as an undergraduate, I wrote to a professor at Stanford because I was fascinated by genetic algorithms. I did not expect an answer. Then a brown package arrived at my house with a VHS tape on genetic algorithms inside, sent from the professor's office. I no longer remember the professor's name, so I never got to say thank you, but I have not forgotten what it felt like to have someone I had never met take the time to share what they knew with a curious student.
+
+Students write to me now the way I once wrote to that professor, far more than I can answer one by one. This curriculum is my way of sending the package back out, to a much bigger classroom than any lecture hall can hold.
 
 </details>
 
