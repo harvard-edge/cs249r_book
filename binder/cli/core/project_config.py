@@ -24,6 +24,18 @@ DEFAULT_BIBLIOGRAPHY_PATHS: dict[str, Path] = {
     "inbox": Path("bibs/inbox.bib"),
 }
 DEFAULT_RULES_DIR = Path("books/config/binder/rules")
+DEFAULT_RULE_FILES: tuple[str, ...] = (
+    "abbreviations.yaml",
+    "bib_terms.yaml",
+    "concept_terms.yaml",
+    "footnote_caps_allowlist.txt",
+    "heading_rules.yaml",
+    "index_allowlist.yaml",
+    "mitpress_terms.yaml",
+    "spelling_prose_allowlist.txt",
+    "spelling_tikz_allowlist.txt",
+    "unit_token_allowlist.txt",
+)
 DEFAULT_BASELINES_DIR = Path("books/config/binder/baselines")
 
 DEFAULT_MANIFEST_PATHS: dict[str, Path] = {
@@ -67,7 +79,6 @@ _LEGACY_BASELINE_PATHS: dict[str, Path] = {
     "lego_units_baseline.json": Path("binder/tools/audit/lego_units_baseline.json"),
     "notation_strict_baseline.json": Path("binder/tools/audit/data/notation_strict_baseline.json"),
     "registry_migration_manifest.json": Path("binder/tools/audit/artifacts/registry_migration_manifest.json"),
-    "reviewed_art.json": Path("binder/tools/scripts/margin_figures/reviewed_art.json"),
     "scaffold_citation_baseline.json": Path("binder/tools/audit/baselines/scaffold_citation_baseline.json"),
 }
 

@@ -27,7 +27,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
+
+import yaml
 
 try:
     from ..core.qmd import iter_qmd_files
@@ -55,28 +57,59 @@ def should_skip_file(path) -> bool:
     """Return True for files exempt from the dictionary (glossary sources)."""
     return any(part in str(path).replace("\\", "/") for part in _SKIP_PATH_PARTS)
 
-# (regex, replacement-template) — spelling / hyphenation fixes. `\1` carries an
-# optional plural 's' / inflection where relevant. Only the WRONG forms match.
-SPELLING_TERMS: List[Tuple[re.Pattern, str]] = [
-    (re.compile(r"\btradeoff(s?)\b"), r"trade-off\1"),
-    (re.compile(r"\bdata set(s?)\b"), r"dataset\1"),
-    (re.compile(r"\bnon-zero\b"), "nonzero"),
-    (re.compile(r"\bspeed-up(s?)\b"), r"speedup\1"),
-    (re.compile(r"\bdatacenter(s?)\b"), r"data center\1"),
-    (re.compile(r"\bpre-train(ed|ing)\b"), r"pretrain\1"),
-    (re.compile(r"\bpre-process(ed|ing)?\b"), r"preprocess\1"),
-    (re.compile(r"\bback[- ]propagation\b"), "backpropagation"),
-    (re.compile(r"\bscatter plot(s?)\b"), r"scatterplot\1"),
-    (re.compile(r"\bWiFi\b|\bwifi\b"), "Wi-Fi"),
-    (re.compile(r"\bFaceID\b"), "Face ID"),
-    (re.compile(r"\bGoogleNet\b|\bGooglenet\b"), "GoogLeNet"),
-    (re.compile(r"\bGPU Direct\b|\bgpudirect\b"), "GPUDirect"),
-]
+def load_rules(
+    repo_root: Optional[Path] = None,
+    *,
+    allow_repo_fallback: bool = True,
+) -> Tuple[List[Tuple[re.Pattern, str]], List[str], List[Tuple[re.Pattern, str]], List[re.Pattern]]:
+    """Load MIT Press §10.7 spelling, proper-noun, and exemption rules from ``mitpress_terms.yaml``."""
+    try:
+        from ..core.project_config import default_repo_root, resolve_rule_path
+    except ImportError:  # pragma: no cover - alternate import layouts
+        try:
+            from core.project_config import default_repo_root, resolve_rule_path
+        except ImportError:
+            from binder.cli.core.project_config import default_repo_root, resolve_rule_path
 
-# Proper nouns whose canonical capitalization is fixed: flag any case variant
-# that is not exactly the canonical form.
-CASE_TERMS = ["PyTorch", "TensorFlow", "NumPy", "TinyML", "MLflow", "MATLAB"]
-_CASE_PATTERNS = [(re.compile(rf"\b{re.escape(t)}\b", re.IGNORECASE), t) for t in CASE_TERMS]
+    root = default_repo_root() if repo_root is None else repo_root
+    yaml_path = resolve_rule_path(
+        root,
+        "mitpress_terms.yaml",
+        allow_repo_fallback=allow_repo_fallback,
+    )
+    if not yaml_path.is_file():
+        return ([], [], [], [])
+
+    try:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        data = yaml.load(yaml_path.read_text(encoding="utf-8"), Loader=loader) or {}
+    except Exception:
+        return ([], [], [], [])
+    if not isinstance(data, dict):
+        return ([], [], [], [])
+
+    spelling_terms: List[Tuple[re.Pattern, str]] = []
+    for item in data.get("spelling_terms") or []:
+        if isinstance(item, dict) and "pattern" in item and "replacement" in item:
+            spelling_terms.append((re.compile(str(item["pattern"])), str(item["replacement"])))
+
+    case_terms: List[str] = [
+        str(term) for term in (data.get("case_terms") or []) if str(term).strip()
+    ]
+    case_patterns: List[Tuple[re.Pattern, str]] = [
+        (re.compile(rf"\b{re.escape(t)}\b", re.IGNORECASE), t) for t in case_terms
+    ]
+
+    exempt_patterns: List[re.Pattern] = []
+    for item in data.get("exempt_patterns") or []:
+        raw_pat = item.get("pattern") if isinstance(item, dict) else item
+        if isinstance(raw_pat, str) and raw_pat:
+            exempt_patterns.append(re.compile(raw_pat))
+
+    return (spelling_terms, case_terms, case_patterns, exempt_patterns)
+
+
+SPELLING_TERMS, CASE_TERMS, _CASE_PATTERNS, _EXEMPT_PATTERNS = load_rules()
 
 
 @dataclass(frozen=True)
@@ -94,9 +127,8 @@ def _mask(line: str) -> str:
     def blank(m):
         """Return spaces matching the length of the matched span."""
         return " " * len(m.group())
-    # "Limited data set" is the defined HIPAA term in 45 C.F.R. § 164.514(e),
-    # so it must not be normalized to the general-purpose spelling "dataset."
-    line = re.sub(r"\blimited data sets?\b", blank, line)
+    for exempt_re in _EXEMPT_PATTERNS:
+        line = exempt_re.sub(blank, line)
     line = re.sub(r"`[^`]*`", blank, line)            # inline code
     line = re.sub(r"\$\$?[^$]*\$\$?", blank, line)    # math
     line = re.sub(r"\]\([^)]*\)", blank, line)        # link/image targets

@@ -6,10 +6,11 @@ including node labels, inline annotations, formatted text, and comments.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 import subprocess
 from pathlib import Path
-from typing import List, Tuple
+from typing import AbstractSet, List, Optional, Tuple
 
 
 def extract_tikz_blocks(content: str, filepath: str) -> List[Tuple[str, int]]:
@@ -189,31 +190,66 @@ def extract_text_from_tikz(tikz_content: str) -> List[Tuple[str, str]]:
     return texts
 
 
-def check_spelling_with_aspell(text: str) -> List[str]:
-    """Return words aspell flags in *text*, minus a built-in list of TikZ and project terms.
+def _resolve_rule_path(repo_root: Optional[Path], filename: str, *, allow_repo_fallback: bool = True) -> Path:
+    try:
+        from ..core.project_config import default_repo_root, resolve_rule_path
+    except ImportError:  # pragma: no cover - alternate import layouts
+        try:
+            from core.project_config import default_repo_root, resolve_rule_path
+        except ImportError:
+            from binder.cli.core.project_config import default_repo_root, resolve_rule_path
+    root = default_repo_root() if repo_root is None else repo_root
+    return resolve_rule_path(root, filename, allow_repo_fallback=allow_repo_fallback)
+
+
+@lru_cache(maxsize=16)
+def _load_allowlist_file(resolved_path: Path, _mtime_ns: int, _size: int) -> frozenset[str]:
+    try:
+        raw_lines = resolved_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return frozenset()
+    terms = set()
+    for raw in raw_lines:
+        entry = raw.split("#", 1)[0].strip().lower()
+        if entry:
+            terms.add(entry)
+    return frozenset(terms)
+
+
+def load_ignore_terms(
+    repo_root: Optional[Path] = None,
+    *,
+    allow_repo_fallback: bool = True,
+) -> frozenset[str]:
+    """Load TikZ diagram spell-check allowlist from ``books/config/binder/rules/spelling_tikz_allowlist.txt``."""
+    path = _resolve_rule_path(
+        repo_root,
+        "spelling_tikz_allowlist.txt",
+        allow_repo_fallback=allow_repo_fallback,
+    ).resolve()
+    try:
+        st = path.stat()
+    except OSError:
+        return frozenset()
+    return _load_allowlist_file(path, st.st_mtime_ns, st.st_size)
+
+
+def clear_allowlist_cache() -> None:
+    """Clear the cached TikZ spelling allowlist (useful in tests)."""
+    _load_allowlist_file.cache_clear()
+
+
+def check_spelling_with_aspell(
+    text: str,
+    ignore_terms: Optional[AbstractSet[str]] = None,
+) -> List[str]:
+    """Return words aspell flags in *text*, minus the externalized TikZ allowlist.
 
     Runs ``aspell --version`` and then ``aspell list --lang=en`` as
     subprocesses on every call. Returns an empty list if aspell is
     unavailable, fails, or raises.
     """
-    ignore_terms = {
-        'scalefac', 'picname', 'filllcolor', 'drawcolor', 'linewidth',
-        'filllcirclecolor', 'drawcircle', 'bodycolor', 'tiecolor', 'stetcolor',
-        'drawchannelcolor', 'channelcolor',
-        'brownline', 'redline', 'blueline', 'violetline', 'greenline', 'orangeline',
-        'violetl', 'greenl', 'bluel', 'redl', 'orangel', 'greend',
-        'tikzset', 'foreach', 'tikz', 'usefont', 'phv', 'bfseries', 'textbf',
-        'pgfmathparse', 'addplot', 'sqrt',
-        'cellsize', 'cellheight', 'xmax', 'ymin', 'newx', 'pos', 'sep',
-        'mycylinder', 'mycycle', 'myline', 'rgpoly', 'zerofill',
-        'displaye', 'autotext',
-        'zgl', 'zgd', 'da', 'dcd', 'dcl', 'dsc', 'ggb', 'lca', 'sre',
-        'ui', 'kpis', 'oss', 'rtx', 'tpus', 'bg', 'eniac', 'fp',
-        'preprocessing', 'backprop', 'weightgradient', 'davit', 'tokenize',
-        'multimodality', 'microarchitecture', 'hypercomputing', 'curation',
-        'transformative', 'helvetica', 'geeksforgeeks', 'lightgray', 'gaussian', 'yshift',
-        'ack', 'zz', 'yy',
-    }
+    terms = load_ignore_terms() if ignore_terms is None else ignore_terms
 
     try:
         result = subprocess.run(
@@ -231,7 +267,7 @@ def check_spelling_with_aspell(text: str) -> List[str]:
         )
         if result.returncode == 0:
             words = [word for word in result.stdout.strip().split('\n') if word]
-            return [w for w in words if w.lower() not in ignore_terms]
+            return [w for w in words if w.lower() not in terms]
     except Exception:
         pass
     return []

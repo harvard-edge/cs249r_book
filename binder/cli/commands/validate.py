@@ -8123,34 +8123,69 @@ class ValidateCommand:
             elapsed_ms=int((time.time() - start) * 1000),
         )
 
-    _ALLOWED_CALLOUT_CLASSES = {
-        "callout-chapter-connection",
-        "callout-checkpoint",
-        "callout-colab",
-        "callout-definition",
-        "callout-example",
-        "callout-important",
-        "callout-learning-objectives",
-        "callout-lighthouse",
+    # Generic Quarto callout classes always permitted regardless of book extensions.
+    _STANDARD_QUARTO_CALLOUT_CLASSES: frozenset[str] = frozenset({
         "callout-note",
-        "callout-notebook",
-        "callout-perspective",
-        "callout-principle",
-        "callout-research-questions",
-        "callout-takeaways",
-        "callout-theorem",
         "callout-tip",
-        "callout-case-study",
-        "callout-war-story",
         "callout-warning",
         "callout-caution",
-    }
+        "callout-important",
+    })
+    _CUSTOM_CALLOUT_CLASSES_CACHE: Dict[Tuple[Path, int, int], frozenset[str]] = {}
     _CALLOUT_TITLE_OPTIONAL_CLASSES = {"callout-learning-objectives"}
+
+    @classmethod
+    def _load_custom_callout_classes(cls, config_path: Path) -> frozenset[str]:
+        """Return ``callout-*`` class names declared in *config_path* (``custom-numbered-blocks.yml``)."""
+        resolved = config_path.resolve()
+        try:
+            st = resolved.stat()
+        except OSError:
+            return frozenset()
+        cache_key = (resolved, st.st_mtime_ns, st.st_size)
+        cached = cls._CUSTOM_CALLOUT_CLASSES_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+        try:
+            import yaml
+            loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+            data = yaml.load(resolved.read_text(encoding="utf-8"), Loader=loader) or {}
+        except Exception:
+            return frozenset()
+        if not isinstance(data, dict):
+            return frozenset()
+        found: set[str] = set()
+        filter_meta = data.get("filter-metadata")
+        if isinstance(filter_meta, dict):
+            for entry in filter_meta.values():
+                if isinstance(entry, dict) and isinstance(entry.get("classes"), dict):
+                    for name in entry["classes"]:
+                        if isinstance(name, str) and name.startswith("callout-"):
+                            found.add(name)
+        if isinstance(data.get("classes"), dict):
+            for name in data["classes"]:
+                if isinstance(name, str) and name.startswith("callout-"):
+                    found.add(name)
+        result = frozenset(found)
+        cls._CUSTOM_CALLOUT_CLASSES_CACHE[cache_key] = result
+        return result
+
+    def _allowed_callout_classes(self) -> frozenset[str]:
+        """Combine standard Quarto callouts with project-declared custom callout classes."""
+        book_dir = getattr(self.config_manager, "book_dir", None)
+        if book_dir is not None:
+            local_cfg = Path(book_dir) / "config" / "shared" / "base" / "custom-numbered-blocks.yml"
+            if local_cfg.is_file():
+                return self._STANDARD_QUARTO_CALLOUT_CLASSES | self._load_custom_callout_classes(local_cfg)
+        return self._STANDARD_QUARTO_CALLOUT_CLASSES | self._load_custom_callout_classes(
+            self.CUSTOM_BLOCKS_CONFIG
+        )
 
     def _run_callout_structure(self, root: Path) -> ValidationRunResult:
         """Validate generic callout mechanics from book-prose §4."""
         start = time.time()
         files = self._qmd_files(root)
+        allowed_classes = self._allowed_callout_classes()
         issues: List[ValidationIssue] = []
 
         for file in files:
@@ -8190,7 +8225,7 @@ class ValidateCommand:
 
                 has_title = re.search(r'\btitle\s*=', attrs) is not None
                 for cls in classes:
-                    if cls not in self._ALLOWED_CALLOUT_CLASSES:
+                    if cls not in allowed_classes:
                         issues.append(
                             ValidationIssue(
                                 file=self._relative_file(file),
@@ -10420,8 +10455,8 @@ class ValidateCommand:
                         message=f"Misspelled: {', '.join(err.get('misspelled', []))}",
                         severity="warning",
                         context=err.get("text", "")[:120],
-                        suggestion="Correct the spelling, or add a legitimate term to ignore_terms "
-                                   "in binder/cli/checks/spelling_prose.py.",
+                        suggestion="Correct the spelling, or add a legitimate term to "
+                                   "books/config/binder/rules/spelling_prose_allowlist.txt.",
                     ))
             else:
                 for err in spelling_tikz.check_file(qmd, use_aspell=has_aspell):
@@ -10432,6 +10467,8 @@ class ValidateCommand:
                         message=f"TikZ text typo: {', '.join(err.get('suggestions', []))}",
                         severity="warning",
                         context=err.get("context", "")[:120],
+                        suggestion="Correct the spelling, or add a legitimate TikZ term to "
+                                   "books/config/binder/rules/spelling_tikz_allowlist.txt.",
                     ))
         description = ("Spell check prose text (aspell)" if kind == "prose"
                        else "Spell check TikZ diagram text (aspell)")
@@ -12361,6 +12398,53 @@ class ValidateCommand:
             elapsed_ms=int((time.time() - t0) * 1000),
         )
 
+    _BIB_TERMS_CACHE: Optional[Tuple[frozenset[str], frozenset[str]]] = None
+
+    @classmethod
+    def _load_bib_terms(
+        cls,
+        repo_root: Optional[Path] = None,
+        *,
+        allow_repo_fallback: bool = True,
+    ) -> Tuple[frozenset[str], frozenset[str]]:
+        """Load corporate author tokens and standards key prefixes from ``bib_terms.yaml``."""
+        root = default_repo_root() if repo_root is None else repo_root
+        path = resolve_rule_path(
+            root,
+            "bib_terms.yaml",
+            allow_repo_fallback=allow_repo_fallback,
+        )
+        if not path.is_file():
+            return frozenset(), frozenset()
+        try:
+            import yaml
+            loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+            data = yaml.load(path.read_text(encoding="utf-8"), Loader=loader) or {}
+        except Exception:
+            return frozenset(), frozenset()
+        if not isinstance(data, dict):
+            return frozenset(), frozenset()
+        corporate = frozenset(
+            str(tok).strip().lower()
+            for tok in (data.get("corporate_author_tokens") or [])
+            if str(tok).strip()
+        )
+        standards = frozenset(
+            str(tok).strip().lower()
+            for tok in (data.get("standards_key_prefixes") or [])
+            if str(tok).strip()
+        )
+        return corporate, standards
+
+    def _bib_terms(self) -> Tuple[frozenset[str], frozenset[str]]:
+        """Return ``(corporate_author_tokens, standards_key_prefixes)`` for this project."""
+        repo_root = getattr(self.config_manager, "root_dir", None)
+        if repo_root is None or Path(repo_root).resolve() == default_repo_root().resolve():
+            if self._BIB_TERMS_CACHE is None:
+                type(self)._BIB_TERMS_CACHE = self._load_bib_terms(default_repo_root())
+            return self._BIB_TERMS_CACHE
+        return self._load_bib_terms(Path(repo_root))
+
     def _run_bib_key_content(self, root: Path, errors_only: bool = False) -> ValidationRunResult:
         """Verify bib key surname/year tokens match the entry's actual
         author and year fields. With errors_only=True, emit only the
@@ -12408,40 +12492,8 @@ class ValidateCommand:
             norm = unicodedata.normalize("NFKD", s.lower())
             return "".join(c for c in norm if not unicodedata.combining(c))
 
-        # Single-token names that almost always indicate a corporate /
-        # institutional author rather than a person. When one of these
-        # appears as a "surname" in the first or second position of the
-        # author field, the entry is skipped — the bib key uses a topic
-        # rather than a personal surname.
-        CORPORATE_AUTHOR_TOKENS = {
-            "google", "deepmind", "microsoft", "openai", "anthropic", "meta",
-            "facebook", "amazon", "aws", "nvidia", "intel", "apple", "ibm",
-            "huggingface", "kaggle", "baidu", "alibaba", "tencent", "samsung",
-            "qualcomm", "arm", "tesla", "siemens", "epoch", "stability",
-            "mistral", "cohere", "deepseek", "moonshot", "perplexity",
-            "cerebras", "graphcore", "groq", "sambanova", "mlcommons",
-            "discord", "github", "gitlab", "wikipedia", "stackoverflow",
-            "openreview", "arxiv", "papers", "pytorch", "tensorflow", "jax",
-            "onnx", "kubernetes", "docker",
-            "corporation", "inc", "ltd", "llc", "research", "team", "labs",
-            "foundation", "consortium", "association", "council", "committee",
-            "group", "network", "alliance", "initiative", "project", "society",
-            "european", "national", "international", "world", "united",
-            "systems", "contributors", "developers", "authors", "community",
-            "staff", "editors", "board", "office", "department", "ministry",
-            "agency", "bureau", "commission", "service", "services",
-        }
-
-        # Standards/specification keys are `body + standard-number + year +
-        # topic` (e.g. iso140402006lca, isoiec420012023ai, ieee8021ar2018), so
-        # the surname-year convention regex grabs the *standard number* as the
-        # "year" (iso14040 -> "1404"). These are not personal surname-year keys;
-        # skip them entirely. (added 2026-06-15 after the references.bib
-        # validation pass false-flagged the ISO/IEC/IEEE standards entries.)
-        STANDARDS_KEY_PREFIXES = {
-            "iso", "iec", "isoiec", "isots", "ieee", "ansi", "etsi", "itu", "ituT",
-            "rfc", "nist", "jedec", "gsma", "omg", "din", "fips", "w3c", "ietf", "ul",
-        }
+        # Loaded from books/config/binder/rules/bib_terms.yaml.
+        CORPORATE_AUTHOR_TOKENS, STANDARDS_KEY_PREFIXES = self._bib_terms()
 
         def author_list_surnames(author_field: str) -> List[str]:
             """Return author surnames from a BibTeX author field.

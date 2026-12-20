@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+import yaml
+
 try:
     from ..core.qmd import iter_qmd_files
 except ImportError:  # pragma: no cover - alternate import layouts
@@ -18,21 +20,46 @@ except ImportError:  # pragma: no cover - alternate import layouts
 INDEX_RE = re.compile(r"\\index\{([^{}]*(?:\{[^{}]*\}[^{}]*)?)\}")
 SEEREF_RE = re.compile(r"^([^|]+)\|see(?:also)?\{([^}]+)\}$")
 
-GENERIC_BARE = {
-    "Algorithm", "Architecture", "Framework", "Implementation",
-    "Memory", "Optimization", "Performance", "Pipeline", "Problem",
-    "Scenario", "Conclusion", "Metric", "System", "Process", "Operation",
-}
+def load_allowlists(
+    repo_root: Optional[Path] = None,
+    *,
+    allow_repo_fallback: bool = True,
+) -> tuple[set[str], set[str], set[str]]:
+    """Load index anti-pattern allowlists from ``books/config/binder/rules/index_allowlist.yaml``."""
+    try:
+        from ..core.project_config import default_repo_root, resolve_rule_path
+    except ImportError:  # pragma: no cover - alternate import layouts
+        try:
+            from core.project_config import default_repo_root, resolve_rule_path
+        except ImportError:
+            from binder.cli.core.project_config import default_repo_root, resolve_rule_path
 
-LOWERCASE_ALLOWLIST = {
-    "bfloat16", "bitter lesson, The", "cuBLAS", "cuDNN", "cuSPARSE", "gRPC",
-    "i.i.d. assumption", "im2col", "k-anonymity", "k-Anonymity", "k-center", "l-diversity",
-    "mmap", "nn.Module", "oneDNN", "p50 latency", "p95 latency", "pJ/MAC",
-    "t-closeness", "torch.compile", "vLLM", "jax.grad", "tf.data",
-    "tf.function", "autocast", "oneCCL",
-}
+    root = default_repo_root() if repo_root is None else repo_root
+    yaml_path = resolve_rule_path(
+        root,
+        "index_allowlist.yaml",
+        allow_repo_fallback=allow_repo_fallback,
+    )
+    if not yaml_path.is_file():
+        return (set(), set(), set())
 
-PARENTHETICAL_ALLOWLIST = {"Precision (Metric)"}
+    try:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        data = yaml.load(yaml_path.read_text(encoding="utf-8"), Loader=loader) or {}
+    except Exception:
+        return (set(), set(), set())
+    if not isinstance(data, dict):
+        return (set(), set(), set())
+
+    generic_bare = {str(x) for x in (data.get("index_generic_bare") or []) if str(x).strip()}
+    lowercase_ok = {str(x) for x in (data.get("index_lowercase_ok") or []) if str(x).strip()}
+    parenthetical_ok = {
+        str(x) for x in (data.get("index_parenthetical_ok") or []) if str(x).strip()
+    }
+    return (generic_bare, lowercase_ok, parenthetical_ok)
+
+
+GENERIC_BARE, LOWERCASE_ALLOWLIST, PARENTHETICAL_ALLOWLIST = load_allowlists()
 
 _SKIP_PATH_PARTS = (
     "/frontmatter/", "/backmatter/", "/parts/", "/glossary/", "/appendix", "_shelved", "/_build/",

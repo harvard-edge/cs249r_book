@@ -16,6 +16,7 @@ from binder.cli.core.project_config import (
     DEFAULT_MANIFEST_PATHS,
     DEFAULT_PROJECT_TITLE,
     DEFAULT_RULES_DIR,
+    DEFAULT_RULE_FILES,
     DEFAULT_VOLUME_NAMES,
     PROJECT_CONFIG_REL_PATH,
     clear_project_config_cache,
@@ -34,9 +35,14 @@ from binder.cli.core.project_config import (
 
 EXPECTED_RULE_FILES = (
     "abbreviations.yaml",
+    "bib_terms.yaml",
     "concept_terms.yaml",
     "footnote_caps_allowlist.txt",
     "heading_rules.yaml",
+    "index_allowlist.yaml",
+    "mitpress_terms.yaml",
+    "spelling_prose_allowlist.txt",
+    "spelling_tikz_allowlist.txt",
     "unit_token_allowlist.txt",
 )
 
@@ -50,9 +56,12 @@ EXPECTED_BASELINE_FILES = (
     "lego_units_baseline.json",
     "notation_strict_baseline.json",
     "registry_migration_manifest.json",
-    "reviewed_art.json",
     "scaffold_citation_baseline.json",
 )
+
+
+def test_default_rule_files_matches_expected_list() -> None:
+    assert DEFAULT_RULE_FILES == EXPECTED_RULE_FILES
 
 
 def test_load_project_config_from_live_repo() -> None:

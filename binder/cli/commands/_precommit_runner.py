@@ -27,6 +27,14 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
 try:
+    from ..core.project_config import DEFAULT_RULE_FILES
+except ImportError:  # pragma: no cover - alternate import layouts
+    try:
+        from core.project_config import DEFAULT_RULE_FILES
+    except ImportError:
+        from binder.cli.core.project_config import DEFAULT_RULE_FILES
+
+try:
     from ..core.qmd import GENERATED_DIRS, iter_qmd_files
 except ImportError:  # pragma: no cover - alternate import layouts
     try:
@@ -51,6 +59,7 @@ _VOLUME_SET = frozenset(VOLUME_NAMES)
 _VOL12_SET = frozenset({"vol1", "vol2"})
 _RASTER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
 _DATASET_EXTS = frozenset({".csv", ".tsv", ".parquet", ".feather", ".npy", ".npz", ".pkl", ".xlsx"})
+_KNOWN_RULE_FILES = frozenset(DEFAULT_RULE_FILES)
 _NON_READER_JSON_NAMES = frozenset({"datapackage.json", "epoch_sustainability_manifest.json"})
 _VOL_RE = re.compile(r"^vol[1-4]$")
 
@@ -304,6 +313,13 @@ class StagedPartition:
     heading_rules_changed: bool = False
     footnote_caps_allowlist_changed: bool = False
     unit_token_allowlist_changed: bool = False
+    mitpress_terms_rule_changed: bool = False
+    index_allowlist_changed: bool = False
+    spelling_prose_allowlist_changed: bool = False
+    spelling_tikz_allowlist_changed: bool = False
+    bib_terms_rule_changed: bool = False
+    rules_changed: bool = False
+    custom_numbered_blocks_changed: bool = False
     deleted_book_paths: tuple[Path, ...] = ()
     has_deleted_book_files: bool = False
     deleted_image_files: bool = False
@@ -369,6 +385,13 @@ class StagedPartition:
         heading_rules_changed = False
         footnote_caps_allowlist_changed = False
         unit_token_allowlist_changed = False
+        mitpress_terms_rule_changed = False
+        index_allowlist_changed = False
+        spelling_prose_allowlist_changed = False
+        spelling_tikz_allowlist_changed = False
+        bib_terms_rule_changed = False
+        rules_changed = False
+        custom_numbered_blocks_changed = False
 
         deleted_book_paths = tuple(
             p for p in deleted_all if resolved_book in p.parents
@@ -420,6 +443,47 @@ class StagedPartition:
                 or rel_book == "config/binder/rules/unit_token_allowlist.txt"
             ):
                 unit_token_allowlist_changed = True
+            if (
+                rel_repo == "books/config/binder/rules/mitpress_terms.yaml"
+                or rel_book == "config/binder/rules/mitpress_terms.yaml"
+            ):
+                mitpress_terms_rule_changed = True
+            if (
+                rel_repo == "books/config/binder/rules/index_allowlist.yaml"
+                or rel_book == "config/binder/rules/index_allowlist.yaml"
+            ):
+                index_allowlist_changed = True
+            if (
+                rel_repo == "books/config/binder/rules/spelling_prose_allowlist.txt"
+                or rel_book == "config/binder/rules/spelling_prose_allowlist.txt"
+            ):
+                spelling_prose_allowlist_changed = True
+            if (
+                rel_repo == "books/config/binder/rules/spelling_tikz_allowlist.txt"
+                or rel_book == "config/binder/rules/spelling_tikz_allowlist.txt"
+            ):
+                spelling_tikz_allowlist_changed = True
+            if (
+                rel_repo == "books/config/binder/rules/bib_terms.yaml"
+                or rel_book == "config/binder/rules/bib_terms.yaml"
+            ):
+                bib_terms_rule_changed = True
+            if (
+                rel_repo.startswith("books/config/binder/rules/")
+                or rel_book.startswith("config/binder/rules/")
+            ):
+                rules_changed = True
+                # Fail-safe escalation: any unrecognized rule file under
+                # books/config/binder/rules/ escalates to full_corpus so newly
+                # added rule files never silently bypass pre-commit checks.
+                rule_name = path.name
+                if rule_name not in _KNOWN_RULE_FILES:
+                    full_corpus = True
+            if (
+                rel_repo == "books/config/shared/base/custom-numbered-blocks.yml"
+                or rel_book == "config/shared/base/custom-numbered-blocks.yml"
+            ):
+                custom_numbered_blocks_changed = True
             if rel_repo in (
                 "books/datapackage.json",
                 "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
@@ -553,6 +617,13 @@ class StagedPartition:
             heading_rules_changed=heading_rules_changed,
             footnote_caps_allowlist_changed=footnote_caps_allowlist_changed,
             unit_token_allowlist_changed=unit_token_allowlist_changed,
+            mitpress_terms_rule_changed=mitpress_terms_rule_changed,
+            index_allowlist_changed=index_allowlist_changed,
+            spelling_prose_allowlist_changed=spelling_prose_allowlist_changed,
+            spelling_tikz_allowlist_changed=spelling_tikz_allowlist_changed,
+            bib_terms_rule_changed=bib_terms_rule_changed,
+            rules_changed=rules_changed,
+            custom_numbered_blocks_changed=custom_numbered_blocks_changed,
             deleted_book_paths=deleted_book_paths,
             has_deleted_book_files=has_deleted_book_files,
             deleted_image_files=deleted_image_files,
@@ -702,7 +773,13 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("refs", "xref-case", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("refs", "callout-ref-noun", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("refs", "margin-pointers", Locality.VOLUME_LOCAL, "raw_book_qmds"),
-        _spec("refs", "callout-ref-form", Locality.FILE_LOCAL, "chapter_qmds"),
+        _spec(
+            "refs",
+            "callout-ref-form",
+            Locality.FILE_LOCAL,
+            "chapter_qmds",
+            escalate_on="custom_numbered_blocks_changed",
+        ),
         _spec("refs", "redundant-xref-prefix", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("refs", "unlinked-prose-refs", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("refs", "cross-volume-epub-refs", Locality.CORPUS_GLOBAL, "chapter_qmds"),
@@ -818,7 +895,13 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("markup", "prose-leaks", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("markup", "list-spacing", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("markup", "div-fences", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("markup", "callouts", Locality.FILE_LOCAL, "chapter_qmds"),
+        _spec(
+            "markup",
+            "callouts",
+            Locality.FILE_LOCAL,
+            "chapter_qmds",
+            escalate_on="custom_numbered_blocks_changed",
+        ),
         _spec("markup", "callout-title-hygiene", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec(
             "markup",
@@ -849,12 +932,24 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("code", "python-dollar-collision", Locality.FILE_LOCAL, "chapter_qmds"),
 
         # ---- prose (16 scopes) ----
-        _spec("prose", "sentence-start", Locality.FILE_LOCAL, "chapter_qmds"),
+        _spec(
+            "prose",
+            "sentence-start",
+            Locality.FILE_LOCAL,
+            "chapter_qmds",
+            escalate_on="index_allowlist_changed",
+        ),
         _spec("prose", "manual-et-al", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("prose", "underscore-italics", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("prose", "standalone-prose", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("prose", "contractions", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("prose", "spelling-dict", Locality.FILE_LOCAL, "chapter_qmds"),
+        _spec(
+            "prose",
+            "spelling-dict",
+            Locality.FILE_LOCAL,
+            "chapter_qmds",
+            escalate_on="mitpress_terms_rule_changed",
+        ),
         _spec("prose", "duplicate-words", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("prose", "coined-nouns", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("prose", "unblended-prose", Locality.FILE_LOCAL, "chapter_qmds"),
@@ -941,7 +1036,13 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
 
         # ---- index (6 scopes) ----
         _spec("index", "placement", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("index", "anti-patterns", Locality.CORPUS_GLOBAL, "chapter_qmds"),
+        _spec(
+            "index",
+            "anti-patterns",
+            Locality.CORPUS_GLOBAL,
+            "chapter_qmds",
+            escalate_on="index_allowlist_changed",
+        ),
         _spec("index", "tag-placement", Locality.FILE_LOCAL, "chapter_qmds_target_files"),
         _spec("index", "xref-resolves", Locality.VOLUME_LOCAL, "chapter_qmds"),
         _spec("index", "forbidden-contexts", Locality.FILE_LOCAL, "chapter_qmds"),
@@ -1036,7 +1137,7 @@ def _is_escalated(spec: ScopeSpec, partition: StagedPartition) -> bool:
 
 
 def _should_run_corpus_global(spec: ScopeSpec, partition: StagedPartition) -> bool:
-    if partition.full_corpus or partition.has_deleted_book_files:
+    if partition.full_corpus or partition.has_deleted_book_files or _is_escalated(spec, partition):
         return True
     kind = spec.target_kind
     if kind == "chapter_qmds":

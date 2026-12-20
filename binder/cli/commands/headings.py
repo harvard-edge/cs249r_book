@@ -54,8 +54,12 @@ console = Console()
 
 # ─── Rule data ───────────────────────────────────────────────────────────────
 
-def _load_rules() -> Tuple[set[str], set[Tuple[str, str]], set[str], set[str], set[str], set[str], set[str]]:
-    """Load heading and callout title case rules from books/config/binder/rules/heading_rules.yaml with static fallback."""
+def _load_rules(
+    repo_root: Optional[Path] = None,
+    *,
+    allow_repo_fallback: bool = True,
+) -> Tuple[set[str], set[Tuple[str, str]], set[str], set[str], set[str], set[str], set[str]]:
+    """Load heading and callout title case rules from ``books/config/binder/rules/heading_rules.yaml``."""
     try:
         from ..core.project_config import default_repo_root, resolve_rule_path
     except ImportError:
@@ -63,20 +67,25 @@ def _load_rules() -> Tuple[set[str], set[Tuple[str, str]], set[str], set[str], s
             from core.project_config import default_repo_root, resolve_rule_path
         except ImportError:
             from binder.cli.core.project_config import default_repo_root, resolve_rule_path
-    yaml_path = resolve_rule_path(default_repo_root(), "heading_rules.yaml")
+    root = default_repo_root() if repo_root is None else repo_root
+    yaml_path = resolve_rule_path(
+        root,
+        "heading_rules.yaml",
+        allow_repo_fallback=allow_repo_fallback,
+    )
     if yaml_path.exists():
         try:
             import yaml
             with open(yaml_path, "r", encoding="utf-8") as f:
                 data = yaml.safe_load(f) or {}
-            acronyms = set(data.get("acronyms_and_proper_nouns", []))
-            compound_names = {tuple(p) for p in data.get("compound_names", [])}
-            dam_axes = set(data.get("dam_axes", []))
-            concept_terms_lower = set(data.get("concept_terms_lower", []))
-            skip_headings = set(data.get("skip_headings", []))
-            skip_callout_titles = set(data.get("skip_callout_titles", []))
-            skip_titles = set(data.get("skip_titles", []))
-            if acronyms:
+            if isinstance(data, dict):
+                acronyms = set(data.get("acronyms_and_proper_nouns") or [])
+                compound_names = {tuple(p) for p in (data.get("compound_names") or [])}
+                dam_axes = set(data.get("dam_axes") or [])
+                concept_terms_lower = set(data.get("concept_terms_lower") or [])
+                skip_headings = set(data.get("skip_headings") or [])
+                skip_callout_titles = set(data.get("skip_callout_titles") or [])
+                skip_titles = set(data.get("skip_titles") or [])
                 return (
                     acronyms,
                     compound_names,
@@ -87,72 +96,13 @@ def _load_rules() -> Tuple[set[str], set[Tuple[str, str]], set[str], set[str], s
                     skip_titles,
                 )
         except Exception as exc:
-            print(f"binder headings: could not load {yaml_path} ({type(exc).__name__}: {exc}); "
-                  "using the built-in fallback rules, which may be out of date", file=sys.stderr)
+            print(
+                f"binder headings: could not load {yaml_path} ({type(exc).__name__}: {exc}); "
+                "falling back to empty rule sets",
+                file=sys.stderr,
+            )
 
-    # Fallback if YAML is missing
-    fallback_acronyms = set("""
-    AI ML AIOps MLOps DevOps ClinAIOps MLSys
-    GPU GPUs CPU CPUs TPU TPUs NPU DSP ASIC FPGA SoC MCU HBM DRAM SRAM ROM EPROM NVRAM VRAM
-    NVMe PCIe PCI NVLink NVSwitch GPUDirect DMA MMIO RDMA CUDA ROCm OpenCL OpenMP MPI NCCL RCCL OpenACC
-    CNN CNNs RNN RNNs LSTM GRU MLP MLPs NN DNN LLM LLMs BLAS cuBLAS cuDNN GEMM MAC MACs SIMD SIMT VLIW RISC CISC BatchNorm LayerNorm GroupNorm ReLU GELU SiLU PReLU LeakyReLU Sigmoid Softmax Tanh
-    FLOPs FLOP TFLOPs PFLOPs FLOPS TFLOPS PFLOPS TOPS IOPS MIPS FP32 FP16 FP8 FP4 BF16 INT8 INT4 TF32 FP64
-    GB TB KB MB PB EB GiB TiB KiB MiB Gbps Mbps Tbps ns μs ms kHz MHz GHz THz Hz Wh kWh MWh W kW MW
-    IO OS RTOS VM JVM JIT AOT RPC REST RESTful HTTP HTTPS TCP UDP IP DNS CDN TLS SSL SSH gRPC IPC UX UI
-    API APIs SDK CLI IDE GUI SLA SLAs SLI SLO SLOs RAID SSD HDD EEPROM SRE QA KPI
-    US UK EU USA FAA FDA IRB NHTSA DARPA NSF NIH IEEE ACM OSDI NSDI NeurIPS ICML ICLR CVPR ECCV ICCV ACL EMNLP NAACL KDD SIGMOD SIGCOMM SOSP FAST ATC HotOS MICRO ISCA HPCA SC
-    ImageNet BERT GPT PaLM T5 BART ViT CLIP ResNet AlexNet GoogLeNet MobileNet MobileNets EfficientNet VGG Inception YOLO DLRM BLOOM Gemini Claude Mistral Qwen Kaplan Chinchilla LLaMA Llama
-    PyTorch TensorFlow JAX Triton NumPy SciPy Pandas XGBoost ONNX TensorRT TVM MLIR LLVM MLflow OpenAI DeepMind Horovod DeepSpeed Megatron ZeRO FSDP DDP vLLM SGLang Michelangelo FBLearner Vertex Kubeflow Sagemaker
-    AllReduce AllGather ReduceScatter AllToAll Broadcast Scatter Gather FlashAttention PagedAttention RoPE ALiBi MoE KV
-    MLPerf MLCommons LAPACK LINPACK D·A·M DAM C³ C^3 CCC C3
-    TinyML AutoML AutoAugment RandAugment NAS
-    NVIDIA AMD Intel ARM Apple Google Amazon Microsoft Meta Facebook IBM Qualcomm TSMC Samsung Uber Tesla DeepSeek Anthropic Cerebras Groq Graphcore SambaNova Tenstorrent Oura Jeep Cherokee Rényi Teton Slurm
-    MIT Stanford Berkeley CMU UIUC EPFL ETH Caltech Harvard Princeton Yale Columbia
-    Hennessy Patterson Amdahl Gustafson Turing Sutton Karpathy Kuhn Goodhart Horowitz Williams Waterman Knuth Tanenbaum Dean Chintala Huang LeCun Han Reddi Stoica Huyen Emer Kullback Leibler Kolmogorov Smirnov Shannon Bayes Markov Bellman Boltzmann Poisson Taylor Young Daly
-    HIPAA GDPR COPPA CCPA FERPA SOX HITRUST ISO SOC NAND NOR SLC MLC TLC QLC NaN Inf
-    HBM2 HBM3 HBM3e DDR4 DDR5 GDDR5 GDDR6 GDDR6X LPDDR4 LPDDR5
-    V100 A100 H100 H200 B100 B200 GB200 T4 L4 L40 RTX Xeon Epyc Ryzen M1 M2 M3 M4 Grace Hopper Blackwell Ampere Volta Pascal
-    TPUv1 TPUv2 TPUv3 TPUv4 TPUv5 TPUv5e TPUv5p
-    I II III IV V VI VII VIII IX X XI XII
-    Roofline Instinct Xavier Orin Jetson
-    Young-Daly Bayes
-    Adam AdamW SGD SGDM Adagrad RMSprop Lion Lamb Shampoo Muon
-    Clos Fat-Tree Dragonfly Torus Mesh Hypercube Butterfly Go-Back-N
-    """.split())
-
-    fallback_compounds = {
-        ("MLPerf", "Inference"), ("MLPerf", "Training"), ("MLPerf", "Tiny"),
-        ("MLPerf", "Mobile"), ("MLPerf", "Client"), ("MLPerf", "HPC"),
-        ("Oura", "Ring"), ("Apple", "Watch"), ("Apple", "Silicon"), ("Google", "Glass"),
-        ("Tensor", "Core"), ("Tensor", "Cores"),
-        ("EU", "Act"), ("AI", "Act"),
-        ("Grand", "Teton"), ("Jeep", "Cherokee"), ("Meta", "Grand"),
-        ("FBLearner", "Flow"), ("Vertex", "AI"), ("Amazon", "SageMaker"),
-    }
-    fallback_dam = {"Data", "Algorithm", "Machine", "Compute", "Computation", "Communication", "Coordination"}
-    fallback_concept = {
-        "iron law", "degradation equation", "verification gap", "bitter lesson",
-        "ml node", "data wall", "compute wall", "memory wall", "power wall",
-        "energy corollary", "machine learning operations", "transformer",
-        "four pillars framework", "scaling laws", "information roofline",
-        "long tail", "data gravity", "napkin math", "starving accelerator",
-        "latency cliff", "roofline model",
-    }
-    fallback_skip = {
-        "1-bit Adam: Compression-aware optimization",
-        "Empirical validation: 50-layer comparison",
-    }
-    fallback_callout: set[str] = set()
-    fallback_titles: set[str] = set()
-    return (
-        fallback_acronyms,
-        fallback_compounds,
-        fallback_dam,
-        fallback_concept,
-        fallback_skip,
-        fallback_callout,
-        fallback_titles,
-    )
+    return (set(), set(), set(), set(), set(), set(), set())
 
 (
     ACRONYMS,

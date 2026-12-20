@@ -15,7 +15,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Iterator, List
+from pathlib import Path
+from typing import Iterator, List, Optional
+
+import yaml
 
 # ── shared prose masking ────────────────────────────────────────────────────
 
@@ -105,14 +108,43 @@ _ABBREV = (
 )
 _ABBREV_RE = re.compile(r"(?:^|[\s(\[])(?:" + "|".join(re.escape(a) for a in _ABBREV) + r")\.$")
 
+def load_lowercase_ok(
+    repo_root: Optional[Path] = None,
+    *,
+    allow_repo_fallback: bool = True,
+) -> set[str]:
+    """Load sentence-start lowercase allowlist from ``books/config/binder/rules/index_allowlist.yaml``."""
+    try:
+        from ..core.project_config import default_repo_root, resolve_rule_path
+    except ImportError:  # pragma: no cover - alternate import layouts
+        try:
+            from core.project_config import default_repo_root, resolve_rule_path
+        except ImportError:
+            from binder.cli.core.project_config import default_repo_root, resolve_rule_path
+
+    root = default_repo_root() if repo_root is None else repo_root
+    yaml_path = resolve_rule_path(
+        root,
+        "index_allowlist.yaml",
+        allow_repo_fallback=allow_repo_fallback,
+    )
+    if not yaml_path.is_file():
+        return set()
+
+    try:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        data = yaml.load(yaml_path.read_text(encoding="utf-8"), Loader=loader) or {}
+    except Exception:
+        return set()
+    if not isinstance(data, dict):
+        return set()
+
+    return {str(x) for x in (data.get("prose_lowercase_ok") or []) if str(x).strip()}
+
+
 # Terms that are legitimately lowercase at a sentence start
-# (capitalization.md lowercase-main-entry allowlist).
-_LOWERCASE_OK = {
-    "nn", "torch", "jax", "tf", "autocast", "cublas", "cudnn", "cusparse",
-    "onednn", "oneccl", "grpc", "vllm", "im2col", "mmap", "bfloat16",
-    "k-anonymity", "k-center", "p50", "p95", "p99", "pj", "bitter",
-    "coreboot", "iPhone", "eBPF", "gRPC", "cuDNN", "vLLM", "iOS", "gVisor",
-}
+# (loaded from books/config/binder/rules/index_allowlist.yaml).
+_LOWERCASE_OK: set[str] = load_lowercase_ok()
 
 # NOTE: no closing quote/paren allowed between the punctuation and the space.
 # `"how fast can we learn?" to` ends a QUOTED question inside a larger

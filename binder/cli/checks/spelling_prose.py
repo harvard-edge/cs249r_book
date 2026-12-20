@@ -6,10 +6,11 @@ excluding YAML frontmatter, code blocks, TikZ diagrams, inline code, URLs, etc.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 import subprocess
 from pathlib import Path
-from typing import List, Set, Tuple
+from typing import AbstractSet, List, Optional, Tuple
 
 
 def extract_yaml_frontmatter(content: str) -> Tuple[int, int]:
@@ -165,7 +166,56 @@ def clean_prose_text(text: str) -> str:
     return text.strip()
 
 
-def check_with_aspell(text: str, ignore_terms: Set[str]) -> List[str]:
+def _resolve_rule_path(repo_root: Optional[Path], filename: str, *, allow_repo_fallback: bool = True) -> Path:
+    try:
+        from ..core.project_config import default_repo_root, resolve_rule_path
+    except ImportError:  # pragma: no cover - alternate import layouts
+        try:
+            from core.project_config import default_repo_root, resolve_rule_path
+        except ImportError:
+            from binder.cli.core.project_config import default_repo_root, resolve_rule_path
+    root = default_repo_root() if repo_root is None else repo_root
+    return resolve_rule_path(root, filename, allow_repo_fallback=allow_repo_fallback)
+
+
+@lru_cache(maxsize=16)
+def _load_allowlist_file(resolved_path: Path, _mtime_ns: int, _size: int) -> frozenset[str]:
+    try:
+        raw_lines = resolved_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return frozenset()
+    terms = set()
+    for raw in raw_lines:
+        entry = raw.split("#", 1)[0].strip().lower()
+        if entry:
+            terms.add(entry)
+    return frozenset(terms)
+
+
+def load_ignore_terms(
+    repo_root: Optional[Path] = None,
+    *,
+    allow_repo_fallback: bool = True,
+) -> frozenset[str]:
+    """Load book-specific prose spell-check allowlist from ``books/config/binder/rules/spelling_prose_allowlist.txt``."""
+    path = _resolve_rule_path(
+        repo_root,
+        "spelling_prose_allowlist.txt",
+        allow_repo_fallback=allow_repo_fallback,
+    ).resolve()
+    try:
+        st = path.stat()
+    except OSError:
+        return frozenset()
+    return _load_allowlist_file(path, st.st_mtime_ns, st.st_size)
+
+
+def clear_allowlist_cache() -> None:
+    """Clear the cached prose spelling allowlist (useful in tests)."""
+    _load_allowlist_file.cache_clear()
+
+
+def check_with_aspell(text: str, ignore_terms: AbstractSet[str]) -> List[str]:
     """Return words ``aspell list --lang=en`` flags in *text*, minus ``ignore_terms``.
 
     Matching against ``ignore_terms`` is case-insensitive. Returns an empty
@@ -187,58 +237,23 @@ def check_with_aspell(text: str, ignore_terms: Set[str]) -> List[str]:
         return []
 
 
-def check_file(filepath: Path) -> List[dict]:
+def check_file(
+    filepath: Path,
+    ignore_terms: Optional[AbstractSet[str]] = None,
+) -> List[dict]:
     """Spell-check every prose segment of one QMD file with aspell.
 
-    Runs one aspell subprocess per segment against a built-in list of
-    project terms to ignore. Returns an empty list if the file cannot be
-    read as UTF-8.
+    Runs one aspell subprocess per segment against the allowlist loaded from
+    ``books/config/binder/rules/spelling_prose_allowlist.txt`` (unless
+    *ignore_terms* is passed explicitly). Returns an empty list if the file
+    cannot be read as UTF-8.
 
     Returns:
         One dict per segment with misspellings, with keys ``file`` (resolved
         path), ``line``, ``text`` (truncated to 100 characters), and
         ``misspelled``.
     """
-    ignore_terms = {
-        'qmd', 'yml', 'json', 'png', 'jpg', 'svg', 'pdf',
-        'tikz', 'quarto', 'pandoc', 'latex', 'tensorflow', 'pytorch',
-        'gpu', 'cpu', 'tpu', 'ram', 'api', 'ui', 'ux', 'cli', 'sdk',
-        'yaml', 'toml', 'html', 'css', 'javascript', 'typescript',
-        'numpy', 'pandas', 'matplotlib', 'jupyter', 'colab',
-        'github', 'gitlab', 'bitbucket',
-        'ai', 'ml', 'dl', 'cv', 'nlp', 'iot', 'rl', 'gan',
-        'lstm', 'gru', 'rnn', 'cnn', 'vgg', 'resnet', 'bert',
-        'tinyml', 'microcontroller', 'microcontrollers', 'preprocessing',
-        'convolutional', 'latencies', 'dns', 'dennard', 'triadic',
-        'benchmarking', 'gdpr', 'hipaa', 'backpropagation', 'quantized',
-        'autoregressive', 'overfitting', 'checkpointing', 'hyperparameters',
-        'embeddings', 'spectrograms', 'mfcc', 'kws', 'activations',
-        'mnist', 'feedforward', 'softmax', 'relu', 'sigmoid', 'thresholding',
-        'postprocessing', 'suboptimal', 'multilayer', 'perceptrons',
-        'cnns', 'rnns', 'mlps', 'dnn', 'translational', 'invariance',
-        'parallelizable', 'uat', 'discriminative', 'fpgas', 'asics',
-        'topologies', 'reconceptualization', 'orchestrators', 'bfloat',
-        'plantvillage', 'nuru', 'farmbeats', 'respira', 'colabs', 'edgeml',
-        'mlperf', 'linpack', 'specpowerssj', 'datahub', 'kubeflow',
-        'mobilenets', 'efficientnets', 'gpt', 'palm',
-        'mckinsey', 'espressif', 'hortonworks', 'linkedin', 'uber', 'cloudtrail',
-        'cmd', 'cbsd', 'mw', 'sram', 'sox', 'sdg', 'sdgs', 'agi', 'tco',
-        'gpus', 'mlops', 'gigaflops', 'eniac', 'cpus', 'tpus', 'fp', 'nist',
-        'underserved', 'sociotechnical', 'ebola', 'forecasted', 'unmonitored',
-        'transformative', 'microclimates', 'microclimate', 'responders',
-        'scalable', 'aspirational', 'lifecycle', 'lifecycles',
-        'representativeness', 'reproducibility', 'milliwatt', 'milliwatts',
-        'decomposable', 'interpretability', 'modularity', 'architecting',
-        'instantiations', 'crowdsourcing', 'crowdsourced', 'interdependencies',
-        'degradations', 'natively', 'detections', 'observability', 'exfiltration',
-        'auditable', 'cryptographic', 'curation', 'engineerable', 'subfield',
-        'misrouted', 'tradeoff', 'tradeoffs', 'pre',
-        'vijay', 'janapa', 'reddi', 'yann', 'lecun', 'corinna', 'burges',
-        'cybenko', 'hornik', 'augereau',
-        'covermlsystems', 'coveraigood', 'coveraibenchmarking',
-        'coverconclusion', 'coverdataengineering', 'covernnprimer',
-        'coverdlarch', 'noindent', 'dall', 'dalle', 'fn',
-    }
+    terms = load_ignore_terms() if ignore_terms is None else ignore_terms
 
     try:
         content = filepath.read_text(encoding='utf-8')
@@ -253,7 +268,7 @@ def check_file(filepath: Path) -> List[dict]:
         if not cleaned:
             continue
 
-        misspelled = check_with_aspell(cleaned, ignore_terms)
+        misspelled = check_with_aspell(cleaned, terms)
         if misspelled:
             errors.append({
                 'file': filepath.resolve(),
