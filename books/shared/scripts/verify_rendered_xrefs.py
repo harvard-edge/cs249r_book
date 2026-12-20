@@ -35,6 +35,7 @@ EXIT CODES
 
 from __future__ import annotations
 
+from html.parser import HTMLParser
 import os
 import re
 import sys
@@ -45,6 +46,13 @@ from pathlib import Path
 # common shape in our website-mode builds) and bare `?@xxx-yyy` in some
 # contexts; we look for the bare core pattern so both forms are caught.
 RESIDUAL_XREF_RE = re.compile(r'\?@([a-z]+-[a-zA-Z0-9_-]+)')
+
+# Recognised cross-reference anchor prefixes on relative HTML links.
+# Deliberately excludes fragment-less cross-volume footer links (e.g. `../vol2/`).
+XREF_FRAGMENT_RE = re.compile(
+    r"^(?:sec|pri|fig|tbl|eq|lst|nb|thm|lem|cor|prp|cnj|def|exm|exr|rem|sol)-[a-zA-Z0-9_-]+$"
+)
+RAW_TEX_IN_ANCHOR_RE = re.compile(r"\\[A-Za-z]{2,}|C\^[23]\b")
 
 # Files inside the build tree we never want to scan (third-party assets that
 # can legitimately contain `?@` substrings in minified JS, EPUB nav/cover/title
@@ -105,19 +113,133 @@ def scan_build_dir(build_dir: Path) -> dict[str, list[tuple[Path, int, str]]]:
     return findings
 
 
+class _XrefAnchorCollector(HTMLParser):
+    """Collect relative HTML anchors targeting cross-reference fragments and plain text."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.anchors: list[tuple[int, str, str]] = []  # (line_no, href, visible_non_math_text)
+        self._in_a = False
+        self._a_line = 0
+        self._a_href = ""
+        self._a_text: list[str] = []
+        self._math_depth = 0
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        if tag in ("script", "style", "code", "pre"):
+            self._skip_depth += 1
+            return
+        if self._skip_depth:
+            return
+        if tag == "a" and not self._in_a:
+            href = (attr_map.get("href") or "").strip()
+            if href and "#" in href and not href.startswith(("http://", "https://", "mailto:", "javascript:", "tel:", "/")):
+                frag = href.split("#", 1)[1]
+                if XREF_FRAGMENT_RE.match(frag):
+                    self._in_a = True
+                    self._a_line = self.getpos()[0]
+                    self._a_href = href
+                    self._a_text = []
+                    self._math_depth = 0
+        elif self._in_a:
+            cls = attr_map.get("class") or ""
+            if tag == "math" or (tag == "span" and "math" in cls.split()):
+                self._math_depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("script", "style", "code", "pre") and self._skip_depth:
+            self._skip_depth -= 1
+            return
+        if self._in_a:
+            if tag == "a":
+                self.anchors.append((self._a_line, self._a_href, "".join(self._a_text).strip()))
+                self._in_a = False
+                self._math_depth = 0
+            elif self._math_depth and tag in ("span", "math"):
+                self._math_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._in_a and not self._math_depth and not self._skip_depth:
+            self._a_text.append(data)
+
+
+def scan_broken_xref_links(
+    build_dir: Path,
+) -> tuple[list[tuple[Path, int, str, str]], list[tuple[Path, int, str, str]]]:
+    """Scan HTML files in build_dir for:
+      1. Relative crossref anchors pointing outside build_dir or to a non-existent HTML file
+         (catches cross-volume link hijacking such as `../../vol1/...` inside `html-vol2/`).
+      2. Raw LaTeX commands or literal `C^2`/`C^3` carets inside resolved crossref anchor text.
+
+    Returns (broken_targets, leaked_math_titles).
+    """
+    build_root = build_dir.resolve()
+    broken_targets: list[tuple[Path, int, str, str]] = []
+    leaked_titles: list[tuple[Path, int, str, str]] = []
+
+    for f in build_dir.rglob("*.html"):
+        rel = f.relative_to(build_dir)
+        if any(frag in str(rel) for frag in SKIP_PATH_FRAGMENTS):
+            continue
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        collector = _XrefAnchorCollector()
+        collector.feed(text)
+        collector.close()
+
+        for line_no, href, visible_text in collector.anchors:
+            path_part, frag = href.split("#", 1)
+            if path_part:
+                target = (f.parent / path_part).resolve()
+                try:
+                    target.relative_to(build_root)
+                    in_build = True
+                except ValueError:
+                    in_build = False
+                if not in_build:
+                    broken_targets.append((rel, line_no, href, "points outside build dir (cross-volume hijack)"))
+                elif not target.is_file():
+                    broken_targets.append((rel, line_no, href, "target HTML file does not exist"))
+
+            if visible_text and RAW_TEX_IN_ANCHOR_RE.search(visible_text):
+                leaked_titles.append((rel, line_no, href, visible_text))
+
+    return broken_targets, leaked_titles
+
+
+def _active_quarto_output_dir() -> Path | None:
+    cfg = Path("_quarto.yml")
+    if not cfg.exists():
+        return None
+    try:
+        m = re.search(r"^\s*output-dir:\s*(\S+)\s*$", cfg.read_text(encoding="utf-8"), re.M)
+    except OSError:
+        return None
+    if not m:
+        return None
+    out = Path(m.group(1).strip().strip("\"'"))
+    return out if out.is_dir() else None
+
+
 def _pick_build_dirs(explicit: Path | None) -> list[Path]:
     if explicit is not None:
         return [explicit]
-    # When invoked as a Quarto post-render hook, only check the build that was
-    # just produced — Quarto sets QUARTO_PROJECT_OUTPUT_DIR for the active
-    # project. Without this guard, a vol1 post-render run would also flag
-    # stale leaks in a previously-built vol2 directory, conflating the failure.
+    # Prefer the active _quarto.yml output-dir, then QUARTO_PROJECT_OUTPUT_DIR,
+    # matching resolve_cross_references.py so both post-render hooks inspect the
+    # exact same build directory.
+    active = _active_quarto_output_dir()
+    if active is not None:
+        return [active]
     quarto_out = os.environ.get("QUARTO_PROJECT_OUTPUT_DIR")
     if quarto_out:
         path = Path(quarto_out)
         return [path] if path.is_dir() else []
-    # Manual invocation with no args and no Quarto env: scan every html-* and
-    # epub-* directory so the user can audit the full local build state at once.
+    # Manual invocation with no args and no active Quarto context: scan every
+    # html-* and epub-* directory.
     build_root = Path("_build")
     if not build_root.is_dir():
         return []
@@ -151,25 +273,47 @@ def main() -> int:
     any_failures = False
     for build_dir in build_dirs:
         findings = scan_build_dir(build_dir)
-        if findings:
+        broken_targets, leaked_titles = scan_broken_xref_links(build_dir)
+        if findings or broken_targets or leaked_titles:
             any_failures = True
             # Write failure details to stderr so they survive the binder build
             # wrapper's `subprocess.run(capture_output=True)` — that wrapper
             # surfaces stderr on non-zero exit but suppresses stdout.
-            print(_format_report(build_dir, findings), file=sys.stderr)
-            total = sum(len(v) for v in findings.values())
+            if findings:
+                print(_format_report(build_dir, findings), file=sys.stderr)
+                total = sum(len(v) for v in findings.values())
+                print(
+                    f"  → {total} unresolved reference{'s' if total != 1 else ''} "
+                    f"across {len(findings)} distinct label{'s' if len(findings) != 1 else ''}.",
+                    file=sys.stderr,
+                )
+            if broken_targets:
+                print(
+                    f"❌ Broken or cross-volume cross-reference links in {build_dir} "
+                    f"({len(broken_targets)}):",
+                    file=sys.stderr,
+                )
+                for rel, line_no, href, reason in broken_targets[:15]:
+                    print(f"    {rel}:{line_no}  href={href!r}  ({reason})", file=sys.stderr)
+                if len(broken_targets) > 15:
+                    print(f"    ({len(broken_targets) - 15} more)", file=sys.stderr)
+            if leaked_titles:
+                print(
+                    f"❌ Raw TeX or caret leaks in resolved cross-reference anchor text in {build_dir} "
+                    f"({len(leaked_titles)}):",
+                    file=sys.stderr,
+                )
+                for rel, line_no, href, title_txt in leaked_titles[:15]:
+                    print(f"    {rel}:{line_no}  href={href!r}  text={title_txt!r}", file=sys.stderr)
+                if len(leaked_titles) > 15:
+                    print(f"    ({len(leaked_titles) - 15} more)", file=sys.stderr)
             print(
-                f"  → {total} unresolved reference{'s' if total != 1 else ''} "
-                f"across {len(findings)} distinct label{'s' if len(findings) != 1 else ''}.",
-                file=sys.stderr,
-            )
-            print(
-                "  Fix: define the missing labels in source, or extend "
-                "scripts/resolve_cross_references.py to handle the prefix.",
+                "  Fix: verify volume scoping and title normalization in "
+                "scripts/resolve_cross_references.py.",
                 file=sys.stderr,
             )
         else:
-            print(f"✅ No unresolved cross-references in {build_dir}")
+            print(f"✅ All rendered cross-references verified in {build_dir}")
 
     return 1 if any_failures else 0
 
