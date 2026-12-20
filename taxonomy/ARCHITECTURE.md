@@ -4,7 +4,7 @@ The vocabulary is the product. Its durable assets are concept identities, defini
 
 The [W3C SKOS Primer](https://www.w3.org/TR/skos-primer/) describes concepts, labels, relationships, and collections. The folder and module layout below is a project engineering decision, not a standards requirement.
 
-There is one authored vocabulary and one formal schema. From this directory, `python -m mlsys_taxonomy` runs the field edition. The optional book adapter calls the same compiler and adds teaching material. Binder exposes the book commands.
+There is one authored vocabulary and one formal schema. From this directory, `python -m mlsys_taxonomy` runs the field edition. The optional book adapter calls the same compiler and adds teaching material, exposed from the repository root via `./taxonomy/taxonomy`.
 
 ## Where things belong
 
@@ -25,8 +25,8 @@ There is one authored vocabulary and one formal schema. From this directory, `py
 | `taxonomy/src/evaluation/` | Coverage, tagging agreement and evidence for including concepts | Developers |
 | `taxonomy/src/book/` | Chapter graphs, curriculum, passage evidence, coverage reports and book commands | Book maintainers |
 | `taxonomy/tests/` | Unit, regression, integration, portable build, graph, archive, and isolation tests (`test_taxonomy*`, `test_linkml_schema.py`, `test_framework.py`, `test_field_concept_graph.py`, `test_standalone.py`, etc.) | Developers alongside code changes |
-| `binder/cli/core/_taxonomy.py` | Bootstraps `taxonomy/` onto `sys.path` and dispatches `mlsys_taxonomy.book.commands` for `./binder/binder concepts` | Binder maintainers |
-| `binder/tools/audit/*taxonomy*.py` | Thin review, inventory, archive, and historical recovery commands | Developers |
+| `taxonomy/taxonomy` | Standalone monorepo CLI launcher (`build`, `check`, `refresh`, `audit`, `coverage`, `agreement`) dispatching `mlsys_taxonomy.book.commands` | Taxonomy maintainers |
+| `taxonomy/scripts/` | Thin review, inventory, archive, packet, and historical recovery scripts | Developers |
 | `taxonomy/study.js`, `study.css`, `_workspace.qmd` | Shared explorer interface | Website maintainers |
 | `taxonomy/src/visualization/templates/`, `vendor/` | Standalone HTML templates and bundled browser library | Website maintainers |
 | `taxonomy/atlas.js`, `atlas.yml`, `explorer.js`, `explorer.css`, `volume-maps.qmd` | Book navigation, volume maps and chapter viewers | Book maintainers |
@@ -68,7 +68,7 @@ to exercise exactly what a reader receives.
 
 The book adapter resolves stable IDs against the field and checks chapter selections, examples and quotations against the manuscript. A chapter may introduce a local example or a learning goal without creating a field concept. The chapter controls teaching order. The vocabulary controls field meanings and relationships. `books/config/taxonomy-scope.yml` records the intended emphases of the volumes. The book adapter never promotes a proposed match to human approval.
 
-Binder and the Quarto hook both call this adapter through direct `mlsys_taxonomy.*` imports (with `binder/cli/core/_taxonomy.py` adding `taxonomy/` to `sys.path` for Binder CLI invocations). The legacy `binder/cli/core/` compatibility shims (`taxonomy_schema.py`, `taxonomy_editorial.py`, `taxonomy_release.py`, `core.taxonomy`, and related re-export wrappers) have been retired; all callers import the responsible `mlsys_taxonomy.*` module directly, enforced by `binder/tests/test_monorepo_boundaries.py`.
+The `./taxonomy/taxonomy` CLI, Quarto pre-render hooks, and Binder's concept-map checker (`binder/cli/checks/concept_maps.py`) all call this adapter through direct `mlsys_taxonomy.*` imports (adding `taxonomy/` to `sys.path` locally). Both the legacy `binder/cli/core/` compatibility shims (`taxonomy_schema.py`, `taxonomy_editorial.py`, `taxonomy_release.py`, `core.taxonomy`, and related re-export wrappers) and the old `binder concepts` wrapper (`binder/cli/commands/concepts.py`, `binder/cli/core/_taxonomy.py`) have been retired; all callers import the responsible `mlsys_taxonomy.*` module directly, enforced by `binder/tests/test_monorepo_boundaries.py`.
 
 ## Dependency direction
 
@@ -149,7 +149,7 @@ its statements describe the selected direction.
 1. Edit vocabulary content through an accepted review; change code when the rules or representation change.
 2. Preserve identifiers, exact history, and old receipt interpretation. New reviews fingerprint the current implementation. Historical receipts keep their original digests. A historical replay and a comparison with today’s script digests answer different questions.
 3. Run the regression suite listed in `.github/workflows/taxonomy-validate-dev.yml`. Add a test for a changed invariant or failure path, not merely for a helper's implementation.
-4. Run `./binder/binder concepts build`, `./binder/binder concepts check` and `./binder/binder concepts build --check`. Check StaffML after identity, home, or scope changes. Website changes additionally require rendered inspection. Run the [browser checks](#checking-a-rendered-site) against the served site.
+4. Run `./taxonomy/taxonomy build`, `./taxonomy/taxonomy check` and `./taxonomy/taxonomy build --check`. Check StaffML after identity, home, or scope changes. Website changes additionally require rendered inspection. Run the [browser checks](#checking-a-rendered-site) against the served site.
 5. Compare generated outputs for a behavior-preserving refactor. Changing file organization should not alter vocabulary meaning or public formats.
 
 Coverage is measured separately from pass/fail. A green suite does not imply every branch was exercised. Historical evaluation and release verification need their own fixtures and evidence; report their coverage separately from routine editorial operations.

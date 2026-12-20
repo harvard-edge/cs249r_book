@@ -6,9 +6,9 @@ from zipfile import ZipFile
 
 import pytest
 
-from binder.tools.audit import taxonomy_packet
-from binder.tools.audit.archive_taxonomy import _blank_forms, _check_inventory, _check_release
-from binder.tools.audit.inventory_taxonomy import inventory
+from taxonomy.scripts import taxonomy_packet
+from taxonomy.scripts.archive_taxonomy import _blank_forms, _check_inventory, _check_release
+from taxonomy.scripts.inventory_taxonomy import inventory
 
 
 def test_inventory_binds_source_and_distinguishes_edges_from_neighbors(tmp_path):

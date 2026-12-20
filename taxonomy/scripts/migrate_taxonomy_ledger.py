@@ -1,7 +1,7 @@
 """Reproduce the v4 historical ledger migration from pinned evidence artifacts.
 
 Writes a candidate file; never modifies the canonical ledger automatically.
-Usage: python3 binder/tools/audit/migrate_taxonomy_ledger.py OUTPUT
+Usage: python3 taxonomy/scripts/migrate_taxonomy_ledger.py OUTPUT
 """
 import argparse
 import gzip
@@ -9,7 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 PRIOR_SHA256 = 'cbc72fa6e769fec7aa8015fd6d154a425674e5124b379d35dd10724f4b48fef8'
 
 

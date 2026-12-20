@@ -50,9 +50,14 @@ BOOK_CONTENT_MARKER = "books"
 BINDER_ENTRY_RE = re.compile(r"^\.?/?binder\b")
 
 # Book-content hooks that are deliberately allowed to bypass Binder.
-# Format: hook-id -> justification. Empty by design: every book-content hook
-# currently routes through Binder. Add an entry ONLY with a real reason.
-ALLOWLIST: dict[str, str] = {}
+# Format: hook-id -> justification. Keep minimal: every book-owned hook routes
+# through Binder; list only independent subproject CLIs that also scan books/.
+ALLOWLIST: dict[str, str] = {
+    "taxonomy-check": (
+        "Owned by the standalone taxonomy subproject (./taxonomy/taxonomy); "
+        "Binder handles book-only checks such as structure:concept-maps."
+    ),
+}
 
 CONFIG_REL = ".pre-commit-config.yaml"
 

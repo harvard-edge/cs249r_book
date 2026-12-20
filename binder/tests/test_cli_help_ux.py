@@ -14,6 +14,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BINDER = REPO_ROOT / "binder" / "binder"
+TAXONOMY = REPO_ROOT / "taxonomy" / "taxonomy"
 REGEN_SCRIPT = (
     REPO_ROOT / "binder" / "tools" / "scripts" / "maintenance" / "regen_captions_baseline.py"
 )
@@ -61,7 +62,7 @@ def test_top_level_help_lists_four_volumes_and_omits_dead_figure_commands():
         "list --vol1..--vol4",
     ):
         assert expected in out
-    for removed in ("render figures", "build figures", "layout figures"):
+    for removed in ("render figures", "build figures", "layout figures", "concepts build|check|refresh"):
         assert removed not in out
 
 
@@ -123,15 +124,40 @@ def test_audit_help_documents_flags_and_real_ledger_path():
             assert expected in out
 
 
-def test_concepts_no_args_prints_help_and_exits_zero():
-    for argv in (("concepts",), ("concepts", "help"), ("concepts", "--help")):
+def test_concepts_retired_and_taxonomy_cli_prints_help_and_exits_zero():
+    for argv in (("concepts",), ("concepts", "check")):
         code, out = _run_binder(*argv)
-        assert code == 0
-        assert "binder concepts" in out
+        assert code == 1
+        assert "./taxonomy/taxonomy" in out
+
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    env["NO_COLOR"] = "1"
+    for argv in ((), ("help",), ("--help",)):
+        proc = subprocess.run(
+            [str(TAXONOMY), *argv],
+            cwd=REPO_ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        out = ANSI_ESCAPE.sub("", proc.stdout + proc.stderr)
+        assert proc.returncode == 0
+        assert "usage: taxonomy" in out
         assert "build" in out and "check" in out
 
-    bad_code, _ = _run_binder("concepts", "nonexistent-action")
-    assert bad_code == 1
+    bad_proc = subprocess.run(
+        [str(TAXONOMY), "nonexistent-action"],
+        cwd=REPO_ROOT,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    assert bad_proc.returncode == 1
 
 
 def test_fix_help_and_bib_messages_are_accurate():

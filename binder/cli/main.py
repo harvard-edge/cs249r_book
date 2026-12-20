@@ -223,7 +223,6 @@ class MLSysBookCLI:
         quality_table.add_row(_cmd("release [--vol1|--vol2|--vol3|--vol4]"), "Run release gate and emit structured report", _cmd("./binder/binder release --dry-run --json"))
         quality_table.add_row(_cmd("fix <topic> <action>"), "Fix/manage content", _cmd("./binder/binder fix headers add"))
         quality_table.add_row(_cmd("format <target>"), "Auto-format content", _cmd("./binder/binder format tables"))
-        quality_table.add_row(_cmd("concepts build|check|refresh"), "Generate and validate chapter concept maps", _cmd("./binder/binder concepts build --vol1"))
         quality_table.add_row(_cmd("info stats [--by-chapter]"), "Book statistics (words, figs, ...)", _cmd("./binder/binder info stats --vol1"))
         quality_table.add_row(_cmd("info figures [--format csv]"), "Extract figure list", _cmd("./binder/binder info figures --vol1"))
         quality_table.add_row(_cmd("info concepts|headers|acronyms"), "Extract concepts, headers, acronyms", _cmd("./binder/binder info concepts --vol1"))
@@ -793,9 +792,6 @@ class MLSysBookCLI:
             "fix": self.handle_fix_command,
             "format": self.handle_format_command,
             "info": self.handle_info_command,
-            "concepts": lambda args: _load_command_attr("concepts", "run")(
-                self.config_manager.root_dir, args
-            ),
             "bib": self.handle_bib_command,
             "headings": self.handle_headings_command,
             "notation": self.handle_notation_command,
@@ -834,6 +830,11 @@ class MLSysBookCLI:
             console.print(f"[red]Top-level '{command}' commands were removed.[/red]")
             console.print(f"[yellow]Build with: ./binder/binder build {command} ...[/yellow]")
             console.print(f"[yellow]Reset YAML with: ./binder/binder reset {command} [--vol1|--vol2|--vol3|--vol4][/yellow]")
+            return False
+
+        if command == "concepts":
+            console.print("[red]❌ 'binder concepts' was moved to the standalone taxonomy CLI.[/red]")
+            console.print("[yellow]💡 Use: ./taxonomy/taxonomy <build|check|refresh|audit|coverage|agreement> ...[/yellow]")
             return False
 
         if command in commands:

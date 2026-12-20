@@ -1,6 +1,6 @@
 """Freeze a local versioned draft snapshot; never deploy or certify a release.
 
-Run concepts build first. Usage: archive_taxonomy.py OUTPUT_DIR [--compare PREVIOUS_JSON]
+Run ./taxonomy/taxonomy build first. Usage: python3 taxonomy/scripts/archive_taxonomy.py OUTPUT_DIR [--compare PREVIOUS_JSON]
 The output must not exist. Its manifest pins every included byte, including the
 source and provenance; no timestamps or study outcomes are invented.
 """
@@ -16,12 +16,22 @@ from zipfile import ZipFile
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[3]
-if __package__ in (None, ""):
-    sys.path.insert(0, str(ROOT))
+_TAXONOMY_DIR = Path(__file__).resolve().parents[1]
+ROOT = _TAXONOMY_DIR.parent
+if str(_TAXONOMY_DIR) not in sys.path:
+    sys.path.insert(0, str(_TAXONOMY_DIR))
 
-from binder.tools.audit.inventory_taxonomy import inventory
-from binder.tools.audit.taxonomy_packet import chapter_rows, write_packet
+if __package__:
+    from .inventory_taxonomy import inventory
+    from .taxonomy_packet import chapter_rows, write_packet
+elif _TAXONOMY_DIR.name == "taxonomy":
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from taxonomy.scripts.inventory_taxonomy import inventory
+    from taxonomy.scripts.taxonomy_packet import chapter_rows, write_packet
+else:
+    from scripts.inventory_taxonomy import inventory
+    from scripts.taxonomy_packet import chapter_rows, write_packet
 
 
 def _records(document):
@@ -126,7 +136,7 @@ def archive(root, output, compare=None):
     output = output.resolve()
     if output.exists():
         raise ValueError("Archive output already exists. Snapshots are immutable.")
-    subprocess.run([str(root / "binder/binder"), "concepts", "build", "--check"], cwd=root, check=True)
+    subprocess.run([sys.executable, str(root / "taxonomy/taxonomy"), "build", "--check"], cwd=root, check=True)
     base = root / "taxonomy"
     bundle = json.loads((base / "framework-data.json").read_bytes())["release"]
     paths = [base / name for name in (

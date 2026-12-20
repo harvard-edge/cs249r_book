@@ -25,9 +25,9 @@ if HAS_BOOK_REPO and str(REPO_ROOT) not in sys.path:
     sys.path.append(str(REPO_ROOT))
 
 # Test modules that exercise the optional book adapter or monorepo consumers
-# (books/, binder/tools/audit/, site/scripts/, staffml/). In a standalone
-# book-free copy, skip collecting them so ``pytest tests`` runs the full
-# standalone vocabulary, framework, ledger, editorial, and review suite cleanly.
+# (books/, site/scripts/, staffml/). In a standalone book-free copy, skip
+# collecting them so ``pytest tests`` runs the full standalone vocabulary,
+# framework, ledger, editorial, recovery, and review suite cleanly.
 _MONOREPO_ONLY_TESTS = frozenset({
     "test_concept_coverage.py",
     "test_curriculum.py",
@@ -36,7 +36,6 @@ _MONOREPO_ONLY_TESTS = frozenset({
     "test_linkml_schema.py",
     "test_taxonomy_agreement.py",
     "test_taxonomy_coverage.py",
-    "test_taxonomy_evaluation_reconstruction.py",
     "test_taxonomy_inventory.py",
     "test_taxonomy_skos.py",
     "test_taxonomy_snapshot.py",

@@ -7,6 +7,12 @@ checks.
 **Fmt / notation audit** (inline `{python}` numbers, spurious `.0`): see
 [`fmt/README.md`](fmt/README.md).
 
+**Taxonomy scripts** (`archive_taxonomy.py`, `inventory_taxonomy.py`,
+`migrate_taxonomy_ledger.py`, `reconstruct_taxonomy_evaluation.py`,
+`review_taxonomy.py`, `taxonomy_packet.py`): moved to `taxonomy/scripts/`
+alongside the standalone [`./taxonomy/taxonomy`](../../../taxonomy/taxonomy)
+CLI (see [`taxonomy/ARCHITECTURE.md`](../../../taxonomy/ARCHITECTURE.md)).
+
 ### Registry migration build (constants → zoos)
 
 End-to-end gate for the completed `mlsysim` registry migration:

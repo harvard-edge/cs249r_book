@@ -7,13 +7,14 @@ import csv
 from hashlib import sha256
 import json
 from pathlib import Path
+import sys
 
-from binder.cli.core._taxonomy import _ensure_taxonomy_on_path
+_TAXONOMY_DIR = Path(__file__).resolve().parents[1]
+if str(_TAXONOMY_DIR) not in sys.path:
+    sys.path.insert(0, str(_TAXONOMY_DIR))
 
-_ensure_taxonomy_on_path()
-
-from mlsys_taxonomy.book.concept_coverage import coverage_report
-from mlsys_taxonomy.book.concept_graph import load_graph
+from mlsys_taxonomy.book.concept_coverage import coverage_report  # noqa: E402
+from mlsys_taxonomy.book.concept_graph import load_graph  # noqa: E402
 
 
 def chapter_rows(root):

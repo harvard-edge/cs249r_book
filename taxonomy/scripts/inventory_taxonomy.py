@@ -1,6 +1,6 @@
 """Reconcile the current draft with its review history and named evidence.
 
-Usage: python3 binder/tools/audit/inventory_taxonomy.py OUTPUT.json
+Usage: python3 taxonomy/scripts/inventory_taxonomy.py OUTPUT.json
 The inventory is an editorial aid. A recorded change says nothing about
 whether an expert has independently checked the rest of that entry.
 """
@@ -14,15 +14,12 @@ import sys
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[3]
-if __package__ in (None, ""):
-    sys.path.insert(0, str(ROOT))
+_TAXONOMY_DIR = Path(__file__).resolve().parents[1]
+ROOT = _TAXONOMY_DIR.parent
+if str(_TAXONOMY_DIR) not in sys.path:
+    sys.path.insert(0, str(_TAXONOMY_DIR))
 
-from binder.cli.core._taxonomy import _ensure_taxonomy_on_path
-
-_ensure_taxonomy_on_path()
-
-from mlsys_taxonomy.evaluation.warrant import WORD, warrant_evidence
+from mlsys_taxonomy.evaluation.warrant import WORD, warrant_evidence  # noqa: E402
 
 
 def _assignment_review(root, evidence):

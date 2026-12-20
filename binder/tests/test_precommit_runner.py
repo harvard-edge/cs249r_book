@@ -182,9 +182,9 @@ def test_precommit_config_consolidated_hooks_and_wave_a_paths() -> None:
     assert "book-check-refs" not in raw_cfg_text
     assert "book-check-sources" not in raw_cfg_text
 
-    # Taxonomy hook updated for --files fast path
+    # Taxonomy hook updated for standalone taxonomy CLI + --files fast path
     tax = hooks_by_id["taxonomy-check"]
-    assert tax["entry"] == "./binder/binder concepts check --files"
+    assert tax["entry"] == "./taxonomy/taxonomy check --files"
     assert tax["pass_filenames"] is True
     assert tax["require_serial"] is True
 
@@ -902,6 +902,7 @@ def test_taxonomy_fix_a_catches_staffml_json_drift(monkeypatch, capsys) -> None:
     out = capsys.readouterr().out
     assert ok is False
     assert "mlsys-taxonomy.json is missing or out of sync" in out
+    assert "./taxonomy/taxonomy build" in out
 
 
 def test_notation_strict_and_collisions_share_cached_registry(monkeypatch, capsys) -> None:

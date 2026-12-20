@@ -67,7 +67,7 @@ def test_publication_rejects_missing_and_changed_archives(tmp_path):
 
 
 def test_comparison_preserves_moves_and_changes_to_conditions(tmp_path):
-    from binder.tools.audit.archive_taxonomy import compare_releases
+    from taxonomy.scripts.archive_taxonomy import compare_releases
 
     def write(name, area, condition):
         path = tmp_path / name
@@ -92,7 +92,7 @@ def test_comparison_preserves_moves_and_changes_to_conditions(tmp_path):
 
 
 def test_comparison_identifies_individual_reading_changes(tmp_path):
-    from binder.tools.audit.archive_taxonomy import compare_releases
+    from taxonomy.scripts.archive_taxonomy import compare_releases
 
     old = tmp_path / "old.json"
     new = tmp_path / "new.json"

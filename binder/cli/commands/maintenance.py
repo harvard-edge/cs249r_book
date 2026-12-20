@@ -148,7 +148,7 @@ class MaintenanceCommand:
             stats_table.add_row(f"   • {vol}", str(vol_chapters), vol_title)
         stats_table.add_row("📄 Chapters", str(len(chapters)), "Total discovered chapters")
         stats_table.add_row("🏗️ Formats", "3", "HTML, PDF, EPUB supported")
-        stats_table.add_row("🔧 Commands", "24", "Build, check, layout, bib, concepts, release, ...")
+        stats_table.add_row("🔧 Commands", "23", "Build, check, layout, bib, release, ...")
         stats_table.add_row("🏥 Doctor Categories", "7", "System, config, chapters, EPUB, artifacts, git, perms")
 
         console.print(Panel(stats_table, title="📊 Project Statistics", border_style="cyan"))
@@ -160,7 +160,7 @@ class MaintenanceCommand:
             "[cyan]• BuildCommand & PreviewCommand:[/cyan] HTML/PDF/EPUB builds, parallel worktrees, live preview\n"
             "[cyan]• ValidateCommand & FormatCommand:[/cyan] Check groups, pre-commit gates, and QMD formatters\n"
             "[cyan]• LayoutCommand & AuditCommand:[/cyan] PDF geometry diagnostics and per-chapter build audits\n"
-            "[cyan]• BibCommand & Concepts:[/cyan] Shared bibliography pipeline and ML Systems Taxonomy checks\n"
+            "[cyan]• BibCommand & NotationCommand:[/cyan] Shared bibliography pipeline and LaTeX macro registry\n"
             "[cyan]• ReleaseCommand & DoctorCommand:[/cyan] Release gate orchestration and environment diagnostics\n"
             "[cyan]• MaintenanceCommand & CleanCommand:[/cyan] Content fixes, setup, and artifact cleanup",
             title="🔧 Architecture",

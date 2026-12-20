@@ -1,4 +1,4 @@
-"""CLI entrypoint for `binder concepts` (`build`, `check`, `refresh`, `audit`, `coverage`, `agreement`).
+"""CLI entrypoint for `./taxonomy/taxonomy` (`build`, `check`, `refresh`, `audit`, `coverage`, `agreement`).
 
 Compiles and validates the ML Systems Taxonomy (`taxonomy/taxonomy.yml`) and
 chapter concept maps against the LinkML metamodel (`taxonomy/schema/mlsys-taxonomy.linkml.yml`).
@@ -336,8 +336,10 @@ def _check_qmd_files_fast(root: Path, rel_paths: list[str]) -> tuple[int, int]:
 
 
 def run(root: Path, args: list[str]) -> bool:
-    """Execute a `binder concepts` subcommand and return `True` if all checks pass."""
-    parser = argparse.ArgumentParser(prog="binder concepts", description=__doc__)
+    """Execute a `taxonomy` subcommand and return `True` if all checks pass."""
+    if not args or args == ["help"]:
+        args = ["--help"]
+    parser = argparse.ArgumentParser(prog="taxonomy", description=__doc__)
     parser.add_argument("action", choices=("build", "check", "refresh", "audit", "coverage", "agreement"))
     group = parser.add_mutually_exclusive_group()
     for number in range(1, 5):
@@ -467,7 +469,7 @@ def run(root: Path, args: list[str]) -> bool:
                                 expected_bytes = artifacts[staffml_json]
                                 if not staffml_json.exists() or staffml_json.read_bytes() != expected_bytes:
                                     raise ConceptGraphError(
-                                        "staffml/app/src/data/mlsys-taxonomy.json is missing or out of sync with taxonomy/taxonomy.yml; run './binder/binder concepts build'"
+                                        "staffml/app/src/data/mlsys-taxonomy.json is missing or out of sync with taxonomy/taxonomy.yml; run './taxonomy/taxonomy build'"
                                     )
                         else:
                             _validate_release_document_fast(root, field["framework"], field)
@@ -477,7 +479,7 @@ def run(root: Path, args: list[str]) -> bool:
                                 expected_bytes = (_json.dumps(staffml_payload, indent=1, ensure_ascii=False) + "\n").encode()
                                 if not staffml_json.exists() or staffml_json.read_bytes() != expected_bytes:
                                     raise ConceptGraphError(
-                                        "staffml/app/src/data/mlsys-taxonomy.json is missing or out of sync with taxonomy/taxonomy.yml; run './binder/binder concepts build'"
+                                        "staffml/app/src/data/mlsys-taxonomy.json is missing or out of sync with taxonomy/taxonomy.yml; run './taxonomy/taxonomy build'"
                                     )
             if (root / "taxonomy/coverage-ledger.yml").exists() and not volumes:
                 from .concept_coverage import coverage_report as ledger_coverage_report
@@ -529,3 +531,10 @@ def run(root: Path, args: list[str]) -> bool:
     except (ConceptGraphError, OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
         print(f"Concept maps: {exc}")
         return False
+
+
+if __name__ == "__main__":
+    import sys
+
+    _repo_root = Path(__file__).resolve().parents[3]
+    raise SystemExit(0 if run(_repo_root, sys.argv[1:]) else 1)

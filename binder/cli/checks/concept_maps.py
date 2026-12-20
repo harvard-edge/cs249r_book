@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import sys
 from typing import Any, List
 
 import yaml
@@ -24,12 +25,19 @@ REQUIRED_CONCEPT_MAP_FIELDS = {"source", "primary_concepts", "secondary_concepts
 # 2026-10-12: schema v2 makes the concept map an ownership contract. A chapter
 # OWNS first-order (primary) and second-order (secondary) concepts, states one
 # usable claim per owned concept, and names the owning chapter folder for every
-# concept it only touches or previews. The contract lives in the AIConfigs rule
-# concept-maps.md; files without schema_version 2 keep the legacy checks only.
+# concept it only touches or previews. Schema-v2 files enforce these ownership
+# rules; files without schema_version 2 keep the legacy checks only.
 V2_REQUIRED_FIELDS = {"claims"}
 V2_POINTER_FIELDS = ("previews", "touches")
 V2_SPLIT_FIELDS = ("concept", "here", "with", "there")
 V2_MAX_PRIMARY = 8
+
+
+def _ensure_taxonomy_on_path() -> None:
+    """Ensure the checkout's ``taxonomy/`` directory is on ``sys.path``."""
+    source_str = str(Path(__file__).resolve().parents[3] / "taxonomy")
+    if source_str not in sys.path:
+        sys.path.insert(0, source_str)
 
 
 @dataclass
@@ -349,7 +357,6 @@ def check_concept_maps(
     # 2026-10-20: learner relationships share the normal concept-map gate.
     # Resolve chapter-owned definitions before validating cross-chapter endpoints.
     if any("learner_graph" in cm or "explorer_graph" in cm for maps in v2_by_volume.values() for _, cm in maps):
-        from binder.cli.core._taxonomy import _ensure_taxonomy_on_path
         _ensure_taxonomy_on_path()
         from mlsys_taxonomy.book.concept_graph import ConceptGraphError, load_graph
         try:

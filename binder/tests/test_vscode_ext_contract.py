@@ -264,6 +264,7 @@ def test_no_stale_book_paths_and_smoke_script_valid():
         "contains book/",
         "book-prettify-pipe-tables",
         "./binder/binder ${format} reset",
+        "./binder/binder concepts",
         "binder/tools/scripts/publish/mit-press-release.sh",
     )
     files_to_scan = [

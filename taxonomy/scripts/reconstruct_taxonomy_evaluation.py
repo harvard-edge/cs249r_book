@@ -1,6 +1,6 @@
 """Recover evaluated unit identities from historical outputs without inventing an unseal event.
 
-Usage: python3 binder/tools/audit/reconstruct_taxonomy_evaluation.py EVIDENCE_DIR OUTPUT
+Usage: python3 taxonomy/scripts/reconstruct_taxonomy_evaluation.py EVIDENCE_DIR OUTPUT
 Only identifiers and hashes are emitted; source transcripts remain at their existing location.
 """
 from __future__ import annotations

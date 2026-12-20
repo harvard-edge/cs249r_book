@@ -70,9 +70,7 @@ def test_rejects_incomplete_or_out_of_scope_changes(example, defect):
 def installer(tmp_path):
     import importlib.util
     from pathlib import Path
-    path = Path(__file__).resolve().parents[2] / "binder/tools/audit/review_taxonomy.py"
-    if not path.is_file():
-        pytest.skip("monorepo binder/tools/audit/review_taxonomy.py not present in standalone copy")
+    path = Path(__file__).resolve().parents[1] / "scripts/review_taxonomy.py"
     spec = importlib.util.spec_from_file_location("review_taxonomy", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

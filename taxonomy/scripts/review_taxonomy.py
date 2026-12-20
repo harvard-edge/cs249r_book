@@ -1,6 +1,6 @@
 """Preview or apply a draft correction with the full textbook graph.
 
-Usage: python3 binder/tools/audit/review_taxonomy.py REVIEW.json OUTPUT_DIR [--apply]
+Usage: python3 taxonomy/scripts/review_taxonomy.py REVIEW.json OUTPUT_DIR [--apply]
 The output retains the original and candidate files for recovery.
 """
 
@@ -9,12 +9,13 @@ from pathlib import Path
 import shutil
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "taxonomy"))
-from mlsys_taxonomy import review
-from mlsys_taxonomy.book.concept_graph import load_graph
+_TAXONOMY_DIR = Path(__file__).resolve().parents[1]
+if str(_TAXONOMY_DIR) not in sys.path:
+    sys.path.insert(0, str(_TAXONOMY_DIR))
+from mlsys_taxonomy import review  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[3]
-# Keep the helpers used by existing Binder callers and recovery tests.
+ROOT = _TAXONOMY_DIR.parent
+# Keep the helpers used by existing taxonomy callers and recovery tests.
 FILES = review.FILES
 install = review.install
 prepare = review.prepare
@@ -23,6 +24,8 @@ schema = review.provenance
 
 def book_graph(stage: Path) -> dict:
     """Resolve book paths in the checkout before adapting them to the candidate."""
+    from mlsys_taxonomy.book.concept_graph import load_graph
+
     graph = load_graph(ROOT)
     (stage / "books").symlink_to(ROOT / "books", target_is_directory=True)
     alignment = Path("taxonomy/mlsysbook-alignment.yml")
