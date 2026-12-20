@@ -14,14 +14,16 @@ binder/
 ├── cli/
 │   ├── main.py                 # Top-level CLI router, help tables (--help/-h/help), Rich UI
 │   ├── core/                   # Shared primitives (config, project_config, discovery, parallel worktrees,
-│   │                           # process, workspace, catalog, bib gateway/mechanical, volume_index, taxonomy)
+│   │                           # process, workspace, catalog, bib gateway/mechanical, volume_index,
+│   │                           # validation_types, heading_case, _taxonomy)
 │   ├── commands/               # Subcommand handlers (build, preview, validate, _precommit_runner,
 │   │                           # formatting, maintenance, bib, layout, layout_chapter, render, audit,
 │   │                           # info, headings, release, reset, clean, debug, doctor, concepts,
 │   │                           # reference_check)
 │   ├── layout/                 # Modular PDF layout helpers (source_map.py, table_audit.py)
 │   ├── checks/                 # Standalone check modules (canonical home for new checks,
-│   │                           # including cli_contract.py, binder_canonical.py, binder_boundary.py)
+│   │                           # including cli_contract.py, binder_canonical.py, binder_boundary.py,
+│   │                           # and domain *_checks.py modules)
 │   └── data/                   # Compiler check catalog (check_catalog.yaml)
 ├── docker/                     # Linux (Ubuntu 24.04) and Windows Server 2022 build containers
 ├── docs/                       # Maintainer and author documentation
@@ -36,10 +38,10 @@ binder/
 |-------|----------|----------------|
 | Launcher | `binder/binder` | Prepends `books/assets/tikz` to `TEXINPUTS` so TeX resolves shared figure assets, adds `binder/cli` to `sys.path`, and calls `binder/cli/main.py`. |
 | Router | `binder/cli/main.py` | Parses command dispatch (`--help`, `-h`, `help`, and subcommands), delegates to command classes, and manages exit codes. |
-| Core primitives | `binder/cli/core/` | Stateless and stateful build helpers: Quarto config activation (`config.py`), book config/baseline path resolution (`project_config.py`), volume/chapter resolution (`discovery.py`), subprocess groups (`process.py`), disposable git worktrees (`workspace.py`, `parallel.py`), catalog loading (`catalog.py`), and bibliography helpers (`bib_gateway.py`, `bib_mechanical.py`). |
+| Core primitives | `binder/cli/core/` | Stateless and stateful build helpers: Quarto config activation (`config.py`), book config/baseline path resolution (`project_config.py`), volume/chapter resolution (`discovery.py`), subprocess groups (`process.py`), disposable git worktrees (`workspace.py`, `parallel.py`), catalog loading (`catalog.py`), bibliography helpers (`bib_gateway.py`, `bib_mechanical.py`), shared validation types (`validation_types.py`), heading-case rules (`heading_case.py`), and `mlsys_taxonomy` path bootstrap (`_taxonomy.py`). |
 | Command handlers | `binder/cli/commands/` | Subcommand workflows: rendering (`build.py`, `preview.py`, `debug.py`), check routing (`validate.py` plus `_precommit_runner.py`, `_epub_checks.py`, `_index_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, `_validation_targets.py`), auto-formatting (`formatting.py`), repairs (`maintenance.py`), PDF layout (`layout.py`, `layout_chapter.py`), and release/info utilities. |
 | PDF layout helpers | `binder/cli/layout/` | Extracted PDF layout modules used by `layout.py`: PDF-to-QMD source mapping (`source_map.py`) and table-only PDF audit/contact-sheet rendering (`table_audit.py`). |
-| Check implementations | `binder/cli/checks/` | Pure-Python check modules returning structured violations, imported by `validate.py`. Examples: `cli_contract.py`, `binder_canonical.py`, `binder_boundary.py`, `math_canonical.py`, `math_multiplier_style.py`, `bib_lint.py`, `figure_data_provenance.py`, `notation_strict.py`. |
+| Check implementations | `binder/cli/checks/` | Pure-Python check modules returning structured violations, imported by `validate.py`. Includes the extracted domain check suites (`bib_checks.py`, `figures_checks.py`, `footnotes_checks.py`, `markup_checks.py`, `refs_checks.py`, `structure_checks.py`) and focused checks such as `cli_contract.py`, `binder_canonical.py`, `binder_boundary.py`, `math_canonical.py`, `math_multiplier_style.py`, `bib_lint.py`, `figure_data_provenance.py`, and `notation_strict.py`. |
 | Compiler check catalog | `binder/cli/data/` | Binder's own check and error-code catalog (`check_catalog.yaml`). Book-owned editorial rules (`abbreviations.yaml`, `heading_rules.yaml`, `concept_terms.yaml`, allowlists) and ratchet baselines live under [`books/config/binder/`](../../books/config/binder/README.md). |
 | Supporting tools | `binder/tools/` | Production dependency manifests (`binder/tools/dependencies/`), figure style re-export (`binder/tools/figures/style.py`), audit ledgers/scripts (`binder/tools/audit/`), and generation/release helpers (`binder/tools/scripts/`). |
 
@@ -54,7 +56,7 @@ binder/
 | `format` | `binder/cli/commands/formatting.py` | Deterministic source formatters (`blanks`, `python`, `lists`, `divs`, `tables`, `prettify`, `percent-tables`, `mitpress-terms`, `all`) with `--check` dry-run mode. |
 | `fix` *(alias: `maintain`)* | `binder/cli/commands/maintenance.py` | Targeted maintenance and repairs (`glossary`, `images`, `repo-health`, `headers`, `footnotes`, `bib`). |
 | `bib` | `binder/cli/commands/bib.py`, `binder/cli/core/bib_gateway.py`, `binder/cli/core/bib_mechanical.py` | Bibliography mechanical fixes, normalization, sync, cleanup, and metadata updates. |
-| `concepts` | `binder/cli/commands/concepts.py` + `binder/cli/core/taxonomy/` | Taxonomy validation, coverage, agreement, and concept graph builds across volumes. |
+| `concepts` | `binder/cli/commands/concepts.py` + `binder/cli/core/_taxonomy.py` + `taxonomy/` (`mlsys_taxonomy.book.commands`) | Taxonomy validation, coverage, agreement, and concept graph builds across volumes. |
 | `notation`, `headings` | `binder/cli/checks/notation_strict.py`, `binder/cli/commands/headings.py` | Symbol/notation registry queries and headline-case audits/repairs. |
 | `layout`, `render`, `audit` | `binder/cli/commands/layout.py`, `layout_chapter.py`, `binder/cli/layout/`, `render.py`, `audit.py` | PDF layout diagnostics, mapped chapter proofs, derived plot galleries, and ledgered verification audits. |
 | `info`, `release` | `binder/cli/commands/info.py`, `binder/cli/commands/release.py` | Read-only book inventories and release readiness verification. |

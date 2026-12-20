@@ -120,3 +120,69 @@ def test_catalog_fills_missing_suggestions():
 
     assert run.issues[0].suggestion
     assert "group" not in run.to_dict() and "scope" not in run.to_dict()
+
+
+def test_bib_hygiene_chapter_dir_without_local_bib_resolves_shared_bib(tmp_path):
+    """check bib --scope hygiene on a chapter directory with no local .bib must not crash."""
+    book_dir = tmp_path / "books"
+    chapter_dir = book_dir / "vol1" / "01_introduction"
+    chapter_dir.mkdir(parents=True)
+    (chapter_dir / "01_introduction.qmd").write_text(
+        "# Introduction {#sec-intro}\n\nAs shown in [@smith2020].\n",
+        encoding="utf-8",
+    )
+    shared_bib = book_dir / "references.bib"
+    shared_bib.write_text(
+        "@article{smith2020,\n"
+        "  author = {Smith, Jane},\n"
+        "  title = {Systems Design for Machine Learning},\n"
+        "  journal = {Journal of Machine Learning Systems},\n"
+        "  year = {2020},\n"
+        "  volume = {1},\n"
+        "  pages = {1--12},\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    cmd = _command(book_dir)
+
+    assert cmd._bib_files(chapter_dir) == [shared_bib]
+    assert cmd._book_bib_files_for_root(chapter_dir) == [shared_bib]
+
+    result = cmd._run_bib_hygiene(chapter_dir)
+    assert result.files_checked == 1
+    assert result.passed, result.issues
+
+    assert cmd.run(["bib", "--scope", "hygiene", "--path", str(chapter_dir)]) is True
+
+
+def test_core_and_checks_layering_and_reexport_identity():
+    """Core modules never import checks/commands; checks never import commands; re-exports keep identity."""
+    import ast
+    from binder.cli.commands import headings, validate
+    from binder.cli.core import heading_case, validation_types
+
+    assert validate.ValidationIssue is validation_types.ValidationIssue
+    assert validate.ValidationRunResult is validation_types.ValidationRunResult
+    assert validate._inline_python_math_spans is validation_types._inline_python_math_spans
+    assert headings.transform_sentence_case is heading_case.transform_sentence_case
+    assert headings.is_exempt_callout_title is heading_case.is_exempt_callout_title
+
+    cli_root = Path(validate.__file__).resolve().parents[1]
+    violations = []
+    for layer, forbidden in (("core", ("checks", "commands")), ("checks", ("commands",))):
+        for py_file in sorted((cli_root / layer).glob("*.py")):
+            tree = ast.parse(py_file.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    targets = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    targets = [node.module or ""]
+                else:
+                    continue
+                for mod in targets:
+                    parts = mod.split(".")
+                    if any(bad in parts for bad in forbidden):
+                        violations.append(f"{py_file.relative_to(cli_root)}:{node.lineno}: {mod}")
+
+    assert violations == []

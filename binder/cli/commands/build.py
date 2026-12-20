@@ -4,21 +4,32 @@ Build command implementation for MLSysBook CLI.
 Handles building chapters and full books in different formats (HTML, PDF, EPUB).
 """
 
+import json
 import os
 import platform
 import re
 import subprocess
+import sys
+import time
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from typing import Dict, List, Optional
 
 import yaml
 from rich.console import Console
+from rich.markup import escape as _rich_escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from ..core.config import get_output_file
-from ..core.discovery import AmbiguousChapterError, format_volume_display_name
+from ..core.discovery import (
+    VOLUME_DIRS,
+    AmbiguousChapterError,
+    format_volume_display_name,
+)
 from ..core.errors import describe_exception
 from ..core.process import (
+    BuildInProgress,
+    build_lock,
     interrupts_as_keyboard_interrupt,
     local_render_env,
     start_process_group,
@@ -953,3 +964,553 @@ class BuildCommand:
         scope = volume if volume else (", ".join(reset_volumes) or "all volumes")
         console.print(f"[green]✅ Reset {format_type.upper()} build config for {scope}[/green]")
         return True
+
+
+def parse_build_args(args):
+    """Parse ``binder build`` arguments into format, scope, and target components.
+
+    Extracts output format ('html', 'pdf', 'epub'), volume selectors
+    (e.g., '--vol1', '--vol4', '-1', '--tinytorch'), multi-volume flags ('--all'),
+    chapter targets, and execution toggles ('--skip-hygiene', '--skip-validate',
+    '--layout', '--no-cover', '--print-marks').
+
+    Args:
+        args: Raw CLI argument list.
+
+    Returns:
+        Tuple of:
+            format_type (str): "html", "pdf", or "epub".
+            volume (Optional[str]): Volume identifier or None.
+            build_all (bool): True if full multi-volume build requested.
+            chapters_arg (Optional[str]): Space/comma separated chapter specifications.
+            skip_hygiene (bool): True if EPUB hygiene preflight should be bypassed.
+            skip_validate (bool): True if post-render validation should be bypassed.
+            layout_after (bool): True if auto-layout analysis should run after build.
+            no_cover (bool): True if PDF cover page should be omitted.
+            print_marks (bool): True if printer crop/trim marks should be included.
+
+    Raises:
+        ValueError: If more than one volume is explicitly specified.
+    """
+    format_type = None
+    volume = None
+    build_all = False
+    skip_hygiene = False
+    skip_validate = False
+    layout_after = False
+    no_cover = False
+    print_marks = False
+    remaining = []
+    normalized_args = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        lower = arg.lower()
+        if lower == "--vol" and i + 1 < len(args):
+            val = args[i + 1]
+            v_num = val.removeprefix("vol").removeprefix("v")
+            normalized_args.append(f"--vol{v_num}")
+            i += 2
+            continue
+        elif lower.startswith("--vol="):
+            val = arg.split("=", 1)[1]
+            v_num = val.removeprefix("vol").removeprefix("v")
+            normalized_args.append(f"--vol{v_num}")
+            i += 1
+            continue
+        elif lower == "--chapter" and i + 1 < len(args):
+            normalized_args.append(args[i + 1])
+            i += 2
+            continue
+        elif lower.startswith("--chapter="):
+            normalized_args.append(arg.split("=", 1)[1])
+            i += 1
+            continue
+        normalized_args.append(arg)
+        i += 1
+    args = normalized_args
+
+    explicit_volumes = set()
+    for arg in args:
+        lower = arg.lower()
+        m_vol = re.match(r"^--(vol\d+)$", lower) or re.match(r"^-(\d+)$", lower)
+        if m_vol:
+            val = m_vol.group(1)
+            explicit_volumes.add(val if val.startswith("vol") else f"vol{val}")
+        elif lower == "--physical":
+            explicit_volumes.add("vol4")
+        elif lower in ("--tinytorch",):
+            explicit_volumes.add("tinytorch")
+
+    if len(explicit_volumes) > 1:
+        raise ValueError("Select only one volume for a build")
+
+    for arg in args:
+        lower = arg.lower()
+        previous_volume = volume
+        m_vol = (
+            re.match(r"^--(vol\d+)$", lower)
+            or re.match(r"^-(\d+)$", lower)
+            or re.match(r"^(vol\d+)$", lower)
+            or re.match(r"^v(\d+)$", lower)
+        )
+        if m_vol:
+            v = m_vol.group(1)
+            volume = v if v.startswith("vol") else f"vol{v}"
+        elif lower == "--physical":
+            volume = "vol4"
+        elif lower in ("--tinytorch", "tinytorch"):
+            volume = "tinytorch"
+        elif lower == "--all":
+            build_all = True
+        elif lower == "--isolated":
+            skip_validate = True
+        elif lower == "--skip-hygiene":
+            # Emergency bypass for the EPUB pre-render hygiene check
+            # added in the fix/epub-issues work. See
+            # BuildCommand._preflight_epub_hygiene for context.
+            skip_hygiene = True
+        elif lower == "--skip-validate":
+            # Bypass the post-render smoke + epubcheck validation
+            # added in the fix/epub-issues work. See
+            # BuildCommand._postflight_epub_validation for context.
+            # Use when iterating on a known-broken build or when
+            # Java / epubcheck is unavailable locally.
+            skip_validate = True
+        elif lower == "--layout":
+            layout_after = True
+        elif lower == "--no-cover":
+            no_cover = True
+        elif lower == "--print-marks":
+            print_marks = True
+        elif lower == "--json":
+            pass
+        elif format_type is None and lower in ("html", "pdf", "epub"):
+            format_type = lower
+        else:
+            remaining.append(arg)
+        if previous_volume and volume != previous_volume:
+            raise ValueError("Select only one volume for a build")
+
+    if build_all and volume:
+        raise ValueError("Choose --all or one volume for a build")
+    if format_type is None:
+        format_type = "html"
+
+    chapters_arg = " ".join(remaining) if remaining else None
+    return (
+        format_type,
+        volume,
+        build_all,
+        chapters_arg,
+        skip_hygiene,
+        skip_validate,
+        layout_after,
+        no_cover,
+        print_marks,
+    )
+
+
+def extract_parallel_options(args):
+    """Separate parallel-build flags from the rest of a ``build`` or ``debug`` argument list.
+
+    Recognizes ``--parallel`` (optionally followed by a worker count, or
+    written ``--parallel=N``), ``--each-chapter``, and ``--keep-workspaces``.
+    The last two imply the worktree runner with one worker when
+    ``--parallel`` is absent.
+
+    Args:
+        args: Raw arguments after the command name.
+
+    Returns:
+        Tuple of (worker count, or None when none of the flags is present;
+        keep_workspaces; each_chapter; remaining arguments).
+
+    Raises:
+        ValueError: If the worker count is not a positive integer.
+    """
+    try:
+        from cli.core.parallel import DEFAULT_WORKERS
+    except ImportError:
+        from ..core.parallel import DEFAULT_WORKERS
+
+    workers = None
+    keep_workspaces = each_chapter = False
+    remaining = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        lower = arg.lower()
+        if lower == "--parallel" or lower.startswith("--parallel="):
+            value = lower.partition("=")[2] or None
+            if value is None and index + 1 < len(args) and args[index + 1].isdigit():
+                index += 1
+                value = args[index]
+            if value is not None and (not value.isdigit() or int(value) < 1):
+                raise ValueError(f"--parallel expects a positive worker count, got {value!r}")
+            workers = int(value) if value is not None else DEFAULT_WORKERS
+        elif lower == "--keep-workspaces":
+            keep_workspaces = True
+        elif lower == "--each-chapter":
+            each_chapter = True
+        else:
+            remaining.append(arg)
+        index += 1
+    if workers is None and (keep_workspaces or each_chapter):
+        workers = 1
+    return workers, keep_workspaces, each_chapter, remaining
+
+
+def run_parallel_build(cli, args, workers, keep_workspaces, each_chapter, json_output, status_console):
+    """Run a ``binder build`` request with the worktree runner.
+
+    The request becomes one job per format, volume, and chapter, and each
+    job builds in its own disposable git worktree of the working tree (see
+    ``cli.core.parallel``). Formats may be comma-separated, several volume
+    flags may be given, and ``--all`` selects every volume. Logs and output
+    are collected under ``books/_build/parallel/<run-id>/``.
+
+    Args:
+        cli: ``MLSysBookCLI`` instance providing ``chapter_discovery`` and ``config_manager``.
+        args: Build arguments with the parallel flags already removed.
+        workers: Maximum number of builds running at once.
+        keep_workspaces: Leave the worktrees on disk for inspection.
+        each_chapter: Build every chapter of each selected volume on its own.
+        json_output: Print a JSON summary on stdout.
+        status_console: Console for progress output.
+
+    Returns:
+        True when every job succeeded.
+    """
+    try:
+        from cli.core.parallel import new_run_id, plan_build_jobs, results_table, run_jobs
+    except ImportError:
+        from ..core.parallel import new_run_id, plan_build_jobs, results_table, run_jobs
+
+    formats, volumes, chapter_words, extra_args, volume_pdf_args = [], [], [], [], []
+    for arg in args:
+        lower = arg.lower()
+        volume_match = re.match(r"^(?:--|-)?vol(\d+)$", lower) or re.match(r"^-(\d+)$", lower)
+        if lower and all(part in ("html", "pdf", "epub") for part in lower.split(",")):
+            formats.extend(lower.split(","))
+        elif volume_match:
+            volumes.append(f"vol{volume_match.group(1)}")
+        elif lower == "--all":
+            volumes.extend(VOLUME_DIRS)
+        elif lower in ("--skip-hygiene", "--skip-validate"):
+            extra_args.append(lower)
+        elif lower in ("--no-cover", "--print-marks"):
+            volume_pdf_args.append(lower)
+        elif lower == "--json":
+            continue
+        elif lower.startswith("-"):
+            status_console.print(f"[red]❌ {_rich_escape(arg)} is not supported with --parallel[/red]")
+            return False
+        else:
+            chapter_words.append(arg)
+    chapters = [name.strip() for name in " ".join(chapter_words).split(",") if name.strip()]
+
+    try:
+        jobs = plan_build_jobs(
+            cli.chapter_discovery, formats or ["html"], volumes, chapters,
+            each_chapter=each_chapter, extra_args=extra_args, volume_pdf_args=volume_pdf_args,
+        )
+    except Exception as error:
+        status_console.print(f"[red]❌ {_rich_escape(str(error))}[/red]")
+        return False
+
+    run_dir = cli.config_manager.book_dir / "_build" / "parallel" / new_run_id()
+    status_console.print(
+        f"[green]🏗️ {len(jobs)} build(s), up to {min(workers, len(jobs))} at a time, "
+        f"each in its own worktree[/green]"
+    )
+    status_console.print(f"[dim]Logs and output: {run_dir}[/dim]")
+
+    def started(job):
+        """Print a dim line naming a parallel job as it starts."""
+        status_console.print(f"[dim]▶ {_rich_escape(job.name)}[/dim]")
+
+    def finished(result):
+        """Print a pass or fail mark, job name, duration, and failure note."""
+        mark = "[green]✓[/green]" if result.ok else "[red]✗[/red]"
+        detail = "" if result.ok else f" [dim]{_rich_escape(result.note)}[/dim]"
+        status_console.print(f"{mark} {_rich_escape(result.job.name)} ({result.seconds:.0f}s){detail}")
+
+    started_at = time.time()
+    try:
+        results = run_jobs(
+            cli.config_manager.book_dir.parent, jobs, run_dir, workers=workers,
+            keep_workspaces=keep_workspaces, on_start=started, on_finish=finished,
+        )
+    except KeyboardInterrupt:
+        status_console.print("[yellow]Parallel build interrupted; running builds were stopped.[/yellow]")
+        return False
+
+    status_console.print(results_table(results))
+    ok = all(result.ok for result in results)
+    if json_output:
+        payload = {
+            "success": ok,
+            "elapsed_seconds": round(time.time() - started_at, 2),
+            "run_dir": str(run_dir),
+            "jobs": [result.to_dict() for result in results],
+        }
+        sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+        sys.stdout.flush()
+    return ok
+
+
+def handle_build_command(cli, args, *, active_console=None):
+    """Handle the unified ``binder build`` command.
+
+    Coordinates configuration activation, chapter resolution, rendering execution,
+    and post-render validation. If ``--json`` is present, redirects diagnostic and
+    progress output to stderr and emits a machine-readable JSON summary on stdout.
+
+    Args:
+        cli: ``MLSysBookCLI`` instance (or lightweight test double).
+        args: CLI arguments passed after 'build'.
+        active_console: Console instance for output (defaults to module ``console``).
+
+    Returns:
+        True if the build and all post-flight checks passed, False otherwise.
+    """
+    out_console = active_console if active_console is not None else console
+
+    if args and args[0].lower() == "reset":
+        out_console.print("[red]`binder build reset` was removed.[/red]")
+        out_console.print("[yellow]Use: ./binder/binder reset <html|pdf|epub|all> [--vol1|--vol2|--vol3|--vol4][/yellow]")
+        return False
+
+    if args and args[0].lower() in ("figures", "diagrams"):
+        sub = args[0].lower()
+        out_console.print(
+            f"[red]`binder build {sub}` is not available (figure contact-sheet generator was removed).[/red]"
+        )
+        out_console.print(
+            "[yellow]Use: ./binder/binder render plots [--vol1..--vol4] "
+            "or ./binder/binder layout chapter <name> --volN --aux <file>[/yellow]"
+        )
+        return False
+
+    if "-h" in args or "--help" in args:
+        out_console.print("Usage: ./binder/binder build [html|pdf|epub] [chapters] [--vol1|--vol2|--vol3|--vol4|--all] [--skip-hygiene] [--skip-validate] [--layout] [--no-cover] [--print-marks] [--json] [--parallel [N]] [--each-chapter] [--keep-workspaces]", markup=False)
+        out_console.print("[dim]Build renders source artifacts. For PDF layout polish, add --layout to a full-volume PDF build.[/dim]")
+        out_console.print("[dim]Examples:[/dim]")
+        out_console.print("[dim]  ./binder/binder build[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf intro,training --vol1[/dim]")
+        out_console.print('[dim]  ./binder/binder build pdf "causal boundary" --vol4 --skip-validate  # isolated layout proof[/dim]')
+        out_console.print("[dim]  ./binder/binder build html --all[/dim]")
+        out_console.print("[dim]  ./binder/binder build epub --vol1[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol1 --layout       # render Vol I, then emit auto-layout plan[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol2 --layout       # render Vol II, then emit auto-layout plan[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol1               # include the cover; omit printer marks[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol1 --no-cover    # omit the designed cover[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol1 --print-marks # add printer camera/trim marks[/dim]")
+        out_console.print("[dim]  ./binder/binder build epub --vol1 --skip-hygiene    # bypass pre-render hygiene check[/dim]")
+        out_console.print("[dim]  ./binder/binder build epub --vol1 --skip-validate   # bypass post-render validation[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol1                  # runs pdftotext cross-ref scan after render[/dim]")
+        out_console.print("[dim]  ./binder/binder build html intro --vol1 --json    # machine-readable build summary[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf intro,training --vol1 --parallel    # each chapter in its own worktree[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol1 --each-chapter --parallel 4  # every chapter on its own, 4 at a time[/dim]")
+        out_console.print("[dim]  ./binder/binder build html,pdf --all --parallel 4              # every volume and format at once[/dim]")
+        out_console.print("[dim]Parallel builds run in disposable git worktrees of your working tree; logs and output land in books/_build/parallel/<run-id>/.[/dim]")
+        out_console.print("[dim]Layout rule: --layout is accepted only for `build pdf --vol1..--vol4`; it runs the same planner as `binder layout --volN --no-build`.[/dim]")
+        return True
+
+    json_output = any(a.lower() == "--json" for a in args) if args else False
+    status_console = Console(stderr=True) if json_output else out_console
+
+    try:
+        workers, keep_workspaces, each_chapter, args = cli._extract_parallel_options(args)
+    except ValueError as error:
+        status_console.print(f"[red]❌ {error}[/red]")
+        return False
+    if workers is not None:
+        return cli._run_parallel_build(
+            args, workers, keep_workspaces, each_chapter, json_output, status_console)
+
+    def _emit_json(
+        success: bool,
+        fmt=None,
+        vol=None,
+        b_all=False,
+        chs=None,
+        elapsed=0.0,
+        err_msg=None,
+    ):
+        """Emit a pure JSON summary to stdout without soft-wrap distortion."""
+        result_payload = {
+            "success": bool(success),
+            "format": fmt,
+            "volume": vol,
+            "all": b_all,
+            "chapters": chs,
+            "elapsed_seconds": round(elapsed, 2),
+            "log_path": str(getattr(cli.build_command, "_last_build_log", "")) or None,
+        }
+        if err_msg:
+            result_payload["error"] = err_msg
+        json_text = json.dumps(result_payload, indent=2)
+        if out_console.file not in (sys.stdout, sys.__stdout__, sys.stderr, sys.__stderr__):
+            out_console.print(json_text, soft_wrap=True, highlight=False)
+        else:
+            sys.stdout.write(json_text + "\n")
+            sys.stdout.flush()
+
+    if not json_output:
+        cli.config_manager.show_active_config()
+
+    format_type = None
+    volume = None
+    build_all = False
+    chapters_arg = None
+    skip_hygiene = False
+    skip_validate = False
+    layout_after = False
+    no_cover = False
+    print_marks = False
+
+    try:
+        (
+            format_type,
+            volume,
+            build_all,
+            chapters_arg,
+            skip_hygiene,
+            skip_validate,
+            layout_after,
+            no_cover,
+            print_marks,
+        ) = cli._parse_build_args(args)
+    except ValueError as e:
+        status_console.print(f"[red]❌ Invalid build arguments: {_rich_escape(str(e))}[/red]")
+        status_console.print("[yellow]See: ./binder/binder build --help[/yellow]")
+        if json_output:
+            _emit_json(False, fmt=format_type, vol=volume, b_all=build_all, err_msg=str(e))
+        return False
+
+    chapter_list = [ch.strip() for ch in chapters_arg.split(",")] if chapters_arg else None
+
+    if build_all and chapters_arg:
+        status_console.print("[red]❌ Cannot combine explicit chapters with --all[/red]")
+        status_console.print("[yellow]Build chapters one volume at a time: "
+                             "./binder/binder build <fmt> <chapters> --volN[/yellow]")
+        if json_output:
+            _emit_json(
+                False,
+                fmt=format_type,
+                vol=volume,
+                b_all=True,
+                chs=chapter_list,
+                err_msg="Cannot combine explicit chapters with --all",
+            )
+        return False
+
+    # Resolve the implicit whole-book target before validation and JSON
+    # reporting. Chapter discovery still infers a volume from its query.
+    if not volume and not build_all and not chapters_arg:
+        volume = "vol1"
+
+    if layout_after and (
+        format_type != "pdf" or not volume or build_all or chapters_arg
+    ):
+        status_console.print(
+            "[red]❌ `--layout` is supported for full-volume PDF builds only.[/red]"
+        )
+        status_console.print(
+            "[yellow]Use: ./binder/binder build pdf --vol1..--vol4 --layout "
+            "(e.g. ./binder/binder build pdf --vol1 --layout)[/yellow]"
+        )
+        if json_output:
+            _emit_json(
+                False,
+                fmt=format_type,
+                vol=volume,
+                b_all=build_all,
+                err_msg="`--layout` is supported for full-volume PDF builds only",
+            )
+        return False
+
+    whole_volume_pdf = format_type == "pdf" and bool(volume or build_all) and not chapters_arg
+    if no_cover and not whole_volume_pdf:
+        status_console.print(
+            "[yellow]⚠️ `--no-cover` is honored only for whole-volume PDF builds "
+            "(--volN or --all).[/yellow]"
+        )
+
+    if print_marks and not whole_volume_pdf:
+        status_console.print(
+            "[yellow]⚠️ `--print-marks` is honored only for whole-volume PDF builds "
+            "(--volN or --all).[/yellow]"
+        )
+
+    t0 = time.time()
+    ok = False
+    stdout_redirect = redirect_stdout(sys.stderr) if json_output else nullcontext()
+
+    try:
+        # Key the lock on the books directory, whose generated files collide,
+        # so builds started from different working directories still contend.
+        with build_lock(cli.config_manager.book_dir), stdout_redirect:
+            if build_all:
+                # Every volume in turn; --parallel runs them side by side instead.
+                # build_volume announces each volume itself.
+                ok = True
+                for each_volume in VOLUME_DIRS:
+                    ok = cli.build_command.build_volume(
+                        each_volume,
+                        format_type,
+                        skip_hygiene=skip_hygiene,
+                        skip_validate=skip_validate,
+                        no_cover=no_cover,
+                        print_marks=print_marks,
+                    ) and ok
+                    if getattr(cli.build_command, "interrupted", False):
+                        # Ctrl-C stops the whole run, not just this volume.
+                        status_console.print("[yellow]Interrupted; remaining volumes were not built.[/yellow]")
+                        break
+            elif volume and not chapters_arg:
+                ok = cli.build_command.build_volume(
+                    volume,
+                    format_type,
+                    skip_hygiene=skip_hygiene,
+                    skip_validate=skip_validate,
+                    no_cover=no_cover,
+                    print_marks=print_marks,
+                )
+                if ok and layout_after:
+                    ok = cli.layout_command.run([f"--{volume}", "--no-build"])
+            elif volume and chapters_arg:
+                status_console.print(f"[green]🏗️ Building {format_type.upper()} chapters in {volume}: {chapters_arg}[/green]")
+                ok = cli.build_command.build_chapters_with_volume(chapter_list, format_type, volume, skip_hygiene=skip_hygiene, skip_validate=skip_validate)
+            else:
+                status_console.print(f"[green]🏗️ Building {format_type.upper()} chapter(s): {chapters_arg}[/green]")
+                ok = cli.build_command.build_chapters(chapter_list, format_type, skip_hygiene=skip_hygiene, skip_validate=skip_validate)
+    except Exception as e:
+        detail = str(e) if isinstance(e, BuildInProgress) else describe_exception(e)
+        status_console.print(f"[red]❌ Build error: {_rich_escape(detail)}[/red]")
+        if json_output:
+            _emit_json(
+                False,
+                fmt=format_type,
+                vol=volume,
+                b_all=build_all,
+                chs=chapter_list,
+                elapsed=time.time() - t0,
+                err_msg=str(e),
+            )
+        return False
+
+    if json_output:
+        _emit_json(
+            ok,
+            fmt=format_type,
+            vol=volume,
+            b_all=build_all,
+            chs=chapter_list,
+            elapsed=time.time() - t0,
+        )
+
+    return ok
