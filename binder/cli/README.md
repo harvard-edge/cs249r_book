@@ -16,7 +16,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 |-------|----------|--------|
 | **Router + inline checks** | `binder/cli/commands/validate.py` | Registers all check groups and scopes (`default=True` curated gates + `default=False` opt-in scopes; run `./binder/binder check` for the live inventory) |
 | **Batched pre-commit runner** | `binder/cli/commands/_precommit_runner.py` | `SCOPE_SPECS`, `Locality` tiers, `CorpusCache`, and `StagedPartition` escalation powering `book-check-all` |
-| **Extracted check modules** | `binder/cli/checks/*.py` | Standalone modules; preferred home for new checks and migrations |
+| **Extracted check modules** | `binder/cli/checks/*.py` | Standalone modules; preferred home for new checks and migrations (note: the six extracted `*_checks.py` domain suites currently still take `vc` (`ValidateCommand`), with migration to a narrow `CheckContext` tracked in [`ARCHITECTURE.md`](../docs/ARCHITECTURE.md#next-architectural-milestone)) |
 | **PDF layout helpers** | `binder/cli/layout/*.py` | Extracted PDF source mapping (`source_map.py`) and table-audit/contact-sheet helpers (`table_audit.py`) |
 | **Compiler check catalog** | `binder/cli/data/` | `check_catalog.yaml` (Binder check/error-code catalog; book-owned editorial rules and baselines live in [`books/config/binder/`](../../books/config/binder/README.md)) |
 | **Shared primitives** | `binder/cli/commands/_epub_checks.py`, `_index_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, `reference_check.py`, `binder/cli/core/*.py` | Native CLI modules |
@@ -40,7 +40,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 
 ## Script Ownership Rules
 
-1. User-facing book automation belongs in Binder (`build`, `preview`, `check`, `format`, `fix`, `bib`, `concepts`, `notation`, `headings`, `layout`, `render`, `audit`, `info`, `release`, `clean`, `reset`, `doctor`, `debug`). See the full command taxonomy in [`binder/docs/BINDER.md`](../docs/BINDER.md#public-api-policy).
+1. User-facing book automation belongs in Binder (`build`, `preview`, `check`, `format`, `fix`, `bib`, `notation`, `headings`, `layout`, `render`, `audit`, `info`, `release`, `clean`, `reset`, `doctor`, `debug`). See the full command taxonomy in [`binder/docs/BINDER.md`](../docs/BINDER.md#public-api-policy). Standalone taxonomy commands (`check`, `build`, `coverage`, `agreement`) belong to `./taxonomy/taxonomy` and `taxonomy/scripts/`; Binder validates only chapter `*_concepts.yml` files via `./binder/binder check structure --scope concept-maps`.
 2. Pre-commit and CI integrations must call `./binder/binder ...` for book workflows. Do not add new hooks that invoke `python3 binder/tools/...` directly (`./binder/binder check cli --scope binder-canonical` blocks this).
 3. Standalone scripts under `binder/tools/` are allowed only when they are:
    - Quarto pre/post-render hooks invoked by Quarto itself;
@@ -116,7 +116,7 @@ Notable hooks documented inline in `.pre-commit-config.yaml`:
 - **Consolidated QMD formatter (`book-format-all`)** — runs `./binder/binder format pre-commit` on staged `.qmd` files in deterministic order (`python`, `blanks`, `lists`, `percent-tables`, `mitpress-terms`, `prettify`).
 - **Consolidated chapter validator (`book-check-all`)** — runs `./binder/binder check pre-commit` with a shared `CorpusCache` and per-scope locality tiers (`FILE_LOCAL`, `VOLUME_LOCAL`, `CORPUS_GLOBAL`), covering all default QMD, concept-map, figure-explore, and data-provenance checks in one process.
 - **CLI contract hook (`book-check-cli-contract`)** — runs `./binder/binder check cli` (`contract`, `volume-entrypoints`, `binder-canonical`, `boundary`) to guard help text, removed aliases, the front-door rule, and the `binder/` vs. `books/` boundary.
-- **Specialized non-QMD and cross-package hooks** — `book-check-images` (raster/SVG asset checks), `book-check-figure-print-scale-all` (matplotlib style/plotter changes), `book-check-bib` and `book-check-bib-verify` (`.bib` semantics and SHA-256 ledger), `book-check-case-studies` (`.bib` edits), `book-check-units-physics` (`mlsysim` physics tests), `book-check-epub` (SVG/BibTeX EPUB hygiene), `taxonomy-check` (`concepts check --files`), and `mlsysim-check-registry-gates` (`check registry --scope tests`).
+- **Specialized non-QMD and cross-package hooks** — `book-check-images` (raster/SVG asset checks), `book-check-figure-print-scale-all` (matplotlib style/plotter changes), `book-check-bib` and `book-check-bib-verify` (`.bib` semantics and SHA-256 ledger), `book-check-case-studies` (`.bib` edits), `book-check-units-physics` (`mlsysim` physics tests), `book-check-epub` (SVG/BibTeX EPUB hygiene), and `mlsysim-check-registry-gates` (`check registry --scope tests`). Outside Binder, `taxonomy-check` runs the standalone `./taxonomy/taxonomy check --files` CLI.
 
 See the complete pre-commit mapping in [`binder/docs/BINDER.md`](../docs/BINDER.md#pre-commit--binder-mapping).
 

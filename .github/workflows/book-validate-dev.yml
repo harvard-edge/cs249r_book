@@ -14,8 +14,9 @@ name: '📚 Book · ✅ Validate (Dev)'
 #   1. PRE_COMMIT       — Run pre-commit hooks on all files
 #   2. BUILD_CONFIG      — Determine formats, OS targets, and container settings
 #   3. CONTAINER_BUILD   — Matrix build via book-build-container.yml (up to 12 jobs)
-#   4. COLLECT_RESULTS   — Aggregate per-platform success and artifact names
+#   4. COLLECT_RESULTS    — Aggregate per-platform success and artifact names
 #   5. VALIDATION_SUMMARY — Report pass/fail and trigger preview deployment
+#   6. PUBLISH_BADGES     — Push-only job publishing per-volume badges to gh-pages
 #
 # Triggers:
 #   - pull_request into dev, paths under book/ and workflow files
@@ -174,11 +175,10 @@ on:
         default: 'latest'
         type: string
 
+# Read-only by default; jobs that pull packages, query Actions runs, or run
+# push-only updates request only the scopes they actually need.
 permissions:
-  contents: write
-  pages: write
-  packages: read
-  actions: read
+  contents: read
 
 concurrency:
   # Group includes event_name so a manual workflow_dispatch doesn't cancel
@@ -199,6 +199,7 @@ jobs:
         with:
           ref: ${{ inputs.test_branch || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: 🐍 Set up Python
         uses: actions/setup-python@v6
@@ -255,6 +256,9 @@ jobs:
     name: '💊 Container Health Check'
     needs: [build-config]
     if: inputs.run_health_check == true
+    permissions:
+      contents: read
+      packages: read
     uses: ./.github/workflows/infra-health-check.yml  # Shared workflow - no book- prefix
     with:
       test_linux: true
@@ -267,6 +271,8 @@ jobs:
     name: '👥 Update Contributors'
     needs: [pre-commit]
     if: needs.pre-commit.result == 'success' && github.event_name == 'push'
+    permissions:
+      contents: write
     uses: ./.github/workflows/update-contributors.yml
 
   # Step 4: Determine build configuration (shared logic)
@@ -292,6 +298,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 2
+          persist-credentials: false
 
       - name: 🎯 Determine build configuration
         id: config
@@ -379,6 +386,10 @@ jobs:
     if: |
       !cancelled() &&
       (needs.build-config.result == 'success')
+    permissions:
+      contents: read
+      packages: read
+      actions: read
     uses: ./.github/workflows/book-build-container.yml
     with:
       build_linux: ${{ needs.build-config.outputs.build_linux == 'true' }}
@@ -528,6 +539,8 @@ jobs:
     steps:
       - name: 📥 Checkout repository
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: 🐍 Set up Python
         uses: actions/setup-python@v6
@@ -627,7 +640,7 @@ jobs:
       fail_on_broken: false
       max_concurrency: 10
 
-  # Step 5: Final results and summary
+  # Step 5: Final results and summary (read-only; runs on PRs and pushes)
   validation-summary:
     name: '🎯 Validation Summary'
     if: always()
@@ -636,9 +649,6 @@ jobs:
     timeout-minutes: 25  # longest successful run 6.5 min over 34 runs (measured 2026-12-05)
 
     steps:
-      - name: 📥 Checkout repository
-        uses: actions/checkout@v4
-
       - name: 🎯 Generate validation summary
         run: |
           echo "🎯 === VALIDATION SUMMARY ==="
@@ -754,8 +764,22 @@ jobs:
           echo "## 🔗 Link Check (non-blocking)" >> $GITHUB_STEP_SUMMARY
           echo "- Result: \`${{ needs.check-links.result }}\` (see job for detail)" >> $GITHUB_STEP_SUMMARY
 
+  # Step 6: Publish per-volume status badges to gh-pages (push-only)
+  publish-volume-badges:
+    name: '🏷️ Publish Volume Status Badges'
+    if: always() && github.event_name == 'push'
+    needs: [pre-commit, build-config, collect-results, epub-validate, check-links]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v6
+
       - name: 🏷️ Update and Publish per-volume status badges
-        if: always() && github.event_name == 'push'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}

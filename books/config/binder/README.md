@@ -2,9 +2,11 @@
 
 This directory holds all **book-owned** configuration, editorial rules, and
 ratchet baselines read by the [Binder compiler](../../../binder/README.md).
-Keeping these files under `books/config/binder/` keeps `binder/`
-project-agnostic; `./binder/binder check cli --scope boundary` enforces this
-separation and verifies every path declared in `binder.yaml`.
+Keeping these files under `books/config/binder/` cleanly separates book-owned
+editorial data from MLSysBook's book compiler code under `binder/`;
+`./binder/binder check cli --scope boundary` enforces this separation,
+validates `schema_version` and every path declared in `binder.yaml`, and
+guards against tracked scratch or private configuration leaks.
 
 > [!NOTE]
 > Never create a `.binder/` directory at the repository root—`mybinder.org`

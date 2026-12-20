@@ -8,9 +8,9 @@
 
 ## What This Is
 
-This directory holds **Binder**, the build, formatting, and validation compiler (`./binder/binder`) for the four-volume *Machine Learning Systems* textbook (`books/vol1`–`books/vol4`, 71 numbered chapters), including its check groups (run `./binder/binder check` for the live group/scope catalog), containers, tests, and supporting tools.
+This directory holds **Binder**, MLSysBook's book compiler (`./binder/binder`) for building, formatting, and validating the four-volume *Machine Learning Systems* textbook (`books/vol1`–`books/vol4`, 71 numbered chapters) and its shared bibliography (`bibs/`), including its check groups (run `./binder/binder check` for the live group/scope catalog), containers, tests, and supporting tools.
 
-Run Binder from the repository root as `./binder/binder`. Book manuscript sources, editorial rules, ratchet baselines, and textbook contributor credits live under [`books/`](../books/README.md) (specifically [`books/config/binder/`](../books/config/binder/README.md) for Binder project configuration, rules, and baselines). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module layout and internals.
+Run Binder from the repository root as `./binder/binder`. Binder compiles and validates books only: it reads `mlsysim` and `taxonomy/` (`mlsys_taxonomy`) as external read-only inputs. Standalone taxonomy checks and concept graph builds live in `./taxonomy/taxonomy` (Binder only validates chapter `*_concepts.yml` files via `./binder/binder check structure --scope concept-maps`). Book manuscript sources, editorial rules, ratchet baselines, and textbook contributor credits live under [`books/`](../books/README.md) (specifically [`books/config/binder/`](../books/config/binder/README.md) for Binder project configuration, rules, and baselines). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module layout and internals.
 
 ### This folder is also Binder's configuration folder
 
@@ -182,7 +182,7 @@ content, and learning-objectives page; it does not inspect figure geometry.
 │   ├── config/                    # Canonical _quarto-*.yml, .lycheeignore, and binder/
 │   │   └── binder/                # binder.yaml, rules/, and baselines/
 │   └── shared/                    # Shared Lua filters, TeX templates, scripts, partials
-└── binder/                        # Pure build, formatting, and validation compiler
+└── binder/                        # MLSysBook build, formatting, and validation compiler
     ├── binder                     # CLI entry point (./binder/binder)
     ├── postBuild                  # mybinder.org (repo2docker) TinyTorch hook
     ├── requirements.txt           # mybinder.org (repo2docker) TinyTorch dependencies

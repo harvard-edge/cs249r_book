@@ -14,13 +14,16 @@ URL, so `mlsysbook.ai/tinytorch/` is `tinytorch/` and `mlsysbook.ai/slides/` is
 
 ```
 books/            textbook sources; the Quarto project root for all four volumes
-binder/           book toolchain: the binder CLI, checks, audits, build scripts, tests
+binder/           MLSysBook book compiler: the ./binder/binder CLI, checks, audits, build scripts, tests
+bibs/             shared master bibliography (references.bib), SHA-256 verification manifest, inbox
+taxonomy/         ML Systems concept taxonomy: LinkML schema, ./taxonomy/taxonomy CLI, scripts/, tests/, web explorer
 
 tinytorch/        TinyTorch build-your-own-framework course, site, and tito CLI
 mlsysim/          MLSys·im analytical modeling library, docs site, paper, tutorial
 mlperf-edu/       MLPerf EDU laptop-scale benchmark suite and site
 labs/             Marimo co-labs (the mlsysbook_labs package), the labs site, and the pinned wheels Pyodide installs
 kits/             hardware kit labs (Arduino, Seeed, Raspberry Pi) and site
+courses/          course tracks and syllabi built around the textbook volumes
 slides/           Beamer lecture decks, one per chapter, and the slides portal
 instructors/      The Blueprint, the instructor site
 staffml/          StaffML interview-prep product
@@ -38,7 +41,7 @@ shared/           assets several sites use: brand styles, navbar and footer conf
 docs/             repository-level docs: this file, CI variables, versioning
 scripts/          standalone utilities outside the binder CLI (versioning, CI/container infra cleanup, release smoke tests)
 README/           translated READMEs
-.github/          workflows, workflow scripts, issue templates, the dev landing page
+.github/          workflows, workflow scripts, CODEOWNERS, issue templates, the dev landing page
 ```
 
 Root files cover the repository as a whole: `README.md`, `CONTRIBUTING.md`,
@@ -84,6 +87,22 @@ mybinder.org reads its configuration from a top-level `binder/` folder, so the
 Launch Binder links for TinyTorch are configured by `binder/postBuild` and
 `binder/requirements.txt`, next to the toolchain.
 
+## taxonomy/
+
+```
+taxonomy/
+  taxonomy            standalone CLI entry point (./taxonomy/taxonomy check|build|coverage|agreement)
+  schema/             LinkML metamodel (mlsys-taxonomy.linkml.yml)
+  src/                mlsys_taxonomy package (including SHA-256-sealed vocabulary/ and book/ adapters)
+  scripts/            taxonomy automation and audit scripts
+  tests/              taxonomy unit and integration tests
+```
+
+Binder does not wrap taxonomy commands: run `./taxonomy/taxonomy` from the
+repository root for LinkML validation, coverage, agreement, and concept graph
+builds. Binder validates only chapter `*_concepts.yml` maps via
+`./binder/binder check structure --scope concept-maps`.
+
 ## Rules of thumb
 
 - **Editing a chapter?** It is `books/vol<N>/<chapter>/<chapter>.qmd`. There is
@@ -91,8 +110,12 @@ Launch Binder links for TinyTorch are configured by `binder/postBuild` and
 - **Adding a book asset?** `books/shared/assets/`, referenced from a config as
   `shared/assets/...`.
 - **Changing a style, navbar, or redirect shared across sites?** `shared/`.
-- **Running a check or a build?** `./binder/binder check refs` or
+- **Running a book check or build?** `./binder/binder check refs` or
   `./binder/binder build pdf --vol1`, from the repository root.
+- **Running taxonomy checks or rebuilding concept graphs?** `./taxonomy/taxonomy check`
+  or `./taxonomy/taxonomy build`, from the repository root (chapter `*_concepts.yml`
+  validation runs in Binder via `./binder/binder check structure --scope concept-maps`).
+- **Checking directory ownership and review routing?** See `.github/CODEOWNERS`.
 - **Importing mlsysim from source?** Put the `mlsysim/` project folder on the Python path.
   The root pytest config, the book configs, and the binder CLI already do.
 - **Writing a workflow?** Write directory paths literally. Repository variables

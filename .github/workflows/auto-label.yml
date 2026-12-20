@@ -44,6 +44,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Explicit non-privileged allowlist for "other" labels the LLM may suggest.
+  # Never include automation-trigger or maintainer-only labels (for example
+  # `action: auto-pr`, which triggers staffml-auto-pr.yml, or `priority-high`).
+  ALLOWED_OTHER_LABELS: '["good first issue","good-first-issue","help wanted","help-wanted","documentation","enhancement","question","bug","volume: I","volume: II","volume: III","volume: IV"]'
+
 jobs:
   auto-label:
     name: Auto Label
@@ -57,12 +63,14 @@ jobs:
       - name: Get issue/PR details
         id: get-details
         uses: actions/github-script@v9
+        env:
+          INPUT_ISSUE_NUMBER: ${{ inputs.issue_number || 0 }}
         with:
           script: |
             let number, title, body, isPR = false;
 
             if (context.eventName === 'workflow_dispatch') {
-              number = ${{ inputs.issue_number || 0 }};
+              number = parseInt(process.env.INPUT_ISSUE_NUMBER || '0', 10);
               if (!number) {
                 core.setFailed('No issue_number provided for manual trigger');
                 return;
@@ -181,6 +189,8 @@ jobs:
       - name: Fetch labels from GitHub
         id: fetch-labels
         uses: actions/github-script@v9
+        env:
+          ALLOWED_OTHER_LABELS: ${{ env.ALLOWED_OTHER_LABELS }}
         with:
           script: |
             const { data: labels } = await github.rest.issues.listLabelsForRepo({
@@ -191,6 +201,7 @@ jobs:
 
             console.log(`Found ${labels.length} labels in repository`);
 
+            const allowedOtherLabels = new Set(JSON.parse(process.env.ALLOWED_OTHER_LABELS || '[]'));
             const grouped = { area: [], type: [], other: [] };
 
             for (const label of labels) {
@@ -198,7 +209,7 @@ jobs:
               const desc = label.description || '';
               if (name.startsWith('area:')) grouped.area.push({ name, description: desc });
               else if (name.startsWith('type:')) grouped.type.push({ name, description: desc });
-              else if (!name.startsWith('format:')) grouped.other.push({ name, description: desc });
+              else if (allowedOtherLabels.has(name)) grouped.other.push({ name, description: desc });
             }
 
             const formatGroup = (items) => items.map(l => `${l.name} — ${l.description}`).join('\n');
@@ -259,18 +270,20 @@ jobs:
           ALL_LABELS_JSON: ${{ steps.fetch-labels.outputs.all_labels_json }}
           ISSUE_NUMBER: ${{ steps.get-details.outputs.number }}
           DETERMINISTIC_AREA: ${{ steps.area-from-files.outputs.area_label }}
+          ALLOWED_OTHER_LABELS: ${{ env.ALLOWED_OTHER_LABELS }}
         with:
           script: |
             const response = process.env.LLM_RESPONSE || '';
             const deterministicArea = process.env.DETERMINISTIC_AREA || '';
             const allValidLabels = JSON.parse(process.env.ALL_LABELS_JSON || '[]');
+            const allowedOtherLabels = new Set(JSON.parse(process.env.ALLOWED_OTHER_LABELS || '[]'));
 
             console.log('LLM response:', response);
             console.log('Deterministic area:', deterministicArea || '(none)');
 
             const normalizeLabel = (label) => {
-              if (!label) return label;
-              return label.replace(/^(area|type|format):(?! )/, '$1: ');
+              if (typeof label !== 'string') return '';
+              return label.trim().replace(/^(area|type|format|volume):(?! )/, '$1: ');
             };
 
             // Parse LLM response. No defaults: an unknown type or area is
@@ -281,53 +294,57 @@ jobs:
               const jsonMatch = response.match(/\{[\s\S]*?\}/);
               if (jsonMatch) {
                 const parsed = JSON.parse(jsonMatch[0]);
-                if (parsed.area) result.area = normalizeLabel(parsed.area);
-                if (parsed.type) result.type = normalizeLabel(parsed.type);
-                if (parsed.other) result.other = parsed.other.map(normalizeLabel);
+                if (typeof parsed.area === 'string') result.area = normalizeLabel(parsed.area);
+                if (typeof parsed.type === 'string') result.type = normalizeLabel(parsed.type);
+                if (Array.isArray(parsed.other)) result.other = parsed.other.map(normalizeLabel).filter(Boolean);
               }
             } catch (e) {
               console.log('Failed to parse LLM JSON, using defaults:', e.message);
             }
 
             // ── Build final label set ──
+            // Enforce strict namespace/allowlist checks on every LLM-supplied
+            // field so prompt injection in an issue/PR body can never apply
+            // privileged automation labels (e.g. `action: auto-pr`).
             const labels = [];
 
-            // Area: deterministic wins over LLM
+            // Area: deterministic wins over LLM; must be an `area:` label
             const areaLabel = deterministicArea || result.area;
-            if (allValidLabels.includes(areaLabel)) {
+            if (areaLabel.startsWith('area:') && allValidLabels.includes(areaLabel)) {
               labels.push(areaLabel);
               console.log(`Area label: "${areaLabel}" (${deterministicArea ? 'deterministic' : 'LLM'})`);
             } else {
               console.log(`No confident area label (got "${areaLabel}"); leaving area for triage`);
             }
 
-            // Type: always from LLM
-            if (allValidLabels.includes(result.type)) {
+            // Type: always from LLM; must be a `type:` label
+            if (result.type.startsWith('type:') && allValidLabels.includes(result.type)) {
               labels.push(result.type);
             } else {
               console.log(`No confident type label (got "${result.type}"); leaving type for triage`);
             }
 
-            // Other labels
+            // Other labels: strictly restricted to the non-privileged allowlist
             if (Array.isArray(result.other)) {
               for (const label of result.other) {
-                if (allValidLabels.includes(label)) {
+                if (allowedOtherLabels.has(label) && allValidLabels.includes(label)) {
                   labels.push(label);
                 } else {
-                  console.log(`Ignoring invalid label: "${label}"`);
+                  console.log(`Ignoring disallowed or invalid other label: "${label}"`);
                 }
               }
             }
 
-            // Apply
+            // Apply (deduplicated)
+            const uniqueLabels = [...new Set(labels)];
             const number = parseInt(process.env.ISSUE_NUMBER, 10);
-            if (labels.length > 0) {
-              console.log(`Applying to #${number}: ${labels.join(', ')}`);
+            if (uniqueLabels.length > 0) {
+              console.log(`Applying to #${number}: ${uniqueLabels.join(', ')}`);
               await github.rest.issues.addLabels({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: number,
-                labels: labels
+                labels: uniqueLabels
               });
             } else {
               console.log('No valid labels to apply');

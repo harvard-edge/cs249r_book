@@ -1,6 +1,8 @@
 # Binder Architecture
 
-**Binder** (`./binder/binder`) is the build, formatting, and validation compiler for the four-volume Machine Learning Systems textbook (`books/vol1`–`books/vol4`, 71 numbered chapters). It provides a single CLI contract shared by local authors, `.pre-commit-config.yaml` hooks, CI workflows, and editor integrations.
+**Binder** (`./binder/binder`) is MLSysBook's book compiler — the build, formatting, and validation toolchain for the four-volume *Machine Learning Systems* textbook (`books/vol1`–`books/vol4`, 71 numbered chapters) and its shared bibliography (`bibs/`). It provides a single CLI contract shared by local authors, `.pre-commit-config.yaml` hooks, CI workflows, and editor integrations.
+
+**Scope boundary (Books + Bibliography only):** Binder is purpose-built for compiling and validating MLSysBook (`books/` + `bibs/`), not a generic multi-project runner. It consumes `mlsysim` (analytical simulator and constants registry) and `mlsys_taxonomy` (`taxonomy/`) strictly as read-only external inputs. Standalone taxonomy operations (`check`, `build`, `coverage`, `agreement`, `refresh`, `audit`) belong to `taxonomy/` (`./taxonomy/taxonomy` and `taxonomy/scripts/`); Binder only validates chapter-level `*_concepts.yml` files via `./binder/binder check structure --scope concept-maps`.
 
 For daily command usage and flag references, see [BINDER.md](BINDER.md). For local environment setup and container builds, see [BUILD.md](BUILD.md) and [CONTAINER_BUILDS.md](CONTAINER_BUILDS.md).
 
@@ -14,11 +16,11 @@ binder/
 ├── cli/
 │   ├── main.py                 # Top-level CLI router, help tables (--help/-h/help), Rich UI
 │   ├── core/                   # Shared primitives (config, project_config, discovery, parallel worktrees,
-│   │                           # process, workspace, catalog, bib gateway/mechanical, volume_index,
-│   │                           # validation_types, heading_case, _taxonomy)
+│   │                           # process, workspace, catalog, bib gateway/mechanical/parser, cli_args,
+│   │                           # pdf, qmd, volume_index, validation_types, heading_case)
 │   ├── commands/               # Subcommand handlers (build, preview, validate, _precommit_runner,
 │   │                           # formatting, maintenance, bib, layout, layout_chapter, render, audit,
-│   │                           # info, headings, release, reset, clean, debug, doctor, concepts,
+│   │                           # info, headings, release, reset, clean, debug, doctor,
 │   │                           # reference_check)
 │   ├── layout/                 # Modular PDF layout helpers (source_map.py, table_audit.py)
 │   ├── checks/                 # Standalone check modules (canonical home for new checks,
@@ -38,10 +40,10 @@ binder/
 |-------|----------|----------------|
 | Launcher | `binder/binder` | Strips `binder/` from `sys.path`, places the repository root on `sys.path`, and invokes `binder.cli.main:main`. |
 | Router | `binder/cli/main.py` | Configures `TEXINPUTS` (`books/assets/tikz//`) so TeX resolves shared figure assets, parses command dispatch (`--help`, `-h`, `help`, and subcommands) via canonical `binder.cli.*` imports, delegates to command classes, and manages exit codes. |
-| Core primitives | `binder/cli/core/` | Stateless and stateful build helpers: Quarto config activation (`config.py`), book config/baseline path resolution (`project_config.py`), volume/chapter resolution (`discovery.py`), subprocess groups (`process.py`), disposable git worktrees (`workspace.py`, `parallel.py`), catalog loading (`catalog.py`), bibliography helpers (`bib_gateway.py`, `bib_mechanical.py`), shared validation types (`validation_types.py`), heading-case rules (`heading_case.py`), and `mlsys_taxonomy` path bootstrap (`_taxonomy.py`). |
+| Core primitives | `binder/cli/core/` | Stateless and stateful build helpers: Quarto config activation (`config.py`), book config/baseline path resolution (`project_config.py`), volume/chapter resolution (`discovery.py`), subprocess groups (`process.py`), disposable git worktrees (`workspace.py`, `parallel.py`), catalog loading (`catalog.py`), bibliography helpers (`bib_gateway.py`, `bib_mechanical.py`, `bib_parser.py`), QMD/PDF/CLI-arg helpers (`qmd.py`, `pdf.py`, `cli_args.py`), shared validation types (`validation_types.py`), and heading-case rules (`heading_case.py`). |
 | Command handlers | `binder/cli/commands/` | Subcommand workflows: rendering (`build.py`, `preview.py`, `debug.py`), check routing (`validate.py` plus `_precommit_runner.py`, `_epub_checks.py`, `_index_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, `_validation_targets.py`), auto-formatting (`formatting.py`), repairs (`maintenance.py`), PDF layout (`layout.py`, `layout_chapter.py`), and release/info utilities. |
 | PDF layout helpers | `binder/cli/layout/` | Extracted PDF layout modules used by `layout.py`: PDF-to-QMD source mapping (`source_map.py`) and table-only PDF audit/contact-sheet rendering (`table_audit.py`). |
-| Check implementations | `binder/cli/checks/` | Pure-Python check modules returning structured violations, imported by `validate.py`. Includes the extracted domain check suites (`bib_checks.py`, `figures_checks.py`, `footnotes_checks.py`, `markup_checks.py`, `refs_checks.py`, `structure_checks.py`) and focused checks such as `cli_contract.py`, `binder_canonical.py`, `binder_boundary.py`, `math_canonical.py`, `math_multiplier_style.py`, `bib_lint.py`, `figure_data_provenance.py`, and `notation_strict.py`. |
+| Check implementations | `binder/cli/checks/` | Pure-Python check modules returning structured violations, imported by `validate.py`. Includes focused standalone checks (`cli_contract.py`, `binder_canonical.py`, `binder_boundary.py`, `concept_maps.py`, `math_canonical.py`, `math_multiplier_style.py`, `bib_lint.py`, `figure_data_provenance.py`, `notation_strict.py`, etc.) and the six extracted domain check suites (`bib_checks.py`, `figures_checks.py`, `footnotes_checks.py`, `markup_checks.py`, `refs_checks.py`, `structure_checks.py`), which currently still receive `vc` (`ValidateCommand`) as their host handle (see [Next Architectural Milestone](#next-architectural-milestone)). |
 | Compiler check catalog | `binder/cli/data/` | Binder's own check and error-code catalog (`check_catalog.yaml`). Book-owned editorial rules (`abbreviations.yaml`, `heading_rules.yaml`, `concept_terms.yaml`, allowlists) and ratchet baselines live under [`books/config/binder/`](../../books/config/binder/README.md). |
 | Supporting tools | `binder/tools/` | Production dependency manifests (`binder/tools/dependencies/`), figure style re-export (`binder/tools/figures/style.py`), audit ledgers/scripts (`binder/tools/audit/`), and generation/release helpers (`binder/tools/scripts/`). |
 
@@ -56,11 +58,20 @@ binder/
 | `format` | `binder/cli/commands/formatting.py` | Deterministic source formatters (`blanks`, `python`, `lists`, `divs`, `tables`, `prettify`, `percent-tables`, `mitpress-terms`, `all`) with `--check` dry-run mode. |
 | `fix` *(alias: `maintain`)* | `binder/cli/commands/maintenance.py` | Targeted maintenance and repairs (`glossary`, `images`, `repo-health`, `headers`, `footnotes`, `bib`). |
 | `bib` | `binder/cli/commands/bib.py`, `binder/cli/core/bib_gateway.py`, `binder/cli/core/bib_mechanical.py` | Bibliography mechanical fixes, normalization, sync, cleanup, and metadata updates. |
-| `concepts` | `binder/cli/commands/concepts.py` + `binder/cli/core/_taxonomy.py` + `taxonomy/` (`mlsys_taxonomy.book.commands`) | Taxonomy validation, coverage, agreement, and concept graph builds across volumes. |
 | `notation`, `headings` | `binder/cli/checks/notation_strict.py`, `binder/cli/commands/headings.py` | Symbol/notation registry queries and headline-case audits/repairs. |
 | `layout`, `render`, `audit` | `binder/cli/commands/layout.py`, `layout_chapter.py`, `binder/cli/layout/`, `render.py`, `audit.py` | PDF layout diagnostics, mapped chapter proofs, derived plot galleries, and ledgered verification audits. |
 | `info`, `release` | `binder/cli/commands/info.py`, `binder/cli/commands/release.py` | Read-only book inventories and release readiness verification. |
 | `clean`, `reset`, `switch`, `setup`, `doctor`, `list`, `status` | `binder/cli/commands/clean.py`, `reset.py`, `doctor.py`, `maintenance.py`, `binder/cli/main.py` | Workspace hygiene, generated YAML recovery, environment setup, and chapter discovery. |
+
+> [!NOTE]
+> Taxonomy commands (`check`, `build`, `coverage`, `agreement`, `refresh`, `audit`) are no longer routed through Binder. Run the standalone `./taxonomy/taxonomy` CLI (backed by `taxonomy/scripts/` and `taxonomy/src/`) for taxonomy operations; Binder validates only chapter `*_concepts.yml` files via `./binder/binder check structure --scope concept-maps`.
+
+### Next Architectural Milestone
+
+Two known structural debts remain inside Binder and are tracked explicitly rather than papered over:
+
+1. **Narrow `CheckContext` for extracted domain suites:** The six extracted domain modules in `binder/cli/checks/` (`bib_checks.py`, `figures_checks.py`, `footnotes_checks.py`, `markup_checks.py`, `refs_checks.py`, `structure_checks.py`) still receive `vc` (`ValidateCommand`) as their host parameter rather than a narrow read-only `CheckContext` protocol (exposing only target resolution, `CorpusCache`, and config accessors). Migrating these six modules to `CheckContext` will fully decouple check execution from `ValidateCommand`.
+2. **Dissolving remaining `binder/tools/` coupling:** A shrinking set of checks and subcommands still reach into `binder/tools/` helpers. The remaining coupling is ratcheted down by `binder/tests/test_monorepo_boundaries.py` so no new cross-layer imports can sneak back in while legacy adapters are retired.
 
 ## Check Architecture and Batched Pre-Commit Runner
 
@@ -169,7 +180,14 @@ pytest binder/tests/test_binder_cli_contract.py
 - `binder/cli/checks/cli_contract.py` guards top-level help (`--help`, `-h`, `help`), removed command regressions, and exit codes.
 - `binder/cli/checks/volume_entrypoints.py` guards volume config and index generation across all four volumes.
 - `binder/cli/checks/binder_canonical.py` guards the Binder-as-front-door rule in `.pre-commit-config.yaml`.
-- `binder/cli/checks/binder_boundary.py` (`./binder/binder check cli --scope boundary`) guards the compiler/book boundary: only allowlisted data files under `binder/`, no pre-migration legacy rule/baseline paths on disk, `repo2docker` coexistence rules, no git-tracked artifacts under `binder/.layout/` or audit output directories, and every path declared in `books/config/binder/binder.yaml` exists on disk.
+- `binder/cli/checks/binder_boundary.py` (`./binder/binder check cli --scope boundary`) guards the compiler/book boundary and hygiene invariants:
+  - `BINDER-BOUND-001` — only allowlisted compiler metadata files may live under `binder/`; book-owned rules, baselines, and datasets belong under `books/config/binder/` or `books/`.
+  - `BINDER-BOUND-002` — no pre-migration legacy rule, baseline, or manifest paths remain on disk.
+  - `BINDER-BOUND-003` — `repo2docker` coexistence rules (no root `.binder/` and no competing configuration files directly under `binder/`).
+  - `BINDER-BOUND-004` — no git-tracked scratch or audit artifacts under `binder/.layout/`, `binder/tools/audit/artifacts/`, or `binder/tools/audit/out/`.
+  - `BINDER-BOUND-005` — validates `books/config/binder/binder.yaml` structure, supported `schema_version`, repo-root path containment (blocking absolute or escaping paths), and verifies every declared path exists on disk.
+  - `BINDER-BOUND-006` — public privacy guard scanning tracked files under `binder/` to block private AI assistant configuration references from leaking into public compiler files.
+- `binder/tests/test_monorepo_boundaries.py` ratchets cross-subsystem boundaries so Binder stays scoped to `books/` + `bibs/` (consuming `mlsysim` and `taxonomy/` read-only) and remaining `binder/tools/` dependencies only shrink over time.
 
 ## Critical Constraint: `mybinder.org` / `repo2docker` Coexistence
 

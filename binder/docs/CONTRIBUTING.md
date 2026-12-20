@@ -69,9 +69,9 @@ Run the one-time setup command from the repository root:
 ./binder/binder setup
 ```
 
-This installs the pre-commit hooks in `.pre-commit-config.yaml` (including the batched Binder formatter and validator hooks `book-format-all` and `book-check-all`, plus specialized hooks for BibTeX, images, EPUB source hygiene, and taxonomy) and runs `./binder/binder doctor` to verify Python, Quarto, LaTeX, Java/epubcheck, and other tooling.
+This installs the pre-commit hooks in `.pre-commit-config.yaml` (including the batched Binder formatter and validator hooks `book-format-all` and `book-check-all`, specialized Binder hooks for BibTeX, images, and EPUB source hygiene, and the standalone `taxonomy-check` hook via `./taxonomy/taxonomy check --files`) and runs `./binder/binder doctor` to verify Python, Quarto, LaTeX, Java/epubcheck, and other tooling.
 
-Every `book-*` hook invokes `./binder/binder` — the same commands you can run locally (`./binder/binder check <group>` or `./binder/binder check all --vol1`). See [BINDER.md](BINDER.md) for the full command reference, [BUILD.md](BUILD.md) for manual OS setup instructions, and [`books/config/binder/README.md`](../../books/config/binder/README.md) for book-owned editorial rules and baselines.
+Every `book-*` hook invokes `./binder/binder` — the same commands you can run locally (`./binder/binder check <group>`, `./binder/binder check structure --scope concept-maps` for chapter `*_concepts.yml` files, or `./binder/binder check all --vol1`). Standalone taxonomy validation and concept graph builds run via `./taxonomy/taxonomy`. See [BINDER.md](BINDER.md) for the full command reference, [BUILD.md](BUILD.md) for manual OS setup instructions, and [`books/config/binder/README.md`](../../books/config/binder/README.md) for book-owned editorial rules and baselines.
 
 If setup reports `pre-commit` is missing, install dependencies with `pip install -r requirements.txt` (in a virtual environment) and re-run `./binder/binder setup`.
 

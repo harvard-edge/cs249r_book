@@ -56,7 +56,6 @@ Scripts under `binder/tools/` are not the public API. Pre-commit and CI call Bin
 | `format` | Deterministic source formatting; supports `--check` where useful for hooks. |
 | `fix` | Targeted source repair or maintenance actions that may write files (`glossary`, `images`, `repo-health`, `headers`, `footnotes`, `bib`). |
 | `bib` | Bibliography lifecycle: mechanical fixes, normalize, clean, update, sync. |
-| `concepts` | Taxonomy checks, concept coverage, agreement verification, and concept graph builds (`--vol1`–`--vol4`). |
 | `notation` | Symbol and notation registry queries, reports, and strict notation audits. |
 | `headings` | Headline-case verification, dry-run diffs, and in-place normalization (`check`, `dry-run`, `apply`). |
 | `release` | End-to-end release readiness checks (`--dry-run`, `--json`, `--source-only`). |
@@ -78,7 +77,8 @@ Compatibility aliases are intentionally thin: `validate` routes to `check`, and 
 | Targeted repairs or housekeeping | `fix` | Yes (many actions support `--dry-run`) | `./binder/binder fix headers add --vol1 --dry-run` |
 | Fast source/artifact validation gates | `check` | No (read-only; `--fix` only on opt-in scopes like `epub hygiene`) | `./binder/binder check all --vol1 --timing` |
 | Heavy verification or PDF visual/geometry planning | `audit` / `layout` | Reports/plans only (`layout tables` writes under `binder/.layout/`) | `./binder/binder layout --vol1 --no-build` |
-| Taxonomy schema, concept graphs, coverage, and agreement | `concepts` | `check` read-only; `build` regenerates concept maps | `./binder/binder concepts check` |
+| Chapter `*_concepts.yml` map validation | `check structure --scope concept-maps` | No (read-only) | `./binder/binder check structure --scope concept-maps` |
+| Taxonomy schema, concept graphs, coverage, and agreement | Standalone `./taxonomy/taxonomy` CLI | `check` read-only; `build` regenerates concept maps | `./taxonomy/taxonomy check` |
 
 **Documentation map**
 
@@ -311,7 +311,7 @@ Exit codes: `0` = passed, `1` = failures or command error.
 
 ### Pre-commit ↔ binder mapping
 
-All Binder hooks in `.pre-commit-config.yaml` dispatch through `./binder/binder` (enforced by `./binder/binder check cli --scope binder-canonical`). Chapter formatters and validators are consolidated into two batched single-process hooks (`book-format-all` and `book-check-all`), paired with specialized hooks for non-QMD triggers, bibliography, taxonomy, and manual-stage audits:
+All Binder hooks in `.pre-commit-config.yaml` dispatch through `./binder/binder` (enforced by `./binder/binder check cli --scope binder-canonical`). Chapter formatters and validators are consolidated into two batched single-process hooks (`book-format-all` and `book-check-all`), paired with specialized hooks for non-QMD triggers, bibliography, and manual-stage audits:
 
 | Pre-commit hook | Binder command |
 |-----------------|----------------|
@@ -326,11 +326,12 @@ All Binder hooks in `.pre-commit-config.yaml` dispatch through `./binder/binder`
 | `bib-apply-mechanical` | `bib mechanical --pre-commit` |
 | `book-check-bib` | `check bib` |
 | `book-check-bib-verify` | `check bib --scope verify --offline` |
-| `taxonomy-check` | `concepts check --files` |
 | `mlsysim-check-registry-gates` | `check registry --scope tests` |
 | `book-check-math-render-audit` | `check math --scope render-audit` (manual stage) |
 | `book-check-rendered-currency` | `check numbers --scope rendered-currency` (manual stage) |
 | `book-cleanup-artifacts` | `clean artifacts` (manual stage) |
+
+> **Standalone taxonomy hook:** `taxonomy-check` invokes `./taxonomy/taxonomy check --files` (owned by `taxonomy/`). Binder validates chapter `*_concepts.yml` files via `book-check-all` (`./binder/binder check structure --scope concept-maps`).
 
 To reproduce a hook locally:
 
@@ -384,7 +385,7 @@ Canonical namespace for repairs and housekeeping. `maintain` is an alias for `fi
 **Related commands (not under `fix`):**
 
 - `./binder/binder headings check|dry-run|apply` — headline-case enforcement (also runs as `check headers --scope case`)
-- `./binder/binder concepts check|build|coverage|agreement` — taxonomy validation and concept graph builds (`--vol1`–`--vol4`)
+- `./taxonomy/taxonomy check|build|coverage|agreement` — standalone taxonomy CLI for LinkML validation, coverage, agreement, and concept graph builds (`--vol1`–`--vol4`); Binder validates chapter `*_concepts.yml` files via `./binder/binder check structure --scope concept-maps`
 - `./binder/binder notation find|report|check|apply` — notation registry inspection and strict notation checks
 - `./binder/binder release [--dry-run] [--json]` — release readiness verification
 - `./binder/binder check epub --scope hygiene --fix` — auto-repair SVG/BibTeX EPUB source issues
