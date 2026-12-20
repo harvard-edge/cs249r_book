@@ -91,7 +91,7 @@ Three requests reach the same accelerator: a camera frame for an image classifie
 from mlsysim import *
 from mlsysim.core.units import *
 
-from mlsysim.fmt import fmt_int, fmt, fmt_qty_int, check, fmt_memory, fmt_bandwidth, fmt_flop_rate, fmt_power
+from mlsysim.fmt import fmt_int, fmt, fmt_qty_int, check, fmt_memory, fmt_bandwidth, fmt_flop_rate, fmt_power, fmt_math
 
 class InductiveBiasLocalityCalc:
     """ImageNet-sized locality-bias parameter reduction for one feature detector."""
@@ -111,6 +111,8 @@ class InductiveBiasLocalityCalc:
     check(layer.out_channels == 1, "Prose: one detector")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    rgb_math = fmt_math(rf"{layer.width}{{\times}}{layer.height}")
+    filter_math = fmt_math(rf"{layer.kernel}{{\times}}{layer.kernel}")
     spatial_locality_reduction_mult_str = fmt_multiple(round(spatial_locality_reduction), precision=0, commas=True)
 ```
 
@@ -121,7 +123,7 @@ class InductiveBiasLocalityCalc:
 
 ***Inductive bias***\index{Inductive bias!definition} is a structural constraint built into a model architecture that restricts the hypothesis space, enabling generalization from finite data by encoding domain-specific assumptions (such as spatial locality or sequential ordering) directly into the computational graph.
 
-1.  **Significance**: Inductive bias can reduce the dataset size $(\DatasetSize)$ required for generalization. A detector that looks for a small pattern, such as an edge, can either give every pixel of the image its own weight or apply one small set of weights at every position. For a $224{\times}224$ RGB image, a shared $3{\times}3$ filter uses roughly `{python} InductiveBiasLocalityCalc.spatial_locality_reduction_mult_str` fewer parameters than one dense feature detector, reducing parameter storage and often the data required to avoid overfitting.
+1.  **Significance**: Inductive bias can reduce the dataset size $(\DatasetSize)$ required for generalization. A detector that looks for a small pattern, such as an edge, can either give every pixel of the image its own weight or apply one small set of weights at every position. For a `{python} InductiveBiasLocalityCalc.rgb_math` RGB image, a shared `{python} InductiveBiasLocalityCalc.filter_math` filter uses roughly `{python} InductiveBiasLocalityCalc.spatial_locality_reduction_mult_str` fewer parameters than one dense feature detector, reducing parameter storage and often the data required to avoid overfitting.
 2.  **Distinction**: Unlike regularization (which penalizes hypothesis complexity at training time via L1/L2 terms), inductive bias restricts the hypothesis space at architecture design time, before any training begins.
 3.  **Common pitfall**: A frequent misconception is that stronger inductive bias is always better. A strong locality bias (CNN) excels on spatial data but represents long-range dependencies in language less directly than global attention.
 
@@ -428,13 +430,62 @@ The sequence begins with the family that assumes the least about its data, the d
 
 ## MLPs: Dense Pattern Processing {#sec-network-architectures-multilayer-perceptrons-dense-pattern-processing-bc11}
 
-Assuming the least about the input means letting every feature interact directly with every hidden unit. The MNIST digit classifier of @sec-neural-computation is the purest example of that dense processing. Each of its 784 pixel inputs connects to every hidden unit, and each hidden unit connects to every unit in the next layer. The same all-to-all pattern suits tabular inputs, such as the sender reputation, link count, and keyword features a spam filter scores, where no feature has a fixed neighbor.
+```{python}
+#| echo: false
+#| label: mlp-dimensionality-examples
+
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MLP DIMENSIONALITY EXAMPLES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Learnability gap section illustrating sample complexity
+# │
+# │ Goal: Demonstrate the scalability limits of dense connections on image data.
+# │ Show: How input dimension explodes from 784 (MNIST) to 65K (256 × 256).
+# │ How: Calculate flattened vector sizes for standard image resolutions.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+
+from mlsysim.fmt import fmt_int, fmt, fmt_count, check, fmt_math
+
+class MLPDim:
+    """
+    Namespace for MLP Dimensionality Examples.
+    Scenario: Input vector size for flattened images.
+    """
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    mnist_w = Datasets.MNIST.image_width
+    mnist_h = Datasets.MNIST.image_height
+
+    std_w = 256
+    std_h = 256
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    mnist_dim = mnist_w * mnist_h
+    std_dim = std_w * std_h
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(mnist_w == mnist_h == 28, "Prose: square MNIST images")
+    check(std_w == std_h == 256, "Prose: square comparison images")
+    check(mnist_dim == 784, f"MNIST input dimension mismatch: {mnist_dim}")
+    check(std_dim == 65_536, f"256x256 image dimension mismatch: {std_dim}")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    mnist_math = fmt_math(rf"{mnist_w}{{\times}}{mnist_h}")
+    standard_math = fmt_math(rf"{std_w}{{\times}}{std_h}")
+    mlp_28_dim_str = fmt(mnist_dim, precision=0, commas=True)
+    mlp_256_dim_str = fmt(std_dim, precision=0, commas=True)
+
+# Note: Use MLPDim.mlp_28_dim_str directly.
+```
+
+Assuming the least about the input means letting every feature interact directly with every hidden unit. The MNIST digit classifier of @sec-neural-computation is the purest example of that dense processing. Each of its `{python} MLPDim.mlp_28_dim_str` pixel inputs connects to every hidden unit, and each hidden unit connects to every unit in the next layer. The same all-to-all pattern suits tabular inputs, such as the sender reputation, link count, and keyword features a spam filter scores, where no feature has a fixed neighbor.
 
 [^fn-perceptron-rosenblatt-etymology]: **Perceptron**\index{Perceptron!etymology}: Formed from "perception" and the device suffix "-tron" (as in *cyclotron* and *klystron*), coined by Frank Rosenblatt\index{Rosenblatt, Frank} [-@rosenblatt1957perceptron] for the atomic unit of neural computation: a weighted sum followed by a nonlinear activation, extending the earlier McCulloch-Pitts neuron\index{McCulloch-Pitts neuron}. MLPs are composed entirely of these units arranged in fully-connected layers, so the efficiency of this single operation, a multiply-accumulate, determines system throughput. Modern accelerators execute over $10^{14}$ of these operations per second, making the perceptron the computational primitive\index{Perceptron!computational primitive} that the entire ML hardware ecosystem is optimized around.
 
 **MLPs**\index{MLP}[^fn-perceptron-rosenblatt-etymology] turn this minimal prior into an architectural rule: *they impose no specific spatial or temporal connectivity pattern, allowing any input to relate to any output*. That generality makes MLPs versatile across arbitrary feature combinations, though costly whenever the input carries geometric structure that a specialized operator could exploit. Their representational capacity is guaranteed by the universal approximation theorem (UAT)[^fn-uat-exponential-width] [@cybenko1989; @hornik1989], introduced in @sec-neural-computation, which proves that a sufficiently wide MLP with nonlinear activations can approximate any continuous function on a compact domain.
 
-[^fn-uat-exponential-width]: **Universal approximation theorem (UAT)**\index{Universal approximation theorem}: This theorem establishes representational capacity for continuous functions on a compact domain, given suitable nonlinear activations. The systems-level catch\index{Universal approximation theorem!systems consequence} is that the existence guarantee supplies neither an efficient training procedure nor a practical width for a particular task. For a target with no further structure, the width needed to reach a fixed accuracy can grow exponentially with the number of inputs, so the guarantee alone says little about a $256{\times}256$ image; useful structure in the target is what keeps practical networks small.
+[^fn-uat-exponential-width]: **Universal approximation theorem (UAT)**\index{Universal approximation theorem}: This theorem establishes representational capacity for continuous functions on a compact domain, given suitable nonlinear activations. The systems-level catch\index{Universal approximation theorem!systems consequence} is that the existence guarantee supplies neither an efficient training procedure nor a practical width for a particular task. For a target with no further structure, the width needed to reach a fixed accuracy can grow exponentially with the number of inputs, so the guarantee alone says little about a `{python} MLPDim.standard_math` image; useful structure in the target is what keeps practical networks small.
 
 ```{python}
 #| echo: false
@@ -486,60 +537,15 @@ class MLPDefinitionCosts:
 
 Universal expressive power, however, does not explain why deeper, more constrained architectures outperform dense layers on structured inputs.
 
-```{python}
-#| echo: false
-#| label: mlp-dimensionality-examples
-
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ MLP DIMENSIONALITY EXAMPLES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Learnability gap section illustrating sample complexity
-# │
-# │ Goal: Demonstrate the scalability limits of dense connections on image data.
-# │ Show: How input dimension explodes from 784 (MNIST) to 65K (256 × 256).
-# │ How: Calculate flattened vector sizes for standard image resolutions.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-
-from mlsysim.fmt import fmt_int, fmt, fmt_count, check
-
-class MLPDim:
-    """
-    Namespace for MLP Dimensionality Examples.
-    Scenario: Input vector size for flattened images.
-    """
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    mnist_w = Datasets.MNIST.image_width
-    mnist_h = Datasets.MNIST.image_height
-
-    std_w = 256
-    std_h = 256
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    mnist_dim = mnist_w * mnist_h
-    std_dim = std_w * std_h
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(mnist_dim == 784, f"MNIST input dimension mismatch: {mnist_dim}")
-    check(std_dim == 65_536, f"256x256 image dimension mismatch: {std_dim}")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    mlp_28_dim_str = fmt(mnist_dim, precision=0, commas=True)
-    mlp_256_dim_str = fmt(std_dim, precision=0, commas=True)
-
-# Note: Use MLPDim.mlp_28_dim_str directly.
-```
-
 ### Representation vs. learnability {#sec-network-architectures-learnability-gap-universal-approximation-enough-0624}
 
 Although the UAT guarantees that a wide enough MLP can represent any continuous function on a bounded domain, it gives no guarantee that gradient descent can find those weights from a finite dataset or fit the required width in memory. *Representation capacity*\index{Representation capacity} refers to the functions an architecture can express given unlimited resources, whereas *learnability*\index{Learnability} refers to whether gradient descent can find good weights given finite training samples and compute budgets. A function may be representable in theory yet unlearnable in practice. The *manifold hypothesis*,[^fn-manifold-hypothesis-dimensionality] which holds that high-dimensional data lies near a much simpler low-dimensional surface, explains why real-world functions have structure that a well-matched architecture can exploit.
 
-[^fn-manifold-hypothesis-dimensionality]: **Manifold hypothesis**\index{Manifold hypothesis}: The assumption that high-dimensional data lies near a low-dimensional surface embedded within the full space; a $256{\times}256$ image lives in a `{python} MLPDim.mlp_256_dim_str`-dimensional space, but "valid cat images" may occupy a much smaller structured region. Learned representations can expose that structure. The systems consequence is a potential reduction in the data and computation needed for learning; useful structure can also take other forms, such as a target depending on only a few input features. \index{Manifold hypothesis!learnability}
+[^fn-manifold-hypothesis-dimensionality]: **Manifold hypothesis**\index{Manifold hypothesis}: The assumption that high-dimensional data lies near a low-dimensional surface embedded within the full space; a `{python} MLPDim.standard_math` image lives in a `{python} MLPDim.mlp_256_dim_str`-dimensional space, but "valid cat images" may occupy a much smaller structured region. Learned representations can expose that structure. The systems consequence is a potential reduction in the data and computation needed for learning; useful structure can also take other forms, such as a target depending on only a few input features. \index{Manifold hypothesis!learnability}
 
 This distinction resolves the apparent paradox between universal approximation and architectural progress. Specialized architectures such as CNNs and their deep ResNet descendants improve learnability by embedding inductive biases that match the structure of the data, even when doing so restricts representational capacity. Two factors create this *learnability gap*\index{Learnability gap}:
 
-1. **Sample complexity**\index{Sample complexity}\index{Architecture!parameter efficiency}: The UAT bounds neither the training examples nor the width needed, and some function classes require widths that grow rapidly with input dimension. For $28{\times}28$ images, an MLP receives `{python} MLPDim.mlp_28_dim_str` pixel values without built-in local connectivity or spatial weight sharing. It can learn spatial correlations, as the digit classifier of @sec-neural-computation shows, but must learn relationships that a CNN encodes structurally. When those priors match the task, a CNN can reach a target accuracy with fewer examples and represent the function more compactly. The sample requirement depends on the target function, data distribution, and learning procedure.
+1. **Sample complexity**\index{Sample complexity}\index{Architecture!parameter efficiency}: The UAT bounds neither the training examples nor the width needed, and some function classes require widths that grow rapidly with input dimension. For `{python} MLPDim.mnist_math` images, an MLP receives `{python} MLPDim.mlp_28_dim_str` pixel values without built-in local connectivity or spatial weight sharing. It can learn spatial correlations, as the digit classifier of @sec-neural-computation shows, but must learn relationships that a CNN encodes structurally. When those priors match the task, a CNN can reach a target accuracy with fewer examples and represent the function more compactly. The sample requirement depends on the target function, data distribution, and learning procedure.
 2. **Optimization difficulty**\index{Optimization difficulty}: Even when optimal weights exist, gradient descent may not find them. Without architectural constraints to narrow the search, gradient descent must discover structure that a matching architecture supplies from the start, so training an MLP on images or sequences is typically slower and less reliable. Specialized architectures narrow the search space and introduce symmetries that gradient descent can exploit.
 
 ```{python}
@@ -560,7 +566,7 @@ This distinction resolves the apparent paradox between universal approximation a
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
-from mlsysim.fmt import fmt_int, fmt, fmt_math, fmt_count
+from mlsysim.fmt import fmt_int, fmt, fmt_math, fmt_count, check
 
 class MLPvsCNN:
     """
@@ -596,6 +602,7 @@ class MLPvsCNN:
     mlp_first_layer_macs = mlp_first_layer.macs_per_example
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(first.height == first.width == 28, "Prose: same padding preserves both spatial dimensions")
     check(mlp_first_layer_macs == 100_352, f"Expected 784 x 128 = 100,352 MACs in the first dense layer, got {mlp_first_layer_macs}.")
     check(ratio >= 10, f"Dense first layer ({dense_first_w}) is not significantly larger than conv ({conv_first_w}). Ratio: {ratio:.1f}x")
     check(mlp_p < cnn_p, f"Expected the 784-128-64-10 MLP ({mlp_p}) to have fewer weights than the CNN ({cnn_p}).")
@@ -608,6 +615,8 @@ class MLPvsCNN:
     check(len(cnn.conv_layers) == 2, "Prose: two convolutions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    kernel_math = fmt_math(rf"{first.kernel}{{\times}}{first.kernel}")
+    activation_math = fmt_math(rf"{first.height}{{\times}}{first.width}{{\times}}{c1_out}")
     # Count and multiplier formatters own compact suffixes and glyphs.
     dense_first_str = fmt_count(dense_first_w)
     conv_first_str = fmt_count(conv_first_w)
@@ -624,9 +633,9 @@ On the classic MNIST\index{MNIST} handwritten digit benchmark, the first of thes
 
 ::: {#exmp-nn-architectures-mnist-representation-vs-learnability .callout-example title="MNIST: Representation vs. learnability"}
 
-**Scenario**: Classifying $28{\times}28$ MNIST digits with a fully connected MLP vs. a CNN.
+**Scenario**: Classifying `{python} MLPDim.mnist_math` MNIST digits with a fully connected MLP vs. a CNN.
 
-**Diagnosis**: The locality saving appears per feature detector. A dense unit learns one weight for every pixel, so `{python} MLPvsCNN.first_features_str` features cost `{python} MLPvsCNN.dense_first_str` weights. A convolutional layer instead learns one $3{\times}3$ filter per feature, `{python} MLPvsCNN.conv_first_str` weights in total, and reuses each filter at all `{python} MLPvsCNN.conv_positions_str` positions. At equal feature count, the convolutional layer needs `{python} MLPvsCNN.param_ratio_mult_str` fewer weights. Whole-network parameter counts, by contrast, depend mostly on width choices. The 784-128-64-10 MLP has `{python} MLPvsCNN.mlp_params_str` weights, fewer than the `{python} MLPvsCNN.cnn_params_str` of a small two-convolution CNN, but only because that CNN's dense classifier head holds `{python} MLPvsCNN.cnn_head_pct_str` of them. The saving that convolution buys is the per-detector one.
+**Diagnosis**: The locality saving appears per feature detector. A dense unit learns one weight for every pixel, so `{python} MLPvsCNN.first_features_str` features cost `{python} MLPvsCNN.dense_first_str` weights. A convolutional layer instead learns one `{python} MLPvsCNN.kernel_math` filter per feature, `{python} MLPvsCNN.conv_first_str` weights in total, and reuses each filter at all `{python} MLPvsCNN.conv_positions_str` positions. At equal feature count, the convolutional layer needs `{python} MLPvsCNN.param_ratio_mult_str` fewer weights. Whole-network parameter counts, by contrast, depend mostly on width choices. The 784-128-64-10 MLP has `{python} MLPvsCNN.mlp_params_str` weights, fewer than the `{python} MLPvsCNN.cnn_params_str` of a small two-convolution CNN, but only because that CNN's dense classifier head holds `{python} MLPvsCNN.cnn_head_pct_str` of them. The saving that convolution buys is the per-detector one.
 
 **Systems lesson**: Inductive bias buys parameter efficiency per feature and reuse per weight. Fewer weights per detector reduce the data needed to learn spatial structure, and each weight fetched from memory feeds hundreds of multiply-accumulates, which raises arithmetic intensity.
 
@@ -642,7 +651,7 @@ Appropriate inductive biases reduce parameter counts (enabling edge deployment),
 
 In a tabular dataset such as customer records or a credit risk model, any input column (income, account age, or recent transaction count) can interact with any other, and the columns have no spatial neighbors or time order. Because the data carries no grid or sequence structure, the network cannot restrict computation to local windows or sequential steps. Every output neuron must be free to combine every input feature, leaving gradient descent to learn which connections matter.
 
-Applying that same unstructured treatment to images explains why the MNIST MLP in example \ref{exmp-nn-architectures-mnist-representation-vs-learnability} needed so many weights per detector. Flattening each $28{\times}28$ image into a 784-element vector discards the two-dimensional grid, so the layer treats adjacent pixels and pixels on opposite corners identically. While this lets every hidden unit relate any pixel to any class, the network must rediscover spatial adjacency from scratch during training.
+Applying that same unstructured treatment to images explains why the MNIST MLP in example \ref{exmp-nn-architectures-mnist-representation-vs-learnability} needed so many weights per detector. Flattening each `{python} MLPDim.mnist_math` image into a `{python} MLPDim.mlp_28_dim_str`-element vector discards the two-dimensional grid, so the layer treats adjacent pixels and pixels on opposite corners identically. While this lets every hidden unit relate any pixel to any class, the network must rediscover spatial adjacency from scratch during training.
 
 ### Algorithmic structure {#sec-network-architectures-algorithmic-structure-99f2}
 
@@ -823,7 +832,7 @@ Here layer $\LayerIndex$ multiplies the previous layer's activation vector $\Hid
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
-from mlsysim.fmt import fmt_int, fmt, fmt_count, check, fmt_arithmetic_intensity
+from mlsysim.fmt import fmt_int, fmt, fmt_count, check, fmt_arithmetic_intensity, fmt_math
 
 class MLPLayerStats:
     """
@@ -847,10 +856,13 @@ class MLPLayerStats:
     weight_mem = layer.weight_bytes  # one FP32 weight per MAC
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((input_dim, hidden_dim) == (784, 128), "Prose: MNIST first layer shape")
     check(macs == 100_352, f"MLP single dense layer MAC mismatch: {macs}")
     check(dense_batch1_intensity == 0.5, f"Batch-1 intensity mismatch: {dense_batch1_intensity}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    weights_math = fmt_math(rf"{input_dim}{{\times}}{hidden_dim}")
+    paren_weights_math = fmt_math(rf"({input_dim}{{\times}}{hidden_dim})")
     mnist_mlp_macs_str = fmt_count(macs, precision=0, commas=True, label="MAC")
     mnist_mlp_params_str = fmt_count(macs, precision=0, commas=True, label="parameter")
     hidden_dim_str = fmt(hidden_dim, precision=0, commas=False)
@@ -861,7 +873,7 @@ class MLPLayerStats:
 # Note: Use MLPLayerStats.mnist_mlp_macs_str directly.
 ```
 
-The MNIST example makes this scale concrete. The 784-dimensional input connects to every one of the `{python} MLPLayerStats.hidden_dim_str` neurons in the first hidden layer of the 784-128-64-10 network from @sec-neural-computation. That layer is a $784{\times}128$ weight matrix of `{python} MLPLayerStats.mnist_mlp_params_str`, and each weight represents a learnable relationship between an input pixel and a hidden feature. This layer is the reference MNIST layer for the computational analysis in the rest of this chapter.
+The MNIST example makes this scale concrete. The `{python} MLPDim.mlp_28_dim_str`-dimensional input connects to every one of the `{python} MLPLayerStats.hidden_dim_str` neurons in the first hidden layer of the 784-128-64-10 network from @sec-neural-computation. That layer is a `{python} MLPLayerStats.weights_math` weight matrix of `{python} MLPLayerStats.mnist_mlp_params_str`, and each weight represents a learnable relationship between an input pixel and a hidden feature. This layer is the reference MNIST layer for the computational analysis in the rest of this chapter.
 
 The matrix form specifies every input-output interaction, but it leaves the execution schedule open. Evaluating one sample at a time streams weights with little reuse; grouping samples lets several outputs share each fetched weight.
 
@@ -954,9 +966,9 @@ def mlp_layer_compute(X, W, b):
 
 :::
 
-In the reference MNIST layer, computing `{python} MLPLayerStats.hidden_dim_str` hidden neurons requires `{python} MLPLayerStats.mnist_mlp_macs_str` in total. Each individual output neuron requires 784 multiply-accumulate operations and `{python} MLPLayerStats.mnist_neuron_mem_acc_str` logical operand reads (`{python} MLPDim.mlp_28_dim_str` for inputs, `{python} MLPDim.mlp_28_dim_str` for weights). Registers and caches can serve repeated reads, so this count is not a DRAM-traffic estimate. Production implementations call optimized matrix libraries such as Basic Linear Algebra Subprograms (BLAS),[^fn-blas-matrix-libraries] but the same nested-loop pattern still determines the system design problem. The hardware architectures that accelerate these matrix operations, including GPU Tensor Cores[^fn-tensor-cores-alignment] and specialized AI accelerators, are covered in @sec-hardware-acceleration-matrix-operations-hardware-acceleration-514a.
+In the reference MNIST layer, computing `{python} MLPLayerStats.hidden_dim_str` hidden neurons requires `{python} MLPLayerStats.mnist_mlp_macs_str` in total. Each individual output neuron requires `{python} MLPDim.mlp_28_dim_str` multiply-accumulate operations and `{python} MLPLayerStats.mnist_neuron_mem_acc_str` logical operand reads (`{python} MLPDim.mlp_28_dim_str` for inputs, `{python} MLPDim.mlp_28_dim_str` for weights). Registers and caches can serve repeated reads, so this count is not a DRAM-traffic estimate. Production implementations call optimized matrix libraries such as Basic Linear Algebra Subprograms (BLAS),[^fn-blas-matrix-libraries] but the same nested-loop pattern still determines the system design problem. The hardware architectures that accelerate these matrix operations, including GPU Tensor Cores[^fn-tensor-cores-alignment] and specialized AI accelerators, are covered in @sec-hardware-acceleration-matrix-operations-hardware-acceleration-514a.
 
-[^fn-blas-matrix-libraries]: **BLAS (basic linear algebra subprograms)**\index{BLAS!neural networks}\index{BLAS!utilization}: This standard API for matrix operations enables the use of highly optimized libraries (for example, cuBLAS) to accelerate the 784 multiply-accumulates per neuron. The $784{\times}128$ matrix in the MNIST example may use the hardware less efficiently than larger, well-aligned transformer matrices because utilization depends on matrix shape, batching, datatype, library, and accelerator.
+[^fn-blas-matrix-libraries]: **BLAS (basic linear algebra subprograms)**\index{BLAS!neural networks}\index{BLAS!utilization}: This standard API for matrix operations enables the use of highly optimized libraries (for example, cuBLAS) to accelerate the `{python} MLPDim.mlp_28_dim_str` multiply-accumulates per neuron. The `{python} MLPLayerStats.weights_math` matrix in the MNIST example may use the hardware less efficiently than larger, well-aligned transformer matrices because utilization depends on matrix shape, batching, datatype, library, and accelerator.
 
 [^fn-tensor-cores-alignment]: **Tensor Cores**\index{Tensor Core!mixed precision}: Specialized units in NVIDIA GPUs that execute thousands of multiply-accumulate operations as one matrix instruction. They run most efficiently when matrix dimensions match the hardware's block size. Across vendors, specialized matrix units reward dense, well-shaped GEMM workloads and penalize small, irregular shapes that cannot keep the units full. \index{Tensor Core!dimension constraints}
 
@@ -1007,11 +1019,11 @@ class LargeMLP:
 # Note: Use LargeMLP.dim_str directly.
 ```
 
-While the reference MNIST layer $(784{\times}128)$ needs only `{python} MLPLayerStats.mnist_mlp_params_str`, a single dense layer connecting `{python} LargeMLP.dim_str` inputs to `{python} LargeMLP.dim_str` outputs requires `{python} LargeMLP.params_str` (`{python} LargeMLP.mem_mb_str` at FP32), and evaluating one sample uses each weight only once. Because every input connects to every output, $\mathcal{O}(\LayerInputWidth \times \LayerOutputWidth)$ weight storage dominates the memory footprint, and when those weights exceed on-chip cache and stream from DRAM on every request, memory bandwidth becomes the bottleneck. Dense layers therefore concentrate hardware pressure across three dimensions: memory capacity for weight storage, compute throughput on matrix engines, and memory bandwidth for weight movement.
+While the reference MNIST layer `{python} MLPLayerStats.paren_weights_math` needs only `{python} MLPLayerStats.mnist_mlp_params_str`, a single dense layer connecting `{python} LargeMLP.dim_str` inputs to `{python} LargeMLP.dim_str` outputs requires `{python} LargeMLP.params_str` (`{python} LargeMLP.mem_mb_str` at FP32), and evaluating one sample uses each weight only once. Because every input connects to every output, $\mathcal{O}(\LayerInputWidth \times \LayerOutputWidth)$ weight storage dominates the memory footprint, and when those weights exceed on-chip cache and stream from DRAM on every request, memory bandwidth becomes the bottleneck. Dense layers therefore concentrate hardware pressure across three dimensions: memory capacity for weight storage, compute throughput on matrix engines, and memory bandwidth for weight movement.
 
 On the compute dimension, the core computation is a dense matrix-vector product (GEMV), or a matrix-matrix product (GEMM) when batched. This computation is regular and parallelizable, so modern processors optimize dense layers in hardware. CPUs use single instruction, multiple data (SIMD) units, which apply one instruction to many values at once. GPUs use dense matrix engines such as Tensor Cores, and Tensor Processing Units (TPUs) use systolic arrays\index{Systolic array!CNN data reuse}[^fn-systolic-array-architecture] [@jouppi2017]. Regular structure does not guarantee reuse, however. The arithmetic intensity (FLOP/byte) of a dense layer is low for small batches, and a larger batch size\index{Batch size} amortizes weight-loading cost over more computations.
 
-@Sec-neural-computation-implementation-optimization-considerations-f2ca measured this weight-loading cost on the running network, where at batch one each weight read serves a single multiply-accumulate. For the reference layer, which reads $784{\times}128$ weights to compute `{python} MLPLayerStats.hidden_dim_str` hidden values, a weight-only model that counts one FP32 read per weight and omits input, output, bias, and cache traffic gives roughly `{python} MLPLayerStats.dense_batch1_intensity_str` at batch one. @Eq-dense-intensity restates that ratio, where $\LayerInputWidth$ and $\LayerOutputWidth$ are the input and output widths. The memory tier serving those reads determines the relevant bandwidth.
+@Sec-neural-computation-implementation-optimization-considerations-f2ca measured this weight-loading cost on the running network, where at batch one each weight read serves a single multiply-accumulate. For the reference layer, which reads `{python} MLPLayerStats.weights_math` weights to compute `{python} MLPLayerStats.hidden_dim_str` hidden values, a weight-only model that counts one FP32 read per weight and omits input, output, bias, and cache traffic gives roughly `{python} MLPLayerStats.dense_batch1_intensity_str` at batch one. @Eq-dense-intensity restates that ratio, where $\LayerInputWidth$ and $\LayerOutputWidth$ are the input and output widths. The memory tier serving those reads determines the relevant bandwidth.
 $$
 \ArithmeticIntensity\approx \frac{2 \cdot \LayerInputWidth \cdot \LayerOutputWidth \text{ FLOPs}}{4 \cdot \LayerInputWidth \cdot \LayerOutputWidth \text{ bytes}} = 0.5 \text{ FLOP/byte}
 $$ {#eq-dense-intensity}
@@ -1097,15 +1109,15 @@ This spatial inductive bias translates into two structural constraints on the co
 # │       a 224x224x64 input to 64 outputs (205,520,896, ~206 million weights), ~5,575x apart.
 # │ How: Load the reference 64-channel ImageNet convolution; take its sharing ratio.
 # │
-# │ Note: The ~37,000 and ~206 million operands sit inside the callout's inline
-# │       math, so they stay literal there; the GUARD pins both.
+# │ Note: Both inline math exports show rounded weight counts.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_multiple, check
+from mlsysim.fmt import fmt_multiple, check, fmt_math, fmt_int, fmt
 
 class CNNDefinitionSharing:
     """Dense-vs.-convolution weight ratio for the CNN definition callout."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    imagenet = Datasets.ImageNet
     layer = Scenarios.ImageNet64ChannelConv  # 3x3, 64 -> 64, 224x224 input
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -1114,11 +1126,27 @@ class CNNDefinitionSharing:
     sharing_ratio = layer.sharing_ratio
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(layer.kernel == 3 and layer.in_channels == layer.out_channels == 64, "Prose: 3 by 3 filter with 64 input and output channels")
+    check(layer.width == layer.height == 224, "Prose: square input to the dense layer")
+    check(imagenet.image_width == imagenet.image_height == 224, "Prose: ImageNet reference resolution")
+    check(imagenet.num_classes == 1000, "Prose: ImageNet class count")
     check(round(conv_weights, -3) == 37_000, f"The callout prints ~37,000 conv weights, got {conv_weights}.")
     check(round(dense_weights / 1e6) == 206, f"The callout prints ~206 million dense weights, got {dense_weights}.")
     check(round(sharing_ratio) == 5_575, f"Expected a ~5,575x ratio, got {sharing_ratio:.1f}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    kernel_math = fmt_math(rf"{layer.kernel}{{\times}}{layer.kernel}")
+    image_math = fmt_math(rf"{layer.width}{{\times}}{layer.height}")
+    input_math = fmt_math(rf"{layer.width}{{\times}}{layer.height}{{\times}}{layer.in_channels}")
+    imagenet_math = fmt_math(rf"{imagenet.image_width}{{\times}}{imagenet.image_height}")
+    imagenet_classes_str = fmt(imagenet.num_classes, precision=0, commas=False)
+    conv_count_math = fmt_math(
+        rf"{layer.kernel} \times {layer.kernel} \times {layer.in_channels} \times {layer.out_channels}"
+        rf" \approx {fmt_int(round(conv_weights, -3)).replace(',', '{,}')}"
+    )
+    dense_count_math = fmt_math(
+        rf"{layer.width}^2 \times {layer.in_channels} \times {layer.out_channels} \approx {fmt_int(round(dense_weights / 1e6))}"
+    )
     sharing_ratio_mult_str = fmt_multiple(round(sharing_ratio), precision=0, commas=True)
 ```
 
@@ -1126,7 +1154,7 @@ class CNNDefinitionSharing:
 
 ***Convolutional neural networks (CNNs)***\index{CNN!definition} are architectures that exploit translation equivariance and spatial locality to share learned filters across all spatial positions, decoupling parameter count from input resolution.
 
-1.  **Significance**: Weight sharing\index{Weight sharing} produces dramatic parameter reduction. A $3{\times}3$ convolutional layer with 64 input and 64 output channels requires $3 \times 3 \times 64 \times 64 \approx 37{,}000$ parameters regardless of whether the input image is $224{\times}224$ or $1024{\times}1024$. A fully connected layer mapping a $224{\times}224{\times}64$ input to 64 scalar outputs would require $224^2 \times 64 \times 64 \approx 206$ million parameters, a roughly `{python} CNNDefinitionSharing.sharing_ratio_mult_str` difference. These output shapes differ: convolution reuses its 64 detectors across a spatial feature map, while the dense layer produces 64 scalars. Weight sharing keeps the filter budget constant as resolution grows, although feature-map storage still grows with image area.
+1.  **Significance**: Weight sharing\index{Weight sharing} produces dramatic parameter reduction. A `{python} CNNDefinitionSharing.kernel_math` convolutional layer with 64 input and 64 output channels requires `{python} CNNDefinitionSharing.conv_count_math` parameters regardless of whether the input image is `{python} CNNDefinitionSharing.image_math` or $1024{\times}1024$. A fully connected layer mapping a `{python} CNNDefinitionSharing.input_math` input to 64 scalar outputs would require `{python} CNNDefinitionSharing.dense_count_math` million parameters, a roughly `{python} CNNDefinitionSharing.sharing_ratio_mult_str` difference. These output shapes differ: convolution reuses its 64 detectors across a spatial feature map, while the dense layer produces 64 scalars. Weight sharing keeps the filter budget constant as resolution grows, although feature-map storage still grows with image area.
 2.  **Distinction**: Unlike MLPs, which connect every input element to every output element (global connectivity), CNNs restrict each output to a local spatial neighborhood, encoding the assumption that nearby pixels are more relevant than distant ones. This restriction eliminates entire hypothesis classes at architecture design time rather than penalizing them during training.
 3.  **Common pitfall**: A frequent misconception is that CNNs are vision-only models. The convolution operation applies to any data with a grid-like topology\index{Symmetry-aware architecture}: 1D convolutions process audio waveforms and time series, 2D convolutions process images and spectrograms, and 3D convolutions process video and volumetric data.
 
@@ -1358,7 +1386,7 @@ This hierarchical composition appears across multiple physical domains: localize
 
 Recognizing an object in an image requires an architecture to capture local geometric primitives over bounded receptive fields while also identifying those primitives across arbitrary coordinate translations, because an object retains its semantic identity regardless of where it appears in the frame. Convolutional networks satisfy both requirements by combining localized kernels with parameter sharing. The shared filter keeps intermediate stages translation equivariant, and later pooling layers, which summarize small windows of a feature map, help make the final prediction approximately invariant, largely unchanged when the object moves [@lecun1989; @krizhevsky2012imagenet].[^fn-translation-equivariance-shift] These architectural constraints, introduced by LeCun\index{LeCun, Yann}[^fn-lecun-lenet-architecture] [-@lecun1989], replace unconstrained dense matrix multiplications with spatial stencils, small fixed patterns of neighbors that the same weights visit at every position.
 
-[^fn-imagenet-scale-nn]: **ImageNet**\index{ImageNet!scale}: The image-classification benchmark on which convolutional networks first proved themselves at scale. AlexNet's\index{AlexNet!ImageNet revolution} 2012 victory in the ImageNet Large Scale Visual Recognition Challenge posted 15.3 percent top-5 error against 26.2 percent for the second-place entry, on the 1000-class challenge with roughly 1.3 million training images [@krizhevsky2012imagenet]; the original ImageNet release contained 3.2 million images across 5,247 categories [@deng2009]. Subsequent architectures improved accuracy through changes in architecture, optimization, data, and compute budgets, illustrating the interaction between inductive bias and infrastructure cost. \index{ImageNet!systems consequence}
+[^fn-imagenet-scale-nn]: **ImageNet**\index{ImageNet!scale}: The image-classification benchmark on which convolutional networks first proved themselves at scale. AlexNet's\index{AlexNet!ImageNet revolution} 2012 victory in the ImageNet Large Scale Visual Recognition Challenge posted 15.3 percent top-5 error against 26.2 percent for the second-place entry, on the `{python} CNNDefinitionSharing.imagenet_classes_str`-class challenge with roughly 1.3 million training images [@krizhevsky2012imagenet]; the original ImageNet release contained 3.2 million images across 5,247 categories [@deng2009]. Subsequent architectures improved accuracy through changes in architecture, optimization, data, and compute budgets, illustrating the interaction between inductive bias and infrastructure cost. \index{ImageNet!systems consequence}
 
 [^fn-lecun-lenet-architecture]: **Yann LeCun and LeNet**\index{LeCun, Yann!LeNet}: LeCun's architecture directly addressed the intractable scaling of applying dense networks to images by enforcing the principles of local connectivity and parameter sharing. These constraints reduced the parameter count for an image-like input layer by over 95 percent relative to fully connecting the same input and output, enabling LeNet-5 to achieve production-grade accuracy on commercial tasks like check reading with only ~60,000 total parameters [@lecun1998]. \index{LeCun, Yann!commercial deployment}
 
@@ -1452,7 +1480,7 @@ Convolutional layers typically use small spatial kernels ($3{\times}3$ or $5{\ti
 
 :::
 
-Applying a CNN to $28{\times}28$ MNIST images demonstrates the difference in state representation. Rather than flattening the image into a 784-element vector that destroys spatial adjacency, each convolutional layer applies a bank of filters\index{Convolution!kernel} (for example, 32 filters of size $3{\times}3$) directly to the 2D grid. The *stride*\index{Convolution!stride} is how many positions the filter moves between evaluations, and *padding*\index{Convolution!padding} adds a border of zeros so that a filter centered on an edge pixel still has a full window. With unit stride and padding to preserve border dimensions, the layer outputs a $28{\times}28{\times}32$ activation tensor preserving the spatial grid. Each coordinate holds 32 distinct feature measurements extracted from its immediate neighborhood.
+Applying a CNN to `{python} MLPDim.mnist_math` MNIST images demonstrates the difference in state representation. Rather than flattening the image into a `{python} MLPDim.mlp_28_dim_str`-element vector that destroys spatial adjacency, each convolutional layer applies a bank of filters\index{Convolution!kernel} (for example, 32 filters of size `{python} MLPvsCNN.kernel_math`) directly to the 2D grid. The *stride*\index{Convolution!stride} is how many positions the filter moves between evaluations, and *padding*\index{Convolution!padding} adds a border of zeros so that a filter centered on an edge pixel still has a full window. With unit stride and padding to preserve border dimensions, the layer outputs a `{python} MLPvsCNN.activation_math` activation tensor preserving the spatial grid. Each coordinate holds 32 distinct feature measurements extracted from its immediate neighborhood.
 
 Between groups of convolutional layers, a *pooling*\index{Pooling!downsampling} layer summarizes each small window, typically $2{\times}2$, by its maximum or average. This shrinks the grid by a factor of four in area while keeping the channels, so later layers see a coarser map that covers more of the image at a quarter of the activation memory.
 
@@ -1600,7 +1628,7 @@ class CNNSharing:
     cnn_filter_params_str = fmt_count(cnn_filter_params, label="parameter", commas=False)
 ```
 
-Parameter efficiency is the most immediate systems consequence of the weight sharing that produces translation equivariance, because sharing decouples parameter capacity from the input resolution. For example, processing a $224{\times}224$ RGB image with an MLP requires each hidden neuron to connect to all `{python} CNNSharing.mlp_input_pixels_str`. A CNN with a $3{\times}3$ filter requires only `{python} CNNSharing.cnn_filter_params_str` per filter, reused across all $224{\times}224$ spatial positions with unit stride and padding that preserves the image dimensions. A compact parameter footprint lets the weights stay resident in accelerator SRAM or L2 cache rather than streaming from external DRAM on every use.
+Parameter efficiency is the most immediate systems consequence of the weight sharing that produces translation equivariance, because sharing decouples parameter capacity from the input resolution. For example, processing a `{python} InductiveBiasLocalityCalc.rgb_math` RGB image with an MLP requires each hidden neuron to connect to all `{python} CNNSharing.mlp_input_pixels_str`. A CNN with a `{python} InductiveBiasLocalityCalc.filter_math` filter requires only `{python} CNNSharing.cnn_filter_params_str` per filter, reused across all `{python} InductiveBiasLocalityCalc.rgb_math` spatial positions with unit stride and padding that preserves the image dimensions. A compact parameter footprint lets the weights stay resident in accelerator SRAM or L2 cache rather than streaming from external DRAM on every use.
 
 Equivariance also increases sample efficiency, reducing training pipeline overhead. When a network updates a filter to recognize a feature at one coordinate, parameter sharing ensures that the feature is recognized across all spatial coordinates simultaneously. The model does not require separate training examples to learn the same feature at different pixel offsets, functioning as structural data augmentation. This sample efficiency reduces the total training iterations, dataset storage, and host-to-device I/O bandwidth required to reach target accuracy.
 
@@ -1856,7 +1884,7 @@ class CNNSysImpl:
 
 #### Memory requirements {#sec-network-architectures-memory-requirements-a1a1}
 
-On a $224{\times}224$ ImageNet input, a convolutional layer with 64 filters of size $3{\times}3$ needs only `{python} CNNSysImpl.weights_single_ch_str` weights per input channel, or `{python} CNNSysImpl.weights_full_str` weights (`{python} CNNSysImpl.weights_full_kb_str` in FP32) across 64 input channels. These weights fit comfortably in on-chip L1 or L2 cache, yet the layer produces `{python} CNNSysImpl.activations_str` output activation values (about `{python} CNNSysImpl.activations_fp32_mb_str` in FP32 per sample in the batch). Memory consumption in convolutional layers splits sharply between these compact, static filter weights and large, transient feature maps. During training, those feature maps must stay live in memory until backpropagation computes the layer's gradients, making activation memory, not weight capacity, the limiting memory constraint for deep CNNs on accelerators.
+On a `{python} CNNDefinitionSharing.imagenet_math` ImageNet input, a convolutional layer with 64 filters of size `{python} CNNDefinitionSharing.kernel_math` needs only `{python} CNNSysImpl.weights_single_ch_str` weights per input channel, or `{python} CNNSysImpl.weights_full_str` weights (`{python} CNNSysImpl.weights_full_kb_str` in FP32) across 64 input channels. These weights fit comfortably in on-chip L1 or L2 cache, yet the layer produces `{python} CNNSysImpl.activations_str` output activation values (about `{python} CNNSysImpl.activations_fp32_mb_str` in FP32 per sample in the batch). Memory consumption in convolutional layers splits sharply between these compact, static filter weights and large, transient feature maps. During training, those feature maps must stay live in memory until backpropagation computes the layer's gradients, making activation memory, not weight capacity, the limiting memory constraint for deep CNNs on accelerators.
 
 Accelerators exploit this footprint disparity by holding the compact filter weights in fast on-chip memory while activation tensors stream through, reusing the loaded weights across thousands of spatial coordinates and avoiding redundant round-trips to off-chip HBM.
 
@@ -1866,7 +1894,7 @@ Accelerators exploit this footprint disparity by holding the compact filter weig
 
 #### Compute requirements {#sec-network-architectures-computation-needs-85cd}
 
-Evaluating a convolutional layer requires repeatedly evaluating local dot products across spatial positions. For an ImageNet input with $3{\times}3$ filters and 64 output channels, computing a single spatial position requires `{python} CNNSysImpl.weights_single_ch_str` multiply-accumulate operations per input channel. Summed over 64 input channels and repeated at all `{python} CNNSysImpl.spatial_positions_str` spatial positions, one such layer performs about `{python} CNNSysImpl.layer_gmac_str` billion multiply-accumulates. The general count follows the same steps: a layer with $\OutputFeatureMapHeight{\times}\OutputFeatureMapWidth$ output positions performs $\OutputFeatureMapHeight \OutputFeatureMapWidth \KernelSize^2 \InputChannelCount \OutputChannelCount$ multiply-accumulates, one $\KernelSize^2 \InputChannelCount$ dot product for every output position and every filter. Although each spatial stencil touches fewer parameters than a dense layer, spatial repetition multiplies the total floating-point operation count.
+Evaluating a convolutional layer requires repeatedly evaluating local dot products across spatial positions. For an ImageNet input with `{python} CNNDefinitionSharing.kernel_math` filters and 64 output channels, computing a single spatial position requires `{python} CNNSysImpl.weights_single_ch_str` multiply-accumulate operations per input channel. Summed over 64 input channels and repeated at all `{python} CNNSysImpl.spatial_positions_str` spatial positions, one such layer performs about `{python} CNNSysImpl.layer_gmac_str` billion multiply-accumulates. The general count follows the same steps: a layer with $\OutputFeatureMapHeight{\times}\OutputFeatureMapWidth$ output positions performs $\OutputFeatureMapHeight \OutputFeatureMapWidth \KernelSize^2 \InputChannelCount \OutputChannelCount$ multiply-accumulates, one $\KernelSize^2 \InputChannelCount$ dot product for every output position and every filter. Although each spatial stencil touches fewer parameters than a dense layer, spatial repetition multiplies the total floating-point operation count.
 
 This computational regularity provides rich opportunities for hardware parallelization. Because each spatial coordinate is independent, processors parallelize work along multiple axes simultaneously: across the batch dimension, across spatial coordinates $(\FeatureMapColumnCoordinate, \FeatureMapRowCoordinate)$, and across output channels. CPUs execute vectorized SIMD instructions[^fn-simd-vector-instructions] to evaluate multiple spatial outputs per clock cycle, while GPUs run thousands of concurrent execution lanes.
 
@@ -1874,7 +1902,7 @@ This computational regularity provides rich opportunities for hardware paralleli
 
 #### Data movement {#sec-network-architectures-data-movement-36f6}
 
-Keeping those parallel execution lanes fed depends on data movement, where a convolutional layer has an arithmetic intensity profile different from that of an MLP. In a fully connected layer at batch size one, each loaded weight is used exactly once, yielding an arithmetic intensity of about 0.5 FLOP/byte in FP32 (@eq-dense-intensity). In a 2D convolution, each $3{\times}3$ filter weight is reused across all `{python} CNNSysImpl.spatial_positions_str` positions of the $224{\times}224$ feature map. This weight reuse increases arithmetic intensity, shifting computation from the memory-bandwidth-bound regime toward the compute-bound ceiling.
+Keeping those parallel execution lanes fed depends on data movement, where a convolutional layer has an arithmetic intensity profile different from that of an MLP. In a fully connected layer at batch size one, each loaded weight is used exactly once, yielding an arithmetic intensity of about `{python} MLPLayerStats.dense_batch1_intensity_str` in FP32 (@eq-dense-intensity). In a 2D convolution, each `{python} CNNDefinitionSharing.kernel_math` filter weight is reused across all `{python} CNNSysImpl.spatial_positions_str` positions of the `{python} CNNDefinitionSharing.imagenet_math` feature map. This weight reuse increases arithmetic intensity, shifting computation from the memory-bandwidth-bound regime toward the compute-bound ceiling.
 
 The systems challenge shifts from loading weights to staging activations. Because adjacent spatial receptive fields overlap, a naive memory access pattern would re-fetch each input pixel from memory up to $\KernelSize^2 = 9$ times. Runtimes avoid this redundant memory traffic by tiling computation into 2D spatial blocks sized to fit inside accelerator SRAM, the technique that @sec-hardware-acceleration-tiling-principle develops for the accelerator's memory hierarchy. Once an input tile is loaded into on-chip memory, all overlapping filter dot products for that tile execute in place, amortizing the DRAM/HBM transfer and maximizing the `{python} CNNSysImpl.spatial_positions_str` reuses of each filter weight.
 
@@ -1911,13 +1939,16 @@ CNNs succeed because they match the structure of image data. Verify you understa
 # └─────────────────────────────────────────────────────────────────────────────
 
 from mlsysim import Models
-from mlsysim.fmt import fmt_int, fmt, fmt_flops, fmt_params, check, fmt_percent
+import inspect
+from mlsysim.fmt import fmt_int, fmt, fmt_flops, fmt_params, check, fmt_percent, fmt_math
 from mlsysim.physics.layers import calc_resnet_bottleneck_macs
 
 class CNNLighthouseProfile:
     """Local quantitative recap for ResNet-50 and MobileNetV2 profile tables."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    input_size = inspect.signature(calc_resnet_bottleneck_macs).parameters["input_size"].default
+    kernel = Scenarios.ResNet50Stage3ConvBatch32.kernel
     resnet = Models.Vision.ResNet50
     mobilenet = Models.Vision.MobileNetV2
 
@@ -1936,6 +1967,7 @@ class CNNLighthouseProfile:
     resnet_3x3_share = resnet_macs["3x3"] / resnet_macs["total"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(input_size == 224 and kernel == 3, "Prose: ResNet input and spatial kernel sizes")
     check(abs(resnet_gflops - 8.2 * GFLOPs) <= 0.1 * GFLOPs, f"Expected ResNet-50 around 8.2 GFLOPs, got {resnet_gflops.to(GFLOPs).magnitude:.1f}.")
     check(
         10 <= mobilenet_flops_ratio <= 20, f"Expected MobileNetV2 to use roughly an order of magnitude fewer FLOPs, got {mobilenet_flops_ratio:.1f}x."
@@ -1947,6 +1979,8 @@ class CNNLighthouseProfile:
     check(5 <= mobilenet_size_ratio <= 20, "Prose: parameter ratio within a factor of two of ten")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    paren_resnet_math = fmt_math(rf"({input_size}{{\times}}{input_size})")
+    kernel_math = fmt_math(rf"{kernel}{{\times}}{kernel}")
     resnet_params_m_str = fmt_params(resnet.parameters, scale="M", precision=1, commas=False)
     resnet_gflop_str = fmt_flops(resnet_gflops, unit=GFLOPs, precision=1)
     resnet_fp32_mb_str = fmt_memory(resnet_fp32, unit=MB, precision=1, commas=True)
@@ -1970,13 +2004,13 @@ These memory, compute, and data-movement patterns converge in ResNet-50 [@he2016
 \renewcommand{\arraystretch}{1.2}
 ```
 
-| **Property**    | **Value**                                                           | **System Implication**                                                                                                                                                                                                                                 |
-|:----------------|:--------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Parameters**  | `{python} CNNLighthouseProfile.resnet_params_m_str`                 | `{python} CNNLighthouseProfile.resnet_fp32_mb_str` model size at FP32; fits comfortably in GPU memory.                                                                                                                                                 |
-| **FLOPs/Image** | `{python} CNNLighthouseProfile.resnet_gflop_str` $(224{\times}224)$ | With the downsampling stride on the $3{\times}3$ convolution, $1{\times}1$ kernels account for `{python} CNNLighthouseProfile.resnet_1x1_share_pct_str` of MACs and $3{\times}3$ kernels for `{python} CNNLighthouseProfile.resnet_3x3_share_pct_str`. |
-| **Constraint**  | Compute-heavy when batched                                          | Limited by peak FLOP/s when weight and activation reuse are high; small-batch inference can move toward the memory-bound regime.                                                                                                                       |
-| **Bottleneck**  | FP Throughput                                                       | Benefits maximally from specialized Matrix Units (Tensor Cores).                                                                                                                                                                                       |
-| **Profile**     | High effective arithmetic intensity under reuse                     | Arithmetic intensity depends on batch size, convolution algorithm, and materialized memory traffic.                                                                                                                                                    |
+| **Property**    | **Value**                                                                                          | **System Implication**                                                                                                                                                                                                                                                                                               |
+|:----------------|:---------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Parameters**  | `{python} CNNLighthouseProfile.resnet_params_m_str`                                                | `{python} CNNLighthouseProfile.resnet_fp32_mb_str` model size at FP32; fits comfortably in GPU memory.                                                                                                                                                                                                               |
+| **FLOPs/Image** | `{python} CNNLighthouseProfile.resnet_gflop_str` `{python} CNNLighthouseProfile.paren_resnet_math` | With the downsampling stride on the `{python} CNNLighthouseProfile.kernel_math` convolution, $1{\times}1$ kernels account for `{python} CNNLighthouseProfile.resnet_1x1_share_pct_str` of MACs and `{python} CNNLighthouseProfile.kernel_math` kernels for `{python} CNNLighthouseProfile.resnet_3x3_share_pct_str`. |
+| **Constraint**  | Compute-heavy when batched                                                                         | Limited by peak FLOP/s when weight and activation reuse are high; small-batch inference can move toward the memory-bound regime.                                                                                                                                                                                     |
+| **Bottleneck**  | FP Throughput                                                                                      | Benefits maximally from specialized Matrix Units (Tensor Cores).                                                                                                                                                                                                                                                     |
+| **Profile**     | High effective arithmetic intensity under reuse                                                    | Arithmetic intensity depends on batch size, convolution algorithm, and materialized memory traffic.                                                                                                                                                                                                                  |
 
 : **ResNet-50 Systems Profile**: Quantitative properties of the vision lighthouse and their system consequences. Under batched convolutional reuse, ResNet-50 has high effective arithmetic intensity and is typically compute-bound, so peak FP throughput on Tensor Cores often sets the ceiling before memory bandwidth does. {#tbl-nn-architectures-resnet50-profile tbl-colwidths="[14,22,64]"}
 
@@ -2506,7 +2540,7 @@ In hardware, a recurrent step is two matrix products followed by an elementwise 
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
-from mlsysim.fmt import fmt_int, fmt, fmt_count, check
+from mlsysim.fmt import fmt_int, fmt, fmt_count, check, fmt_math
 
 class RNNCompute:
     """
@@ -2535,6 +2569,8 @@ class RNNCompute:
     check(step.gates == 1, "Prose: one input and one recurrent map")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    input_math = fmt_math(rf"{input_dim}{{\times}}{hidden_dim}")
+    recurrent_math = fmt_math(rf"{hidden_dim}{{\times}}{hidden_dim}")
     recurrent_str = fmt(macs_recurrent, precision=0, commas=True)
     input_str = fmt(macs_input, precision=0, commas=True)
     total_str = fmt(macs_total, precision=0, commas=True)
@@ -2590,7 +2626,7 @@ def rnn_layer_compute(x_t, h_prev, W_hh, W_hx, b):
 
 The loop structure exposes the concurrency boundaries of recurrent execution. Batch instances in Loop 1 are independent, so sequences within a batch parallelize across accelerator cores without cross-talk. Within each batch instance, Loops 2 and 3 execute the recurrent transformation ($\RecurrentHiddenState_{t-1}\RecurrentStateWeights$) and input projection ($\LayerInputVector_t\RecurrentInputWeights$). Both reductions must accumulate fully before Loop 4 can apply the elementwise bias addition and activation function to produce $\RecurrentHiddenState_t$.
 
-For an input dimension of 100 and a hidden state dimension of 128, each step executes two matrix multiplications: a $100{\times}128$ input projection and a $128{\times}128$ recurrent transformation. When batch size is large ($\BatchSize\gg 1$), these operations execute as general matrix-matrix multiplications (GEMM) that reuse each loaded weight across all $\BatchSize$ samples. When batch size is small ($\BatchSize=1$, typical of real-time streaming inference), they collapse into the same weight-streaming matrix-vector products as the batch-one dense layer of @eq-dense-intensity, which leave accelerator compute units idle.
+For an input dimension of 100 and a hidden state dimension of 128, each step executes two matrix multiplications: a `{python} RNNCompute.input_math` input projection and a `{python} RNNCompute.recurrent_math` recurrent transformation. When batch size is large ($\BatchSize\gg 1$), these operations execute as general matrix-matrix multiplications (GEMM) that reuse each loaded weight across all $\BatchSize$ samples. When batch size is small ($\BatchSize=1$, typical of real-time streaming inference), they collapse into the same weight-streaming matrix-vector products as the batch-one dense layer of @eq-dense-intensity, which leave accelerator compute units idle.
 
 ### System implications {#sec-network-architectures-system-implications-18c3}
 
@@ -2909,8 +2945,6 @@ For an input sequence of length $\SequenceLength$ projected to a dimension $\Att
 
 :::
 
-While attention weights vary dynamically with the input tokens, generating the query, key, and value vectors requires static linear projections against learned parameter matrices. In accelerator implementations, these three operations are fused into a single batched matrix multiplication to maximize Tensor Core saturation and reduce kernel launch overhead. Packing the three weight matrices side by side turns three projections into one (@fig-attention-weightcalc). The $6{\times}768$ token embedding matrix (one learned 768-value vector per token) multiplies a $768{\times}2304$ weight matrix whose three 768-column blocks hold the query, key, and value weights. Adding the bias yields a $6{\times}2304$ output that contains all three projections, computed in a single kernel pass.
-
 ```{python}
 #| echo: false
 #| label: qkv-projection-costs
@@ -2926,12 +2960,13 @@ While attention weights vary dynamically with the input tokens, generating the q
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
-from mlsysim.fmt import fmt_int, fmt, fmt_count, check
+from mlsysim.fmt import fmt_int, fmt, fmt_count, check, fmt_math, fmt_word
 
 class QKVProjectionCosts:
     """MAC count for a 6-token GPT-2-style combined QKV projection."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    small_width = Models.Language.GPT2_Small.hidden_dim
     projection = Scenarios.Gpt2SmallSixTokenQkvProjection  # GPT-2 Small, six tokens
     tokens = projection.tokens
     d_model = projection.width
@@ -2944,15 +2979,23 @@ class QKVProjectionCosts:
     head_dim = d_model // heads  # per-head width for @lst-self_attention_layer
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(tokens == 6 and d_model == small_width == 768, "Prose: six GPT-2 Small token embeddings")
+    check(projection.projections == 3 and qkv_dim == 2304, "Prose: three packed QKV projections")
     check(qkv_macs == 10_616_832, f"QKV projection MAC count should be 10,616,832, got {qkv_macs}.")
     check(head_dim * heads == d_model and head_dim == 64, f"GPT-2 Small heads should be 64 wide, got {head_dim}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    embedding_math = fmt_math(rf"{tokens}{{\times}}{d_model}")
+    weights_math = fmt_math(rf"{d_model}{{\times}}{qkv_dim}")
+    output_math = fmt_math(rf"{tokens}{{\times}}{qkv_dim}")
+    projections_word_str = fmt_word(projection.projections)
     qkv_macs_str = fmt_count(qkv_macs, scale="million", scale_style="word", precision=1, commas=False, label="MAC")
     d_model_str = fmt(d_model, precision=0, commas=False)
     heads_str = fmt(heads, precision=0, commas=False)
     head_dim_str = fmt(head_dim, precision=0, commas=False)
 ```
+
+While attention weights vary dynamically with the input tokens, generating the query, key, and value vectors requires static linear projections against learned parameter matrices. In accelerator implementations, these `{python} QKVProjectionCosts.projections_word_str` operations are fused into a single batched matrix multiplication to maximize Tensor Core saturation and reduce kernel launch overhead. Packing the `{python} QKVProjectionCosts.projections_word_str` weight matrices side by side turns `{python} QKVProjectionCosts.projections_word_str` projections into one (@fig-attention-weightcalc). The `{python} QKVProjectionCosts.embedding_math` token embedding matrix (one learned `{python} QKVProjectionCosts.d_model_str`-value vector per token) multiplies a `{python} QKVProjectionCosts.weights_math` weight matrix whose `{python} QKVProjectionCosts.projections_word_str` `{python} QKVProjectionCosts.d_model_str`-column blocks hold the query, key, and value weights. Adding the bias yields a `{python} QKVProjectionCosts.output_math` output that contains all `{python} QKVProjectionCosts.projections_word_str` projections, computed in a single kernel pass.
 
 ::: {#fig-attention-weightcalc fig-env="figure" fig-pos="htb" fig-cap="**QKV Projection Computation**: In GPT-2 Small, the embedding matrix ($6{\times}768$) multiplies with QKV weight matrices ($768{\times}2304$) plus bias to produce combined projections ($6{\times}2304$). The 2304 output columns hold the query, key, and value projections side by side, 768 each, colored as in @fig-attention; only the first token's output row is drawn. This single batched matrix multiplication, requiring $6{\times}768{\times}2304$ = `{python} QKVProjectionCosts.qkv_macs_str`, replaces three separate projection operations for efficiency. Adapted from Transformer Explainer [@cho2025]." fig-alt="Diagram of a 6-by-768 embedding matrix multiplied by a 768-by-2304 QKV weight matrix, with a 2304-element bias added to produce a 6-by-2304 output. Token labels are Data, visualization, em, powers, users, and to; the weight matrix and the first output row are split into cyan query, red key, and green value thirds, and the bias is gray."}
 
@@ -3708,12 +3751,13 @@ During training and prompt prefill, all token positions are processed in paralle
 # │ Show: 12*S*d^2 (projections + FFN at 4d) = 2*S^2*d  =>  S = 6d; GPT-2 XL width.
 # │ How: Model width from the registry.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, check
+from mlsysim.fmt import fmt, check, fmt_int
 
 class AttentionCrossover:
     """Sequence length where dense attention overtakes the block's dense products."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    bert_limit = Models.Language.BERT_Base.context_length
     block = Scenarios.Gpt2XlBlockFullWindow  # GPT-2 XL, feed-forward width 4d
     width = block.width
     ffn_multiple = block.ffn_multiple
@@ -3723,9 +3767,11 @@ class AttentionCrossover:
     crossover = block.crossover  # 12*S*d^2 = 2*S^2*d  =>  S = 6d
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(bert_limit == 512, "Prose: BERT position limit")
     check(crossover == 6 * width, "Crossover should be six times the model width.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    bert_limit_str = fmt_int(bert_limit)
     crossover_str = fmt(crossover, precision=0, commas=True)
 ```
 
@@ -3735,11 +3781,11 @@ Deployed models, however, now operate well inside that long-context regime. Prod
 
 ::: {#exmp-nn-architectures-quadratic-wall .callout-example title="The quadratic wall"}
 
-**Scenario**: BERT, a transformer that keeps only the encoder tower because it reads text rather than generates it, was pretrained with one learned position embedding (a trained vector in place of the sinusoidal formula) for each of 512 positions, so its deployments enforced a hard 512-token input limit [@devlin2019].
+**Scenario**: BERT, a transformer that keeps only the encoder tower because it reads text rather than generates it, was pretrained with one learned position embedding (a trained vector in place of the sinusoidal formula) for each of `{python} AttentionCrossover.bert_limit_str` positions, so its deployments enforced a hard `{python} AttentionCrossover.bert_limit_str`-token input limit [@devlin2019].
 
 **Diagnosis**: The limit was chosen partly because attention cost grows quadratically with sequence length. Extending from `{python} TransformerComplexityAnchor.base_seq_len_str` to `{python} TransformerComplexityAnchor.long_seq_len_str` tokens would multiply materialized score memory by `{python} TransformerComplexityAnchor.long_context_ratio_mult_str`. Once pretraining fixed the limit, it became absolute, because inputs beyond the pretrained positions are undefined for the model, however much memory is available.
 
-**Systems lesson**: Super-linear scaling turns algorithmic complexity into a hardware constraint that becomes fixed in the model itself once pretraining chooses it. No serving-time memory fix extends BERT past 512 positions, so its longer inputs must be truncated or split into windows. A model meant for long inputs must be pretrained with longer positions, and tiled or sparse attention is what keeps that training and its serving within the HBM activation budget.
+**Systems lesson**: Super-linear scaling turns algorithmic complexity into a hardware constraint that becomes fixed in the model itself once pretraining chooses it. No serving-time memory fix extends BERT past `{python} AttentionCrossover.bert_limit_str` positions, so its longer inputs must be truncated or split into windows. A model meant for long inputs must be pretrained with longer positions, and tiled or sparse attention is what keeps that training and its serving within the HBM activation budget.
 
 :::
 
@@ -3747,11 +3793,11 @@ Deployed models, however, now operate well inside that long-context regime. Prod
 
 Autoregressive decoding generates one token at a time and often becomes memory-bandwidth bound at batch one ($\BatchSize = 1$) or small batch sizes when weights exceed on-chip memory. During prompt prefill or training, weight reuse across many token positions produces dense GEMMs with much higher arithmetic intensity. A large request batch ($\BatchSize \gg 1$) supplies many such positions, but prefill can obtain this reuse even for a single request with a long prompt.
 
-During single-token generation ($\BatchSize = 1$), however, each projection layer collapses into a matrix-vector multiplication (GEMV). In the streamed-weight regime, the processor reads each projection weight from DRAM to multiply it by a single new token vector. This is the batch-one regime that @eq-dense-intensity already derived for the MNIST layer at 0.5 FLOP/byte in FP32. Halving the weight width to 2 bytes in FP16, while still executing one multiply-accumulate operation ($1\text{ MAC} = 2\text{ FLOPs}$) per weight read, doubles that weight-only arithmetic intensity to exactly:
+During single-token generation ($\BatchSize = 1$), however, each projection layer collapses into a matrix-vector multiplication (GEMV). In the streamed-weight regime, the processor reads each projection weight from DRAM to multiply it by a single new token vector. This is the batch-one regime that @eq-dense-intensity already derived for the MNIST layer at `{python} MLPLayerStats.dense_batch1_intensity_str` in FP32. Halving the weight width to 2 bytes in FP16, while still executing one multiply-accumulate operation ($1\text{ MAC} = 2\text{ FLOPs}$) per weight read, doubles that weight-only arithmetic intensity to exactly:
 $$\GemvArithmeticIntensity= \frac{2\text{ FLOPs}}{2\text{ bytes}} = 1.0\text{ FLOP/byte}$$
 
 ::: {.column-margin .margin-pointer}
-↩ The 0.5 FLOP/byte intensity of batch-one GEMV in FP32, and how batching raises it, is established in @sec-neural-computation-performance-enhancement-techniques-692f.
+↩ The `{python} MLPLayerStats.dense_batch1_intensity_str` intensity of batch-one GEMV in FP32, and how batching raises it, is established in @sec-neural-computation-performance-enhancement-techniques-692f.
 :::
 
 ```{python}
@@ -3769,28 +3815,32 @@ $$\GemvArithmeticIntensity= \frac{2\text{ FLOPs}}{2\text{ bytes}} = 1.0\text{ FL
 # │ How:     Read the workload and decode result from
 # │          Scenarios.Llama2_70B_DecodeH100 (FP16 weights, batch one).
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_memory, fmt_params, check
+from mlsysim.fmt import fmt_memory, fmt_params, check, fmt_math
 
 class DecodeWeightStream:
     """Weight traffic per decoded token for a 70B-parameter model."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fp16_bytes = BYTES_FP16.to("byte").magnitude
     stream = Scenarios.Llama2_70B_DecodeH100  # FP16 weights, batch one
     model = stream.workload
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    intensity = 2 / fp16_bytes
     weight_bytes = stream.result.weight_bytes
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(intensity == 1, "Prose: one FLOP per byte for FP16 GEMV")
     check(weight_bytes > 100 * GB, "A 70B model in FP16 should stream over 100 GB per token.")
     check(weight_bytes.to("byte").magnitude == 2 * model.parameters.to("param").magnitude, "Prose: one FP16 read per parameter")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    intensity_math = fmt_math(rf"{intensity}\text{{ FLOP/byte}}")
     params_b_str = fmt_params(model.parameters, scale="B", precision=0, commas=False)
     weight_gb_str = fmt_memory(weight_bytes, unit=GB, precision=0, commas=False)
 ```
 
-Because modern accelerators require tens to hundreds of FLOPs per byte to reach peak compute throughput, running at $1.0\text{ FLOP/byte}$ leaves compute cores idling for the vast majority of execution time, waiting for weights to arrive across the memory bus. To generate each token, the system must stream every model parameter from off-chip memory (for example, a `{python} DecodeWeightStream.params_b_str`-parameter model streams `{python} DecodeWeightStream.weight_gb_str` of FP16 weights per token, and GPT-2 XL makes that cost concrete below). It then executes the projection matrix-vector products at an arithmetic intensity capped at $1.0\text{ FLOP/byte}$. Finally, it appends the new key and value vectors to the KV cache while streaming all historical keys and values from memory. Prefill pays the weight traffic once for the whole prompt, whereas decode pays it again for every generated token, which is why decode usually sets the serving cost.
+Because modern accelerators require tens to hundreds of FLOPs per byte to reach peak compute throughput, running at `{python} DecodeWeightStream.intensity_math` leaves compute cores idling for the vast majority of execution time, waiting for weights to arrive across the memory bus. To generate each token, the system must stream every model parameter from off-chip memory (for example, a `{python} DecodeWeightStream.params_b_str`-parameter model streams `{python} DecodeWeightStream.weight_gb_str` of FP16 weights per token, and GPT-2 XL makes that cost concrete below). It then executes the projection matrix-vector products at an arithmetic intensity capped at `{python} DecodeWeightStream.intensity_math`. Finally, it appends the new key and value vectors to the KV cache while streaming all historical keys and values from memory. Prefill pays the weight traffic once for the whole prompt, whereas decode pays it again for every generated token, which is why decode usually sets the serving cost.
 
 ```{python}
 #| echo: false
@@ -4018,10 +4068,12 @@ class GPT2BandwidthProfile:
     intensity_fp16 = flops_per_token / fp16_weight_bytes
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(flops_per_token == fp16_weight_bytes and intensity_fp32 == 0.5, "Prose: GPT-2 decode spans 0.5 to 1 FLOP per byte")
     check(0.4 <= intensity_fp32 <= 0.6, f"Expected about 0.5 FLOP/byte with FP32 weights, got {intensity_fp32:.2f}.")
     check(0.8 <= intensity_fp16 <= 1.2, f"Expected about 1 FLOP/byte with FP16 weights, got {intensity_fp16:.2f}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    decode_low_str = fmt(intensity_fp32, precision=1, commas=False)
     gpt2_params_b_str = fmt_params(gpt2.parameters, scale="B", precision=1, commas=False)
     gpt2_fp32_gb_str = fmt_memory(gpt2_fp32, unit=GB, precision=0, commas=True)
     gpt2_gflop_per_token_str = fmt_flops(gpt2_flops_per_token, unit=GFLOPs, precision=0, per="token")
@@ -4137,7 +4189,7 @@ class AutoregressiveInferenceCost:
 | **Constraint** | Memory Bandwidth                                         | Weight-bound batch-one tokens/s depends strongly on HBM bandwidth.   |
 | **Profile**    | Bandwidth-Bound (small-batch decoding)                   | Larger batches can amortize weight traffic and shift the bottleneck. |
 
-: **GPT-2 XL Systems Profile**: Weight-only estimates for batch-one autoregressive decoding. Under these assumptions, each step reads the model weights at roughly 0.5--1 FLOP/byte, so HBM bandwidth strongly constrains generation throughput. {#tbl-nn-architectures-gpt2-profile tbl-colwidths="[12,30,58]"}
+: **GPT-2 XL Systems Profile**: Weight-only estimates for batch-one autoregressive decoding. Under these assumptions, each step reads the model weights at roughly `{python} GPT2BandwidthProfile.decode_low_str`--1 FLOP/byte, so HBM bandwidth strongly constrains generation throughput. {#tbl-nn-architectures-gpt2-profile tbl-colwidths="[12,30,58]"}
 
 ```{=latex}
 \endgroup
@@ -4494,6 +4546,7 @@ class CapacityWall:
     capacity_share = table.capacity_share
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(a100_capacity.to("GiB").magnitude == 80, "Prose: 80 GB A100 label")
     check(
         table.tables == 1 and table_memory <= a100_capacity < 2 * table_memory, "One embedding table must fit while two exceed the device capacity."
     )
@@ -4518,7 +4571,7 @@ class CapacityWall:
 ::: {.column-margin}
 ![](images/svg/nn_architectures_capacity_wall.svg){width="100%" fig-alt="A red line marks the modeled capacity of 85.9 GB for the A100 labeled 80 GB. The 51.2 GB item bar stops short of the line, and the 102.4 GB item-plus-user bar extends past it."}
 
-*One embedding table fits an 80 GB A100; a second breaches the capacity wall.*
+*One embedding table fits an `{python} CapacityWall.a100_mem_gb_str` A100; a second breaches the capacity wall.*
 :::
 
 ::: {#nbk-nn-architectures-capacity-wall .callout-notebook title="The capacity wall"}
@@ -4715,12 +4768,14 @@ An architecture's bottleneck depends on how a request exercises its state and pa
 # │ Show: Training state = weights + gradients + two Adam moments = 16 B/param.
 # │ How: Registry parameter counts and model sizes; H100 capacity.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_memory, fmt_text, check
+from mlsysim.fmt import fmt_memory, fmt_text, check, fmt_math, fmt_int, fmt_memory_capacity
 
 class LighthouseMemory:
     """Weights, training parameter state, and single-device fit for the lighthouses."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    patch = int(Models.Vision.ViT_Large.name.rsplit("/", 1)[1])
+    image = Datasets.ImageNet
     resnet = Models.Vision.ResNet50
     gpt2 = Models.Language.GPT2
     dlrm = Models.Recommendation.DLRM
@@ -4730,6 +4785,8 @@ class LighthouseMemory:
     training_copies = Scenarios.Gpt2Fp32AdamOnH100.copies  # FP32 weights, gradients, and Adam's two moments
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    training_bytes = training_copies * BYTES_FP32.to("byte").magnitude
+    patches = (image.image_width // patch) * (image.image_height // patch)
     resnet_fp32 = resnet.size_in_bytes(BYTES_FP32)
     resnet_int8 = (resnet_fp32 * BYTES_INT8 / BYTES_FP32).to(byte)
     resnet_train = (resnet_fp32 * training_copies).to(byte)
@@ -4748,12 +4805,18 @@ class LighthouseMemory:
     kv_per_token = (2 * gpt2.layers * gpt2.hidden_dim * BYTES_FP16).to(KB)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(training_bytes == 16, "Prose: training bytes per parameter")
+    check(patch == 16 and patches == 196, "Prose: ViT patch width and token count")
     check(gpt2_train <= device and dlrm_train > device, "GPT-2 XL training state should fit one accelerator; DLRM's should not.")
     check(resnet_train < 1 * GB, "ResNet-50 training state should be under a gigabyte.")
     check(training_copies == 4, "Prose: four training copies")
-    check(round(device.to("GiB").magnitude) == 80, "Prose: 80 GB device label")
+    check(device.to("GiB").magnitude == 80, "Prose: 80 GB device label")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    training_bytes_str = fmt_int(training_bytes)
+    device_gb_str = fmt_memory_capacity(device, unit=GiB, precision=0, commas=False)
+    patch_math = fmt_math(rf"{patch}{{\times}}{patch}")
+    patches_str = fmt_int(patches)
     resnet_fp32_str = fmt_memory(resnet_fp32, commas=False)
     resnet_int8_str = fmt_memory(resnet_int8, commas=False)
     resnet_train_str = fmt_memory(resnet_train, commas=False)
@@ -4777,23 +4840,23 @@ class LighthouseMemory:
     kv_per_token_str = fmt_memory(kv_per_token, unit=KB, precision=1, commas=False)
 ```
 
-While @tbl-nn-architectures-machine-demands states memory as growth rates, @tbl-nn-architectures-lighthouse-memory makes the bytes concrete for the lighthouses. Deployment usually stores weights in a narrow format, so INT8 cuts every row by four. Training moves the other way, because each FP32 weight also carries a gradient and the two moments that the Adaptive Moment Estimation (Adam) optimizer keeps (@sec-neural-computation-memory-training-vs-inference), multiplying the parameter state to four times the FP32 weights before any activation is saved (@sec-model-training-optimization-algorithm-system-implications-f9f2 itemizes this 16 bytes per parameter). A model that serves from one accelerator may therefore not train on it.
+While @tbl-nn-architectures-machine-demands states memory as growth rates, @tbl-nn-architectures-lighthouse-memory makes the bytes concrete for the lighthouses. Deployment usually stores weights in a narrow format, so INT8 cuts every row by four. Training moves the other way, because each FP32 weight also carries a gradient and the two moments that the Adaptive Moment Estimation (Adam) optimizer keeps (@sec-neural-computation-memory-training-vs-inference), multiplying the parameter state to four times the FP32 weights before any activation is saved (@sec-model-training-optimization-algorithm-system-implications-f9f2 itemizes this `{python} LighthouseMemory.training_bytes_str` bytes per parameter). A model that serves from one accelerator may therefore not train on it.
 
-| **Model**        |                **FP32 Weights**                |                **INT8 Weights**                |   **Training State (16 Bytes per Parameter)**   |     **Fits One Accelerator for Training**      | **Grows per Request With**                                               |
-|:-----------------|:----------------------------------------------:|:----------------------------------------------:|:-----------------------------------------------:|:----------------------------------------------:|:-------------------------------------------------------------------------|
-| **ResNet-50**    |  `{python} LighthouseMemory.resnet_fp32_str`   |  `{python} LighthouseMemory.resnet_int8_str`   |   `{python} LighthouseMemory.resnet_train_str`  |  `{python} LighthouseMemory.resnet_fits_str`   | Feature maps for each image in the batch                                 |
-| **GPT-2 XL**     |   `{python} LighthouseMemory.gpt2_fp32_str`    |   `{python} LighthouseMemory.gpt2_int8_str`    |    `{python} LighthouseMemory.gpt2_train_str`   |   `{python} LighthouseMemory.gpt2_fits_str`    | KV cache, `{python} LighthouseMemory.kv_per_token_str` per token in FP16 |
-| **DLRM**         |   `{python} LighthouseMemory.dlrm_fp32_str`    |   `{python} LighthouseMemory.dlrm_int8_str`    |    `{python} LighthouseMemory.dlrm_train_str`   |   `{python} LighthouseMemory.dlrm_fits_str`    | Gathered embedding rows for each lookup                                  |
-| **MobileNetV2**  | `{python} LighthouseMemory.mobilenet_fp32_str` | `{python} LighthouseMemory.mobilenet_int8_str` | `{python} LighthouseMemory.mobilenet_train_str` | `{python} LighthouseMemory.mobilenet_fits_str` | Feature maps for each image                                              |
-| **KWS (DS-CNN)** |    `{python} LighthouseMemory.kws_fp32_str`    |    `{python} LighthouseMemory.kws_int8_str`    |    `{python} LighthouseMemory.kws_train_str`    |    `{python} LighthouseMemory.kws_fits_str`    | Feature maps for each audio window                                       |
+| **Model**        |                **FP32 Weights**                |                **INT8 Weights**                | **Training State (`{python} LighthouseMemory.training_bytes_str` Bytes per Parameter)** |     **Fits One Accelerator for Training**      | **Grows per Request With**                                               |
+|:-----------------|:----------------------------------------------:|:----------------------------------------------:|:---------------------------------------------------------------------------------------:|:----------------------------------------------:|:-------------------------------------------------------------------------|
+| **ResNet-50**    |  `{python} LighthouseMemory.resnet_fp32_str`   |  `{python} LighthouseMemory.resnet_int8_str`   |                       `{python} LighthouseMemory.resnet_train_str`                      |  `{python} LighthouseMemory.resnet_fits_str`   | Feature maps for each image in the batch                                 |
+| **GPT-2 XL**     |   `{python} LighthouseMemory.gpt2_fp32_str`    |   `{python} LighthouseMemory.gpt2_int8_str`    |                        `{python} LighthouseMemory.gpt2_train_str`                       |   `{python} LighthouseMemory.gpt2_fits_str`    | KV cache, `{python} LighthouseMemory.kv_per_token_str` per token in FP16 |
+| **DLRM**         |   `{python} LighthouseMemory.dlrm_fp32_str`    |   `{python} LighthouseMemory.dlrm_int8_str`    |                        `{python} LighthouseMemory.dlrm_train_str`                       |   `{python} LighthouseMemory.dlrm_fits_str`    | Gathered embedding rows for each lookup                                  |
+| **MobileNetV2**  | `{python} LighthouseMemory.mobilenet_fp32_str` | `{python} LighthouseMemory.mobilenet_int8_str` |                     `{python} LighthouseMemory.mobilenet_train_str`                     | `{python} LighthouseMemory.mobilenet_fits_str` | Feature maps for each image                                              |
+| **KWS (DS-CNN)** |    `{python} LighthouseMemory.kws_fp32_str`    |    `{python} LighthouseMemory.kws_int8_str`    |                        `{python} LighthouseMemory.kws_train_str`                        |    `{python} LighthouseMemory.kws_fits_str`    | Feature maps for each audio window                                       |
 
-: **Lighthouse Memory**: Bytes for each lighthouse's parameters at serving and training precision. Training state counts FP32 weights, gradients, and the two Adam moments, and excludes saved activations, which add to it with batch size; the fit column compares that state with one 80 GB accelerator. The last column names the per-request state that sits on top of the weights. {#tbl-nn-architectures-lighthouse-memory tbl-colwidths="[14,13,13,16,14,30]"}
+: **Lighthouse Memory**: Bytes for each lighthouse's parameters at serving and training precision. Training state counts FP32 weights, gradients, and the two Adam moments, and excludes saved activations, which add to it with batch size; the fit column compares that state with one `{python} LighthouseMemory.device_gb_str` accelerator. The last column names the per-request state that sits on top of the weights. {#tbl-nn-architectures-lighthouse-memory tbl-colwidths="[14,13,13,16,14,30]"}
 
 The parameter and activation columns of @tbl-nn-architectures-machine-demands decide how data reaches the arithmetic units, and the pattern of access matters as much as the volume. Three patterns cover the table. Sequential access\index{Memory access!sequential}, the streaming of contiguous weight rows in an MLP layer or a transformer projection, lets memory deliver long uninterrupted runs of bytes, so it approaches the memory's peak bandwidth. Strided access\index{Memory access!strided}, which a convolution produces when its window steps across a layout that does not keep the window contiguous, fetches whole blocks of memory to use only a fraction of each. The im2col lowering (@sec-network-architectures-computational-mapping-824c) moves that gather into a separate copy pass so the matrix multiply itself reads sequentially, at the cost of up to $\KernelSize^2$-fold duplication (because overlapping sliding windows copy the same input pixels into multiple rows).
 
 Random access\index{Memory access!random}, the third pattern, characterizes the DLRM row. Sparse IDs index arbitrary rows across multi-gigabyte tables, so the next row cannot be predicted from the last, the memory system cannot fetch it early, and each lookup waits out the full memory latency unless many concurrent requests are in flight. Caching the popular rows is what reduces those off-chip waits. Attention is not random access despite its content-dependent weights, because its queries, keys, and values sit in contiguous tensors that tiled kernels stream through on-chip SRAM.
 
-Whether an access incurs DRAM traffic at all depends on the working set\index{Working set size}, the data the execution units need at once. Small layers, such as the $784{\times}128$ reference layer at `{python} MLPLayerStats.weight_kb_str` in FP32, fit in on-chip SRAM. Whether a layer of tens of megabytes fits depends on the chip and on what else occupies the cache. When the model's weights exceed the available cache, unbatched MLP inference and transformer decoding must repeatedly fetch weights from off-chip memory. Accelerators answer both ends of the table with memory hierarchy rather than arithmetic. HBM\index{HBM!streaming weights}, DRAM stacked beside the processor, supplies the streaming rows more than an order of magnitude faster than ordinary DRAM. Multi-megabyte on-chip SRAM, often a scratchpad\index{Scratchpad memory!explicit control} that software fills explicitly, lets compilers stage blocks of data so that reuse happens on chip (@sec-hardware-acceleration develops this hierarchy). The intensity column measures how much a family can profit from that staging, and it doubles as an energy column.
+Whether an access incurs DRAM traffic at all depends on the working set\index{Working set size}, the data the execution units need at once. Small layers, such as the `{python} MLPLayerStats.weights_math` reference layer at `{python} MLPLayerStats.weight_kb_str` in FP32, fit in on-chip SRAM. Whether a layer of tens of megabytes fits depends on the chip and on what else occupies the cache. When the model's weights exceed the available cache, unbatched MLP inference and transformer decoding must repeatedly fetch weights from off-chip memory. Accelerators answer both ends of the table with memory hierarchy rather than arithmetic. HBM\index{HBM!streaming weights}, DRAM stacked beside the processor, supplies the streaming rows more than an order of magnitude faster than ordinary DRAM. Multi-megabyte on-chip SRAM, often a scratchpad\index{Scratchpad memory!explicit control} that software fills explicitly, lets compilers stage blocks of data so that reuse happens on chip (@sec-hardware-acceleration develops this hierarchy). The intensity column measures how much a family can profit from that staging, and it doubles as an energy column.
 
 ::: {.column-margin}
 ![](images/svg/vol1_nn_architectures_margin_004.svg){width="100%" fig-alt="Two horizontal log-scale energy bars labeled DRAM 640 pJ and FP32 multiply 3.7 pJ, with the DRAM bar much longer."}
@@ -4856,7 +4919,7 @@ Alongside those static projections, gating generalizes beyond recurrence as the 
 
 A transformer block combines four of these building blocks. In the encoder tower of @fig-transformer, residual paths bypass each multi-head attention and feed-forward sub-layer to preserve gradient flow through deep stacks, dense GEMM projections carry the attention and feedforward transformations, LayerNorm or RMSNorm stabilizes activations around each sub-layer, and softmax attention weights gate information across positions. What the transformer changed was the dependency structure. Replacing recurrence with all-to-all attention cut the sequential depth for tokens to interact from $\mathcal{O}(\SequenceLength)$ steps to $\mathcal{O}(1)$, which let the other three blocks run at full width on parallel hardware. Vision Transformers[^fn-vision-transformer-patching] carry the same block set to images [@dosovitskiy2021image].
 
-[^fn-vision-transformer-patching]: **Vision transformers (ViTs)**\index{Vision transformer}: Google's 2020 ViT paper split $224{\times}224$ images into $16{\times}16$ patches (196 "tokens") and applied standard transformer attention. ViTs replace CNN's local convolutions with $\mathcal{O}(\SequenceLength^2)$ global attention over patch tokens. In the original study, large-scale pretraining improved ViT's competitiveness, illustrating how data and compute can compensate for weaker spatial inductive bias [@dosovitskiy2021image]. \index{Vision transformer!compute trade-off}
+[^fn-vision-transformer-patching]: **Vision transformers (ViTs)**\index{Vision transformer}: Google's 2020 ViT paper split `{python} CNNDefinitionSharing.imagenet_math` images into `{python} LighthouseMemory.patch_math` patches (`{python} LighthouseMemory.patches_str` "tokens") and applied standard transformer attention. ViTs replace CNN's local convolutions with $\mathcal{O}(\SequenceLength^2)$ global attention over patch tokens. In the original study, large-scale pretraining improved ViT's competitiveness, illustrating how data and compute can compensate for weaker spatial inductive bias [@dosovitskiy2021image]. \index{Vision transformer!compute trade-off}
 
 This portability separates optimizations that transfer from those that do not. GEMM tiling and mixed-precision arithmetic help every row of @tbl-nn-architectures-machine-demands, residual memory management helps every deep network, and normalization kernel fusion helps CNNs and transformers alike. Attention-specific kernels remain tied to attention's memory pattern, but even they are built from the same GEMM and memory-access primitives. The profile and the building blocks describe what each family costs; choosing among families for a particular deployment requires turning those costs into a procedure.
 
@@ -5034,7 +5097,7 @@ class ThroughputCeilingCalc:
 
 **Math**:
 
-1.  **Model cost**: ResNet-50 requires ~`{python} ThroughputCeilingCalc.tc_resnet_gflop_str` per $224{\times}224$ image.
+1.  **Model cost**: ResNet-50 requires ~`{python} ThroughputCeilingCalc.tc_resnet_gflop_str` per `{python} CNNDefinitionSharing.imagenet_math` image.
 2.  **Frame rate**: `{python} ThroughputCeilingCalc.tc_fps_str` required.
 3.  **Sustained throughput**: `{python} ThroughputCeilingCalc.tc_fps_str` $\times$ `{python} ThroughputCeilingCalc.tc_resnet_gflop_str` = `{python} ThroughputCeilingCalc.tc_sustained_gflop_per_s_str`.
 4.  **Effective throughput**: `{python} ThroughputCeilingCalc.tc_gpu_tflop_per_s_str` peak $\times$ `{python} ThroughputCeilingCalc.tc_util_range_str` utilization = `{python} ThroughputCeilingCalc.tc_effective_low_tflop_per_s_str`--`{python} ThroughputCeilingCalc.tc_effective_high_tflop_per_s_str`.
@@ -5085,16 +5148,17 @@ class WildlifeModelSizing:
     """Candidate sizing for the edge wildlife monitoring case study."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    sensor_w = VIDEO_1080P_WIDTH
+    sensor_h = VIDEO_1080P_HEIGHT
     resnet = Models.Vision.ResNet50
     mnv1 = Models.Vision.MobileNetV1
     mnv2 = Models.Vision.MobileNetV2_Alpha0_75
     kws = Models.Tiny.DS_CNN
-    width_mult = 0.75  # MobileNetV2 width multiplier of the candidate above
-    # Largest MobileNetV2 activation: the 6x expansion of 16 channels at 112x112
-    # inside the second bottleneck block (Sandler et al. 2018, Table 2),
-    # scaled by the 0.75 width multiplier; INT8 activations in deployment.
+    width_mult = mnv2.width_multiplier
+    # Second bottleneck before width scaling (Sandler et al. 2018, Table 2).
     act_dim = 112
-    activation_channels = 72
+    base_channels = 16
+    expansion_factor = 6
     # scenario assumptions for the camera-trap deployment
     inference_power = 200 * milliwatt  # active draw during one inference
     inferences_per_day = 100  # trigger-based capture rate
@@ -5115,6 +5179,7 @@ class WildlifeModelSizing:
     mnv1_latency = (mnv1.inference_flops / edge_int8_rate).to(millisecond)
     mnv2_fp32 = mnv2.size_in_bytes(BYTES_FP32)
     mnv2_int8 = mnv2.size_in_bytes(BYTES_INT8)
+    activation_channels = base_channels * expansion_factor * width_mult
     single_feature_map_memory = (act_dim * act_dim * activation_channels * BYTES_INT8).to(byte)
     memory_screen_subtotal = mnv2_int8 + single_feature_map_memory + os_buffers
     compute_latency = (mnv2.inference_flops / edge_int8_rate).to(millisecond)
@@ -5122,6 +5187,7 @@ class WildlifeModelSizing:
     energy_per_day = (inferences_per_day * energy_per_inf).to(J)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((sensor_w, sensor_h) == (1920, 1080), "Prose: full HD camera frames")
     check(compute_latency < target_latency, "MobileNetV2 estimated latency must meet the 500 ms target.")
     check(mnv1_int8 < model_budget and mnv1_latency > target_latency, "MobileNetV1 must fit the weight budget but miss the deadline.")
     check(resnet_latency > target_latency, "ResNet-50 should miss the latency target on this SoC.")
@@ -5134,11 +5200,13 @@ class WildlifeModelSizing:
     check(model_budget < edge_ram, "Prose: RAM remains after reserving the model allocation")
     check(resnet_int8 <= model_budget, "Prose: quantized ResNet fits")
     check(mnv1_latency < resnet_latency, "Prose: V1 requires less arithmetic at equal throughput")
-    check(width_mult == mnv2.width_multiplier, "Prose: width matches the selected model")
+    check(width_mult == 0.75, "Prose: MobileNetV2 width multiplier of 0.75")
     check(act_dim == 112, "Prose: 112 square map")
     check(activation_channels == 72, "Prose: 72 channels")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    sensor_math = fmt_math(rf"{sensor_w}{{\times}}{sensor_h}")
+    expansion_math = fmt_math(rf"{act_dim}{{\times}}{act_dim}{{\times}}{int(activation_channels)}")
     resnet_params_str = fmt_params(resnet.parameters, scale="M", precision=1, commas=False)
     resnet_gflop_str = fmt_flops(resnet.inference_flops, unit=GFLOPs, precision=1, commas=False)
     resnet_fp32_mb_str = fmt_memory(resnet_fp32, unit=MB, precision=1, commas=False)
@@ -5182,7 +5250,7 @@ class WildlifeModelSizing:
 
 The design task is an embedded ML system that classifies wildlife species from camera trap images in an isolated national park. The deployment must execute inference entirely on-device with zero network connectivity, operate on solar-recharged battery power for six months, and achieve `{python} WildlifeModelSizing.accuracy_target_pct_str` accuracy across `{python} WildlifeModelSizing.species_count_str` target animal species. The walk-through applies the three-phase framework in five steps, beginning with data characterization for the symmetry phase, continuing through deployment constraint profiling, candidate architecture evaluation, and hardware budget checks for the constraint-filtering phase, and closing with operational risk assessment to set up the validation phase that only target-device measurement can complete.
 
-The first step characterizes the data. The input consists of camera trap image frames ($1920{\times}1080$ raw sensor resolution, downsampled to $224{\times}224$ for inference). Three properties favor a CNN candidate: spatial locality (fur textures or ear shapes occupy bounded neighborhoods), label invariance to translation (moving an animal within the frame should preserve its species label), and hierarchical composition (edges combine into textures, anatomical parts, and organisms). Convolution provides equivariant intermediate features that follow the animal's location; pooling can then support an invariant classification. Local weight sharing supplies a compact feature detector for these images.
+The first step characterizes the data. The input consists of camera trap image frames (`{python} WildlifeModelSizing.sensor_math` raw sensor resolution, downsampled to `{python} CNNDefinitionSharing.imagenet_math` for inference). Three properties favor a CNN candidate: spatial locality (fur textures or ear shapes occupy bounded neighborhoods), label invariance to translation (moving an animal within the frame should preserve its species label), and hierarchical composition (edges combine into textures, anatomical parts, and organisms). Convolution provides equivariant intermediate features that follow the animal's location; pooling can then support an invariant classification. Local weight sharing supplies a compact feature detector for these images.
 
 The second step, constraint profiling, translates the deployment environment into hard hardware boundaries. @Tbl-nn-architectures-wildlife-constraints catalogs these physical constraints alongside the architectural requirements each imposes:
 
@@ -5211,9 +5279,9 @@ With physical constraints established, the third step evaluates candidate archit
 - **MobileNetV1** (`{python} WildlifeModelSizing.mnv1_params_str` parameters, `{python} WildlifeModelSizing.mnv1_mflop_str`): The weights fit in `{python} WildlifeModelSizing.mnv1_int8_mb_str` at INT8 (`{python} WildlifeModelSizing.mnv1_fp32_mb_str` at FP32). Depthwise separable convolutions reduce the arithmetic, but at the same sustained rate the arithmetic alone takes `{python} WildlifeModelSizing.mnv1_latency_ms_str` per frame, exceeding the `{python} WildlifeModelSizing.target_latency_ms_str` target.
 - **KWS DS-CNN** (`{python} WildlifeModelSizing.kws_example_params_str` parameters, `{python} WildlifeModelSizing.kws_example_mflop_str`): An unmatched baseline. This model targets audio keyword spotting, so its reported size and task results do not establish accuracy on visual species classification. An adapted compact vision model would require training and evaluation on the camera-trap task.
 
-MobileNetV2 offers another compact candidate, built from the inverted residual blocks of @sec-network-architectures-efficient-architectures-keyword-spotting-0625. Sizing the model with width multiplier `{python} WildlifeModelSizing.width_mult_str` yields ~`{python} WildlifeModelSizing.mnv2_params_str` parameters (`{python} WildlifeModelSizing.mnv2_fp32_mb_str` FP32, `{python} WildlifeModelSizing.mnv2_int8_mb_str` with INT8 weights) and costs ~`{python} WildlifeModelSizing.mnv2_mflop_str` at $224{\times}224$ input resolution. Its weight footprint fits the allocation; task evaluation must establish whether its capacity meets the accuracy target for the 50 species.
+MobileNetV2 offers another compact candidate, built from the inverted residual blocks of @sec-network-architectures-efficient-architectures-keyword-spotting-0625. Sizing the model with width multiplier `{python} WildlifeModelSizing.width_mult_str` yields ~`{python} WildlifeModelSizing.mnv2_params_str` parameters (`{python} WildlifeModelSizing.mnv2_fp32_mb_str` FP32, `{python} WildlifeModelSizing.mnv2_int8_mb_str` with INT8 weights) and costs ~`{python} WildlifeModelSizing.mnv2_mflop_str` at `{python} CNNDefinitionSharing.imagenet_math` input resolution. Its weight footprint fits the allocation; task evaluation must establish whether its capacity meets the accuracy target for the 50 species.
 
-The fourth step, hardware sizing, checks the candidate against physical platform budgets. INT8 weights occupy `{python} WildlifeModelSizing.mnv2_int8_mb_str`, the network's largest activation tensor, a $112{\times}112{\times}72$ expansion inside its second bottleneck block, occupies `{python} WildlifeModelSizing.single_feature_map_mb_str` in INT8, and the scenario reserves `{python} WildlifeModelSizing.os_buffers_mb_str` for OS and runtime buffers. Their `{python} WildlifeModelSizing.memory_screen_subtotal_mb_str` subtotal is only a single-tensor screen. Peak memory must instead include the weights, the maximum sum of simultaneously live tensor bytes, kernel workspace, and OS and runtime buffers. Inputs and outputs can coexist, and a residual path retains its input while the branch executes. The scenario has not yet established that live-tensor peak or the required workspace, so the small subtotal supports candidacy without confirming a fit in `{python} WildlifeModelSizing.edge_ram_mb_str` of RAM.
+The fourth step, hardware sizing, checks the candidate against physical platform budgets. INT8 weights occupy `{python} WildlifeModelSizing.mnv2_int8_mb_str`, the network's largest activation tensor, a `{python} WildlifeModelSizing.expansion_math` expansion inside its second bottleneck block, occupies `{python} WildlifeModelSizing.single_feature_map_mb_str` in INT8, and the scenario reserves `{python} WildlifeModelSizing.os_buffers_mb_str` for OS and runtime buffers. Their `{python} WildlifeModelSizing.memory_screen_subtotal_mb_str` subtotal is only a single-tensor screen. Peak memory must instead include the weights, the maximum sum of simultaneously live tensor bytes, kernel workspace, and OS and runtime buffers. Inputs and outputs can coexist, and a residual path retains its input while the branch executes. The scenario has not yet established that live-tensor peak or the required workspace, so the small subtotal supports candidacy without confirming a fit in `{python} WildlifeModelSizing.edge_ram_mb_str` of RAM.
 
 For the candidate system-on-chip (SoC), an ARM Cortex-A53 at 1.2 GHz with NEON SIMD (ARM's vector instruction extension for parallel packed arithmetic), this planning calculation assumes sustained throughput of ~`{python} WildlifeModelSizing.edge_int8_gops_str` INT8:
 `{python} WildlifeModelSizing.compute_check_math`. That compute-only estimate leaves headroom in the `{python} WildlifeModelSizing.target_latency_ms_str` budget for frame capture, downsampling, depthwise memory stalls, and runtime overhead, which must be measured on the target board.

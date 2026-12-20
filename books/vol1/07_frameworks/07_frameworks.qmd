@@ -64,10 +64,6 @@ Model equations do not execute themselves. A framework translates an architectur
 
 ## Three Framework Problems {#sec-ml-frameworks-three-problems-every-framework-must-solve-317d}
 
-A few lines of Python can express one decoding step of a language model: embed the newest token, pass it through every transformer block, and project the result onto the vocabulary. The accelerator never sees those lines. It sees a stream of kernels,[^fn-kernel-gpu-dispatch] the compiled routines it executes one launch at a time, together with memory allocations and copies, and the machine learning framework is the software that turns the first into the second. @Sec-network-architectures fixed *what* work each architecture performs, but it left open *when* each operation runs, *how* its gradients are computed, and *which* kernel on which device executes it.
-
-[^fn-kernel-gpu-dispatch]: **Kernel (GPU)**\index{Operator kernel!GPU definition}: In GPU programming, a kernel is the function dispatched to execute in parallel across thousands of threads. Each kernel launch costs about 5 $\MicroUnitPrefix$s of CPU-side overhead for parameter assembly and GPU signaling, and an eager framework's Python dispatch adds about 10 $\MicroUnitPrefix$s more before the launch, the split this chapter's overhead model uses. Small, unfused operations therefore spend more time on launch overhead $(\Latency)$ than on useful arithmetic. Kernel fusion, which merges several operations into one kernel (@sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8), reduces the kernel count and is therefore a direct attack on the overhead term of the iron law.
-
 ```{python}
 #| echo: false
 #| label: gpt2-decode-dispatch
@@ -85,6 +81,8 @@ A few lines of Python can express one decoding step of a language model: embed t
 # │          the runtime overheads used throughout this chapter.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, GB, TB, second, millisecond, microsecond
+from mlsysim import Ops
+from mlsysim.fmt import fmt_int, fmt_word
 from mlsysim.fmt import check, fmt_bandwidth, fmt_count, fmt_memory, fmt_multiple, fmt_time
 
 class GPT2DecodeDispatch:
@@ -109,6 +107,8 @@ class GPT2DecodeDispatch:
     host_ratio = dispatch.overhead_ratio
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(kernel_launch == Ops.RuntimeOverheads.KernelLaunch, "Prose: launch cost matches the runtime baseline")
+    check(python_dispatch == Ops.RuntimeOverheads.PythonDispatch, "Prose: dispatch cost matches the runtime baseline")
     check(0.8 < weight_read.to(millisecond).magnitude < 1.0, f"Prose (and the ch6 lighthouse) say about 0.9 ms per weight read, got {weight_read}.")
     check(n_kernels == 576, f"Expected 576 kernels per decoding step, got {n_kernels}.")
     check(2.5 < launch_ratio < 3.5, f"Prose says launching alone takes about 3x the weight read, got {launch_ratio:.2f}x.")
@@ -132,9 +132,16 @@ class GPT2DecodeDispatch:
     host_ms_str = fmt_time(host_time, unit="millisecond", precision=1, commas=False)
     launch_mult_str = fmt_multiple(round(launch_ratio), precision=0, commas=False)
     host_mult_str = fmt_multiple(round(host_ratio), precision=0, commas=False)
+    launch_value_str = fmt_int(kernel_launch.to("us").magnitude)
+    dispatch_value_str = fmt_int(python_dispatch.to("us").magnitude)
+    batch_word_str = fmt_word(decode.batch_size)
 ```
 
-GPT-2 XL, the book's bandwidth-bound lighthouse (one of the recurring reference workloads of @sec-ml-systems-workload-archetypes-fd10), shows what those open questions cost. One batch-one decoding step reads `{python} GPT2DecodeDispatch.weights_gb_str` of FP16 weights, which takes about `{python} GPT2DecodeDispatch.weight_read_ms_str` at the `{python} GPT2DecodeDispatch.hbm_bw_tb_per_s_str` memory bandwidth of an H100, the book's reference accelerator. Executed one operation at a time, the same step issues about `{python} GPT2DecodeDispatch.kernels_per_block_str` kernels in each of its `{python} GPT2DecodeDispatch.layers_str` transformer blocks, `{python} GPT2DecodeDispatch.n_kernels_str` launches in all. At `{python} GPT2DecodeDispatch.launch_us_str` of driver overhead per launch, launching alone takes `{python} GPT2DecodeDispatch.launch_ms_str`, about `{python} GPT2DecodeDispatch.launch_mult_str` the weight read. An eager Python framework adds `{python} GPT2DecodeDispatch.python_us_str` of dispatch to every operation, which raises the host's time to issue the step to `{python} GPT2DecodeDispatch.host_ms_str`, about `{python} GPT2DecodeDispatch.host_mult_str` the time the accelerator needs to read its weights. The accelerator spends most of the step waiting for its next instruction. Whether the step costs one millisecond or ten depends on what the framework does with those few lines of Python: run each operation as it is called, or capture the sequence, fuse it into fewer kernels, and launch it as a unit.
+A few lines of Python can express one decoding step of a language model: embed the newest token, pass it through every transformer block, and project the result onto the vocabulary. The accelerator never sees those lines. It sees a stream of kernels,[^fn-kernel-gpu-dispatch] the compiled routines it executes one launch at a time, together with memory allocations and copies, and the machine learning framework is the software that turns the first into the second. @Sec-network-architectures fixed *what* work each architecture performs, but it left open *when* each operation runs, *how* its gradients are computed, and *which* kernel on which device executes it.
+
+[^fn-kernel-gpu-dispatch]: **Kernel (GPU)**\index{Operator kernel!GPU definition}: In GPU programming, a kernel is the function dispatched to execute in parallel across thousands of threads. Each kernel launch costs about `{python} GPT2DecodeDispatch.launch_value_str` $\MicroUnitPrefix$s of CPU-side overhead for parameter assembly and GPU signaling, and an eager framework's Python dispatch adds about `{python} GPT2DecodeDispatch.dispatch_value_str` $\MicroUnitPrefix$s more before the launch, the split this chapter's overhead model uses. Small, unfused operations therefore spend more time on launch overhead $(\Latency)$ than on useful arithmetic. Kernel fusion, which merges several operations into one kernel (@sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8), reduces the kernel count and is therefore a direct attack on the overhead term of the iron law.
+
+GPT-2 XL, the book's bandwidth-bound lighthouse (one of the recurring reference workloads of @sec-ml-systems-workload-archetypes-fd10), shows what those open questions cost. One batch-`{python} GPT2DecodeDispatch.batch_word_str` decoding step reads `{python} GPT2DecodeDispatch.weights_gb_str` of FP16 weights, which takes about `{python} GPT2DecodeDispatch.weight_read_ms_str` at the `{python} GPT2DecodeDispatch.hbm_bw_tb_per_s_str` memory bandwidth of an H100, the book's reference accelerator. Executed one operation at a time, the same step issues about `{python} GPT2DecodeDispatch.kernels_per_block_str` kernels in each of its `{python} GPT2DecodeDispatch.layers_str` transformer blocks, `{python} GPT2DecodeDispatch.n_kernels_str` launches in all. At `{python} GPT2DecodeDispatch.launch_us_str` of driver overhead per launch, launching alone takes `{python} GPT2DecodeDispatch.launch_ms_str`, about `{python} GPT2DecodeDispatch.launch_mult_str` the weight read. An eager Python framework adds `{python} GPT2DecodeDispatch.python_us_str` of dispatch to every operation, which raises the host's time to issue the step to `{python} GPT2DecodeDispatch.host_ms_str`, about `{python} GPT2DecodeDispatch.host_mult_str` the time the accelerator needs to read its weights. The accelerator spends most of the step waiting for its next instruction. Whether the step costs one millisecond or ten depends on what the framework does with those few lines of Python: run each operation as it is called, or capture the sequence, fuse it into fewer kernels, and launch it as a unit.
 
 Every ML framework\index{ML framework!execution problem}\index{ML framework!differentiation problem}\index{ML framework!hardware abstraction problem}, regardless of API or design philosophy, must solve three core problems. The first is the *execution problem*: deciding when and how computation runs. A framework can execute operations immediately as written (eager execution\index{Eager execution!definition}[^fn-eager-execution-tradeoff]) or first construct a computational graph\index{Computational graph!graph execution}[^fn-computational-graph-frameworks]\index{Deferred execution!graph construction} (a record of operations and their data dependencies, developed in @sec-ml-frameworks-computational-graph-00f7) to optimize before launching device kernels (graph execution). The decoding step above is an execution problem, and this choice sets the trade-off between interactive debugging and whole-program compiler optimization.
 
@@ -262,11 +269,43 @@ Across that history (@fig-mlfm-timeline), the milestones run from BLAS and LAPAC
 
 Each generation hid details that consumed engineering effort in the previous one, and each introduced new trade-offs. BLAS hid assembly-level optimization but fixed the interface. NumPy hid memory management but left differentiation manual. Modern frameworks hide gradient computation but force a choice among execution models. Every layer also hides assumptions about the data it passes along: each operation expects its inputs to have a particular shape, data type, device, and, for physical quantities, unit. When nothing checks those expectations at the boundary, correct components can compose into a wrong system.
 
+```{python}
+#| echo: false
+#| label: orbiter-impulse-units
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ IMPULSE UNIT CONVERSION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Mars Climate Orbiter war story.
+# │
+# │ Goal: Quantify the impulse error from confusing force units.
+# │ Show: Force conversion factor at two decimal places.
+# │ How: Convert pound-force to newtons with Pint.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import ureg
+from mlsysim.fmt import check, fmt
+
+class OrbiterImpulse:
+    """Quantify the impulse error from confusing force units."""
+
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    force = 1 * ureg.lbf
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    factor = force.to("newton").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(factor, 4.4482216152605, rel_tol=1e-14), "Prose: one pound-force equals 4.4482216152605 newtons")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    factor_mult_str = fmt_multiple(factor, precision=2, commas=False)
+```
+
 ::: {#ws-frameworks-mars-climate-orbiter-units .callout-war-story title="The interface that forgot its units (1999)"}
 
 **Context**: NASA's Mars Climate Orbiter depended on ground software, spacecraft software, navigation teams, and contractor interfaces all agreeing on the physical meaning of exchanged values [@nasa1999marsclimateorbiter].
 
-**Mechanism**: Ground software supplied by Lockheed Martin computed thruster impulse in English units (pound-force seconds), while JPL navigation software consumed the values assuming SI units (newton-seconds), a 4.45$\times$ implicit unit mismatch.
+**Mechanism**: Ground software supplied by Lockheed Martin computed thruster impulse in English units (pound-force seconds), while JPL navigation software consumed the values assuming SI units (newton-seconds), an approximately `{python} OrbiterImpulse.factor_mult_str` implicit unit mismatch.
 
 **Impact**: On September 23, 1999, the spacecraft was lost after passing behind Mars (occultation). Its corrected 57 km periapsis, rather than the planned 226 km, was judged too low for survival.
 
@@ -1750,6 +1789,8 @@ This model assumes that the compiled artifact remains valid between development 
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
+from mlsysim import Models
+from mlsysim.fmt import fmt_int
 from mlsysim.fmt import (
     check,
     fmt_count,
@@ -1763,6 +1804,7 @@ from mlsysim.fmt import (
 
 class CompilationBenchmark:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    gpt2 = Models.Language.GPT2_Small
     breakeven = Scenarios.ResNet50CompileBreakeven
     throughput = {
         "ResNet-50": {
@@ -1791,6 +1833,7 @@ class CompilationBenchmark:
     prototype_lost_min = compile_time_ref_s * prototype_compiles_per_hour / 60
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(gpt2.parameters.to("Mparam").magnitude == 124, "Prose: GPT-2 Small has 124 million parameters")
     check(130_000 <= resnet_breakeven_images <= 140_000, f"ResNet-50 breakeven drifted to {resnet_breakeven_images:,.0f} images.")
     check(45 <= resnet_compile_speedup_pct <= 50, f"ResNet-50 compile speedup drifted to {resnet_compile_speedup_pct:.1f}%.")
     check(min(torch_compile_speedups) > 1.3, "torch.compile examples should all improve over eager mode.")
@@ -1829,6 +1872,7 @@ class CompilationBenchmark:
     tbl_gpt2_compile_str = fmt_count(throughput["GPT-2 (124M)"]["compile"], precision=0, commas=True)
     tbl_gpt2_trt_str = fmt_count(throughput["GPT-2 (124M)"]["tensorrt"], precision=0, commas=True)
     tbl_gpt2_setup_str = fmt_count_range(throughput["GPT-2 (124M)"]["compile_min_s"], throughput["GPT-2 (124M)"]["compile_max_s"], precision=0)
+    gpt2_params_m_str = fmt_int(gpt2.parameters.to("Mparam").magnitude)
 ```
 
 To apply that decision rule quantitatively, @tbl-training-benchmark sets out hypothetical inference throughputs and JIT setup times across execution modes and four representative model architectures.
@@ -1838,12 +1882,12 @@ To apply that decision rule quantitatively, @tbl-training-benchmark sets out hyp
 \renewcommand{\arraystretch}{1.25}
 ```
 
-| **Model**        |             **Eager** **(examples/sec)**             |          **torch.compile** **(examples/sec)**          |          **TensorRT** **(examples/sec)**           |             **JIT Setup** **(seconds)**              |
-|:-----------------|:----------------------------------------------------:|:------------------------------------------------------:|:--------------------------------------------------:|:----------------------------------------------------:|
-| **ResNet-50**    | `{python} CompilationBenchmark.tbl_resnet_eager_str` | `{python} CompilationBenchmark.tbl_resnet_compile_str` | `{python} CompilationBenchmark.tbl_resnet_trt_str` | `{python} CompilationBenchmark.tbl_resnet_setup_str` |
-| **BERT-Base**    |  `{python} CompilationBenchmark.tbl_bert_eager_str`  |  `{python} CompilationBenchmark.tbl_bert_compile_str`  |  `{python} CompilationBenchmark.tbl_bert_trt_str`  |  `{python} CompilationBenchmark.tbl_bert_setup_str`  |
-| **ViT-B/16**     |  `{python} CompilationBenchmark.tbl_vit_eager_str`   |  `{python} CompilationBenchmark.tbl_vit_compile_str`   |  `{python} CompilationBenchmark.tbl_vit_trt_str`   |  `{python} CompilationBenchmark.tbl_vit_setup_str`   |
-| **GPT-2 (124M)** |  `{python} CompilationBenchmark.tbl_gpt2_eager_str`  |  `{python} CompilationBenchmark.tbl_gpt2_compile_str`  |  `{python} CompilationBenchmark.tbl_gpt2_trt_str`  |  `{python} CompilationBenchmark.tbl_gpt2_setup_str`  |
+| **Model**                                                      |             **Eager** **(examples/sec)**             |          **torch.compile** **(examples/sec)**          |          **TensorRT** **(examples/sec)**           |             **JIT Setup** **(seconds)**              |
+|:---------------------------------------------------------------|:----------------------------------------------------:|:------------------------------------------------------:|:--------------------------------------------------:|:----------------------------------------------------:|
+| **ResNet-50**                                                  | `{python} CompilationBenchmark.tbl_resnet_eager_str` | `{python} CompilationBenchmark.tbl_resnet_compile_str` | `{python} CompilationBenchmark.tbl_resnet_trt_str` | `{python} CompilationBenchmark.tbl_resnet_setup_str` |
+| **BERT-Base**                                                  |  `{python} CompilationBenchmark.tbl_bert_eager_str`  |  `{python} CompilationBenchmark.tbl_bert_compile_str`  |  `{python} CompilationBenchmark.tbl_bert_trt_str`  |  `{python} CompilationBenchmark.tbl_bert_setup_str`  |
+| **ViT-B/16**                                                   |  `{python} CompilationBenchmark.tbl_vit_eager_str`   |  `{python} CompilationBenchmark.tbl_vit_compile_str`   |  `{python} CompilationBenchmark.tbl_vit_trt_str`   |  `{python} CompilationBenchmark.tbl_vit_setup_str`   |
+| **GPT-2 (`{python} CompilationBenchmark.gpt2_params_m_str`M)** |  `{python} CompilationBenchmark.tbl_gpt2_eager_str`  |  `{python} CompilationBenchmark.tbl_gpt2_compile_str`  |  `{python} CompilationBenchmark.tbl_gpt2_trt_str`  |  `{python} CompilationBenchmark.tbl_gpt2_setup_str`  |
 
 : **Illustrative Inference Throughput**: The values are hypothetical inference throughputs on a data-center accelerator at batch size 32, assuming matching input shapes, precision, and numerical requirements across each row; they are assumptions, not benchmark measurements. Within this scenario, the table implies torch.compile speedups of `{python} CompilationBenchmark.torch_compile_speedup_range_mult_str` over eager mode and TensorRT (NVIDIA's ahead-of-time inference compiler, @sec-model-serving-inference-runtime-selection-5eef) speedups of `{python} CompilationBenchmark.tensorrt_speedup_range_mult_str`. The setup column applies to torch.compile; TensorRT build costs require a separate measurement. {#tbl-training-benchmark tbl-colwidths="[20,20,20,20,20]"}
 
@@ -2299,6 +2343,8 @@ A single forward pass with a seeded tangent vector $\TangentSeedVector$ evaluate
 # │          (Scenarios.Dense100kLayerJacobianFp32).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import GB, Scenarios
+import math
+from mlsysim.fmt import fmt_int
 from mlsysim.fmt import check, fmt_count, fmt_math, fmt_memory
 
 class JacobianMemory:
@@ -2309,6 +2355,7 @@ class JacobianMemory:
     width = jacobian.input_width
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    element_exponent = math.log10(jacobian.elements)
     # The scenario computes width squared and the FP32 byte total.
     elements = jacobian.elements
     jacobian_bytes = jacobian.size
@@ -2320,9 +2367,10 @@ class JacobianMemory:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     jacobian_gb_str = fmt_memory(jacobian_bytes, unit=GB, precision=0, commas=False)  # 40 GB
     width_eq_math = fmt_math(f"\\FunctionInputDimension= \\FunctionOutputDimension= {format(int(width), ',').replace(',', '{,}')}")
+    elements_math = fmt_math(f"10^{{{fmt_int(element_exponent)}}}")
 ```
 
-An intermediate layer that maps an input vector $\FunctionInputVector\in \mathbb{R}^{\FunctionInputDimension}$ to an output $\FunctionOutputVector\in \mathbb{R}^{\FunctionOutputDimension}$ of width `{python} JacobianMemory.width_eq_math` has a full Jacobian $\FunctionJacobian\in \mathbb{R}^{\FunctionOutputDimension\times \FunctionInputDimension}$ of $10^{10}$ elements, which would require `{python} JacobianMemory.jacobian_gb_str` of memory in FP32 to store one layer's derivatives. Neither mode of automatic differentiation materializes this matrix. Forward mode would need one pass per input direction, while reverse-mode automatic differentiation\index{Automatic differentiation!reverse mode}\index{Automatic differentiation!reverse-mode backpropagation} needs one pass per output, a single pass for a scalar loss, which matches the many-parameters-to-one-loss shape of neural network training\index{Backpropagation!computational asymmetry}. Instead of propagating tangents forward from inputs, reverse mode propagates adjoints $\TraceIntermediateAdjoint_i = \partial \LossFunction / \partial \TraceIntermediateVariable_i$ backward from the single scalar loss $\LossFunction$ to all parameters.
+An intermediate layer that maps an input vector $\FunctionInputVector\in \mathbb{R}^{\FunctionInputDimension}$ to an output $\FunctionOutputVector\in \mathbb{R}^{\FunctionOutputDimension}$ of width `{python} JacobianMemory.width_eq_math` has a full Jacobian $\FunctionJacobian\in \mathbb{R}^{\FunctionOutputDimension\times \FunctionInputDimension}$ of `{python} JacobianMemory.elements_math` elements, which would require `{python} JacobianMemory.jacobian_gb_str` of memory in FP32 to store one layer's derivatives. Neither mode of automatic differentiation materializes this matrix. Forward mode would need one pass per input direction, while reverse-mode automatic differentiation\index{Automatic differentiation!reverse mode}\index{Automatic differentiation!reverse-mode backpropagation} needs one pass per output, a single pass for a scalar loss, which matches the many-parameters-to-one-loss shape of neural network training\index{Backpropagation!computational asymmetry}. Instead of propagating tangents forward from inputs, reverse mode propagates adjoints $\TraceIntermediateAdjoint_i = \partial \LossFunction / \partial \TraceIntermediateVariable_i$ backward from the single scalar loss $\LossFunction$ to all parameters.
 
 While forward mode computes Jacobian-vector products ($\FunctionJacobian\TangentSeedVector$), reverse mode evaluates vector-Jacobian products (VJPs), $\OutputAdjointVector^T \FunctionJacobian= \sum_{j=1}^{\FunctionOutputDimension} \UpstreamGradientElement_j \, \partial \FunctionOutputElement_j / \partial \FunctionInputVector$, where the upstream gradient vector $\OutputAdjointVector= \frac{\partial \LossFunction}{\partial \FunctionOutputVector} \in \mathbb{R}^{\FunctionOutputDimension}$ has components $\UpstreamGradientElement_j = \partial \LossFunction / \partial \FunctionOutputElement_j$. Because training optimizes a single scalar loss $\LossFunction$, the backward pass only ever needs to multiply this upstream gradient vector by each local operation's derivative rule, never the `{python} JacobianMemory.jacobian_gb_str` full Jacobian matrix.
 
@@ -2464,7 +2512,84 @@ class GPT3MemoryFootprint:
 
 ### Activation memory {#sec-ml-frameworks-memory-management-strategies-b008}
 
-Retaining those forward values turns device memory capacity, rather than raw floating-point throughput, into the feasibility boundary of training. A `{python} GPT3MemoryFootprint.gpt3_params_b_str`-parameter model in FP16 already requires `{python} GPT3MemoryFootprint.gpt3_fp16_gb_str` for weights alone, exceeding the memory capacity of a single H100 before a single forward activation is saved, and reverse-mode AD compounds that pressure by retaining operation-dependent activations for backward derivative rules. Saved activations weigh just as heavily on models whose weights fit easily: in a batch-64 ResNet-50 (worked in @sec-ml-frameworks-principle-2-memorycompute-tradeoff-19f2), saved activations exceed the FP32 weights by roughly two orders of magnitude, on top of weights, gradients, and optimizer states.
+```{python}
+#| echo: false
+#| label: resnet50-memory-breakdown
+
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RESNET-50 MEMORY BREAKDOWN
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-ml-frameworks-principle-2-memorycompute-tradeoff-19f2,
+# │          vol1_frameworks_margin_001.svg and the batch in @sec-ml-frameworks-memory-management-strategies-b008.
+# │
+# │ Goal: Compare an illustrative ResNet-50 training peak with FP32 weight storage
+# │       without treating weight bytes as complete inference memory.
+# │ Show: "~102 MB FP32 weights vs. 8.4–12.4 GB illustrative training peak", inline.
+# │ How: model.size_in_bytes() helpers; m_as(MB/Mparam) for unit extraction.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios, GB, MB, MILLION, Mparam
+from mlsysim import Datasets
+from mlsysim.fmt import fmt_math
+from mlsysim.fmt import fmt_count, fmt_multiple_range, check, fmt_memory
+
+class ResNetMemory:
+    """
+    Namespace for ResNet-50 Memory Breakdown.
+    Scenario: Comparing an illustrative training peak with FP32 weight storage.
+    """
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    image = Datasets.ImageNet
+    low = Scenarios.ResNet50Fp32AdamBatch64
+    high = Scenarios.ResNet50Fp32AdamBatch64HighActivations
+    model = low.workload
+    activations_min = low.activations
+    activations_max = high.activations
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    params_m = model.parameters.to(Mparam).magnitude
+
+    fp32 = low.weights
+    adam = low.optimizer_state
+
+    # The prose presents the training peak as the sum of its four components:
+    # saved activations plus weights, gradients, and Adam state.
+    training_min = low.training_total
+    training_max = high.training_total
+
+    training_ratio_min = low.training_copies
+    training_ratio_max = high.training_copies
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(image.image_width == image.image_height == 224, "Prose: square ImageNet crops have side 224")
+    check(
+        training_min > activations_min and training_max > activations_max,
+        "The training peak must exceed saved activations alone.",
+    )
+    # vol1_frameworks_margin_001.svg and its fig-alt hard-code these values.
+    check(8.3 < training_min.to(GB).magnitude < 8.5 and 12.3 < training_max.to(GB).magnitude < 12.5, "Margin SVG says 8.4-12.4 GB.")
+    check(82.2 < training_ratio_min < 82.4 and 121.3 < training_ratio_max < 121.5, "Margin SVG says 82.3-121.4x.")
+    check(low.batch_size == high.batch_size == 64, "Prose: batch 64 at both endpoints")
+    check(round(fp32.to(MB).magnitude, 1) == 102.2, "Prose: 102.2 MB of FP32 weights")
+    check(round(training_ratio_min, 1) == 82.3, "Prose: training ratio min 82.3")
+    check(round(training_ratio_max, 1) == 121.4, "Prose: training ratio max 121.4")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    resnet_params_m_str = fmt_count(params_m * MILLION, scale='M', precision=1, commas=False)
+    resnet_fp32_mb_str = fmt_memory(fp32, unit=MB, precision=1, commas=False)
+    resnet_adam_mb_str = fmt_memory(adam, unit=MB, precision=1, commas=False)
+
+    resnet_act_min_gb_str = fmt_memory(activations_min, unit=GB, precision=0, commas=False)
+    resnet_act_max_gb_str = fmt_memory(activations_max, unit=GB, precision=0, commas=False)
+    resnet_training_min_gb_str = fmt_memory(training_min, unit=GB, precision=1, commas=False)
+    resnet_training_max_gb_str = fmt_memory(training_max, unit=GB, precision=1, commas=False)
+    resnet_training_ratio_range_mult_str = fmt_multiple_range(training_ratio_min, training_ratio_max, precision=1, commas=False)
+    resnet_batch_str = fmt_count(low.batch_size, precision=0, commas=False)
+    image_math = fmt_math(rf"{image.image_width}{{\times}}{image.image_height}")
+```
+
+Retaining those forward values turns device memory capacity, rather than raw floating-point throughput, into the feasibility boundary of training. A `{python} GPT3MemoryFootprint.gpt3_params_b_str`-parameter model in FP16 already requires `{python} GPT3MemoryFootprint.gpt3_fp16_gb_str` for weights alone, exceeding the memory capacity of a single H100 before a single forward activation is saved, and reverse-mode AD compounds that pressure by retaining operation-dependent activations for backward derivative rules. Saved activations weigh just as heavily on models whose weights fit easily: in a batch-`{python} ResNetMemory.resnet_batch_str` ResNet-50 (worked in @sec-ml-frameworks-principle-2-memorycompute-tradeoff-19f2), saved activations exceed the FP32 weights by roughly two orders of magnitude, on top of weights, gradients, and optimizer states.
 
 ```{python}
 #| echo: false
@@ -2649,85 +2774,13 @@ print(
 
 Every call to `save_for_backward` in the backward graph keeps a device tensor live from the forward pass until its backward consumer finishes. Because different operations require different forward information (a matrix multiplication weight gradient requires the full input activation tensor, whereas elementwise ReLU needs only the pre-activation sign), the resulting memory profile depends on each operator's backward rule and dwarfs the model weights even on modest architectures.
 
-```{python}
-#| echo: false
-#| label: resnet50-memory-breakdown
-
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ RESNET-50 MEMORY BREAKDOWN
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-ml-frameworks-principle-2-memorycompute-tradeoff-19f2,
-# │          ResNet-50 paragraph and margin figure below.
-# │
-# │ Goal: Compare an illustrative ResNet-50 training peak with FP32 weight storage
-# │       without treating weight bytes as complete inference memory.
-# │ Show: "~102 MB FP32 weights vs. 8.4–12.4 GB illustrative training peak", inline.
-# │ How: model.size_in_bytes() helpers; m_as(MB/Mparam) for unit extraction.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios, GB, MB, MILLION, Mparam
-from mlsysim.fmt import fmt_count, fmt_multiple_range, check, fmt_memory
-
-class ResNetMemory:
-    """
-    Namespace for ResNet-50 Memory Breakdown.
-    Scenario: Comparing an illustrative training peak with FP32 weight storage.
-    """
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    low = Scenarios.ResNet50Fp32AdamBatch64
-    high = Scenarios.ResNet50Fp32AdamBatch64HighActivations
-    model = low.workload
-    activations_min = low.activations
-    activations_max = high.activations
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    params_m = model.parameters.to(Mparam).magnitude
-
-    fp32 = low.weights
-    adam = low.optimizer_state
-
-    # The prose presents the training peak as the sum of its four components:
-    # saved activations plus weights, gradients, and Adam state.
-    training_min = low.training_total
-    training_max = high.training_total
-
-    training_ratio_min = low.training_copies
-    training_ratio_max = high.training_copies
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(
-        training_min > activations_min and training_max > activations_max,
-        "The training peak must exceed saved activations alone.",
-    )
-    # vol1_frameworks_margin_001.svg and its fig-alt hard-code these values.
-    check(8.3 < training_min.to(GB).magnitude < 8.5 and 12.3 < training_max.to(GB).magnitude < 12.5, "Margin SVG says 8.4-12.4 GB.")
-    check(82.2 < training_ratio_min < 82.4 and 121.3 < training_ratio_max < 121.5, "Margin SVG says 82.3-121.4x.")
-    check(low.batch_size == high.batch_size == 64, "Prose: batch 64 at both endpoints")
-    check(round(fp32.to(MB).magnitude, 1) == 102.2, "Prose: 102.2 MB of FP32 weights")
-    check(round(training_ratio_min, 1) == 82.3, "Prose: training ratio min 82.3")
-    check(round(training_ratio_max, 1) == 121.4, "Prose: training ratio max 121.4")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    resnet_params_m_str = fmt_count(params_m * MILLION, scale='M', precision=1, commas=False)
-    resnet_fp32_mb_str = fmt_memory(fp32, unit=MB, precision=1, commas=False)
-    resnet_adam_mb_str = fmt_memory(adam, unit=MB, precision=1, commas=False)
-
-    resnet_act_min_gb_str = fmt_memory(activations_min, unit=GB, precision=0, commas=False)
-    resnet_act_max_gb_str = fmt_memory(activations_max, unit=GB, precision=0, commas=False)
-    resnet_training_min_gb_str = fmt_memory(training_min, unit=GB, precision=1, commas=False)
-    resnet_training_max_gb_str = fmt_memory(training_max, unit=GB, precision=1, commas=False)
-    resnet_training_ratio_range_mult_str = fmt_multiple_range(training_ratio_min, training_ratio_max, precision=1, commas=False)
-    resnet_batch_str = fmt_count(low.batch_size, precision=0, commas=False)
-```
-
 ::: {.column-margin}
 ![](images/svg/vol1_frameworks_margin_001.svg){width="100%" fig-alt="Two-bar log-scale ladder: an illustrative ResNet-50 training memory sum of about 8.4 to 12.4 GB far above 102.2 MB of FP32 weights, with a bracket marking a gap of 82.3 to 121.4 times."}
 
 *The training memory sum dwarfs FP32 weight storage alone.*
 :::
 
-Consider an illustrative ResNet-50\index{ResNet-50!training memory footprint} training scenario with `{python} ResNetMemory.resnet_params_m_str` parameters (~`{python} ResNetMemory.resnet_fp32_mb_str` of FP32 weights), batch size `{python} ResNetMemory.resnet_batch_str`, and $224{\times}224$ images. With `{python} ResNetMemory.resnet_act_min_gb_str`--`{python} ResNetMemory.resnet_act_max_gb_str` of saved activations, gradients add ~`{python} ResNetMemory.resnet_fp32_mb_str`, and two Adaptive Moment Estimation (Adam) FP32 moment buffers add ~`{python} ResNetMemory.resnet_adam_mb_str`. Summing those four kinds of training state (@sec-neural-computation-memory-training-vs-inference) gives an `{python} ResNetMemory.resnet_training_min_gb_str`--`{python} ResNetMemory.resnet_training_max_gb_str` training scenario, roughly `{python} ResNetMemory.resnet_training_ratio_range_mult_str` the FP32 weight storage alone. This is a capacity-planning sum; actual peak memory depends on which components are live together. Inference requires no optimizer states, gradients, or saved backward buffers, but still has live activations and runtime workspace.
+Consider an illustrative ResNet-50\index{ResNet-50!training memory footprint} training scenario with `{python} ResNetMemory.resnet_params_m_str` parameters (~`{python} ResNetMemory.resnet_fp32_mb_str` of FP32 weights), batch size `{python} ResNetMemory.resnet_batch_str`, and `{python} ResNetMemory.image_math` images. With `{python} ResNetMemory.resnet_act_min_gb_str`--`{python} ResNetMemory.resnet_act_max_gb_str` of saved activations, gradients add ~`{python} ResNetMemory.resnet_fp32_mb_str`, and two Adaptive Moment Estimation (Adam) FP32 moment buffers add ~`{python} ResNetMemory.resnet_adam_mb_str`. Summing those four kinds of training state (@sec-neural-computation-memory-training-vs-inference) gives an `{python} ResNetMemory.resnet_training_min_gb_str`--`{python} ResNetMemory.resnet_training_max_gb_str` training scenario, roughly `{python} ResNetMemory.resnet_training_ratio_range_mult_str` the FP32 weight storage alone. This is a capacity-planning sum; actual peak memory depends on which components are live together. Inference requires no optimizer states, gradients, or saved backward buffers, but still has live activations and runtime workspace.
 
 Parameter count alone therefore does not tell an engineer whether training fits. Total training memory obeys the four-component formulation ($\TotalMemoryFootprint = \WeightMemory + \GradientMemory + \OptimizerStateMemory + \ActivationMemory$) plus allocator overhead, as stated in @sec-appdx-algorithm-foundations-true-cost-training-memory-e54e.
 
@@ -2749,7 +2802,50 @@ Mixed precision\index{Mixed-precision training!FP16 vs. FP32 trade-offs} [@micik
 
 Automatic mixed-precision APIs deliver both gains through a dispatch policy rather than a change to model code. Inside an `autocast`\index{autocast!mixed-precision context} region, the dispatcher consults a per-operator precision list before selecting a kernel. Compute-intensive operations such as convolutions and linear projections run in FP16 or BF16, while numerically sensitive operations such as softmax, reductions, and loss calculations run in FP32.
 
-Alongside `autocast`, a second framework component, `GradScaler`, compensates for FP16's narrow exponent range (5 bits, with normal values bounded below by $\approx 6.10 \times 10^{-5}$). Gradients smaller than that bound lose precision or round to zero, the numeric form of vanishing gradients from @sec-neural-computation-parameter-initialization-5d1a. The scaler multiplies the scalar loss by a loss-scale factor $\LossScaleFactor$ before backward traversal so that small gradients remain representable\index{Loss Scaling!gradient underflow prevention}, divides the parameter gradients by $\LossScaleFactor$ before the optimizer update, and skips any step whose gradients overflow. BF16 keeps FP32's 8-bit exponent, so BF16 recipes usually run under `autocast` with the scaler disabled. While the framework supplies this dispatch and scaling machinery (@lst-autocast-usage shows both components working together in the FP16 path), the choice of number format and adaptive loss-scaling policy are developed in @sec-model-training-mixedprecision-training-9218 and @sec-model-training-loss-scaling-f9f5.
+```{python}
+#| echo: false
+#| label: frameworks-precision-fields
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FLOATING-POINT FORMATS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-ml-frameworks-mixedprecision-training-support-d31d and @sec-ml-frameworks-anatomy-forward-pass-7a1c.
+# │
+# │ Goal: Relate exponent width to normal range and TF32 precision.
+# │ Show: FP16 normal floor, BF16 exponent width and TF32 bit count.
+# │ How: Use MLSysIM format fields and the FP16 normal range.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.core.units import FLOAT_FORMAT_BITS, float_format_width
+from mlsysim.physics import calc_float_range
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class FrameworkPrecision:
+    """Relate exponent width to normal range and TF32 precision."""
+
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    fp16_exp, fp16_fraction = FLOAT_FORMAT_BITS["fp16"]
+    fp32_exp = FLOAT_FORMAT_BITS["fp32"][0]
+    bf16_exp = FLOAT_FORMAT_BITS["bf16"][0]
+    tf32_fields = FLOAT_FORMAT_BITS["tf32"]
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    minimum = calc_float_range(fp16_exp, fp16_fraction)[1]
+    exponent = math.floor(math.log10(minimum))
+    coefficient = minimum * 10 ** (-exponent)
+    tf32_bits = float_format_width(tf32_fields)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(fp16_exp == 5 and exponent == -5 and round(coefficient, 2) == 6.10, "Prose: FP16 normal floor is about 6.10e-5")
+    check(bf16_exp == fp32_exp == 8, "Prose: BF16 retains the FP32 exponent width")
+    check(tf32_bits == 19 and tf32_fields == (fp32_exp, fp16_fraction), "Prose: TF32 uses 19 bits with the FP32 exponent and FP16 fraction widths")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    floor_math = fmt_math(rf"\approx {fmt(coefficient, precision=2, commas=False)} \times 10^{{{fmt_int(exponent)}}}")
+    exponent_bits_str = fmt_int(fp32_exp)
+    tf32_bits_str = fmt_int(tf32_bits)
+```
+
+Alongside `autocast`, a second framework component, `GradScaler`, compensates for FP16's narrow exponent range (5 bits, with normal values bounded below by `{python} FrameworkPrecision.floor_math`). Gradients smaller than that bound lose precision or round to zero, the numeric form of vanishing gradients from @sec-neural-computation-parameter-initialization-5d1a. The scaler multiplies the scalar loss by a loss-scale factor $\LossScaleFactor$ before backward traversal so that small gradients remain representable\index{Loss Scaling!gradient underflow prevention}, divides the parameter gradients by $\LossScaleFactor$ before the optimizer update, and skips any step whose gradients overflow. BF16 keeps FP32's `{python} FrameworkPrecision.exponent_bits_str`-bit exponent, so BF16 recipes usually run under `autocast` with the scaler disabled. While the framework supplies this dispatch and scaling machinery (@lst-autocast-usage shows both components working together in the FP16 path), the choice of number format and adaptive loss-scaling policy are developed in @sec-model-training-mixedprecision-training-9218 and @sec-model-training-loss-scaling-f9f5.
 
 ::: {#lst-autocast-usage lst-cap="**Mixed-Precision API**: Modern frameworks provide automatic mixed-precision support through context managers that handle precision selection and numerical stability."}
 
@@ -2933,6 +3029,7 @@ A kernel cannot run until it knows the shape, element type, layout, and device o
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import BYTES_FP32, MB, byte
+from mlsysim.fmt import fmt_int, fmt_math
 from mlsysim.fmt import fmt, check, fmt_count, fmt_memory
 
 class TensorFootprint:
@@ -2947,12 +3044,15 @@ class TensorFootprint:
     footprint = rows * cols * dtype_bytes
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(dtype_bytes.to("B").magnitude == 4, "Prose: each FP32 element occupies four bytes")
     check(4.1 < footprint.to(MB).magnitude < 4.2, f"Expected about 4.2 MB, got {footprint.to(MB).magnitude}.")
     check((rows, cols) == (1024, 1024), "Prose: 1024 by 1024 tensor")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tensor_1024_fp32_bytes_str = fmt_count(footprint.to(byte).magnitude, precision=0, commas=True)
     tensor_1024_fp32_mb_str = fmt_memory(footprint, unit=MB, precision=1, commas=False)
+    shape_math = fmt_math(f"[{rows}, {cols}]")
+    product_math = fmt_math(rf"{rows}{{\times}}{cols}{{\times}}{fmt_int(dtype_bytes.to('B').magnitude)}")
 ```
 
 Every computation in a neural network operates on this single structure,[^fn-tensor-hardware-contract] which formalizes the boundary between mathematical array semantics and hardware storage.
@@ -2963,7 +3063,7 @@ Every computation in a neural network operates on this single structure,[^fn-ten
 
 ***Tensors***\index{Tensor!definition} are $\TensorAxisCount$-dimensional arrays with shape, data type, stride, and device metadata. Framework runtimes use this information to select compatible operations and hardware kernels.
 
-1.  **Significance**: A contiguous FP32 tensor of shape $[1024, 1024]$ occupies $1024{\times}1024{\times}4$ = `{python} TensorFootprint.tensor_1024_fp32_bytes_str` bytes (about `{python} TensorFootprint.tensor_1024_fp32_mb_str`). A noncontiguous view may be accepted directly by a strided kernel or may require materialization when an operation demands a supported contiguous layout.
+1.  **Significance**: A contiguous FP32 tensor of shape `{python} TensorFootprint.shape_math` occupies `{python} TensorFootprint.product_math` = `{python} TensorFootprint.tensor_1024_fp32_bytes_str` bytes (about `{python} TensorFootprint.tensor_1024_fp32_mb_str`). A noncontiguous view may be accepted directly by a strided kernel or may require materialization when an operation demands a supported contiguous layout.
 2.  **Distinction**: NumPy arrays also carry shape, dtype, and stride metadata. Framework tensors additionally integrate device placement, automatic differentiation, and accelerator dispatch.
 3.  **Common pitfall**: Tensor operations may return a new allocation, a view sharing existing storage, or an in-place update, depending on the operation and API variant. Memory accounting must distinguish these cases.
 
@@ -3158,6 +3258,8 @@ Tensors answer the data-representation problem by encoding shape, layout, and pr
 # └─────────────────────────────────────────────────────────────────────────────
 
 from mlsysim import GB, Hardware, MB, Scenarios, TB, microsecond, millisecond, second
+from mlsysim import BYTES_FP32
+from mlsysim.fmt import fmt, fmt_math
 from mlsysim.fmt import MarkdownStr, check, fmt_bandwidth, fmt_memory, fmt_multiple, fmt_time
 
 class DeviceBandwidthHierarchy:
@@ -3172,6 +3274,7 @@ class DeviceBandwidthHierarchy:
     transfer_bytes_1gb = 1 * GB  # scenario assumption: bulk transfer
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    tensor_side = (tensor.total_bytes / BYTES_FP32).to("").magnitude ** 0.5
     tensor_bytes = tensor.total_bytes
     nvlink_per_direction = h100.nvlink.bandwidth_per_direction
     pcie_tensor = tensor.transfer_time("PCIe").to(microsecond)
@@ -3182,6 +3285,7 @@ class DeviceBandwidthHierarchy:
     nvlink_to_pcie_bidir = (nvlink / (2 * pcie)).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(tensor_side == 1000, "Prose: square FP32 tensor has side 1000")
     check(50 <= pcie_to_hbm_gap <= 55, f"Prose and margin SVG say ~52x HBM-to-PCIe gap, got {pcie_to_hbm_gap:.1f}x.")
     check(6.5 <= nvlink_to_pcie_bidir <= 7.5, f"Footnote says ~7x NVLink over PCIe, got {nvlink_to_pcie_bidir:.1f}x.")
     check(abs(tensor_bytes.to(MB).magnitude - 4.0) < 1e-9, "Prose says a 1000x1000 FP32 tensor is 4 MB.")
@@ -3211,6 +3315,8 @@ class DeviceBandwidthHierarchy:
     transfer_1gb_str = fmt_memory(transfer_bytes_1gb, unit=GB, precision=0, commas=False)  # 1 GB
     pcie_to_hbm_gap_mult_str = fmt_multiple(pcie_to_hbm_gap, precision=1, commas=False)  # 52.3×
     nvlink_to_pcie_mult_str = fmt_multiple(nvlink_to_pcie_bidir, precision=1, commas=False)  # 7.0×
+    side_str = fmt(tensor_side, precision=0, commas=False)
+    shape_math = fmt_math(rf"{side_str}{{\times}}{side_str}")
 ```
 
 On an H100, the `{python} DeviceBandwidthHierarchy.pcie_name_str` host link delivers `{python} DeviceBandwidthHierarchy.pcie_gb_per_s_str` between CPU and GPU while on-package HBM3 provides `{python} DeviceBandwidthHierarchy.hbm_tb_per_s_str` inside the GPU, a `{python} DeviceBandwidthHierarchy.pcie_to_hbm_gap_mult_str` bandwidth gap that lets a tensor copy repeated in the hot path on every step erase the speedup of GPU acceleration. Where tensor data physically resides\index{Memory management!device placement}, and how it moves between host and accelerator memory\index{Device management!CPU-GPU transfers}, therefore determines whether computation runs at HBM speed or stalls on the host interconnect.
@@ -3233,7 +3339,7 @@ On the data-movement side, crossing the PCIe\index{PCIe!host-device interconnect
 
 Because cross-device operations cross that `{python} DeviceBandwidthHierarchy.pcie_to_hbm_gap_mult_str` gap, the framework tracks where every tensor lives and requires that operations combine only tensors on the same device. When data must move, the framework must decide whether to block execution or overlap the transfer with other work. These decisions, invisible to most users, can move a training loop from transfer-bound execution toward substantially higher hardware utilization.
 
-Three principles govern device and memory management: respect the bandwidth hierarchy, overlap unavoidable transfers with computation, and synchronize only where correctness requires it. The bandwidth hierarchy comes first, because the cost of moving data between devices varies by orders of magnitude with the interconnect.[^fn-nvlink-bandwidth-hierarchy] For a $1000{\times}1000$ float32 tensor (`{python} DeviceBandwidthHierarchy.tensor_mb_str`), roughly the size of an activation tensor in a moderately sized model, the transfer times in @tbl-device-transfer-overhead separate the on-device path from every host link by more than an order of magnitude.
+Three principles govern device and memory management: respect the bandwidth hierarchy, overlap unavoidable transfers with computation, and synchronize only where correctness requires it. The bandwidth hierarchy comes first, because the cost of moving data between devices varies by orders of magnitude with the interconnect.[^fn-nvlink-bandwidth-hierarchy] For a `{python} DeviceBandwidthHierarchy.shape_math` float32 tensor (`{python} DeviceBandwidthHierarchy.tensor_mb_str`), roughly the size of an activation tensor in a moderately sized model, the transfer times in @tbl-device-transfer-overhead separate the on-device path from every host link by more than an order of magnitude.
 
 [^fn-nvlink-bandwidth-hierarchy]: **NVLink**\index{NVLink!bandwidth hierarchy}: NVIDIA's high-bandwidth GPU-to-GPU interconnect, providing `{python} DeviceBandwidthHierarchy.nvlink_gb_per_s_str` bidirectional bandwidth (`{python} DeviceBandwidthHierarchy.nvlink_name_str` on the H100) compared to `{python} DeviceBandwidthHierarchy.pcie_bidir_gb_per_s_str` for its `{python} DeviceBandwidthHierarchy.pcie_name_str` host link. This `{python} DeviceBandwidthHierarchy.nvlink_to_pcie_mult_str` bandwidth advantage determines whether splitting one large tensor computation across multiple GPUs is practical for a given model size: GPUs connected only by PCIe can make the $\DataVolume/\Bandwidth$ communication term dominate total training time, erasing the benefit of additional compute.
 
@@ -3338,12 +3444,15 @@ The same placement machinery extends to the one to eight accelerators of a singl
 # └─────────────────────────────────────────────────────────────────────────────
 
 from mlsysim import Datasets, Hardware, MB, Scenarios, millisecond, second
+from mlsysim.fmt import fmt_math
 from mlsysim.fmt import MarkdownStr, check, fmt_bandwidth, fmt_count, fmt_memory, fmt_time
 
 class DataloaderThroughput:
     """Input-pipeline rate and one batch's host-to-device copy on the H100 host link."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    height = Datasets.ImageNet.image_height
+    channels = Datasets.ImageNet.image_channels
     feed = Scenarios.ImageNetBatch64HostFeed
     host_link = Hardware.Cloud.H100.interconnect
     img_per_sec = feed.consume_rate
@@ -3356,6 +3465,7 @@ class DataloaderThroughput:
     batch_transfer = feed.copy_time.to(millisecond)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((height, img_res, channels) == (224, 224, 3), "Prose: ImageNet inputs are 224 by 224 RGB")
     check(150 < dataloader.to(MB / second).magnitude < 151, f"Prose says ~150.5 MB/s, got {dataloader}.")
     check(0.55 < batch_transfer.to(millisecond).magnitude < 0.65, f"Prose says ~0.6 ms per batch, got {batch_transfer}.")
     check(feed.raw_sample.to("byte").magnitude == img_res**2 * 3, "Prose: raw uint8 RGB at printed resolution")
@@ -3371,6 +3481,7 @@ class DataloaderThroughput:
     dataloader_mb_per_s_str = fmt_bandwidth(dataloader, unit=MB / second, precision=1, commas=False)
     batch_mb_str = fmt_memory(batch_bytes, unit=MB, precision=1, commas=False)
     batch_transfer_ms_str = fmt_time(batch_transfer, millisecond, precision=1, commas=False)
+    image_math = fmt_math(rf"{height}{{\times}}{img_res}{{\times}}{channels}")
 ```
 
 Streams and events hide transfers behind computation, but scheduling cannot help if input data arrives too slowly in the first place. The data pipeline\index{Data pipeline!throughput optimization} must sustain the accelerator's consumption rate. An accelerator processing `{python} DataloaderThroughput.img_per_sec_str` images per second at `{python} DataloaderThroughput.img_res_str` by `{python} DataloaderThroughput.img_res_str` resolution needs about `{python} DataloaderThroughput.dataloader_mb_per_s_str` of sustained raw uint8 image throughput. Any shortfall idles the accelerator and lowers the effective utilization term in the iron law. The framework's contribution to this feeding problem is an abstraction that separates what a sample is from how samples reach the device. A *Dataset* defines access to individual samples, and a *DataLoader*\index{DataLoader!throughput optimization} [@paszke2019pytorch] turns that definition into a pipeline built from parallel worker processes, prefetching, and pinned staging memory.
@@ -3389,7 +3500,7 @@ Worker processes come first. With `num_workers > 0`, the DataLoader spawns CPU p
 
 Prefetching\index{Prefetching!data loader pipeline} sets queue depth. The `prefetch_factor` parameter controls how many batches each worker queues ahead of the consumer, keeping prepared batches in host memory ready for transfer; how that queue absorbs preparation variance and where prefetching hits stall and memory bounds belongs to @sec-model-training-prefetching-mechanics-2ba2.
 
-Pinned memory completes the path to the device. The `pin_memory=True` option places batches in the page-locked host memory of @sec-ml-frameworks-device-memory-management-9404, so their host-to-device copies skip pageable-memory staging and can overlap device work. For a batch of `{python} DataloaderThroughput.batch_size_str` FP32 images at $224{\times}224{\times}3$ (`{python} DataloaderThroughput.batch_mb_str`), dividing by the H100's `{python} DataloaderThroughput.host_link_name_str` peak gives `{python} DataloaderThroughput.batch_transfer_ms_str`; this is a bandwidth-only lower bound, not a measured pinned-transfer latency. The realized benefit over pageable memory depends on the platform, batch size, pipeline, and overlap. Pinning has a cost of its own, because every pinned page is one the operating system can no longer swap out for other processes.
+Pinned memory completes the path to the device. The `pin_memory=True` option places batches in the page-locked host memory of @sec-ml-frameworks-device-memory-management-9404, so their host-to-device copies skip pageable-memory staging and can overlap device work. For a batch of `{python} DataloaderThroughput.batch_size_str` FP32 images at `{python} DataloaderThroughput.image_math` (`{python} DataloaderThroughput.batch_mb_str`), dividing by the H100's `{python} DataloaderThroughput.host_link_name_str` peak gives `{python} DataloaderThroughput.batch_transfer_ms_str`; this is a bandwidth-only lower bound, not a measured pinned-transfer latency. The realized benefit over pageable memory depends on the platform, batch size, pipeline, and overlap. Pinning has a cost of its own, because every pinned page is one the operating system can no longer swap out for other processes.
 
 The DataLoader interface in @lst-dataloader-throughput exposes those three framework knobs alongside per-worker random-seed initialization: `num_workers` sets worker parallelism, `prefetch_factor` sets per-worker queue depth, and `pin_memory` stages batches in page-locked memory for DMA transfers.
 
@@ -3914,7 +4025,7 @@ In every iteration of a training loop, millions of floating-point operations, dy
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ TRAINING STEP DIMENSIONS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Phase 1 prose references matrix dimensions inline
+# │ Context: @sec-ml-frameworks-putting-together-anatomy-training-step-c7f1 and @sec-ml-frameworks-anatomy-memory-traffic-c42b.
 # │
 # │ Goal: Define model dimensions for the training step example.
 # │ Show: The matrix sizes for a 2-layer MLP (784 -> 128 -> 10).
@@ -3922,6 +4033,7 @@ In every iteration of a training loop, millions of floating-point operations, dy
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
+from mlsysim.fmt import fmt_text
 from mlsysim.fmt import check, fmt_count
 
 class TrainingStepDims:
@@ -3945,9 +4057,18 @@ class TrainingStepDims:
     train_input_str = fmt_count(input_features, precision=0, commas=False)
     train_hidden_str = fmt_count(hidden_units, precision=0, commas=False)
     train_output_str = fmt_count(output_classes, precision=0, commas=False)
+    w1_shape_str = fmt_text("`(", train_input_str, ", ", train_hidden_str, ")`")
+    w2_shape_str = fmt_text("`(", train_hidden_str, ", ", train_output_str, ")`")
+    input_shape_str = fmt_text("`(", train_batch_str, ", ", train_input_str, ")`")
+    hidden_shape_str = fmt_text("`(", train_batch_str, ", ", train_hidden_str, ")`")
+    hidden_t_shape_str = fmt_text("`(", train_hidden_str, ", ", train_batch_str, ")`")
+    logits_shape_str = fmt_text("`(", train_batch_str, ", ", train_output_str, ")`")
+    w2_t_shape_str = fmt_text("`(", train_output_str, ", ", train_hidden_str, ")`")
+    input_t_shape_str = fmt_text("`(", train_input_str, ", ", train_batch_str, ")`")
+    w1_t_shape_str = fmt_text("`(", train_hidden_str, ", ", train_input_str, ")`")
 ```
 
-The network is a two-layer version of the MNIST digit classifier from @sec-neural-computation, with `{python} TrainingStepDims.train_input_str` inputs, `{python} TrainingStepDims.train_hidden_str` hidden units, and `{python} TrainingStepDims.train_output_str` outputs, trained at batch size `{python} TrainingStepDims.train_batch_str`. The example assumes trainable CUDA tensors `W1` and `W2` with shapes `(784, 128)` and `(128, 10)`, matching bias vectors `b1` and `b2`, and an optimizer already constructed over these parameters. The listing shows one iteration after that setup.
+The network is a two-layer version of the MNIST digit classifier from @sec-neural-computation, with `{python} TrainingStepDims.train_input_str` inputs, `{python} TrainingStepDims.train_hidden_str` hidden units, and `{python} TrainingStepDims.train_output_str` outputs, trained at batch size `{python} TrainingStepDims.train_batch_str`. The example assumes trainable CUDA tensors `W1` and `W2` with shapes `{python} TrainingStepDims.w1_shape_str` and `{python} TrainingStepDims.w2_shape_str`, matching bias vectors `b1` and `b2`, and an optimizer already constructed over these parameters. The listing shows one iteration after that setup.
 
 ::: {#lst-training-step-anatomy lst-cap="**Training Step Anatomy**: One minimal training iteration of a two-layer MLP exercises tensor allocation, kernel dispatch, autograd recording, gradient computation, and parameter updates."}
 
@@ -3978,7 +4099,7 @@ During the forward pass\index{Forward pass!kernel dispatch}, executing `h = torc
 1. Python dispatch\index{Python dispatch!overhead}: The Python interpreter invokes `torch.matmul`, which routes through PyTorch's C++ dispatcher to select the CUDA backend, incurring the Python-dispatch share of the per-operation overhead (about `{python} FusionSpeedup.python_dispatch_us_str` in this chapter's model) before issuing work to the device.
 2. Kernel selection\index{Kernel dispatch!BLAS kernel selection}: cuBLAS selects a GEMM kernel configured for dimensions `{python} TrainingStepDims.train_batch_str` $\times$ `{python} TrainingStepDims.train_input_str` $\times$ `{python} TrainingStepDims.train_hidden_str`, one that splits the matrix product into blocks sized to fit the accelerator's on-chip memory.
 3. Kernel launch: The host thread enqueues the launch descriptor into the GPU command stream, consuming driver launch latency while asynchronous execution allows host execution to proceed without blocking on completion.
-4. GPU execution: The streaming multiprocessors stream `W1` from HBM[^fn-hbm-capacity-constraint] through L2 cache into registers and the FP32 arithmetic units, evaluate the matrix product, and write the output activations back to HBM. Tensor Cores engage only when a reduced-precision matrix format is enabled, either a 16-bit data type or TF32 (TensorFloat-32, NVIDIA's 19-bit format pairing FP32 range with FP16 mantissa precision).
+4. GPU execution: The streaming multiprocessors stream `W1` from HBM[^fn-hbm-capacity-constraint] through L2 cache into registers and the FP32 arithmetic units, evaluate the matrix product, and write the output activations back to HBM. Tensor Cores engage only when a reduced-precision matrix format is enabled, either a 16-bit data type or TF32 (TensorFloat-32, NVIDIA's `{python} FrameworkPrecision.tf32_bits_str`-bit format pairing FP32 range with FP16 mantissa precision).
 5. Autograd recording: Concurrently on the host, PyTorch's autograd engine instantiates an `MmBackward` node on the dynamic tape, saving references to the device tensors needed for the requested gradients. Here the weight gradient requires `x`; no input gradient is requested.
 
 ```{python}
@@ -4133,11 +4254,11 @@ class TrainingStepCalc:
     train_value_bytes_str = fmt_count(TrainingStepDims.step.bytes_per_value.to(byte).magnitude, precision=0, commas=False, label="byte")  # 4 bytes
 ```
 
-The traffic model assumes FP32 values occupying `{python} TrainingStepCalc.train_value_bytes_str` each. For `x @ W1`, it counts one read of the input matrix with shape `(32, 784)`, one read of the weight matrix with shape `(784, 128)`, and one write of the result with shape `(32, 128)`. Multiplying each shape's dimensions, summing the three element counts, and multiplying by the element width gives the table's `{python} TrainingStepCalc.train_mm1_mem_mb_str`. The second matrix multiplication uses the same operand rule with its own shapes.
+The traffic model assumes FP32 values occupying `{python} TrainingStepCalc.train_value_bytes_str` each. For `x @ W1`, it counts one read of the input matrix with shape `{python} TrainingStepDims.input_shape_str`, one read of the weight matrix with shape `{python} TrainingStepDims.w1_shape_str`, and one write of the result with shape `{python} TrainingStepDims.hidden_shape_str`. Multiplying each shape's dimensions, summing the three element counts, and multiplying by the element width gives the table's `{python} TrainingStepCalc.train_mm1_mem_mb_str`. The second matrix multiplication uses the same operand rule with its own shapes.
 
-ReLU instead reads and writes each element of its `(32, 128)` tensor once, so its modeled traffic is twice that tensor's element count times `{python} TrainingStepCalc.train_value_bytes_str`, yielding `{python} TrainingStepCalc.train_relu_mem_kb_str`. These counts describe the modeled operator-buffer boundary. They assume full operand reuse within each matrix multiplication and exclude extra layout copies, workspace, and repeated tile loads; cached operands can also reduce actual HBM reads. Saving a reference for backward does not itself copy a tensor. A physical layout conversion, when required, adds its own read and write traffic to these counts.
+ReLU instead reads and writes each element of its `{python} TrainingStepDims.hidden_shape_str` tensor once, so its modeled traffic is twice that tensor's element count times `{python} TrainingStepCalc.train_value_bytes_str`, yielding `{python} TrainingStepCalc.train_relu_mem_kb_str`. These counts describe the modeled operator-buffer boundary. They assume full operand reuse within each matrix multiplication and exclude extra layout copies, workspace, and repeated tile loads; cached operands can also reduce actual HBM reads. Saving a reference for backward does not itself copy a tensor. A physical layout conversion, when required, adds its own read and write traffic to these counts.
 
-The backward products use the same read/read/write rule. The weight gradient `h.T @ dlogits` multiplies `(128, 32)` by `(32, 10)`; the hidden gradient `dlogits @ W2.T` multiplies `(32, 10)` by `(10, 128)`; and `x.T @ dz1` multiplies `(784, 32)` by `(32, 128)`. The first two each cost as much arithmetic as the second forward GEMM, while the third matches the first forward GEMM. No `(32, 128)` by `(128, 784)` product is needed because the raw input requests no gradient. The total dense matrix work is therefore `{python} TrainingStepCalc.train_dense_ratio_mult_str` the forward dense work. This applies the input-gradient exception derived in @sec-neural-computation-derivative-calculation-process-edaa to this two-layer network.
+The backward products use the same read/read/write rule. The weight gradient `h.T @ dlogits` multiplies `{python} TrainingStepDims.hidden_t_shape_str` by `{python} TrainingStepDims.logits_shape_str`; the hidden gradient `dlogits @ W2.T` multiplies `{python} TrainingStepDims.logits_shape_str` by `{python} TrainingStepDims.w2_t_shape_str`; and `x.T @ dz1` multiplies `{python} TrainingStepDims.input_t_shape_str` by `{python} TrainingStepDims.hidden_shape_str`. The first two each cost as much arithmetic as the second forward GEMM, while the third matches the first forward GEMM. No `{python} TrainingStepDims.hidden_shape_str` by `{python} TrainingStepDims.w1_t_shape_str` product is needed because the raw input requests no gradient. The total dense matrix work is therefore `{python} TrainingStepCalc.train_dense_ratio_mult_str` the forward dense work. This applies the input-gradient exception derived in @sec-neural-computation-derivative-calculation-process-edaa to this two-layer network.
 
 The forward cross-entropy model assigns one operation-equivalent each to exponentiation, accumulation, and normalization per logit, and counts the logit read and saved-score write. For the nonlinear backward work, the ReLU model reads the saved activation and upstream gradient and writes a masked gradient. The simplified combined cross-entropy model reads saved probabilities and integer labels, then subtracts the target and scales by the batch mean to write the logit gradient. Actual loss implementations may split these operations across kernels. The resulting estimates, collected in @tbl-training-step-roofline, make the arithmetic-intensity comparison reproducible without substituting for a measured memory-traffic profile.
 

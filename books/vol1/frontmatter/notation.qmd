@@ -45,9 +45,42 @@ The sentence has two possible readings:
 - Reducing **dataset size** (fewer training samples) can speed training but may reduce accuracy.
 - Reducing **data volume moved** (for example, through compression or quantization) can speed inference, with accuracy effects that depend on the technique and calibration.
 
+```{python}
+#| echo: false
+#| label: notation-weight-share
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ QUANTIZED WEIGHT BYTES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the notation conventions section on why the choices matter.
+# │
+# │ Goal:    Find the share of FP32 weight bytes moved with INT8.
+# │ Show:    The fraction in words.
+# │ How:     Divide the storage widths and reduce the ratio.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import BYTES_FP32, BYTES_INT8
+from mlsysim.fmt import MarkdownStr, check, fmt_word
+
+class WeightShare:
+    """Find the share of FP32 weight bytes moved with INT8."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    int8 = BYTES_INT8
+    fp32 = BYTES_FP32
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    share = (int8 / fp32).to("").magnitude
+    numerator, denominator = share.as_integer_ratio()
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((numerator, denominator) == (1, 4), "Prose: INT8 moves one quarter of the FP32 weight bytes")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    share_str = MarkdownStr(f"{fmt_word(numerator)} quarter")
+```
+
 With our notation, we can write precisely and eliminate this ambiguity so that each reading has its own symbol, and the data-volume reading above becomes a single, unambiguous statement:
 
-> *"For the same weights and access pattern, FP32-to-INT8 quantization cuts the raw weight bytes moved $(\DataVolume)$ to one quarter. Training set size $\DatasetSize$ stays the same."*
+> *"For the same weights and access pattern, FP32-to-INT8 quantization cuts the raw weight bytes moved $(\DataVolume)$ to `{python} WeightShare.share_str`. Training set size $\DatasetSize$ stays the same."*
 
 ### Subscripted variants {#sec-notation-conventions-subscripted-variants}
 
@@ -445,6 +478,66 @@ Statistical thresholds, workload fractions, and system constraints follow standa
 
 ## Units and Precision {#sec-notation-conventions-units-precision-fdaf .unlisted}
 
+```{python}
+#| echo: false
+#| label: notation-precision-widths
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ PRECISION WIDTHS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the notation conventions section on units and precision.
+# │
+# │ Goal:    Identify the width of each precision format.
+# │ Show:    Storage bytes or bit widths in the precision list.
+# │ How:     Read storage sizes and compute bit widths from MLSysIM layouts.
+# └─────────────────────────────────────────────────────────────────────────────
+import mlsysim
+from mlsysim.core.units import BYTES_FP64, FLOAT_FORMAT_BITS, FP4_FORMAT_BITS, float_format_width
+from mlsysim.fmt import check, fmt_int
+
+class PrecisionWidths:
+    """Identify the width of each precision format."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fp64_bytes = BYTES_FP64.to("byte").magnitude
+    tf32_layout = FLOAT_FORMAT_BITS["tf32"]
+    fp4_layout = FP4_FORMAT_BITS["e2m1"]
+    fp32_bytes = mlsysim.BYTES_FP32.to("byte").magnitude
+    fp16_bytes = mlsysim.BYTES_FP16.to("byte").magnitude
+    bf16_bytes = mlsysim.PRECISION_MAP['bf16'].to("byte").magnitude
+    fp8_bytes = mlsysim.PRECISION_MAP['fp8'].to("byte").magnitude
+    int8_bits = mlsysim.INT8_BITS
+    int8_bytes = mlsysim.BYTES_INT8.to("byte").magnitude
+    int4_bits = mlsysim.INT4_BITS
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    tf32_compute_bits = float_format_width(tf32_layout)
+    fp4_bits = float_format_width(fp4_layout)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(fp64_bytes == 8, "Prose: FP64 uses 8 bytes")
+    check(tf32_compute_bits == 19, "Prose: TF32 uses 19 bits")
+    check(fp4_bits == 4, "Prose: FP4 uses 4 bits")
+    check(fp32_bytes == 4, "Prose: FP32 uses 4 bytes")
+    check(fp16_bytes == 2, "Prose: FP16 uses 2 bytes")
+    check(bf16_bytes == 2, "Prose: BF16 uses 2 bytes")
+    check(fp8_bytes == 1, "Prose: FP8 uses 1 byte")
+    check(int8_bits == 8, "Prose: INT8 uses 8 bits")
+    check(int8_bytes == 1, "Prose: INT8 uses 1 byte")
+    check(int4_bits == 4, "Prose: INT4 uses 4 bits")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fp64_bytes_str = fmt_int(fp64_bytes)
+    tf32_compute_bits_str = fmt_int(tf32_compute_bits)
+    fp4_bits_str = fmt_int(fp4_bits)
+    fp32_bytes_str = fmt_int(fp32_bytes)
+    fp16_bytes_str = fmt_int(fp16_bytes)
+    bf16_bytes_str = fmt_int(bf16_bytes)
+    fp8_bytes_str = fmt_int(fp8_bytes)
+    int8_bits_str = fmt_int(int8_bits)
+    int8_bytes_str = fmt_int(int8_bytes)
+    int4_bits_str = fmt_int(int4_bits)
+```
+
 *   **Physical units**: This book uses SI (metric) units throughout, including meters, kilograms, seconds, watts, and °C, consistent with standard engineering and scientific practice. Where source data was originally reported in imperial units, the book converts to SI and notes the original values parenthetically. A space always separates the number from the unit (for example, 100 ms, 2 TB/s).
 *   **Data and memory**: This book uses **decimal SI prefixes only**: KB = $10^3$ bytes, MB = $10^6$, GB = $10^9$, TB = $10^{12}$. Binary-prefixed units do not appear in prose; model sizes, activation footprints, throughputs, and transfer volumes are reported in decimal units (for example, 2 TB/s, 102 MB). Hardware memory capacities retain the vendor's nameplate figure and label. Calculations requiring an exact byte count use the device's documented capacity.
 *   **Compute**: The notation distinguishes operation counts from rates. Total work uses FLOPs (for example, GFLOPs, TFLOPs), while throughput uses FLOP/s with decimal prefixes (for example, GFLOP/s, TFLOP/s).
@@ -455,15 +548,15 @@ Statistical thresholds, workload fractions, and system constraints follow standa
 *   **Latency percentiles**: Written p50, p95, and p99 in upright type, inside math as well as in prose.
 *   Currency: Dollar amounts use the dollar sign (`$`); unless otherwise noted, dollar-denominated costs are U.S. dollars (USD).
 *   **Precision**:
-    *   **FP64**: Double precision (8 bytes)
-    *   **FP32**: Single precision (4 bytes)
-    *   **TF32**: TensorFloat-32 (19-bit Tensor Core compute mode; inputs and storage remain FP32)
-    *   **FP16**: Half precision (2 bytes, standard range)
-    *   **BF16**: Brain float (2 bytes, wide dynamic range)
-    *   **FP8**: Quarter precision (1 byte, E4M3 or E5M2 format)
-    *   **FP4**: 4-bit floating-point format
-    *   **INT8**: 8-bit integer (1 byte)
-    *   **INT4**: 4-bit integer; lower integer precisions follow the same uppercase `INTn` pattern (for example, INT3, INT2)
+    *   **FP64**: Double precision (`{python} PrecisionWidths.fp64_bytes_str` bytes)
+    *   **FP32**: Single precision (`{python} PrecisionWidths.fp32_bytes_str` bytes)
+    *   **TF32**: TensorFloat-32 (`{python} PrecisionWidths.tf32_compute_bits_str`-bit Tensor Core compute mode; inputs and storage remain FP32)
+    *   **FP16**: Half precision (`{python} PrecisionWidths.fp16_bytes_str` bytes, standard range)
+    *   **BF16**: Brain float (`{python} PrecisionWidths.bf16_bytes_str` bytes, wide dynamic range)
+    *   **FP8**: Quarter precision (`{python} PrecisionWidths.fp8_bytes_str` byte, E4M3 or E5M2 format)
+    *   **FP4**: `{python} PrecisionWidths.fp4_bits_str`-bit floating-point format
+    *   **INT8**: `{python} PrecisionWidths.int8_bits_str`-bit integer (`{python} PrecisionWidths.int8_bytes_str` byte)
+    *   **INT4**: `{python} PrecisionWidths.int4_bits_str`-bit integer; lower integer precisions follow the same uppercase `INTn` pattern (for example, INT3, INT2)
 
 ## Quick Reference: Resolving Collisions {#sec-notation-conventions-quick-reference-resolving-collisions-a9cf .unlisted}
 

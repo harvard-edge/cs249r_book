@@ -494,8 +494,10 @@ The Evaluation row in @tbl-predeployment-assessment belongs to specification rat
 # │ How: Calculate total dataset size needed to capture a 1% minority subgroup.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+import math
+from statistics import NormalDist
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt, fmt_count, fmt_int, fmt_multiple, fmt_percent, fmt_pp
+from mlsysim.fmt import fmt_math, check, fmt, fmt_count, fmt_int, fmt_multiple, fmt_percent, fmt_pp
 
 class RepresentationStats:
     """
@@ -513,15 +515,23 @@ class RepresentationStats:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     random_total = budget.random_collection
     multiplier = budget.random_multiple
+    expected_z = NormalDist().inv_cdf((1 + confidence) / 2)
+    worst_case_margin = budget.z * (budget.variance / target_imgs) ** 0.5
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(multiplier == 100, "Multiplier should be 100.")
     check(round(random_total / 1_000_000) == 1, "Prose: random sample rounds to 1M")
     check(round(target_imgs / 1000) == 10, "Prose: stratified sample rounds to 10K")
     check(confidence == 0.95, "Prose: 1.96 is the two-sided 95% critical value")
-    check(round(100 * 1.96 * (0.25 / target_imgs) ** 0.5) == round(target_margin_pp), "Prose: worst-case margin rounds to the stated points")
+    check(math.isclose(budget.z, expected_z, rel_tol=1e-12), "Incorrect two-sided normal quantile")
+    check(budget.variance == 0.25, "Expected worst-case Bernoulli variance")
+    check(budget.half_width == 0.01, "Expected a one-percentage-point tolerance")
+    check(worst_case_margin <= budget.half_width, "Target sample exceeds the margin of error budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    critical_value_str = fmt(budget.z, precision=2, commas=False)
+    variance_str = fmt(budget.variance, precision=2, commas=False)
+    margin_math = fmt_math(rf"{critical_value_str}\sqrt{{{variance_str}/\SubgroupSampleSize}}")
     repr_target_images_str = fmt_count(target_imgs, label="image")
     repr_group_fraction_pct_str = fmt_percent(round(int(minority_fraction * 100)) / 100, precision=0, commas=False, style='prose')
     repr_target_margin_pp_str = fmt_pp(target_margin_pp, precision=0)
@@ -542,7 +552,7 @@ class RepresentationStats:
 
 :::: {#nbk-responsible-engr-statistics-representation .callout-notebook title="The statistics of representation"}
 
-**Problem**: An engineering team needs to verify that a Face ID model works for a minority group representing `{python} RepresentationStats.repr_group_fraction_pct_str` of the user base. The group's error rate must be known to within `{python} RepresentationStats.repr_target_margin_pp_str` at `{python} RepresentationStats.repr_confidence_pct_str` confidence. The binomial standard error behind the statistical confidence trap of @sec-benchmarking-statistical-methodological-issues-7aa5 is the square root of the error rate multiplied by one minus the error rate, divided by the number of images $\SubgroupSampleSize$, and it is largest at an error rate of 0.5, where that product reaches 0.25. A `{python} RepresentationStats.repr_confidence_pct_str` confidence interval extends 1.96 standard errors on each side. The worst-case margin of error on $\SubgroupSampleSize$ images is therefore $1.96\sqrt{0.25/\SubgroupSampleSize}$, which falls to `{python} RepresentationStats.repr_target_margin_pp_str` near $\SubgroupSampleSize$ = `{python} RepresentationStats.repr_target_images_str` for this group.
+**Problem**: An engineering team needs to verify that a Face ID model works for a minority group representing `{python} RepresentationStats.repr_group_fraction_pct_str` of the user base. The group's error rate must be known to within `{python} RepresentationStats.repr_target_margin_pp_str` at `{python} RepresentationStats.repr_confidence_pct_str` confidence. The binomial standard error behind the statistical confidence trap of @sec-benchmarking-statistical-methodological-issues-7aa5 is the square root of the error rate multiplied by one minus the error rate, divided by the number of images $\SubgroupSampleSize$, and it is largest at an error rate of 0.5, where that product reaches `{python} RepresentationStats.variance_str`. A `{python} RepresentationStats.repr_confidence_pct_str` confidence interval extends about `{python} RepresentationStats.critical_value_str` standard errors on each side. The worst-case margin of error on $\SubgroupSampleSize$ images is therefore approximately `{python} RepresentationStats.margin_math`, which falls to `{python} RepresentationStats.repr_target_margin_pp_str` near $\SubgroupSampleSize$ = `{python} RepresentationStats.repr_target_images_str` for this group.
 
 **Random sampling**\index{Random sampling!minority representation cost}: To get `{python} RepresentationStats.repr_target_images_str` of a `{python} RepresentationStats.repr_group_fraction_pct_str` group in expectation via independent random sampling, the team must collect and label:
 $\RandomSampleCollectionSize$ = `{python} RepresentationStats.repr_target_images_str` / `{python} RepresentationStats.repr_group_fraction_str` = `{python} RepresentationStats.repr_random_total_str`
@@ -1718,7 +1728,78 @@ Datasheets for datasets\index{Datasheets for datasets!training data documentatio
 
 ### Operate: Fairness as loop stability {#sec-responsible-engineering-monitoring-incident-response-54f4}
 
-A credit model that passes its 5-percentage-point fairness threshold and ships with a complete model card at launch can still breach that threshold six quarters later without a single code change, because every quarterly retraining learns only from the applicants the previous model approved. Release checks and documentation certify the system at one instant, before live traffic and closed-loop retraining shift its behavior over time.
+```{python}
+#| echo: false
+#| label: bias-feedback-loop-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ BIAS FEEDBACK LOOP OVER RETRAINING CYCLES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: "Fairness as loop stability" notebook in
+# │          @sec-responsible-engineering-monitoring-incident-response-54f4.
+# │
+# │ Goal:    Work principle pri-bias-feedback on the loan example: fit the
+# │          feedback factor from two audits and find when the threshold is crossed.
+# │ Show:    Fitted alpha 1.10, breach after 6 quarterly cycles at 5.3 pp,
+# │          unmitigated 30 pp gap growing to 43.9 pp in 4 cycles, and a
+# │          sampled-outcome loop (alpha 0.90) damping 3 pp to 1.6 pp.
+# │ How:     Delta(k) = Delta(0) * alpha^k; breach k = ceil(ln(threshold/Delta0)/ln(alpha)).
+# │
+# │ Note:    Reads LoanFairness.tpr_disparity from fairness-metrics-calc.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import fmt_int, fmt_word, fmt, fmt_pp, fmt_count, check
+
+class BiasFeedbackLoop:
+    """Loan-model disparity iterated over quarterly retraining cycles."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    loop = Scenarios.CreditServiceBiasFeedback
+    gate_pp = loop.gate  # release threshold used in the loan example
+    launch_gap_pp = loop.launch_gap  # scenario assumption: residual TPR gap after mitigation
+    next_audit_gap_pp = loop.next_audit_gap  # scenario assumption: gap at the next quarterly audit
+    alpha_sampled = loop.sampled_factor  # scenario assumption: fitted factor once outcomes of marginal denials are sampled
+    unmitigated_gap_pp = loop.unmitigated_gap  # pre-mitigation TPR gap from the worked example
+    horizon_cycles = loop.horizon_cycles  # one year of quarterly retraining
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    alpha_fb = loop.factor
+    breach_cycles = loop.breach_cycle
+    gap_at_breach_pp = loop.gap_at_breach
+    gap_before_breach_pp = loop.gap_at(breach_cycles - 1)
+    unmitigated_horizon_pp = loop.unmitigated_at_horizon
+    sampled_gap_pp = loop.sampled_gap_at_breach
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(alpha_fb - 1.10) < 1e-9, f"Fitted feedback factor should be 1.10, got {alpha_fb:.3f}.")
+    check(breach_cycles == 6, f"Threshold should be crossed on the sixth cycle, got {breach_cycles}.")
+    check(gap_before_breach_pp <= gate_pp < gap_at_breach_pp, "Breach cycle must be the first cycle above the gate.")
+    check(launch_gap_pp < gate_pp, "The mitigated model must pass the gate at launch.")
+    check(sampled_gap_pp < launch_gap_pp, "Outcome sampling (alpha < 1) should damp the gap.")
+    check(gate_pp == 5, "Prose: five-point release gate")
+    check(horizon_cycles == 4, "Prose: one year of quarterly retraining")
+    check(
+        abs(unmitigated_gap_pp - 100 * (Scenarios.CreditServiceTwoGroups.tpr('A') - Scenarios.CreditServiceTwoGroups.tpr('B'))) < 1e-9,
+        "Prose: original credit-service TPR gap",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    gate_number_str = fmt_int(gate_pp)
+    breach_cycles_word_str = fmt_word(breach_cycles)
+    horizon_years_word_str = fmt_word(horizon_cycles / 4)
+    gate_pp_str = fmt_pp(gate_pp, precision=0, attributive=True)
+    launch_gap_pp_str = fmt_pp(launch_gap_pp, precision=0)
+    next_audit_gap_pp_str = fmt_pp(next_audit_gap_pp, precision=1)
+    alpha_fb_str = fmt(alpha_fb, precision=2, commas=False)
+    alpha_sampled_str = fmt(alpha_sampled, precision=2, commas=False)
+    breach_cycles_str = fmt_count(breach_cycles, label="quarterly retraining cycle")
+    gap_at_breach_pp_str = fmt_pp(gap_at_breach_pp, precision=1)
+    unmitigated_gap_pp_str = fmt_pp(unmitigated_gap_pp, precision=0, attributive=True)
+    unmitigated_horizon_pp_str = fmt_pp(unmitigated_horizon_pp, precision=1)
+    horizon_cycles_str = fmt_count(horizon_cycles, label="cycle")
+    sampled_gap_pp_str = fmt_pp(sampled_gap_pp, precision=1)
+```
+
+A credit model that passes its `{python} BiasFeedbackLoop.gate_number_str`-percentage-point fairness threshold and ships with a complete model card at launch can still breach that threshold `{python} BiasFeedbackLoop.breach_cycles_word_str` quarters later without a single code change, because every quarterly retraining learns only from the applicants the previous model approved. Release checks and documentation certify the system at one instant, before live traffic and closed-loop retraining shift its behavior over time.
 
 Operating the service responsibly therefore requires the incident-response sequence that operations already runs (detection, assessment, mitigation, communication, and remediation) to treat a fairness violation or a slice-level regression as an incident in its own right\index{Incident response!ML system failures}. Operations must also verify each control before launch, including alert thresholds tested against historical replay, a rollback path exercised under load, and an on-call rotation with documented escalation, so that monitoring\index{Monitoring!responsible operations} and response exist before the model takes production traffic.
 
@@ -1726,7 +1807,7 @@ Operating the service responsibly therefore requires the incident-response seque
 ↩ The ML incident-response sequence of severity classification, detection, impact assessment, mitigation, and root-cause analysis is established in @sec-ml-operations-incident-response-ml-systems-c637.
 :::
 
-That six-quarter drift starts at the approval decision itself, because the decision determines which outcomes can be observed. @Fig-credit-censored-label-feedback distinguishes the routine repayment stream from a declared intervention that obtains additional observations.
+That `{python} BiasFeedbackLoop.breach_cycles_word_str`-quarter drift starts at the approval decision itself, because the decision determines which outcomes can be observed. @Fig-credit-censored-label-feedback distinguishes the routine repayment stream from a declared intervention that obtains additional observations.
 
 ::: {#fig-credit-censored-label-feedback fig-env="figure" fig-pos="htb" fig-cap="**Decisions Select the Labels Available for Retraining**: Routine repayment labels come from approved loans, so the current policy selects the evidence used by its successor. A denied loan supplies no repayment outcome. The separate intervention samples eligible marginal applicants, issues loans, and follows their actual repayment; recording the selection policy preserves the basis for later analysis. Sampling supplies evidence but does not guarantee fairness." fig-alt="Applicants pass through an approval policy to repayment labels and retraining, with a return arrow to the policy. A denial branch ends at a box marked repayment unobserved, not a negative label. A separate dashed path samples applicants, approves loans, and follows repayment before adding observed labels to retraining."}
 
@@ -1771,75 +1852,6 @@ The bias feedback model (principle \ref{pri-bias-feedback}) states that carry-ov
 ↩ Production monitoring architectures for performance stability and distribution drift are established in @sec-ml-operations-production-monitoring-5e1b.
 :::
 
-```{python}
-#| echo: false
-#| label: bias-feedback-loop-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ BIAS FEEDBACK LOOP OVER RETRAINING CYCLES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "Fairness as loop stability" notebook in
-# │          @sec-responsible-engineering-monitoring-incident-response-54f4.
-# │
-# │ Goal:    Work principle pri-bias-feedback on the loan example: fit the
-# │          feedback factor from two audits and find when the threshold is crossed.
-# │ Show:    Fitted alpha 1.10, breach after 6 quarterly cycles at 5.3 pp,
-# │          unmitigated 30 pp gap growing to 43.9 pp in 4 cycles, and a
-# │          sampled-outcome loop (alpha 0.90) damping 3 pp to 1.6 pp.
-# │ How:     Delta(k) = Delta(0) * alpha^k; breach k = ceil(ln(threshold/Delta0)/ln(alpha)).
-# │
-# │ Note:    Reads LoanFairness.tpr_disparity from fairness-metrics-calc.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.fmt import fmt, fmt_pp, fmt_count, check
-
-class BiasFeedbackLoop:
-    """Loan-model disparity iterated over quarterly retraining cycles."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    loop = Scenarios.CreditServiceBiasFeedback
-    gate_pp = loop.gate  # release threshold used in the loan example
-    launch_gap_pp = loop.launch_gap  # scenario assumption: residual TPR gap after mitigation
-    next_audit_gap_pp = loop.next_audit_gap  # scenario assumption: gap at the next quarterly audit
-    alpha_sampled = loop.sampled_factor  # scenario assumption: fitted factor once outcomes of marginal denials are sampled
-    unmitigated_gap_pp = loop.unmitigated_gap  # pre-mitigation TPR gap from the worked example
-    horizon_cycles = loop.horizon_cycles  # one year of quarterly retraining
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    alpha_fb = loop.factor
-    breach_cycles = loop.breach_cycle
-    gap_at_breach_pp = loop.gap_at_breach
-    gap_before_breach_pp = loop.gap_at(breach_cycles - 1)
-    unmitigated_horizon_pp = loop.unmitigated_at_horizon
-    sampled_gap_pp = loop.sampled_gap_at_breach
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(alpha_fb - 1.10) < 1e-9, f"Fitted feedback factor should be 1.10, got {alpha_fb:.3f}.")
-    # Also pins "six quarters later" in the section's opening paragraph, above this cell.
-    check(breach_cycles == 6, f"Threshold should be crossed on the sixth cycle, got {breach_cycles}.")
-    check(gap_before_breach_pp <= gate_pp < gap_at_breach_pp, "Breach cycle must be the first cycle above the gate.")
-    check(launch_gap_pp < gate_pp, "The mitigated model must pass the gate at launch.")
-    check(sampled_gap_pp < launch_gap_pp, "Outcome sampling (alpha < 1) should damp the gap.")
-    check(gate_pp == 5, "Prose: five-point release gate")
-    check(horizon_cycles == 4, "Prose: one year of quarterly retraining")
-    check(
-        abs(unmitigated_gap_pp - 100 * (Scenarios.CreditServiceTwoGroups.tpr('A') - Scenarios.CreditServiceTwoGroups.tpr('B'))) < 1e-9,
-        "Prose: original credit-service TPR gap",
-    )
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    gate_pp_str = fmt_pp(gate_pp, precision=0, attributive=True)
-    launch_gap_pp_str = fmt_pp(launch_gap_pp, precision=0)
-    next_audit_gap_pp_str = fmt_pp(next_audit_gap_pp, precision=1)
-    alpha_fb_str = fmt(alpha_fb, precision=2, commas=False)
-    alpha_sampled_str = fmt(alpha_sampled, precision=2, commas=False)
-    breach_cycles_str = fmt_count(breach_cycles, label="quarterly retraining cycle")
-    gap_at_breach_pp_str = fmt_pp(gap_at_breach_pp, precision=1)
-    unmitigated_gap_pp_str = fmt_pp(unmitigated_gap_pp, precision=0, attributive=True)
-    unmitigated_horizon_pp_str = fmt_pp(unmitigated_horizon_pp, precision=1)
-    horizon_cycles_str = fmt_count(horizon_cycles, label="cycle")
-    sampled_gap_pp_str = fmt_pp(sampled_gap_pp, precision=1)
-```
-
 ::: {#nbk-responsible-engr-fairness-loop-stability .callout-notebook title="Fairness as loop stability"}
 
 **Problem**: After mitigation, the credit service from @sec-responsible-engineering-worked-example-fairness-analysis-loan-approval-2c72 ships with a residual TPR gap of `{python} BiasFeedbackLoop.launch_gap_pp_str`, inside the scenario's `{python} BiasFeedbackLoop.gate_pp_str` release threshold. Denied applicants generate no repayment labels in the routine training stream, so each quarterly retraining learns from a population the previous model selected. For this illustration, an independent audit sample observes repayment across both groups, including applicants the production policy denied; without such evidence or a justified correction for missing outcomes, the TPR gap over all qualified applicants could not be measured directly. The next quarterly audit measures a gap of `{python} BiasFeedbackLoop.next_audit_gap_pp_str`. If the locally fitted growth factor persisted, when would the gap breach the release threshold?
@@ -1848,7 +1860,7 @@ class BiasFeedbackLoop:
 
 1.  **Fit the feedback factor**: $\BiasFeedbackFactor= \GroupDisparity(1)/\GroupDisparity(0) =$ `{python} BiasFeedbackLoop.alpha_fb_str` (a dimensionless multiplier fitted over one quarterly retraining interval).
 2.  **Time to breach under the fitted model**: The projected gap $\GroupDisparity(0)\,\BiasFeedbackFactor^{\FeedbackIntervalCount}$ exceeds the release threshold once $\FeedbackIntervalCount> \ln(\text{threshold}/\GroupDisparity(0)) / \ln \BiasFeedbackFactor$. The model projects a breach after `{python} BiasFeedbackLoop.breach_cycles_str`, when the gap reaches `{python} BiasFeedbackLoop.gap_at_breach_pp_str`.
-3.  **Without mitigation**: The same factor would grow the original `{python} BiasFeedbackLoop.unmitigated_gap_pp_str` gap to `{python} BiasFeedbackLoop.unmitigated_horizon_pp_str` within `{python} BiasFeedbackLoop.horizon_cycles_str`, one year of retraining.
+3.  **Without mitigation**: The same factor would grow the original `{python} BiasFeedbackLoop.unmitigated_gap_pp_str` gap to `{python} BiasFeedbackLoop.unmitigated_horizon_pp_str` within `{python} BiasFeedbackLoop.horizon_cycles_str`, `{python} BiasFeedbackLoop.horizon_years_word_str` year of retraining.
 4.  **Changing the loop**: If the team approves a small randomized sample of marginal applicants and observes their repayment, the loop again sees outcomes it previously censored, so retraining learns from the observed outcomes of applicants the old policy had been rejecting instead of reinforcing that policy's errors. If the refitted factor falls to `{python} BiasFeedbackLoop.alpha_sampled_str`, the same launch gap decays to `{python} BiasFeedbackLoop.sampled_gap_pp_str` over the `{python} BiasFeedbackLoop.breach_cycles_str` that would otherwise lead to a breach.
 
 **Systems insight**: A release threshold met at launch is a statement about $\FeedbackIntervalCount= 0$. Under feedback, fairness is a stability property of the retraining loop. The projected breach time motivates a shorter audit interval, but two observations do not validate future dynamics. An intervention can change $\BiasFeedbackFactor$ (through what data the loop collects) as well as $\GroupDisparity(0)$. The fitted factor is a local model; it must be refitted at every audit because intervention, saturation, or a shifting applicant pool changes the dynamics.
@@ -2182,7 +2194,7 @@ Fitting the envelope is necessary but not sufficient. A keyword detector does no
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
-from mlsysim.fmt import fmt, fmt_count, fmt_usd, fmt_time, fmt_int, fmt_ratio, check
+from mlsysim.fmt import fmt_word, fmt, fmt_count, fmt_usd, fmt_time, fmt_int, fmt_ratio, check
 from mlsysim import Scenarios
 from mlsysim.core.units import hour, USD
 
@@ -2226,6 +2238,10 @@ class InferenceCostCalc:
     check(recs_per_user_count == Scenarios.RecommenderExplorationExposure.slots_per_user, "Prose: same slots as exposure analysis")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    years_word_str = fmt_word(tco.years)
+    years_title_str = fmt_word(tco.years, capitalize=True)
+    years_str = fmt_int(tco.years)
+    cycles_word_str = fmt_word(tco.cycles)
     data_prep_usd_str = fmt_usd(data_prep_cost, precision=0, commas=True)
     hyperparam_usd_str = fmt_usd(hyperparam_cost, precision=0, commas=True)
     train_cost_usd_str = fmt_usd(train_cost, precision=0, commas=True)
@@ -2266,13 +2282,13 @@ Walking the DLRM service's numbers for its `{python} InferenceCostCalc.users_dai
 
 Recurring inference dwarfs that figure because the `{python} InferenceCostCalc.users_daily_m_str` daily users and `{python} InferenceCostCalc.recs_per_user_str` ranked items per user from the exposure-feedback analysis require `{python} InferenceCostCalc.inferences_m_str` inferences every day. Treating `{python} InferenceCostCalc.inference_ms_str` per inference as unbatched, non-overlapped dedicated GPU service demand yields approximately `{python} InferenceCostCalc.gpus_str` running continuously. At `{python} InferenceCostCalc.gpu_inf_rate_usd_str`, the scenario's annual GPU cost reaches `{python} InferenceCostCalc.annual_inf_usd_str`. That rate sits below the `{python} InferenceCostCalc.gpu_rate_input_usd_per_hr_str` the training runs pay because an always-on fleet is bought as continuously reserved capacity rather than on demand.
 
-Over a three-year operational period, twelve quarterly training cycles, the first included, produce training costs of approximately `{python} InferenceCostCalc.lifecycle_train_usd_str`, while inference costs over the same period total `{python} InferenceCostCalc.lifecycle_inf_usd_str`. The resulting `{python} InferenceCostCalc.ratio_str`:1 ratio is specific to these assumptions, but it dictates where optimization effort yields the highest return: inference latency and serving efficiency.
+Over a `{python} InferenceCostCalc.years_word_str`-year operational period, `{python} InferenceCostCalc.cycles_word_str` quarterly training cycles, the first included, produce training costs of approximately `{python} InferenceCostCalc.lifecycle_train_usd_str`, while inference costs over the same period total `{python} InferenceCostCalc.lifecycle_inf_usd_str`. The resulting `{python} InferenceCostCalc.ratio_str`:1 ratio is specific to these assumptions, but it dictates where optimization effort yields the highest return: inference latency and serving efficiency.
 
 ::: {.column-margin .margin-pointer}
 ↩ Cost per inference, the serving cost that capacity planning divides among requests, is established in @sec-model-serving-cost-per-inference-27fc.
 :::
 
-Because serving dominates that three-year total, per-query optimization\index{Optimization!inference, per-query cost} becomes the primary lever when a fleet serves billions of requests. Shaving a fifth off per-query accelerator service demand can shrink the required hardware when other workload assumptions remain fixed. Model compression through quantization and pruning achieves such reductions when it lowers measured service demand without unacceptable quality loss, while hardware selection among CPUs, GPUs, and Tensor Processing Units\index{TPU} changes both dollar cost and carbon footprint in workload- and deployment-dependent ways.
+Because serving dominates that `{python} InferenceCostCalc.years_word_str`-year total, per-query optimization\index{Optimization!inference, per-query cost} becomes the primary lever when a fleet serves billions of requests. Shaving a fifth off per-query accelerator service demand can shrink the required hardware when other workload assumptions remain fixed. Model compression through quantization and pruning achieves such reductions when it lowers measured service demand without unacceptable quality loss, while hardware selection among CPUs, GPUs, and Tensor Processing Units\index{TPU} changes both dollar cost and carbon footprint in workload- and deployment-dependent ways.
 
 The third term of lifecycle TCO\index{Total cost of ownership!operational costs} is operations, which covers monitoring, maintenance, on-call engineering, and incident response. Unlike the accelerator bills of training and serving, operational expense scales with system complexity, alert volume, and the rate of distribution shift, so compute-only estimates understate the cost of keeping a model in production.
 
@@ -2280,7 +2296,7 @@ Training, inference, and operations all draw on resources that, once consumed by
 
 #### Accounting for cost and carbon {#sec-responsible-engineering-tco-calculation-methodology-7cb0}
 
-Converting the same scenario into carbon requires measured or estimated energy use, facility overhead, and applicable grid carbon intensity\index{Carbon footprint!energy to emissions conversion}. The three-year accounting keeps the walk-through's traffic, service demand, and training budget and adds the operations work that the walk-through left unquantified. Training recurs with each retraining cycle, inference recurs with every request, and operations accumulate through telemetry, incident response, and on-call engineering, counted in full-time equivalents (FTE), where one FTE is one engineer working full time. Napkin math \ref{nbk-responsible-engr-carbon-cost-compute} derives the conversion factor that turns every training and inference accelerator-hour into modeled carbon emissions.
+Converting the same scenario into carbon requires measured or estimated energy use, facility overhead, and applicable grid carbon intensity\index{Carbon footprint!energy to emissions conversion}. The `{python} InferenceCostCalc.years_word_str`-year accounting keeps the walk-through's traffic, service demand, and training budget and adds the operations work that the walk-through left unquantified. Training recurs with each retraining cycle, inference recurs with every request, and operations accumulate through telemetry, incident response, and on-call engineering, counted in full-time equivalents (FTE), where one FTE is one engineer working full time. Napkin math \ref{nbk-responsible-engr-carbon-cost-compute} derives the conversion factor that turns every training and inference accelerator-hour into modeled carbon emissions.
 
 ```{python}
 #| echo: false
@@ -2522,16 +2538,16 @@ class TCOSummary:
     carbon_train_mult_str = fmt_multiple(round(carbon_train_ratio), precision=0, commas=False)
 ```
 
-In @tbl-tco-summary, inference accounts for `{python} TCOCalc.p_inf_pct_str` of the three-year cost, operations for `{python} TCOCalc.p_ops_pct_str`, and training for only `{python} TCOCalc.p_train_pct_str`. Those proportions turn efficiency from a tuning preference into a responsibility check, because small serving-path reductions compound across every request the fleet handles. The same split decides which reduction saves more. Inference costs `{python} TCOSummary.inf_train_ratio_str` times as much as training over the three years, so a `{python} TCOSummary.quant_reduction_pct_str` cut in per-query serving demand saves far more than a `{python} TCOSummary.training_time_reduction_pct_str` cut in total training cost. Shortening only the final run would not deliver that training cut, because data preparation and hyperparameter search are untouched.
+In @tbl-tco-summary, inference accounts for `{python} TCOCalc.p_inf_pct_str` of the `{python} InferenceCostCalc.years_word_str`-year cost, operations for `{python} TCOCalc.p_ops_pct_str`, and training for only `{python} TCOCalc.p_train_pct_str`. Those proportions turn efficiency from a tuning preference into a responsibility check, because small serving-path reductions compound across every request the fleet handles. The same split decides which reduction saves more. Inference costs `{python} TCOSummary.inf_train_ratio_str` times as much as training over the three years, so a `{python} TCOSummary.quant_reduction_pct_str` cut in per-query serving demand saves far more than a `{python} TCOSummary.training_time_reduction_pct_str` cut in total training cost. Shortening only the final run would not deliver that training cut, because data preparation and hyperparameter search are untouched.
 
-| **Category**   | **Basis**                      |             **3-Year Cost**              |               **Share**                |               **Modeled Accelerator Carbon**               |
-|:---------------|:-------------------------------|:----------------------------------------:|:--------------------------------------:|:----------------------------------------------------------:|
-| **Training**   | `{python} TCOCalc.t_basis_str` |   `{python} TCOCalc.t_total_k_usd_str`   | `{python} TCOCalc.p_train_pct_tbl_str` |          `{python} TCOCalc.t_total_carbon_t_str`           |
-| **Inference**  | `{python} TCOCalc.i_basis_str` |    `{python} TCOCalc.i_total_usd_str`    |  `{python} TCOCalc.p_inf_pct_tbl_str`  |             `{python} TCOCalc.i_carbon_t_str`              |
-| **Operations** | `{python} TCOCalc.o_basis_str` |    `{python} TCOCalc.o_total_usd_str`    |  `{python} TCOCalc.p_ops_pct_tbl_str`  |                       Not estimated                        |
-| **Total TCO**  |                                | **`{python} TCOCalc.total_tco_usd_str`** | **`{python} TCOCalc.p_total_pct_str`** | **`{python} TCOCalc.total_carbon_t_str` modeled subtotal** |
+| **Category**   | **Basis**                      | **`{python} InferenceCostCalc.years_str`-Year Cost** |               **Share**                |               **Modeled Accelerator Carbon**               |
+|:---------------|:-------------------------------|:----------------------------------------------------:|:--------------------------------------:|:----------------------------------------------------------:|
+| **Training**   | `{python} TCOCalc.t_basis_str` |         `{python} TCOCalc.t_total_k_usd_str`         | `{python} TCOCalc.p_train_pct_tbl_str` |          `{python} TCOCalc.t_total_carbon_t_str`           |
+| **Inference**  | `{python} TCOCalc.i_basis_str` |          `{python} TCOCalc.i_total_usd_str`          |  `{python} TCOCalc.p_inf_pct_tbl_str`  |             `{python} TCOCalc.i_carbon_t_str`              |
+| **Operations** | `{python} TCOCalc.o_basis_str` |          `{python} TCOCalc.o_total_usd_str`          |  `{python} TCOCalc.p_ops_pct_tbl_str`  |                       Not estimated                        |
+| **Total TCO**  |                                |       **`{python} TCOCalc.total_tco_usd_str`**       | **`{python} TCOCalc.p_total_pct_str`** | **`{python} TCOCalc.total_carbon_t_str` modeled subtotal** |
 
-: **Three-Year Cost and Carbon of the DLRM Ranking Service**: Training repeats data preparation, hyperparameter search, and final training at `{python} TCOCalc.train_gpu_rate_usd_per_hr_str` for every cycle; inference converts daily requests into accelerator-hours under an unbatched, non-overlapped service model, which real batching and utilization change; operations cover monitoring, 0.5 FTE of on-call engineering, and incident response. The inference-to-training cost ratio is `{python} TCOSummary.inf_train_ratio_str`:1, and a `{python} TCOSummary.quant_reduction_pct_str` reduction in per-query accelerator demand saves about `{python} TCOSummary.quant_savings_usd_str` and `{python} TCOSummary.quant_carbon_tonnes_str` of modeled accelerator CO~2~ under the same assumptions. The carbon column excludes operations, facility overhead, and embodied impacts. {#tbl-tco-summary tbl-colwidths="[13,33,16,12,26]"}
+: **`{python} InferenceCostCalc.years_title_str`-Year Cost and Carbon of the DLRM Ranking Service**: Training repeats data preparation, hyperparameter search, and final training at `{python} TCOCalc.train_gpu_rate_usd_per_hr_str` for every cycle; inference converts daily requests into accelerator-hours under an unbatched, non-overlapped service model, which real batching and utilization change; operations cover monitoring, 0.5 FTE of on-call engineering, and incident response. The inference-to-training cost ratio is `{python} TCOSummary.inf_train_ratio_str`:1, and a `{python} TCOSummary.quant_reduction_pct_str` reduction in per-query accelerator demand saves about `{python} TCOSummary.quant_savings_usd_str` and `{python} TCOSummary.quant_carbon_tonnes_str` of modeled accelerator CO~2~ under the same assumptions. The carbon column excludes operations, facility overhead, and embodied impacts. {#tbl-tco-summary tbl-colwidths="[13,33,16,12,26]"}
 
 ### Environmental impact {#sec-responsible-engineering-environmental-impact-0292}
 
@@ -2616,14 +2632,6 @@ Take the single-server serving comparison from @sec-hardware-acceleration: at `{
 
 Pareto analysis applies to fairness, latency, and carbon alike, and the first question is always whether the current design lies on the frontier, because a dominated design can improve several objectives at once. *Responsible engineering extends the constrained optimization problem this book has been teaching to objectives that include societal impact alongside throughput and latency.*
 
-Training carbon still matters at frontier scale, even though serving dominates a high-traffic service such as DLRM, because a single frontier run is large enough to count on its own. A scale calculation for training a large foundation model shows how large that term can be. Under the grid assumption of napkin math \ref{nbk-responsible-engr-carbon-cost-scale}, one such run exceeds a hundred passenger-car years of emissions (see the margin).
-
-::: {.column-margin}
-![](images/svg/vol1_responsible_engr_margin_003.svg){width="100%" fig-alt="Two bars: one passenger-car year as a thin sliver beside a training-run bar more than 100 times longer."}
-
-*This training scenario exceeds 100 passenger-car years of emissions.*
-:::
-
 ```{python}
 #| echo: false
 #| label: carbon-scale-calc
@@ -2638,6 +2646,7 @@ Training carbon still matters at frontier scale, even though serving dominates a
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 
+import math
 from mlsysim.fmt import fmt, fmt_carbon_intensity, fmt_count, fmt_emissions, fmt_energy, fmt_int, check, fmt_qty_int
 from mlsysim.core.units import THOUSAND
 from mlsysim.core.units import MWh, kWh, gram, kg, metric_ton
@@ -2657,12 +2666,15 @@ class CarbonScaleCalc:
     total_emissions = run.carbon.to(kg)
     cars_equivalent = run.comparisons
     one_pct_cars_equivalent = cars_equivalent * 0.01
+    car_years_floor = 10 ** math.floor(math.log10(cars_equivalent))
+    intensity_change_pct = 100 * abs((carbon_intensity / CarbonFactor.carbon_intensity).to("").magnitude - 1)
+    intensity_bound = 10 ** math.ceil(math.log10(intensity_change_pct))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_emissions > 500 * metric_ton, "GPT-3-scale training should exceed 500 metric tons CO2e.")
     # Guards "consumes more than a thousand megawatt-hours" in the Green AI paragraph (a lower bound, so not a pin).
     check(train_energy.to(MWh).magnitude > 1000, "GPT-3-scale training energy no longer exceeds a thousand MWh.")
-    # Pins "exceeds a hundred passenger-car years" (prose and margin caption just above this cell).
+    check(intensity_change_pct < intensity_bound == 10, "Prose: grid intensity changes the result by less than ten percent")
     check(100 < cars_equivalent < 200, f"Passenger-car equivalent ({cars_equivalent:.0f}) no longer reads as 'exceeds a hundred'.")
     check(one_pct_cars_equivalent > 1, "A one percent energy reduction should exceed one car-year in this scenario.")
     check(carbon_intensity > 0.4 * kg / kWh, "Prose: above the rounded grid baseline")
@@ -2670,6 +2682,8 @@ class CarbonScaleCalc:
     check(train_energy.to(kWh) == train_energy_kwh_q, "Prose: facility energy conversion counts PUE once")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    car_years_floor_str = fmt_int(car_years_floor)
+    intensity_bound_str = fmt_int(intensity_bound)
     train_energy_mwh_str = fmt_energy(train_energy, unit=MWh, precision=0, commas=True)
     train_energy_kwh_str = fmt_energy(train_energy_kwh_q, unit=kWh, precision=0, commas=True)
     carbon_intensity_g_kwh_str = fmt_carbon_intensity(carbon_intensity, unit=gram / kWh, precision=0, commas=False)
@@ -2681,6 +2695,14 @@ class CarbonScaleCalc:
     car_annual_tons_str = fmt_emissions(car_annual_emissions, unit=metric_ton, precision=1, commas=False)
 ```
 
+Training carbon still matters at frontier scale, even though serving dominates a high-traffic service such as DLRM, because a single frontier run is large enough to count on its own. A scale calculation for training a large foundation model shows how large that term can be. Under the grid assumption of napkin math \ref{nbk-responsible-engr-carbon-cost-scale}, one such run exceeds a hundred passenger-car years of emissions (see the margin).
+
+::: {.column-margin}
+![](images/svg/vol1_responsible_engr_margin_003.svg){width="100%" fig-alt="Two bars: one passenger-car year as a thin sliver beside a training-run bar more than 100 times longer."}
+
+*This training scenario exceeds `{python} CarbonScaleCalc.car_years_floor_str` passenger-car years of emissions.*
+:::
+
 :::: {#nbk-responsible-engr-carbon-cost-scale .callout-notebook title="The carbon cost of scale"}
 
 **Problem**: A foundation model is being trained at the scale of GPT-3\index{GPT-3}, consuming `{python} CarbonScaleCalc.train_energy_mwh_str` of PUE-inclusive facility electricity [@patterson2021carbon]. What is the operational carbon impact under the stated grid-intensity assumption?
@@ -2688,15 +2710,13 @@ class CarbonScaleCalc:
 **Math**:
 
 1.  **Energy consumption**: `{python} CarbonScaleCalc.train_energy_mwh_str` = `{python} CarbonScaleCalc.train_energy_kwh_str`.
-2.  **Carbon intensity**\index{Carbon intensity!US grid average}: This scenario uses $\approx$ `{python} CarbonScaleCalc.carbon_intensity_g_kwh_str` CO~2~ (`{python} CarbonScaleCalc.carbon_intensity_str`) [@patterson2021carbon], a US grid-average figure slightly above the rounded `{python} CarbonFactor.carbon_intensity_str` baseline of the cost accounting. Each calculation states its own grid assumption, and the difference changes the result by less than 10 percent.
+2.  **Carbon intensity**\index{Carbon intensity!US grid average}: This scenario uses $\approx$ `{python} CarbonScaleCalc.carbon_intensity_g_kwh_str` CO~2~ (`{python} CarbonScaleCalc.carbon_intensity_str`) [@patterson2021carbon], a US grid-average figure slightly above the rounded `{python} CarbonFactor.carbon_intensity_str` baseline of the cost accounting. Each calculation states its own grid assumption, and the difference changes the result by less than `{python} CarbonScaleCalc.intensity_bound_str` percent.
 3.  **Total emissions**: `{python} CarbonScaleCalc.train_energy_kwh_str` $\times$ `{python} CarbonScaleCalc.carbon_intensity_str` = `{python} CarbonScaleCalc.total_emissions_kg_str` CO~2~ (`{python} CarbonScaleCalc.total_emissions_tons_str`).
 4.  **Comparison**: The scenario assumes `{python} CarbonScaleCalc.car_annual_tons_str` CO~2~ per passenger-car year. This per-year basis differs from the lifetime-car basis of the 2019 five-car estimate, so the two car comparisons are not directly comparable.
 
 **Systems insight**: Under this training-energy scenario, the operational emissions equal the assumed annual emissions of `{python} CarbonScaleCalc.cars_eq_str` passenger cars. A 1 percent reduction in total training energy under the same grid mix would remove the equivalent of about `{python} CarbonScaleCalc.one_percent_improvement_cars_str` taken off the road for a year.
 
 ::::
-
-The same energy-to-carbon link turns training utilization into an environmental lever on a single multi-GPU server. Because accelerators draw most of their power whenever a job holds them, doubling sustained hardware utilization $\EfficiencyHw$ at constant node power halves both execution time $\TrainingTime$ and total training electricity $\TotalEnergy$. Napkin math \ref{nbk-responsible-engr-training-carbon-efficiency} works that utilization dividend on a single eight-H100 node.
 
 ```{python}
 #| echo: false
@@ -2719,6 +2739,7 @@ from mlsysim import Hardware, Infrastructure, Literature, Models, Systems
 from mlsysim import BILLION, HOURS_PER_DAY, SEC_PER_HOUR
 from mlsysim.core.units import param, flop, TFLOP, watt, second, hour, kWh, kilogram, metric_ton
 from mlsysim.fmt import (
+    fmt_word,
     check,
     fmt,
     fmt_count,
@@ -2768,6 +2789,7 @@ class TrainingCarbonEfficiency:
     check(2 * sustained_flops <= Hardware.Cloud.H100.compute.peak_flops, "Prose: doubling sustained throughput cannot exceed peak")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    accelerators_word_str = fmt_word(num_gpus)
     params_b_str = fmt_count(params, scale='B', commas=False, scale_style='word')
     tokens_str = fmt_count(tokens, scale='B', commas=False, scale_style='word')
     flops_mantissa_str = fmt(_flops_mantissa, precision=1, commas=False)
@@ -2790,9 +2812,11 @@ class TrainingCarbonEfficiency:
     household_months_str = fmt_time(household_months, 'month', precision=1, commas=False, style='word')
 ```
 
+The same energy-to-carbon link turns training utilization into an environmental lever on a single multi-GPU server. Because accelerators draw most of their power whenever a job holds them, doubling sustained hardware utilization $\EfficiencyHw$ at constant node power halves both execution time $\TrainingTime$ and total training electricity $\TotalEnergy$. Napkin math \ref{nbk-responsible-engr-training-carbon-efficiency} works that utilization dividend on a single `{python} TrainingCarbonEfficiency.accelerators_word_str`-H100 node.
+
 ::: {#nbk-responsible-engr-training-carbon-efficiency .callout-notebook title="The utilization dividend in training carbon"}
 
-**Context**: On a single eight-accelerator server, training energy equals node power multiplied by training time:
+**Context**: On a single `{python} TrainingCarbonEfficiency.accelerators_word_str`-accelerator server, training energy equals node power multiplied by training time:
 
 1.  **Workload**: Continued pretraining of a `{python} TrainingCarbonEfficiency.params_b_str`-parameter model for `{python} TrainingCarbonEfficiency.tokens_str` tokens.
 2.  **Compute**: $\Operations \approx$ `{python} TrainingCarbonEfficiency.flops_eqn_str`.
@@ -2816,7 +2840,7 @@ Total cost of ownership and lifecycle carbon accounting reveal where responsible
 
 :::
 
-Pricing compute in kilowatt-hours, tonnes of CO~2~, and three-year operating dollars places resource consumption alongside fairness and explainability as a measurable boundary of the system. Specification, measurement, documentation, operation, and resource accounting together define what a responsible system must satisfy, yet none of those internal bounds proves itself to a user, auditor, or regulator when a dispute arises.
+Pricing compute in kilowatt-hours, tonnes of CO~2~, and `{python} InferenceCostCalc.years_word_str`-year operating dollars places resource consumption alongside fairness and explainability as a measurable boundary of the system. Specification, measurement, documentation, operation, and resource accounting together define what a responsible system must satisfy, yet none of those internal bounds proves itself to a user, auditor, or regulator when a dispute arises.
 
 ## Data Governance and Compliance {#sec-responsible-engineering-data-governance-compliance-bd1a}
 
@@ -3633,7 +3657,7 @@ class FairnessPitfallAnchor:
 
 **Pitfall**: *Relying on aggregate metrics to assess fairness.*
 
-Engineers assume high overall accuracy indicates the system works well for all users. The flaw of averages (@sec-responsible-engineering-testing-across-populations-9f20) shows why this intuition fails, because aggregate metrics can conceal large subgroup disparities. The credit-service analysis in @sec-responsible-engineering-worked-example-fairness-analysis-loan-approval-2c72 showed a `{python} FairnessPitfallAnchor.tpr_disparity_str` TPR gap, with qualified minority applicants rejected at `{python} FairnessPitfallAnchor.fnr_ratio_mult_str` the majority-group rate. These disparities can persist undetected when standard monitoring tracks only aggregates. Production systems require disaggregated evaluation with application-specific thresholds, such as the 5-percentage-point TPR threshold used for the credit service.
+Engineers assume high overall accuracy indicates the system works well for all users. The flaw of averages (@sec-responsible-engineering-testing-across-populations-9f20) shows why this intuition fails, because aggregate metrics can conceal large subgroup disparities. The credit-service analysis in @sec-responsible-engineering-worked-example-fairness-analysis-loan-approval-2c72 showed a `{python} FairnessPitfallAnchor.tpr_disparity_str` TPR gap, with qualified minority applicants rejected at `{python} FairnessPitfallAnchor.fnr_ratio_mult_str` the majority-group rate. These disparities can persist undetected when standard monitoring tracks only aggregates. Production systems require disaggregated evaluation with application-specific thresholds, such as the `{python} BiasFeedbackLoop.gate_number_str`-percentage-point TPR threshold used for the credit service.
 
 :::
 

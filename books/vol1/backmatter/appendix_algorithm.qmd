@@ -93,14 +93,15 @@ Evaluating those dot products across every query-key pair at once, or projecting
 from mlsysim import *
 from mlsysim.core.units import *
 
-from mlsysim.fmt import fmt_int, fmt, check, fmt_arithmetic_intensity, fmt_display_math
+from mlsysim.fmt import fmt_int, fmt, check, fmt_arithmetic_intensity, fmt_display_math, fmt_math
 
 class GemmIntensityExample:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_small = 64
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    bytes_fp16 = int(BYTES_FP16.to(byte).magnitude)
+    bytes_fp16 = BYTES_FP16.to(byte).magnitude
+    read_modify_divisor = (3 + 1) * bytes_fp16 / 2
     small_intensity = n_small / 3
     h100_ridge = int(
         Hardware.Cloud.H100.compute.peak_flops.to(TFLOPs / second).magnitude / Hardware.Cloud.H100.memory.bandwidth.to(TB / second).magnitude
@@ -110,9 +111,11 @@ class GemmIntensityExample:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(h100_ridge > 150, f"H100 ridge point ({h100_ridge}) unexpectedly low.")
     check(small_intensity < h100_ridge / 2, "Prose: well below the H100 ridge")
+    check(read_modify_divisor == 4, "Prose: reading the old output reduces FP16 intensity to N/4")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bytes_fp16_value_str = fmt_int(bytes_fp16, commas=False)
+    read_modify_math = fmt_math(rf"\SquareGemmDimension/{fmt_int(read_modify_divisor)}")
     n_small_str = fmt(n_small, precision=0, commas=False)
     small_intensity_str = fmt_arithmetic_intensity(small_intensity * flop / byte, unit=flop / byte, precision=1, commas=False)
     small_efficiency_pct_str = fmt_percent(small_efficiency_pct / 100, precision=1, commas=False, style='prose')
@@ -127,7 +130,7 @@ class GemmIntensityExample:
 The arithmetic intensity\index{Arithmetic intensity!appendix refresher} ($\ArithmeticIntensity$) of GEMM scales linearly with matrix dimension. For square $\SquareGemmDimension{\times}\SquareGemmDimension$ matrices in FP16 (`{python} GemmIntensityExample.bytes_fp16_value_str` bytes/element), the ideal $\GemmAccumulatorScale=0$ bound reads $\GemmLeftOperand$ and $\GemmRightOperand$ once and writes $\GemmOutputMatrix$ once:
 `{python} GemmIntensityExample.intensity_formula_math`
 
-Reading the old $\GemmOutputMatrix$ when $\GemmAccumulatorScale\ne 0$ changes the intensity to $\SquareGemmDimension/4$ FLOP/byte. Three consequences follow for GEMM execution:
+Reading the old $\GemmOutputMatrix$ when $\GemmAccumulatorScale\ne 0$ changes the intensity to `{python} GemmIntensityExample.read_modify_math` FLOP/byte. Three consequences follow for GEMM execution:
 
 - **Larger batches can improve efficiency**: Batching increases effective matrix dimensions when it forms larger GEMMs or enables reuse; merely queuing independent small GEMMs does not raise intensity.
 - **Aligned dimensions help**: Hardware Tensor Cores are optimized for precision- and architecture-specific tile multiples. Dimensions that align with these multiples avoid padding overhead and improve kernel efficiency, but they do not need to be powers of two.
@@ -255,7 +258,56 @@ Shapes, strides, and broadcasting govern how tensors flow through a model's forw
 
 ## Mechanics of Learning {#sec-appdx-algorithm-foundations-mechanics-learning-24f6}
 
-Training a neural network takes roughly three times the compute of a forward pass and holds gigabytes of intermediate activations in memory until the backward sweep consumes them. The chain rule and reverse-mode automatic differentiation create both costs by saving forward intermediates to compute every parameter gradient in one backward sweep, while the resulting computational graph exposes where compilers can fuse memory-bound operations and where reduced-precision exponentials at the loss must be stabilized.
+```{python}
+#| echo: false
+#| label: appendix-training-work
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TRAINING WORK PER TOKEN
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-appdx-algorithm-foundations-mechanics-learning-24f6,
+# │          @sec-appdx-algorithm-baur-strassen and
+# │          @sec-appdx-algorithm-chinchilla-derivation.
+# │ Goal:    Compare training and backward work with one forward pass.
+# │ Show:    Work ratios, FLOPs per token and the full training budget.
+# │ How:     Subtract forward work from the Chinchilla training estimate.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Literature
+from mlsysim.fmt import check, fmt_display_math, fmt_int, fmt_math, fmt_word
+
+class TrainingWork:
+    """Dense transformer work per parameter and token."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    forward = Literature.Chinchilla.DecodeConstant
+    total = Literature.Chinchilla.ComputeConstant
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    backward = total - forward
+    training_ratio = total / forward
+    backward_ratio = backward / forward
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(forward == 2 and backward == 4 and total == 6, "Prose: forward and backward cost 2P and 4P for 6P total")
+    check(training_ratio == 3 and backward_ratio == 2, "Prose: training takes three forward passes of work and backward takes two")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    training_word_str = fmt_word(training_ratio)
+    training_ratio_mult_str = fmt_multiple(training_ratio, precision=0, commas=True)
+    backward_ratio_str = fmt_int(backward_ratio)
+    backward_ratio_mult_str = fmt_multiple(backward_ratio, precision=0, commas=True)
+    forward_math = fmt_math(rf"{fmt_int(forward)}\Parameters")
+    backward_math = fmt_math(rf"{fmt_int(backward)}\Parameters")
+    total_math = fmt_math(
+        rf"{fmt_int(forward)}\Parameters(\text{{fwd}}) + {fmt_int(backward)}\Parameters(\text{{bwd}}) = {fmt_int(total)}\Parameters"
+    )
+    factor_math = fmt_math(rf"\frac{{{fmt_int(backward)}\Parameters}}{{{fmt_int(forward)}\Parameters}} = {backward_ratio_str}")
+    budget_math = fmt_math(rf"\Operations = {fmt_int(total)}\Parameters\DatasetSize")
+    budget_display_math = fmt_display_math(rf" \Operations= {fmt_int(total)} \Parameters \DatasetSize\text{{ FLOPs}}, ")
+    forward_budget_math = fmt_math(rf"{fmt_int(forward)} \Parameters \DatasetSize")
+    backward_budget_math = fmt_math(rf"{fmt_int(backward)} \Parameters \DatasetSize")
+```
+
+Training a neural network takes roughly `{python} TrainingWork.training_word_str` times the compute of a forward pass and holds gigabytes of intermediate activations in memory until the backward sweep consumes them. The chain rule and reverse-mode automatic differentiation create both costs by saving forward intermediates to compute every parameter gradient in one backward sweep, while the resulting computational graph exposes where compilers can fuse memory-bound operations and where reduced-precision exponentials at the loss must be stabilized.
 
 ::: {#psp-appendix-algorithm-backpropagation-matters .callout-perspective title="Why this matters"}
 
@@ -270,7 +322,7 @@ $$ \frac{\partial \ComposedFunctionOutput}{\partial \ComposedFunctionInput} = \f
 
 Each factor in this product is a local derivative, computed at one layer using only that layer's inputs and outputs. This locality keeps the bookkeeping cheap: the entire network never needs to be differentiated as a monolithic function. Instead, each layer computes its own local derivative during the backward pass and multiplies it by the gradient flowing in from the layer above.
 
-Modern frameworks use reverse-mode automatic differentiation\index{Automatic differentiation!appendix refresher}, which computes gradients for all $\Parameters$ parameters in a single backward pass. Starting from the output and working backward (reverse mode) requires one pass regardless of the number of parameters, whereas starting from each input and working forward (forward mode) would require $\Parameters$ passes, one per parameter. This is why a training step is a small constant multiple of inference rather than $\Parameters$ passes, commonly about 3$\times$ a forward pass for dense networks because the backward pass alone costs about twice the forward. @Sec-ml-frameworks-forward-reverse-mode-differentiation-f70a shows how frameworks implement both modes and why training uses reverse mode.
+Modern frameworks use reverse-mode automatic differentiation\index{Automatic differentiation!appendix refresher}, which computes gradients for all $\Parameters$ parameters in a single backward pass. Starting from the output and working backward (reverse mode) requires one pass regardless of the number of parameters, whereas starting from each input and working forward (forward mode) would require $\Parameters$ passes, one per parameter. This is why a training step is a small constant multiple of inference rather than $\Parameters$ passes, commonly about `{python} TrainingWork.training_ratio_mult_str` a forward pass for dense networks because the backward pass alone costs about twice the forward. @Sec-ml-frameworks-forward-reverse-mode-differentiation-f70a shows how frameworks implement both modes and why training uses reverse mode.
 
 ### The backpropagation algorithm {#sec-appdx-algorithm-foundations-backpropagation-algorithm-93f7}
 
@@ -321,7 +373,7 @@ Computing $\frac{\partial \LossFunction}{\partial \WeightMatrix_2}$ requires cac
 Continuing backward to the first layer, the linear relationship $\HiddenActivation= \InputFeatureVector\cdot \WeightMatrix_1$ produces:
 $$ \frac{\partial \LossFunction}{\partial \WeightMatrix_1} = \InputFeatureVector^T \cdot \frac{\partial \LossFunction}{\partial \HiddenActivation} $$
 
-Each backward step requires two operands: the gradient flowing in from downstream layers $\left(\frac{\partial \LossFunction}{\partial \HiddenActivation}\right)$ and that layer's cached input ($\InputFeatureVector$). Consequently, the backward pass requires roughly 2$\times$ the forward pass FLOPs: each layer executes two matrix multiplications (one for the parameter gradient, one for the upstream activation gradient) rather than one. @Sec-neural-computation-gradient-computation-backpropagation-dacf teaches the algorithm step by step on a running network. The cached inputs that every backward step needs are the reason training memory exceeds model size, which the next section quantifies.
+Each backward step requires two operands: the gradient flowing in from downstream layers $\left(\frac{\partial \LossFunction}{\partial \HiddenActivation}\right)$ and that layer's cached input ($\InputFeatureVector$). Consequently, the backward pass requires roughly `{python} TrainingWork.backward_ratio_mult_str` the forward pass FLOPs: each layer executes two matrix multiplications (one for the parameter gradient, one for the upstream activation gradient) rather than one. @Sec-neural-computation-gradient-computation-backpropagation-dacf teaches the algorithm step by step on a running network. The cached inputs that every backward step needs are the reason training memory exceeds model size, which the next section quantifies.
 
 ### Training memory {#sec-appdx-algorithm-foundations-true-cost-training-memory-e54e}
 
@@ -392,8 +444,8 @@ To see how these four components interact on a single accelerator, consider a co
 # │ How:     Scalar arithmetic from pint constants.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_int, fmt, fmt_ratio, check, sci_latex, fmt_math, fmt_display_math, fmt_percent, fmt_memory, fmt_memory_capacity
-from mlsysim.core.units import GiB, GB
+from mlsysim.fmt import fmt_int, fmt, fmt_ratio, check, sci_latex, fmt_math, fmt_display_math, fmt_percent, fmt_memory, fmt_memory_capacity, fmt_word
+from mlsysim.core.units import GiB, GB, PRECISION_MAP
 from mlsysim.physics import calc_activation_memory, KORTHIKANTI_PER_TOKEN_BYTES
 
 class GPT2TrainingMem:
@@ -401,7 +453,8 @@ class GPT2TrainingMem:
     P = Models.Language.GPT2.parameters.to(param).magnitude
     layers = Models.Language.GPT2.layers
     d = Models.Language.GPT2.hidden_dim
-    bf16 = int(BYTES_FP16.to(byte).magnitude)
+    bf16 = PRECISION_MAP["bf16"].to(byte).magnitude
+    check(bf16 == 2, "Prose: each retained BF16 element occupies two bytes")
     fp32 = int(BYTES_FP32.to(byte).magnitude)
     accel_q = Hardware.Cloud.H100.memory.capacity
     batch_small = 8
@@ -463,6 +516,10 @@ class GPT2TrainingMem:
     batch_large_str = fmt(batch_large, precision=0, commas=False)
     act_large_gb_str = fmt_memory(act_large_q, unit=GB, precision=1, commas=False, approx=True)
     act_factor_str = fmt_ratio(act_factor, precision=0, commas=False)
+    act_factor_word_str = fmt_word(act_factor)
+    act_shape = rf"{act_factor_str} \times \BatchSize\times \SequenceLength\times \HiddenDimension"
+    act_elements_math = fmt_math(act_shape)
+    act_bytes_math = fmt_math(rf"{act_shape}\times {bf16_bytes_value_str}")
     act_per_sample_gb_str = fmt_memory(act_per_sample_q, unit=GB, precision=1, commas=False, approx=True)
     max_batch_str = fmt(max_batch, precision=0, commas=False)
     full_max_batch_str = fmt(full_max_batch, precision=0, commas=False)
@@ -487,7 +544,7 @@ class GPT2TrainingMem:
 
 **Activations (scale with batch)**:
 
-Per-layer retained activations for this quick estimate are approximately $12 \times \BatchSize\times \SequenceLength\times \HiddenDimension$ BF16 elements, or $12 \times \BatchSize\times \SequenceLength\times \HiddenDimension\times 2$ bytes, where $\BatchSize$ is batch size and $\SequenceLength$ is sequence length. The factor twelve counts the major intermediate tensors retained for backpropagation, in units of $\HiddenDimension$ per token: the layer input (1), QKV projections (3), attention output (1), FFN intermediate (4), the layer output (1), and the two layer norm inputs (2). This estimate assumes the implementation does not retain the full $\BatchSize\times \AttentionHeadCount \times \SequenceLength^2$ attention-score tensor, as in recomputation- or tiled-attention-friendly accounting. With `{python} GPT2TrainingMem.layers_str` layers, batch size `{python} GPT2TrainingMem.batch_small_str`, and sequence length `{python} GPT2TrainingMem.seq_len_str`:
+Per-layer retained activations for this quick estimate are approximately `{python} GPT2TrainingMem.act_elements_math` BF16 elements, or `{python} GPT2TrainingMem.act_bytes_math` bytes, where $\BatchSize$ is batch size and $\SequenceLength$ is sequence length. The factor `{python} GPT2TrainingMem.act_factor_word_str` counts the major intermediate tensors retained for backpropagation, in units of $\HiddenDimension$ per token: the layer input (1), QKV projections (3), attention output (1), FFN intermediate (4), the layer output (1), and the two layer norm inputs (2). This estimate assumes the implementation does not retain the full $\BatchSize\times \AttentionHeadCount \times \SequenceLength^2$ attention-score tensor, as in recomputation- or tiled-attention-friendly accounting. With `{python} GPT2TrainingMem.layers_str` layers, batch size `{python} GPT2TrainingMem.batch_small_str`, and sequence length `{python} GPT2TrainingMem.seq_len_str`:
 
 `{python} GPT2TrainingMem.act_small_display_math`
 
@@ -536,22 +593,31 @@ A classifier's forward pass ends in a softmax over the final layer's outputs, an
 # │ How:     A scenario constant; the guard checks that e to that value exceeds
 # │          the FP32 maximum but not the FP64 maximum, as the prose states.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, check
+from mlsysim.fmt import fmt, check, fmt_int, fmt_math
+from mlsysim.core.units import FLOAT_FORMAT_BITS
+from mlsysim.physics import calc_float_range
 
 class LogitOverflowExample:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     logit_val = 100
+    fp32_bits = FLOAT_FORMAT_BITS["fp32"]
+    fp16_bits = FLOAT_FORMAT_BITS["fp16"]
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the output formats the scenario constant directly.
+    fp32_scaled = calc_float_range(*fp32_bits)[0] / 10**38
+    fp16_max = calc_float_range(*fp16_bits)[0]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # ln(FP32 max) is about 88.72 and ln(FP64 max) about 709.78.
     check(88.73 < logit_val < 709.78, f"Logit {logit_val} must overflow FP32 but not FP64")
     check(round(logit_val) < 709.78, "Prose: displayed logit exponential fits FP64")
+    check(round(fp32_scaled, 1) == 3.4, "Prose: FP32 tops out near 3.4 times ten to the 38th power")
+    check(fp16_max == 65504, "Prose: the largest finite FP16 value is 65,504")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     logit_val_str = fmt(logit_val, precision=0, commas=False)
+    fp32_max_math = fmt_math(rf"\approx {fmt(fp32_scaled, precision=1)} \times 10^{{38}}")
+    fp16_max_math = fmt_math(rf"\approx {fmt_int(fp16_max).replace(',', '{,}')}")
 ```
 
 Those final-layer outputs form a vector of *logits*\index{Logits!appendix refresher}[^fn-logit-unnormalized-score] $\LogitVector$ (unnormalized scores). For class index $\ClassIndex$, softmax\index{Softmax!appendix refresher} normalizes $\OutputLogit_{\ClassIndex}$ over all class indices $\NormalizingClassIndex$ to produce a probability:
@@ -674,7 +740,7 @@ class LogSumExp:
 $$\text{
 `{python} LogSumExp.naive_exp0_math`, `{python} LogSumExp.naive_exp1_math`, `{python} LogSumExp.naive_exp2_math`}$$
 
-These numbers are representable in FP64 but overflow FP32 (max $\approx 3.4 \times 10^{38}$). With FP16 (max $\approx 65{,}504$), even $e^{12}$ overflows. Raw logits rarely reach magnitude 100, but large intermediate values do arise (for example, unscaled attention scores or overconfident outputs). Because FP16 and BF16 are the standard training precisions, a naive softmax risks overflow often enough that the stable form is used by default.
+These numbers are representable in FP64 but overflow FP32 (max `{python} LogitOverflowExample.fp32_max_math`). With FP16 (max `{python} LogitOverflowExample.fp16_max_math`), even $e^{12}$ overflows. Raw logits rarely reach magnitude 100, but large intermediate values do arise (for example, unscaled attention scores or overconfident outputs). Because FP16 and BF16 are the standard training precisions, a naive softmax risks overflow often enough that the stable form is used by default.
 
 **With the trick**: Subtract $\SoftmaxRowMaximum = \max(\LogitVector) =$ `{python} LogSumExp.a_str`:
 
@@ -794,9 +860,9 @@ class ForwardModeGradientCost:
 
 The independence of $\ReverseModeWorkConstant\le 5$ from input dimension $\FunctionInputDimension$ is the mathematical reason deep learning works. Consider training a transformer model with `{python} ForwardModeGradientCost.params_math` parameters:
 
-* **Forward pass**: Matrix multiplications $\LayerOutputMatrix= \LayerInputMatrix\WeightMatrix$ require $2\Parameters$ FLOPs per token.
-* **Reverse-mode backward pass**: Computes both weight gradients $\frac{\partial \LossFunction}{\partial \WeightMatrix} = \LayerInputMatrix^T \frac{\partial \LossFunction}{\partial \LayerOutputMatrix}$ ($2\Parameters$ FLOPs) and input activation gradients $\frac{\partial \LossFunction}{\partial \LayerInputMatrix} = \frac{\partial \LossFunction}{\partial \LayerOutputMatrix} \WeightMatrix^T$ ($2\Parameters$ FLOPs), totaling $4\Parameters$ FLOPs per token.
-* **Total training work**: $2\Parameters(\text{fwd}) + 4\Parameters(\text{bwd}) = 6\Parameters$ FLOPs per token. The backward compute factor is exactly $\frac{4\Parameters}{2\Parameters} = 2$, so forward plus backward costs three times the forward pass, within both the bound of $\ReverseModeWorkConstant\le 5$ proved here and Baur and Strassen's sharper constant of four.
+* **Forward pass**: Matrix multiplications $\LayerOutputMatrix= \LayerInputMatrix\WeightMatrix$ require `{python} TrainingWork.forward_math` FLOPs per token.
+* **Reverse-mode backward pass**: Computes both weight gradients $\frac{\partial \LossFunction}{\partial \WeightMatrix} = \LayerInputMatrix^T \frac{\partial \LossFunction}{\partial \LayerOutputMatrix}$ ($2\Parameters$ FLOPs) and input activation gradients $\frac{\partial \LossFunction}{\partial \LayerInputMatrix} = \frac{\partial \LossFunction}{\partial \LayerOutputMatrix} \WeightMatrix^T$ ($2\Parameters$ FLOPs), totaling `{python} TrainingWork.backward_math` FLOPs per token.
+* **Total training work**: `{python} TrainingWork.total_math` FLOPs per token. The backward compute factor is exactly `{python} TrainingWork.factor_math`, so forward plus backward costs `{python} TrainingWork.training_word_str` times the forward pass, within both the bound of $\ReverseModeWorkConstant\le 5$ proved here and Baur and Strassen's sharper constant of four.
 
 If we instead used forward-mode automatic differentiation (AD) or finite differences to compute $\nabla \ScalarGraphFunction\in \mathbb{R}^{\Parameters}$, evaluating each partial derivative separately would require $\Parameters$ forward passes: $\text{Work}_{\text{ForwardMode}}(\nabla \ScalarGraphFunction) = \mathcal{O}(\Parameters\cdot \ElementaryOperationCount) = \mathcal{O}(\Parameters^2)$ FLOPs. For `{python} ForwardModeGradientCost.params_math`, that method would require `{python} ForwardModeGradientCost.forward_mode_flops_math` FLOPs per token, $\Parameters$ times the forward-pass work and therefore prohibitive at this scale. Reverse-mode AD replaces this $\mathcal{O}(\Parameters)$ factor with a constant multiplier of 2 for the dense-layer accounting above.
 
@@ -948,9 +1014,9 @@ Tiling changes how many bytes cross the memory boundary for a fixed model. The l
 # │ How:     Parameter and training-token counts from the registry
 # │          (Models.Language.GPT3, Models.Language.Chinchilla_70B).
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Models
+from mlsysim import Models, Literature
 from mlsysim.core.units import param, count
-from mlsysim.fmt import fmt_params, fmt_tokens, check
+from mlsysim.fmt import fmt_params, fmt_tokens, check, fmt_int, fmt_math
 from mlsysim.physics.transformer import calc_transformer_training_flops
 
 class ChinchillaGpt3BudgetPair:
@@ -958,6 +1024,7 @@ class ChinchillaGpt3BudgetPair:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpt3_params = Models.Language.GPT3.parameters
+    tokens_per_param = Literature.Chinchilla.TokensPerParam
     gpt3_tokens = Models.Language.GPT3.training_tokens
     chin_params = Models.Language.Chinchilla_70B.parameters
     chin_tokens = Models.Language.Chinchilla_70B.training_tokens
@@ -976,6 +1043,7 @@ class ChinchillaGpt3BudgetPair:
     check(gpt3_tokens < matched_tokens < chin_tokens, "Chinchilla used more tokens than the matched budget permits.")
     check(gpt3_params > chin_params, "Prose says GPT-3 is the larger model.")
     check(gpt3_tokens_per_param < chin_tokens_per_param, "Prose says GPT-3 is undertrained relative to Chinchilla.")
+    check(tokens_per_param == 20, "Prose: the Chinchilla rule gives roughly 20 tokens per parameter")
     check(
         gpt3_budget.magnitude == 6 * gpt3_params.to(param).magnitude * gpt3_tokens.to(count).magnitude,
         "Prose: training budget equals six times parameters times tokens",
@@ -983,13 +1051,14 @@ class ChinchillaGpt3BudgetPair:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_str = fmt_params(gpt3_params, scale="B", scale_style="word", attributive=True)
+    tokens_per_param_str = fmt_int(tokens_per_param)
     gpt3_tokens_str = fmt_tokens(gpt3_tokens, scale="B", scale_style="word")
     chin_params_str = fmt_params(chin_params, scale="B", scale_style="word", attributive=True)
     chin_tokens_str = fmt_tokens(chin_tokens, scale="T", scale_style="word", precision=1)
     matched_tokens_str = fmt_tokens(matched_tokens, scale="B", scale_style="word")
 ```
 
-The `{python} ChinchillaGpt3BudgetPair.gpt3_params_str`-parameter GPT-3 trained on `{python} ChinchillaGpt3BudgetPair.gpt3_tokens_str` tokens. Under the approximation $\Operations = 6\Parameters\DatasetSize$, the same compute budget would let a `{python} ChinchillaGpt3BudgetPair.chin_params_str`-parameter model train on `{python} ChinchillaGpt3BudgetPair.matched_tokens_str` tokens. Chinchilla used that smaller model size but trained on `{python} ChinchillaGpt3BudgetPair.chin_tokens_str` tokens, so its training budget was larger. To isolate the trade-off between parameters and tokens, the derivation holds $\Operations$ fixed and minimizes the fitted loss with a Lagrange multiplier. The result distinguishes the earlier fit of @kaplan2020scaling from the compute-optimal scaling of @hoffmann2022chinchilla. @Sec-data-selection-computeoptimal-frontier-24ba uses the resulting frontier to test whether a training run is starved of data or of compute.
+The `{python} ChinchillaGpt3BudgetPair.gpt3_params_str`-parameter GPT-3 trained on `{python} ChinchillaGpt3BudgetPair.gpt3_tokens_str` tokens. Under the approximation `{python} TrainingWork.budget_math`, the same compute budget would let a `{python} ChinchillaGpt3BudgetPair.chin_params_str`-parameter model train on `{python} ChinchillaGpt3BudgetPair.matched_tokens_str` tokens. Chinchilla used that smaller model size but trained on `{python} ChinchillaGpt3BudgetPair.chin_tokens_str` tokens, so its training budget was larger. To isolate the trade-off between parameters and tokens, the derivation holds $\Operations$ fixed and minimizes the fitted loss with a Lagrange multiplier. The result distinguishes the earlier fit of @kaplan2020scaling from the compute-optimal scaling of @hoffmann2022chinchilla. @Sec-data-selection-computeoptimal-frontier-24ba uses the resulting frontier to test whether a training run is starved of data or of compute.
 
 To match the rest of the book, the derivation writes model parameters as $\Parameters$, dataset size in tokens as $\DatasetSize$, and the training compute budget as $\Operations$ total FLOPs, whereas Kaplan et al. [-@kaplan2020scaling] and Hoffmann et al. [-@hoffmann2022chinchilla] write $\Glyph{N}$ for parameters and $\Glyph{C}$ for compute. The fitted constants $\ChinchillaIrreducibleLoss$, $\ParameterScaleCoefficient$, $\DataScaleCoefficient$, $\ParameterScalingExponent$, and $\DataScalingExponent$ and the Lagrange multiplier $\ComputeConstraintMultiplier$ keep the papers' letters and are local to this section, so $\ChinchillaIrreducibleLoss$ is a loss rather than an energy and $\DataScaleCoefficient$ is a fitted constant rather than batch size.
 
@@ -1008,8 +1077,8 @@ where:
 #### Constrained optimization {#sec-appdx-algorithm-chinchilla-lagrange}
 
 The total floating-point operations required to train a transformer with $\Parameters$ parameters for $\DatasetSize$ tokens is given by
-$$ \Operations= 6 \Parameters \DatasetSize\text{ FLOPs}, $$
-where $2 \Parameters \DatasetSize$ accounts for the forward pass and $4 \Parameters \DatasetSize$ accounts for the backward pass.
+`{python} TrainingWork.budget_display_math`
+where `{python} TrainingWork.forward_budget_math` accounts for the forward pass and `{python} TrainingWork.backward_budget_math` accounts for the backward pass.
 
 Given a fixed training compute budget $\Operations_0$, we formulate the constrained optimization problem to minimize the reducible loss $\ReducibleLoss(\Parameters, \DatasetSize) = \frac{\ParameterScaleCoefficient}{\Parameters^{\ParameterScalingExponent}} + \frac{\DataScaleCoefficient}{\DatasetSize^{\DataScalingExponent}}$:
 $$ \min_{\Parameters, \DatasetSize} \left( \frac{\ParameterScaleCoefficient}{\Parameters^{\ParameterScalingExponent}} + \frac{\DataScaleCoefficient}{\DatasetSize^{\DataScalingExponent}} \right) \quad \text{subject to} \quad \ComputeBudgetConstraint(\Parameters, \DatasetSize) = 6 \Parameters \DatasetSize- \Operations_0 = 0 $$
@@ -1062,7 +1131,7 @@ $$ \DatasetSize^*(\Operations) = \left( \frac{\DataScalingExponent \DataScaleCoe
 # │          rounded to the two decimals the prose prints, then divided.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Literature
-from mlsysim.fmt import check, fmt, fmt_display_math
+from mlsysim.fmt import check, fmt, fmt_display_math, fmt_math
 
 class ChinchillaExponentSubstitution:
     """Compute-optimal parameter and token exponents from the fitted loss exponents."""
@@ -1070,6 +1139,10 @@ class ChinchillaExponentSubstitution:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     alpha = round(Literature.Chinchilla.ParametricLossAlpha, 2)  # as printed: 0.34
     beta = round(Literature.Chinchilla.ParametricLossBeta, 2)  # as printed: 0.28
+    chin = Literature.Chinchilla
+    approach1 = (chin.Approach1ParamsExponent, chin.Approach1TokensExponent)
+    approach2 = (chin.Approach2ParamsExponent, chin.Approach2TokensExponent)
+    approach3 = (chin.Approach3ParamsExponent, chin.Approach3TokensExponent)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     params_exponent = beta / (alpha + beta)
@@ -1078,8 +1151,16 @@ class ChinchillaExponentSubstitution:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(alpha == 0.34 and beta == 0.28, f"Prose prints alpha ~ 0.34 and beta ~ 0.28, got {alpha} and {beta}.")
     check(abs(params_exponent + tokens_exponent - 1) < 1e-12, "The two exponents must sum to one.")
+    check(approach1 == (0.50, 0.50), "Prose: the first approach assigns equal exponents")
+    check(approach2 == (0.49, 0.51), "Prose: the second approach gives 0.49 and 0.51")
+    check(approach3 == (0.46, 0.54), "Prose: the third approach gives 0.46 and 0.54")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    alpha_math = fmt_math(rf"\ParameterScalingExponent\approx {fmt(alpha, precision=2)}")
+    beta_math = fmt_math(rf"\DataScalingExponent\approx {fmt(beta, precision=2)}")
+    approach1_math = fmt_math(rf"({fmt(approach1[0], precision=2)}, {fmt(approach1[1], precision=2)})")
+    approach2_math = fmt_math(rf"({fmt(approach2[0], precision=2)}, {fmt(approach2[1], precision=2)})")
+    approach3_math = fmt_math(rf"({fmt(approach3[0], precision=2)}, {fmt(approach3[1], precision=2)})")
     exponents_display_math = fmt_display_math(
         r" \frac{\DataScalingExponent}{\ParameterScalingExponent+ \DataScalingExponent} \approx "
         + fmt(params_exponent, precision=2, commas=False)
@@ -1097,7 +1178,7 @@ class ChinchillaExponentSubstitution:
     )
 ```
 
-Fitting the parametric loss surface to over 400 experimental runs, @hoffmann2022chinchilla estimated $\ParameterScalingExponent\approx 0.34$ and $\DataScalingExponent\approx 0.28$. Substituting these values gives exponents close to the paper's parametric-model result:
+Fitting the parametric loss surface to over 400 experimental runs, @hoffmann2022chinchilla estimated `{python} ChinchillaExponentSubstitution.alpha_math` and `{python} ChinchillaExponentSubstitution.beta_math`. Substituting these values gives exponents close to the paper's parametric-model result:
 
 `{python} ChinchillaExponentSubstitution.exponents_display_math`
 
@@ -1105,7 +1186,7 @@ Thus the parametric model predicts:
 
 `{python} ChinchillaExponentSubstitution.power_law_display_math`
 
-The paper's two direct empirical approaches report near-balanced exponents of $(0.50, 0.50)$ and $(0.49, 0.51)$, which motivate the common square-root shorthand. Under the parametric fit, however, $\DatasetSize^*/\Parameters^*$ grows slowly with compute rather than remaining strictly constant. Across the regime studied, the direct approaches give roughly 20 training tokens per parameter, a useful Chinchilla heuristic rather than a universal invariant; the parametric fit implies a higher ratio.
+The paper's two direct empirical approaches report near-balanced exponents of `{python} ChinchillaExponentSubstitution.approach1_math` and `{python} ChinchillaExponentSubstitution.approach2_math`, which motivate the common square-root shorthand. Under the parametric fit, however, $\DatasetSize^*/\Parameters^*$ grows slowly with compute rather than remaining strictly constant. Across the regime studied, the direct approaches give roughly `{python} ChinchillaGpt3BudgetPair.tokens_per_param_str` training tokens per parameter, a useful Chinchilla heuristic rather than a universal invariant; the parametric fit implies a higher ratio.
 
 ```{python}
 #| echo: false
@@ -1124,9 +1205,9 @@ The paper's two direct empirical approaches report near-balanced exponents of $(
 # │ How:     Parameters, training tokens, and per-token inference FLOPs from the
 # │          registry (GPT-3, Chinchilla_70B); weight bytes at one precision.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Models
+from mlsysim import Models, Literature
 from mlsysim.core.units import param, count, BYTES_FP16
-from mlsysim.fmt import fmt_params, fmt_tokens, fmt_ratio, fmt_multiple, check
+from mlsysim.fmt import fmt_params, fmt_tokens, fmt_ratio, fmt_multiple, check, fmt, fmt_math
 
 class KaplanChinchillaComparison:
     """GPT-3's Kaplan-era token ratio against the compute-optimal Chinchilla run."""
@@ -1134,6 +1215,9 @@ class KaplanChinchillaComparison:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpt3 = Models.Language.GPT3
     chin = Models.Language.Chinchilla_70B
+    frontier = Literature.KaplanScalingLaws.compute_efficient_frontier
+    params_power = frontier["params"]["p"]
+    tokens_power = frontier["tokens"]["p"]
     params = gpt3.parameters
     tokens = gpt3.training_tokens
     chin_params = chin.parameters
@@ -1148,11 +1232,14 @@ class KaplanChinchillaComparison:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(tokens_per_param - 1.71) < 0.005, f"Prose says D/P = 1.71, got {tokens_per_param:.3f}")
     check(abs(chin_tokens_per_param - 20) < 1e-9, f"Prose says Chinchilla D/P = 20, got {chin_tokens_per_param:.3f}")
+    check(params_power == 0.73 and tokens_power == 0.27, "Prose: Kaplan gives growth exponents of 0.73 and 0.27")
     check(abs(inference_compute_ratio - 2.5) < 1e-9, f"Prose says 2.5x less inference compute, got {inference_compute_ratio:.3f}")
     check(abs(weight_memory_ratio - 2.5) < 1e-9, f"Prose says 2.5x lower weight memory, got {weight_memory_ratio:.3f}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_str = fmt_params(params, scale="B")
+    params_growth_math = fmt_math(rf"\Parameters\propto \Operations^{{{fmt(params_power, precision=2)}}}")
+    tokens_growth_math = fmt_math(rf"\DatasetSize\propto \Operations^{{{fmt(tokens_power, precision=2)}}}")
     tokens_str = fmt_tokens(tokens, scale="B")
     tokens_per_param_str = fmt_ratio(tokens_per_param, precision=2)
     chin_params_str = fmt_params(chin_params, scale="B")
@@ -1166,9 +1253,9 @@ class KaplanChinchillaComparison:
 
 The difference between @kaplan2020scaling and @hoffmann2022chinchilla shows how the training schedule used in empirical fits can alter system design conclusions:
 
-* **Kaplan scaling model**: @kaplan2020scaling fit a different loss form with its own exponents and reported compute-optimal growth of $\Parameters\propto \Operations^{0.73}$ and $\DatasetSize\propto \Operations^{0.27}$. This split does not follow from substituting exponents into the two-term surface above. Kaplan's split led the field to scale model sizes aggressively while holding training dataset sizes relatively small (e.g., GPT-3 `{python} KaplanChinchillaComparison.params_str` trained on `{python} KaplanChinchillaComparison.tokens_str` tokens, giving $\DatasetSize/\Parameters=$ `{python} KaplanChinchillaComparison.tokens_per_param_str`).
+* **Kaplan scaling model**: @kaplan2020scaling fit a different loss form with its own exponents and reported compute-optimal growth of `{python} KaplanChinchillaComparison.params_growth_math` and `{python} KaplanChinchillaComparison.tokens_growth_math`. This split does not follow from substituting exponents into the two-term surface above. Kaplan's split led the field to scale model sizes aggressively while holding training dataset sizes relatively small (e.g., GPT-3 `{python} KaplanChinchillaComparison.params_str` trained on `{python} KaplanChinchillaComparison.tokens_str` tokens, giving $\DatasetSize/\Parameters=$ `{python} KaplanChinchillaComparison.tokens_per_param_str`).
 * **Methodological divergence**: @kaplan2020scaling used a fixed token budget and learning-rate schedule across models. @hoffmann2022chinchilla matched the schedule to each training horizon and found that the earlier setup understated the value of training smaller models on more data.
-* **Chinchilla revision**: @hoffmann2022chinchilla found near-balanced parameter and token scaling: its three approaches report exponent pairs of $(0.50, 0.50)$, $(0.49, 0.51)$, and $(0.46, 0.54)$ rather than one exact universal ratio.
+* **Chinchilla revision**: @hoffmann2022chinchilla found near-balanced parameter and token scaling: its three approaches report exponent pairs of `{python} ChinchillaExponentSubstitution.approach1_math`, `{python} ChinchillaExponentSubstitution.approach2_math`, and `{python} ChinchillaExponentSubstitution.approach3_math` rather than one exact universal ratio.
 * **Practical impact**: Chinchilla (`{python} KaplanChinchillaComparison.chin_params_str` parameters trained on `{python} KaplanChinchillaComparison.chin_tokens_str` tokens, $\DatasetSize/\Parameters=$ `{python} KaplanChinchillaComparison.chin_tokens_per_param_str`) outperformed GPT-3 (`{python} KaplanChinchillaComparison.params_str` parameters trained on `{python} KaplanChinchillaComparison.tokens_str` tokens) across downstream benchmarks while requiring `{python} KaplanChinchillaComparison.inference_compute_mult_str` less compute during inference (inference cost scales with parameter count) and `{python} KaplanChinchillaComparison.weight_memory_mult_str` lower weight memory at the same precision [@hoffmann2022chinchilla].
 
 :::
