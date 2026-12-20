@@ -1692,7 +1692,7 @@ HBM is the bottom on-package tier of the accelerator memory hierarchy, beneath t
 # │          table size by it and round up.
 # └─────────────────────────────────────────────────────────────────────────────
 import math
-from mlsysim.fmt import check, fmt, fmt_memory, fmt_memory_capacity
+from mlsysim.fmt import check, fmt, fmt_memory, fmt_memory_capacity, fmt_percent
 
 class RecommenderCapacityWall:
     """Minimum DGX H100 node count to hold the Archetype B embedding table in HBM."""
@@ -1705,6 +1705,7 @@ class RecommenderCapacityWall:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     node_hbm = gpu_hbm * gpus_per_node
     min_nodes = math.ceil((table / node_hbm).to_base_units().magnitude)
+    gib_to_gb_uplift = (1 * GiB / GB).to_base_units().magnitude - 1
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(table > node_hbm, "The embedding table must exceed one node's aggregate HBM")
@@ -1713,8 +1714,10 @@ class RecommenderCapacityWall:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     table_tb_str = fmt_memory(table, unit=TB, precision=0, commas=False)
     gpu_hbm_gb_str = fmt_memory_capacity(gpu_hbm, unit=GiB, precision=0, commas=False)
+    gpu_hbm_decimal_gb_str = fmt_memory(gpu_hbm, unit=GB, precision=1, commas=False)
     node_hbm_gb_str = fmt_memory_capacity(node_hbm, unit=GiB, precision=0, commas=False)
     node_hbm_decimal_gb_str = fmt_memory(round(node_hbm.to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)  # 640 GiB nameplate in decimal GB
+    gib_to_gb_uplift_pct_str = fmt_percent(gib_to_gb_uplift, precision=1, commas=False, style="prose")
     gpus_per_node_str = fmt(gpus_per_node, precision=0, commas=False)
     min_nodes_str = fmt(min_nodes, precision=0, commas=False)
 ```
@@ -2005,7 +2008,7 @@ For our `{python} InfraFrontierMemoryHbmRecap.frontier_params_b_str` model, this
 
 ::: {#lhs-compute-infrastructure-archetype-b-dlrm-at-scale-capacity-wall .callout-lighthouse title="Archetype B (DLRM at Scale): The capacity wall"}
 
-Archetype A (GPT-4/Llama-3)\index{Archetype!A (GPT-4/Llama-3), compute infrastructure} has so far exposed the bandwidth side of the memory wall. Archetype B (DLRM at Scale)\index{Archetype!B (DLRM at Scale), compute infrastructure} exposes the capacity side, the boundary between fast and cheap memory just examined. An embedding table of `{python} RecommenderCapacityWall.table_tb_str` or more cannot fit into the `{python} RecommenderCapacityWall.gpu_hbm_gb_str` HBM of a single H100, nor can it fit into the aggregate HBM of a single `{python} RecommenderCapacityWall.gpus_per_node_str`-GPU node (`{python} RecommenderCapacityWall.node_hbm_gb_str` nameplate). Because DRAM and HBM vendors count "GB" ratings in binary powers of $2^{30}$ bytes ($1.074 \times 10^9$ bytes, about 7.4 percent above a decimal gigabyte), that node holds about `{python} RecommenderCapacityWall.node_hbm_decimal_gb_str` in decimal bytes. Even on that basis, capacity alone requires at least `{python} RecommenderCapacityWall.min_nodes_str` such nodes before accounting for replication, hot-table headroom, and bandwidth balance. Sharding makes lookup routing and result exchange part of the request path. An AllToAll\index{AllToAll!embedding communication} exchange sends distinct portions to different participants; its traffic depends on the batch and placement. Clearing the capacity limit therefore creates a second question about bandwidth and latency.
+Archetype A (GPT-4/Llama-3)\index{Archetype!A (GPT-4/Llama-3), compute infrastructure} has so far exposed the bandwidth side of the memory wall. Archetype B (DLRM at Scale)\index{Archetype!B (DLRM at Scale), compute infrastructure} exposes the capacity side, the boundary between fast and cheap memory just examined. An embedding table of `{python} RecommenderCapacityWall.table_tb_str` or more cannot fit into the `{python} RecommenderCapacityWall.gpu_hbm_gb_str` HBM of a single H100, nor can it fit into the aggregate HBM of a single `{python} RecommenderCapacityWall.gpus_per_node_str`-GPU node (`{python} RecommenderCapacityWall.node_hbm_gb_str` nameplate). Because DRAM and HBM vendors count "GB" ratings in binary powers of $2^{30}$ bytes (about `{python} RecommenderCapacityWall.gib_to_gb_uplift_pct_str` above a decimal gigabyte), a single `{python} RecommenderCapacityWall.gpu_hbm_gb_str` accelerator holds `{python} RecommenderCapacityWall.gpu_hbm_decimal_gb_str` and that node holds about `{python} RecommenderCapacityWall.node_hbm_decimal_gb_str` in decimal bytes. Even on that basis, capacity alone requires at least `{python} RecommenderCapacityWall.min_nodes_str` such nodes before accounting for replication, hot-table headroom, and bandwidth balance. Sharding makes lookup routing and result exchange part of the request path. An AllToAll\index{AllToAll!embedding communication} exchange sends distinct portions to different participants; its traffic depends on the batch and placement. Clearing the capacity limit therefore creates a second question about bandwidth and latency.
 
 :::
 
@@ -2185,7 +2188,7 @@ class HbmGenerationRecap:
 
 : **Evolution of High-Bandwidth Memory**: Each generation increases aggregate accelerator memory bandwidth, tracking the growth of large model sizes. The jump to HBM4 doubles the interface width for the first time since HBM's introduction, signaling that pin-rate increases alone can no longer sustain the required bandwidth growth. On the B200, eight 8-die HBM3e stacks provide the listed capacity; 12-die HBM3e stacks appear on later configurations such as Blackwell Ultra B300. {#tbl-hbm-evolution}
 
-The generations in @tbl-hbm-evolution move both capacity and bandwidth for our running example, and the step to HBM3e matters most. Converting the table's binary-power nameplates to decimal bytes raises each capacity by the 7.4 percent factor from lighthouse \ref{lhs-compute-infrastructure-archetype-b-dlrm-at-scale-capacity-wall}. On that consistent decimal basis, an 80 GB A100 provides `{python} HbmB200Recap.a100_capacity_decimal_gb_str` of HBM2e and holds `{python} HbmB200Recap.a100_weight_fraction_pct_str` of our `{python} InfraSetup.frontier_params_b_str` model's FP16 weights. An H100 with `{python} HbmGenerationRecap.h100_capacity_decimal_gb_str` of HBM3 holds the same fraction while delivering the data `{python} HbmGenerationRecap.h100_vs_a100_bw_gain_pct_str` faster. A `{python} HbmB200Recap.capacity_gb_str` B200 provides `{python} HbmB200Recap.capacity_decimal_gb_str` of HBM3e, raising the resident share to `{python} HbmB200Recap.gpt3_weight_fraction_pct_str` at about `{python} HbmGenerationRecap.b200_bw_tb_per_s_str`. Because even HBM3e leaves nearly half the model outside a single package, multiple accelerators are still needed in a node (@sec-compute-node).
+The generations in @tbl-hbm-evolution move both capacity and bandwidth for our running example, and the step to HBM3e matters most. Converting the table's binary-power nameplates to decimal bytes raises each capacity by the `{python} RecommenderCapacityWall.gib_to_gb_uplift_pct_str` factor from lighthouse \ref{lhs-compute-infrastructure-archetype-b-dlrm-at-scale-capacity-wall}. On that consistent decimal basis, an 80 GB A100 provides `{python} HbmB200Recap.a100_capacity_decimal_gb_str` of HBM2e and holds `{python} HbmB200Recap.a100_weight_fraction_pct_str` of our `{python} InfraSetup.frontier_params_b_str` model's FP16 weights. An H100 with `{python} HbmGenerationRecap.h100_capacity_decimal_gb_str` of HBM3 holds the same fraction while delivering the data `{python} HbmGenerationRecap.h100_vs_a100_bw_gain_pct_str` faster. A `{python} HbmB200Recap.capacity_gb_str` B200 provides `{python} HbmB200Recap.capacity_decimal_gb_str` of HBM3e, raising the resident share to `{python} HbmB200Recap.gpt3_weight_fraction_pct_str` at about `{python} HbmGenerationRecap.b200_bw_tb_per_s_str`. Because even HBM3e leaves nearly half the model outside a single package, multiple accelerators are still needed in a node (@sec-compute-node).
 
 Quantization changes the capacity story for inference. Storing weights in INT8 or INT4 halves or quarters the footprint, and @sec-compute-infrastructure-precision-throughput-tradeoffs-49a5 works through how many accelerators the running model then needs. The capacity constraints that drive multi-accelerator nodes for training, where FP16 or BF16 precision is typically required, are substantially relaxed for inference, where INT8 or INT4 quantization is often acceptable, which is one reason training and inference infrastructure have different optimal configurations.
 
