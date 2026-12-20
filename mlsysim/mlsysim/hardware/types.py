@@ -539,6 +539,28 @@ class MigProfile(BaseModel):
         return require_unit_family(v, ureg.byte, "gpu_memory", "data")
 
 
+class _SilencedFallback(contextlib.AbstractContextManager):
+    """Silence one rate-fallback warning inside a block; ``as`` gives the declared rate.
+
+    A plain class rather than a generator: numpydoc requires a Yields section
+    for a generator and quartodoc cannot render one (2026-12-20).
+    """
+
+    def __init__(self, message: str, rate: Quantity):
+        self._message = message
+        self._rate = rate
+        self._caught = None
+
+    def __enter__(self) -> Quantity:
+        self._caught = warnings.catch_warnings()
+        self._caught.__enter__()
+        warnings.filterwarnings("ignore", message=self._message, category=UserWarning)
+        return self._rate
+
+    def __exit__(self, *exc_info):
+        return self._caught.__exit__(*exc_info)
+
+
 class HardwareNode(BaseModel):
     """
     Layer B (Hardware Supply): Represents a complete hardware accelerator.
@@ -796,8 +818,7 @@ class HardwareNode(BaseModel):
             )
         return self.compute.peak_flops
 
-    @contextlib.contextmanager
-    def substituted_rate(self, precision: Optional[str], uses: Optional[str]):
+    def substituted_rate(self, precision: Optional[str], uses: Optional[str]) -> contextlib.AbstractContextManager:
         """Declare that ``precision`` runs at the registered ``uses`` rate on this device.
 
         Parameters
@@ -809,10 +830,11 @@ class HardwareNode(BaseModel):
             The format whose registered rate stands in. None declares nothing:
             the block runs unchanged, so a scenario can pass its optional field.
 
-        Yields
-        ------
-        Quantity or None
-            The substituted rate, or None when ``uses`` is None.
+        Returns
+        -------
+        contextlib.AbstractContextManager
+            A context whose ``as`` target is the substituted rate (a Quantity),
+            or None when ``uses`` is None.
 
         Raises
         ------
@@ -824,7 +846,7 @@ class HardwareNode(BaseModel):
         Notes
         -----
         Equation: inside the block, ``peak_for_precision(precision)`` must equal
-        ``peak_for_precision(uses, strict=True)``; this is checked on entry.
+        ``peak_for_precision(uses, strict=True)``; this is checked when called.
         Assumptions: only the fallback warning for this device and ``precision``
         is silenced, so any other substitution inside the block still warns.
         Excludes: thread safety (``warnings.catch_warnings`` is process-global).
@@ -845,8 +867,7 @@ class HardwareNode(BaseModel):
         True
         """
         if uses is None:
-            yield None
-            return
+            return contextlib.nullcontext()
         if self.peak_for_precision(precision, strict=True) is not None:
             raise ValueError(f"{self.name} registers its own {precision} rate; nothing is substituted")
         declared = self.peak_for_precision(uses, strict=True)
@@ -859,14 +880,8 @@ class HardwareNode(BaseModel):
             raise ValueError(
                 f"{self.name} would run {precision} at {fallback:~P}, not the declared {uses} rate {declared:~P}"
             )
-        with warnings.catch_warnings():
-            # filterwarnings matches the message prefix, case-insensitively.
-            warnings.filterwarnings(
-                "ignore",
-                message=re.escape(f"Precision '{precision}' not found in hardware '{self.name}';"),
-                category=UserWarning,
-            )
-            yield declared
+        # filterwarnings matches the message prefix, case-insensitively.
+        return _SilencedFallback(re.escape(f"Precision '{precision}' not found in hardware '{self.name}';"), declared)
 
     def __repr__(self):
         return f"HardwareNode({self.name}, {self.release_year})"
