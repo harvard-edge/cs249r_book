@@ -11,8 +11,8 @@ from rich.markup import escape as _rich_escape
 from rich.panel import Panel
 from rich.table import Table
 
-from cli.core.artifacts import clean_build_artifacts
-from cli.core.workspace import WORKSPACE_ROOT, remove_stale_runs
+from binder.cli.core.artifacts import clean_build_artifacts
+from binder.cli.core.workspace import WORKSPACE_ROOT, remove_stale_runs
 
 console = Console()
 

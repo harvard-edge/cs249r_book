@@ -39,32 +39,18 @@ auto-fixer here — only the check.
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List
 
-try:
-    from ..core.qmd import iter_qmd_files
-except ImportError:
-    try:
-        from core.qmd import iter_qmd_files
-    except ImportError:
-        try:
-            from binder.cli.core.qmd import iter_qmd_files
-        except ImportError:
-            import sys as _sys
-            _cli_dir = str(Path(__file__).resolve().parents[1])
-            if _cli_dir not in _sys.path:
-                _sys.path.insert(0, _cli_dir)
-            from core.qmd import iter_qmd_files
+if __package__ in (None, ""):
+    _repo_root = str(Path(__file__).resolve().parents[3])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
 
-try:
-    from .percent_tables import _table_row_indices
-except ImportError:
-    try:
-        from checks.percent_tables import _table_row_indices
-    except ImportError:
-        from binder.cli.checks.percent_tables import _table_row_indices
+from binder.cli.checks.percent_tables import _table_row_indices
+from binder.cli.core.qmd import iter_qmd_files
 
 # A number immediately before % in (masked) prose.
 PCT_PROSE_PAT = re.compile(r"\d[\d.,]*\s*%")

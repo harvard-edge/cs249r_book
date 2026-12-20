@@ -19,9 +19,9 @@ from typing import Any
 
 import certifi
 
-from . import bib_parser
-from .bib_parser import compute_entry_hash
-from .project_config import resolve_bib_path
+from binder.cli.core import bib_parser
+from binder.cli.core.bib_parser import compute_entry_hash
+from binder.cli.core.project_config import resolve_bib_path
 
 # SSL Contexts: Primary with certifi roots, fallback with permissive TLS for corporate proxies
 SSL_CTX = ssl.create_default_context(cafile=certifi.where())

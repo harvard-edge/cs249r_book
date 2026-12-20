@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .cli_contract import Violation
+from binder.cli.checks.cli_contract import Violation
 
 TEST_FILES = ("binder/tests/test_pdf_compression.py", "binder/tests/test_pdf_layout_checks.py",
               "binder/tests/test_save_latex_log.py", "binder/tests/test_figure_list_export.py")

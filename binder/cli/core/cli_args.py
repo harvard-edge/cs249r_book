@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 from typing import Optional, Sequence
 
-from .discovery import VOLUME_DIRS, discover_volumes, format_volume_display_name
+from binder.cli.core.discovery import VOLUME_DIRS, discover_volumes, format_volume_display_name
 
 
 def canonical_volumes(

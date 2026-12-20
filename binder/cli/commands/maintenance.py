@@ -21,9 +21,9 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from ..core.cli_args import parse_exit_ok
-from ..core.discovery import discover_volumes, format_volume_display_name
-from ..core.project_config import load_project_config, resolve_volume_title
+from binder.cli.core.cli_args import parse_exit_ok
+from binder.cli.core.discovery import discover_volumes, format_volume_display_name
+from binder.cli.core.project_config import load_project_config, resolve_volume_title
 
 console = Console()
 
@@ -208,7 +208,7 @@ class MaintenanceCommand:
         console.print("[blue]🏥 Running health check...[/blue]")
 
         # Import and run doctor (avoiding circular imports)
-        from .doctor import DoctorCommand
+        from binder.cli.commands.doctor import DoctorCommand
         doctor = DoctorCommand(self.config_manager, self.chapter_discovery)
         health_ok = doctor.run_health_check()
 

@@ -1,16 +1,8 @@
 import json
-import re
-import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
-
-BINDER_ROOT = Path(__file__).resolve().parents[1]
-if str(BINDER_ROOT) not in sys.path:
-    sys.path.insert(0, str(BINDER_ROOT))
-
-from cli.core import bib_gateway
+from binder.cli.core import bib_gateway
 
 
 def test_compute_entry_hash_normalized():

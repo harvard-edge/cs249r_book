@@ -24,16 +24,7 @@ def _load_rules(
     allow_repo_fallback: bool = True,
 ) -> Tuple[set[str], set[Tuple[str, str]], set[str], set[str], set[str], set[str], set[str]]:
     """Load heading and callout title case rules from ``books/config/binder/rules/heading_rules.yaml``."""
-    try:
-        from .project_config import default_repo_root, resolve_rule_path
-    except ImportError:  # pragma: no cover - alternate import layouts
-        try:
-            from core.project_config import default_repo_root, resolve_rule_path
-        except ImportError:
-            try:
-                from cli.core.project_config import default_repo_root, resolve_rule_path
-            except ImportError:
-                from binder.cli.core.project_config import default_repo_root, resolve_rule_path
+    from binder.cli.core.project_config import default_repo_root, resolve_rule_path
     root = default_repo_root() if repo_root is None else repo_root
     yaml_path = resolve_rule_path(
         root,

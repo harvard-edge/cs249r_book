@@ -35,28 +35,12 @@ from typing import List, Tuple
 
 import yaml
 
-try:
-    from ..core.project_config import (
-        PROJECT_CONFIG_REL_PATH,
-        _LEGACY_BASELINE_PATHS,
-        _LEGACY_MANIFEST_PATHS,
-        _LEGACY_RULE_PATHS,
-    )
-except ImportError:  # pragma: no cover - alternate import layouts
-    try:
-        from core.project_config import (
-            PROJECT_CONFIG_REL_PATH,
-            _LEGACY_BASELINE_PATHS,
-            _LEGACY_MANIFEST_PATHS,
-            _LEGACY_RULE_PATHS,
-        )
-    except ImportError:
-        from binder.cli.core.project_config import (
-            PROJECT_CONFIG_REL_PATH,
-            _LEGACY_BASELINE_PATHS,
-            _LEGACY_MANIFEST_PATHS,
-            _LEGACY_RULE_PATHS,
-        )
+from binder.cli.core.project_config import (
+    PROJECT_CONFIG_REL_PATH,
+    _LEGACY_BASELINE_PATHS,
+    _LEGACY_MANIFEST_PATHS,
+    _LEGACY_RULE_PATHS,
+)
 
 
 DATA_FILE_SUFFIXES: frozenset[str] = frozenset({

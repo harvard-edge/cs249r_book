@@ -22,12 +22,12 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from ..core.cli_args import (
+from binder.cli.core.cli_args import (
     add_volume_flags,
     parse_exit_ok,
     selected_volumes,
 )
-from ..core.discovery import format_volume_display_name
+from binder.cli.core.discovery import format_volume_display_name
 
 console = Console()
 

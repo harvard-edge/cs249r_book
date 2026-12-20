@@ -6,7 +6,6 @@ import json
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -231,12 +230,7 @@ def test_four_volume_types_and_pdf_filenames_match_core_pdf():
 
 
 def test_check_actions_cover_all_validate_command_groups():
-    binder_dir = str(REPO_ROOT / "binder")
-    cli_dir = str(REPO_ROOT / "binder" / "cli")
-    for p in (binder_dir, cli_dir):
-        if p not in sys.path:
-            sys.path.insert(0, p)
-    from cli.commands.validate import ValidateCommand
+    from binder.cli.commands.validate import ValidateCommand
 
     constants_text = (VSCODE_EXT_DIR / "src" / "constants.ts").read_text(encoding="utf-8")
     block = _extract_ts_block(constants_text, "CHECK_ACTIONS")

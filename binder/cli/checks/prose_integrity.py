@@ -114,13 +114,7 @@ def load_lowercase_ok(
     allow_repo_fallback: bool = True,
 ) -> set[str]:
     """Load sentence-start lowercase allowlist from ``books/config/binder/rules/index_allowlist.yaml``."""
-    try:
-        from ..core.project_config import default_repo_root, resolve_rule_path
-    except ImportError:  # pragma: no cover - alternate import layouts
-        try:
-            from core.project_config import default_repo_root, resolve_rule_path
-        except ImportError:
-            from binder.cli.core.project_config import default_repo_root, resolve_rule_path
+    from binder.cli.core.project_config import default_repo_root, resolve_rule_path
 
     root = default_repo_root() if repo_root is None else repo_root
     yaml_path = resolve_rule_path(

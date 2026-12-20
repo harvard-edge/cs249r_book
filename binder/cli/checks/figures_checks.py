@@ -15,27 +15,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-try:
-    from ..core.validation_types import ValidationIssue, ValidationRunResult
-except ImportError:
-    try:
-        from core.validation_types import ValidationIssue, ValidationRunResult
-    except ImportError:
-        try:
-            from cli.core.validation_types import ValidationIssue, ValidationRunResult
-        except ImportError:
-            from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
-
-try:
-    from ..core.project_config import resolve_manifest_path
-except ImportError:
-    try:
-        from core.project_config import resolve_manifest_path
-    except ImportError:
-        try:
-            from cli.core.project_config import resolve_manifest_path
-        except ImportError:
-            from binder.cli.core.project_config import resolve_manifest_path
+from binder.cli.core.project_config import resolve_manifest_path
+from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
 
 
 _CAPTION_HEAD_ATTR_RE = re.compile(
@@ -95,37 +76,13 @@ def provenance_repo_root(root: Path, default_repo_root: Path) -> Path:
 
 
 def _import_figure_print_scale():
-    try:
-        from cli.checks import figure_print_scale as fps
-        return fps
-    except ImportError:
-        try:
-            from . import figure_print_scale as fps
-            return fps
-        except ImportError:
-            try:
-                from checks import figure_print_scale as fps
-                return fps
-            except ImportError:
-                from binder.cli.checks import figure_print_scale as fps
-                return fps
+    from binder.cli.checks import figure_print_scale as fps
+    return fps
 
 
 def _import_figure_data_provenance():
-    try:
-        from cli.checks import figure_data_provenance as fdp
-        return fdp
-    except ImportError:
-        try:
-            from . import figure_data_provenance as fdp
-            return fdp
-        except ImportError:
-            try:
-                from checks import figure_data_provenance as fdp
-                return fdp
-            except ImportError:
-                from binder.cli.checks import figure_data_provenance as fdp
-                return fdp
+    from binder.cli.checks import figure_data_provenance as fdp
+    return fdp
 
 
 def run_mitpress_caption_head_style(vc: Any, root: Path) -> ValidationRunResult:
@@ -263,10 +220,7 @@ def run_mitpress_caption_head_style(vc: Any, root: Path) -> ValidationRunResult:
 
 def run_explore_bindings(vc: Any, root: Path) -> ValidationRunResult:
     """Report outdated Explore inputs before the book falls back to static figures."""
-    try:
-        from tools.scripts.compile_figure_explore import check_bindings
-    except ImportError:
-        from binder.tools.scripts.compile_figure_explore import check_bindings
+    from binder.tools.scripts.compile_figure_explore import check_bindings
 
     start = time.time()
     explicit_targets = getattr(vc, "_target_files", None)

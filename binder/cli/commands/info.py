@@ -19,37 +19,15 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-try:
-    from ..core.cli_args import (
-        add_volume_flags,
-        canonical_volumes,
-        parse_exit_ok,
-        selected_volume,
-        selected_volumes,
-    )
-    from ..core.discovery import display_path
-    from ..core.qmd import iter_qmd_files
-except ImportError:
-    try:
-        from core.cli_args import (
-            add_volume_flags,
-            canonical_volumes,
-            parse_exit_ok,
-            selected_volume,
-            selected_volumes,
-        )
-        from core.discovery import display_path
-        from core.qmd import iter_qmd_files
-    except ImportError:
-        from binder.cli.core.cli_args import (
-            add_volume_flags,
-            canonical_volumes,
-            parse_exit_ok,
-            selected_volume,
-            selected_volumes,
-        )
-        from binder.cli.core.discovery import display_path
-        from binder.cli.core.qmd import iter_qmd_files
+from binder.cli.core.cli_args import (
+    add_volume_flags,
+    canonical_volumes,
+    parse_exit_ok,
+    selected_volume,
+    selected_volumes,
+)
+from binder.cli.core.discovery import display_path
+from binder.cli.core.qmd import iter_qmd_files
 
 console = Console()
 
@@ -1095,13 +1073,7 @@ class InfoCommand:
 
     def _run_concept_map(self, root: Path | List[Path], ns) -> bool:
         """Render the schema-v2 ownership map of one volume directory as Markdown."""
-        try:
-            from ..checks.concept_maps import render_volume_map
-        except ImportError:  # pragma: no cover - fallback import paths
-            try:
-                from checks.concept_maps import render_volume_map
-            except ImportError:
-                from binder.cli.checks.concept_maps import render_volume_map
+        from binder.cli.checks.concept_maps import render_volume_map
 
         if isinstance(root, list) or not re.fullmatch(r"vol\d+", root.name):
             console.print(

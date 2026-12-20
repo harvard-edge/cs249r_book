@@ -8,10 +8,7 @@ from typing import Any, List
 
 import yaml
 
-try:
-    from cli.checks.generated_paths import is_generated
-except ImportError:  # pragma: no cover - package-relative import path
-    from binder.cli.checks.generated_paths import is_generated
+from binder.cli.checks.generated_paths import is_generated
 
 LIST_FIELDS = {
     "primary_concepts",
@@ -352,13 +349,7 @@ def check_concept_maps(
     # 2026-10-20: learner relationships share the normal concept-map gate.
     # Resolve chapter-owned definitions before validating cross-chapter endpoints.
     if any("learner_graph" in cm or "explorer_graph" in cm for maps in v2_by_volume.values() for _, cm in maps):
-        try:
-            from core._taxonomy import _ensure_taxonomy_on_path
-        except ImportError:
-            try:
-                from cli.core._taxonomy import _ensure_taxonomy_on_path
-            except ImportError:  # package import used by tests and library consumers
-                from binder.cli.core._taxonomy import _ensure_taxonomy_on_path
+        from binder.cli.core._taxonomy import _ensure_taxonomy_on_path
         _ensure_taxonomy_on_path()
         from mlsys_taxonomy.book.concept_graph import ConceptGraphError, load_graph
         try:

@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from checks.concept_maps import check_concept_maps
-from checks.generated_paths import is_generated
+from binder.cli.checks.concept_maps import check_concept_maps
+from binder.cli.checks.generated_paths import is_generated
 
 
 def test_is_generated_flags_build_trees(tmp_path: Path) -> None:

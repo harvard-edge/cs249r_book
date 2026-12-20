@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .source_map import (
+from binder.cli.layout.source_map import (
     CalloutBlock,
     build_source_map,
     callout_block_for_line,
@@ -18,7 +18,7 @@ from .source_map import (
     suggest_callout_break_fix,
     volume_from_pdf_path,
 )
-from .table_audit import (
+from binder.cli.layout.table_audit import (
     PDF_BODY_WIDTH_PT,
     TABLE_MARKER_RE,
     TableAuditEntry,

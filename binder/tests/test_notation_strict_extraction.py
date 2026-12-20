@@ -17,8 +17,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "binder" / "cli" / "checks"))
-from notation_strict import extract_math  # noqa: E402
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from binder.cli.checks.notation_strict import extract_math  # noqa: E402
 
 PANDOC = shutil.which("pandoc") or "/Applications/quarto/bin/tools/aarch64/pandoc"
 PANDOC_FORMAT = "markdown+tex_math_dollars-tex_math_single_backslash-raw_tex"

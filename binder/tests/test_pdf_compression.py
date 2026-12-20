@@ -128,7 +128,6 @@ def test_geometry_scan_error_is_not_silently_skipped(monkeypatch, tmp_path):
     def fail_scan(*args, **kwargs):
         raise ValueError("Unusable geometry result")
     failed_scanner = SimpleNamespace(scan_pdf=fail_scan)
-    monkeypatch.setitem(sys.modules, "cli.checks.margin_geometry", failed_scanner)
     monkeypatch.setitem(sys.modules, "binder.cli.checks.margin_geometry", failed_scanner)
     with pytest.raises(RuntimeError, match="geometry scan failed"):
         _pdf_checks.scan_margin_geometry_summary(tmp_path / "book.pdf")

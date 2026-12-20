@@ -1,12 +1,7 @@
 """L009 follows units.py's exported aliases; L002 catches units glued on via suffix= (2026-10-13)."""
-import sys
 from pathlib import Path
 
-BINDER_ROOT = Path(__file__).resolve().parents[1]
-if str(BINDER_ROOT) not in sys.path:
-    sys.path.insert(0, str(BINDER_ROOT))
-
-from cli.checks.lego_units import lint_file
+from binder.cli.checks.lego_units import lint_file
 
 
 def _lint(tmp_path: Path, code: str) -> list[str]:

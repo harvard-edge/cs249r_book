@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from .project_config import resolve_volume_names, resolve_volume_pdf
+from binder.cli.core.project_config import resolve_volume_names, resolve_volume_pdf
 
 # A log written well before the PDF it would vouch for is describing a
 # different render. Allow a small window because LuaLaTeX writes the log moments

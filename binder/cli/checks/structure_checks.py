@@ -12,16 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, List, Optional, Set
 
-try:
-    from ..core.validation_types import ValidationIssue, ValidationRunResult
-except ImportError:
-    try:
-        from core.validation_types import ValidationIssue, ValidationRunResult
-    except ImportError:
-        try:
-            from cli.core.validation_types import ValidationIssue, ValidationRunResult
-        except ImportError:
-            from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
+from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
 
 _PURPOSE_HEADING = re.compile(r"^## Purpose\b")
 _PURPOSE_STACK_HOOK = re.compile(r"^\s*_[A-Z][^_]+\?_\s*$")
@@ -43,16 +34,7 @@ def run_parts(vc: Any, root: Path) -> ValidationRunResult:
 
     # Load summaries
     summaries_keys: Set[str] = set()
-    try:
-        from ..core.discovery import discover_volumes
-    except ImportError:
-        try:
-            from core.discovery import discover_volumes
-        except ImportError:
-            try:
-                from cli.core.discovery import discover_volumes
-            except ImportError:
-                from binder.cli.core.discovery import discover_volumes
+    from binder.cli.core.discovery import discover_volumes
 
     possible_paths = [vc.config_manager.book_dir / "parts" / "summaries.yml"] + [
         vc.config_manager.book_dir / vol / "parts" / "summaries.yml"
@@ -136,16 +118,7 @@ def run_concept_maps(vc: Any, root: Path, include_order: bool = False) -> Valida
     """Validate concept-map YAML files and QMD frontmatter wiring."""
     start = time.time()
     issues: List[ValidationIssue] = []
-    try:
-        from cli.checks.concept_maps import check_concept_maps
-    except ImportError:
-        try:
-            from .concept_maps import check_concept_maps
-        except ImportError:
-            try:
-                from checks.concept_maps import check_concept_maps
-            except ImportError:
-                from binder.cli.checks.concept_maps import check_concept_maps
+    from binder.cli.checks.concept_maps import check_concept_maps
 
     repo_root = vc.config_manager.root_dir
     book_dir = vc.config_manager.book_dir.resolve()

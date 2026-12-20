@@ -12,11 +12,6 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
-for extra in (ROOT / "binder", ROOT / "binder" / "cli"):
-    if str(extra) not in sys.path:
-        sys.path.insert(0, str(extra))
-
 from binder.cli.checks.external_images import ImageDownloader
 from binder.cli.commands import _index_checks, _registry_checks
 from binder.cli.commands._precommit_runner import (
@@ -31,6 +26,8 @@ from binder.cli.commands._precommit_runner import (
 from binder.cli.commands.formatting import FormatCommand
 from binder.cli.commands.validate import Scope, ValidateCommand
 from taxonomy.src.book import commands as taxonomy_commands
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 # ---------------------------------------------------------------------------
@@ -908,7 +905,7 @@ def test_taxonomy_fix_a_catches_staffml_json_drift(monkeypatch, capsys) -> None:
 
 
 def test_notation_strict_and_collisions_share_cached_registry(monkeypatch, capsys) -> None:
-    from cli.checks import notation_strict as ns
+    from binder.cli.checks import notation_strict as ns
 
     load_calls = 0
     orig_load = ns.Registry.load
@@ -940,50 +937,38 @@ def test_notation_strict_and_collisions_share_cached_registry(monkeypatch, capsy
 # ---------------------------------------------------------------------------
 
 
-def test_three_tier_imports_succeed_under_all_sys_path_layouts() -> None:
-    """P0-1 / P1-1: binder.cli.main and command modules import cleanly under all 3 layouts."""
-    cases = [
-        (
-            str(ROOT),
-            "from binder.cli.main import main; "
-            "import binder.cli.commands.validate, binder.cli.commands._validation_targets, "
-            "binder.cli.commands._precommit_runner, binder.cli.commands.formatting, "
-            "binder.cli.commands._index_checks, binder.cli.commands._registry_checks",
-        ),
-        (
-            str(ROOT / "binder"),
-            "import cli.commands.validate, cli.commands._validation_targets, "
-            "cli.commands._precommit_runner, cli.commands.formatting, "
-            "cli.commands._index_checks, cli.commands._registry_checks",
-        ),
-        (
-            str(ROOT / "binder" / "cli"),
-            "import commands.validate, commands._validation_targets, "
-            "commands._precommit_runner, commands.formatting, "
-            "commands._index_checks, commands._registry_checks",
-        ),
-    ]
-    for pypath, stmt in cases:
+def test_canonical_imports_succeed_without_shadow_roots() -> None:
+    """binder.cli.main and command modules import cleanly under repo root with no shadow modules."""
+    stmt = (
+        "import sys; "
+        "from binder.cli.main import main; "
+        "import binder.cli.commands.validate, binder.cli.commands._validation_targets, "
+        "binder.cli.commands._precommit_runner, binder.cli.commands.formatting, "
+        "binder.cli.commands._index_checks, binder.cli.commands._registry_checks; "
+        "shadows = [m for m in ('cli', 'core', 'commands', 'checks', 'layout') if m in sys.modules]; "
+        "assert not shadows, f'Shadow modules loaded: {shadows}'"
+    )
+    pypath = str(ROOT)
+    proc = subprocess.run(
+        [sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {pypath!r}); {stmt}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    # Fallback without -I if user site-packages (rich/yaml) are outside stdlib
+    if proc.returncode != 0 and "No module named 'rich'" in proc.stderr:
+        env = {k: v for k, v in __import__("os").environ.items() if k != "PYTHONPATH"}
+        env["PYTHONPATH"] = pypath
         proc = subprocess.run(
-            [sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {pypath!r}); {stmt}"],
+            [sys.executable, "-c", stmt],
             cwd=ROOT,
+            env=env,
             capture_output=True,
             text=True,
             check=False,
         )
-        # Fallback without -I if user site-packages (rich/yaml) are outside stdlib
-        if proc.returncode != 0 and "No module named 'rich'" in proc.stderr:
-            env = {k: v for k, v in __import__("os").environ.items() if k != "PYTHONPATH"}
-            env["PYTHONPATH"] = pypath
-            proc = subprocess.run(
-                [sys.executable, "-c", stmt],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        assert proc.returncode == 0, f"Import failed for PYTHONPATH={pypath}:\n{proc.stderr}"
+    assert proc.returncode == 0, f"Canonical import failed for PYTHONPATH={pypath}:\n{proc.stderr}"
 
 
 def test_index_xref_resolves_volume_parity_excludes_parts_glossary_appendix() -> None:

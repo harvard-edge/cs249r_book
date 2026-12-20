@@ -54,7 +54,7 @@ CUSTOM_REF_RE = re.compile(
 
 def _local_render_env(config_manager: Any) -> dict[str, str]:
     """Return an environment that imports Python sources from this worktree."""
-    from ..core.process import local_render_env
+    from binder.cli.core.process import local_render_env
 
     return local_render_env(config_manager.root_dir)
 

@@ -25,47 +25,19 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-try:
-    from ..core.bib_mechanical import run_mechanical_fixes
-    from ..core.cli_args import (
-        add_volume_flags,
-        canonical_volumes,
-        parse_exit_ok,
-        selected_volumes,
-    )
-    from ..core.discovery import display_path, qmd_files_under
-    from ..core.project_config import resolve_bib_path
-except ImportError:  # pragma: no cover - alternate import layouts
-    try:
-        from core.bib_mechanical import run_mechanical_fixes
-        from core.cli_args import (
-            add_volume_flags,
-            canonical_volumes,
-            parse_exit_ok,
-            selected_volumes,
-        )
-        from core.discovery import display_path, qmd_files_under
-        from core.project_config import resolve_bib_path
-    except ImportError:
-        from binder.cli.core.bib_mechanical import run_mechanical_fixes
-        from binder.cli.core.cli_args import (
-            add_volume_flags,
-            canonical_volumes,
-            parse_exit_ok,
-            selected_volumes,
-        )
-        from binder.cli.core.discovery import display_path, qmd_files_under
-        from binder.cli.core.project_config import resolve_bib_path
+from binder.cli.core.bib_mechanical import run_mechanical_fixes
+from binder.cli.core.cli_args import (
+    add_volume_flags,
+    canonical_volumes,
+    parse_exit_ok,
+    selected_volumes,
+)
+from binder.cli.core.discovery import display_path, qmd_files_under
+from binder.cli.core.project_config import resolve_bib_path
 
 
 def _import_bib_gateway():
-    try:
-        from ..core import bib_gateway
-    except ImportError:
-        try:
-            from core import bib_gateway
-        except ImportError:
-            from binder.cli.core import bib_gateway
+    from binder.cli.core import bib_gateway
     return bib_gateway
 
 console = Console()

@@ -12,7 +12,7 @@ from rich.table import Table
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
-from ..core.discovery import AmbiguousChapterError, discover_volumes
+from binder.cli.core.discovery import AmbiguousChapterError, discover_volumes
 
 console = Console()
 
@@ -326,7 +326,7 @@ class DoctorCommand:
             )
 
         # --- 3. Built EPUB artifacts ------------------------------------
-        from ._epub_checks import _discover_built_epubs, find_hygiene_issues
+        from binder.cli.commands._epub_checks import _discover_built_epubs, find_hygiene_issues
 
         repo_root = self.config_manager.root_dir
         epubs = _discover_built_epubs(repo_root)

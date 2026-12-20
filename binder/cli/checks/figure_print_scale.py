@@ -419,18 +419,17 @@ def check_chapters(qmds: List[Path], repo_root: Path, workers: int = 4) -> List[
     new_cache_entries: Dict[str, Dict] = {}
     if misses:
         pool_workers = min(len(misses), max(workers, min(os.cpu_count() or 4, 8)))
-        # Ensure spawned child workers can import this module whether invoked as
-        # `cli.checks.figure_print_scale` (via ./binder/binder) or
-        # `binder.cli.checks.figure_print_scale` (via pytest).
+        # Ensure spawned child workers can import canonical
+        # `binder.cli.checks.figure_print_scale`.
         old_pythonpath = os.environ.get("PYTHONPATH")
-        extra_paths = [
-            str(repo_root),
-            str(repo_root / "binder"),
-            str(repo_root / "binder" / "cli"),
-            str(Path(__file__).resolve().parents[3]),
-            str(Path(__file__).resolve().parents[2]),
-            str(Path(__file__).resolve().parents[1]),
-        ]
+        extra_paths = list(
+            dict.fromkeys(
+                [
+                    str(repo_root.resolve()),
+                    str(Path(__file__).resolve().parents[3]),
+                ]
+            )
+        )
         existing_parts = old_pythonpath.split(os.pathsep) if old_pythonpath else []
         merged_parts = [p for p in extra_paths if os.path.isdir(p) and p not in existing_parts] + existing_parts
         os.environ["PYTHONPATH"] = os.pathsep.join(merged_parts)

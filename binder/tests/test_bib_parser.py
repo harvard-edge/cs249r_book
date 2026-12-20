@@ -180,13 +180,14 @@ def test_clean_pythonpath_main_import():
     )
 
 
-def test_standalone_cli_and_three_layout_imports():
-    """Verify standalone check CLIs and 3-tier imports work across all sys.path layouts."""
+def test_standalone_cli_and_canonical_imports(tmp_path: Path):
+    """Verify standalone check CLIs and canonical binder.cli.* imports work cleanly."""
     clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
 
     for script in (
         "binder/cli/checks/bib_lint.py",
         "binder/cli/checks/footnote_caps.py",
+        "binder/cli/main.py",
     ):
         proc = subprocess.run(
             [sys.executable, script, "--help"],
@@ -200,29 +201,31 @@ def test_standalone_cli_and_three_layout_imports():
             f"Standalone CLI failed: {script} --help\n{proc.stdout}\n{proc.stderr}"
         )
 
-    layout_checks = [
-        (REPO_ROOT, "binder.cli.checks.bib_lint"),
-        (REPO_ROOT / "binder", "cli.checks.bib_lint"),
-        (REPO_ROOT / "binder" / "cli", "checks.bib_lint"),
-        (REPO_ROOT, "binder.cli.checks.footnote_caps"),
-        (REPO_ROOT / "binder", "cli.checks.footnote_caps"),
-        (REPO_ROOT / "binder" / "cli", "checks.footnote_caps"),
-        (REPO_ROOT, "binder.cli.layout.table_audit"),
-        (REPO_ROOT / "binder", "cli.layout.table_audit"),
-        (REPO_ROOT / "binder" / "cli", "layout.table_audit"),
-        (REPO_ROOT, "binder.cli.commands._pdf_checks"),
-        (REPO_ROOT / "binder", "cli.commands._pdf_checks"),
-        (REPO_ROOT / "binder" / "cli", "commands._pdf_checks"),
-        (REPO_ROOT, "binder.cli.checks.percent_prose"),
-        (REPO_ROOT / "binder", "cli.checks.percent_prose"),
-        (REPO_ROOT / "binder" / "cli", "checks.percent_prose"),
-        (REPO_ROOT, "binder.cli.commands.info"),
-        (REPO_ROOT / "binder", "cli.commands.info"),
-        (REPO_ROOT / "binder" / "cli", "commands.info"),
-    ]
-    for path_entry, mod_name in layout_checks:
-        env = dict(clean_env)
-        env["PYTHONPATH"] = str(path_entry)
+    outside_cwd = Path("/tmp") if Path("/tmp").is_dir() else tmp_path
+    tmp_main_proc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "binder" / "cli" / "main.py"), "--help"],
+        cwd=outside_cwd,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert tmp_main_proc.returncode == 0, (
+        f"Standalone CLI failed from {outside_cwd}: binder/cli/main.py --help\n"
+        f"{tmp_main_proc.stdout}\n{tmp_main_proc.stderr}"
+    )
+
+    canonical_modules = (
+        "binder.cli.checks.bib_lint",
+        "binder.cli.checks.footnote_caps",
+        "binder.cli.layout.table_audit",
+        "binder.cli.commands._pdf_checks",
+        "binder.cli.checks.percent_prose",
+        "binder.cli.commands.info",
+    )
+    env = dict(clean_env)
+    env["PYTHONPATH"] = str(REPO_ROOT)
+    for mod_name in canonical_modules:
         proc = subprocess.run(
             [sys.executable, "-c", f"import {mod_name}"],
             cwd=REPO_ROOT / "binder" / "tests",
@@ -232,6 +235,6 @@ def test_standalone_cli_and_three_layout_imports():
             check=False,
         )
         assert proc.returncode == 0, (
-            f"Import failed under PYTHONPATH={path_entry}: import {mod_name}\n"
+            f"Canonical import failed under PYTHONPATH={REPO_ROOT}: import {mod_name}\n"
             f"{proc.stdout}\n{proc.stderr}"
         )

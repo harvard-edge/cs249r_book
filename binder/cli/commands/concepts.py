@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from ..core._taxonomy import book_commands
+from binder.cli.core._taxonomy import book_commands
 
 
 def run(root: Path, args: list[str]) -> bool:

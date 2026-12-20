@@ -46,19 +46,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-try:
-    from ..core.qmd import iter_qmd_files
-except ImportError:
-    try:
-        from core.qmd import iter_qmd_files
-    except ImportError:
-        try:
-            from binder.cli.core.qmd import iter_qmd_files
-        except ImportError:
-            _cli_dir = str(Path(__file__).resolve().parents[1])
-            if _cli_dir not in sys.path:
-                sys.path.insert(0, _cli_dir)
-            from core.qmd import iter_qmd_files
+if __package__ in (None, ""):
+    _repo_root = str(Path(__file__).resolve().parents[3])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+
+from binder.cli.core.qmd import iter_qmd_files
 
 REPO_HINT = Path(__file__).resolve().parents[3]
 TOOLS = REPO_HINT / "binder" / "tools" / "notation"

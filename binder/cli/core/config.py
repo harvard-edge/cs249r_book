@@ -8,9 +8,9 @@ import yaml
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Sequence
 from rich.console import Console
-from .discovery import VOLUME_DIRS, discover_volumes
-from .project_config import resolve_books_dir
-from .volume_index import volume_index_bytes, write_volume_index
+from binder.cli.core.discovery import VOLUME_DIRS, discover_volumes
+from binder.cli.core.project_config import resolve_books_dir
+from binder.cli.core.volume_index import volume_index_bytes, write_volume_index
 
 console = Console()
 

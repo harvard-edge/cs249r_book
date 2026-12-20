@@ -7,6 +7,7 @@ and managing the Machine Learning Systems textbook.
 """
 
 import importlib
+import os
 import re
 import sys
 from pathlib import Path
@@ -16,15 +17,42 @@ from rich.table import Table
 from rich.panel import Panel
 from rich.text import Text
 
-# Import our modular components
-# Ensure the binder directory is in sys.path so 'from cli...' works regardless of CWD
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+if __package__ in (None, ""):
+    _cli_dir = Path(__file__).resolve().parent
+    _shadow_dirs = {str(_cli_dir), str(_cli_dir.parent)}
+    sys.path[:] = [p for p in sys.path if p not in _shadow_dirs]
+    _repo_root = str(_cli_dir.parent.parent)
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
 
-from cli.core.config import ConfigManager
-from cli.core.discovery import ChapterDiscovery
-from cli.core.errors import describe_exception, print_traceback
+from binder.cli.core.config import ConfigManager
+from binder.cli.core.discovery import ChapterDiscovery
+from binder.cli.core.errors import describe_exception, print_traceback
 
 console = Console()
+
+
+def _configure_texinputs(repo_root: Path | None = None) -> None:
+    """Expose reusable TikZ figure assets to TeX via ``TEXINPUTS`` (idempotent)."""
+    if repo_root is not None:
+        assets = Path(repo_root).resolve() / "books" / "assets" / "tikz"
+    else:
+        default_assets = Path(__file__).resolve().parents[2] / "books" / "assets" / "tikz"
+        assets = default_assets
+        if not assets.is_dir():
+            cwd = Path.cwd().resolve()
+            for candidate in (cwd, *cwd.parents):
+                candidate_assets = candidate / "books" / "assets" / "tikz"
+                if candidate_assets.is_dir():
+                    assets = candidate_assets
+                    break
+    entry = f"{assets}//"
+    existing = os.environ.get("TEXINPUTS", "")
+    parts = existing.split(os.pathsep) if existing else []
+    if entry in parts:
+        return
+    # When TEXINPUTS is unset the trailing separator retains TeX's defaults.
+    os.environ["TEXINPUTS"] = f"{entry}{os.pathsep}{existing}"
 
 
 def _cmd(text: str) -> str:
@@ -33,11 +61,8 @@ def _cmd(text: str) -> str:
 
 
 def _load_command_attr(module_name: str, attr_name: str):
-    """Lazily import *attr_name* from ``cli.commands.<module_name>``."""
-    try:
-        mod = importlib.import_module(f"cli.commands.{module_name}")
-    except ImportError:
-        mod = importlib.import_module(f"binder.cli.commands.{module_name}")
+    """Lazily import *attr_name* from ``binder.cli.commands.<module_name>``."""
+    mod = importlib.import_module(f"binder.cli.commands.{module_name}")
     return getattr(mod, attr_name)
 
 
@@ -451,7 +476,7 @@ class MLSysBookCLI:
         ./binder/binder notation concordance <Macro> [--json]  every use of one macro, in context
         ./binder/binder notation apply <assignments.json> <file>
         """
-        from cli.checks import notation_strict as ns
+        from binder.cli.checks import notation_strict as ns
         if not args or args[0] in ("help", "--help", "-h"):
             console.print(self.handle_notation_command.__doc__, markup=False)
             return True
@@ -871,7 +896,8 @@ def _extract_global_flags(raw_args):
 
 
 def main():
-    """Main CLI entry point: parses global verbose and open flags and invokes MLSysBookCLI."""
+    """Main CLI entry point: configures TEXINPUTS, parses global flags, and invokes MLSysBookCLI."""
+    _configure_texinputs()
     verbose, open_after, args = _extract_global_flags(sys.argv[1:])
 
     cli = MLSysBookCLI(verbose=verbose, open_after=open_after)

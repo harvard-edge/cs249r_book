@@ -19,11 +19,11 @@ from collections import Counter
 from pathlib import Path
 from typing import Optional, Sequence
 
-BOOK_DIR = Path(__file__).resolve().parents[3]
-REPO_ROOT = BOOK_DIR.parent
-sys.path.insert(0, str(BOOK_DIR))
+REPO_ROOT = Path(__file__).resolve().parents[4]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-from cli.commands.validate import (  # noqa: E402
+from binder.cli.commands.validate import (  # noqa: E402
     CAPTIONS_BASELINE_PATH,
     ValidateCommand,
 )

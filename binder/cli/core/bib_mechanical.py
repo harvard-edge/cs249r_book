@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence, TextIO
 
-from .bib_parser import (
+from binder.cli.core.bib_parser import (
     JOURNAL_ABBREV_PATTERNS,
     Field,
     format_entry,

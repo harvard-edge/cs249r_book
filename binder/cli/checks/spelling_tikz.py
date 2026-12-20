@@ -191,13 +191,7 @@ def extract_text_from_tikz(tikz_content: str) -> List[Tuple[str, str]]:
 
 
 def _resolve_rule_path(repo_root: Optional[Path], filename: str, *, allow_repo_fallback: bool = True) -> Path:
-    try:
-        from ..core.project_config import default_repo_root, resolve_rule_path
-    except ImportError:  # pragma: no cover - alternate import layouts
-        try:
-            from core.project_config import default_repo_root, resolve_rule_path
-        except ImportError:
-            from binder.cli.core.project_config import default_repo_root, resolve_rule_path
+    from binder.cli.core.project_config import default_repo_root, resolve_rule_path
     root = default_repo_root() if repo_root is None else repo_root
     return resolve_rule_path(root, filename, allow_repo_fallback=allow_repo_fallback)
 

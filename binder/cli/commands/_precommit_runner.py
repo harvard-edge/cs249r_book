@@ -26,32 +26,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
-try:
-    from ..core.project_config import DEFAULT_RULE_FILES
-except ImportError:  # pragma: no cover - alternate import layouts
-    try:
-        from core.project_config import DEFAULT_RULE_FILES
-    except ImportError:
-        from binder.cli.core.project_config import DEFAULT_RULE_FILES
-
-try:
-    from ..core.qmd import GENERATED_DIRS, iter_qmd_files
-except ImportError:  # pragma: no cover - alternate import layouts
-    try:
-        from core.qmd import GENERATED_DIRS, iter_qmd_files
-    except ImportError:
-        from binder.cli.core.qmd import GENERATED_DIRS, iter_qmd_files
-
-try:
-    from ._validation_targets import is_chapter_qmd
-except ImportError:  # pragma: no cover - alternate import layouts
-    try:
-        from commands._validation_targets import is_chapter_qmd
-    except ImportError:
-        try:
-            from cli.commands._validation_targets import is_chapter_qmd
-        except ImportError:
-            from binder.cli.commands._validation_targets import is_chapter_qmd
+from binder.cli.commands._validation_targets import is_chapter_qmd
+from binder.cli.core.project_config import DEFAULT_RULE_FILES
+from binder.cli.core.qmd import GENERATED_DIRS, iter_qmd_files
 
 
 VOLUME_NAMES: tuple[str, ...] = ("vol1", "vol2", "vol3", "vol4")

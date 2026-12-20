@@ -34,100 +34,28 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-try:
-    from ..core.cli_args import add_volume_flags, parse_exit_ok, selected_volumes
-    from ..core.heading_case import (
-        ACRONYMS as ACRONYMS,
-        COMPOUND_NAMES as COMPOUND_NAMES,
-        CONCEPT_TERMS_LOWER as CONCEPT_TERMS_LOWER,
-        DAM_AXES as DAM_AXES,
-        HEADING_RE as HEADING_RE,
-        SKIP_CALLOUT_TITLES as SKIP_CALLOUT_TITLES,
-        SKIP_HEADINGS as SKIP_HEADINGS,
-        SKIP_TITLES as SKIP_TITLES,
-        TOKEN_RE as TOKEN_RE,
-        Violation as Violation,
-        _load_rules as _load_rules,
-        _process_file as _process_file,
-        _strip_ignore as _strip_ignore,
-        apply_fixes as apply_fixes,
-        find_violations as find_violations,
-        is_exempt_callout_title as is_exempt_callout_title,
-        is_exempt_heading as is_exempt_heading,
-        transform_sentence_case as transform_sentence_case,
-    )
-    from ..core.qmd import iter_qmd_files
-except ImportError:
-    try:
-        from core.cli_args import add_volume_flags, parse_exit_ok, selected_volumes
-        from core.heading_case import (
-            ACRONYMS as ACRONYMS,
-            COMPOUND_NAMES as COMPOUND_NAMES,
-            CONCEPT_TERMS_LOWER as CONCEPT_TERMS_LOWER,
-            DAM_AXES as DAM_AXES,
-            HEADING_RE as HEADING_RE,
-            SKIP_CALLOUT_TITLES as SKIP_CALLOUT_TITLES,
-            SKIP_HEADINGS as SKIP_HEADINGS,
-            SKIP_TITLES as SKIP_TITLES,
-            TOKEN_RE as TOKEN_RE,
-            Violation as Violation,
-            _load_rules as _load_rules,
-            _process_file as _process_file,
-            _strip_ignore as _strip_ignore,
-            apply_fixes as apply_fixes,
-            find_violations as find_violations,
-            is_exempt_callout_title as is_exempt_callout_title,
-            is_exempt_heading as is_exempt_heading,
-            transform_sentence_case as transform_sentence_case,
-        )
-        from core.qmd import iter_qmd_files
-    except ImportError:
-        try:
-            from cli.core.cli_args import add_volume_flags, parse_exit_ok, selected_volumes
-            from cli.core.heading_case import (
-                ACRONYMS as ACRONYMS,
-                COMPOUND_NAMES as COMPOUND_NAMES,
-                CONCEPT_TERMS_LOWER as CONCEPT_TERMS_LOWER,
-                DAM_AXES as DAM_AXES,
-                HEADING_RE as HEADING_RE,
-                SKIP_CALLOUT_TITLES as SKIP_CALLOUT_TITLES,
-                SKIP_HEADINGS as SKIP_HEADINGS,
-                SKIP_TITLES as SKIP_TITLES,
-                TOKEN_RE as TOKEN_RE,
-                Violation as Violation,
-                _load_rules as _load_rules,
-                _process_file as _process_file,
-                _strip_ignore as _strip_ignore,
-                apply_fixes as apply_fixes,
-                find_violations as find_violations,
-                is_exempt_callout_title as is_exempt_callout_title,
-                is_exempt_heading as is_exempt_heading,
-                transform_sentence_case as transform_sentence_case,
-            )
-            from cli.core.qmd import iter_qmd_files
-        except ImportError:
-            from binder.cli.core.cli_args import add_volume_flags, parse_exit_ok, selected_volumes
-            from binder.cli.core.heading_case import (
-                ACRONYMS as ACRONYMS,
-                COMPOUND_NAMES as COMPOUND_NAMES,
-                CONCEPT_TERMS_LOWER as CONCEPT_TERMS_LOWER,
-                DAM_AXES as DAM_AXES,
-                HEADING_RE as HEADING_RE,
-                SKIP_CALLOUT_TITLES as SKIP_CALLOUT_TITLES,
-                SKIP_HEADINGS as SKIP_HEADINGS,
-                SKIP_TITLES as SKIP_TITLES,
-                TOKEN_RE as TOKEN_RE,
-                Violation as Violation,
-                _load_rules as _load_rules,
-                _process_file as _process_file,
-                _strip_ignore as _strip_ignore,
-                apply_fixes as apply_fixes,
-                find_violations as find_violations,
-                is_exempt_callout_title as is_exempt_callout_title,
-                is_exempt_heading as is_exempt_heading,
-                transform_sentence_case as transform_sentence_case,
-            )
-            from binder.cli.core.qmd import iter_qmd_files
+from binder.cli.core.cli_args import add_volume_flags, parse_exit_ok, selected_volumes
+from binder.cli.core.heading_case import (
+    ACRONYMS as ACRONYMS,
+    COMPOUND_NAMES as COMPOUND_NAMES,
+    CONCEPT_TERMS_LOWER as CONCEPT_TERMS_LOWER,
+    DAM_AXES as DAM_AXES,
+    HEADING_RE as HEADING_RE,
+    SKIP_CALLOUT_TITLES as SKIP_CALLOUT_TITLES,
+    SKIP_HEADINGS as SKIP_HEADINGS,
+    SKIP_TITLES as SKIP_TITLES,
+    TOKEN_RE as TOKEN_RE,
+    Violation as Violation,
+    _load_rules as _load_rules,
+    _process_file as _process_file,
+    _strip_ignore as _strip_ignore,
+    apply_fixes as apply_fixes,
+    find_violations as find_violations,
+    is_exempt_callout_title as is_exempt_callout_title,
+    is_exempt_heading as is_exempt_heading,
+    transform_sentence_case as transform_sentence_case,
+)
+from binder.cli.core.qmd import iter_qmd_files
 
 console = Console()
 

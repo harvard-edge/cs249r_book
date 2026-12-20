@@ -22,27 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-try:
-    from ..core.validation_types import ValidationIssue, ValidationRunResult
-except ImportError:
-    try:
-        from core.validation_types import ValidationIssue, ValidationRunResult
-    except ImportError:
-        try:
-            from cli.core.validation_types import ValidationIssue, ValidationRunResult
-        except ImportError:
-            from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
-
-try:
-    from ..core.project_config import default_repo_root, resolve_bib_path, resolve_rule_path
-except ImportError:
-    try:
-        from core.project_config import default_repo_root, resolve_bib_path, resolve_rule_path
-    except ImportError:
-        try:
-            from cli.core.project_config import default_repo_root, resolve_bib_path, resolve_rule_path
-        except ImportError:
-            from binder.cli.core.project_config import default_repo_root, resolve_bib_path, resolve_rule_path
+from binder.cli.core.project_config import default_repo_root, resolve_bib_path, resolve_rule_path
+from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
 
 
 @dataclass(frozen=True)
@@ -83,37 +64,13 @@ _BIB_FALSE_POSITIVE_KEYS = {
 
 
 def _import_bib_lint():
-    try:
-        from cli.checks import bib_lint
-        return bib_lint
-    except ImportError:
-        try:
-            from . import bib_lint
-            return bib_lint
-        except ImportError:
-            try:
-                from checks import bib_lint
-                return bib_lint
-            except ImportError:
-                from binder.cli.checks import bib_lint
-                return bib_lint
+    from binder.cli.checks import bib_lint
+    return bib_lint
 
 
 def _import_discover_volumes():
-    try:
-        from ..core.discovery import discover_volumes
-        return discover_volumes
-    except ImportError:
-        try:
-            from core.discovery import discover_volumes
-            return discover_volumes
-        except ImportError:
-            try:
-                from cli.core.discovery import discover_volumes
-                return discover_volumes
-            except ImportError:
-                from binder.cli.core.discovery import discover_volumes
-                return discover_volumes
+    from binder.cli.core.discovery import discover_volumes
+    return discover_volumes
 
 
 def book_bib_scopes(vc: Any) -> List[Any]:

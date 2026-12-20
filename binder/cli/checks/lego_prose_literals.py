@@ -42,22 +42,15 @@ from __future__ import annotations
 
 import argparse
 import re
+import sys
 from pathlib import Path
 
-try:
-    from ..core.qmd import iter_qmd_files
-except ImportError:
-    try:
-        from core.qmd import iter_qmd_files
-    except ImportError:
-        try:
-            from binder.cli.core.qmd import iter_qmd_files
-        except ImportError:
-            import sys as _sys
-            _cli_dir = str(Path(__file__).resolve().parents[1])
-            if _cli_dir not in _sys.path:
-                _sys.path.insert(0, _cli_dir)
-            from core.qmd import iter_qmd_files
+if __package__ in (None, ""):
+    _repo_root = str(Path(__file__).resolve().parents[3])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+
+from binder.cli.core.qmd import iter_qmd_files
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CONTENTS = REPO_ROOT  / "books"

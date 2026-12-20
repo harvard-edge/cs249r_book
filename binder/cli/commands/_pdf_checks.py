@@ -26,42 +26,15 @@ from importlib.util import find_spec
 from dataclasses import dataclass, field
 from pathlib import Path
 
-try:
-    from ..core.pdf import (
-        LOG_STALENESS_TOLERANCE_S,  # noqa: F401 - compatibility re-export
-        PDF_BY_VOLUME,  # noqa: F401 - compatibility re-export
-        _PdfVolumeMap,  # noqa: F401 - compatibility re-export
-        default_log_path,
-        default_pdf_path,
-        load_pdf_chapter_map,
-    )
-except ImportError:
-    try:
-        from core.pdf import (
-            LOG_STALENESS_TOLERANCE_S,  # noqa: F401 - compatibility re-export
-            PDF_BY_VOLUME,  # noqa: F401 - compatibility re-export
-            _PdfVolumeMap,  # noqa: F401 - compatibility re-export
-            default_log_path,
-            default_pdf_path,
-            load_pdf_chapter_map,
-        )
-    except ImportError:
-        from binder.cli.core.pdf import (
-            LOG_STALENESS_TOLERANCE_S,  # noqa: F401 - compatibility re-export
-            PDF_BY_VOLUME,  # noqa: F401 - compatibility re-export
-            _PdfVolumeMap,  # noqa: F401 - compatibility re-export
-            default_log_path,
-            default_pdf_path,
-            load_pdf_chapter_map,
-        )
-
-try:
-    from ..core.project_config import resolve_volume_names, resolve_volume_pdf
-except ImportError:
-    try:
-        from core.project_config import resolve_volume_names, resolve_volume_pdf
-    except ImportError:
-        from binder.cli.core.project_config import resolve_volume_names, resolve_volume_pdf
+from binder.cli.core.pdf import (
+    LOG_STALENESS_TOLERANCE_S,  # noqa: F401 - compatibility re-export
+    PDF_BY_VOLUME,  # noqa: F401 - compatibility re-export
+    _PdfVolumeMap,  # noqa: F401 - compatibility re-export
+    default_log_path,
+    default_pdf_path,
+    load_pdf_chapter_map,
+)
+from binder.cli.core.project_config import resolve_volume_names, resolve_volume_pdf
 
 XREF_KINDS = r"(?:sec|fig|tbl|eq|lst|algo?)"
 RESIDUAL_XREF = re.compile(rf"\?@({XREF_KINDS}-[\w.-]+)")
@@ -872,13 +845,7 @@ def scan_purpose_overflow(
     if shutil.which("pdftotext") is None:
         return [PdfIssue(code="pdftotext-missing", message="pdftotext not installed; install poppler")]
     try:
-        try:
-            from ..core.discovery import ChapterDiscovery
-        except ImportError:
-            try:
-                from core.discovery import ChapterDiscovery
-            except ImportError:
-                from binder.cli.core.discovery import ChapterDiscovery
+        from binder.cli.core.discovery import ChapterDiscovery
 
         discovery = ChapterDiscovery(repo_root / "books")
         expected = _purpose_chapter_paths(repo_root, volume)
@@ -955,13 +922,7 @@ def scan_margin_geometry_summary(pdf_path: Path):
     """
     if find_spec("pymupdf") is None and find_spec("fitz") is None:
         return None
-    try:
-        from ..checks.margin_geometry import scan_pdf
-    except ImportError:
-        try:
-            from checks.margin_geometry import scan_pdf
-        except ImportError:
-            from binder.cli.checks.margin_geometry import scan_pdf
+    from binder.cli.checks.margin_geometry import scan_pdf
     try:
         return scan_pdf(pdf_path)
     except Exception as exc:

@@ -13,32 +13,11 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-try:
-    from ..core.validation_types import (
-        ValidationIssue,
-        ValidationRunResult,
-        _inline_python_math_spans,
-    )
-except ImportError:
-    try:
-        from core.validation_types import (
-            ValidationIssue,
-            ValidationRunResult,
-            _inline_python_math_spans,
-        )
-    except ImportError:
-        try:
-            from cli.core.validation_types import (
-                ValidationIssue,
-                ValidationRunResult,
-                _inline_python_math_spans,
-            )
-        except ImportError:
-            from binder.cli.core.validation_types import (
-                ValidationIssue,
-                ValidationRunResult,
-                _inline_python_math_spans,
-            )
+from binder.cli.core.validation_types import (
+    ValidationIssue,
+    ValidationRunResult,
+    _inline_python_math_spans,
+)
 
 # ::: or :::: followed by space then non-{ character — malformed fence
 _DIV_FENCE_3 = re.compile(r"^:::[ ]+[^{ ]")
@@ -290,16 +269,7 @@ def run_rendering(vc: Any, root: Path) -> ValidationRunResult:
 def run_markdown_list_spacing(vc: Any, root: Path) -> ValidationRunResult:
     """Flag bold lead-in paragraphs that need a blank line before a list."""
     start = time.time()
-    try:
-        from cli.checks import markdown_list_spacing
-    except ImportError:
-        try:
-            from . import markdown_list_spacing
-        except ImportError:
-            try:
-                from checks import markdown_list_spacing
-            except ImportError:
-                from binder.cli.checks import markdown_list_spacing
+    from binder.cli.checks import markdown_list_spacing
 
     files = vc._qmd_files(root)
     issues: List[ValidationIssue] = []
@@ -787,16 +757,7 @@ def run_callout_title_hygiene(vc: Any, root: Path) -> ValidationRunResult:
 
 def run_callout_title_case(vc: Any, root: Path) -> ValidationRunResult:
     """Enforce sentence-case on callout title attributes."""
-    try:
-        from ..core.heading_case import is_exempt_callout_title, transform_sentence_case
-    except ImportError:
-        try:
-            from core.heading_case import is_exempt_callout_title, transform_sentence_case
-        except ImportError:
-            try:
-                from cli.core.heading_case import is_exempt_callout_title, transform_sentence_case
-            except ImportError:
-                from binder.cli.core.heading_case import is_exempt_callout_title, transform_sentence_case
+    from binder.cli.core.heading_case import is_exempt_callout_title, transform_sentence_case
 
     start = time.time()
     files = vc._qmd_files(root)

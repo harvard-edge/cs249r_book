@@ -63,6 +63,26 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
+if __package__ in (None, ""):
+    _repo_root = str(Path(__file__).resolve().parents[3])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+
+# Canonical BibTeX parser, formatter, and constants live in binder.cli.core.bib_parser
+# so core modules never invert layer boundaries by importing binder.cli.checks.bib_lint.
+from binder.cli.core.bib_parser import (
+    FORBIDDEN_FIELDS,
+    JOURNAL_ABBREV_PATTERNS,
+    Entry,
+    Field,
+    _parse_entry_body,  # noqa: F401 - compatibility re-export
+    _split_at_top_level_commas,  # noqa: F401 - compatibility re-export
+    compute_entry_hash,  # noqa: F401 - compatibility re-export
+    format_entry,
+    parse_bib,
+)
+from binder.cli.core.project_config import resolve_baseline_path, resolve_bib_path
+
 
 # ─── Allow-list for pre-existing issues ──────────────────────────────────────
 
@@ -71,19 +91,6 @@ from pathlib import Path
 # baseline -- violations in the baseline are allowed; anything else
 # blocks the commit. The baseline is regenerated via --baseline /
 # --style-baseline mode and committed to the repo so it's auditable.
-try:
-    from ..core.project_config import resolve_baseline_path, resolve_bib_path
-except ImportError:
-    try:
-        from core.project_config import resolve_baseline_path, resolve_bib_path
-    except ImportError:
-        try:
-            from binder.cli.core.project_config import resolve_baseline_path, resolve_bib_path
-        except ImportError:
-            _cli_dir = str(Path(__file__).resolve().parents[1])
-            if _cli_dir not in sys.path:
-                sys.path.insert(0, _cli_dir)
-            from core.project_config import resolve_baseline_path, resolve_bib_path
 
 BOOK_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = BOOK_DIR.parent
@@ -257,62 +264,6 @@ CANONICAL_ORDER: dict[str, list[str]] = {
         "institution", "note", "url", "doi",
     ],
 }
-
-# Canonical BibTeX parser, formatter, and constants live in binder.cli.core.bib_parser
-# so core modules never invert layer boundaries by importing cli.checks.bib_lint.
-try:
-    from ..core.bib_parser import (
-        FORBIDDEN_FIELDS,
-        JOURNAL_ABBREV_PATTERNS,
-        Entry,
-        Field,
-        _parse_entry_body,
-        _split_at_top_level_commas,
-        compute_entry_hash,
-        format_entry,
-        parse_bib,
-    )
-except ImportError:
-    try:
-        from core.bib_parser import (
-            FORBIDDEN_FIELDS,
-            JOURNAL_ABBREV_PATTERNS,
-            Entry,
-            Field,
-            _parse_entry_body,
-            _split_at_top_level_commas,
-            compute_entry_hash,
-            format_entry,
-            parse_bib,
-        )
-    except ImportError:
-        try:
-            from binder.cli.core.bib_parser import (
-                FORBIDDEN_FIELDS,
-                JOURNAL_ABBREV_PATTERNS,
-                Entry,
-                Field,
-                _parse_entry_body,
-                _split_at_top_level_commas,
-                compute_entry_hash,
-                format_entry,
-                parse_bib,
-            )
-        except ImportError:
-            _cli_dir = str(Path(__file__).resolve().parents[1])
-            if _cli_dir not in sys.path:
-                sys.path.insert(0, _cli_dir)
-            from core.bib_parser import (
-                FORBIDDEN_FIELDS,
-                JOURNAL_ABBREV_PATTERNS,
-                Entry,
-                Field,
-                _parse_entry_body,  # noqa: F401 - compatibility re-export
-                _split_at_top_level_commas,  # noqa: F401 - compatibility re-export
-                compute_entry_hash,  # noqa: F401 - compatibility re-export
-                format_entry,
-                parse_bib,
-            )
 
 # Canonical publishers (warn if not in this set — may be OK but flag for review)
 CANONICAL_PUBLISHERS: set[str] = {
@@ -684,7 +635,7 @@ def validate_entry(entry: Entry) -> list[Violation]:
 
 
 # ─── Formatter (auto-fix) ────────────────────────────────────────────────────
-# `format_entry` is imported and re-exported from `core.bib_parser` above.
+# `format_entry` is imported and re-exported from `binder.cli.core.bib_parser` above.
 
 
 def format_file(text: str) -> tuple[str, list[Violation]]:

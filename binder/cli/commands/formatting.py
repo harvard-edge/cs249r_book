@@ -27,13 +27,7 @@ from rich.markup import escape as _rich_escape
 from rich.panel import Panel
 from rich.table import Table
 
-try:
-    from ..core.discovery import display_path
-except ImportError:  # pragma: no cover - alternate import layouts
-    try:
-        from core.discovery import display_path
-    except ImportError:
-        from binder.cli.core.discovery import display_path
+from binder.cli.core.discovery import display_path
 
 console = Console()
 
@@ -260,32 +254,11 @@ class FormatCommand:
         format_python_blocks = python_mod.format_python_blocks
         prettify_all_tables = prettify_mod.prettify_all_tables
 
-        try:
-            from ..checks.percent_tables import fix_text as fix_percent_tables
-            from ..checks.mitpress_terms import (
-                fix_text as fix_mitpress_terms,
-                should_skip_file as should_skip_mitpress,
-            )
-        except ImportError:  # pragma: no cover - alternate import layouts
-            try:
-                from checks.percent_tables import fix_text as fix_percent_tables
-                from checks.mitpress_terms import (
-                    fix_text as fix_mitpress_terms,
-                    should_skip_file as should_skip_mitpress,
-                )
-            except ImportError:
-                try:
-                    from cli.checks.percent_tables import fix_text as fix_percent_tables
-                    from cli.checks.mitpress_terms import (
-                        fix_text as fix_mitpress_terms,
-                        should_skip_file as should_skip_mitpress,
-                    )
-                except ImportError:
-                    from binder.cli.checks.percent_tables import fix_text as fix_percent_tables
-                    from binder.cli.checks.mitpress_terms import (
-                        fix_text as fix_mitpress_terms,
-                        should_skip_file as should_skip_mitpress,
-                    )
+        from binder.cli.checks.percent_tables import fix_text as fix_percent_tables
+        from binder.cli.checks.mitpress_terms import (
+            fix_text as fix_mitpress_terms,
+            should_skip_file as should_skip_mitpress,
+        )
 
         modified: List[Tuple[Path, List[str]]] = []
         for path in files:
@@ -357,16 +330,7 @@ class FormatCommand:
         ``spelling-dict`` validator scope via ``cli.checks.mitpress_terms`` so
         the fixer fixes exactly what the check flags; skips glossary files.
         """
-        try:
-            from ..checks.mitpress_terms import fix_text, should_skip_file
-        except ImportError:  # pragma: no cover - alternate import layouts
-            try:
-                from checks.mitpress_terms import fix_text, should_skip_file
-            except ImportError:
-                try:
-                    from cli.checks.mitpress_terms import fix_text, should_skip_file
-                except ImportError:
-                    from binder.cli.checks.mitpress_terms import fix_text, should_skip_file
+        from binder.cli.checks.mitpress_terms import fix_text, should_skip_file
 
         files = [p for p in self._resolve_files(file_args) if not should_skip_file(p)]
         return self._rewrite_files("mitpress-terms", files, lambda text: fix_text(text)[0], check_only)
@@ -381,16 +345,7 @@ class FormatCommand:
         check flags. Must run BEFORE ``prettify`` so columns realign after the
         substitution shortens cells.
         """
-        try:
-            from ..checks.percent_tables import fix_text
-        except ImportError:  # pragma: no cover - alternate import layouts
-            try:
-                from checks.percent_tables import fix_text
-            except ImportError:
-                try:
-                    from cli.checks.percent_tables import fix_text
-                except ImportError:
-                    from binder.cli.checks.percent_tables import fix_text
+        from binder.cli.checks.percent_tables import fix_text
 
         files = self._resolve_files(file_args)
         return self._rewrite_files("percent-tables", files, lambda text: fix_text(text)[0], check_only)

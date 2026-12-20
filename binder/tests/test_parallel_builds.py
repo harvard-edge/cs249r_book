@@ -287,7 +287,7 @@ def test_parallel_worker_count_must_be_positive(args):
 
 
 def test_cli_parallel_build_plans_jobs_and_reports_failure(discovery, monkeypatch, tmp_path):
-    import cli.core.parallel as cli_parallel
+    import binder.cli.core.parallel as cli_parallel
 
     captured = {}
 

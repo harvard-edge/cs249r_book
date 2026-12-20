@@ -15,16 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from rich.markup import escape as _rich_escape
 
-try:
-    from ..core.validation_types import ValidationIssue, ValidationRunResult
-except ImportError:
-    try:
-        from core.validation_types import ValidationIssue, ValidationRunResult
-    except ImportError:
-        try:
-            from cli.core.validation_types import ValidationIssue, ValidationRunResult
-        except ImportError:
-            from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
+from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
 
 
 def line_for_token(content: str, token: str) -> int:
@@ -522,20 +513,8 @@ def run_footnote_cross_chapter(vc: Any, root: Path) -> ValidationRunResult:
 
 
 def _import_footnote_caps():
-    try:
-        from cli.checks import footnote_caps
-        return footnote_caps
-    except ImportError:
-        try:
-            from . import footnote_caps
-            return footnote_caps
-        except ImportError:
-            try:
-                from checks import footnote_caps
-                return footnote_caps
-            except ImportError:
-                from binder.cli.checks import footnote_caps
-                return footnote_caps
+    from binder.cli.checks import footnote_caps
+    return footnote_caps
 
 
 def run_footnote_capitalization(vc: Any, root: Path) -> ValidationRunResult:

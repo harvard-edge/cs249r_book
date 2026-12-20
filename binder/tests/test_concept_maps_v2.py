@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml
 
-from checks.concept_maps import check_concept_maps, render_volume_map
+from binder.cli.checks.concept_maps import check_concept_maps, render_volume_map
 
 
 def _chapter(books: Path, folder: str, concept_map: dict) -> None:

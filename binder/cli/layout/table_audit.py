@@ -15,13 +15,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-try:
-    from ..core.qmd import iter_qmd_files
-except ImportError:
-    try:
-        from core.qmd import iter_qmd_files
-    except ImportError:
-        from binder.cli.core.qmd import iter_qmd_files
+from binder.cli.core.qmd import iter_qmd_files
 
 PDF_BODY_WIDTH_PT = 8.0 * 72.0 - (0.875 + 1.75) * 72.0
 TABLE_MARKER_RE = re.compile(r"\b(?P<idx>\d{3})\s+(?P<label>tbl-[A-Za-z0-9_-]+)\b")

@@ -20,14 +20,14 @@ from rich.console import Console
 from rich.markup import escape as _rich_escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
-from ..core.config import get_output_file
-from ..core.discovery import (
+from binder.cli.core.config import get_output_file
+from binder.cli.core.discovery import (
     VOLUME_DIRS,
     AmbiguousChapterError,
     format_volume_display_name,
 )
-from ..core.errors import describe_exception
-from ..core.process import (
+from binder.cli.core.errors import describe_exception
+from binder.cli.core.process import (
     BuildInProgress,
     build_lock,
     interrupts_as_keyboard_interrupt,
@@ -96,7 +96,7 @@ class BuildCommand:
             return True
 
         # Lazy import: don't pay the cost when building HTML or PDF.
-        from ._epub_checks import find_hygiene_issues
+        from binder.cli.commands._epub_checks import find_hygiene_issues
 
         repo_root = self.config_manager.root_dir
         issues, files_checked = find_hygiene_issues(repo_root)
@@ -154,7 +154,7 @@ class BuildCommand:
             console.print("[yellow]⚠ Skipping post-build EPUB validation (--skip-validate)[/yellow]")
             return True
 
-        from ._epub_checks import (
+        from binder.cli.commands._epub_checks import (
             _discover_built_epubs,
             emit_github_annotations,
             run_epubcheck_on,
@@ -192,13 +192,7 @@ class BuildCommand:
 
         # --- Epubcheck (W3C, needs Java) -------------------------------
         # Use the same baseline file CI uses so local behaviour matches.
-        try:
-            from ..core.project_config import resolve_baseline_path
-        except ImportError:
-            try:
-                from core.project_config import resolve_baseline_path
-            except ImportError:
-                from binder.cli.core.project_config import resolve_baseline_path
+        from binder.cli.core.project_config import resolve_baseline_path
         baseline_path = resolve_baseline_path(repo_root, "epubcheck-baseline.json")
         baseline_counts: Dict[str, Dict[str, int]] = {}
         if baseline_path.exists():
@@ -302,7 +296,7 @@ class BuildCommand:
 
         console.print(f"[cyan]🔍 Post-build PDF validation ({format_volume_display_name(volume)})[/cyan]")
 
-        from ._pdf_checks import default_log_path, format_checklist, scan_build_log, verify_volume_pdf
+        from binder.cli.commands._pdf_checks import default_log_path, format_checklist, scan_build_log, verify_volume_pdf
 
         quarto_dir = self.config_manager.book_dir
         latex_log = default_log_path(quarto_dir, volume)
@@ -493,9 +487,9 @@ class BuildCommand:
         Returns:
             True if the build produced its artifact and validation passed.
         """
-        from ..core.config import ACTIVE_CONFIG_MARKER
-        from ..core.volume_index import volume_index_source
-        from ..core.discovery import VOLUME_DIRS
+        from binder.cli.core.config import ACTIVE_CONFIG_MARKER
+        from binder.cli.core.volume_index import volume_index_source
+        from binder.cli.core.discovery import VOLUME_DIRS
 
         snapshots = {}
         try:
@@ -564,7 +558,7 @@ class BuildCommand:
             if format_type == "epub":
                 return self._postflight_epub_validation(skip=skip_validate, output_dir=output_dir)
             if format_type == "pdf" and not skip_validate:
-                from ._pdf_checks import verify_pdf, format_failure_report
+                from binder.cli.commands._pdf_checks import verify_pdf, format_failure_report
                 issues = verify_pdf(artifact, log_path=getattr(self, "_last_build_log", None))
                 if issues:
                     console.print(format_failure_report("Chapter PDF", artifact, issues), markup=False)
@@ -1129,10 +1123,7 @@ def extract_parallel_options(args):
     Raises:
         ValueError: If the worker count is not a positive integer.
     """
-    try:
-        from cli.core.parallel import DEFAULT_WORKERS
-    except ImportError:
-        from ..core.parallel import DEFAULT_WORKERS
+    from binder.cli.core.parallel import DEFAULT_WORKERS
 
     workers = None
     keep_workspaces = each_chapter = False
@@ -1182,10 +1173,7 @@ def run_parallel_build(cli, args, workers, keep_workspaces, each_chapter, json_o
     Returns:
         True when every job succeeded.
     """
-    try:
-        from cli.core.parallel import new_run_id, plan_build_jobs, results_table, run_jobs
-    except ImportError:
-        from ..core.parallel import new_run_id, plan_build_jobs, results_table, run_jobs
+    from binder.cli.core.parallel import new_run_id, plan_build_jobs, results_table, run_jobs
 
     formats, volumes, chapter_words, extra_args, volume_pdf_args = [], [], [], [], []
     for arg in args:

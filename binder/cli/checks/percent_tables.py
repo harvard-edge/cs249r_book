@@ -28,8 +28,8 @@ number-token immediately before "percent" matches, so header labels like
 spelled out.
 
 Run standalone:
-  python3 -m cli.checks.percent_tables --check books/
-  python3 -m cli.checks.percent_tables books/   # apply
+  python3 -m binder.cli.checks.percent_tables --check books/
+  python3 -m binder.cli.checks.percent_tables books/   # apply
 """
 
 from __future__ import annotations
@@ -40,19 +40,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, Tuple
 
-try:
-    from ..core.qmd import iter_qmd_files
-except ImportError:
-    try:
-        from core.qmd import iter_qmd_files
-    except ImportError:
-        try:
-            from binder.cli.core.qmd import iter_qmd_files
-        except ImportError:
-            _cli_dir = str(Path(__file__).resolve().parents[1])
-            if _cli_dir not in sys.path:
-                sys.path.insert(0, _cli_dir)
-            from core.qmd import iter_qmd_files
+if __package__ in (None, ""):
+    _repo_root = str(Path(__file__).resolve().parents[3])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+
+from binder.cli.core.qmd import iter_qmd_files
 
 # A pipe-table data/header row and the alignment separator row that marks the
 # table header. Identical to validate.py's _PIPE_ROW_RE / _PIPE_SEP_RE.

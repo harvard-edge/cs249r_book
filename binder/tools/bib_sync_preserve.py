@@ -35,14 +35,13 @@ from typing import Sequence
 
 
 REPO = Path(__file__).resolve().parents[2]
-BOOK = REPO / "binder"
-if str(BOOK) not in sys.path:
-    sys.path.insert(0, str(BOOK))
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
 
-from cli.core.bib_mechanical import apply_mechanical_fixes_to_file  # noqa: E402
-from cli.checks.bib_lint import parse_bib  # noqa: E402
-from cli.checks.bib_lint import format_entry  # noqa: E402
-from cli.checks.bib_lint import validate_entry  # noqa: E402
+from binder.cli.core.bib_mechanical import apply_mechanical_fixes_to_file  # noqa: E402
+from binder.cli.checks.bib_lint import parse_bib  # noqa: E402
+from binder.cli.checks.bib_lint import format_entry  # noqa: E402
+from binder.cli.checks.bib_lint import validate_entry  # noqa: E402
 
 
 TEXT_EXTS = {".qmd", ".tex", ".md", ".markdown", ".mkd"}

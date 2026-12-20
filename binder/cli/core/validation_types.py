@@ -15,16 +15,7 @@ from typing import Any, Dict, List, Optional
 
 def _check_catalog():
     """Return the central check catalog (binder/cli/data/check_catalog.yaml)."""
-    try:
-        from .catalog import get_check_catalog
-    except ImportError:  # pragma: no cover - alternate import layouts
-        try:
-            from core.catalog import get_check_catalog
-        except ImportError:
-            try:
-                from cli.core.catalog import get_check_catalog
-            except ImportError:
-                from binder.cli.core.catalog import get_check_catalog
+    from binder.cli.core.catalog import get_check_catalog
     return get_check_catalog()
 
 

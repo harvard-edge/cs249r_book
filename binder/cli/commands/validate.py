@@ -38,135 +38,42 @@ from rich.markup import escape as _rich_escape
 from rich.panel import Panel
 from rich.table import Table
 
-from . import reference_check
-from ._validation_targets import (
+from binder.cli.commands import reference_check
+from binder.cli.commands._validation_targets import (
     BATCH_GROUPS,
     VOLUME_FLAGS,
     check_roots,
     expand_qmd_roots,
     is_chapter_qmd,
 )
-
-try:
-    from ..core.discovery import VOLUME_DIRS
-except ImportError:  # pragma: no cover - alternate import layouts
-    try:
-        from core.discovery import VOLUME_DIRS
-    except ImportError:
-        from binder.cli.core.discovery import VOLUME_DIRS
-try:
-    from ..core.project_config import (
-        default_repo_root,
-        resolve_baseline_path,
-        resolve_rule_path,
-    )
-except ImportError:
-    try:
-        from core.project_config import (
-            default_repo_root,
-            resolve_baseline_path,
-            resolve_rule_path,
-        )
-    except ImportError:
-        from binder.cli.core.project_config import (
-            default_repo_root,
-            resolve_baseline_path,
-            resolve_rule_path,
-        )
-try:
-    from ..core.validation_types import (
-        ASSIGN_PATTERN as ASSIGN_PATTERN,
-        CANONICAL_INLINE_SUFFIXES as CANONICAL_INLINE_SUFFIXES,
-        CELL_END_PATTERN as CELL_END_PATTERN,
-        CELL_START_PATTERN as CELL_START_PATTERN,
-        CITATION_BRACKET_PATTERN as CITATION_BRACKET_PATTERN,
-        CITATION_REF_PATTERN as CITATION_REF_PATTERN,
-        CLASS_DEF_PATTERN as CLASS_DEF_PATTERN,
-        EXCLUDED_CITATION_PREFIXES as EXCLUDED_CITATION_PREFIXES,
-        GRID_TABLE_SEP_PATTERN as GRID_TABLE_SEP_PATTERN,
-        INLINE_EXPR_PATTERN as INLINE_EXPR_PATTERN,
-        INLINE_REF_PATTERN as INLINE_REF_PATTERN,
-        LATEX_OPERATOR_AFTER_PATTERN as LATEX_OPERATOR_AFTER_PATTERN,
-        TUPLE_ASSIGN_PATTERN as TUPLE_ASSIGN_PATTERN,
-        ValidationIssue as ValidationIssue,
-        ValidationRunResult as ValidationRunResult,
-        _check_catalog as _check_catalog,
-        _inline_math_spans as _inline_math_spans,
-        _inline_python_latex_operator_warnings as _inline_python_latex_operator_warnings,
-        _inline_python_math_spans as _inline_python_math_spans,
-        _is_escaped as _is_escaped,
-    )
-except ImportError:  # pragma: no cover - alternate import layouts
-    try:
-        from core.validation_types import (
-            ASSIGN_PATTERN as ASSIGN_PATTERN,
-            CANONICAL_INLINE_SUFFIXES as CANONICAL_INLINE_SUFFIXES,
-            CELL_END_PATTERN as CELL_END_PATTERN,
-            CELL_START_PATTERN as CELL_START_PATTERN,
-            CITATION_BRACKET_PATTERN as CITATION_BRACKET_PATTERN,
-            CITATION_REF_PATTERN as CITATION_REF_PATTERN,
-            CLASS_DEF_PATTERN as CLASS_DEF_PATTERN,
-            EXCLUDED_CITATION_PREFIXES as EXCLUDED_CITATION_PREFIXES,
-            GRID_TABLE_SEP_PATTERN as GRID_TABLE_SEP_PATTERN,
-            INLINE_EXPR_PATTERN as INLINE_EXPR_PATTERN,
-            INLINE_REF_PATTERN as INLINE_REF_PATTERN,
-            LATEX_OPERATOR_AFTER_PATTERN as LATEX_OPERATOR_AFTER_PATTERN,
-            TUPLE_ASSIGN_PATTERN as TUPLE_ASSIGN_PATTERN,
-            ValidationIssue as ValidationIssue,
-            ValidationRunResult as ValidationRunResult,
-            _check_catalog as _check_catalog,
-            _inline_math_spans as _inline_math_spans,
-            _inline_python_latex_operator_warnings as _inline_python_latex_operator_warnings,
-            _inline_python_math_spans as _inline_python_math_spans,
-            _is_escaped as _is_escaped,
-        )
-    except ImportError:
-        try:
-            from cli.core.validation_types import (
-                ASSIGN_PATTERN as ASSIGN_PATTERN,
-                CANONICAL_INLINE_SUFFIXES as CANONICAL_INLINE_SUFFIXES,
-                CELL_END_PATTERN as CELL_END_PATTERN,
-                CELL_START_PATTERN as CELL_START_PATTERN,
-                CITATION_BRACKET_PATTERN as CITATION_BRACKET_PATTERN,
-                CITATION_REF_PATTERN as CITATION_REF_PATTERN,
-                CLASS_DEF_PATTERN as CLASS_DEF_PATTERN,
-                EXCLUDED_CITATION_PREFIXES as EXCLUDED_CITATION_PREFIXES,
-                GRID_TABLE_SEP_PATTERN as GRID_TABLE_SEP_PATTERN,
-                INLINE_EXPR_PATTERN as INLINE_EXPR_PATTERN,
-                INLINE_REF_PATTERN as INLINE_REF_PATTERN,
-                LATEX_OPERATOR_AFTER_PATTERN as LATEX_OPERATOR_AFTER_PATTERN,
-                TUPLE_ASSIGN_PATTERN as TUPLE_ASSIGN_PATTERN,
-                ValidationIssue as ValidationIssue,
-                ValidationRunResult as ValidationRunResult,
-                _check_catalog as _check_catalog,
-                _inline_math_spans as _inline_math_spans,
-                _inline_python_latex_operator_warnings as _inline_python_latex_operator_warnings,
-                _inline_python_math_spans as _inline_python_math_spans,
-                _is_escaped as _is_escaped,
-            )
-        except ImportError:
-            from binder.cli.core.validation_types import (
-                ASSIGN_PATTERN as ASSIGN_PATTERN,
-                CANONICAL_INLINE_SUFFIXES as CANONICAL_INLINE_SUFFIXES,
-                CELL_END_PATTERN as CELL_END_PATTERN,
-                CELL_START_PATTERN as CELL_START_PATTERN,
-                CITATION_BRACKET_PATTERN as CITATION_BRACKET_PATTERN,
-                CITATION_REF_PATTERN as CITATION_REF_PATTERN,
-                CLASS_DEF_PATTERN as CLASS_DEF_PATTERN,
-                EXCLUDED_CITATION_PREFIXES as EXCLUDED_CITATION_PREFIXES,
-                GRID_TABLE_SEP_PATTERN as GRID_TABLE_SEP_PATTERN,
-                INLINE_EXPR_PATTERN as INLINE_EXPR_PATTERN,
-                INLINE_REF_PATTERN as INLINE_REF_PATTERN,
-                LATEX_OPERATOR_AFTER_PATTERN as LATEX_OPERATOR_AFTER_PATTERN,
-                TUPLE_ASSIGN_PATTERN as TUPLE_ASSIGN_PATTERN,
-                ValidationIssue as ValidationIssue,
-                ValidationRunResult as ValidationRunResult,
-                _check_catalog as _check_catalog,
-                _inline_math_spans as _inline_math_spans,
-                _inline_python_latex_operator_warnings as _inline_python_latex_operator_warnings,
-                _inline_python_math_spans as _inline_python_math_spans,
-                _is_escaped as _is_escaped,
-            )
+from binder.cli.core.discovery import VOLUME_DIRS
+from binder.cli.core.project_config import (
+    default_repo_root,
+    resolve_baseline_path,
+    resolve_rule_path,
+)
+from binder.cli.core.validation_types import (
+    ASSIGN_PATTERN as ASSIGN_PATTERN,
+    CANONICAL_INLINE_SUFFIXES as CANONICAL_INLINE_SUFFIXES,
+    CELL_END_PATTERN as CELL_END_PATTERN,
+    CELL_START_PATTERN as CELL_START_PATTERN,
+    CITATION_BRACKET_PATTERN as CITATION_BRACKET_PATTERN,
+    CITATION_REF_PATTERN as CITATION_REF_PATTERN,
+    CLASS_DEF_PATTERN as CLASS_DEF_PATTERN,
+    EXCLUDED_CITATION_PREFIXES as EXCLUDED_CITATION_PREFIXES,
+    GRID_TABLE_SEP_PATTERN as GRID_TABLE_SEP_PATTERN,
+    INLINE_EXPR_PATTERN as INLINE_EXPR_PATTERN,
+    INLINE_REF_PATTERN as INLINE_REF_PATTERN,
+    LATEX_OPERATOR_AFTER_PATTERN as LATEX_OPERATOR_AFTER_PATTERN,
+    TUPLE_ASSIGN_PATTERN as TUPLE_ASSIGN_PATTERN,
+    ValidationIssue as ValidationIssue,
+    ValidationRunResult as ValidationRunResult,
+    _check_catalog as _check_catalog,
+    _inline_math_spans as _inline_math_spans,
+    _inline_python_latex_operator_warnings as _inline_python_latex_operator_warnings,
+    _inline_python_math_spans as _inline_python_math_spans,
+    _is_escaped as _is_escaped,
+)
 
 console = Console()
 
@@ -203,26 +110,10 @@ def _import_audit_module(module_path: str):
 
 
 def _import_check_module(name: str):
-    """Import ``cli/checks/<name>.py`` under the active package layout."""
+    """Import ``binder.cli.checks.<name>``."""
     import importlib
 
-    pkg = __package__ or ""
-    candidates: List[str] = []
-    if pkg.endswith(".commands"):
-        candidates.append(f"{pkg[:-len('.commands')]}.checks.{name}")
-    elif pkg == "commands":
-        candidates.append(f"checks.{name}")
-    for prefix in ("binder.cli.checks", "cli.checks", "checks"):
-        mod_path = f"{prefix}.{name}"
-        if mod_path not in candidates:
-            candidates.append(mod_path)
-    last_exc: Optional[ImportError] = None
-    for mod_path in candidates:
-        try:
-            return importlib.import_module(mod_path)
-        except ImportError as exc:
-            last_exc = exc
-    raise last_exc  # pragma: no cover
+    return importlib.import_module(f"binder.cli.checks.{name}")
 
 
 # LATEX_ADJACENT_PATTERN checks were retired from validate_inline_refs.py along
@@ -1130,16 +1021,7 @@ class ValidateCommand:
 
         runs: List[ValidationRunResult] = []
         if ns.subcommand == "pre-commit":
-            try:
-                from ._precommit_runner import PreCommitRunner
-            except ImportError:  # pragma: no cover - alternate import layouts
-                try:
-                    from commands._precommit_runner import PreCommitRunner
-                except ImportError:
-                    try:
-                        from cli.commands._precommit_runner import PreCommitRunner
-                    except ImportError:
-                        from binder.cli.commands._precommit_runner import PreCommitRunner
+            from binder.cli.commands._precommit_runner import PreCommitRunner
 
             volumes_selected = [flag for flag in VOLUME_FLAGS if getattr(ns, flag, False)]
             if getattr(ns, "all_files", False):
@@ -1743,7 +1625,7 @@ class ValidateCommand:
     def _run_cli_contract(self, root: Path) -> ValidationRunResult:
         """Run read-only command-surface contract checks for Binder itself."""
         start = time.time()
-        from cli.checks import cli_contract
+        from binder.cli.checks import cli_contract
 
         repo_root = Path(__file__).resolve().parents[3]
         issues = self._issues_from_records(cli_contract.run_contract(repo_root))
@@ -1753,7 +1635,7 @@ class ValidateCommand:
     def _run_volume_entrypoints(self, root: Path) -> ValidationRunResult:
         """Run the shared Linux/Windows entry-point and source-preservation contracts."""
         start = time.time()
-        from cli.checks import volume_entrypoints
+        from binder.cli.checks import volume_entrypoints
 
         repo_root = Path(__file__).resolve().parents[3]
         issues = self._issues_from_records(volume_entrypoints.run_contract(repo_root))
@@ -1763,7 +1645,7 @@ class ValidateCommand:
     def _run_pdf_compression_contract(self, root: Path, **flags: bool) -> ValidationRunResult:
         """Exercise the compressor through Binder's canonical check surface."""
         start = time.time()
-        from cli.checks import pdf_compression
+        from binder.cli.checks import pdf_compression
 
         repo_root = Path(__file__).resolve().parents[3]
         issues = self._issues_from_records(pdf_compression.run_contract(repo_root))
@@ -1773,7 +1655,7 @@ class ValidateCommand:
     def _run_binder_canonical(self, root: Path) -> ValidationRunResult:
         """Assert book-content pre-commit hooks dispatch through ./binder/binder."""
         start = time.time()
-        from cli.checks import binder_canonical
+        from binder.cli.checks import binder_canonical
 
         repo_root = Path(__file__).resolve().parents[3]
         issues = self._issues_from_records(binder_canonical.run_canonical(repo_root))
@@ -1783,16 +1665,7 @@ class ValidateCommand:
     def _run_binder_boundary(self, root: Path) -> ValidationRunResult:
         """Verify binder/ contains no book data, legacy paths, or repo2docker collisions."""
         start = time.time()
-        try:
-            from ..checks import binder_boundary
-        except ImportError:
-            try:
-                from checks import binder_boundary
-            except ImportError:
-                try:
-                    from cli.checks import binder_boundary
-                except ImportError:
-                    from binder.cli.checks import binder_boundary
+        from binder.cli.checks import binder_boundary
 
         repo_root = (
             Path(self.config_manager.root_dir).resolve()
@@ -2779,10 +2652,7 @@ class ValidateCommand:
         start = time.time()
         files = self._qmd_files(root)
         issues: List[ValidationIssue] = []
-        try:
-            from cli.checks.code_exec import check_code_exec
-        except ImportError:
-            from binder.cli.checks.code_exec import check_code_exec
+        from binder.cli.checks.code_exec import check_code_exec
 
         for f in files:
             exec_issues = check_code_exec(f)
@@ -2815,10 +2685,7 @@ class ValidateCommand:
         start = time.time()
         files = self._qmd_files(root)
         issues: List[ValidationIssue] = []
-        try:
-            from cli.checks.inline_ref_order import check_inline_order
-        except ImportError:
-            from binder.cli.checks.inline_ref_order import check_inline_order
+        from binder.cli.checks.inline_ref_order import check_inline_order
 
         for f in files:
             order_issues = check_inline_order(f, self._read_text(f))
@@ -3284,7 +3151,7 @@ class ValidateCommand:
 
         Auto-fixable: ``./binder/binder format percent-tables``.
         """
-        from cli.checks.percent_tables import find_in_text
+        from binder.cli.checks.percent_tables import find_in_text
 
         start = time.time()
         files = self._qmd_files(root)
@@ -3329,7 +3196,7 @@ class ValidateCommand:
         vs., Fig., et al.) and the lowercase-by-convention terms from
         capitalization.md (torch.compile, im2col, bfloat16, p99, ...).
         """
-        from cli.checks.prose_integrity import find_bad_sentence_starts
+        from binder.cli.checks.prose_integrity import find_bad_sentence_starts
         return self._run_prose_integrity(
             root, find_bad_sentence_starts, "sentence-start",
             "sentence_starts_lowercase",
@@ -3345,7 +3212,7 @@ class ValidateCommand:
         hand either duplicates the rendered citation or leaves a claim the
         reader cannot trace to the bibliography.
         """
-        from cli.checks.prose_integrity import find_manual_et_al
+        from binder.cli.checks.prose_integrity import find_manual_et_al
         return self._run_prose_integrity(
             root, find_manual_et_al, "manual-et-al", "manual_et_al",
             lambda h: (f"Hand-typed '{h.match}'. Use the narrative form "
@@ -3361,7 +3228,7 @@ class ValidateCommand:
         plain word for the record. The right word depends on context, so this
         flags and never fixes.
         """
-        from cli.checks.prose_integrity import find_coined_nouns
+        from binder.cli.checks.prose_integrity import find_coined_nouns
         return self._run_prose_integrity(
             root, find_coined_nouns, "coined-nouns", "coined_noun",
             lambda h: (f"'{h.match}' is a banned coined noun. Name the record "
@@ -3376,7 +3243,7 @@ class ValidateCommand:
         converted `*statistical significance*` to underscores and it reached
         dev before a re-verification caught it.
         """
-        from cli.checks.prose_integrity import find_underscore_italics
+        from binder.cli.checks.prose_integrity import find_underscore_italics
         return self._run_prose_integrity(
             root, find_underscore_italics, "underscore-italics",
             "underscore_italics",
@@ -3392,7 +3259,7 @@ class ValidateCommand:
         except when discussing physical/data volume (storage, sound, traffic)
         or inside code spans.
         """
-        from cli.checks.prose_integrity import find_standalone_prose
+        from binder.cli.checks.prose_integrity import find_standalone_prose
         return self._run_prose_integrity(
             root, find_standalone_prose, "standalone-prose", "standalone_prose",
             lambda h: (f"Series-dependent volume reference '{h.match}'. "
@@ -3434,7 +3301,7 @@ class ValidateCommand:
         verbatim quotation). Ranges need prose judgment ('30 to 50 percent'),
         so there is no auto-fixer — fix flagged lines by hand.
         """
-        from cli.checks.percent_prose import find_prose_percent
+        from binder.cli.checks.percent_prose import find_prose_percent
 
         start = time.time()
         files = self._qmd_files(root)
@@ -3627,7 +3494,7 @@ class ValidateCommand:
 
     def _run_currency_style(self, root: Path) -> ValidationRunResult:
         """Flag literal USD outside the single notation definition."""
-        from cli.checks.currency_style import audit, iter_target_files
+        from binder.cli.checks.currency_style import audit, iter_target_files
 
         start = time.time()
         explicit_targets = getattr(self, "_target_files", None)
@@ -3667,7 +3534,7 @@ class ValidateCommand:
 
     def _run_rendered_currency_style(self, root: Path) -> ValidationRunResult:
         """Scan cached rendered HTML for visible currency/math artifacts."""
-        from cli.checks.currency_style import audit_rendered_html, iter_html_files
+        from binder.cli.checks.currency_style import audit_rendered_html, iter_html_files
 
         start = time.time()
         repo_root = self.config_manager.root_dir
@@ -3795,7 +3662,7 @@ class ValidateCommand:
         adj/predicate pairs (compute-bound, open-source, real-time) are out of
         scope. Auto-fix: ``./binder/binder format mitpress-terms``.
         """
-        from cli.checks.mitpress_terms import find_in_text, should_skip_file
+        from binder.cli.checks.mitpress_terms import find_in_text, should_skip_file
 
         start = time.time()
         files = self._qmd_files(root)
@@ -4403,7 +4270,7 @@ class ValidateCommand:
 
     def _run_math_canonical(self, root: Path) -> ValidationRunResult:
         """math --scope canonical: fmt-family and suffix discipline for LEGO cells."""
-        from cli.checks.math_canonical import audit
+        from binder.cli.checks.math_canonical import audit
 
         start = time.time()
         qmd_files = self._qmd_files(root)
@@ -4421,7 +4288,7 @@ class ValidateCommand:
 
     def _run_fmt_prose_contract(self, root: Path) -> ValidationRunResult:
         """math --scope prose-contract: formatter-owned glyphs match prose use."""
-        from cli.checks.fmt_prose_contract import check_file
+        from binder.cli.checks.fmt_prose_contract import check_file
 
         start = time.time()
         qmd_files = self._qmd_files(root)
@@ -4448,7 +4315,7 @@ class ValidateCommand:
 
     def _run_math_multiplier_style(self, root: Path) -> ValidationRunResult:
         """math --scope multiplier-style: multiplier and times typography."""
-        from cli.checks.math_multiplier_style import audit
+        from binder.cli.checks.math_multiplier_style import audit
 
         start = time.time()
         qmd_files = self._qmd_files(root)
@@ -4466,7 +4333,7 @@ class ValidateCommand:
 
     def _run_fmt_semantic_suffix(self, root: Path) -> ValidationRunResult:
         """math --scope suffix-semantics: value-kind must be a typed formatter."""
-        from cli.checks.fmt_semantic_suffix import audit
+        from binder.cli.checks.fmt_semantic_suffix import audit
 
         start = time.time()
         qmd_files = self._qmd_files(root)
@@ -5170,10 +5037,7 @@ class ValidateCommand:
 
     def _run_table_content(self, root: Path) -> ValidationRunResult:
         """Validate grid table content (bare pipes, fracs, HTML entities)."""
-        try:
-            from cli.checks.table_content import validate_file
-        except ImportError:
-            from binder.cli.checks.table_content import validate_file
+        from binder.cli.checks.table_content import validate_file
 
         t0 = time.time()
         qmd_files = self._qmd_files(root)
@@ -5210,7 +5074,7 @@ class ValidateCommand:
         """
         import shutil
 
-        from cli.checks import spelling_prose, spelling_tikz
+        from binder.cli.checks import spelling_prose, spelling_tikz
 
         t0 = time.time()
         has_aspell = shutil.which("aspell") is not None
@@ -5287,7 +5151,7 @@ class ValidateCommand:
         in place first, so the returned issue list holds only what the fix
         could not repair; the description reports how many were fixed.
         """
-        from cli.commands._epub_checks import (
+        from binder.cli.commands._epub_checks import (
             find_hygiene_issues,
             fix_hygiene_issues,
         )
@@ -5476,7 +5340,7 @@ class ValidateCommand:
         Runs against every EPUB discovered under `_build/epub-vol*/`.
         Does not require Java — safe to run on any dev machine.
         """
-        from cli.commands._epub_checks import (
+        from binder.cli.commands._epub_checks import (
             _discover_built_epubs,
             run_smoke_checks_on,
         )
@@ -5540,7 +5404,7 @@ class ValidateCommand:
         default `max_errors=None` treats ERRORs as report-only, which
         matches the current grandfathered CI policy.
         """
-        from cli.commands._epub_checks import (
+        from binder.cli.commands._epub_checks import (
             _discover_built_epubs,
             emit_github_annotations,
             run_epubcheck_on,
@@ -5694,7 +5558,7 @@ class ValidateCommand:
             volumes.append("tinytorch")
         if volumes:
             return volumes
-        from cli.core.discovery import discover_volumes
+        from binder.cli.core.discovery import discover_volumes
         all_vols = discover_volumes(quarto_dir)
         if root and root.name in all_vols:
             return [root.name]
@@ -5733,7 +5597,7 @@ class ValidateCommand:
 
     def _missing_pdf(self, pdf_path: Path, vol: str, repo_root: Path) -> ValidationIssue:
         """Issue for a PDF scope whose input artifact has not been built."""
-        from cli.commands._pdf_checks import PdfIssue
+        from binder.cli.commands._pdf_checks import PdfIssue
 
         return self._pdf_issue(
             PdfIssue(code="missing-pdf",
@@ -5766,7 +5630,7 @@ class ValidateCommand:
         plus any failed checklist row that has no issue of its own; its last issue carries
         the formatted checklist as context.
         """
-        from cli.commands._pdf_checks import format_checklist, default_log_path, verify_volume_pdf
+        from binder.cli.commands._pdf_checks import format_checklist, default_log_path, verify_volume_pdf
 
         t0 = time.time()
         repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
@@ -5803,7 +5667,7 @@ class ValidateCommand:
 
     def _run_pdf_numbering(self, root: Path, **flags: bool) -> ValidationRunResult:
         """pdf --scope numbering: scan built volume PDFs for object-numbering regressions."""
-        from cli.commands._pdf_checks import default_pdf_path, scan_pdf_numbering
+        from binder.cli.commands._pdf_checks import default_pdf_path, scan_pdf_numbering
 
         t0 = time.time()
         repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
@@ -5825,7 +5689,7 @@ class ValidateCommand:
         are legitimately small) and that sit above the caption line. One issue
         per figure page, with the smallest size seen.
         """
-        from cli.commands._pdf_checks import default_pdf_path
+        from binder.cli.commands._pdf_checks import default_pdf_path
 
         t0 = time.time()
         repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
@@ -5876,7 +5740,7 @@ class ValidateCommand:
         """
         import importlib.util
 
-        from cli.commands._pdf_checks import default_pdf_path, scan_table_prose_spacing
+        from binder.cli.commands._pdf_checks import default_pdf_path, scan_table_prose_spacing
 
         t0 = time.time()
         repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
@@ -5902,7 +5766,7 @@ class ValidateCommand:
 
     def _run_pdf_purpose_overflow(self, root: Path, **flags: bool) -> ValidationRunResult:
         """Check that chapter Purpose sections fit on their opener page in the built PDF."""
-        from cli.commands._pdf_checks import default_pdf_path, scan_purpose_overflow
+        from binder.cli.commands._pdf_checks import default_pdf_path, scan_purpose_overflow
 
         t0 = time.time()
         repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
@@ -5928,16 +5792,7 @@ class ValidateCommand:
     def _run_registry_file_check(self, root: Path, check: str, name: str,
                                  description: str) -> ValidationRunResult:
         """Run one ``_registry_checks.<check>(repo, paths=...)`` over the QMD files under ``root``."""
-        try:
-            from . import _registry_checks
-        except ImportError:  # pragma: no cover - alternate import layouts
-            try:
-                from commands import _registry_checks
-            except ImportError:
-                try:
-                    from cli.commands import _registry_checks
-                except ImportError:
-                    from binder.cli.commands import _registry_checks
+        from binder.cli.commands import _registry_checks
 
         t0 = time.time()
         explicit_targets = getattr(self, "_target_files", None)
@@ -5974,7 +5829,7 @@ class ValidateCommand:
     def _run_registry_repo_check(self, check: str, name: str, description: str,
                                  files_checked: int = 1) -> ValidationRunResult:
         """Run one repo-wide ``_registry_checks.<check>(repo)`` gate."""
-        from cli.commands import _registry_checks
+        from binder.cli.commands import _registry_checks
 
         t0 = time.time()
         raw = getattr(_registry_checks, check)(_registry_checks.repo_root_from_here())
@@ -5983,7 +5838,7 @@ class ValidateCommand:
 
     def _run_registry_tests(self, root: Path) -> ValidationRunResult:
         """registry --scope tests: run MLSysIM registry gates and book usage checks."""
-        from cli.commands._registry_checks import registry_test_files, repo_root_from_here
+        from binder.cli.commands._registry_checks import registry_test_files, repo_root_from_here
 
         return self._run_registry_repo_check(
             "run_registry_pytest", "registry-tests", "mlsysim registry pytest gates",
@@ -6134,7 +5989,7 @@ class ValidateCommand:
 
         Returns ``(files_checked, issues)``.
         """
-        from cli.checks import case_study_provenance
+        from binder.cli.checks import case_study_provenance
 
         repo = self.config_manager.root_dir
         raw_files = getattr(ns, "files", None) if ns is not None else None
@@ -6491,10 +6346,7 @@ class ValidateCommand:
 
     def _run_grid_tables(self, root: Path) -> ValidationRunResult:
         """Check for grid tables (prefer pipe tables)."""
-        try:
-            from cli.checks.grid_tables import check_grid_tables
-        except ImportError:
-            from binder.cli.checks.grid_tables import check_grid_tables
+        from binder.cli.checks.grid_tables import check_grid_tables
 
         t0 = time.time()
         qmd_files = self._qmd_files(root)
@@ -6527,16 +6379,7 @@ class ValidateCommand:
         violation with the offending current form and the expected
         sentence-case form.
         """
-        try:
-            from ..core.heading_case import find_violations
-        except ImportError:  # pragma: no cover - alternate import layouts
-            try:
-                from core.heading_case import find_violations
-            except ImportError:
-                try:
-                    from cli.core.heading_case import find_violations
-                except ImportError:
-                    from binder.cli.core.heading_case import find_violations
+        from binder.cli.core.heading_case import find_violations
         t0 = time.time()
         qmd_files = [str(f) for f in self._qmd_files(root)]
         violations = find_violations(qmd_files)
@@ -7281,7 +7124,7 @@ class ValidateCommand:
     def _notation_strict_inputs(self, root: Path):
         books = next((p for p in [root, *root.parents] if p.name == "books" and (p / "vol1").is_dir()), root / "books")
         repo = books.parent
-        from cli.checks import notation_strict as ns
+        from binder.cli.checks import notation_strict as ns
         explicit_targets = getattr(self, "_target_files", None)
         if explicit_targets is not None:
             files: List[Path] = []
@@ -7529,12 +7372,8 @@ class ValidateCommand:
 
     def _run_image_formats(self, root: Path) -> ValidationRunResult:
         """Validate image file formats using Pillow."""
-        try:
-            from cli.checks.image_formats import check_file
-            from cli.checks.generated_paths import is_generated
-        except ImportError:
-            from binder.cli.checks.image_formats import check_file
-            from binder.cli.checks.generated_paths import is_generated
+        from binder.cli.checks.image_formats import check_file
+        from binder.cli.checks.generated_paths import is_generated
 
         t0 = time.time()
         explicit_targets = getattr(self, "_target_files", None)
@@ -7585,10 +7424,7 @@ class ValidateCommand:
 
     def _run_external_images(self, root: Path) -> ValidationRunResult:
         """Check for external image URLs in QMD files."""
-        try:
-            from cli.checks.external_images import ImageDownloader
-        except ImportError:
-            from binder.cli.checks.external_images import ImageDownloader
+        from binder.cli.checks.external_images import ImageDownloader
 
         t0 = time.time()
         downloader = ImageDownloader(str(root))
@@ -7833,7 +7669,7 @@ class ValidateCommand:
     def _run_index_module_check(self, root: Path, check: str, name: str,
                                 description: str) -> ValidationRunResult:
         """Run one ``_index_checks.<check>`` function and wrap its findings."""
-        from cli.commands import _index_checks
+        from binder.cli.commands import _index_checks
 
         t0 = time.time()
         explicit_targets = getattr(self, "_target_files", None)
@@ -7906,7 +7742,7 @@ class ValidateCommand:
 
         Native implementation backed by cli.checks.lego_dead_code.
         """
-        from cli.checks.lego_dead_code import audit_paths
+        from binder.cli.checks.lego_dead_code import audit_paths
 
         t0 = time.time()
         files = self._qmd_files(root)
@@ -8435,7 +8271,7 @@ class ValidateCommand:
     def _run_lego_units(self, root: Path) -> ValidationRunResult:
         """Report LEGO unit issues above the recorded baseline. New issues fail the check."""
         import json
-        from cli.checks.lego_units import lint_file
+        from binder.cli.checks.lego_units import lint_file
 
         t0 = time.time()
         repo = self.config_manager.root_dir
@@ -8627,7 +8463,7 @@ class ValidateCommand:
         """pdf --scope pdf-warnings: scan built PDF text for leaked Python ``UserWarning`` lines."""
         import shutil
 
-        from cli.commands._pdf_checks import _pdftotext, default_pdf_path
+        from binder.cli.commands._pdf_checks import _pdftotext, default_pdf_path
 
         t0 = time.time()
         repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)

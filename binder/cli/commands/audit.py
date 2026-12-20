@@ -8,7 +8,7 @@ from pathlib import Path
 
 from rich.console import Console
 
-from ..core.cli_args import parse_exit_ok
+from binder.cli.core.cli_args import parse_exit_ok
 
 console = Console()
 

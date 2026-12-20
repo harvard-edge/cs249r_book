@@ -1,12 +1,6 @@
-import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-cli_path = str(ROOT / "binder")
-if cli_path not in sys.path:
-    sys.path.insert(0, cli_path)
-
-from cli.checks import footnote_caps
+from binder.cli.checks import footnote_caps
 
 
 def _write_qmd(tmp_path: Path, body: str) -> Path:

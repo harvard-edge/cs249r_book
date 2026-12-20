@@ -54,17 +54,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-try:
-    from cli.checks.generated_paths import GENERATED_DIRS, is_generated
-except ImportError:  # pragma: no cover - standalone or package-qualified import
-    from binder.cli.checks.generated_paths import GENERATED_DIRS, is_generated
+if __package__ in (None, ""):
+    _repo_root = str(Path(__file__).resolve().parents[3])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+
+if str(Path(__file__).resolve().parents[3] / "mlsysim") not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "mlsysim"))
+
+from binder.cli.checks.generated_paths import GENERATED_DIRS, is_generated
+from binder.cli.core.project_config import resolve_bib_path, resolve_manifest_path
+from mlsysim.core.series_loader import ColumnSpec, LocalSeries, load_series
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MLSYSIM_DIR = REPO_ROOT / "mlsysim"
-if str(MLSYSIM_DIR) not in sys.path:
-    sys.path.insert(0, str(MLSYSIM_DIR))
-
-from mlsysim.core.series_loader import ColumnSpec, LocalSeries, load_series
 
 VALID_EPISTEMIC = frozenset({"measured", "modeled", "assumed", "constructed"})
 VALID_METHODS = frozenset({"transcribed", "digitized", "scripted", "derived"})
@@ -128,13 +131,6 @@ CITEKEY_RE = re.compile(r"(?<![A-Za-z0-9._+-])@([A-Za-z][A-Za-z0-9_:+.-]*[A-Za-z
 NOT_A_CITEKEY_RE = re.compile(
     r"^(fig|sec|tbl|eq|lst|thm|def|dfn|pri|nbk|exm|exmp|cs|ws|chk|psp|lhs)-", re.IGNORECASE
 )
-try:
-    from ..core.project_config import resolve_bib_path, resolve_manifest_path
-except ImportError:
-    try:
-        from core.project_config import resolve_bib_path, resolve_manifest_path
-    except ImportError:
-        from binder.cli.core.project_config import resolve_bib_path, resolve_manifest_path
 
 REPO_SCRIPT_PREFIXES = ("binder/", "shared/", "mlsysim/", "books/", "slides/", "scripts/")
 # Sealed SHA-256 CSV headers in books/datapackage.json and

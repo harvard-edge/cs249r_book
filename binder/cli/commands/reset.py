@@ -10,7 +10,7 @@ from rich.markup import escape as _rich_escape
 from rich.panel import Panel
 from rich.table import Table
 
-from ..core.cli_args import (
+from binder.cli.core.cli_args import (
     add_volume_flags,
     parse_exit_ok,
     selected_volumes,

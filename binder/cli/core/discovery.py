@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import List, Optional, Dict, Any
 from rich.console import Console
 
-from .project_config import resolve_volume_names
-from .qmd import iter_qmd_files
+from binder.cli.core.project_config import resolve_volume_names
+from binder.cli.core.qmd import iter_qmd_files
 
 console = Console()
 

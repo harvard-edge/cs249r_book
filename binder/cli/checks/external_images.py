@@ -10,13 +10,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-try:
-    from ..core.qmd import iter_qmd_files
-except ImportError:  # pragma: no cover - alternate import layouts
-    try:
-        from core.qmd import iter_qmd_files
-    except ImportError:
-        from binder.cli.core.qmd import iter_qmd_files
+from binder.cli.core.qmd import iter_qmd_files
 
 
 def extract_figure_images(content: str) -> List[Tuple[str, str, str, str, str]]:

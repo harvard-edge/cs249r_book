@@ -11,13 +11,7 @@ from argparse import Namespace
 from pathlib import Path
 import subprocess
 
-try:
-    from ..core.discovery import VOLUME_DIRS
-except ImportError:  # pragma: no cover - alternate import layouts
-    try:
-        from core.discovery import VOLUME_DIRS
-    except ImportError:
-        from binder.cli.core.discovery import VOLUME_DIRS
+from binder.cli.core.discovery import VOLUME_DIRS
 
 VOLUME_FLAGS = ("vol1", "vol2", "vol3", "vol4", "tinytorch")
 DIRECT_SUFFIXES = {"code": ".qmd", "json": ".json"}

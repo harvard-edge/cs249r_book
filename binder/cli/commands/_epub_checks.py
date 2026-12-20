@@ -105,10 +105,7 @@ def _line_of(text: str, offset: int) -> int:
 
 def _is_generated(path: Path, root: Path) -> bool:
     """True when *path* lies in a generated tree (``.quarto``, ``_build``, ``*_files``) under *root*."""
-    try:
-        from cli.checks.generated_paths import is_generated
-    except ImportError:
-        from binder.cli.checks.generated_paths import is_generated
+    from binder.cli.checks.generated_paths import is_generated
     return is_generated(path, root)
 
 

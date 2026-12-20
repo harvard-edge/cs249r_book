@@ -30,22 +30,22 @@ from rich.panel import Panel
 from rich.rule import Rule
 from rich.table import Table
 
-from ..core.cli_args import (
+from binder.cli.core.cli_args import (
     add_volume_flags,
     canonical_volumes,
     parse_exit_ok,
     selected_volume,
 )
-from ..core.discovery import format_volume_display_name
-from ..core.pdf import (
+from binder.cli.core.discovery import format_volume_display_name
+from binder.cli.core.pdf import (
     chapter_for_sheet,
     default_pdf_path,
     load_pdf_chapter_map,
 )
-from ..layout import (
-    PDF_BODY_WIDTH_PT,
-    TABLE_MARKER_RE,
-    CalloutBlock,
+from binder.cli.layout import (
+    PDF_BODY_WIDTH_PT as PDF_BODY_WIDTH_PT,
+    TABLE_MARKER_RE as TABLE_MARKER_RE,
+    CalloutBlock as CalloutBlock,
     TableAuditEntry,
     source_map,
     table_audit,
@@ -621,7 +621,7 @@ class LayoutCommand:
                 json_out=opts.plan_json,
             )
         if opts.subcommand == "chapter":
-            from .layout_chapter import render_mapped_chapter
+            from binder.cli.commands.layout_chapter import render_mapped_chapter
 
             try:
                 result = render_mapped_chapter(
@@ -708,7 +708,7 @@ class LayoutCommand:
 
     def _purpose(self, pdf_path: Path, volume: str, *, chapter: Optional[str] = None) -> bool:
         """Gate: no chapter's Purpose section may overflow past its opener page."""
-        from ._pdf_checks import scan_purpose_overflow
+        from binder.cli.commands._pdf_checks import scan_purpose_overflow
 
         issues = scan_purpose_overflow(pdf_path, volume, self._repo_root(), chapter=chapter)
         if issues:
@@ -1567,10 +1567,7 @@ class LayoutCommand:
             console.print(f"[red]PDF not found:[/red] {pdf_path}")
             return None
         try:
-            try:
-                from cli.checks.margin_geometry import scan_pdf
-            except ImportError:
-                from binder.cli.checks.margin_geometry import scan_pdf
+            from binder.cli.checks.margin_geometry import scan_pdf
         except ImportError:
             console.print(
                 "[red]PyMuPDF not installed.[/red] "

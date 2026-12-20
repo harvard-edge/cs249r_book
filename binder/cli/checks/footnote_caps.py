@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import pathlib
 import re
+import sys
 from dataclasses import dataclass
+
+if __package__ in (None, ""):
+    _repo_root = str(pathlib.Path(__file__).resolve().parents[3])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+
+from binder.cli.core.project_config import default_repo_root, resolve_rule_path
 
 FOOTNOTE_DEF = re.compile(r"^\[\^([A-Za-z0-9_:.\-]+)\]:\s+(.*)$")
 FOOTNOTE_DEF_PREFIX = re.compile(r"^\[\^[A-Za-z0-9_:.\-]+\]:\s+")
@@ -17,22 +25,6 @@ MINOR_WORDS = {
     "into", "on", "onto", "to", "for", "with", "vs", "vs.", "at", "by",
     "as", "from", "via",
 }
-
-try:
-    from ..core.project_config import default_repo_root, resolve_rule_path
-except ImportError:
-    try:
-        from core.project_config import default_repo_root, resolve_rule_path
-    except ImportError:
-        try:
-            from binder.cli.core.project_config import default_repo_root, resolve_rule_path
-        except ImportError:
-            import sys as _sys
-
-            _cli_dir = str(pathlib.Path(__file__).resolve().parents[1])
-            if _cli_dir not in _sys.path:
-                _sys.path.insert(0, _cli_dir)
-            from core.project_config import default_repo_root, resolve_rule_path
 
 CLI_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_ALLOWLIST = resolve_rule_path(default_repo_root(), "footnote_caps_allowlist.txt")

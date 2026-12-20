@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .cli_contract import Violation
+from binder.cli.checks.cli_contract import Violation
 
 TEST_FILES = ("binder/tests/test_volume_index.py", "binder/tests/test_selective_volume_build.py")
 

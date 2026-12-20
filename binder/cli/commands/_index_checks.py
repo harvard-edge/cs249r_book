@@ -9,13 +9,7 @@ from typing import Optional
 
 import yaml
 
-try:
-    from ..core.qmd import iter_qmd_files
-except ImportError:  # pragma: no cover - alternate import layouts
-    try:
-        from core.qmd import iter_qmd_files
-    except ImportError:
-        from binder.cli.core.qmd import iter_qmd_files
+from binder.cli.core.qmd import iter_qmd_files
 
 INDEX_RE = re.compile(r"\\index\{([^{}]*(?:\{[^{}]*\}[^{}]*)?)\}")
 SEEREF_RE = re.compile(r"^([^|]+)\|see(?:also)?\{([^}]+)\}$")
@@ -26,13 +20,7 @@ def load_allowlists(
     allow_repo_fallback: bool = True,
 ) -> tuple[set[str], set[str], set[str]]:
     """Load index anti-pattern allowlists from ``books/config/binder/rules/index_allowlist.yaml``."""
-    try:
-        from ..core.project_config import default_repo_root, resolve_rule_path
-    except ImportError:  # pragma: no cover - alternate import layouts
-        try:
-            from core.project_config import default_repo_root, resolve_rule_path
-        except ImportError:
-            from binder.cli.core.project_config import default_repo_root, resolve_rule_path
+    from binder.cli.core.project_config import default_repo_root, resolve_rule_path
 
     root = default_repo_root() if repo_root is None else repo_root
     yaml_path = resolve_rule_path(

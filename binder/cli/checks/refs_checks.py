@@ -15,91 +15,24 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-try:
-    from ..core.project_config import default_repo_root, resolve_baseline_path
-    from ..core.validation_types import (
-        ASSIGN_PATTERN,
-        CELL_END_PATTERN,
-        CELL_START_PATTERN,
-        CITATION_BRACKET_PATTERN,
-        CITATION_REF_PATTERN,
-        CLASS_DEF_PATTERN,
-        EXCLUDED_CITATION_PREFIXES,
-        GRID_TABLE_SEP_PATTERN,
-        INLINE_REF_PATTERN,
-        TUPLE_ASSIGN_PATTERN,
-        ValidationIssue,
-        ValidationRunResult,
-        _inline_python_latex_operator_warnings,
-        _inline_python_math_spans,
-    )
-except ImportError:
-    try:
-        from core.project_config import default_repo_root, resolve_baseline_path
-        from core.validation_types import (
-            ASSIGN_PATTERN,
-            CELL_END_PATTERN,
-            CELL_START_PATTERN,
-            CITATION_BRACKET_PATTERN,
-            CITATION_REF_PATTERN,
-            CLASS_DEF_PATTERN,
-            EXCLUDED_CITATION_PREFIXES,
-            GRID_TABLE_SEP_PATTERN,
-            INLINE_REF_PATTERN,
-            TUPLE_ASSIGN_PATTERN,
-            ValidationIssue,
-            ValidationRunResult,
-            _inline_python_latex_operator_warnings,
-            _inline_python_math_spans,
-        )
-    except ImportError:
-        try:
-            from cli.core.project_config import default_repo_root, resolve_baseline_path
-            from cli.core.validation_types import (
-                ASSIGN_PATTERN,
-                CELL_END_PATTERN,
-                CELL_START_PATTERN,
-                CITATION_BRACKET_PATTERN,
-                CITATION_REF_PATTERN,
-                CLASS_DEF_PATTERN,
-                EXCLUDED_CITATION_PREFIXES,
-                GRID_TABLE_SEP_PATTERN,
-                INLINE_REF_PATTERN,
-                TUPLE_ASSIGN_PATTERN,
-                ValidationIssue,
-                ValidationRunResult,
-                _inline_python_latex_operator_warnings,
-                _inline_python_math_spans,
-            )
-        except ImportError:
-            from binder.cli.core.project_config import default_repo_root, resolve_baseline_path
-            from binder.cli.core.validation_types import (
-                ASSIGN_PATTERN,
-                CELL_END_PATTERN,
-                CELL_START_PATTERN,
-                CITATION_BRACKET_PATTERN,
-                CITATION_REF_PATTERN,
-                CLASS_DEF_PATTERN,
-                EXCLUDED_CITATION_PREFIXES,
-                GRID_TABLE_SEP_PATTERN,
-                INLINE_REF_PATTERN,
-                TUPLE_ASSIGN_PATTERN,
-                ValidationIssue,
-                ValidationRunResult,
-                _inline_python_latex_operator_warnings,
-                _inline_python_math_spans,
-            )
-
-try:
-    from ..core.discovery import VOLUME_DIRS
-except ImportError:
-    try:
-        from core.discovery import VOLUME_DIRS
-    except ImportError:
-        try:
-            from cli.core.discovery import VOLUME_DIRS
-        except ImportError:
-            from binder.cli.core.discovery import VOLUME_DIRS
+from binder.cli.core.discovery import VOLUME_DIRS
+from binder.cli.core.project_config import default_repo_root, resolve_baseline_path
+from binder.cli.core.validation_types import (
+    ASSIGN_PATTERN,
+    CELL_END_PATTERN,
+    CELL_START_PATTERN,
+    CITATION_BRACKET_PATTERN,
+    CITATION_REF_PATTERN,
+    CLASS_DEF_PATTERN,
+    EXCLUDED_CITATION_PREFIXES,
+    GRID_TABLE_SEP_PATTERN,
+    INLINE_REF_PATTERN,
+    TUPLE_ASSIGN_PATTERN,
+    ValidationIssue,
+    ValidationRunResult,
+    _inline_python_latex_operator_warnings,
+    _inline_python_math_spans,
+)
 
 
 _ATTR_ID_RE = re.compile(r"#([A-Za-z0-9_-]+)")

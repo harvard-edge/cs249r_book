@@ -8,7 +8,7 @@ For daily command usage and flag references, see [BINDER.md](BINDER.md). For loc
 
 ```text
 binder/
-├── binder                      # Executable launcher; sets TEXINPUTS and dispatches to cli/main.py
+├── binder                      # Executable launcher; places repo root on sys.path and invokes binder.cli.main:main
 ├── postBuild                   # mybinder.org (repo2docker) hook for TinyTorch notebooks
 ├── requirements.txt            # mybinder.org (repo2docker) Python dependencies for TinyTorch
 ├── cli/
@@ -36,8 +36,8 @@ binder/
 
 | Layer | Location | Responsibility |
 |-------|----------|----------------|
-| Launcher | `binder/binder` | Prepends `books/assets/tikz` to `TEXINPUTS` so TeX resolves shared figure assets, adds `binder/cli` to `sys.path`, and calls `binder/cli/main.py`. |
-| Router | `binder/cli/main.py` | Parses command dispatch (`--help`, `-h`, `help`, and subcommands), delegates to command classes, and manages exit codes. |
+| Launcher | `binder/binder` | Strips `binder/` from `sys.path`, places the repository root on `sys.path`, and invokes `binder.cli.main:main`. |
+| Router | `binder/cli/main.py` | Configures `TEXINPUTS` (`books/assets/tikz//`) so TeX resolves shared figure assets, parses command dispatch (`--help`, `-h`, `help`, and subcommands) via canonical `binder.cli.*` imports, delegates to command classes, and manages exit codes. |
 | Core primitives | `binder/cli/core/` | Stateless and stateful build helpers: Quarto config activation (`config.py`), book config/baseline path resolution (`project_config.py`), volume/chapter resolution (`discovery.py`), subprocess groups (`process.py`), disposable git worktrees (`workspace.py`, `parallel.py`), catalog loading (`catalog.py`), bibliography helpers (`bib_gateway.py`, `bib_mechanical.py`), shared validation types (`validation_types.py`), heading-case rules (`heading_case.py`), and `mlsys_taxonomy` path bootstrap (`_taxonomy.py`). |
 | Command handlers | `binder/cli/commands/` | Subcommand workflows: rendering (`build.py`, `preview.py`, `debug.py`), check routing (`validate.py` plus `_precommit_runner.py`, `_epub_checks.py`, `_index_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, `_validation_targets.py`), auto-formatting (`formatting.py`), repairs (`maintenance.py`), PDF layout (`layout.py`, `layout_chapter.py`), and release/info utilities. |
 | PDF layout helpers | `binder/cli/layout/` | Extracted PDF layout modules used by `layout.py`: PDF-to-QMD source mapping (`source_map.py`) and table-only PDF audit/contact-sheet rendering (`table_audit.py`). |

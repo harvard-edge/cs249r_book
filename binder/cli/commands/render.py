@@ -19,12 +19,12 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from ..core.cli_args import (
+from binder.cli.core.cli_args import (
     add_volume_flags,
     parse_exit_ok,
     selected_volumes,
 )
-from ..core.qmd import iter_qmd_files
+from binder.cli.core.qmd import iter_qmd_files
 
 console = Console()
 

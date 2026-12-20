@@ -8,17 +8,15 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-BINDER_DIR = REPO_ROOT / "binder"
-BINDER_CLI_DIR = BINDER_DIR / "cli"
 MLSYSIM_DIR = REPO_ROOT / "mlsysim"
 TAXONOMY_DIR = REPO_ROOT / "taxonomy"
 
 
 def _ensure_import_paths() -> None:
-    """Ensure repo root, Binder, MLSysIM, and Taxonomy packages are importable."""
+    """Ensure MLSysIM, repo root (including binder), and Taxonomy packages are importable."""
     # Insert in reverse priority order so earlier entries take precedence when
     # tests run without pyproject.toml's pythonpath (e.g. from a subdirectory).
-    for path in reversed((MLSYSIM_DIR, REPO_ROOT, BINDER_DIR, BINDER_CLI_DIR, TAXONOMY_DIR)):
+    for path in reversed((MLSYSIM_DIR, REPO_ROOT, TAXONOMY_DIR)):
         path_str = str(path)
         if path.is_dir() and path_str not in sys.path:
             sys.path.insert(0, path_str)

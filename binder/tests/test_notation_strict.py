@@ -14,10 +14,12 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "binder" / "cli" / "checks"))
-from notation_strict import (  # noqa: E402
-    Registry, RegistryEntry, apply_assignments, extract_fmt_math, extract_math,
-    extract_quiz_math, judge, verify_rendering,
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from binder.cli.checks.notation_strict import (  # noqa: E402
+    Registry, RegistryEntry, apply_assignments, assign_from_glossary,
+    extract_fmt_math, extract_math, extract_pseudocode_math,
+    extract_quiz_math, glyph_collisions, judge, tokenize, verify_rendering,
 )
 
 BUILTINS = {"frac", "sum", "prod", "log", "cdot", "times", "left", "right", "sqrt", "le", "approx",
@@ -113,7 +115,6 @@ def test_digit_before_d_is_not_a_differential():
 
 
 def test_fmt_display_math_and_pseudocode_extraction():
-    from notation_strict import extract_fmt_math, extract_pseudocode_math
     src = (
         'x = fmt_display_math(\n'
         '    rf"v + {val}"\n'
@@ -239,13 +240,11 @@ def _alias_package():
 
 
 def test_alias_without_a_row_gets_its_canonical_macro():
-    from notation_strict import assign_from_glossary
     res = assign_from_glossary(_alias_package(), {"rows": []}, REG)
     assert [(a["macro"], a["via"]) for a in res["assignments"]] == [("Bandwidth", "alias")]
 
 
 def test_glossary_row_overrides_an_alias_used_with_another_meaning():
-    from notation_strict import assign_from_glossary
     row = {"symbol": "\\OldBandwidth", "macro": "LinkBandwidth", "lines": [3]}
     res = assign_from_glossary(_alias_package(), {"rows": [row]}, REG)
     assert [(a["macro"], a["via"]) for a in res["assignments"]] == [("LinkBandwidth", "glossary")]
@@ -254,7 +253,7 @@ def test_glossary_row_overrides_an_alias_used_with_another_meaning():
 def test_apply_replaces_the_whole_span_a_macro_renders():
     src = "Drift $D(P_t, P_0)$ grows.\n"
     span = extract_math(src)[0]
-    toks = __import__("notation_strict").tokenize(span.text)
+    toks = tokenize(span.text)
     k = toks.index("P")
     a = [{"line": 1, "col": span.col, "token_start": k, "token_end": k + 1, "raw": "P", "macro": "CurrentDistribution"}]
     new, refused = apply_assignments(src, a, {"\\CurrentDistribution": "P_{t}"})
@@ -265,7 +264,7 @@ def test_apply_keeps_the_line_break_after_a_symbol():
     # the normalized text of "T_{a}\n" equals that of "T_{a}"; the break must stay
     src = "$$\nT_{a}\n+ 1\n$$\n"
     span = extract_math(src)[0]
-    toks = __import__("notation_strict").tokenize(span.text)
+    toks = tokenize(span.text)
     k = toks.index("T")
     a = [{"line": span.line, "col": span.col, "token_start": k, "token_end": k + 1, "raw": "T", "macro": "Time"}]
     new, refused = apply_assignments(src, a, {"\\Time": "T_{a}"})
@@ -322,7 +321,6 @@ def test_matrix_entry_positions_are_indices_and_are_kept():
 
 
 def test_glyph_collisions_within_a_chapter():
-    from notation_strict import glyph_collisions
     reg = Registry([
         RegistryEntry("BatchSize", "B", "batch size", "count"),
         RegistryEntry("GemmRightOperand", "B", "right operand", "matrix"),
@@ -342,7 +340,7 @@ def test_glyph_collisions_within_a_chapter():
 def test_apply_drops_a_label_that_belonged_to_the_replaced_symbol():
     src = "Weights $\\mathbf{A}_{\\text{attn}}$ here.\n"
     span = extract_math(src)[0]
-    toks = __import__("notation_strict").tokenize(span.text)
+    toks = tokenize(span.text)
     a = [{"line": 1, "col": span.col, "token_start": 0, "token_end": len(toks), "raw": span.text, "macro": "AttentionWeightMatrix"}]
     new, refused = apply_assignments(src, a, {"\\AttentionWeightMatrix": "\\mathbf{A}"})
     assert refused == [] and new == "Weights $\\AttentionWeightMatrix$ here.\n"

@@ -12,16 +12,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-try:
-    from ..core.qmd import iter_qmd_files
-    from ..core.project_config import resolve_baseline_path
-except ImportError:  # pragma: no cover - alternate import layouts
-    try:
-        from core.qmd import iter_qmd_files
-        from core.project_config import resolve_baseline_path
-    except ImportError:
-        from binder.cli.core.qmd import iter_qmd_files
-        from binder.cli.core.project_config import resolve_baseline_path
+from binder.cli.core.project_config import resolve_baseline_path
+from binder.cli.core.qmd import iter_qmd_files
 
 _FROM_CONSTANTS_RE = re.compile(
     r"^\s*from\s+mlsysim\.core\.constants\s+import\s+(.+)$"
@@ -199,17 +191,10 @@ def _parse_imported_names(import_clause: str) -> set[str]:
 
 
 def _import_check_module(name: str):
-    """Import ``binder.cli.checks.<name>`` cleanly across all 3 sys.path layouts."""
+    """Import ``binder.cli.checks.<name>``."""
     import importlib
 
-    for prefix in ("..checks", "checks", "cli.checks", "binder.cli.checks"):
-        try:
-            if prefix.startswith("."):
-                return importlib.import_module(f"{prefix}.{name}", package=__package__)
-            return importlib.import_module(f"{prefix}.{name}")
-        except ImportError:
-            continue
-    raise ImportError(f"Cannot import check module: {name}")
+    return importlib.import_module(f"binder.cli.checks.{name}")
 
 
 def _mlsysim_package_present(root: Path) -> bool:

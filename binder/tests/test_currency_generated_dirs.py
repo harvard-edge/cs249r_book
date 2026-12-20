@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from checks.currency_style import iter_target_files
+from binder.cli.checks.currency_style import iter_target_files
 
 
 def test_render_caches_are_not_scanned(tmp_path: Path) -> None:
