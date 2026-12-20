@@ -180,7 +180,8 @@ Delivering that shared gradient across replicas means reducing a $2\Parameters$-
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import GB, ms, second
-from mlsysim.fmt import check, fmt, fmt_count, fmt_memory, fmt_multiple, fmt_params, fmt_time
+from fractions import Fraction
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_count, fmt_memory, fmt_multiple, fmt_params, fmt_time, fmt_word
 
 class ArchetypeAHierarchical:
     """Flat vs. hierarchical Ring AllReduce for the 175B instance on 1,024 H100s."""
@@ -198,6 +199,7 @@ class ArchetypeAHierarchical:
     ib_alpha = hier.inter_alpha  # canonical effective NDR launch latency
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    share = Fraction(1, gpus_per_node)
     _h = hier.result  # ReduceScatter, shard AllReduce, AllGather
     intra_rs = _h.reduce_scatter_time.to(ms)
     inter = _h.inter_time.to(ms)
@@ -206,12 +208,21 @@ class ArchetypeAHierarchical:
     speedup = _h.speedup_vs_flat_ring
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(share - 0.125) < 1e-9, "Each port carries one-eighth of the node payload")
     check(params.to("Bparam").magnitude == 175, "Prose: the full reference model has 175 billion parameters")
     check(n_gpus == 1024 and n_nodes == 128 and gpus_per_node == 8, "Reference cluster should be 128 nodes of 8 GPUs")
     check(abs(gradient.to(GB).magnitude - 350) < 1, f"175B BF16 gradient should be ~350 GB, got {gradient}")
+    check(abs(flat_total.to(second).magnitude - 14.0) < 0.05, "Flat ring takes about 14.0 s")
+    check(abs(hier_total.to(second).magnitude - 3.1) < 0.05, "Hierarchical reduction takes about 3.1 s without overlap")
+    check(abs(inter.to(second).magnitude - 1.7) < 0.05, "Cross-node ring takes about 1.7 s")
+    check(
+        abs((hier_total - intra_rs - inter - _h.all_gather_time).to(ms).magnitude) < 1e-9,
+        "The hierarchical total must include ReduceScatter, the shard ring and AllGather",
+    )
     check(4 < speedup < 5, f"Hierarchical speedup {speedup:.2f} outside the range the prose describes")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    share_word_str = MarkdownStr(f"{fmt_word(share.numerator)}-{fmt_word(share.denominator, ordinal=True)}")
     params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
     gradient_gb_str = fmt_memory(gradient, unit=GB, precision=0, commas=False)
     n_gpus_str = fmt_count(n_gpus, commas=True, label="GPU")
@@ -266,8 +277,10 @@ class FiberDelay:
     delay = (cable / v_fiber).to(nanosecond)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(meters_per_us - round(meters_per_us)) < 1e-9, "Meters per microsecond should be a whole number")
-    check(us_per_km == 5, "Prose: roughly 5 μs per kilometer")
+    check(abs(meters_per_us - 200) < 1e-9, "Fiber carries the signal 200 meters per microsecond")
+    check(abs(us_per_km - 5) < 1e-9, "Prose: roughly 5 μs per kilometer")
+    check(abs(cable.to(meter).magnitude - 100) < 1e-9, "The rack-to-rack run is 100 m")
+    check(abs((delay - cable * (5 * microsecond / km)).to(nanosecond).magnitude) < 1e-6, "One-way delay must match the run at 5 μs per kilometer")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     us_per_km_str = fmt(us_per_km, precision=0, commas=False)
@@ -1659,12 +1672,10 @@ class RingTrace:
     totals = _t.totals
     ag_cells = _trace_cells(_t.all_gather, chunk_names)
     ag_held = _t.held
-    phases = (sr_cells, ag_cells)
-    phase_count = len(phases)
+    phase_count = sum(bool(rows) for rows in (sr_cells, ag_cells))
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(totals == list(map(sum, zip(*vectors))), "Prose: the reduced vector contains the column sums")
     check(N == 4, "Ring trace requires four ranks")
-    check(phase_count == 2, "Ring trace requires two phases")
     check(len(sr_cells) == N - 1, "ReduceScatter must take N - 1 steps")
     check(len(ag_cells) == N - 1, "AllGather must take N - 1 steps")
     check(total_steps == phase_count * (N - 1), "Ring step count must match the phase schedule")
@@ -2601,7 +2612,8 @@ Only Phase 2 (Shard AllReduce) loads the slower inter-node InfiniBand links (@fi
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import GB, MB, microsecond, ms, second
 from mlsysim import Literature, Systems, Hardware, Scenarios
-from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_count, fmt_int, fmt_memory, fmt_multiple, fmt_time, fmt_word
+from fractions import Fraction
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_bandwidth, fmt_count, fmt_int, fmt_memory, fmt_multiple, fmt_time, fmt_word
 
 class HierarchicalAllreduceCalc:
     """Flat vs. 3-step hierarchical AllReduce timing for a 1 GB gradient on 64 GPUs."""
@@ -2619,6 +2631,7 @@ class HierarchicalAllreduceCalc:
     ib_alpha = scenario.inter_alpha  # canonical effective NDR launch latency
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    share = Fraction(1, gpus_per_node)
     # Flat ring uses the deliberate ~2x simplification the prose math shows
     # (T = 2M/beta); the exact 2(N-1)/N factor appears in the inter-node step.
     _h = scenario.result
@@ -2639,6 +2652,7 @@ class HierarchicalAllreduceCalc:
     speedup = _h.speedup_vs_flat_bound
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(share - 0.125) < 1e-9, "Each port carries one-eighth of the node payload")
     check(ring_factor == 2, "The flat ring estimate sends twice the buffer")
     check(gradient.to(GB).magnitude == 1, "The reference buffer is 1 GB")
     check(ib_bw.to(GB / second).magnitude == 50, "Each inter-node port supplies 50 GB/s")
@@ -2649,6 +2663,7 @@ class HierarchicalAllreduceCalc:
     check(n_nodes_har == 8, "Prose: eight-node worked budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    share_word_str = MarkdownStr(f"{fmt_word(share.numerator)}-{fmt_word(share.denominator, ordinal=True)}")
     ports_word_str = fmt_word(dgx.nics_per_node)
     devices_word_str = fmt_word(dgx.accelerators_per_node)
     shards_word_str = fmt_word(gpus_per_node)
@@ -2704,7 +2719,7 @@ class HierarchicalAllreduceCalc:
 
 :::
 
-For the reference cluster, we include the exact ring traffic factor and round startups in the flat baseline as well. Archetype A's `{python} ArchetypeAHierarchical.params_b_str`-parameter model produces a `{python} ArchetypeAHierarchical.gradient_gb_str` BF16 gradient, and the reference cluster holds `{python} ArchetypeAHierarchical.n_gpus_str` as `{python} ArchetypeAHierarchical.n_nodes_str` of `{python} ArchetypeAHierarchical.gpus_per_node_str`. A single flat ring over every GPU would spend about `{python} ArchetypeAHierarchical.flat_total_s_str` per full-gradient reduction. The hierarchical schedule sends one-eighth of the gradient through each GPU's port in a shard ring that spans every node and completes in about `{python} ArchetypeAHierarchical.hier_total_s_str`, a `{python} ArchetypeAHierarchical.speedup_mult_str` improvement. The cross-node phase still accounts for about `{python} ArchetypeAHierarchical.inter_s_str` of that time. Without overlap, the reduction still adds seconds to each step. That remaining multi-second transfer explains why the production layout for this instance shards the model so that each data-parallel group reduces a fraction of this payload. That residual cost also explains why the overlap and compression techniques later in the chapter still matter at this scale.
+For the reference cluster, we include the exact ring traffic factor and round startups in the flat baseline as well. Archetype A's `{python} ArchetypeAHierarchical.params_b_str`-parameter model produces a `{python} ArchetypeAHierarchical.gradient_gb_str` BF16 gradient, and the reference cluster holds `{python} ArchetypeAHierarchical.n_gpus_str` as `{python} ArchetypeAHierarchical.n_nodes_str` of `{python} ArchetypeAHierarchical.gpus_per_node_str`. A single flat ring over every GPU would spend about `{python} ArchetypeAHierarchical.flat_total_s_str` per full-gradient reduction. The hierarchical schedule sends `{python} ArchetypeAHierarchical.share_word_str` of the gradient through each GPU's port in a shard ring that spans every node and completes in about `{python} ArchetypeAHierarchical.hier_total_s_str`, a `{python} ArchetypeAHierarchical.speedup_mult_str` improvement. The cross-node phase still accounts for about `{python} ArchetypeAHierarchical.inter_s_str` of that time. Without overlap, the reduction still adds seconds to each step. That remaining multi-second transfer explains why the production layout for this instance shards the model so that each data-parallel group reduces a fraction of this payload. That residual cost also explains why the overlap and compression techniques later in the chapter still matter at this scale.
 
 ```{python}
 #| echo: false
@@ -3169,7 +3184,8 @@ The topology detection process begins with hardware enumeration. NCCL queries th
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, Literature
 from mlsysim.core.units import GB, MB, microsecond, ms, second
-from mlsysim.fmt import check, fmt_bandwidth, fmt_multiple, fmt, fmt_int, fmt_math
+from fractions import Fraction
+from mlsysim.fmt import MarkdownStr, check, fmt_bandwidth, fmt_multiple, fmt, fmt_int, fmt_math, fmt_word
 
 class CommInfraRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -3183,18 +3199,21 @@ class CommInfraRecap:
     ib_alpha = scenario.inter_alpha  # canonical effective NDR launch latency
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    share = Fraction(1, gpus_per_node)
     _h = scenario.result  # flat T = 2M/beta against the three phases
     flat_time = _h.flat_bound_time.to(ms)
     hier_total = _h.total_time.to(ms)
     speedup = _h.speedup_vs_flat_bound
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(share - 0.125) < 1e-9, "Each port carries one-eighth of the node payload")
     check(ring_factor == 2, "Prose: large rings move about twice the payload")
     check(speedup > 4, "Hierarchical recap speedup should remain material")
     check(n_nodes_har == 8, "Prose: recap assumes eight nodes")
     check(gpus_per_node == 8, "Prose: eight shard groups per node")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    share_word_str = MarkdownStr(f"{fmt_word(share.numerator)}-{fmt_word(share.denominator, ordinal=True)}")
     ring_factor_str = fmt_int(ring_factor)
     rails_str = fmt_int(gpus_per_node)
     rails_mult_str = fmt_multiple(gpus_per_node, precision=0)
@@ -3219,9 +3238,9 @@ That path selection works best when the cluster fabric aligns with the node layo
 
 : **Rail-Optimized Traffic Distribution**: Each rail carries 1/`{python} CommInfraRecap.rails_str` of the total traffic independently. {#tbl-rail-optimized}
 
-If all `{python} HierarchicalAllreduceCalc.shards_word_str` shard streams converge on one remote NIC, that endpoint faces `{python} CommInfraRecap.rails_mult_str` the balanced receive demand\index{NIC!contention}. In the equal-shard layout, matching each shard group to its intended rail distributes one-eighth of the payload to each NIC. This rail alignment removes that particular concentration; achieving the predicted rate still requires sufficient switch, uplink, and bisection capacity for concurrent traffic.
+If all `{python} HierarchicalAllreduceCalc.shards_word_str` shard streams converge on one remote NIC, that endpoint faces `{python} CommInfraRecap.rails_mult_str` the balanced receive demand\index{NIC!contention}. In the equal-shard layout, matching each shard group to its intended rail distributes `{python} CommInfraRecap.share_word_str` of the payload to each NIC. This rail alignment removes that particular concentration; achieving the predicted rate still requires sufficient switch, uplink, and bisection capacity for concurrent traffic.
 
-NVIDIA designed the DGX node and rail layout together so that Phase 2 of hierarchical AllReduce (@sec-communication-collective-operations-collective-operations-hierarchical-allreduce-1338) maps each corresponding-rank shard group onto its own rail. NCCL exploits that structure whenever its topology detection finds aligned ranks. When the job scheduler assigns process ranks without topology awareness, however, logical shards and physical rails drift apart. Cross-node traffic is then routed through the wrong NICs or across spine switches, cutting a node's usable injection bandwidth to as little as one-eighth of the rail-aligned value when all `{python} HierarchicalAllreduceCalc.shards_word_str` shard exchanges converge on one NIC. Large deployments therefore enforce topology-aware rank assignment\index{Topology-aware routing!rank assignment} through device ordering (`CUDA_VISIBLE_DEVICES`), NIC binding, and scheduler placement policies so that logical rank $\LocalRankIndex$ on every node stays bound to rail $\LocalRankIndex$.
+NVIDIA designed the DGX node and rail layout together so that Phase 2 of hierarchical AllReduce (@sec-communication-collective-operations-collective-operations-hierarchical-allreduce-1338) maps each corresponding-rank shard group onto its own rail. NCCL exploits that structure whenever its topology detection finds aligned ranks. When the job scheduler assigns process ranks without topology awareness, however, logical shards and physical rails drift apart. Cross-node traffic is then routed through the wrong NICs or across spine switches, cutting a node's usable injection bandwidth to as little as `{python} CommInfraRecap.share_word_str` of the rail-aligned value when all `{python} HierarchicalAllreduceCalc.shards_word_str` shard exchanges converge on one NIC. Large deployments therefore enforce topology-aware rank assignment\index{Topology-aware routing!rank assignment} through device ordering (`CUDA_VISIBLE_DEVICES`), NIC binding, and scheduler placement policies so that logical rank $\LocalRankIndex$ on every node stays bound to rail $\LocalRankIndex$.
 
 ::: {.column-margin .margin-pointer}
 ↪ How the scheduler places a job's gangs on the topology hierarchy so that its collectives stay on fast links is developed in @sec-fleet-orchestration-topology-aware.
@@ -3501,7 +3520,7 @@ Training across data centers over wide-area links or on cloud instances with com
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import BYTES_FP16, BYTES_FP32, BYTES_INT8, BYTES_INT16, BYTES_INT32, FP32_BITS, INT8_BITS, PRECISION_MAP
 from mlsysim.core.units import FLOAT_SIGN_BITS
-from mlsysim.fmt import check, fmt_int, fmt_math, fmt_multiple, fmt_percent, fmt_word
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_multiple, fmt_percent, fmt_ratio, fmt_word
 
 class CompressionPayload:
     """Value and metadata costs for dense and sparse gradients."""
@@ -3561,6 +3580,9 @@ class CompressionPayload:
     bf_quant_mult_str = fmt_multiple(bf / quant, precision=0)
     sign_full_mult_str = fmt_multiple(sign_full, precision=0)
     sign_bf_mult_str = fmt_multiple(sign_bf, precision=0)
+    full_quant_mult_math = fmt_math(rf"{fmt_ratio(full / quant, precision=0)}\times")
+    sign_full_mult_math = fmt_math(rf"{fmt_ratio(sign_full, precision=0)}\times")
+    sign_bf_mult_math = fmt_math(rf"{fmt_ratio(sign_bf, precision=0)}\times")
     block_mult_str = fmt_multiple(block_ratio, precision=2)
     value_mult_str = fmt_multiple(value_ratio, precision=0, commas=False)
     sparse_mult_str = fmt_multiple(sparse_ratio, precision=0)
@@ -3570,11 +3592,11 @@ class CompressionPayload:
 
 Quantization is the least disruptive compression lever when bandwidth is the limiting resource, because it keeps every gradient element but reduces the bits used to represent it. Most gradients are computed in FP32 (`{python} CompressionPayload.full_bits_str`-bit floating point) or BF16 (16-bit brain float), so reducing bit-width directly reduces communication volume. The useful question is how much gradient fidelity the optimizer can absorb across the progression from mild to aggressive quantization. The compression ratios discussed in this section follow the compression literature and are quoted against FP32 values. The chapter's 70B payload is already BF16, so against it every ratio halves; INT8 saves `{python} CompressionPayload.bf_quant_mult_str` rather than `{python} CompressionPayload.full_quant_mult_str`, and 1-bit encoding `{python} CompressionPayload.sign_bf_mult_str` rather than `{python} CompressionPayload.sign_full_mult_str`.
 
-FP16\index{FP16!definition} halves FP32's value bytes when its range supports the workload, and INT8\index{INT8!definition} stores each quantized value in `{python} CompressionPayload.quant_word_str` byte, a $4\times$ reduction relative to FP32 before scale metadata. A symmetric INT8 scheme uses `{python} CompressionPayload.levels_str` levels from negative `{python} CompressionPayload.limit_str` through positive `{python} CompressionPayload.limit_str`. For a nonzero gradient vector, it computes a tensor-wide scaling factor $\QuantizationScale= \max(\lvert \LocalGradient\rvert) / 127$, quantizes via $\QuantizedGradient= \text{round}(\LocalGradient/\QuantizationScale)$, and has the receiver reconstruct $\ReconstructedGradient= \QuantizedGradient\times \QuantizationScale$. An all-zero vector requires a separate zero case.
+FP16\index{FP16!definition} halves FP32's value bytes when its range supports the workload, and INT8\index{INT8!definition} stores each quantized value in `{python} CompressionPayload.quant_word_str` byte, a `{python} CompressionPayload.full_quant_mult_math` reduction relative to FP32 before scale metadata. A symmetric INT8 scheme uses `{python} CompressionPayload.levels_str` levels from negative `{python} CompressionPayload.limit_str` through positive `{python} CompressionPayload.limit_str`. For a nonzero gradient vector, it computes a tensor-wide scaling factor $\QuantizationScale= \max(\lvert \LocalGradient\rvert) / 127$, quantizes via $\QuantizedGradient= \text{round}(\LocalGradient/\QuantizationScale)$, and has the receiver reconstruct $\ReconstructedGradient= \QuantizedGradient\times \QuantizationScale$. An all-zero vector requires a separate zero case.
 
 Unlike quantized weights, quantized gradients pass through a reduction that combines them across ranks. Each rank computes its scale from its own gradient, so independently scaled integer vectors cannot be added directly to recover the sum of their reconstructed gradients. The collective must carry every rank's scale through the reduction and use sufficient accumulator precision, or reconstruct values before reducing them.
 
-At the extreme, 1-bit SGD\index{1-bit SGD} transmits only the sign of each gradient element ($+1$ or $-1$), yielding a $32\times$ reduction in value bits over FP32. The receiver reconstructs values using a learned or adaptive scaling factor, though the substantial noise introduced by 1-bit quantization can severely degrade convergence without error-feedback mechanisms [@seide2014; @karimireddy2019error].
+At the extreme, 1-bit SGD\index{1-bit SGD} transmits only the sign of each gradient element ($+1$ or $-1$), yielding a `{python} CompressionPayload.sign_full_mult_math` reduction in value bits over FP32. The receiver reconstructs values using a learned or adaptive scaling factor, though the substantial noise introduced by 1-bit quantization can severely degrade convergence without error-feedback mechanisms [@seide2014; @karimireddy2019error].
 
 ::: {.column-margin .margin-pointer}
 ↪ Byte widths for every format named here are collected for reference in @sec-appdx-dam-taxonomy-training-memory.
@@ -3590,7 +3612,7 @@ Interfaces that fuse quantization and reduction must preserve the meaning of eac
 
 ### Gradient sparsification methods {#sec-communication-collective-operations-collective-operations-sparsification-transmitting-important-gradients-2cd2}
 
-Even 1-bit quantization must send at least one bit per coordinate, capping its value-payload reduction at $16\times$ relative to BF16 ($32\times$ relative to FP32) before scale metadata. Pushing compression to $100\times$ or beyond requires an orthogonal lever, sparsification\index{Sparsification}, which keeps full or half precision for selected coordinates and transmits only a small subset of gradient elements while setting the rest to zero.
+Even 1-bit quantization must send at least one bit per coordinate, capping its value-payload reduction at `{python} CompressionPayload.sign_bf_mult_math` relative to BF16 (`{python} CompressionPayload.sign_full_mult_math` relative to FP32) before scale metadata. Pushing compression to $100\times$ or beyond requires an orthogonal lever, sparsification\index{Sparsification}, which keeps full or half precision for selected coordinates and transmits only a small subset of gradient elements while setting the rest to zero.
 
 #### Top-k sparsification {#sec-collective-communication-topk-sparsification-40fc}
 
@@ -4579,7 +4601,7 @@ AllReduce computes one reduction over compatible element counts and datatypes; i
 
 **Fallacy**: *Flat Ring AllReduce is good enough for multi-node training.*
 
-A single flat Ring AllReduce\index{Hierarchical AllReduce!bandwidth hierarchy} runs at the rate of its slowest edge. On a multi-node cluster, that edge is one cross-node port at `{python} CommInfraRecap.ib_ndr_bw_gb_per_s_str` over InfiniBand rather than the `{python} CommInfraRecap.nvlink_bw_beta_gb_per_s_str` per direction available within the node, however carefully the ranks are ordered. For an 8-node cluster with `{python} HierarchicalAllreduceCalc.gpus_per_node_str` per node, the worked hierarchical schedule assigns one-eighth of the payload to each inter-node shard group and runs the `{python} HierarchicalAllreduceCalc.shards_word_str` groups on `{python} HierarchicalAllreduceCalc.ports_word_str` ports at once. Each port's payload falls `{python} CommInfraRecap.rails_mult_str`, but the aggregate payload before the ring traffic factor stays the same. The modeled gain of about `{python} CommInfraRecap.speedup_mult_str` in @sec-communication-collective-operations-collective-operations-hierarchical-allreduce-1338 therefore depends on independent port capacity. A multichannel flat schedule that also occupies several ports at once requires its own traffic accounting.
+A single flat Ring AllReduce\index{Hierarchical AllReduce!bandwidth hierarchy} runs at the rate of its slowest edge. On a multi-node cluster, that edge is one cross-node port at `{python} CommInfraRecap.ib_ndr_bw_gb_per_s_str` over InfiniBand rather than the `{python} CommInfraRecap.nvlink_bw_beta_gb_per_s_str` per direction available within the node, however carefully the ranks are ordered. For an 8-node cluster with `{python} HierarchicalAllreduceCalc.gpus_per_node_str` per node, the worked hierarchical schedule assigns `{python} HierarchicalAllreduceCalc.share_word_str` of the payload to each inter-node shard group and runs the `{python} HierarchicalAllreduceCalc.shards_word_str` groups on `{python} HierarchicalAllreduceCalc.ports_word_str` ports at once. Each port's payload falls `{python} CommInfraRecap.rails_mult_str`, but the aggregate payload before the ring traffic factor stays the same. The modeled gain of about `{python} CommInfraRecap.speedup_mult_str` in @sec-communication-collective-operations-collective-operations-hierarchical-allreduce-1338 therefore depends on independent port capacity. A multichannel flat schedule that also occupies several ports at once requires its own traffic accounting.
 
 :::
 

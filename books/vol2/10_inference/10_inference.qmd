@@ -3394,10 +3394,11 @@ class KVCacheCalc:
     gqa_heads_word_str = fmt_word(gqa_kv_heads)
     head_ratio_mult_str = fmt_multiple(head_ratio, precision=0)
     head_ratio_word_str = fmt_word(head_ratio)
+    head_fraction_word_str = fmt_word(head_ratio, ordinal=True)
     parameters_b_str = fmt_params(_model.parameters, scale="B", precision=0)
 ```
 
-To compare those memory and latency techniques on a common baseline, most of the calculations that follow share one reference replica, the 70B model on one `{python} InferenceSetup.node_word_str`-GPU H100 node that fleet efficiency measured as its serving replica, with FP16 weights split eight ways; the few that leave it say so. The attention layout matters even more, because it sets the bytes cached per token. Grouped-query attention (GQA) with `{python} KVCacheCalc.gqa_heads_word_str` KV heads, the layout of the Llama-family `{python} KVCacheCalc.parameters_b_str` models, caches one `{python} KVCacheCalc.head_ratio_word_str`h the state of a `{python} KVCacheCalc.heads_str`-head multi-head attention baseline, because groups of query heads share each cached key and value head (@sec-inference-scale-gqa). Each calculation therefore names its hardware and attention layout, and numbers from different calculations compare only after conversion to the same configuration.
+To compare those memory and latency techniques on a common baseline, most of the calculations that follow share one reference replica, the 70B model on one `{python} InferenceSetup.node_word_str`-GPU H100 node that fleet efficiency measured as its serving replica, with FP16 weights split eight ways; the few that leave it say so. The attention layout matters even more, because it sets the bytes cached per token. Grouped-query attention (GQA) with `{python} KVCacheCalc.gqa_heads_word_str` KV heads, the layout of the Llama-family `{python} KVCacheCalc.parameters_b_str` models, caches one `{python} KVCacheCalc.head_fraction_word_str` the state of a `{python} KVCacheCalc.heads_str`-head multi-head attention baseline, because groups of query heads share each cached key and value head (@sec-inference-scale-gqa). Each calculation therefore names its hardware and attention layout, and numbers from different calculations compare only after conversion to the same configuration.
 
 ::: {.column-margin .margin-pointer}
 ↩ The reference serving replica, a 70B model on one `{python} InferenceSetup.node_word_str`-GPU H100 node, is established in @sec-performance-engineering-fleet-capacity.
@@ -4265,6 +4266,8 @@ class PrecisionDividend:
     mha_dividend = mha_result.dividend
     gqa_dividend = gqa_result.dividend
     batch_ratio = gqa_max_batch_fp16 / max_batch_fp16
+    # Before flooring, equal budgets make the batch ratio the inverse cache ratio.
+    unfloored_batch_ratio = (kv_fp16 / gqa_kv_fp16).to("").magnitude
     per_device = KVCacheCalc.gqa_kv_heads / tensor_parallel_degree
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
@@ -4322,7 +4325,7 @@ class PrecisionDividend:
     gqa_max_batch_fp16_str = fmt_int(gqa_max_batch_fp16, commas=False)
     gqa_max_batch_int8_str = fmt_int(gqa_max_batch_int8, commas=False)
     dividend_mult_str = fmt_multiple(gqa_dividend, precision=1, commas=False)
-    batch_ratio_word_str = fmt_word(round(batch_ratio))
+    batch_fraction_word_str = fmt_word(unfloored_batch_ratio, ordinal=True)
     per_device_word_str = fmt_word(per_device)
     degree_word_str = fmt_word(tensor_parallel_degree)
 ```
@@ -4354,7 +4357,7 @@ This comparison uses a conservative decimal HBM budget of `{python} PrecisionDiv
 - KV cache per request at FP16: `{python} PrecisionDividend.gqa_kv_fp16_gb_str`, or `{python} PrecisionDividend.gqa_kv_fp16_per_gpu_mb_str`/GPU, giving a maximum batch of about `{python} PrecisionDividend.gqa_max_batch_fp16_str` requests with FP16 weights
 - KV cache per request at INT8: `{python} PrecisionDividend.gqa_kv_int8_per_gpu_mb_str`/GPU, giving about `{python} PrecisionDividend.gqa_max_batch_int8_str` requests with INT4 weights, a dividend of `{python} PrecisionDividend.dividend_mult_str`
 
-**Systems insight**: Before rounding down to whole requests, the two layouts yield the same multiplicative dividend. Each maximum batch is free memory divided by per-request cache, and precision changes both quantities by the same factors whatever the head count. The layout sets the absolute count, and at either precision the MHA replica admits roughly an `{python} PrecisionDividend.batch_ratio_word_str`h as many requests. In both layouts, compressing the cache does more for admission than compressing the weights, since halving per-request state doubles the count while INT4 weights free only the weight share of each GPU. At serving scale the recovered headroom is an admission budget, not yet throughput. The scheduler converts it into completed requests only while the larger batch still meets TPOT, and the counts here omit runtime allocations and headroom, so they are optimistic upper bounds on what admission control should allow.
+**Systems insight**: Before rounding down to whole requests, the two layouts yield the same multiplicative dividend. Each maximum batch is free memory divided by per-request cache, and precision changes both quantities by the same factors whatever the head count. The layout sets the absolute count, and at either precision the MHA replica admits roughly an `{python} PrecisionDividend.batch_fraction_word_str` as many requests. In both layouts, compressing the cache does more for admission than compressing the weights, since halving per-request state doubles the count while INT4 weights free only the weight share of each GPU. At serving scale the recovered headroom is an admission budget, not yet throughput. The scheduler converts it into completed requests only while the larger batch still meets TPOT, and the counts here omit runtime allocations and headroom, so they are optimistic upper bounds on what admission control should allow.
 
 :::
 
@@ -5236,8 +5239,8 @@ class BlockScaleCost:
     check(scale_bits / middle == 2 * overhead and small_overhead == 1 and payload == 4, "Prose: halving block size doubles overhead")
     check(wide_overhead == 0.25 and int8_bits == 8 and FP32_BITS == BYTES_FP32.to("bit").magnitude, "Prose: FP32 scale over INT8 weights")
     check(illustrated == sample + sample, "Both panels must show the same signed weights in order")
-    check(tensor_scale == outlier / limit, "Tensor scale must use the signed INT8 maximum")
-    check(first_scale == first_peak / limit, "First block scale must use the signed INT8 maximum")
+    check(abs(tensor_scale - 0.462) < 0.0005, "Prose: tensor scale rounds to 0.462")
+    check(abs(first_scale - 0.00165) < 0.000005, "Prose: first block scale rounds to 0.00165")
     check(outlier == 58.7 and first_peak == 0.21 and limit == 127, "Prose: illustrated tensor and first block peaks set the signed scales")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -8945,15 +8948,15 @@ class RankingCascadeCost:
     """Simplified model-work comparison for a ranking cascade."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    initial_candidates = 1_000_000
-    l3_candidates = 100
-    l0_budget_ms = 10
-    l1_budget_ms = 20
-    l2_budget_ms = 50
-    l3_budget_ms = 100
+    initial_candidates = 1_000_000  # scenario assumption: L0 input
+    l3_candidates = 100  # scenario assumption: L3 input
+    l0_budget_ms = 10  # scenario assumption: L0 latency budget in milliseconds
+    l1_budget_ms = 20  # scenario assumption: L1 latency budget in milliseconds
+    l2_budget_ms = 50  # scenario assumption: L2 latency budget in milliseconds
+    l3_budget_ms = 100  # scenario assumption: L3 latency budget in milliseconds
     retrieval_survivors = 10_000  # scenario assumption: L0 output
-    l1_survivors = 1_000  # @tbl-google-ranking-cascade
-    final_results = 10  # @tbl-google-ranking-cascade
+    l1_survivors = 1_000  # scenario assumption: L1 output
+    final_results = 10  # scenario assumption: L3 output
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     final_eval_reduction = initial_candidates / l3_candidates

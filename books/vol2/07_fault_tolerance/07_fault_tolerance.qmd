@@ -3863,6 +3863,7 @@ class YoungDalyIntuitionFallacy:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # The 1,000-GPU row of the chapter's cluster-MTBF table, plus two write times.
     fast, slow = Scenarios.FiveMinuteCheckpoint1K, Scenarios.FifteenMinuteCheckpoint1K
+    policy_interval = 1 * hour  # scenario assumption: checkpoint every hour
     mtbf_min = round(fast.mtbf.to(minute).magnitude)  # cluster MTBF, minutes
     write_fast_min = round(fast.write_time.to(minute).magnitude)  # checkpoint write time, fast storage
     write_slow_min = round(slow.write_time.to(minute).magnitude)  # slower storage / larger model
@@ -3870,12 +3871,12 @@ class YoungDalyIntuitionFallacy:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     arg_fast = 2 * write_fast_min * mtbf_min  # the display equation's radicand
     tau_fast_min = fast.result.interval.to(minute).magnitude
-    hourly_ratio = fast.result.interval.to(hour).magnitude
+    hourly_ratio = (fast.result.interval / policy_interval).to("").magnitude
     tau_slow_min = slow.result.interval.to(minute).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(165 < tau_fast_min < 180, "5-minute write at 50 h MTBF should give a ~173-minute interval")
-    check(math.isclose(hourly_ratio * 60, tau_fast_min), "Prose: hourly ratio matches the fast checkpoint interval")
+    check(2.8 < hourly_ratio < 3, "Prose: hourly checkpoints occur nearly three times as often as optimal")
     check(tau_slow_min > tau_fast_min, "slower storage must lengthen the optimal interval")
     check(slow.mtbf == fast.mtbf, "Prose: same MTBF when varying write time")
     check(round(math.sqrt(arg_fast)) == round(tau_fast_min), "Prose: displayed radicand gives displayed minutes")
@@ -3885,7 +3886,7 @@ class YoungDalyIntuitionFallacy:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    hourly_ratio_word_str = fmt_word(round(hourly_ratio))
+    hourly_ratio_word_str = fmt_word(math.ceil(hourly_ratio))  # "nearly" names the next whole number
     tau_opt_fast_eq_math = fmt_display_math(
         rf"\OptimalCheckpointInterval = \sqrt{{2 \times {write_fast_min} \times {mtbf_min}}} = "
         rf"\sqrt{{{arg_fast}}} \approx {fmt_int(round(tau_fast_min))} \text{{ minutes}}"

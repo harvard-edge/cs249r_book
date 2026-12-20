@@ -909,6 +909,10 @@ class FairnessZTest:
     z_small = _T.z_at(n_small)  # 1.35
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    unpooled_se = math.sqrt(p_a * (1 - p_a) / n_a + p_b * (1 - p_b) / n_b)
+    margin = z_critical * unpooled_se
+    check(abs(ci_low - (p_a - p_b - margin)) < 1e-9, "Expected lower unpooled confidence limit")
+    check(abs(ci_high - (p_a - p_b + margin)) < 1e-9, "Expected upper unpooled confidence limit")
     check(z > z_critical, "z must exceed the critical value to reject H0")
     check(z_small < z_critical, "the same gap on the small sample must not reach the critical value")
     check(n_a == n_b == 100, "Prose: 100 per group")
@@ -2120,8 +2124,8 @@ class UnlearningCostAnalysis:
     n_shards = _S.shards
     full_retrain_gpus = _S.n_accelerators
     mfu = _S.mfu  # scenario assumption: model FLOPs utilization for the retrain
-    acc_drop_low_pct = round(_S.accuracy_drop_low * 100)
-    acc_drop_high_pct = round(_S.accuracy_drop_high * 100)
+    acc_drop_low = _S.accuracy_drop_low
+    acc_drop_high = _S.accuracy_drop_high
     deletion_requests_per_day = _S.requests_per_day
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -2132,6 +2136,7 @@ class UnlearningCostAnalysis:
     sisa_cost_m = _S.shard_cost.to(USD).magnitude / MILLION
     sisa_time_hr = _S.shard_time.to(hour).magnitude
     shard_fraction = _S.shard_share
+    cost_ratio = full_cost_m / sisa_cost_m
     single_fp16_weights = model.size_in_bytes("fp16")
     sisa_fp16_weights = single_fp16_weights * n_shards
     full_tokens = model.training_tokens
@@ -2140,14 +2145,18 @@ class UnlearningCostAnalysis:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     from mlsysim.fmt import check
 
-    check(parameters_b == 175, "Prose: the model has 175 billion parameters")
-    check(sisa_cost_m < 0.1, f"Expected <$100k SISA cost, got {sisa_cost_m:.2f}")
-    check(abs(full_cost_m / sisa_cost_m - n_shards) < 1e-6, "One isolated erasure retrains one shard of n_shards")
+    check(abs(parameters_b - 175) < 1e-6, "Prose: the model has 175 billion parameters")
+    check(abs(acc_drop_low - 0.03) < 1e-9, "Expected 3 percent lower accuracy drop")
+    check(abs(acc_drop_high - 0.07) < 1e-9, "Expected 7 percent upper accuracy drop")
+    check(abs(full_tokens.to("count").magnitude - 300 * BILLION) < 0.5, "Expected 300B corpus tokens")
+    check(abs(shard_tokens.to("count").magnitude - 3 * BILLION) < 0.5, "Expected 3B tokens per shard")
+    check(abs(shard_fraction - 0.01) < 1e-9, "Expected 1 percent shard share")
+    check(abs(cost_ratio - 100) < 1e-6, "Expected 100-fold retraining cost ratio")
     check(20 < full_time_days < 60, f"Full retrain should take about a month, got {full_time_days:.1f} days")
     check(abs(single_fp16_weights.to(GB).magnitude - 350.0) < 1.0, "Unexpected FP16 checkpoint size")
     check(abs(sisa_fp16_weights.to(TB).magnitude - 35.0) < 0.1, "Unexpected 100-shard FP16 weight footprint")
-    check(round(full_cost_m, 1) == 4.6, "Prose: full run 4.6 million dollars")
-    check(round(sisa_cost_m * 1000) == 46, "Prose: shard cost 46 thousand dollars")
+    check(abs(full_cost_m - 4.6) < 0.05, "Prose: full run 4.6 million dollars")
+    check(abs(sisa_cost_m - 0.046) < 0.0000005, "Prose: shard cost 46 thousand dollars")
     check(1 - (1 - 1 / n_shards) ** deletion_requests_per_day >= 0.95, "Prose: nearly all shards touched (at least 95 percent expected coverage)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -2160,6 +2169,7 @@ class UnlearningCostAnalysis:
         fmt_percent,
         fmt_percent_range,
         fmt_rate,
+        fmt_ratio,
         fmt_time,
         fmt_usd,
     )
@@ -2172,13 +2182,13 @@ class UnlearningCostAnalysis:
     full_cost_m_usd_str = fmt_usd(full_cost_m * MILLION, scale="M", precision=1, commas=False)
     shard_fraction_pct_str = fmt_percent(shard_fraction, precision=0, commas=False, style='prose')
     n_shards_str = fmt(n_shards, precision=0, commas=False)
-    full_to_sisa_cost_ratio_str = fmt_int(round(full_cost_m / sisa_cost_m), commas=False)
+    full_to_sisa_cost_ratio_str = fmt_ratio(cost_ratio, precision=0, commas=False)
     sisa_cost_usd_str = fmt_usd(sisa_cost_m * MILLION, precision=0)
     sisa_time_hr_str = fmt_time(sisa_time_hr, 'hour', precision=1, commas=False, style='word')
     full_retrain_gpus_str = fmt(full_retrain_gpus, precision=0, commas=True)
     full_time_days_str = fmt_time(full_time_days, 'day', precision=0, commas=False, style='word')
     mfu_pct_str = fmt_percent(mfu, precision=0, commas=False, style='prose')
-    acc_drop_pct_range_str = fmt_percent_range(acc_drop_low_pct / 100, acc_drop_high_pct / 100, precision=0, commas=False, style='prose')
+    acc_drop_pct_range_str = fmt_percent_range(acc_drop_low, acc_drop_high, precision=0, commas=False, style='prose')
     deletion_requests_per_day_str = fmt_rate(deletion_requests_per_day, "requests/day", precision=0, commas=True)
     single_fp16_weights_str = fmt_memory(single_fp16_weights, unit=GB, precision=0)
     sisa_fp16_weights_str = fmt_memory(sisa_fp16_weights, unit=TB, precision=0)

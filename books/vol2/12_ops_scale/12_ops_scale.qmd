@@ -385,6 +385,7 @@ class GeneralistRange:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     small = Models.Language.Llama3_70B.name
     large = Models.Language.Llama3_405B.name
+    small_gparam = Models.Language.Llama3_70B.parameters.to("Gparam").magnitude
     large_gparam = Models.Language.Llama3_405B.parameters.to("Gparam").magnitude
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -392,8 +393,8 @@ class GeneralistRange:
     hi = large.removeprefix("Llama-3.1-").removesuffix("B")
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check((lo, hi) == ("70", "405"), "Expected nominal Llama 3 size classes")
-    check(large_gparam == 405, "Expected 405 billion parameters for Llama 3.1 405B")
+    check(lo == "70" and abs(small_gparam - 70.6) < 1e-6, "Nominal 70B model must have 70.6 billion parameters")
+    check(hi == "405" and abs(large_gparam - 405) < 1e-6, "Nominal 405B model must have 405 billion parameters")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     parameter_range_math = fmt_math(rf"{lo}\text{{B}}\text{{--}}{hi}\text{{B}}")
@@ -2857,22 +2858,27 @@ Partial rollback allows rolling back individual regions while others continue. T
 # │ Show:    The delay per transition in milliseconds.
 # │ How:     Multiply one-way delay by legs and then by stages.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
 from mlsysim.core.units import MS_PER_SEC
 from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_word
 
 class PhaseDelay:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     legs, delay_ms = 4, 80  # assumed synchronous legs and one-way delay
-    traffic_pct = (1, 5, 25, 50, 100)  # assumed rollout ladder
+    _schedule = Scenarios.CanaryGuardrailSchedule
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    traffic_pct = tuple(100 * share for share, _ in _schedule.stages) + (100,)  # Full deployment follows the timed stages.
     stages = len(traffic_pct)  # Initial entry also requires coordination.
     phase_ms = legs * delay_ms
     total_s = stages * phase_ms / MS_PER_SEC
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(traffic_pct == (1, 5, 25, 50, 100), "Expected the complete canary ladder")
-    check((legs, delay_ms, phase_ms, total_s) == (4, 80, 320, 1.6), "Expected five coordinated entries totaling 1.6 seconds")
+    check(
+        len(traffic_pct) == 5 and all(abs(actual - expected) < 1e-9 for actual, expected in zip(traffic_pct, (1, 5, 25, 50, 100))),
+        "Expected the complete canary ladder",
+    )
+    check((legs, delay_ms, phase_ms) == (4, 80, 320) and abs(total_s - 1.6) < 1e-9, "Expected five coordinated entries totaling 1.6 seconds")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     legs_str = fmt_word(legs)
@@ -3140,7 +3146,7 @@ class TwoSigmaAlerts:
         (n_models, n_metrics, check_interval_min) == (FalseAlarmTax.n_models, FalseAlarmTax.n_metrics, FalseAlarmTax.check_interval_min),
         "Both thresholds must monitor the same fleet at the same cadence",
     )
-    check(monitors == n_models * n_metrics, "Monitor count must match the two-sigma fleet")
+    check(monitors == FalseAlarmTax.n_monitors, "The exponent must match the three-sigma monitor count")
     check(fpr == 0.05 and probability > 0.999, "Prose: at five percent, a false alert is nearly certain")
     check(daily_alerts == 14_400 and abs(remaining - 144) < 1e-6, "Alert-volume drift")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -5746,8 +5752,8 @@ class TcoComparison:
     check(s_total == 47_500, f"Startup total ({s_total})")
     check(p_total == 980_000, f"Production total ({p_total})")
     check(abs(sc_total - 20.6) < 0.1, f"Total scaling ({sc_total:.1f})")
-    check(abs(s_dom_pct - 100 * s_iteration / s_total) < 1e-9, "Startup share must match iteration cost divided by total cost")
-    check(abs(p_dom_pct - 100 * p_inference / p_total) < 1e-9, "Production share must match inference cost divided by total cost")
+    check(abs(s_dom_pct - 84) < 0.5, "Startup iteration must account for about 84 percent of cost")
+    check(abs(p_dom_pct - 41) < 0.5, "Production inference must account for about 41 percent of cost")
     check(_startup.dominant == "iteration" and _company.dominant == "inference", "Dominant terms drifted")
     check(sorted(_company.shares.values())[-2] < _company.shares["inference"], "Prose: inference is the unique production leader")
     check(sc_inference > 100, "Prose: inference outgrows hundredfold traffic")

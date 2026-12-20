@@ -333,7 +333,10 @@ class ReferenceCheckpoint:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(ckpt_bpp.magnitude - (BYTES_FP16 + BYTES_FP32 + 2 * BYTES_FP32).magnitude) < 1e-9, "14 B/param = BF16 + FP32 master + two FP32 moments")
     check(abs(ckpt_bytes.to(TB).magnitude - 2.45) < 0.01, f"Expected 2.45 TB checkpoint, got {ckpt_bytes.to(TB)}")
-    check(ref_system.count * ref_system.node.accelerators_per_node == ref_system.total_accelerators, "pods x GPUs/pod must equal the job size")
+    check(ref_system.count == 128, "Expected 128 worker pods")
+    check(ref_system.node.accelerators_per_node == 8, "Expected 8 GPUs per pod")
+    check(ref_system.total_accelerators == 1024, "Expected 1,024 GPUs for pretraining")
+    check(abs(corpus_bytes.to(TB).magnitude - 6) < 1e-9, "Expected a 6 TB tokenized corpus")
     check(params_b == 175, "Prose: 175B model")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ckpt_tb_str = fmt_memory(ckpt_bytes, unit=TB, precision=2, commas=False)
@@ -481,7 +484,7 @@ Each of the four objectives, pursued alone, schedules the same pool differently 
 # │       checkpoint. Performance engineering reads the same two sources.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt, fmt_count, fmt_int, fmt_memory, fmt_time, fmt_usd
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_time, fmt_usd
 
 class PreemptionTax:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -509,10 +512,12 @@ class PreemptionTax:
     wasted_gpu_hours_per_day = _r.gpu_hours_per_day
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(recovery_duration.check("[time]"), f"Expected recovery duration, got {recovery_duration}")
-    check(
-        abs((restart_duration + reload_duration + warmup_duration - relaunch_duration).to(second).magnitude) < 1e-9,
-        "Prose lists relaunch, reload, and warmup; they must sum to the registry's cold-restart time",
-    )
+    check(abs((ckpt_bytes - ReferenceCheckpoint.ckpt_bytes).to(TB).magnitude) < 1e-9, "Expected the reference checkpoint size")
+    check(abs(lost_duration.to(minute).magnitude - 15) < 0.5, "Expected 15 minutes of lost work")
+    check(abs(restart_duration.to(minute).magnitude - 3) < 0.5, "Expected a 3 minute restart")
+    check(abs(reload_duration.to(second).magnitude - 24.5) < 1e-9, "Expected a 24.5 second reload")
+    check(abs(warmup_duration.to(minute).magnitude - 2) < 0.5, "Expected a 2 minute warmup")
+    check(abs(relaunch_duration.to(second).magnitude - 324.5) < 1e-9, "Expected 324.5 seconds for relaunch")
     check(lost_duration > relaunch_duration, "Prose: discarded work is the larger part of the tax")
     check(20 < recovery_minutes < 21, f"Expected ~20 minutes, got {recovery_minutes:.2f}")
     check(40 < cost_per_event < 50, f"Expected ~$44 per event, got {cost_per_event:.1f}")
@@ -522,9 +527,9 @@ class PreemptionTax:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     recovery_duration_min_attr_str = fmt_time(recovery_duration, minute, precision=1, commas=False, style="word", attributive=True)
     gpu_hour_rate_usd_str = fmt_usd(gpu_hour_rate, precision=0, commas=False, per="GPU-hour")
-    cost_per_event_usd_str = fmt_usd(round(cost_per_event), precision=0)
+    cost_per_event_usd_str = fmt_usd(cost_per_event, precision=0)
     wasted_duration_per_day_h_str = fmt_time(wasted_duration_per_day, hour, precision=1, commas=False, style="word")
-    wasted_gpu_hours_per_day_str = fmt_count(round(wasted_gpu_hours_per_day), label="GPU-hour", plural_label="GPU-hours")
+    wasted_gpu_hours_per_day_str = fmt_int(wasted_gpu_hours_per_day, suffix=" GPU-hours")
     lost_min_str = fmt_time(lost_duration, minute, precision=0, commas=False, style="word")
     restart_min_str = fmt_time(restart_duration, minute, precision=0, commas=False, style="word")
     reload_s_str = fmt_time(reload_duration, second, precision=None, commas=False, style="word")
