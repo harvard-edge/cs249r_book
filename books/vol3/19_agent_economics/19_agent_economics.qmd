@@ -64,7 +64,7 @@ A model whose tokens cost a tenth as much looks like a large saving on the provi
 
 ## The Bill Behind an Accepted Repair {#sec-vol3-agent-economics-overview}
 
-A team running the repair agent (@sec-vol3-intro-lighthouses) is offered a model whose tokens cost a tenth as much. On the provider's invoice the switch looks like a large saving. In the team's own accounts it can raise the price of every repair that ships. The cheaper model may need more turns to reach a passing patch, and each turn holds a sandbox open and invokes tools. More tickets may fail assessment, and each failure still paid for its model calls, its environment, its checks, and the engineer who triages it. The token discount is real, but it applies to only part of the account.
+A team running the repair agent (@sec-vol3-intro-lighthouses) is offered a model whose input tokens cost a tenth as much. On the provider's invoice the switch looks like a large saving. In the team's own accounts it can raise the price of every repair that ships. The cheaper model may need more turns to reach a passing patch, and each turn holds a sandbox open and invokes tools. More tickets may fail assessment, and each failure still paid for its model calls, its environment, its checks, and the engineer who triages it. The token discount is real, but it applies to only part of the account.
 
 ::: {.column-margin}
 ![](images/svg/hsa_locator_hsa.svg){width="100%" fig-alt="H·S·A locator with all three axes, Horizon, State, and Authority, highlighted."}
@@ -110,10 +110,41 @@ class PriceAtCapability:
     _rates = sorted(series.values())
     rate_lo, rate_med, rate_hi = _rates[0], float(np.median(_rates)), _rates[-1]
     last_date = max(r["release_date"] for r in rows)
+    _gray, _violet, _blue = (
+        sorted(group, key=lambda r: r["release_date"])
+        for group in (_grouped["MMLU", "GPT-3"], _grouped["GPQA Diamond", "GPT-4-0314"], _grouped["MMLU", "GPT-4-0314"])
+    )
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(rate_lo > 5 and rate_hi > 500, "Prose says every series fell at least ~10x per year, the fastest by hundreds")
     check(last_date < "2025-06-01", "Caption says the series end in early 2025")
+    check(59.5 <= _gray[0]["usd_per_mtok"] <= 60.5, "Prose: gray starting dollar price")
+    check("2021-09" <= _gray[0]["release_date"] < "2022", "Prose: gray start window")
+    check(abs(100 * _gray[-1]["usd_per_mtok"] - 7) <= 0.5, "Prose: gray endpoint in cents (inclusive half-cent tolerance)")
+    check("2024-09" <= _gray[-1]["release_date"] < "2025", "Prose: gray final release window")
+    check(36.5 <= _violet[0]["usd_per_mtok"] <= 37.5, "Prose: violet starting dollar price")
+    check(_violet[0]["release_date"].startswith("2023-"), "Prose: violet start window")
+    check(abs(100 * _violet[-1]["usd_per_mtok"] - 12) <= 0.5, "Prose: violet endpoint in cents (inclusive half-cent tolerance)")
+    check("2024-09" <= _violet[-1]["release_date"] < "2025", "Prose: violet final release window")
+    check(abs(100 * _blue[-1]["usd_per_mtok"] - 17) <= 0.5, "Prose: blue endpoint in cents (inclusive half-cent tolerance)")
+    check("2025-01" <= _blue[-1]["release_date"] < "2025-06", "Prose: blue final release window")
+    check(
+        (_blue[0]["release_date"], _blue[0]["usd_per_mtok"]) == (_violet[0]["release_date"], _violet[0]["usd_per_mtok"]),
+        "Prose: blue and violet share an origin",
+    )
+    check(series["MMLU / GPT-4-0314"] < series["GPQA Diamond / GPT-4-0314"], "Prose: blue fitted annual decline slower than violet")
+    check(
+        all(x["usd_per_mtok"] > y["usd_per_mtok"] for group in (_gray, _violet, _blue) for x, y in zip(group, group[1:])),
+        "Prose: every plotted step sets a new minimum",
+    )
+    check(
+        all(r["score"] >= group[0]["score"] for group in (_gray, _violet, _blue) for r in group),
+        "Prose: each plotted model clears its initial threshold",
+    )
+    check(
+        "3:1 input-to-output" in load_series("vol3/19_agent_economics/data/epoch_lowest_price_at_capability.csv").provenance["epistemic"],
+        "Prose: source weighting of three input tokens per output",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_series_str = fmt_int(len(series))
@@ -122,7 +153,7 @@ class PriceAtCapability:
     rate_hi_mult_str = fmt_multiple(round(rate_hi, -1), precision=0)
 ```
 
-::: {#fig-vol3-price-at-fixed-capability fig-env="figure" fig-pos="htb" fig-cap="**The Price of a Fixed Capability Falls Fast**: Lowest price, in dollars per million tokens on a logarithmic axis, of any model that reaches a fixed benchmark score, plotted at each new low. Each line holds the capability constant, so its descent is price change alone, and the legend gives each series' fitted decline per year. Prices are the source's 3:1 blend of input and output rates; the series end in early 2025. Data from @epochai2025inferenceprices." fig-alt="Step chart on a logarithmic price axis from 3 cents to 100 dollars per million tokens against release dates from 2021 to 2025. A gray line starts near 60 dollars in late 2021 and steps down to about 7 cents by late 2024. A violet line starts near 37 dollars in 2023 and falls to about 12 cents by late 2024. A blue line starts at the same point and falls more slowly, reaching about 17 cents in early 2025. Model names label the first and last point of each line."}
+::: {#fig-vol3-price-at-fixed-capability fig-env="figure" fig-pos="htb" fig-cap="**The Price of a Fixed Capability Falls Fast**: Lowest price, in dollars per million tokens on a logarithmic axis, of any model that reaches a fixed benchmark score, plotted at each new low. Each line holds the capability threshold constant and tracks the lowest qualifying price, and the legend gives each series' fitted decline per year. Prices are the source's 3:1 blend of input and output rates; the series end in early 2025. Data from @epochai2025inferenceprices." fig-alt="Step chart on a logarithmic price axis from 2 cents to 200 dollars per million tokens against release dates from 2021 to 2025. A gray line starts near 60 dollars in late 2021 and steps down to about 7 cents by late 2024. A violet line starts near 37 dollars in 2023 and falls to about 12 cents by late 2024. A blue line starts at the same point and falls more slowly, reaching about 17 cents in early 2025. Model names label the first and last point of each line."}
 
 ```{python}
 #| echo: false
@@ -337,6 +368,12 @@ class TokenPriceFallacy:
     check(abs(a_total_h - a_total - a_rejected * c_human) < 1e-9, "Triage cost must be included exactly once")
     check(attempt_cut < needed_cut < model_cut, "Token cut exceeds the tie point; the all-in cut falls short")
     check(abs(eff_ratio - (1 - attempt_cut) / (1 - needed_cut)) < 1e-9, "Ratio of attempt costs over ratio of acceptances")
+    check(_a.environment_per_turn == _b.environment_per_turn, "Prose: same environment rate")
+    check(_a.assessment_per_attempt == _b.assessment_per_attempt, "Prose: same assessment fee")
+    check(_a.triage_per_rejected == _b.triage_per_rejected, "Prose: same rejection fee")
+    check(b_turns > a_turns, "Prose: alternative runs more turns")
+    check(round(b_fail_per_acc) == 3, "Prose: low acceptance rejection marker")
+    check(round(a_fail_per_acc, 2) == 0.33, "Prose: high acceptance rejection marker")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tickets_str = fmt_int(tickets)
@@ -386,7 +423,7 @@ Now expand both accounting boundaries to include `{python} TokenPriceFallacy.c_h
 
 :::
 
-Adding engineer triage in napkin math \ref{nbk-18-the-token-price-fallacy-in-automated} changed both cohort ratios without changing either model or its accepted repairs. Because a single cost-per-accepted-task number shifts whenever the accounting boundary, cohort size, or cutoff state changes, reading or comparing reported figures requires checking the scope and evidence behind the ratio.
+Adding engineer triage in napkin math \ref{nbk-18-the-token-price-fallacy-in-automated} changed both cohort ratios without changing either model or its accepted repairs. Because a single cost-per-accepted-task number can shift when the accounting boundary, cohort size, or cutoff state changes, reading or comparing reported figures requires checking the scope and evidence behind the ratio.
 
 ::: {#psp-18-reading-cost-per-accepted .callout-perspective title="Reading a cost-per-accepted-task number"}
 
@@ -414,7 +451,7 @@ Across the turns of a repair, the same prompt prefix recurs call after call. Con
 
 ### Pricing prefix cache hits {#sec-vol3-agent-economics-prefix-cache-value}
 
-When an agent client retransmits the full conversation transcript on every turn while the provider's serving cluster retains compatible KV state in memory across calls, the tokens sent on the wire diverge from the tokens recomputed on the server.[^fn-prefix-reuse-billing] Pricing multi-turn reuse therefore requires distinguishing between logical input, physical computation, and billed tokens. Over an execution trajectory of $\TurnHorizon$ turns, one call each, let $\SequenceLength^{(\TurnIndex)}$ represent the logical input length on call $\TurnIndex$, $\EligibleCachedPrefixLength^{(\TurnIndex)}$ its eligible cached prefix length, and $\OutputLength^{(\TurnIndex)}$ its billed output length. Under a published tariff with per-token rates $\InputTokenPrice$ for fresh input, $\CachedInputTokenPrice$ for cached input, and $\OutputTokenPrice$ for generated output, the total token charge is
+When an agent client retransmits the full conversation transcript on every turn while the provider's serving cluster retains compatible KV state in memory across calls, the tokens sent on the wire diverge from the tokens recomputed on the server.[^fn-prefix-reuse-billing] Pricing multi-turn reuse therefore requires distinguishing between logical input, physical computation, and billed tokens. Over an execution trajectory of $\TurnHorizon$ turns, one call each, let $\SequenceLength^{(\TurnIndex)}$ represent the logical input length on call $\TurnIndex$, $\EligibleCachedPrefixLength^{(\TurnIndex)}$ the length of its prefix billed at the cached rate, and $\OutputLength^{(\TurnIndex)}$ its billed output length. Under a published tariff with per-token rates $\InputTokenPrice$ for fresh input, $\CachedInputTokenPrice$ for cached input, and $\OutputTokenPrice$ for generated output, the total token charge is
 
 $$
 \TrajectoryTokenCost=\sum_{t=1}^{\TurnHorizon}\left[\InputTokenPrice(\SequenceLength^{(\TurnIndex)}-\EligibleCachedPrefixLength^{(\TurnIndex)})+\CachedInputTokenPrice{}\EligibleCachedPrefixLength^{(\TurnIndex)}+\OutputTokenPrice{}\OutputLength^{(\TurnIndex)}\right].
@@ -498,6 +535,7 @@ class PrefixCacheCost:
     check(breakeven_turns == 12 and comp_total < keep_cost, "Scenario crossing")
     check(breakeven_half > rest >= breakeven_turns, "Halving the cached rate pushes payback past the horizon")
     check(0.3 < miss_pct < 0.6, "A ten-point hit-rate loss is a large share of the cached bill")
+    check(compaction_half.bill.cached_fraction == cached_share / 2, "Prose: discounted scenario uses the rate printed at L523")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     turns_str, s0_str, delta_str = fmt_int(turns), fmt_int(s0), fmt_int(delta)
@@ -561,7 +599,7 @@ Here $\CompactionPaybackCallCount$ represents the **payback horizon**\index{Payb
 
 **Math**: Retaining the uncompressed context incurs `{python} PrefixCacheCost.keep_cost_str` in remaining input costs. Compaction incurs `{python} PrefixCacheCost.comp_cost_str` across remaining ordinary calls plus `{python} PrefixCacheCost.summary_cost_str` for the summarizer, totaling `{python} PrefixCacheCost.comp_total_str`. The upfront differential is `{python} PrefixCacheCost.upfront_str`, against which each subsequent turn saves `{python} PrefixCacheCost.per_turn_saving_str`. With `{python} PrefixCacheCost.before_str` calls remaining, compaction still costs `{python} PrefixCacheCost.gap_before_str` more than baseline. Reaching `{python} PrefixCacheCost.breakeven_turns_str` remaining calls yields a net saving of `{python} PrefixCacheCost.saving_at_str`.
 
-**Systems insight**: Compaction lowers total expenditure only when the remaining trajectory length meets or exceeds the payback horizon $\CompactionPaybackCallCount$. $\CompactionPaybackCallCount$ scales inversely with the cached read rate, because the upfront cost $\CompactionUpfrontCost$ depends on $\InputTokenPrice$ and $\OutputTokenPrice$, whereas the per-call savings $\CompactionPerCallSaving$ are proportional to $\CachedInputTokenPrice$. If the cached read tariff drops from `{python} PrefixCacheCost.cached_pct_str` to `{python} PrefixCacheCost.half_cached_pct_str` of the fresh-input price, the break-even horizon extends to `{python} PrefixCacheCost.breakeven_half_str` calls. Because only `{python} PrefixCacheCost.rest_str` calls remain, compaction under this discounted rate loses money. As KV caching becomes cheaper, compaction must occur earlier in an execution trajectory to justify its cache-invalidation penalty. Late-stage compaction must be justified by context window limits or attention fidelity rather than token savings. An aggressive summary that drops a key constraint and lowers acceptance erases any marginal token economy.
+**Systems insight**: Compaction lowers total expenditure only when the remaining trajectory length meets or exceeds the payback horizon $\CompactionPaybackCallCount$. $\CompactionPaybackCallCount$ scales inversely with the cached read rate, because the upfront cost $\CompactionUpfrontCost$ depends on $\InputTokenPrice$ and $\OutputTokenPrice$, whereas the per-call savings $\CompactionPerCallSaving$ are proportional to $\CachedInputTokenPrice$. If the cached read tariff drops from `{python} PrefixCacheCost.cached_pct_str` to `{python} PrefixCacheCost.half_cached_pct_str` of the fresh-input price, the break-even horizon extends to `{python} PrefixCacheCost.breakeven_half_str` calls. Because only `{python} PrefixCacheCost.rest_str` calls remain, compaction under this discounted rate loses money. As KV caching becomes cheaper, compaction must occur earlier in an execution trajectory to justify its cache-invalidation penalty. Late-stage compaction must be justified by context window limits or attention fidelity rather than token savings. An aggressive summary that drops a key constraint and lowers acceptance can erase the token savings.
 
 :::
 
@@ -925,10 +963,27 @@ class CostVsScore:
     h_lo = min(r["hours_per_trial"] for r in rows)
     h_hi = max(r["hours_per_trial"] for r in rows)
     spread = float(np.median([r["best5"] - r["worst5"] for r in rows]))
+    _near = [100 * r["mean5"] for r in rows if abs(r["usd_per_trial"] - 110) <= 11]
+    _right = sorted(rows, key=lambda r: -r["usd_per_trial"])
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(cost_ratio > 5 and score_gap < 5, "Prose says the top score costs many times the runner-up for a few points")
     check(100 * spread > score_gap, "Prose says the run-to-run spread exceeds the gap between the top two")
+    check(
+        (trials == 5) and ("5 trials" in load_series("vol3/19_agent_economics/data/frontier_swe_v2_trials.csv").provenance["epistemic"]),
+        "Prose: benchmark protocol five times",
+    )
+    check(
+        (budget_h == 20) and ("20-hour" in load_series("vol3/19_agent_economics/data/frontier_swe_v2_trials.csv").provenance["epistemic"]),
+        "Prose: benchmark protocol 20-hour budget",
+    )
+    check(_top["mean5"] > _runner_up["mean5"], "Prose: unique best mean")
+    check(_runner_up["mean5"] > _sorted[2]["mean5"], "Prose: unique second mean")
+    check(bool(_near) and round(min(_near)) == 26, "Prose: minimum mean percent within ten percent of $110")
+    check(bool(_near) and round(max(_near)) == 62, "Prose: maximum mean percent within ten percent of $110")
+    check(usd_hi > _right[1]["usd_per_trial"], "Prose: single most expensive trial")
+    check(900 <= usd_hi <= 1100, "Prose: rightmost cost within ten percent of $1000")
+    check(round(100 * _right[0]["mean5"]) == 66, "Prose: rightmost score in whole percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_configs_str = fmt_int(len(rows))
@@ -941,7 +996,7 @@ class CostVsScore:
     spread_str = fmt_int(round(100 * spread))
 ```
 
-::: {#fig-vol3-cost-vs-score-long-horizon fig-env="figure" fig-pos="htb" fig-cap="**Similar Trial Costs Can Buy Different Scores**: Mean score over five trials against the average cost of one trial, on a logarithmic cost axis, for `{python} CostVsScore.n_configs_str` configurations on long-horizon software tasks. Bars run from the worst to the best of the five trials, and parentheses give average hours per trial. Higher-cost configurations tend to score higher across this sample, but configurations at similar cost differ by tens of points. Data from @frontierswe2026 via @epochai2026benchmarks." fig-alt="Scatter plot of mean score from 0 to 80 percent against average cost per trial from about 6 to 3,000 dollars on a logarithmic axis. Each blue point has a light vertical bar spanning worst to best trial. Points near 110 dollars span about 26 to 62 percent. The far-right point, near 1,000 dollars, sits at 66 percent. Labels give model names and hours per trial for selected points."}
+::: {#fig-vol3-cost-vs-score-long-horizon fig-env="figure" fig-pos="htb" fig-cap="**Similar Trial Costs Can Buy Different Scores**: Mean score over five trials against the average cost of one trial, on a logarithmic cost axis, for `{python} CostVsScore.n_configs_str` configurations on long-horizon software tasks. Bars run from the worst to the best of the five trials, and parentheses give average hours per trial. Higher-cost configurations tend to score higher across this sample, but configurations at similar cost differ by tens of points. Data from @frontierswe2026 via @epochai2026benchmarks." fig-alt="Scatter plot of mean score from 0 to 80 percent against average cost per trial from 5 to 3,200 dollars on a logarithmic axis. Each blue point has a light vertical bar spanning worst to best trial. Points near 110 dollars span about 26 to 62 percent. The far-right point, near 1,000 dollars, sits at 66 percent. Labels give model names and hours per trial for selected points."}
 
 ```{python}
 #| echo: false
@@ -969,9 +1024,9 @@ lo = y - np.array([100 * r["worst5"] for r in rows])
 hi = np.array([100 * r["best5"] for r in rows]) - y
 ax.errorbar(x, y, yerr=[lo, hi], fmt="o", color=COLORS["BlueLine"], ecolor=COLORS["BlueL"], elinewidth=3, ms=6, zorder=4)
 offs = {
-    "GPT-6 Astra": (-8, 5, "right", False),
+    "GPT-6 Astra": (-8, 0, "right", False),
     "Claude Opus 5.5": (-14, 21, "right", True),
-    "Claude Sonnet 5.5": (-20, -5, "right", True),
+    "Claude Sonnet 5.5": (8, 36, "left", True),
     "Gemini 4 Argon": (-24, -6, "right", True),
     "Claude Fable 5": (8, 0, "left", False),
     "Grok 4.7": (8, -2, "left", False),
@@ -1085,6 +1140,21 @@ class CascadeCost:
     check(math.isclose(per_initiated, expected_cost), "cost accounting matches expectation")
     check(per_accepted < direct_per_accepted, "stipulated cost comparison")
     check(all_tiers_seconds > direct_seconds and lower_tier_toll < calls[-1], "escalation costs time more than money")
+    check(tasks == 100000, "Prose: diagram count for tasks")
+    check(reached[1] == 40000, "Prose: diagram count for reached[1]")
+    check(reached[2] == 12000, "Prose: diagram count for reached[2]")
+    check(accepted == 99400, "Prose: diagram count for accepted")
+    check(unresolved == 600, "Prose: diagram count for unresolved")
+    check(accepted > direct_accepted, "Prose: cascade resolves more tickets")
+    check(mean_seconds < direct_seconds, "Prose: cascade is faster on average")
+    check(sum(call_seconds[:2]) + 2 * gate_seconds <= direct_seconds, "Prose: second exit no slower than direct")
+    check(calls[0] + gate_cost < 0.1 * calls[-1], "Prose: first gated exit under a tenth of frontier call cost")
+    check(calls[0] + gate_cost < 0.01, "Prose: first exit below one cent")
+    check(direct_ratio > 2, "Prose: cascade bar less than half the direct bar")
+    check(
+        (direct_spend / tasks - per_initiated) / accepted * tasks >= 0.9 * (direct_per_accepted - per_accepted),
+        "Prose: at least nine tenths of gap from spending at fixed cascade yield",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tasks_str = fmt_int(tasks)
@@ -1164,7 +1234,7 @@ System load further reshapes this comparison. Waiting for an overloaded model ti
 
 ## Capacity for Trajectories {#sec-vol3-agent-economics-capacity}
 
-Admitting one 20-minute repair trajectory per minute holds 20 sandboxes open concurrently while sending 60 model calls per minute to the inference pool. Sizing an agent platform therefore differs from sizing a stateless web service. Work enters the platform as a multi-step trajectory, but the operations that saturate hardware consist of individual model calls, tool executions, and resource leases, each with its own arrival rate, holding interval, and concurrency limit. A routing policy shapes the traffic arriving at each downstream model, tool sandbox, and external API, and capacity planning determines whether those services can sustain the offered load within strict latency and resource budgets.
+Suppose each repair trajectory holds a sandbox for its entire duration. Admitting one 20-minute repair trajectory per minute holds 20 sandboxes open concurrently on average while sending 60 model calls per minute to the inference pool. Sizing an agent platform therefore differs from sizing a stateless web service. Work enters the platform as a multi-step trajectory, but the operations that saturate hardware consist of individual model calls, tool executions, and resource leases, each with its own arrival rate, holding interval, and concurrency limit. A routing policy shapes the traffic arriving at each downstream model, tool sandbox, and external API, and capacity planning determines whether those services can sustain the offered load within strict latency and resource budgets.
 
 ### Residence, service, and quota {#sec-vol3-agent-economics-residence-service-quota}
 
@@ -1256,6 +1326,7 @@ class TrajectoryCapacity:
     )
     check(calls > 0 and tokens_per_call > 0 and quota > 0 / minute, "Positive demand inputs")
     check(0 < quota_share < 1, "This scenario fits the mean token quota only")
+    check((call_rate * minute).to(dimensionless).magnitude == 60, "Prose: opening call rate per minute")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     arrival_str = fmt((arrival * minute).to(dimensionless).magnitude, precision=0)
@@ -1338,6 +1409,11 @@ class QueuePrice:
     check(0 < rho_low < rho_high < 1, "Both modeled queues are stable")
     check(holding_dollars_per_second >= 0 and wait_high > wait_low, "Nonnegative holding cost")
     check(wait_ratio > 1 + 5 * throughput_gain, "Wait grows much faster than throughput near saturation")
+    check(round(100 * rho_low) == 70, "Prose: low utilization marker")
+    check(round(wait_low.to(second).magnitude) == 7, "Prose: low wait marker in seconds")
+    check(round(100 * rho_high) == 90, "Prose: high utilization marker")
+    check(round(wait_high.to(second).magnitude) == 27, "Prose: high wait marker in seconds")
+    check(round(holding_high, 3) > round(holding_low, 3), "Prose: displayed holding charge increases")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     service_str = fmt_time(service, second, precision=0, style="word")
@@ -1362,7 +1438,7 @@ $$\mathbb{E}[\RequestQueueTime] \approx \frac{\InterarrivalVariationCoefficient^
 
 [^fn-scv-arrival-burstiness]: **Squared Coefficient of Variation**: The scale-free measure of burstiness, defined as $\IntervalVariationCoefficient^2 = \IntervalStandardDeviation^2 / \IntervalMean^2$. Exponential interarrival or service times, characteristic of a Poisson stream, have a squared coefficient of variation of exactly one, whereas perfectly periodic events yield zero. Values exceeding one describe arrivals and service durations burstier than Poisson, which is the standard profile for agent traffic arriving in cohorts with divergent prompt lengths.
 
-[^fn-kingman-heavy-traffic]: **Heavy Traffic**: Kingman's 1961 note showed that as load approaches saturation ($\ServingUtilization \to 1$), the steady-state waiting-time distribution of the single-server queue, appropriately normalized, converges to an exponential distribution [@kingman1961single]. This property extends beyond the mean: near saturation, the entire waiting-time distribution, and with it every tail percentile, stretches by the factor $\ServingUtilization/(1-\ServingUtilization)$, so percentile-based latency targets degrade just as rapidly as the mean.
+[^fn-kingman-heavy-traffic]: **Heavy Traffic**: Kingman's 1961 note showed that as load approaches saturation ($\ServingUtilization \to 1$), the steady-state waiting-time distribution of the single-server queue, appropriately normalized, converges to an exponential distribution [@kingman1961single]. This property extends beyond the mean: near saturation, each fixed tail percentile of the waiting time grows in proportion to $\ServingUtilization/(1-\ServingUtilization)$, so percentile-based latency targets degrade just as rapidly as the mean.
 
 ::: {.column-margin}
 ![](images/svg/vol3_economics_queue_wait_margin.svg){width="100%" fig-alt="Curve of mean wait against utilization that stays low and then rises steeply. A blue dot at 70 percent utilization is labeled 7 seconds and a red dot at 90 percent is labeled 27 seconds."}
@@ -1415,6 +1491,9 @@ class TailCompounding:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < p_tail < 1 and n_calls >= 1, "Valid tail probability and call count")
     check(p_tail < p_hit < n_calls * p_tail, "Compounding exceeds one call and stays below the union bound")
+    check(n_calls == 30, "Prose: marked serial horizon")
+    check(round(p_hit, 2) == 0.26, "Prose: marked probability to hundredths")
+    check(p_tail == 0.01, "Prose: per-call upper one percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_calls_str = fmt_int(n_calls)
@@ -1716,7 +1795,7 @@ class BudgetAccount:
 
 At local termination, the fuzzing child's account has `{python} BudgetAccount.fuzz_free_at_stop_usd_str` free, but its remote reservation remains outstanding. Final settlement releases the unused part of that reservation, leaving `{python} BudgetAccount.fuzz_free_settled_usd_str` to return when the child closes. Re-delivery of the same final billing record changes none of these balances.
 
-**Systems insight**: A premature release upon local process termination would have returned `{python} BudgetAccount.fuzz_apparent_free_usd_str` (the allocation minus already-settled charges), even though only `{python} BudgetAccount.fuzz_free_at_stop_usd_str` was truly unencumbered. The subsequent `{python} BudgetAccount.late_charge_usd_str` bill would then have landed on funds already committed to another child task. The governing invariant upon cancellation is strict: release at most the allocation minus settled charges minus the enforceable upper bound on outstanding work, and return the remainder only as each remote operation reaches final settlement. Financial safety is only as reliable as those upper bounds and the completeness of the budget records.
+**Systems insight**: A premature release upon local process termination would have returned `{python} BudgetAccount.fuzz_apparent_free_usd_str` (the allocation minus already-settled charges), even though only `{python} BudgetAccount.fuzz_free_at_stop_usd_str` was truly unencumbered. The subsequent `{python} BudgetAccount.late_charge_usd_str` bill could have drawn on funds promised to another child had the root reassigned them. The governing invariant upon cancellation is strict: release at most the allocation minus settled charges minus the enforceable upper bound on outstanding work, and return the remainder only as each remote operation reaches final settlement. Financial safety is only as reliable as those upper bounds and the completeness of the budget records.
 
 :::
 
@@ -1853,6 +1932,7 @@ class ArchitectureChoice:
     check(0 * USD < per_loop < per_call < per_rules, "Loop is cheapest per combined resolution in this scenario")
     check(auto_per_rules < auto_per_loop < auto_per_call, "Automation-only cost ranking differs from combined-policy ranking")
     check(point_value > 5 * max(auto_rules, auto_call, auto_loop), "Fallback dominates automated spend")
+    check(point == 0.01, "Prose: avoided spend quoted per percentage point")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tickets_str = fmt_int(tickets)
@@ -1986,6 +2066,7 @@ class WeightBreakEven:
     check(0.5 < input_saving_share < 1, "Prose says input tokens carry most of the saving")
     check(eval_share > 0.5 > train_share, "Prose says evaluation, not training, dominates the investment")
     check(payback_low_months > 10, "Prose says quarter volume pushes payback beyond ten months")
+    check(4 * volume_low == volume_month, "Prose: sensitivity uses quarter volume")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     base_in_str, base_out_str = fmt_int(base_in), fmt_int(base_out)
@@ -2016,7 +2097,7 @@ class WeightBreakEven:
 
 ::: {#nbk-19-break-even-weight-adaptation .callout-notebook title="Conditional payback of a smaller adapted model"}
 
-**Scenario**: A cheaper model can repay its adaptation only where model tokens are a large share of each attempt, which rules out workloads whose cost is dominated by human approval or sandbox holding. Consider instead a short, high-volume workload whose token bill a smaller model does change. An engineering team is evaluating a smaller fine-tuned model for automated code review. Both configurations must meet identical acceptance criteria and latency bounds with equivalent acceptance rates, which offline and shadow evaluation must establish before any cost model can justify a rollout. Step and token figures are averages across all assigned reviews, including failed attempts and retries.
+**Scenario**: A cheaper model repays its adaptation only through the token bill it cuts, so for a fixed investment payback is fastest where the monthly token savings are largest. Consider a short, high-volume workload whose token bill a smaller model does change. An engineering team is evaluating a smaller fine-tuned model for automated code review. Both configurations must meet identical acceptance criteria and latency bounds with equivalent acceptance rates, which offline and shadow evaluation must establish before any cost model can justify a rollout. Step and token figures are averages across all assigned reviews, including failed attempts and retries.
 
 **Variables**: The generalist baseline consumes `{python} WeightBreakEven.base_in_str` billable input tokens and `{python} WeightBreakEven.base_out_str` billable output tokens per step across an average of `{python} WeightBreakEven.base_steps_str` steps. Inference pricing stands at `{python} WeightBreakEven.base_p_in_usd_str` per million input tokens and `{python} WeightBreakEven.base_p_out_usd_str` per million output tokens. In contrast, the smaller adapted model operates with a distilled prompt consuming `{python} WeightBreakEven.adapt_in_str` input tokens and `{python} WeightBreakEven.adapt_out_str` output tokens across `{python} WeightBreakEven.adapt_steps_str` steps, billed at `{python} WeightBreakEven.adapt_p_in_usd_str` and `{python} WeightBreakEven.adapt_p_out_usd_str` per million tokens, respectively. These figures assume standard on-demand token billing without prompt-caching discounts.
 
@@ -2024,7 +2105,7 @@ The upfront engineering investment entails `{python} WeightBreakEven.c_data_str`
 
 **Math**: Executing a single step under the baseline policy costs `{python} WeightBreakEven.base_in_str` $\times$ `{python} WeightBreakEven.base_p_in_usd_str` plus `{python} WeightBreakEven.base_out_str` $\times$ `{python} WeightBreakEven.base_p_out_usd_str` per million tokens, yielding `{python} WeightBreakEven.base_step_usd_str` per step and an expected task cost of `{python} WeightBreakEven.base_task_usd_str`. A step under the adapted policy costs `{python} WeightBreakEven.adapt_step_usd_str`, totaling `{python} WeightBreakEven.adapt_task_usd_str` per task. Under stationary cost assumptions, the intervention produces an incremental operational saving of `{python} WeightBreakEven.delta_task_usd_str` per assigned task. Applying @eq-vol3-breakeven-volume yields a continuous break-even threshold of approximately `{python} WeightBreakEven.n_star_str` tasks. The discrete integer crossing occurs at `{python} WeightBreakEven.n_whole_str` tasks. At steady monthly volume, this investment pays for itself in approximately `{python} WeightBreakEven.payback_months_str` months.
 
-**Systems insight**: Because break-even duration equals $\BreakEvenTaskCount$ divided by monthly volume, the economic horizon is governed by deployment volume and verification overhead rather than raw training compute. Evaluation accounts for `{python} WeightBreakEven.eval_share_pct_str` of the initial investment, whereas training compute represents just `{python} WeightBreakEven.train_share_pct_str`. On the operational side, reduced input tokens generate `{python} WeightBreakEven.input_saving_share_pct_str` of the net per-task savings, so the case depends on the adapted model staying competent under a much shorter prompt. If traffic drops to a quarter of anticipated volume (`{python} WeightBreakEven.volume_low_str` reviews per month), the payback timeline stretches to `{python} WeightBreakEven.payback_low_months_str` months. These savings apply per assigned task. They translate to cost per accepted task only as long as end-to-end acceptance rates remain equal (@eq-vol3-cost-per-accepted-task). If the adapted model's acceptance falls, the comparison must be rerun on cost per accepted task. The human escalation and review costs previously assumed to cancel no longer cancel, because each rejected review now creates human work the baseline did not.
+**Systems insight**: Because break-even duration equals $\BreakEvenTaskCount$ divided by monthly volume, the economic horizon is governed by deployment volume and verification overhead rather than raw training compute. Evaluation accounts for `{python} WeightBreakEven.eval_share_pct_str` of the initial investment, whereas training compute represents just `{python} WeightBreakEven.train_share_pct_str`. On the operational side, lower input charges generate `{python} WeightBreakEven.input_saving_share_pct_str` of the net per-task savings, so the case depends on the adapted model staying competent under a much shorter prompt. If traffic drops to a quarter of anticipated volume (`{python} WeightBreakEven.volume_low_str` reviews per month), the payback timeline stretches to `{python} WeightBreakEven.payback_low_months_str` months. These savings apply per assigned task. They translate to cost per accepted task only as long as end-to-end acceptance rates remain equal (@eq-vol3-cost-per-accepted-task). If the adapted model's acceptance falls, the comparison must be rerun on cost per accepted task. The human escalation and review costs previously assumed to cancel no longer cancel, because each rejected review now creates human work the baseline did not.
 
 :::
 
@@ -2054,7 +2135,8 @@ from mlsysim.fmt import check, fmt_multiple, fmt_percent
 class GatewayWorkloadSpend:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenario inputs
-    use_cases = sorted(load_series("vol3/19_agent_economics/data/vercel_gateway_use_case_shares.csv").entries, key=lambda r: -r["token_share_pct"])
+    _uc_series = load_series("vol3/19_agent_economics/data/vercel_gateway_use_case_shares.csv")
+    use_cases = sorted(_uc_series.entries, key=lambda r: -r["token_share_pct"])
     _ow_rows = list(load_series("vol3/19_agent_economics/data/vercel_gateway_open_weight_share.csv").entries)
     _by_name = {r["use_case"]: r for r in use_cases}
 
@@ -2067,27 +2149,56 @@ class GatewayWorkloadSpend:
     back_office_tok = _by_name["Back Office"]["token_share_pct"] / 100.0
     back_office_cost = _by_name["Back Office"]["cost_share_pct"] / 100.0
     back_office_idx = _by_name["Back Office"]["cost_share_pct"] / _by_name["Back Office"]["token_share_pct"]
+    _tok_sum = sum(r["token_share_pct"] for r in use_cases)
+    _cost_sum = sum(r["cost_share_pct"] for r in use_cases)
+    coding_idx = coding_cost / coding_tok
+    recruit_idx = _by_name["Recruiting Outreach"]["cost_share_pct"] / _by_name["Recruiting Outreach"]["token_share_pct"]
+    cheapest = min(use_cases, key=lambda r: r["cost_share_pct"] / r["token_share_pct"])["use_case"]
     bo_vs_asst = back_office_idx / assistant_idx
-    open_tok = _ow_rows[-1]["token_share_pct"] / 100.0
-    open_spend = _ow_rows[-1]["spend_share_pct"] / 100.0
+    _ow_sep = [r for r in _ow_rows if r["month"] == "2026-09"]
+    open_tok = _ow_sep[0]["token_share_pct"] / 100.0
+    open_spend = _ow_sep[0]["spend_share_pct"] / 100.0
     closed_tok = 1.0 - open_tok
     closed_spend = 1.0 - open_spend
     closed_vs_open = (closed_spend / closed_tok) / (open_spend / open_tok)
+    _indices = [r["cost_share_pct"] / r["token_share_pct"] for r in use_cases]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(assistant_tok > coding_tok > back_office_tok, "Personal assistants lead token share")
-    check(back_office_idx > 2.0 and assistant_idx < 0.6, "Back-office automation spends >2x average per token; assistants <0.6x")
+    check(
+        "through May 2026" in _uc_series.provenance["locator"],
+        "Workload breakdown is the one reported through May 2026, as the prose and caption say",
+    )
+    # Eight shares rounded to tenths can drift at most 8 x 0.05 = 0.4 points from 100.
+    check(
+        abs(_tok_sum - 100.0) <= 0.4 + 1e-9 and abs(_cost_sum - 100.0) <= 0.4 + 1e-9, "Token and spend shares each sum to 100 percent within rounding"
+    )
+    check(len(use_cases) == len(_by_name) == 8, "Eight distinct workload classes (the prose, caption and alt text say eight)")
+    check(len(_ow_sep) == 1, "Exactly one September 2026 open-weight row (the prose names the month)")
+    check(
+        [r["use_case"] for r in use_cases[:2]] == ["AI Personal Assistants", "AI Coding Agents"]
+        and use_cases[0]["token_share_pct"] > use_cases[1]["token_share_pct"] > use_cases[2]["token_share_pct"],
+        "Personal assistants lead token share and coding agents come second, with no ties",
+    )
+    check(
+        back_office_idx > 2.0 and recruit_idx > 2.0 and assistant_idx < 0.7,
+        "Back office and recruiting outreach spend >2x average per token; assistants <0.7x",
+    )
+    check(cheapest == "AI Coding Agents", "Coding agents spend least per token of the eight classes")
     check(open_tok > 0.7 and closed_spend > 0.75, "Open-weight models serve >70% of tokens while closed-weight models take >75% of spend")
+    check(round(min(_indices), 2) == 0.59, "Prose: minimum printed spend multiplier")
+    check(round(max(_indices), 2) == 2.31, "Prose: maximum printed spend multiplier")
+    check(_indices.count(min(_indices)) == 1, "Prose: unique cheapest workload")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    assistant_tok_pct_str = fmt_percent(assistant_tok, precision=0, style="prose")
+    assistant_tok_pct_str = fmt_percent(assistant_tok, precision=1, style="prose")
     assistant_cost_pct_str = fmt_percent(assistant_cost, precision=1, style="prose")
     assistant_idx_mult_str = fmt_multiple(assistant_idx, precision=2)
     coding_tok_pct_str = fmt_percent(coding_tok, precision=1, style="prose")
     coding_cost_pct_str = fmt_percent(coding_cost, precision=1, style="prose")
     back_office_tok_pct_str = fmt_percent(back_office_tok, precision=1, style="prose")
-    back_office_cost_pct_str = fmt_percent(back_office_cost, precision=0, style="prose")
+    back_office_cost_pct_str = fmt_percent(back_office_cost, precision=1, style="prose")
     back_office_idx_mult_str = fmt_multiple(back_office_idx, precision=2)
+    coding_idx_mult_str = fmt_multiple(coding_idx, precision=2)
     bo_vs_asst_mult_str = fmt_multiple(bo_vs_asst, precision=1)
     open_tok_pct_str = fmt_percent(open_tok, precision=1, style="prose")
     open_spend_pct_str = fmt_percent(open_spend, precision=1, style="prose")
@@ -2096,9 +2207,9 @@ class GatewayWorkloadSpend:
     closed_vs_open_mult_str = fmt_multiple(closed_vs_open, precision=1)
 ```
 
-Even within the model-inference bill alone, token volume and dollar spend diverge sharply across production deployments. In September 2026 on the multi-provider gateway introduced in @sec-vol3-intro-evolution [@vercel2026aigateway], open-weight models served `{python} GatewayWorkloadSpend.open_tok_pct_str` of all tokens while accounting for `{python} GatewayWorkloadSpend.open_spend_pct_str` of inference expenditure, whereas closed-weight frontier models carried the remaining `{python} GatewayWorkloadSpend.closed_tok_pct_str` of tokens and `{python} GatewayWorkloadSpend.closed_spend_pct_str` of spend (`{python} GatewayWorkloadSpend.closed_vs_open_mult_str` higher average spend per token). Across an earlier seven-month window on the same gateway (October 2025 through April 2026), @fig-vol3-gateway-use-case-volume-vs-spend compares token volume and dollar spend across eight workload classes.
+Even within the model-inference bill alone, token volume and dollar spend diverge sharply across production deployments. In September 2026 on the multi-provider gateway introduced in @sec-vol3-intro-evolution [@vercel2026aigateway], open-weight models served `{python} GatewayWorkloadSpend.open_tok_pct_str` of all tokens while accounting for `{python} GatewayWorkloadSpend.open_spend_pct_str` of inference expenditure, whereas closed-weight models carried the remaining `{python} GatewayWorkloadSpend.closed_tok_pct_str` of tokens and `{python} GatewayWorkloadSpend.closed_spend_pct_str` of spend (`{python} GatewayWorkloadSpend.closed_vs_open_mult_str` higher average spend per token). In the gateway's earlier breakdown by workload, reported through May 2026, @fig-vol3-gateway-use-case-volume-vs-spend compares token volume and dollar spend across eight workload classes.
 
-::: {#fig-vol3-gateway-use-case-volume-vs-spend fig-env="figure" fig-pos="htb" fig-cap="**Token Volume and Spend Diverge Across Agent Workloads**: Share of total token volume and share of total inference spend across eight production workload classes on a multi-provider inference gateway (October 2025 through April 2026), ordered by token share and annotated with each class's spend-to-token ratio relative to the gateway average. Wherever the hatched spend bar extends past the solid volume bar, average spend per token exceeds the gateway average; a shorter spend bar indicates a lower average spend per token. Data from @vercel2026aigateway." fig-alt="Paired horizontal bar chart comparing share of token volume in solid blue and share of total spend in hatched orange across eight production workload classes ordered from highest to lowest token share. Personal assistants lead token volume at 40 percent with 19.6 percent of spend, coding agents sit near parity at 21.8 percent of tokens and 20.4 percent of spend, and back-office automation draws 15 percent of spend on 5.8 percent of tokens. Multipliers beside each pair give relative spend per token from 0.49 times to 3.00 times the gateway average."}
+::: {#fig-vol3-gateway-use-case-volume-vs-spend fig-env="figure" fig-pos="htb" fig-cap="**Token Volume and Spend Diverge Across Agent Workloads**: Share of total token volume and share of total inference spend across eight production workload classes on a multi-provider inference gateway (breakdown reported through May 2026), ordered by token share and annotated with each class's spend-to-token ratio relative to the gateway average. Wherever the hatched spend bar extends past the solid volume bar, average spend per token exceeds the gateway average; a shorter spend bar indicates a lower average spend per token. Data from [@vercel2026aigateway]." fig-alt="Paired horizontal bar chart comparing share of token volume in solid blue and share of total spend in hatched orange across eight production workload classes ordered from highest to lowest token share. Personal assistants lead token volume with a much smaller share of spend, coding agents come second in tokens with the lowest spend per token, and back-office automation and recruiting outreach draw more than twice their token share in spend. Multipliers beside each pair give relative spend per token from 0.59 times to 2.31 times the gateway average."}
 
 ```{python}
 #| echo: false
@@ -2175,7 +2286,7 @@ plt.close()
 
 :::
 
-High-volume personal assistants route routine turns to inexpensive tiers, consuming `{python} GatewayWorkloadSpend.assistant_tok_pct_str` of gateway tokens for `{python} GatewayWorkloadSpend.assistant_cost_pct_str` of total spend (`{python} GatewayWorkloadSpend.assistant_idx_mult_str` the gateway average per token). Coding agents balance exploration on fast tiers against patch synthesis on stronger models (`{python} GatewayWorkloadSpend.coding_tok_pct_str` of tokens and `{python} GatewayWorkloadSpend.coding_cost_pct_str` of spend). Back-office automation concentrates on premium reasoning models, drawing `{python} GatewayWorkloadSpend.back_office_cost_pct_str` of spend from `{python} GatewayWorkloadSpend.back_office_tok_pct_str` of tokens (`{python} GatewayWorkloadSpend.back_office_idx_mult_str` the gateway average, or `{python} GatewayWorkloadSpend.bo_vs_asst_mult_str` as much per token as personal assistants).
+High-volume personal assistants route routine turns to inexpensive tiers, consuming `{python} GatewayWorkloadSpend.assistant_tok_pct_str` of gateway tokens for `{python} GatewayWorkloadSpend.assistant_cost_pct_str` of total spend (`{python} GatewayWorkloadSpend.assistant_idx_mult_str` the gateway average per token). Coding agents spend the least per token of the eight classes (`{python} GatewayWorkloadSpend.coding_tok_pct_str` of tokens for `{python} GatewayWorkloadSpend.coding_cost_pct_str` of spend, `{python} GatewayWorkloadSpend.coding_idx_mult_str` the gateway average), a split consistent with routing most exploration turns to fast tiers and reserving stronger models for patch synthesis. Back-office automation leans on premium models, drawing `{python} GatewayWorkloadSpend.back_office_cost_pct_str` of spend from `{python} GatewayWorkloadSpend.back_office_tok_pct_str` of tokens (`{python} GatewayWorkloadSpend.back_office_idx_mult_str` the gateway average, or `{python} GatewayWorkloadSpend.bo_vs_asst_mult_str` as much per token as personal assistants).
 
 Yet the gateway invoice captures only the model-token term of an attempt. Widening the boundary to the whole-trajectory account across the book's four lighthouse workloads shows how those token bills interact with sandbox residency, external tool fees, verification, and human review. The software repair agent holds a sandbox and an expanding workspace context over long multi-turn trajectories, whereas the research agent fans out parallel requests across untrusted external sources. The remediation agent exercises high-privilege authority over live production infrastructure under human approval, and the customer support agent processes high volumes of brief sessions against tight latency targets. Because a different cost term dominates each of these four archetypes, each workload responds to a different optimization lever.
 
@@ -2274,6 +2385,8 @@ class LighthouseEconomics:
     check(save_tok[2] < 0.01 and save_big[2] > 0.4, "Remediation: approval dominates")
     check(save_acc[3] > save_big[3] > save_tok[3], "Support: acceptance also removes handoffs")
     check(ceff[3] < 1 < ceff[1] < ceff[0] < ceff[2], "Scenario ordering of C_eff")
+    check(env[0] > max(model[0], assess[0], human[0]), "Prose: repair unique leading cost")
+    check(model[1] > max(env[1], assess[1], human[1]), "Prose: research unique leading cost")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     repair_turns_str, research_turns_str = fmt_int(repair_turns), fmt_int(research_turns)
@@ -2331,7 +2444,7 @@ Each lighthouse workload executes an attempt under its specific acceptance contr
 
 For the software repair agent, this decision threshold sits at `{python} LighthouseEconomics.repair_threshold_pct_str`. Because model tokens account for only `{python} LighthouseEconomics.repair_share_pct_str` of the repair agent's attempt cost, improving acceptance by `{python} LighthouseEconomics.dp_pts_str` percentage points saves more money than cutting token tariffs in half under those assumptions. Selecting an intervention also requires pricing the work and latency that produce the acceptance improvement. In this account, the repair agent is economically limited by holding its sandbox and tools across `{python} LighthouseEconomics.repair_turns_str` turns. That is non-model work again, much as tests and sandbox lifecycle rather than model calls dominated elapsed time in napkin math \ref{nbk-18-critical-path-investment}, although here the limiting term is residency cost rather than test time.
 
-Each archetype exposes a different limiting constraint. Only the research agent is limited by token expenditure, with model calls consuming `{python} LighthouseEconomics.research_share_pct_str` of its attempt cost due to combinatorial sub-agent fan-out. Prefix caching, context compaction, and bounded search horizons are its primary economic levers. The remediation agent is dominated by senior engineer approval time. The approval escrow of @sec-vol3-agent-harness-held-proposals makes each wait cheap to hold but does not shorten it. Systems architects shorten review by binding each approval to one exact configuration version and by grouping several reversible actions under one approval, balanced against the expected penalty of irreversible failures. Finally, the customer support agent is dominated by escalation handoffs. Because every failed session incurs an escalation fee, higher acceptance both raises the denominator and removes human labor from the numerator. Although the support agent's cost per accepted task is well under a dollar, its interactive latency objective still requires separate fleet-capacity checks using the queueing models of @sec-vol3-agent-economics-capacity. A small financial ratio alone does not establish fleet saturation.
+Each archetype exposes a different binding constraint. Only the research agent is bound by token expenditure, with model calls consuming `{python} LighthouseEconomics.research_share_pct_str` of its attempt cost due to sub-agent fan-out. Prefix caching, context compaction, and bounded search horizons are its primary economic levers. The remediation agent is dominated by senior engineer approval time. The approval escrow of @sec-vol3-agent-harness-held-proposals makes each wait cheap to hold but does not shorten it. Systems architects shorten review by binding each approval to one exact configuration version and by grouping several reversible actions under one approval, balanced against the expected penalty of irreversible failures. Finally, the customer support agent is dominated by escalation handoffs. Because every failed session incurs an escalation fee, higher acceptance both raises the denominator and removes human labor from the numerator. Although the support agent's cost per accepted task is well under a dollar, its interactive latency objective still requires separate fleet-capacity checks using the queueing models of @sec-vol3-agent-economics-capacity. A small financial ratio alone does not rule out fleet saturation.
 
 :::
 
@@ -2440,7 +2553,7 @@ In napkin math \ref{nbk-18-cost-and-latency-trade-offs-in}, the three-tier casca
 
 In distributed multi-agent systems, local process termination does not guarantee remote financial settlement. When a coordinator terminates or cancels a child agent, asynchronous API calls and external tool invocations often remain in flight. Reallocating an agent's unspent budget back to the common pool the moment it halts locally creates a race condition against incoming delayed charges.
 
-In napkin math \ref{nbk-18-hierarchical-multi-agent-budget-allocation-and}, releasing funds immediately upon local termination appears to free `{python} BudgetAccount.fuzz_apparent_free_usd_str`, whereas only `{python} BudgetAccount.fuzz_free_at_stop_usd_str` is truly uncommitted. When an in-flight tool run posts a late charge of `{python} BudgetAccount.late_charge_usd_str`, it overdraws funds already promised to a sibling task. Budget coordinators must calculate released funds as the initial allocation minus settled charges minus strict, enforceable upper bounds on outstanding work. Reliable governance depends on atomic budget reservations and idempotent settlement, which prevent concurrent sibling agents from double-spending unsettled allowances. Retrospective spend alerts cannot prevent these overages (@sec-vol3-agent-economics-governance).
+In napkin math \ref{nbk-18-hierarchical-multi-agent-budget-allocation-and}, releasing funds immediately upon local termination appears to free `{python} BudgetAccount.fuzz_apparent_free_usd_str`, whereas only `{python} BudgetAccount.fuzz_free_at_stop_usd_str` is truly uncommitted. When an in-flight tool run posts a late charge of `{python} BudgetAccount.late_charge_usd_str`, it can draw on funds promised to a sibling task if the coordinator has reassigned the released balance. Budget coordinators must calculate released funds as the initial allocation minus settled charges minus strict, enforceable upper bounds on outstanding work. Reliable governance depends on atomic budget reservations and idempotent settlement, which prevent concurrent sibling agents from double-spending unsettled allowances. Retrospective spend alerts cannot prevent these overages (@sec-vol3-agent-economics-governance).
 
 :::
 

@@ -153,7 +153,7 @@ The anatomy of an accelerator\index{Accelerator!anatomy} is the arrangement of p
 
 The definition becomes concrete in the generic chip of @fig-accelerator-anatomy, which serves as this chapter's map. External high-bandwidth memory (HBM) feeds shared on-chip storage (an L2 cache), which distributes operands into rows of processing elements\index{Processing element!accelerator building block}, each equipped with a private scratchpad or cache, a matrix unit, a vector unit, and a special function unit. A host interface connects the chip to the CPU that issues its work.
 
-::: {#fig-accelerator-anatomy fig-env="figure" fig-pos="htb" fig-cap="**Anatomy of a Modern AI Accelerator**: This generic schematic combines common components rather than depicting one product. A host interface connects the accelerator to a CPU, a high-bandwidth device-memory interface feeds shared on-chip storage, and processing elements contain matrix, vector, and special-function units with local memory. Real accelerators differ in which units they provide and whether storage is hardware-managed cache or software-managed scratchpad." fig-alt="Generic schematic of an AI accelerator chip linked by a host interface to a host CPU and by a memory interface to high-bandwidth memory. Inside the chip, rows of processing elements surround shared on-chip storage. An enlarged processing element contains an L1 cache or scratchpad, a tensor core, a vector unit, and a special function unit (SFU). A separate dashed link connects host DRAM to the host CPU."}
+::: {#fig-accelerator-anatomy fig-env="figure" fig-pos="htb" fig-cap="**Anatomy of a Modern AI Accelerator**: This generic schematic combines common components rather than depicting one product. A host interface connects the accelerator to a CPU, a high-bandwidth device-memory interface feeds shared on-chip storage, and processing elements contain matrix, vector, and special-function units with local memory. Real accelerators differ in which units they provide and whether storage is hardware-managed cache or software-managed scratchpad." fig-alt="Generic schematic of an AI accelerator chip linked bidirectionally by a host interface to a host CPU and by a memory interface to high-bandwidth memory. Inside the chip, rows of processing elements connect bidirectionally to shared L2 cache. An enlarged processing element shows an L1 cache or scratchpad connected via a bidirectional local data path to a tensor core, a vector unit, and a special function unit (SFU) in parallel. A separate dashed link connects host DRAM to the host CPU."}
 
 ```{.tikz}
 \begin{tikzpicture}[line cap=round,line join=round,font=\sffamily\small]
@@ -168,12 +168,14 @@ The definition becomes concrete in the generic chip of @fig-accelerator-anatomy,
     minimum width=77mm, minimum height=11mm
   },
    Box2/.style={Box, minimum width=10mm, minimum height=6mm,fill=BrownL!60,draw=BrownLine},
-   Box3/.style={Box,text width=20mm,  minimum width=20mm, minimum height=9mm,fill=RedL!60,draw=RedLine},
-   Box4/.style={Box3, fill=BlueLine!20,draw=BlueLine},
-   Box5/.style={Box3, fill=OrangeLine!20,draw=OrangeLine},
+   Box3/.style={Box,text width=22mm,  minimum width=22mm, minimum height=9mm,fill=RedL!60,draw=RedLine},
+   Box4/.style={Box3, text width=24mm, minimum width=24mm, minimum height=8mm, fill=BlueLine!20,draw=BlueLine},
+   Box5/.style={Box4, fill=OrangeLine!20,draw=OrangeLine},
    Box6/.style={Box3, text width=27mm,  minimum width=27mm,  minimum height=13mm,fill=OrangeLine!20,draw=OrangeLine},
 Line/.style={violet!50, line width=1.1pt,shorten <=1pt,shorten >=2pt},
 LineA/.style={violet!50,line width=0.8pt,{-{Triangle[width=1.0*4pt,length=1.0*6pt]}},shorten <=1pt,shorten >=1pt},
+BusLine/.style={violet!50,line width=0.85pt},
+BusPort/.style={violet!50,line width=0.85pt,{-{Triangle[width=3.6pt,length=4.8pt]}},shorten >=1pt},
 ALine/.style={black!50, line width=1.1pt,{{Triangle[width=0.9*6pt,length=1.2*6pt]}-}},
 Larrow/.style={fill=violet!50, double arrow,  inner sep=2pt, double arrow head extend=3pt,
             single arrow head indent=0pt,minimum height=17mm, minimum width=3pt}
@@ -278,28 +280,37 @@ pics/cpu/.style = {
 }
 \node[Box2,right=1.5 of DPE3](DPE4){PE};
 \node[font=\tiny\sffamily]at($(DPE3)!0.5!(DPE4)$){$\bullet$ $\bullet$ $\bullet$};
-%arrows
-\foreach \i  in {1,...,4} {
-\draw[LineA](B1.south)--++(0,-0.25)
--|(DPE\i.north);
+% Bidirectional shared buses between L2 and PE rows (single arrowheads at each port, no stacked heads on trunks)
+\coordinate (Dbus) at ($(B1.south)+(0,-0.325)$);
+\draw[BusLine] (DPE1.north |- Dbus) -- (DPE4.north |- Dbus);
+\draw[BusPort] (B1.south |- Dbus) -- (B1.south);
+\foreach \i in {1,...,4} {
+  \draw[BusPort] (DPE\i.north |- Dbus) -- (DPE\i.north);
 }
-\foreach \i  in {1,...,4} {
-\draw[LineA](B1.north)--++(0,0.25)-|(GPE\i.south);
+\coordinate (Gbus) at ($(B1.north)+(0,0.325)$);
+\draw[BusLine] (GPE1.south |- Gbus) -- (GPE4.south |- Gbus);
+\draw[BusPort] (B1.north |- Gbus) -- (B1.north);
+\foreach \i in {1,...,4} {
+  \draw[BusPort] (GPE\i.south |- Gbus) -- (GPE\i.south);
 }
-\begin{scope}[shift={($(GPE1)+(0.3,2.8)$)}]
+\begin{scope}[shift={($(B1.north)+(-1.92,3.65)$)}]
 \node[Box3](L1){L1 Cache / Scratchpad};
-\node[Box4,above right=-0.10 and 0.3 of L1](TC){Tensor Core};
-\node[Box4,below right=0.1 and 0.3 of L1](VU){Vector Unit};
-\node[Box5,below right=0 and 0.3 of TC](SFU){SFU};
-\draw[LineA](L1)|-(TC);
-\draw[LineA](L1)|-(VU);
-\draw[LineA](TC)-|(SFU);
-\draw[LineA](VU)-|(SFU);
+\node[Box4,right=1.3 of L1](VU){Vector Unit};
+\node[Box4,above=0.28 of VU](TC){Tensor Core};
+\node[Box5,below=0.28 of VU](SFU){SFU};
+% Bidirectional schematic local data path between L1 and parallel execution units
+\coordinate (Pbus) at ($(L1.east)!0.5!(VU.west)$);
+\draw[BusLine] (Pbus |- TC.west) -- (Pbus |- SFU.west);
+\draw[BusPort] (Pbus) -- (L1.east);
+\draw[BusPort] (Pbus |- TC.west) -- (TC.west);
+\draw[BusPort] (Pbus |- VU.west) -- (VU.west);
+\draw[BusPort] (Pbus |- SFU.west) -- (SFU.west);
+\coordinate (BB1top) at ([yshift=4.8mm]TC.north);
 %%fitting
 \scoped[on background layer]
-\node[draw=BackLine,fill=BackColor!20, inner ysep=4mm, inner xsep=2mm,yshift=2mm,
-fit=(L1)(TC)(SFU)(VU),yshift=0mm](BB1){};
-\node[below left=0 and 0 of BB1.north east]{Processing Element};
+\node[draw=BackLine,fill=BackColor!20, inner ysep=2.5mm, inner xsep=4.5mm,
+fit=(BB1top)(L1)(TC)(VU)(SFU)](BB1){};
+\node[below=2pt of BB1.north,anchor=north]{Processing Element};
 \scoped[on background layer]
 \fill[BrownLine!10](GPE3.north west)--(BB1.south west)--(BB1.south east)--(GPE3.north east)--cycle;
 \draw[BrownLine](GPE3.north west)--(BB1.south west) (BB1.south east)--(GPE3.north east);
@@ -646,6 +657,7 @@ class CpuMlInefficiency:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(cpu_delivered_flops.to(GFLOP / second).magnitude) == 100, f"Delivered CPU GFLOP/s mismatch: {cpu_delivered_flops}")
     check(round(v100_over_p100_fp16) == 6, f"Footnote calls the P100-to-V100 FP16 step roughly 6x, got {v100_over_p100_fp16:.2f}x")
+    check(cpu_utilization_min_value < cpu_utilization_max_value, "Prose: higher CPU fraction")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cpu_utilization_min_pct_str = fmt_percent(round(cpu_utilization_min_value / 100, 2), precision=0, commas=False, style='prose')
@@ -752,6 +764,9 @@ class EnergyGapAnchor:
         abs(dram_byte.to(pJ / byte).magnitude * 4 - dram_access.to(pJ).magnitude) < 1e-6, "Prose calls one DRAM byte a quarter of the 32-bit access."
     )
     check(round(dram_byte_vs_fp16) == 145, f"Iron-law byte-vs-FP16 gap should be 145-fold, got {dram_byte_vs_fp16:.1f}")
+    check(round(fp32_mul.to(pJ / flop).magnitude, 1) == 3.7, "Prose: 3.7 pJ multiply")
+    check(round(dram_vs_fp32) == 173, "Prose: 173x DRAM versus FP32")
+    check(round(dram_access.to(pJ).magnitude) == 640, "Prose: 640 pJ read")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dram_pj_str = fmt_energy(dram_access, unit=pJ, precision=0, commas=False)
@@ -1343,6 +1358,7 @@ class AttentionHeadTensorCoreCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(macs == 268_435_456, f"Unexpected attention MAC count: {macs}")
     check(500 < tensor_speedup < 600, f"Unexpected tensor-core speedup: {tensor_speedup:.0f}x")
+    check(scalar_clock_hz == 2e9, "Prose: 2 GHz scalar clock")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     seq_len_str = fmt(seq_len, precision=0, commas=True)
@@ -1350,14 +1366,14 @@ class AttentionHeadTensorCoreCalc:
     macs_m_str = fmt_count(macs, scale="M", precision=1, commas=False, label="MAC")
     flops_mflop_str = fmt_flops(flops * flop, unit=MFLOP, precision=1, commas=False)
     scalar_ms_str = fmt_time(scalar_ms, unit="millisecond", precision=1, commas=False)
-    tensor_speedup_mult_str = fmt_multiple(tensor_speedup, precision=1, commas=False)
+    tensor_speedup_mult_str = fmt_multiple(round(tensor_speedup), precision=0, commas=False)
     tensor_core_ms_str = fmt_time(tensor_core_ms, unit="millisecond", precision=1, commas=False)
     tensor_rate_str = fmt_flop_rate(tensor_rate, unit=TFLOP / second, precision=1, commas=False)
 ```
 
-For a single transformer attention head over a `{python} AttentionHeadTensorCoreCalc.seq_len_str`-token sequence with `{python} AttentionHeadTensorCoreCalc.head_dim_str`-dimensional embeddings, the $\AttentionQueryMatrix\times \AttentionKeyMatrix^T$ product multiplies a $2048{\times}64$ matrix by a $64{\times}2048$ matrix. That is roughly `{python} AttentionHeadTensorCoreCalc.macs_m_str`, or `{python} AttentionHeadTensorCoreCalc.flops_mflop_str` when the multiply and add are counted separately. On a scalar processor executing one FLOP per cycle at 2 GHz, that single attention head would take `{python} AttentionHeadTensorCoreCalc.scalar_ms_str`. Even on GPU SIMT lanes, issuing a separate scalar fused multiply-add for every element pair saturates instruction-issue bandwidth and register-file read ports. Dedicated matrix engines\index{Matrix operation!neural network workloads} remove both bottlenecks by organizing work around multidimensional tiles and reusing fetched operands across many multiply-accumulate operations on chip. NVIDIA GPUs expose Tensor Cores\index{Tensor Core!hardware execution}\index{Tensor Core!energy efficiency}, the reduced-precision matrix units,[^fn-dally-gpu-precision] whereas Google TPUs use matrix units built around systolic arrays. Both execute tiled matrix multiplication and accumulation.[^fn-tensor-core-alignment]
+For a single transformer attention head over a `{python} AttentionHeadTensorCoreCalc.seq_len_str`-token sequence with `{python} AttentionHeadTensorCoreCalc.head_dim_str`-dimensional embeddings, the $\AttentionQueryMatrix\times \AttentionKeyMatrix^T$ product multiplies a $2048{\times}64$ matrix by a $64{\times}2048$ matrix. That is roughly `{python} AttentionHeadTensorCoreCalc.macs_m_str`, or `{python} AttentionHeadTensorCoreCalc.flops_mflop_str` when the multiply and add are counted separately. On a scalar processor executing one FLOP per cycle at 2 GHz, that matrix product would take `{python} AttentionHeadTensorCoreCalc.scalar_ms_str`. Even on GPU SIMT lanes, issuing a separate scalar fused multiply-add for every element pair saturates instruction-issue bandwidth and register-file read ports. Dedicated matrix engines\index{Matrix operation!neural network workloads} remove both bottlenecks by organizing work around multidimensional tiles and reusing fetched operands across many multiply-accumulate operations on chip. NVIDIA GPUs expose Tensor Cores\index{Tensor Core!hardware execution}\index{Tensor Core!energy efficiency}, the reduced-precision matrix units,[^fn-dally-gpu-precision] whereas Google TPUs use matrix units built around systolic arrays. Both execute tiled matrix multiplication and accumulation.[^fn-tensor-core-alignment]
 
-Assume, for illustration, that the Tensor Cores of a single streaming multiprocessor complete that `{python} AttentionHeadTensorCoreCalc.seq_len_str`-token attention head in `{python} AttentionHeadTensorCoreCalc.tensor_core_ms_str`, an implied rate of about `{python} AttentionHeadTensorCoreCalc.tensor_rate_str` and a small slice of a full GPU's tensor peak. The tiled path is then roughly `{python} AttentionHeadTensorCoreCalc.tensor_speedup_mult_str` faster than the scalar baseline, and that speedup comes not from a higher clock frequency but from hardwiring tile-level data reuse into the execution datapath. Whether a workload reaches that rate depends on tile reuse, matrix shape, numeric precision, and memory delivery.
+Assume, for illustration, that the Tensor Cores of a single streaming multiprocessor complete the score matrix product for that `{python} AttentionHeadTensorCoreCalc.seq_len_str`-token sequence in `{python} AttentionHeadTensorCoreCalc.tensor_core_ms_str`, an implied rate of about `{python} AttentionHeadTensorCoreCalc.tensor_rate_str` and a small slice of a full GPU's tensor peak. The tiled path is then roughly `{python} AttentionHeadTensorCoreCalc.tensor_speedup_mult_str` faster than the scalar baseline. The tiled datapath lets each fetched operand serve multiple operations without a higher clock frequency. Whether a workload reaches that rate depends on tile reuse, matrix shape, numeric precision, and memory delivery.
 
 [^fn-dally-gpu-precision]: **Reduced-precision ML**\index{Precision!reduced, architectural trade-off}: Halving operand width halves the bytes per stored element and can support denser arithmetic, although realized throughput depends on the available datapath and kernel [@dally2021; @dally2023]. NVIDIA's transition from Pascal P100 vector arithmetic to mixed-precision Tensor Cores in Volta V100 increased advertised peak FP16 throughput from about `{python} CpuMlInefficiency.p100_fp16_peak_str` to `{python} CpuMlInefficiency.v100_fp16_tflop_per_s_str`, roughly `{python} CpuMlInefficiency.v100_over_p100_fp16_mult_str` across those products [@nvidia_tensors_fp16_2017]. Precision selection must preserve numerical behavior and use an efficient supported path; the smallest format is not automatically the best one.
 
@@ -1446,6 +1462,8 @@ class SystolicEnergy:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(efficiency_ratio >= 100, f"Unexpected ratio for the stated DRAM-streaming scenario: {efficiency_ratio:.1f}×")
+    check(vector_dram_accesses == 3 + 1, "Prose: 3 loads and 1 write")
+    check(systolic_dram_per_op * array_dim == 2, "Prose: two edge loads per array width")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     dram_access_pj_str = fmt_energy(ENERGY_DRAM_ACCESS_PJ, unit=pJ, precision=0, commas=False)
@@ -1635,6 +1653,7 @@ class SystolicOpsCalc:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     tpuv4 = Hardware.Cloud.TPUv4  # each matrix unit is a 128 x 128 systolic array
+    tpu_v4_cores_per_chip = 2  # Google Cloud TPU v4 documentation, TensorCores per chip
     systolic_dim_value = tpuv4.compute.systolic_array_dim
     tpuv4_bw = tpuv4.memory.bandwidth
 
@@ -1643,10 +1662,11 @@ class SystolicOpsCalc:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(systolic_ops_value == 16384, f"Systolic ops mismatch: {systolic_ops_value}")
+    check(tpu_v4_cores_per_chip == 2, "Prose: TPU v4 cores per chip")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     systolic_dim_str = fmt(systolic_dim_value, precision=0, commas=False)
-    systolic_ops_str = fmt_count(systolic_ops_value, label="operation")
+    systolic_ops_str = fmt_count(systolic_ops_value, label="MAC")
     tpuv4_bw_gb_per_s_str = fmt_bandwidth(tpuv4_bw, unit=GB / second, precision=0, commas=True)
 ```
 
@@ -1714,6 +1734,7 @@ class B200FP4Specs:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the outputs restate registry peaks; the sparse
     # value is the documented 2x structured-sparsity rate.
+    check(h100_fp16 < h100_fp8 < dense_flops, "Prose: rising dense FP16, FP8 and FP4 ceilings")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h100_fp16, unit=TFLOP / second, precision=0, commas=False)
@@ -1740,7 +1761,7 @@ Parallel hardware needs this regularity because of how sparse matrices are encod
 ↪ The CSR storage format is collected for reference in @sec-appdx-algorithm-foundations-sparse-matrix-formats-0bd0.
 :::
 
-NVIDIA's Sparse Tensor Cores\index{Sparse Tensor Core!2:4 constraint} implement the 2:4 instance of the N:M pattern\index{Sparsity!structured, 2:4 hardware support} [@NVIDIA2020; @nvidia_cusparse_block]. Their input is the compressed 2:4 encoding, the two retained values of each group plus a 4-bit metadata tag (2 bits per value) recording their original positions. During execution, the memory hierarchy transfers only the compressed weights and their metadata, halving the weight-value payload while adding metadata traffic; total transferred bytes therefore fall by less than half before other overheads. Inside the Sparse Tensor Core, the metadata selects the two activations that match the retained weights in each group of four, so only half the multiplications are performed. Because the hardware computes on the two retained values per group while streaming compressed weights, this design doubles the peak arithmetic instruction throughput. The result is an advertised 2$\times$ tensor-math speedup over dense operations when weights are fine-tuned to satisfy the pattern (@fig-2-4-gemm).
+NVIDIA's Sparse Tensor Cores\index{Sparse Tensor Core!2:4 constraint} implement the 2:4 instance of the N:M pattern\index{Sparsity!structured, 2:4 hardware support} [@NVIDIA2020; @nvidia_cusparse_block]. Their input is the compressed 2:4 encoding, the two retained values of each group plus a 4-bit metadata tag (2 bits per value) recording their original positions. During execution, the memory hierarchy transfers only the compressed weights and their metadata, halving the weight-value payload while adding metadata traffic; total transferred bytes therefore fall by less than half before other overheads. Inside the Sparse Tensor Core, the metadata selects the two activations that match the retained weights in each group of four, so only half the multiplications are performed. Because the hardware computes on the two retained values per group while streaming compressed weights, this design doubles the peak dense-equivalent arithmetic throughput. The result is an advertised 2$\times$ tensor-math speedup over dense operations when weights are fine-tuned to satisfy the pattern (@fig-2-4-gemm).
 
 ::: {#fig-2-4-gemm data-explore="original-v1-2-4-gemm" data-explore-key="vol1:fig-2-4-gemm" fig-env="figure" fig-pos="htb" fig-cap="**2:4 Structured Sparsity GEMM**: Left: standard dense matrix multiplication on Tensor Cores using full 8-element rows. Right: 2:4 sparse multiplication retains two nonzeros in every group of four and uses compact indices to select matching elements from the dense right-hand matrix. A supported sparse inner loop can halve the multiplied values, although metadata handling and the rest of the execution path determine end-to-end speedup. Source: PyTorch blog [@pytorch_sparsity_blog]." fig-alt="Side-by-side comparison of dense and 2:4 sparse GEMM on Tensor Cores. Left shows an 8-element dense row multiplication. Right shows a sparse row with two retained values per group of four and compact indices selecting matching elements from the dense right-hand matrix."}
 
@@ -2245,7 +2266,7 @@ Because deep neural networks manipulate millions or billions of parameters acros
 
 ### The AI memory wall {#sec-hardware-acceleration-understanding-ai-memory-wall-3ea9}
 
-Inside an accelerator, the **AI memory wall**\index{Memory wall!AI accelerators} established in @sec-ml-systems-deployment-spectrum-71be manifests as an off-chip bandwidth ceiling: once tensor arithmetic throughput outpaces pin- and power-limited DRAM bandwidth [@gholami2024; @choquette2023], execution time pins to $\frac{\DataVolume}{\Bandwidth}$ even when the model fits in memory and thousands of concurrent warps try to hide access latency. The threshold arithmetic intensity needed to keep compute units fed (formalized as the ridge point in @sec-hardware-acceleration-hardware-balance) keeps climbing across generations while each off-chip byte simultaneously incurs the `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` energy penalty over an FP32 multiply (@fig-energy-hierarchy; @horowitz2014; @sze2017). Minimizing off-chip movement through systolic arrays and large on-chip SRAM is what drove the TPU v1's performance-per-watt jump in example \ref{exmp-hw-acceleration-tpuv1-vs-k80-efficiency-shock} [@jouppi2017].
+Inside an accelerator, the **AI memory wall**\index{Memory wall!AI accelerators} established in @sec-ml-systems-deployment-spectrum-71be manifests as an off-chip bandwidth ceiling: once tensor arithmetic throughput outpaces pin- and power-limited DRAM bandwidth [@gholami2024; @choquette2023], execution time pins to $\frac{\DataVolume}{\Bandwidth}$ even when the model fits in memory and thousands of concurrent warps try to hide access latency. The threshold arithmetic intensity needed to keep compute units fed (formalized as the ridge point in @sec-hardware-acceleration-hardware-balance) keeps climbing across generations while each 32-bit DRAM access costs, in the estimates of @horowitz2014, about `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` the energy of an FP32 multiply (@fig-energy-hierarchy; @sze2017). Minimizing off-chip movement through systolic arrays and large on-chip SRAM is what drove the TPU v1's performance-per-watt jump in example \ref{exmp-hw-acceleration-tpuv1-vs-k80-efficiency-shock} [@jouppi2017].
 
 ```{python}
 #| echo: false
@@ -2310,12 +2331,24 @@ class MemoryWallTrend:
     moe_index = growth.sparse_index
     bandwidth_growth = growth.bandwidth_growth
     model_growth = growth.parameter_growth
+    palm = dense_names.index('PaLM')
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(baseline_chip.release_year == 2014 and baseline_model.release_year == 2014, "Both growth indices are relative to 2014.")
     check(len(chips) == len(growth.accelerators) and len(dense_models) == len(growth.dense_models), "One label per series entry.")
     check(25 <= bandwidth_growth <= 40, f"Expected ~33x per-device bandwidth growth, got {bandwidth_growth:.1f}.")
     check(3000 <= model_growth <= 4500, f"Expected ~3,900x dense-parameter growth, got {model_growth:.0f}.")
+    check(baseline_model.name == 'VGG-16', "Prose: VGG-16 baseline")
+    check('K80' in baseline_chip.name and 'one' in baseline_chip.name, "Prose: single K80 GPU baseline")
+    check(dense_index[palm] == model_growth == max(dense_index) and dense_index.count(model_growth) == 1, "Prose: PaLM uniquely leads dense models")
+    check(dense_years[palm] == 2022, "Prose: PaLM year")
+    check(max(chip_index) > 30, "Prose: bandwidth past 30x")
+    check([m.name for m in growth.sparse_models] == ['DeepSeek-V3'], "Prose: one DeepSeek-V3 point")
+    check(moe_index[0] < 10 ** np.polyval(np.polyfit(dense_years, np.log10(dense_index), 1), moe_years[0]), "Prose: DeepSeek-V3 below dense fit")
+    check(
+        (min(dense_years + chip_years + moe_years), max(dense_years + chip_years + moe_years)) == (2012, 2025), "Prose: 2012 to 2025 plotted window"
+    )
+    check(dense_models[palm][1].name.split()[0] == 'PaLM', "Prose: PaLM label matches registry model")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bandwidth_growth_mult_str = fmt_multiple(round(bandwidth_growth), precision=0)
@@ -2583,6 +2616,10 @@ class TensorLifecycleCalc:
         stream_time < Hardware.Tech.Memory.HopperGlobalMemory.latency,
         "Streaming one map at full bandwidth must take less than one HBM access latency.",
     )
+    check(reg_energy_per_access.to('pJ').magnitude < 1, "Prose: sub-picojoule register")
+    check(batch_map_int8 == batch * map_int8, "Prose: same INT8 map batch")
+    check(map_read.tensor_bytes * map_read.trips == map_int8, "Prose: one INT8 map read")
+    check(Hardware.Tech.Memory.DRAM.energy_per_access > 1000 * reg_energy_per_access, "Prose: register versus DRAM over 1000x")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     map_dims_math = fmt_math(rf"{map_h}{{\times}}{map_h}")
@@ -2966,6 +3003,10 @@ class InterconnectHierarchy:
         and abs((2 * nvlink_h100_per_dir / nvlink_h100).to("").magnitude - 1) < 1e-6,
         "NVLink footnote: per-direction bandwidth is half the bidirectional aggregate",
     )
+    check(nvlink_a100 < nvlink_h100, "Prose: ascending aggregate NVLink range")
+    check(round(pcie_gen4.to('GB/s').magnitude) == 32, "Prose: Gen4 32 GB/s")
+    check(round(taper_pcie.to('GB/s').magnitude) == 64, "Prose: Gen5 64 GB/s")
+    check(min(nvlink_a100_per_dir, nvlink_h100_per_dir) >= 3 * max(pcie_gen4, taper_pcie), "Prose: at least three PCIe links per direction")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_a100_gb_per_s_str = fmt_bandwidth(nvlink_a100, unit=GB / second, precision=0, commas=False)
@@ -3090,6 +3131,8 @@ class AmdahlH100:
     check(speedup_gpt2_bw < speedup_gpt2, "A smaller path gain must lower the bound.")
     check(abs(bw_gain - 16.75) < 0.1, f"H100 HBM vs. host-DRAM bandwidth ratio drifted: {bw_gain:.2f}x")
     check(abs(speedup_gpt2_bw - 4.04) < 0.05, f"Bandwidth-bound GPT-2 Amdahl speedup drifted: {speedup_gpt2_bw:.2f}x")
+    check(gpt2.gain == hw_speedup_factor, "Prose: same path gain in GPT-2 equation")
+    check(gpt2_bw.fraction == p_gpt2, "Prose: unchanged serial fraction")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Hardware context
@@ -3151,7 +3194,7 @@ The `{python} AmdahlH100.hw_speedup_mult_str` path gain produces only `{python} 
 
 Less token-generation time receives the assumed gain, so even an infinite path gain yields at most $1/(1-\ParallelFraction)$ = `{python} AmdahlH100.amdahl_gpt2_ceiling_speedup_mult_str`.
 
-This calculation still overstates the decode path gain. Decode is bandwidth bound, limited by how fast memory delivers weights rather than by how fast the chip multiplies, so its accelerated path runs at memory's rate, not the INT8 TOPS rate. The relevant ratio is the H100's memory bandwidth over the server CPU socket's host-DRAM path (`{python} AmdahlH100.h100_bw_tb_per_s_str` vs. `{python} AmdahlH100.host_dram_bw_gb_per_s_str`), or `{python} AmdahlH100.bw_gain_mult_str` (each chip's path to its own local memory, the H100's HBM against the CPU socket's DRAM, not the PCIe link between host and accelerator). INT8 helps decode on either machine by halving the bytes each weight occupies relative to FP16, not by multiplying faster. With that smaller gain, the bound falls from `{python} AmdahlH100.amdahl_gpt2_speedup_mult_str` to `{python} AmdahlH100.amdahl_gpt2_bw_speedup_mult_str`. The unaccelerated fraction still sets the `{python} AmdahlH100.amdahl_gpt2_ceiling_speedup_mult_str` ceiling, while the narrower bandwidth ratio pulls the bound noticeably further below it. Two distinct limits are at work here, because bandwidth-boundedness shrinks $\AcceleratorGain$ whereas the unaccelerated fraction caps what any $\AcceleratorGain$ can deliver. Serving optimizations attack both limits. Batching raises $\AcceleratorGain$, because each weight byte fetched now serves many requests, while speculative decoding, developed in @sec-model-serving, changes the execution schedule by having a smaller model propose tokens for the full model to verify together. Its speedup requires a new timing breakdown that includes drafting, verification, and rejected proposals.
+This calculation still overstates the decode path gain. Decode is bandwidth bound, limited by how fast memory delivers weights rather than by how fast the chip multiplies, so its accelerated path runs at memory's rate, not the INT8 TOPS rate. The relevant ratio is the H100's memory bandwidth over the server CPU socket's host-DRAM path (`{python} AmdahlH100.h100_bw_tb_per_s_str` vs. `{python} AmdahlH100.host_dram_bw_gb_per_s_str`), or `{python} AmdahlH100.bw_gain_mult_str` (each chip's path to its own local memory, the H100's HBM against the CPU socket's DRAM, not the PCIe link between host and accelerator). INT8 helps decode on either machine by halving the bytes each weight occupies relative to FP16, not by multiplying faster. With that smaller gain, the bound falls from `{python} AmdahlH100.amdahl_gpt2_speedup_mult_str` to `{python} AmdahlH100.amdahl_gpt2_bw_speedup_mult_str`. The unaccelerated fraction still sets the `{python} AmdahlH100.amdahl_gpt2_ceiling_speedup_mult_str` ceiling, while the narrower bandwidth ratio pulls the bound noticeably further below it. Two distinct limits are at work here, because bandwidth-boundedness shrinks $\AcceleratorGain$ whereas the unaccelerated fraction caps what any $\AcceleratorGain$ can deliver. Serving optimizations attack both limits. Batching raises arithmetic intensity because each weight byte fetched now serves many requests. This can change $\AcceleratorGain$ once one path reaches its compute ceiling. Speculative decoding, developed in @sec-model-serving, changes the execution schedule by having a smaller model propose tokens for the full model to verify together. Its speedup requires a new timing breakdown that includes drafting, verification, and rejected proposals.
 
 :::
 
@@ -3252,6 +3295,12 @@ class RooflineGap:
     check(a100_ridge < legacy_ai < h100_ridge, "Prose says the legacy kernel sits above the A100 ridge and below the H100 ridge.")
     check(bw_growth < legacy_gain < flops_growth, f"Prose says the legacy gain lies between the bandwidth and compute ratios, got {legacy_gain:.2f}.")
     check(dense_matmul_ai > h100_ridge, f"Large matmul should clear the H100 ridge, got AI={dense_matmul_ai:.0f}.")
+    check(legacy_h100.point_intensity == legacy_a100.point_intensity, "Prose: same migrated kernel intensity")
+    check(1.9 < (h_h100.compute.precision_flops['int8'] / h100_fp16_flops).to('').magnitude < 2.1, "Prose: INT8 doubles the ridge")
+    check(round(v100_ridge) == 139, "Prose: V100 139")
+    check(round(a100_ridge) == 153, "Prose: A100 153")
+    check(round(h100_ridge) == 295, "Prose: H100 295")
+    check(round(b200_ridge) == 281, "Prose: B200 281")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v100_tflop_per_s_str = fmt_flop_rate(v100_flops, unit=TFLOP / second, precision=0, commas=False)
@@ -3329,6 +3378,7 @@ class ComputeBandwidthDivergence:
     check(compute_growth > bandwidth_growth, "Compute must outgrow bandwidth for the divergence to exist.")
     check(compute[3] == compute[2], "H200 should match H100 peak compute; the narrowing lesson depends on it.")
     check(bandwidth[3] > bandwidth[2], "H200 should exceed H100 bandwidth; the narrowing lesson depends on it.")
+    check((generations[0].name, generations[-1].name) == ('NVIDIA V100', 'NVIDIA B200'), "Prose: V100 to B200 endpoints")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     span_str = MarkdownStr(f"{years[0]}--{years[-1]}")
@@ -3539,11 +3589,21 @@ class BandwidthEnvelope:
     best_bandwidth_tbs = bw_env[-1][1] / 1e12
     bandwidth_plateau_since = (lambda env=bw_env: next(d for d, v in env if v == env[-1][1]))()
     device_count = len(rows)
+    tpu_rows = [r for r in rows if r['device'] == 'Google TPU v2']
+    baseline = next(r for r in rows if r['device'] == 'Google TPU v2')
+    compute_plateau_since = (lambda env: next(d for d, v in env if v == env[-1][1]))(fl_env)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(baseline["device"].startswith("Google TPU v2"), "Baseline is TPU v2, the earliest device with an FP16 tensor rate.")
     check(compute_growth > 3 * bandwidth_growth, "Compute must outgrow bandwidth by a wide margin.")
     check(bandwidth_plateau_since[:4] == "2025", "Prose says best bandwidth has held since early 2025.")
+    check('2025-01' <= bandwidth_plateau_since[:7] <= '2025-04', "Prose: early 2025 bandwidth plateau")
+    check(tpu_rows == [baseline] and rows[0] == baseline, "Prose: unique TPU v2 normalization row")
+    check(min(r['memory_bytes'] for r in rows) >= 16e9, "Prose: 16 GB inclusion floor")
+    check((min(r['date'] for r in rows)[:4], max(r['date'] for r in rows)[:4]) == ('2017', '2026'), "Prose: 2017 to 2026 observation window")
+    check(round(compute_growth) == 55, "Prose: 55x compute")
+    check(round(bandwidth_growth) == 11, "Prose: 11x bandwidth")
+    check(compute_plateau_since[:4] == '2025', "Prose: compute plateau begins in 2025")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     device_count_str = fmt_int(device_count)
@@ -3552,9 +3612,9 @@ class BandwidthEnvelope:
     best_bandwidth_str = fmt_bandwidth(best_bandwidth_tbs * TB / second, unit="TB/s", precision=0)
 ```
 
-The generations in @fig-rising-ridge come from one vendor, but the divergence is industry-wide. @Fig-bandwidth-envelope tracks the best memory bandwidth and the best dense FP16/BF16 tensor throughput among `{python} BandwidthEnvelope.device_count_str` accelerators from every major vendor released since 2017 [@epochai2026hardware]. Normalized to TPU v2's published specifications, the best compute rate grew about `{python} BandwidthEnvelope.compute_growth_mult_str` while the best bandwidth grew about `{python} BandwidthEnvelope.bandwidth_growth_mult_str`. These separate specification envelopes describe industry-wide maxima, not measured kernel rates or a single device's ridge point. The compute-growth ratio is larger than the NVIDIA-only one above because TPU v2's 16-bit baseline was low. In this snapshot, the best bandwidth has held near `{python} BandwidthEnvelope.best_bandwidth_str` since early 2025, and the best dense FP16 rate has leveled as well, because new devices put their added arithmetic into FP8 and FP4 paths rather than 16-bit ones.
+The generations in @fig-rising-ridge come from one vendor, but the divergence is industry-wide. @Fig-bandwidth-envelope tracks the best memory bandwidth and the best dense FP16/BF16 tensor throughput among `{python} BandwidthEnvelope.device_count_str` accelerators from every major vendor released since 2017 [@epochai2026hardware]. Normalized to TPU v2's published specifications, the best compute rate grew about `{python} BandwidthEnvelope.compute_growth_mult_str` while the best bandwidth grew about `{python} BandwidthEnvelope.bandwidth_growth_mult_str`. These separate specification envelopes describe industry-wide maxima, not measured kernel rates or a single device's ridge point. The compute-growth ratio is larger than the NVIDIA-only one above because TPU v2's 16-bit baseline was low. In this snapshot, the best bandwidth has held near `{python} BandwidthEnvelope.best_bandwidth_str` since early 2025, and the best dense FP16 rate has leveled as well.
 
-::: {#fig-bandwidth-envelope fig-env="figure" fig-pos="htb" fig-cap="**Compute and Bandwidth Across Vendors**: Published peak dense FP16/BF16 tensor throughput and memory bandwidth of machine learning accelerators from all major vendors with at least 16 GB of off-chip memory, each relative to TPU v2 (2017) on a logarithmic axis. Blue circles show bandwidth; red squares show throughput. Points are individual devices; solid blue and dashed red step lines track the best specification for each quantity, which may come from different devices. Compute pulls away from bandwidth, and both best-device envelopes level off in 2025 and 2026 as added arithmetic moves into lower-precision formats. Data from @epochai2026hardware." fig-alt="Scatter plot with two step lines on a logarithmic axis from 2017 to 2026, both starting at 1 for TPU v2. A dashed red step line for best dense FP16 throughput climbs to about 55 by 2025 and stays flat. A solid blue step line for best memory bandwidth climbs more slowly to about 11 by early 2025 and stays flat. Faint red squares and blue circles mark individual devices below each line."}
+::: {#fig-bandwidth-envelope fig-env="figure" fig-pos="htb" fig-cap="**Compute and Bandwidth Across Vendors**: Published peak dense FP16/BF16 tensor throughput and memory bandwidth of machine learning accelerators from all major vendors with at least 16 GB of off-chip memory, each relative to TPU v2 (2017) on a logarithmic axis. Blue circles show bandwidth; red squares show throughput. Points are individual devices; solid blue and dashed red step lines track the best specification for each quantity, which may come from different devices. Compute pulls away from bandwidth, and both best-device envelopes level off in 2025 and remain flat through the last observation in 2026. Data from @epochai2026hardware." fig-alt="Scatter plot with two step lines on a logarithmic axis from 2017 to 2026, both starting at 1 for TPU v2. A dashed red step line for best dense FP16 throughput climbs to about 55 by 2025 and stays flat. A solid blue step line for best memory bandwidth climbs more slowly to about 11 by early 2025 and stays flat. Faint red squares and blue circles mark individual devices below each line."}
 
 ```{python}
 #| echo: false
@@ -3756,7 +3816,7 @@ Against that higher ridge, operations such as depthwise convolution\index{Depthw
 | LayerNorm                                  | 1--2 FLOP/byte                                        | Below modeled HBM ridge                         | GPT-2/Llama                 |
 | Embedding lookup                           | $<1$ FLOP/byte                                        | Below modeled HBM ridge                         | DLRM                        |
 
-: **Operations on the Roofline**: Neural network layers span a wide range of arithmetic intensities. Large, well-tiled convolutions and batched GEMMs can be compute-bound, while MobileNet depthwise layers, attention softmax, normalization, and DLRM embeddings are often memory-bound. To see how these intensity values translate into real performance predictions, a transformer layer provides a complete arithmetic-intensity calculation across its major sub-operations. {#tbl-roofline-operations tbl-colwidths="[25,25,25,25]"}
+: **Operations on the Roofline**: Neural network layers span a wide range of arithmetic intensities. Large, well-tiled convolutions and batched GEMMs can be compute-bound, while MobileNet depthwise layers, attention softmax, normalization, and DLRM embeddings are often memory-bound. To see how these intensity values translate into real performance predictions, the next example calculates arithmetic intensity for the QKV projection and softmax in a transformer layer. {#tbl-roofline-operations tbl-colwidths="[25,25,25,25]"}
 
 ```{python}
 #| echo: false
@@ -3802,6 +3862,7 @@ class TransformerLayerCalc:
     check(round(qkv_ai_value, 1) == 1046.7, f"QKV intensity mismatch: {qkv_ai_value}")
     check(round(softmax_ai_value, 2) == 0.75, f"Softmax intensity mismatch: {softmax_ai_value}")
     check(qkv_ai_value > h100_ridge_value > softmax_ai_value, "QKV must be compute-bound and softmax memory-bound")
+    check(softmax.elements == batch_size * num_heads * seq_len**2, "Prose: one softmax score per batch, head and position pair")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_hidden_str = fmt(hidden_dim, precision=0, commas=False)
@@ -3902,6 +3963,7 @@ class Conv2dAnalysisCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(conv_ai, 1) == 563.1, f"Conv2D arithmetic intensity mismatch: {conv_ai}")
     check(conv_ai > h100_ridge_value, f"Expected Conv2D intensity {conv_ai} to exceed H100 ridge {h100_ridge_value}")
+    check((conv_h, conv_w) == (28, 28), "Prose: 28 by 28 spatial shape")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     conv_out_m_str = fmt_count(conv_out_elements, scale="M", precision=1, commas=False)
@@ -4005,6 +4067,17 @@ class ResNet50Int8Crossing:
 
     r16 = ridge_fp16.magnitude
     r8 = ridge_int8.magnitude
+    s2 = Scenarios.ResNet50Stage2ConvBatch32
+    p2 = Scenarios.ResNet50Stage2ExpansionBatch32
+    layers = (
+        stage3,
+        Scenarios.ResNet50Stage3ConvBatch32Int8,
+        Scenarios.ResNet50Stage3ConvBatch32Int8Weights,
+        s2,
+        Scenarios.ResNet50Stage2ConvBatch32Int8,
+        p2,
+        Scenarios.ResNet50Stage2ExpansionBatch32Int8,
+    )
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1.9 < ridge_ratio < 2.1, f"INT8 ridge should be about twice the FP16 ridge, got {ridge_ratio:.2f}x")
@@ -4020,6 +4093,12 @@ class ResNet50Int8Crossing:
     check(
         abs(s3_weight_bytes.to(MB).magnitude - 0.3) < 0.05, f"Stage-3 FP16 weights should be about 0.3 MB, got {s3_weight_bytes.to(MB).magnitude:.2f}"
     )
+    check({x.batch_size for x in layers} == {batch}, "Prose: shared layer batch")
+    check(0.9 * r8 < s3_mixed < r8, "Prose: mixed within 10 percent below INT8 ridge")
+    check(s3_mixed > s3_fp16, "Prose: weight compression raises intensity")
+    check((s2.height, s2.width, s2.in_channels, s2.out_channels, s2.kernel) == (56, 56, 64, 64, 3), "Prose: stage-2 3x3 geometry")
+    check((p2.height, p2.width, p2.in_channels, p2.out_channels, p2.kernel) == (56, 56, 64, 256, 1), "Prose: stage-2 expansion geometry")
+    check(p2_fp16 < 0.25 * r16, "Prose: expansion far below FP16 ridge")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ridge_fp16_str = fmt_arithmetic_intensity(ridge_fp16, unit=flop / byte, commas=False)
@@ -4041,7 +4120,7 @@ class ResNet50Int8Crossing:
 
 **Problem**: The H100's INT8 tensor path offers about `{python} ResNet50Int8Crossing.ridge_ratio_mult_str` the operations per second of its FP16 path from the same `{python} RooflineGap.h100_bw_tb_per_s_str` of memory bandwidth. Which ResNet-50 layers stay compute bound when the model moves from FP16 to INT8?
 
-**The two ridges**: The ridge rises from `{python} ResNet50Int8Crossing.ridge_fp16_str` at FP16 to `{python} ResNet50Int8Crossing.ridge_int8_str` at INT8. A layer keeps its position relative to the ridge only if every byte it moves halves along with the operand width.
+**The two ridges**: The ridge rises from `{python} ResNet50Int8Crossing.ridge_fp16_str` at FP16 to `{python} ResNet50Int8Crossing.ridge_int8_str` at INT8. A layer keeps its position relative to the ridge only if its total byte traffic falls by about half as the operand width halves.
 
 **Three layers at batch `{python} ResNet50Int8Crossing.batch_str`** (operations per byte, one read of input and weights and one write of the output):
 
@@ -4053,7 +4132,7 @@ class ResNet50Int8Crossing:
 
 :::
 
-The three layers also show what the label compute bound means for ResNet-50. It places the model relative to the other lighthouses; it does not say that every layer clears the ridge. At large batch, its $3{\times}3$ convolutions sit at or near the FP16 ridge, where arithmetic time is close to or above memory time, so a faster arithmetic path pays off, while its $1{\times}1$ layers sit further left and depend more on bandwidth. The traffic counts above also assume that each layer reads its input activations from HBM and writes its output back. When a fused kernel or the L2 cache hands one layer's output to the next on chip (@sec-hardware-acceleration-kernel-fusion-7faf), those bytes never reach HBM and the layer moves right on the roofline. For these convolutions, activations rather than weights dominate the bytes, so keeping activations on chip and at INT8, more than batching, holds the layers near the arithmetic ceiling.
+The three layers also show what the label compute bound means for ResNet-50. It places the model relative to the other lighthouses; it does not say that every layer clears the ridge. At large batch, its $3{\times}3$ convolutions sit at or near the FP16 ridge, where arithmetic time is close to or above memory time, so a faster arithmetic path pays off only for those above the ridge, while its $1{\times}1$ layers sit further left and depend more on bandwidth. The traffic counts above also assume that each layer reads its input activations from HBM and writes its output back. When a fused kernel or the L2 cache hands one layer's output to the next on chip (@sec-hardware-acceleration-kernel-fusion-7faf), those bytes never reach HBM and the layer moves right on the roofline. For these convolutions, activations rather than weights dominate the bytes, so keeping activations on chip and at INT8, more than batching, holds the layers near the arithmetic ceiling.
 
 Not all neural network layers reuse data so heavily. Fully connected (dense) layers, such as ResNet-50's classification head, feed-forward networks, and linear projections in transformer attention blocks, lack spatial dimensions. When evaluated at small batch sizes, their arithmetic intensity drops substantially, shifting execution into the bandwidth-bound regime:
 
@@ -4210,6 +4289,9 @@ class LayernormAnalysisCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1.5 < ln_ai < 2.5, f"LayerNorm AI should be around 2 FLOP/byte, got {ln_ai:.2f}")
     check(ln_ridge_gap > 50, f"LayerNorm should sit far below the H100 ridge, got {ln_ridge_gap:.1f}x")
+    check((ln_batch, ln_seq, ln_hidden) == (8, 1024, 1600), "Prose: LayerNorm input shape")
+    check(ln_flops_per == 1 + 2 + 1 + 2 + 2, "Prose: listed LayerNorm FLOPs per element")
+    check(ln.parameter_values == 2 * ln_hidden, "Prose: scale and bias per feature")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ln_elements_m_str = fmt_count(ln_elements, scale="M", precision=1, commas=False)
@@ -4925,6 +5007,7 @@ class TilingPrinciple:
     check(array_dim == 128, f"Fringe-penalty math assumes a 128-wide tile. Got {array_dim}")
     check(round(fringe_util_1d * 100) == 50, f"One-axis fringe utilization should be about 50 percent, got {fringe_util_1d:.3f}")
     check(round(fringe_util_2d * 100) == 25, f"Two-axis fringe utilization should be about 25 percent, got {fringe_util_2d:.3f}")
+    check(tiling.m == tiling.n == tiling.k, "Prose: same square layer dimensions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     layer_dim_str = fmt(layer_dim, precision=0)
@@ -4953,7 +5036,7 @@ To process the `{python} TilingPrinciple.layer_dim_str`-wide worked-example laye
 *Exceeding the tile width along a single dimension tips utilization along that axis off a cliff.*
 :::
 
-Tile dimensions balance on-chip capacity against arithmetic intensity. A larger tile reuses each loaded byte across more multiply-accumulate operations, raising operational intensity toward the compute-bound regime of the roofline model. The capacity ceiling is how much of $\GemmLeftOperand$, $\GemmRightOperand$, and $\GemmOutputMatrix$ fits simultaneously in fast on-chip memory. Tiling sustains high hardware efficiency $(\EfficiencyHw)$ by ensuring that for every byte loaded from main memory, the data is reused `{python} TilingPrinciple.reuse_factor_mult_str` within the systolic grid.
+Tile dimensions balance on-chip capacity against arithmetic intensity. A larger tile reuses each loaded byte across more multiply-accumulate operations, raising operational intensity toward the compute-bound regime of the roofline model. The capacity ceiling is how much of $\GemmLeftOperand$, $\GemmRightOperand$, and $\GemmOutputMatrix$ fits simultaneously in fast on-chip memory. Tiling sustains high hardware efficiency $(\EfficiencyHw)$ by ensuring that each input operand in a full tile is used `{python} TilingPrinciple.reuse_factor_mult_str` within the systolic grid.
 
 When a layer dimension is not an exact multiple of the hardware tile size, the accelerator pays a *fringe penalty* in idle silicon. Consider a layer where only one output dimension expands from `{python} TilingPrinciple.array_dim_str` to `{python} TilingPrinciple.fringe_dim_str` while the other dimensions remain perfectly aligned to the `{python} TilingPrinciple.array_dim_str`-element tile. Processing that single extra column requires scheduling a second `{python} TilingPrinciple.array_dim_str`-wide tile across the systolic array, leaving `{python} TilingPrinciple.fringe_idle_units_str` of the array's `{python} TilingPrinciple.array_dim_str` columns idle during the fringe pass. Two tiles execute where one nearly sufficed, so the utilization factor along that dimension falls to $129/256$, or approximately `{python} TilingPrinciple.fringe_util_1d_pct_str`, creating the efficiency cliff illustrated in the margin figure. When multiple dimensions misalign simultaneously, these padding losses multiply across the tiled axes: a $129 \times 129$ output block partitioned into four $128 \times 128$ physical tiles yields a useful-area efficiency of $(129/256)^2$, or barely `{python} TilingPrinciple.fringe_util_2d_pct_str`.
 
@@ -5345,6 +5428,10 @@ class CompilerSpeedupCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(compiler_speedup > 5, "compiling the batch-one graph should remove most of its fixed cost")
     check(profile.fused_kernels < profile.eager_kernels, "fusion must reduce the kernel count")
+    check(
+        2 * profile.eager_kernels * (profile.python_dispatch + profile.kernel_launch) > naive_inference, "Prose: eager dispatch and launch dominate"
+    )
+    check(2 * (profile.kernel_launch + profile.fused_kernels * profile.kernel_floor) > optimized_inference, "Prose: majority compiled fixed cost")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     naive_inference_ms_str = fmt_time(naive_inference, 'millisecond', precision=3, commas=False)
@@ -5356,7 +5443,7 @@ class CompilerSpeedupCalc:
 
 On the reference H100, the modeled batch-one forward pass falls from `{python} CompilerSpeedupCalc.naive_inference_ms_str` in an eager framework to `{python} CompilerSpeedupCalc.optimized_inference_ms_str` as a compiled FP16 engine, a `{python} CompilerSpeedupCalc.compiler_speedup_mult_str` improvement without altering the model's mathematical output. The arithmetic per image is unchanged. The gain comes from fusing the network's `{python} CompilerSpeedupCalc.eager_kernels_str` framework kernels into `{python} CompilerSpeedupCalc.fused_kernels_str` and launching them as one graph instead of one Python dispatch at a time, which shrinks the fixed per-launch cost that dominates a single image.
 
-The same fixed cost explains why INT8 barely moved ResNet-50's batch-one latency in the profile the chapter opened with. The INT8 arithmetic for one image takes about `{python} ResnetArithmeticFloor.floor_int8_us_str` on the H100 (`{python} ResnetArithmeticFloor.floor_fp16_us_str` at FP16). Compilation shrinks the launch overhead but does not remove it, and what remains still dwarfs those microseconds of arithmetic, so even the compiled pass spends almost all of its time on launch and overhead. Batch-one latency sits on the overhead floor rather than on either roofline ceiling, which is why halving the arithmetic barely moves it. The latencies are modeled rather than measured, and @sec-model-serving-inference-runtime-selection-5eef separates the same gap into the contribution of each runtime, but the mechanism is general. Graph rewrites, kernel selection, memory planning, and scheduling systematically apply kernel fusion (@sec-hardware-acceleration-kernel-fusion-7faf) and memory-efficient tiling (@sec-hardware-acceleration-memoryefficient-tiling-strategies-9fce) to convert theoretical hardware FLOP/s into delivered throughput [@chen2018tvm; @nvidia2024tensorrt].
+The same fixed cost explains why INT8 barely moved ResNet-50's batch-one latency in the profile the chapter opened with. At peak throughput, the INT8 arithmetic for one image would take about `{python} ResnetArithmeticFloor.floor_int8_us_str` on the H100 (`{python} ResnetArithmeticFloor.floor_fp16_us_str` at FP16). Compilation reduces host launch overhead, but each remaining kernel still incurs a minimum execution time on the device. Together, these fixed costs account for most of the compiled pass. Batch-one latency sits on the overhead floor rather than on either roofline ceiling, which is why halving the arithmetic barely moves it. The latencies are modeled rather than measured, and @sec-model-serving-inference-runtime-selection-5eef separates the same gap into the contribution of each runtime, but the mechanism is general. Graph rewrites, kernel selection, memory planning, and scheduling systematically apply kernel fusion (@sec-hardware-acceleration-kernel-fusion-7faf) and memory-efficient tiling (@sec-hardware-acceleration-memoryefficient-tiling-strategies-9fce) to convert theoretical hardware FLOP/s into delivered throughput [@chen2018tvm; @nvidia2024tensorrt].
 
 ### ML compiler design {#sec-hardware-acceleration-compiler-design-differences-ml-workloads-0698}
 
@@ -5482,7 +5569,8 @@ class RuntimeProductionTdp:
     """A100 SXM maximum Thermal Design Power for form-factor comparison."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # No local inputs: the output reads Hardware.Cloud.A100.tdp directly.
+    a100_pcie_80gb_tdp_w = 300  # NVIDIA A100 specifications, PCIe 80 GB maximum TDP
+    # The SXM output reads Hardware.Cloud.A100.tdp directly.
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # (constant lookup, no derivation)
@@ -5490,6 +5578,7 @@ class RuntimeProductionTdp:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # The prose contrasts this SXM TDP with the 300 W A100 PCIe envelope.
     check(Hardware.Cloud.A100.tdp.to(watt).magnitude > 300, "A100 SXM TDP should exceed the 300 W PCIe envelope")
+    check(a100_pcie_80gb_tdp_w == 300, "Prose: PCIe 300 W")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_tdp_w_str = fmt_power(Hardware.Cloud.A100.tdp, unit=watt, precision=0, commas=False)
@@ -5605,7 +5694,7 @@ On an SoC, speed comes from keeping work and data on the right engine, not from 
 
 ## Choosing an Accelerator {#sec-hardware-acceleration-choosing-accelerator-6b2d}
 
-Every section of this chapter ends in the same question asked at a different level: which machine should run a given workload. The question cannot be answered from a datasheet, because the limiting resource belongs to the workload on a particular machine rather than to the machine alone. The book's five lighthouses make the point on a single reference machine. Their bytes and operations differ by orders of magnitude, and each one exhausts a different resource of an H100 first (@tbl-hw-acceleration-lighthouse-memory-compute).
+Every section of this chapter ends in the same question asked at a different level: which machine should run a given workload. The question cannot be answered from a datasheet, because the limiting resource belongs to the workload on a particular machine rather than to the machine alone. The book's five lighthouses make the point on a single reference machine. Their bytes and operations differ by orders of magnitude, and the workloads differ in which H100 resource, if any, they exhaust first (@tbl-hw-acceleration-lighthouse-memory-compute).
 
 ```{python}
 #| echo: false
@@ -5648,7 +5737,9 @@ class LighthouseMemoryCompute:
     gpt2_token_flops = (2 * flop / param) * gpt2.parameters
     kws_fp16 = kws.size_in_bytes(BYTES_FP16)
     kws_int8 = kws.size_in_bytes(BYTES_INT8)
-    dlrm_bytes = dlrm.model_size
+    dlrm_bytes = dlrm.model_size  # FP32 reference tables
+    dlrm_fp16 = dlrm.embedding_entries.magnitude * BYTES_FP16
+    dlrm_int8 = dlrm.embedding_entries.magnitude * BYTES_INT8
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gpt2_fp16 < h100_mem, "GPT-2 XL must fit one H100 at FP16.")
@@ -5666,6 +5757,8 @@ class LighthouseMemoryCompute:
     gpt2_int8_str = fmt_memory(gpt2_int8, unit=GB, precision=1, commas=False)
     gpt2_ops_str = fmt_flops(gpt2_token_flops, unit=GFLOPs, precision=0, commas=False)
     dlrm_bytes_str = fmt_memory(dlrm_bytes, unit=GB, precision=0, commas=False)
+    dlrm_fp16_str = fmt_memory(dlrm_fp16, unit=GB, precision=0, commas=False)
+    dlrm_int8_str = fmt_memory(dlrm_int8, unit=GB, precision=0, commas=False)
     kws_fp16_str = fmt_memory(kws_fp16, unit=KB, precision=0, commas=False)
     kws_int8_str = fmt_memory(kws_int8, unit=KB, precision=0, commas=False)
     kws_ops_str = fmt_flops(kws.inference_flops, unit=MFLOPs, precision=0, commas=False)
@@ -5673,13 +5766,13 @@ class LighthouseMemoryCompute:
     h100_bw_gb_per_s_str = fmt_bandwidth(h100_bw, unit=GB / second, precision=0, commas=True)
 ```
 
-| **Lighthouse**             | **Home regime** | **Model bytes (FP16)**                                      | **Model bytes (INT8)**                                | **Operations per inference**                              | **Limiting resource on one H100**                                                                                           |
-|:---------------------------|:----------------|:------------------------------------------------------------|:------------------------------------------------------|:----------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------|
-| **ResNet-50**              | Compute bound   | `{python} LighthouseMemoryCompute.resnet_fp16_str`          | `{python} LighthouseMemoryCompute.resnet_int8_str`    | `{python} LighthouseMemoryCompute.resnet_ops_str`         | Arithmetic in its large 3×3 convolutions when its activations also move at INT8; bandwidth in its 1×1 layers and classifier |
-| **MobileNetV2**            | Compute bound   | `{python} LighthouseMemoryCompute.mobilenet_fp16_str`       | `{python} LighthouseMemoryCompute.mobilenet_int8_str` | `{python} LighthouseMemoryCompute.mobilenet_ops_str`      | Launch overhead and depthwise-layer bandwidth; built for a phone NPU                                                        |
-| **GPT-2 XL (decode)**      | Bandwidth bound | `{python} LighthouseMemoryCompute.gpt2_fp16_str`            | `{python} LighthouseMemoryCompute.gpt2_int8_str`      | `{python} LighthouseMemoryCompute.gpt2_ops_str` per token | HBM bandwidth: every token rereads every weight                                                                             |
-| **DLRM**                   | Capacity bound  | `{python} LighthouseMemoryCompute.dlrm_bytes_str` of tables | Tables dominate either way                            | Few per lookup                                            | Memory capacity: tables exceed one device's `{python} LighthouseMemoryCompute.h100_mem_str`                                 |
-| **Keyword spotting (KWS)** | Power bound     | `{python} LighthouseMemoryCompute.kws_fp16_str`             | `{python} LighthouseMemoryCompute.kws_int8_str`       | `{python} LighthouseMemoryCompute.kws_ops_str`            | None on an H100; built for a microcontroller's milliwatt budget                                                             |
+| **Lighthouse**             | **Home regime** | **Model bytes (FP16)**                                     | **Model bytes (INT8)**                                     | **Operations per inference**                              | **Limiting resource on one H100**                                                                                                                                |
+|:---------------------------|:----------------|:-----------------------------------------------------------|:-----------------------------------------------------------|:----------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **ResNet-50**              | Compute bound   | `{python} LighthouseMemoryCompute.resnet_fp16_str`         | `{python} LighthouseMemoryCompute.resnet_int8_str`         | `{python} LighthouseMemoryCompute.resnet_ops_str`         | Arithmetic in its large 3×3 convolutions when its activations also move at INT8; bandwidth in its 1×1 layers and classifier                                      |
+| **MobileNetV2**            | Compute bound   | `{python} LighthouseMemoryCompute.mobilenet_fp16_str`      | `{python} LighthouseMemoryCompute.mobilenet_int8_str`      | `{python} LighthouseMemoryCompute.mobilenet_ops_str`      | Launch overhead and depthwise-layer bandwidth; built for a phone NPU                                                                                             |
+| **GPT-2 XL (decode)**      | Bandwidth bound | `{python} LighthouseMemoryCompute.gpt2_fp16_str`           | `{python} LighthouseMemoryCompute.gpt2_int8_str`           | `{python} LighthouseMemoryCompute.gpt2_ops_str` per token | HBM bandwidth: every token rereads every weight                                                                                                                  |
+| **DLRM**                   | Capacity bound  | `{python} LighthouseMemoryCompute.dlrm_fp16_str` of tables | `{python} LighthouseMemoryCompute.dlrm_int8_str` of tables | Few per lookup                                            | Memory capacity: the `{python} LighthouseMemoryCompute.dlrm_bytes_str` FP32 reference tables exceed one device's `{python} LighthouseMemoryCompute.h100_mem_str` |
+| **Keyword spotting (KWS)** | Power bound     | `{python} LighthouseMemoryCompute.kws_fp16_str`            | `{python} LighthouseMemoryCompute.kws_int8_str`            | `{python} LighthouseMemoryCompute.kws_ops_str`            | No H100 resource binds; built for a microcontroller's milliwatt budget                                                                                           |
 
 : **Lighthouse Memory and Compute**: Model bytes and operations for the book's five lighthouses from the model registry, with the resource each exhausts first on one H100. The operation counts are per inference, and per generated token for GPT-2 XL decode; DLRM's bytes are dominated by its embedding tables, whose lookups perform little arithmetic. {#tbl-hw-acceleration-lighthouse-memory-compute tbl-colwidths="[16,13,14,14,16,27]"}
 
@@ -5754,6 +5847,8 @@ class CarbonRoiCalc:
     check(abs(cpu_energy_request.to(joule).magnitude - 1.25) < 1e-9, "CPU joules/request should equal 1.25 J.")
     check(abs(npu_energy_request.to(joule).magnitude - 0.25) < 1e-9, "NPU joules/request should equal 0.25 J.")
     check(abs(energy_reduction - 5.0) < 1e-9, f"Expected 5x energy reduction, got {energy_reduction}")
+    check(npu_power == 2 * cpu_power, "Prose: the NPU server draws 2x the CPU server's wall power")
+    check(npu_served_rate == 10 * cpu_served_rate, "Prose: tenfold useful throughput")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cpu_power_w_str = fmt_power(cpu_power, unit=watt, precision=0)
@@ -5842,6 +5937,7 @@ class FpWorkloadFitRecap:
         0.01 < softmax_util_low < softmax_util_high < 0.04,
         f"Unexpected softmax utilization range: {softmax_util_low:.3f}--{softmax_util_high:.3f}",
     )
+    check(softmax_ai_high < cpu_ridge_low, "Prose: softmax below CPU ridge")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a100_ridge_str = fmt_arithmetic_intensity(a100_ridge, unit=flop / byte, commas=False)
@@ -5910,6 +6006,7 @@ class FpMemoryEnergyCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(fp_ridge_example) == 150, f"Ridge point mismatch: {fp_ridge_example}")
     check(round(layernorm_util, 1) == 1.0, f"LayerNorm utilization mismatch: {layernorm_util}")
+    check(round(sram_pj, 1) == 0.5, "Prose: 0.5 pJ L1 access")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp_ridge_example_str = fmt(fp_ridge_example, precision=0, commas=False)
@@ -6064,6 +6161,8 @@ class FpSmallBatchCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(roof_ratio_b1 - (a100_bw / t4_bw).to_base_units().magnitude) < 1e-9, "B=1 roof ratio must equal bandwidth ratio")
     check(0.8 < roof_ratio_b1 / cost_ratio < 1.25, "prose claims batch-1 throughput per dollar is roughly equal")
+    check(M == N == 2048, "Prose: both projection widths 2048")
+    check(B == 256, "Prose: batch 256")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp_ai_b1_flops_per_byte_str = fmt_arithmetic_intensity(ai_b1 * flop / byte, unit=flop / byte, commas=False)
@@ -6151,6 +6250,7 @@ class FeasibilityAssessment:
     check(headroom >= 2 * GB, f"Expected >= 2 GB VRAM headroom, got {headroom}")
     check(abs(token_latency.to(millisecond).magnitude - 140.0) < 1.0, f"Expected ~140 ms token latency, got {token_latency}")
     check(abs(roofline_ridge.to(flop / byte).magnitude - 10) < 1e-9, "Roofline checkpoint should put a 10 FLOP/byte kernel at the ridge point.")
+    check(fps_target == 30, "Prose: 30 FPS frame budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_7b_gb_str = fmt_memory(model_7b_memory, unit=GB, precision=0, commas=False)
@@ -6159,6 +6259,7 @@ class FeasibilityAssessment:
     latency_target_ms_str = fmt_time(latency_target, 'millisecond', precision=0, commas=False)
     frame_budget_ms_str = fmt_time(frame_budget, 'millisecond', precision=1, commas=False)
     params_7b_billion_str = fmt_params(params_7b, scale="billion", precision=0, commas=False, scale_style="word", attributive=True)
+    params_70b_billion_str = fmt_params(llama_70b.parameters, scale="billion", precision=0, commas=False, scale_style="word", attributive=True)
     gpu_mem_gb_str = fmt_memory(gpu_memory, unit=GB, precision=0, commas=False)
     roofline_peak_tflop_per_s_str = fmt_flop_rate(roofline_peak, unit=TFLOP / second, precision=0, commas=False)
     roofline_bandwidth_gb_per_s_str = fmt_bandwidth(roofline_bandwidth, unit=GB / second, precision=0, commas=False)
@@ -6170,7 +6271,7 @@ class FeasibilityAssessment:
 Before procuring hardware, validate each physical constraint. These failure modes translate into a concrete feasibility test:
 
 - [ ] **Memory capacity**: use $\TotalMemoryFootprint = \WeightMemory + \KvCacheMemory + \ActivationMemory$ (weights, KV cache, and activation buffers) to list the inputs needed to test $\TotalMemoryFootprint < \DeviceMemoryCapacity$ for a `{python} FeasibilityAssessment.params_7b_billion_str`-parameter Llama model with `{python} FeasibilityAssessment.model_7b_gb_str` FP16 weights on a `{python} FeasibilityAssessment.gpu_mem_gb_str` GPU. What sequence length, concurrency, model dimensions, and runtime workspace information is missing before a complete fit decision?
-- [ ] **Bandwidth**: compute the weight-streaming lower bound $\DecodeTokenTimeFloor= \DataVolume / \Bandwidth$ for a 70-billion-parameter model (`{python} FeasibilityAssessment.model_70b_gb_str`) on `{python} FeasibilityAssessment.mem_bw_tb_per_s_str` memory bandwidth, then compare the result with a `{python} FeasibilityAssessment.latency_target_ms_str` latency target. Assume one dense FP16 weight read per generated token; what additional traffic and overhead would a measured latency include?
+- [ ] **Bandwidth**: compute the weight-streaming lower bound $\DecodeTokenTimeFloor= \DataVolume / \Bandwidth$ for a `{python} FeasibilityAssessment.params_70b_billion_str`-parameter model (`{python} FeasibilityAssessment.model_70b_gb_str`) on `{python} FeasibilityAssessment.mem_bw_tb_per_s_str` memory bandwidth, then compare the result with a `{python} FeasibilityAssessment.latency_target_ms_str` latency target. Assume one dense FP16 weight read per generated token; what additional traffic and overhead would a measured latency include?
 - [ ] **Compute**: identify the operation count, numerical path, and measured efficiency needed to use $\IronLawComputeTime = \Operations / (\PeakRate \cdot \EfficiencyHw)$. With serialized frame processing, 30 FPS leaves `{python} FeasibilityAssessment.frame_budget_ms_str` per frame for the whole pipeline. How does overlapped processing change the distinction between frame latency and sustained throughput?
 - [ ] **Roofline placement**: for an accelerator at roughly `{python} FeasibilityAssessment.roofline_peak_tflop_per_s_str` peak and `{python} FeasibilityAssessment.roofline_bandwidth_gb_per_s_str` bandwidth, estimate the ridge-point arithmetic intensity, then place a `{python} FeasibilityAssessment.roofline_kernel_ai_str` kernel against it: how do the two ceilings compare, and would increasing only the compute clock raise the overall bound? What measurements would test the actual bottleneck?
 

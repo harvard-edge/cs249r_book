@@ -175,6 +175,7 @@ class DecisionChain:
     check(abs(c_mid - 0.7351) < 5e-4, "six links at 0.95 resolve 74 percent of the time")
     check(abs(c_poor - 0.5314) < 5e-4, "six links at 0.90 resolve 53 percent of the time")
     check(c_poor < c_mid < c_good < p_good, "a chain is weaker than any one of its links")
+    check(round(v_aisle.to(meter / second).magnitude, 1) == 1.3, "Alt text: admitted speed rounds to 1.3 m/s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_aisle_str = fmt_velocity(v_aisle, unit=meter / second, precision=1)
@@ -544,6 +545,8 @@ from mlsysim.fmt import (
     check,
 )
 
+from mlsysim.fmt import MarkdownStr
+
 def _whole(q, unit):
     """Round a quantity to whole display units on purpose, for prose."""
     return round(q.to(unit).magnitude) * unit
@@ -590,6 +593,7 @@ class DetectionShortfall:
     check(abs(e_imp.magnitude - 31.89) < 0.01, "at 368 kg and 2 m/s^2 that is 32 J")
     check(all_within_brake, "every shortfall lies within the braking distance, so the impact formula holds")
     check(energy_forms_agree, "m a dR equals one half m v_imp^2")
+    check(p_miss == 1 / 1000, "Caption: the miss budget is 0.001")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
@@ -606,6 +610,7 @@ class DetectionShortfall:
     n_ref_str = fmt_int(n_ref)
     n_low_str = fmt_int(n_low)
     dn_str = fmt_int(dn)
+    extra_frames_str = MarkdownStr(("zero", "one", "two")[dn])
     dt_str = fmt_latency(dt, unit=millisecond, precision=1)
     dr_mm_str = fmt_length(_whole(dr, millimeter), unit=millimeter, precision=0)
     v_imp_str = fmt_velocity(v_imp, unit=meter / second, precision=2)
@@ -745,7 +750,8 @@ plt.close()
 # │          normal-approximation two-proportion sample size, two-sided 0.05.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import fmt, fmt_int, fmt_percent, fmt_multiple, check
+from mlsysim.physics.statistics import calc_arcsine_two_arm_sample_size, calc_cohens_h
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_percent, fmt_multiple, check
 
 class SubgroupIntervals:
     """Interval width for a small group and the sample that resolves a gap."""
@@ -766,6 +772,9 @@ class SubgroupIntervals:
     width_ratio = SAMPLE.width_ratio
     n_needed = SAMPLE.per_group_needed
     share_needed = SAMPLE.share_needed
+    n_arcsine = calc_arcsine_two_arm_sample_size(calc_cohens_h(p_a, p_b), alpha, power)
+    relative_gap = abs(n_needed - n_arcsine) / n_needed
+    gap_points = (p_a - p_b) * 100
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_small == 200 and n_large == 9_800, "a 2 percent group of 10,000 is 200 people")
@@ -773,6 +782,10 @@ class SubgroupIntervals:
     check(hi_l - lo_l < p_a - p_b, "the large group's interval can")
     check(5 < width_ratio < 9, "the small interval is several times wider")
     check(1_000 < n_needed < 1_200, "about 1,060 people per group resolve a three-point gap")
+    check(round(relative_gap * 100) == 1 and abs(gap_points - 3) < 1e-9, "The sample sizes agree to about one percent for this gap")
+    check(SAMPLE.confidence == 0.95, "Prose: exact group intervals use 95% coverage")
+    check(round(recall * n_small) * n_large == round(recall * n_large) * n_small, "Prose: both observed proportions agree before pooling")
+    check(alpha == 0.05, "Prose: the difference interval uses a two-sided 5% test")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_total_str = fmt_int(n_total)
@@ -786,6 +799,8 @@ class SubgroupIntervals:
     alpha_str = fmt(alpha, precision=2)
     power_pct_str = fmt_percent(power, precision=0, style="prose")
     n_needed_str = fmt_int(n_needed)
+    relative_gap_pct_str = fmt_percent(round(relative_gap, 2), precision=0, style="prose")
+    gap_points_str = MarkdownStr(("zero", "one", "two", "three")[round(gap_points)])
     share_needed_pct_str = fmt_percent(round(share_needed, 2), precision=0, style="prose")  # whole percent
 ```
 
@@ -795,10 +810,10 @@ A detection gap can be managed only if it can be measured, and measuring it per 
 ↩ The exact binomial bound, and why a few observed failures drop it sharply, are established in @sec-evaluation-bounds-with-failures.
 :::
 
-Telling a detection rate of `{python} SubgroupIntervals.p_a_str` from one of `{python} SubgroupIntervals.p_b_str` at a two-sided significance level $\HypothesisTestSignificanceLevel =$ `{python} SubgroupIntervals.alpha_str` with `{python} SubgroupIntervals.power_pct_str` statistical power (an `{python} SubgroupIntervals.power_pct_str` probability, when a gap of that size is real, that a two-sided 95 percent confidence interval for the difference excludes zero) takes about `{python} SubgroupIntervals.n_needed_str` people in each group, about `{python} SubgroupIntervals.share_needed_pct_str` of the whole evaluation set for every group the evaluation must resolve. A group that makes up a few percent of the people a site employs will not reach that count by chance; the evaluation has to recruit it deliberately. The same arithmetic sets how long field monitoring must run before a per-group detection rate can be trusted, and it is why the sample size for each group belongs in the plan before data collection begins, not in the report after it.
+Telling a detection rate of `{python} SubgroupIntervals.p_a_str` from one of `{python} SubgroupIntervals.p_b_str` at a two-sided significance level $\HypothesisTestSignificanceLevel =$ `{python} SubgroupIntervals.alpha_str` with `{python} SubgroupIntervals.power_pct_str` statistical power (an `{python} SubgroupIntervals.power_pct_str` probability, when a gap of that size is real, that a two-sided 95 percent confidence interval for the difference excludes zero) takes about `{python} SubgroupIntervals.n_needed_str` people in each group, about `{python} SubgroupIntervals.share_needed_pct_str` of the whole evaluation set for every group the evaluation must resolve. A group that makes up a few percent of the people a site employs will not reach that count by chance; the evaluation has to recruit it deliberately. The same arithmetic sets the sample size per group needed to detect that gap in the field and helps determine how long monitoring must run, and it is why the sample size for each group belongs in the plan before data collection begins, not in the report after it.
 
 ::: {.column-margin .margin-pointer}
-↩ Sizing a two-proportion comparison by statistical power (whose arcsine formula agrees with the pooled normal approximation used here to within about 1 percent on this gap) is established in @sec-evaluation-policy-comparison.
+↩ Sizing a two-proportion comparison by statistical power (whose arcsine formula agrees with the pooled normal approximation used here to within about `{python} SubgroupIntervals.relative_gap_pct_str` on this gap) is established in @sec-evaluation-policy-comparison.
 :::
 
 ### Where the measurement lives {#sec-responsibility-measurement-home}
@@ -1053,7 +1068,7 @@ Automating a task does not remove the labor the task needs. It moves that labor 
 
 **Result**: The fleet needs more than two people's working days of human labor every day it runs, before counting maintenance, charging, or the collection of new demonstrations.
 
-**Systems insight**: The waiting hours are labor too. A person paid to watch a console for half of every shift, ready to act within seconds, does a job that monitoring research has long shown people perform poorly [@bainbridge1983ironies], and the design that creates the job owns its conditions.
+**Systems insight**: The waiting hours are labor too. A person paid to watch a console for half a shift on average, ready to act within seconds, does a job that monitoring research has long shown people perform poorly [@bainbridge1983ironies], and the design that creates the job owns its conditions.
 
 :::
 
@@ -1142,7 +1157,7 @@ A design that lists the remote assistant as the response to a person stepping ou
 ::: {.fallacy-pitfall}
 **Fallacy**: *One detection rate for "people" describes how safe the machine is for everyone.*
 
-A pooled rate is dominated by the largest group. At `{python} SubgroupIntervals.n_small_str` people, a smaller group's exact interval is about `{python} SubgroupIntervals.width_ratio_mult_str` wider than the rest of the set's, too wide to resolve a gap of three points in detection. In the worked boundary case, a group detected two frames later at the aisle speed loses `{python} DetectionShortfall.dr_mm_str` of clearance and is struck at `{python} DetectionShortfall.v_imp_str`.
+A pooled rate is dominated by the largest group. At `{python} SubgroupIntervals.n_small_str` people, a smaller group's exact interval is about `{python} SubgroupIntervals.width_ratio_mult_str` wider than the rest of the set's, too wide to resolve a gap of `{python} SubgroupIntervals.gap_points_str` points in detection. In the worked boundary case, a group detected `{python} DetectionShortfall.extra_frames_str` frames later at the aisle speed loses `{python} DetectionShortfall.dr_mm_str` of clearance and is struck at `{python} DetectionShortfall.v_imp_str`.
 
 **Detection must be reported per group, with a sample large enough to resolve the gap that matters, and converted into meters and joules.**
 :::
@@ -1187,13 +1202,13 @@ The same discipline applies to the people around the machine, and it turns the p
 
 Other effects reach people who never chose the machine, such as the coworkers at its busiest crossings, the people its records capture, and the workers whose labor it moves. No aggregate figure shows what any one group carries. The approval record names the owners of these decisions, and the release gate refuses operation if the permission stage is invalid, if a decision has no owner, if a required human role is infeasible or unverified, or if required reporting duties or per-group exposure entries are missing. Not every later lapse stops the machine. A lapsed declaration about recorded people suspends the record use it covers, and recorded labor hours inform governance review without blocking motion. Five quantitative relationships turn those human and per-group premises into checkable bounds (@tbl-17-key-equations), linking fleet size to remote-assistant wait time and extra detection frames to lost clearance and contact energy.
 
-| Equation                                                                                                                                                           | What it bounds or decides                                                                                                | Derived in                          |
-|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------|:------------------------------------|
-| $\ServingUtilization = \ArrivalRate\,\IntervalMean$                                                                                                                | The share of time one remote assistant is busy, which caps how many machines that person can serve                       | @eq-responsibility-supervisor-load  |
-| $\QueueWaitTime = \ServingUtilization\,\IntervalMean/(1-\ServingUtilization)$                                                                                      | The mean M/M/1 wait before a help request receives a person's attention, which no hazard faster than minutes can rely on | @eq-responsibility-supervisor-wait  |
-| $\ReliableDetectionFrameCount = \left\lceil \ln \DetectorMissProbability / \ln(1-\PerFrameDetectionProbability) \right\rceil$                                      | The frames a person must stay in view before the design may count on detecting them, for one group                       | @eq-responsibility-detection-frames |
-| $\DetectionRangeShortfall = \SpeedAtDetection\,\CameraFramePeriod\,\FiniteChange\ReliableDetectionFrameCount$                                                      | The clearance a less-detected group loses before braking begins                                                          | @eq-responsibility-range-shortfall  |
-| $\ImpactSpeed = \sqrt{2\,\CredibleBrakingDeceleration\,\DetectionRangeShortfall},\ \KineticEnergy = \Mass\,\CredibleBrakingDeceleration\,\DetectionRangeShortfall$ | Speed and kinetic energy at contact when the reference stop leaves zero clearance                                        | @eq-responsibility-impact           |
+| Equation                                                                                                                                                           | What it bounds or decides                                                                                                                | Derived in                          |
+|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------|
+| $\ServingUtilization = \ArrivalRate\,\IntervalMean$                                                                                                                | The share of time one remote assistant is busy, which caps how many machines that person can serve                                       | @eq-responsibility-supervisor-load  |
+| $\QueueWaitTime = \ServingUtilization\,\IntervalMean/(1-\ServingUtilization)$                                                                                      | The mean M/M/1 wait before a help request receives a person's attention, which no hazard faster than minutes can rely on                 | @eq-responsibility-supervisor-wait  |
+| $\ReliableDetectionFrameCount = \left\lceil \ln \DetectorMissProbability / \ln(1-\PerFrameDetectionProbability) \right\rceil$                                      | The frames a person must stay in view before the design may count on detecting them, for one group                                       | @eq-responsibility-detection-frames |
+| $\DetectionRangeShortfall = \SpeedAtDetection\,\CameraFramePeriod\,\FiniteChange\ReliableDetectionFrameCount$                                                      | The clearance a less-detected group loses before braking begins                                                                          | @eq-responsibility-range-shortfall  |
+| $\ImpactSpeed = \sqrt{2\,\CredibleBrakingDeceleration\,\DetectionRangeShortfall},\ \KineticEnergy = \Mass\,\CredibleBrakingDeceleration\,\DetectionRangeShortfall$ | Speed and kinetic energy at contact when the reference stop leaves zero clearance and the shortfall does not exceed the braking distance | @eq-responsibility-impact           |
 
 : **Key equations of responsibility for physical AI**: Each equation, what it bounds or decides about a person's role or a group's exposure, and where it is derived. {#tbl-17-key-equations tbl-colwidths="[44,38,18]"}
 

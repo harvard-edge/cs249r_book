@@ -6,6 +6,7 @@ Inputs the sheet chooses for its own examples and questions are marked ASSUMED.
 """
 from pathlib import Path
 
+from mlsysim import Literature
 from mlsysim.engine.scenarios import Scenarios
 
 
@@ -51,8 +52,8 @@ def numbers() -> dict:
     # Your turn: ASSUMED same gap, but 40 disagreements
     disagree = 40
     yb, yc = (disagree + gap) // 2, (disagree - gap) // 2
-    # MLPerf Training ResNet-50 quality target as the chapter prints it (typed in its prose; not in mlsysim)
-    n.update(target="75.9", ytsq=c((yb - yc) ** 2))
+    # MLPerf Training ResNet-50 quality target (top-1 fraction in the registry; printed in percent)
+    n.update(target=f"{Literature.Benchmarks.MLPerfResNet50QualityTarget * 100:.1f}", ytsq=c((yb - yc) ** 2))
     n.update(ytdis=c(disagree), ytbase=c(yb), ytcomp=c(yc), ytstat=f"{(yb - yc) ** 2 / (yb + yc):.1f}")
 
     # ---- Duty-cycle card: keyword spotting on an ESP32-S3-class board (KwsDutyCycle)

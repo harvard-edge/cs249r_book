@@ -12,31 +12,32 @@ taxonomy_concepts:
   - mlsys.dataflow
   - mlsys.roofline
 title: The Dataflow vs GPU Roofline
-scenario: Your team is choosing between a Hailo-8 (dataflow architecture) and a Jetson Orin NX (GPU architecture) for a drone running YOLOv8-S at 640x640, INT8, batch size 1, using each vendor's optimized runtime. The Orin has about 4x the peak TOPS. But in your benchmark, the Hailo runs the model at 800 FPS while the Orin hits 1000 FPS.
+scenario: Your team is choosing between a Hailo-8 (dataflow architecture) and a Jetson Orin NX (GPU architecture) for a drone running YOLOv8-S at 640x640, INT8, batch size 1, using each vendor's optimized runtime. The Orin advertises about 4x the peak INT8 TOPS (100 TOPS sparse INT8 with 2:4 structured sparsity, or 50 TOPS dense INT8, vs 26 TOPS on Hailo-8). But in your benchmark, the Hailo runs the model at 800 FPS while the Orin hits 1000 FPS.
 question: Why is the 4x TOPS advantage only yielding a 1.25x speedup?
 details:
-  realistic_solution: The Hailo-8 is a dataflow architecture — it maps the model graph onto a spatial pipeline of physical compute units, reusing weights and activations through on-chip buffers. The Orin NX is a GPU-style architecture that has much higher peak TOPS but still depends heavily on LPDDR bandwidth and layer scheduling. For a YOLOv8-S run with arithmetic intensity below the Orin's compute/memory ridge point, the Orin cannot convert its 4x TOPS advantage into a 4x throughput gain. The dataflow chip changes the effective memory behavior for this workload, so the benchmark result is better explained by roofline and data movement than by peak TOPS alone.
+  realistic_solution: The Hailo-8 is a dataflow architecture that maps the model graph onto a spatial pipeline of physical compute units, reusing weights and activations through on-chip buffers. The Jetson Orin NX is a GPU-style architecture whose 100 TOPS INT8 headline rating requires 2:4 structured sparsity; its dense INT8 peak is 50 TOPS, with 102 GB/s of LPDDR5 bandwidth. Because of that distinction, the roofline diagnosis depends on the precision and sparsity assumption. Under dense INT8 execution (standard unpruned YOLOv8-S), the Orin NX ridge point is 50 TOPS / 102 GB/s = 490.2 Ops/Byte, so an arithmetic intensity of 516 Ops/Byte sits above the ridge point and flips the Orin to compute-bound at 50 TOPS (under 2x Hailo-8's 26 TOPS, before batch-1 GPU scheduling and layer-level memory overheads further narrow the gap to 1.25x). Only under 2:4 structured sparse INT8 execution (100 TOPS peak) does the ridge point rise to 980.4 Ops/Byte, making 516 Ops/Byte memory-bandwidth-bound at roughly 52.6 TOPS. In either regime, headline sparse TOPS cannot be converted into a 4x batch-1 speedup, and the Hailo-8's spatial dataflow reuse explains why it stays close in throughput at much higher power efficiency.
   common_mistake: |
     **The Pitfall:** Blaming unoptimized drivers or flawed benchmarks for performance discrepancies.
     **The Rationale:** Engineers default to software explanations rather than evaluating the structural differences between Von Neumann (GPU) and Dataflow architectures under memory constraints.
     **The Consequence:** Rejecting the more power-efficient dataflow chip in favor of a theoretical compute advantage that cannot be physically realized.
   napkin_math: |
     **Assumptions & Constraints:**
-    - Hailo-8: 26 TOPS peak, 2.5W.
-    - Orin NX: 100 TOPS peak, 15W, 102.4 GB/s LPDDR5.
+    - Hailo-8: 26 TOPS peak INT8, 2.5W (benchmark power).
+    - Orin NX (16 GB): 50 TOPS dense INT8, 100 TOPS sparse INT8 (2:4 structured sparsity), 102 GB/s LPDDR5, 25W TDP (15W power mode in this benchmark).
     - YOLOv8-S Arithmetic Intensity: 516 Ops/Byte.
 
     **Calculations:**
-    - Orin ridge point = 100 TOPS / 102.4 GB/s = ~977 Ops/Byte.
-    - YOLOv8-S AI = 516 Ops/Byte, which is below the ridge point, so the Orin run is expected to be memory-bandwidth-limited before reaching peak TOPS.
-    - Orin memory roofline estimate = 516 Ops/Byte * 102.4 GB/s = ~52.8 TOPS, about 53% of peak.
+    - Orin dense INT8 ridge point = 50 TOPS / 102 GB/s = 490.2 Ops/Byte.
+    - Orin sparse INT8 ridge point (requires 2:4 sparsity) = 100 TOPS / 102 GB/s = 980.4 Ops/Byte.
+    - Dense INT8 regime (no structured sparsity): 516 > 490.2 Ops/Byte, so Orin flips to compute-bound at its 50 TOPS dense ceiling (1.92x Hailo-8's 26 TOPS, not 4x), before batch-1 scheduling and low-AI layer overheads reduce realized speedup to 1.25x.
+    - Sparse INT8 regime (only if 2:4 sparsity is applied): 516 < 980.4 Ops/Byte, so Orin is memory-bandwidth-bound at 516 Ops/Byte * 102 GB/s = 52.6 TOPS (~53% of sparse peak).
     - Measured speed ratio = 1000 FPS / 800 FPS = 1.25x, not 4x.
-    - Measured power efficiency under these benchmark conditions: Hailo-8 = 800 FPS / 2.5W = 320 FPS/W; Orin NX = 1000 FPS / 15W = 66.7 FPS/W.
+    - Measured power efficiency under these benchmark conditions: Hailo-8 = 800 FPS / 2.5W = 320 FPS/W; Orin NX (15W mode) = 1000 FPS / 15W = 66.7 FPS/W (4.8x higher FPS/W on Hailo-8).
 
     **Conclusion & Interpretation:**
-    - **Result: Peak TOPS is the wrong metric.** Under the stated benchmark conditions, Hailo measures about 4.8x higher FPS/W, while Orin is only 1.25x faster despite about 4x peak TOPS. The qualitative cause is data movement: Orin is constrained by the memory roofline, while Hailo's dataflow execution improves on-chip reuse.
+    - **Result: Peak sparse TOPS is misleading, and the bottleneck depends on precision and sparsity.** Without 2:4 structured sparsity, dense INT8 execution on Orin NX is compute-bound at 50 TOPS (ridge 490.2 Ops/Byte < 516 Ops/Byte), cutting the nominal 4x peak advantage roughly in half before batch-1 GPU overheads. Only under 2:4 sparse INT8 (ridge 980.4 Ops/Byte) is Orin memory-bandwidth-bound (~52.6 TOPS). Hailo-8's spatial dataflow architecture maximizes on-chip reuse and achieves 4.8x higher FPS/W at the benchmark power mode while staying within 1.25x of Orin throughput.
   options:
-    - The Hailo-8 is a dataflow architecture — it maps the entire model graph onto a spatial pipeline of physical compute units.
+    - Orin needs 2:4 sparsity for 100 TOPS. Its dense peak is only 1.92x that of Hailo-8, and batch-1 scheduling costs and on-chip reuse narrow the observed gap to 1.25x.
     - The Orin drivers aren't optimized yet.
     - The system is healthy and no recovery action is needed.
     - Operator fusion primarily reduces compute time.

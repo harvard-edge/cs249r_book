@@ -15,13 +15,29 @@ import { HARDWARE_SPECS, FORMULAS, HardwareSpec } from "@/lib/hardware";
 // blue), the workload palette stays constant across dark/light
 // modes — same as you'd do with any Matplotlib tab10-style chart.
 const WORKLOADS = [
-  { name: 'BERT-Base (FP16)', params_b: 0.11, ops_per_byte: 50, color: '#3b82f6' },
-  { name: 'ResNet-50 (FP16)', params_b: 0.025, ops_per_byte: 120, color: '#10b981' },
-  { name: 'GPT-2 (FP16)', params_b: 1.5, ops_per_byte: 30, color: '#f5a623' },
-  { name: 'Llama-70B (FP16)', params_b: 70, ops_per_byte: 15, color: '#ef4444' },
-  { name: 'Llama-70B (INT8)', params_b: 70, ops_per_byte: 30, color: '#cc4444' },
-  { name: 'MobileNetV2 (INT8)', params_b: 0.003, ops_per_byte: 200, color: '#8b5cf6' },
+  { name: 'BERT-Base (FP16)', params_b: 0.11, ops_per_byte: 50, int8: false, color: '#3b82f6' },
+  { name: 'ResNet-50 (FP16)', params_b: 0.026, ops_per_byte: 120, int8: false, color: '#10b981' },
+  { name: 'GPT-2 (FP16)', params_b: 1.5, ops_per_byte: 30, int8: false, color: '#f5a623' },
+  { name: 'Llama-70B (FP16)', params_b: 70, ops_per_byte: 15, int8: false, color: '#ef4444' },
+  { name: 'Llama-70B (INT8)', params_b: 70, ops_per_byte: 30, int8: true, color: '#cc4444' },
+  { name: 'MobileNetV2 (INT8)', params_b: 0.004, ops_per_byte: 200, int8: true, color: '#8b5cf6' },
 ];
+
+// A workload runs against the roof for its own precision. INT8 work uses the
+// device's INT8 rate, not its FP16/BF16 headline: A100 MobileNetV2 at 200
+// ops/byte is bandwidth-bound under its 624 TOPS INT8 roof (ridge 306), though
+// it would clip at 312 TFLOP/s on the FP16 roof (final audit 2026-12-18).
+// FP16 work uses the FP16 headline; a TPU has no FP16 rate and runs those
+// models in BF16 (same 2-byte width), so its BF16 roof is used and labeled.
+// A device whose only registered rate is INT8 has no FP16 roof, and a device
+// without an INT8 rate has no INT8 roof: those points are hidden rather than
+// borrowing another precision's roof (whole-branch audit 2026-12-18).
+function roofFor(hw: HardwareSpec, int8: boolean): { roof: number; asBf16: boolean } | null {
+  if (int8) return hw.int8_tops === null ? null : { roof: hw.int8_tops, asBf16: false };
+  if (hw.compute_unit === 'FP16') return { roof: hw.compute_tflops, asBf16: false };
+  if (hw.compute_unit === 'BF16') return { roof: hw.compute_tflops, asBf16: true };
+  return null;
+}
 
 // SVG dimensions
 const W = 680;
@@ -52,7 +68,7 @@ export default function RooflinePage() {
 
   // Axis ranges (log scale)
   const xMin = 0.1, xMax = 1000; // Operational Intensity (Ops/Byte)
-  const yMin = 0.1, yMax = selectedHw.compute_tflops * 2; // TFLOPS
+  const yMin = 0.1, yMax = Math.max(selectedHw.compute_tflops, selectedHw.int8_tops ?? 0) * 2; // TFLOP/s or TOPS
 
   // Roofline segments
   const rooflinePoints = useMemo(() => {
@@ -81,6 +97,16 @@ export default function RooflinePage() {
       return `${i === 0 ? 'M' : 'L'}${sx.toFixed(1)},${sy.toFixed(1)}`;
     }).join(' ');
   }, [rooflinePoints]);
+
+  // INT8 roof: same bandwidth slope, higher flat ceiling.
+  const int8Ridge = selectedHw.int8_tops ? FORMULAS.ridge_point(selectedHw.int8_tops, selectedHw.bandwidth_tbs) : null;
+  const int8RoofPath = (() => {
+    if (!selectedHw.int8_tops || int8Ridge === null) return null;
+    const a = toSvg(ridge, selectedHw.compute_tflops);
+    const b = toSvg(int8Ridge, selectedHw.int8_tops);
+    const c = toSvg(xMax, selectedHw.int8_tops);
+    return `M${a.sx.toFixed(1)},${a.sy.toFixed(1)} L${b.sx.toFixed(1)},${b.sy.toFixed(1)} L${c.sx.toFixed(1)},${c.sy.toFixed(1)}`;
+  })();
 
   // Custom OI point
   const customOINum = parseFloat(customOI);
@@ -154,6 +180,17 @@ export default function RooflinePage() {
             {/* Roofline curve — themed, follows the app's accent blue so
                 it reads correctly in both dark and light mode. */}
             <path d={rooflinePath} stroke="var(--accent-blue)" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            {int8RoofPath && selectedHw.int8_tops && (() => {
+              const { sx, sy } = toSvg(xMax, selectedHw.int8_tops);
+              return (
+                <g>
+                  <path d={int8RoofPath} stroke="var(--accent-blue)" strokeWidth="1.5" strokeDasharray="5 4" fill="none" opacity="0.7" />
+                  <text x={sx - 4} y={sy - 6} textAnchor="end" fill="var(--accent-blue)" fontSize="9" fontFamily="JetBrains Mono, monospace">
+                    INT8 roof: {selectedHw.int8_tops} TOPS
+                  </text>
+                </g>
+              );
+            })()}
 
             {/* Ridge point — also themed. */}
             {(() => {
@@ -162,28 +199,24 @@ export default function RooflinePage() {
                 <g>
                   <circle cx={sx} cy={sy} r="5" fill="var(--accent-blue)" />
                   <circle cx={sx} cy={sy} r="2" fill="var(--surface)" />
-                  <text x={sx + 8} y={sy - 8} fill="var(--accent-blue)" fontSize="9" fontFamily="JetBrains Mono, monospace">
+                  <text x={sx + 8} y={sy + 16} fill="var(--accent-blue)" fontSize="9" fontFamily="JetBrains Mono, monospace">
                     Ridge: {ridge.toFixed(0)} Ops/B
                   </text>
                 </g>
               );
             })()}
 
-            {/* Workload dots */}
-            {WORKLOADS.map((wl, wi) => {
-              const perf = Math.min(wl.ops_per_byte * selectedHw.bandwidth_tbs, selectedHw.compute_tflops);
+            {/* Workload dots. Names go in the legend below: the points
+                cluster near the ridge, where inline labels collide. */}
+            {WORKLOADS.map(wl => {
+              const r = roofFor(selectedHw, wl.int8);
+              if (r === null) return null;
+              const perf = Math.min(wl.ops_per_byte * selectedHw.bandwidth_tbs, r.roof);
               const { sx, sy } = toSvg(wl.ops_per_byte, perf);
-              // Stagger labels vertically to avoid overlap
-              const yOffset = (wi % 2 === 0) ? -10 : 12;
               return (
-                <g key={wl.name}>
-                  <circle cx={sx} cy={sy} r="5" fill={wl.color} opacity="0.9" />
-                  <rect x={sx + 7} y={sy + yOffset - 9} width={wl.name.length * 6.5 + 8} height="14" rx="3"
-                    fill="var(--background)" opacity="0.85" />
-                  <text x={sx + 10} y={sy + yOffset} fill={wl.color} fontSize="10" fontWeight="600" fontFamily="JetBrains Mono, monospace">
-                    {wl.name}
-                  </text>
-                </g>
+                <circle key={wl.name} cx={sx} cy={sy} r="5" fill={wl.color} opacity="0.9" stroke="var(--surface)" strokeWidth="1">
+                  <title>{r.asBf16 ? wl.name.replace('(FP16)', '(run as BF16)') : wl.name}</title>
+                </circle>
               );
             })}
 
@@ -207,7 +240,7 @@ export default function RooflinePage() {
             </text>
             <text x="15" y={H / 2} textAnchor="middle" fill="var(--text-tertiary)" fontSize="10" fontFamily="JetBrains Mono, monospace"
               transform={`rotate(-90, 15, ${H / 2})`}>
-              Performance (TFLOPS)
+              Performance (TFLOP/s; TOPS for INT8)
             </text>
 
             {/* X axis tick labels */}
@@ -223,13 +256,13 @@ export default function RooflinePage() {
 
             {/* Title */}
             <text x={W / 2} y="25" textAnchor="middle" fill="var(--text-primary)" fontSize="12" fontWeight="bold" fontFamily="JetBrains Mono, monospace">
-              {selectedHw.name} — {selectedHw.compute_tflops} TFLOPS, {selectedHw.bandwidth_tbs} TB/s
+              {selectedHw.name} — {selectedHw.compute_tflops} TFLOP/s {selectedHw.compute_unit}, {selectedHw.bandwidth_tbs} TB/s
             </text>
 
             {/* Region labels */}
             {(() => {
               const midBW = toSvg(Math.sqrt(xMin * ridge), selectedHw.compute_tflops * 0.3);
-              const midComp = toSvg(Math.sqrt(ridge * xMax), selectedHw.compute_tflops * 0.7);
+              const midComp = toSvg(Math.sqrt(ridge * xMax), selectedHw.compute_tflops * 0.2);
               return (
                 <>
                   <text x={midBW.sx} y={midBW.sy} textAnchor="middle" fill="var(--text-muted)" fontSize="10" fontFamily="JetBrains Mono, monospace" fontStyle="italic">
@@ -243,6 +276,29 @@ export default function RooflinePage() {
             })()}
           </svg>
         </motion.div>
+
+        {/* Workload legend: where each model lands on its own roof */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-x-6 gap-y-1.5 mb-6 text-xs font-mono">
+          {WORKLOADS.map(wl => {
+            const r = roofFor(selectedHw, wl.int8);
+            const unit = wl.int8 ? 'TOPS' : 'TFLOP/s';
+            if (r === null) {
+              return <div key={wl.name} className="text-textTertiary">{wl.name}: no registered {wl.int8 ? 'INT8' : 'FP16'} rate, not plotted</div>;
+            }
+            const roof = r.roof;
+            const bwBound = wl.ops_per_byte * selectedHw.bandwidth_tbs;
+            const perf = Math.min(bwBound, roof);
+            return (
+              <div key={wl.name} className="flex items-center gap-2">
+                <span className="inline-block w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: wl.color }} />
+                <span className="text-textPrimary">{r.asBf16 ? wl.name.replace('(FP16)', '(run as BF16)') : wl.name}</span>
+                <span className="text-textTertiary">
+                  {perf.toFixed(0)} {unit}, {bwBound < roof ? 'memory-bound' : 'compute-bound'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
 
         {/* Custom OI input */}
         <div className="flex items-center gap-4 mb-6">
@@ -281,7 +337,8 @@ export default function RooflinePage() {
               >
                 <div className="text-xs font-medium text-textPrimary mb-1">{hw.name.replace('NVIDIA ', '')}</div>
                 <div className="text-[10px] font-mono text-textTertiary space-y-0.5">
-                  <div>{hw.compute_tflops} TFLOPS {hw.compute_unit}</div>
+                  <div>{hw.compute_tflops} TFLOP/s {hw.compute_unit}</div>
+                  {hw.int8_tops !== null && <div>{hw.int8_tops} TOPS INT8</div>}
                   <div>{hw.bandwidth_tbs} TB/s {hw.memory_type}</div>
                   <div>Ridge: {r.toFixed(0)} Ops/B</div>
                 </div>

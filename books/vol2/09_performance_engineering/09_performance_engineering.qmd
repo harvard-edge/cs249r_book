@@ -145,6 +145,8 @@ class FleetCapacityOpening:
         example_gpus < reference.fleet.total_accelerators,
         "Running example is not the reference job: it runs on fewer GPUs than the reference cluster",
     )
+    check(example_nodes == 16, "Prose: 16-node gang")
+    check(round(held_to_progress, 2) == round(effective_time * mfu_16k, 2), "Prose: printed product follows the quoted inputs")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     llama3_gpus_str = fmt_count(llama3_gpus, label="H100 GPU", plural_label="H100 GPUs")
@@ -282,6 +284,8 @@ class GoodputLossShares:
         "Notebook's rounded R x P must reproduce the rounded useful share",
     )
     check(llama_gpus == 16384, f"Llama 3 405B anchor is 16,384 GPUs, got {llama_gpus}")
+    check(runtime_share <= 0.10, "Prose: at most a tenth lost to runtime")
+    check(program_share > 0.50, "Prose: more than half unused")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     llama_gpus_str = fmt_count(llama_gpus, label="GPU")
@@ -391,6 +395,11 @@ class MfuProgression:
     check(palm_mfu > 2 * gpt3_mfu, "Prose says MFU more than doubled from GPT-3 to PaLM")
     check(llama3_16k_mfu < llama3_8k_mfu, "Llama 3 MFU should fall from 8K to 16K GPUs")
     check(llama3_16k_gpus == 2 * llama3_8k_gpus, "Llama 3 scaling points are 8K and 16K GPUs")
+    check(max(gpt3_mfu, mtnlg_mfu, gopher_mfu, palm_mfu, llama3_8k_mfu, llama3_16k_mfu) < 0.5, "Prose: all reported MFUs below half")
+    check(round(100 * gpt3_mfu) == 21, "Prose: gpt3_mfu rounds to 21 percent")
+    check(round(100 * palm_mfu) == 46, "Prose: palm_mfu rounds to 46 percent")
+    check(round(100 * llama3_8k_mfu) == 43, "Prose: llama3_8k_mfu rounds to 43 percent")
+    check(round(100 * llama3_16k_mfu) == 41, "Prose: llama3_16k_mfu rounds to 41 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_mfu_pct_str = fmt_percent(round(gpt3_mfu * 100) / 100, precision=0, commas=False, style='prose')
@@ -574,6 +583,8 @@ class FleetEfficiencyCalc:
         "Rounded node MFU x scaling efficiency must reproduce rounded fleet MFU in prose",
     )
     check(0.45 <= global_mfu <= 0.50, f"Prose says the job keeps about half its retained step time, got P = {global_mfu:.3f}")
+    check(round(100 * local_mfu) == 65, "Prose: local_mfu fills 65 percent")
+    check(round(100 * global_mfu) == 48, "Prose: global_mfu fills 48 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fleet_params_b_str = MarkdownStr("70B")
@@ -843,6 +854,7 @@ class SoftwareGains:
     sdxl_gain = rows_for["stable-diffusion-xl"][-1]["value"] / rows_for["stable-diffusion-xl"][0]["value"]
     resnet_gain = rows_for["resnet50"][-1]["value"] / rows_for["resnet50"][0]["value"]
     bert_gain = rows_for["bert-99"][-1]["value"] / rows_for["bert-99"][0]["value"]
+    source = load_series("vol2/09_performance_engineering/data/mlperf_inference_dgx_h100.csv").provenance["source"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(2.4 <= gptj_gain <= 3.0, f"Prose says GPT-J rose ~2.7x, got {gptj_gain:.2f}.")
@@ -851,6 +863,62 @@ class SoftwareGains:
     # 2026-10-15 number pass: the header once said SDXL 1.25x while prose printed 1.2x.
     # Prose and the figure's end label both print one decimal; keep the header at that precision.
     check(f"{sdxl_gain:.1f}" == f"{round(sdxl_gain, 1):.1f}" == "1.2", f"Header, prose, and figure quote SDXL 1.2x, got {sdxl_gain:.3f}")
+    check('DGX-H100_H100-SXM-80GBx8_' in source, "Prose: fixed DGX H100 hardware in CSV provenance")
+    check(source.partition('results ')[2].partition(' (')[0] == 'v3.1, v4.0, v4.1, v5.0', "Prose: four editions in CSV Source")
+    check({r['round'] for rs in rows_for.values() for r in rs} == {'v3.1', 'v4.0', 'v4.1', 'v5.0'}, "Prose: four named MLPerf rounds")
+    check(
+        {(r['round'], r['pub_month']) for rs in rows_for.values() for r in rs}
+        == {('v3.1', '2023-09'), ('v4.0', '2024-03'), ('v4.1', '2024-08'), ('v5.0', '2025-04')},
+        "Prose: publication months by round",
+    )
+    check(
+        all(r['software'].startswith('TensorRT 9.0') for rs in rows_for.values() for r in rs if r['round'] == 'v3.1'), "Prose: v3.1 uses TensorRT 9.0"
+    )
+    check(
+        all(r['software'].startswith('TensorRT 10.8') for rs in rows_for.values() for r in rs if r['round'] == 'v5.0'),
+        "Prose: v5.0 uses TensorRT 10.8",
+    )
+    check([r['round'] for r in rows_for['gptj-99']] == ['v3.1', 'v4.0', 'v4.1'], "Prose: gptj-99 named rounds once in order")
+    check([r['round'] for r in rows_for['llama2-70b-99.9']] == ['v4.0', 'v4.1', 'v5.0'], "Prose: llama2-70b-99.9 named rounds once in order")
+    check([r['round'] for r in rows_for['stable-diffusion-xl']] == ['v4.0', 'v4.1'], "Prose: stable-diffusion-xl named rounds once in order")
+    check([r['round'] for r in rows_for['bert-99']] == ['v3.1', 'v4.0'], "Prose: bert-99 named rounds once in order")
+    check([r['round'] for r in rows_for['resnet50']] == ['v3.1', 'v4.0'], "Prose: resnet50 named rounds once in order")
+    check(
+        round(
+            next(r['value'] for r in rows_for['gptj-99'] if r['round'] == 'v4.0')
+            / next(r['value'] for r in rows_for['gptj-99'] if r['round'] == 'v3.1'),
+            1,
+        )
+        == 2.3,
+        "Prose: gptj-99 v4.0 gain 2.3",
+    )
+    check(
+        round(
+            next(r['value'] for r in rows_for['gptj-99'] if r['round'] == 'v4.1')
+            / next(r['value'] for r in rows_for['gptj-99'] if r['round'] == 'v3.1'),
+            1,
+        )
+        == 2.7,
+        "Prose: gptj-99 v4.1 gain 2.7",
+    )
+    check(
+        round(
+            next(r['value'] for r in rows_for['llama2-70b-99.9'] if r['round'] == 'v4.1')
+            / next(r['value'] for r in rows_for['llama2-70b-99.9'] if r['round'] == 'v4.0'),
+            1,
+        )
+        == 1.1,
+        "Prose: llama2-70b-99.9 v4.1 gain 1.1",
+    )
+    check(
+        round(
+            next(r['value'] for r in rows_for['llama2-70b-99.9'] if r['round'] == 'v5.0')
+            / next(r['value'] for r in rows_for['llama2-70b-99.9'] if r['round'] == 'v4.0'),
+            1,
+        )
+        == 1.4,
+        "Prose: llama2-70b-99.9 v5.0 gain 1.4",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gptj_gain_mult_str = fmt_multiple(round(gptj_gain, 1))
@@ -860,7 +928,7 @@ class SoftwareGains:
 
 Those same MLPerf submissions also show why recording exact software versions in the system-state contract is essential, because software upgrades alone can shift delivered throughput by a large multiple on identical silicon. Between September 2023 and April 2025, NVIDIA submitted the same eight-GPU DGX H100 node to four consecutive MLPerf Inference rounds while upgrading its inference stack from TensorRT 9.0 to 10.8 [@reddi2020; @mlcommons2025inference]. Across the rounds in which each benchmark appeared, offline throughput rose `{python} SoftwareGains.gptj_gain_mult_str` on GPT-J (v3.1 to v4.1), `{python} SoftwareGains.llama_gain_mult_str` on Llama 2 70B (v4.0 to v5.0), and `{python} SoftwareGains.sdxl_gain_mult_str` on Stable Diffusion XL (v4.0 to v4.1; @fig-mlperf-software-gains), whereas ResNet-50 and BERT, whose kernels were already mature, remained flat between v3.1 and v4.0. Any before-and-after experiment that straddles a framework or compiler upgrade therefore confounds the upgrade with the optimization under test.
 
-::: {#fig-mlperf-software-gains fig-env="figure" fig-pos="htb" fig-cap="**Software-Only Gains on Fixed Hardware**: Offline throughput of one NVIDIA DGX H100 system (eight H100 SXM GPUs with 80 GB of memory each) across four MLPerf Inference rounds, relative to each benchmark's first submission on that system. The hardware is identical in every round; the software stack changed from TensorRT 9.0 to 10.8. Llama 2 70B uses the 99.9 percent accuracy target. Data from @mlcommons2025inference." fig-alt="Line chart of throughput relative to the first round, from 1 to about 2.8, across MLPerf Inference rounds v3.1 (September 2023), v4.0 (March 2024), v4.1 (August 2024), and v5.0 (April 2025). GPT-J rises from 1 to about 2.3 at v4.0 and 2.7 at v4.1. Llama 2 70B rises from 1 at v4.0 to about 1.1 at v4.1 and 1.4 at v5.0. Stable Diffusion XL rises from 1 to about 1.2. ResNet-50 and BERT stay flat at 1.0 between v3.1 and v4.0."}
+::: {#fig-mlperf-software-gains fig-env="figure" fig-pos="htb" fig-cap="**Software-Only Gains on Fixed Hardware**: Offline throughput of one NVIDIA DGX H100 system (eight H100 SXM GPUs with 80 GB of memory each) across four MLPerf Inference rounds, relative to each benchmark's first submission on that system. The hardware is identical in every round; the software stack changed from TensorRT 9.0 to 10.8. Llama 2 70B uses the 99.9 percent accuracy target. Data from @mlcommons2025inference." fig-alt="Line chart of throughput relative to each benchmark's first submission, across MLPerf Inference rounds v3.1 (September 2023), v4.0 (March 2024), v4.1 (August 2024), and v5.0 (April 2025). GPT-J rises from 1 to about 2.3 at v4.0 and 2.7 at v4.1. Llama 2 70B rises from 1 at v4.0 to about 1.1 at v4.1 and 1.4 at v5.0. Stable Diffusion XL rises from 1 to about 1.2. ResNet-50 and BERT stay flat at 1.0 between v3.1 and v4.0."}
 
 ```{python}
 #| echo: false
@@ -1222,6 +1290,7 @@ class SchedulingGoodputSnapshot:
     check(0.90 <= 1 - input_wait_of_held <= 0.94, f"Runtime section quotes ~0.92 from input waits, got {1 - input_wait_of_held:.3f}")
     check(s_loss_vs_llama3 >= 3, f"Notebook says more than three times, got {s_loss_vs_llama3:.2f}")
     check(partial_hold_ceiling > scheduling_goodput, "Removing partial holds can only raise S")
+    check(round(scheduling_loss, 2) > 3 * round(llama3_runtime_loss, 2), "Prose: more than three times at notebook precision")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     allocated_str = fmt(allocated_share, precision=2)
@@ -1263,7 +1332,7 @@ This constructed pool snapshot—which also anchors the whole-fleet synthesis in
 
 A single fleet-wide average also conceals how scheduling policy distributes goodput across job sizes, which is why production fleets track scheduling goodput by size cohort. Across Google's TPU fleet, scheduling goodput exceeds 95 percent for every size cohort, peaking at the smallest and largest jobs while dipping for medium-sized jobs [@wongpanich2025fleet]. Every one of those measured cohorts sits far above the constructed snapshot of this section, which illustrates the scheduling losses rather than describing a measured fleet. Preemption policy explains that U-shaped curve. Evicting a multi-pod training run would discard a long initialization and significant post-checkpoint work, so the scheduler shields the largest gangs from preemption. At the other extreme, single-node jobs finish quickly and pack easily into small gaps when preempted, so the scheduler uses them to defragment the pool and concentrates evictions on medium-sized gangs instead. Raising the scheduling guarantee for one size class therefore lowers it for another—a policy trade-off that a single fleet-wide average hides.
 
-The eight-GPU serving replica crosses the scheduling boundary as a single indivisible gang: one full node across which tensor parallelism partitions the model weights. Because each replica requires a whole node, serving pools are sensitive to the intra-node fragmentation that small training or evaluation jobs leave behind. A pool can have dozens of free GPUs scattered across partial nodes and still have zero whole nodes available. Both a replica waiting in the queue for an unfragmented node and dedicated serving nodes sitting without a placed replica count as scheduling losses. Once placed on a node, however, the replica holds a complete allocation even before it can answer requests: weight loading, warmup, and graph compilation are runtime losses, while spare capacity held on a ready replica for traffic bursts is a program loss. Placement records, replica lifecycle logs, and decode traces separate the three. For a replica as for a training job, scheduling goodput ends where a complete allocation begins, which leaves open how much of that held time becomes retained work.
+The eight-GPU serving replica crosses the scheduling boundary as a single indivisible gang: one full node across which tensor parallelism partitions the model weights. Because each replica requires a whole node, serving pools are sensitive to the intra-node fragmentation that small training or evaluation jobs leave behind. A pool can have dozens of free GPUs scattered across partial nodes and still have zero whole nodes available. Both idle GPUs on fragmented nodes that cannot accommodate a queued replica and dedicated serving nodes sitting without a placed replica count as scheduling losses. Once placed on a node, however, the replica holds a complete allocation even before it can answer requests: weight loading, warmup, and graph compilation are runtime losses, while spare capacity held on a ready replica for traffic bursts is a program loss. Placement records, replica lifecycle logs, and decode traces separate the three. For a replica as for a training job, scheduling goodput ends where a complete allocation begins, which leaves open how much of that held time becomes retained work.
 
 ## Runtime Goodput {#sec-performance-engineering-runtime-goodput}
 
@@ -1484,6 +1553,16 @@ class RuntimeGoodputComposition:
     check(5.5 < replica_ready.magnitude < 6.0, f"Prose and quiz quote ~5.7 min to ready, got {replica_ready.magnitude:.2f}")
     check(llama_scale > 100, "Prose: more than a hundred times as many devices")
     check(input_vs_failure > 10, "Prose: input lever worth an order of magnitude more")
+    check(window.to('day').magnitude == 7, "Prose: for a week")
+    check(short_job.to('hour').magnitude == 1, "Prose: only an hour")
+    check(replica_life_long.to('day').magnitude == 1, "Prose: once a day")
+    check(replica_life_short.to('hour').magnitude == 1, "Prose: a single burst hour")
+    check(round(100 * runtime_loss, 1) == 9.6, "Prose: reaching about 9.6")
+    check(round(100 * input_wait, 1) == 7.7, "Prose: input waits 7.7 percent")
+    check(round(100 * preempt_term, 1) == 1.4, "Prose: preemption 1.4 percent")
+    check(round(100 * startup_term, 2) == 0.05, "Prose: startup 0.05 percent")
+    check(round(100 * ckpt_waste, 1) == 0.4, "Prose: checkpoints 0.4 percent")
+    check(round(100 * failure_term, 2) == 0.03, "Prose: recovery 0.03 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mtbf_h_str = fmt_time(round(mtbf.magnitude), hour, precision=0, commas=False, style='word')
@@ -1525,7 +1604,7 @@ class RuntimeGoodputComposition:
     preempt_unbudgeted_per_day_str = fmt_int((preempt_rate_unbudgeted * day).to('').magnitude, commas=False)
 ```
 
-With those non-overlapping terms defined, evaluating the sum across scales shows how the dominant runtime loss shifts; at the `{python} RuntimeGoodputComposition.ref_n_gpus_str`-GPU scale analyzed in @sec-fault-tolerance-young-daly, checkpoint waste (about `{python} RuntimeGoodputComposition.ref_ckpt_waste_pct_str`) and failure recovery (about `{python} RuntimeGoodputComposition.ref_failure_pct_str`) together consume nearly a tenth of held time. Both shares are evaluated here at the full component failure rate that governs the Young-Daly interval, so this recovery share exceeds the GPU-only recovery figure of @sec-fault-tolerance-reliability-reliability-recovery-procedures-002d. Both failure-driven terms grow with device count, whereas startup, input stalls, and preemption do not. Consequently, jobs of different sizes lose runtime goodput to entirely different mechanisms. Because our running example is much smaller than that frontier reference, its loss terms rank in a different order.
+With those non-overlapping terms defined, evaluating the sum across scales shows how the dominant runtime loss shifts; for the GPT-3 reference job at the `{python} RuntimeGoodputComposition.ref_n_gpus_str`-GPU scale analyzed in @sec-fault-tolerance-young-daly, checkpoint waste (about `{python} RuntimeGoodputComposition.ref_ckpt_waste_pct_str`) and failure recovery (about `{python} RuntimeGoodputComposition.ref_failure_pct_str`) together consume nearly a tenth of held time. Both shares are evaluated here at the full component failure rate that governs the Young-Daly interval, so this recovery share exceeds the GPU-only recovery figure of @sec-fault-tolerance-reliability-reliability-recovery-procedures-002d. Both failure-driven terms grow with device count, whereas startup, input stalls, and preemption do not. Consequently, jobs of different sizes lose runtime goodput to entirely different mechanisms. Because our running example is much smaller than that frontier reference, its loss terms rank in a different order.
 
 ::: {#nbk-performance-engineering-runtime-loss-composition .callout-notebook title="Runtime loss of the Llama 2 70B job"}
 
@@ -1549,7 +1628,7 @@ With those non-overlapping terms defined, evaluating the sum across scales shows
 
 **Result**: The five terms add to a runtime loss of about `{python} RuntimeGoodputComposition.runtime_loss_pct_str`, a runtime goodput of about `{python} RuntimeGoodputComposition.runtime_goodput_str`. Input waits and preemption account for `{python} RuntimeGoodputComposition.input_preempt_pct_str` of held time, and checkpoint waste and recovery together for under half a percent.
 
-**Systems insight**: On a mid-sized job that shares its fleet, the terms that grow with device count are the smallest, so the lever that reaches the most held time belongs to the input pipeline and the preemption budget rather than to the reliability layer.
+**Systems insight**: On a mid-sized job that shares its fleet, the terms that grow with device count are small, so the lever that reaches the most held time belongs to the input pipeline and the preemption budget rather than to the reliability layer.
 
 :::
 
@@ -1623,6 +1702,12 @@ class RuntimeLossScaling:
     check(sizes[-2] < crossover_gpus < sizes[-1], "Crossover lies between the last two sizes")
     check(max(failure_side) < 0.15, "First-order sum still small enough to add at the largest size")
     check(loss_max > llama_loss_bound, "Held inputs lose more than the Llama 3 bound at its scale")
+    check(round(100 * input_wait[0], 1) == 7.7, "Prose: input_wait 7.7 percent")
+    check(round(100 * preempt_term[0], 1) == 1.4, "Prose: preempt_term 1.4 percent")
+    check(round(100 * ckpt_waste[-1], 1) == 4.8, "Prose: ckpt_waste 4.8 percent")
+    check(round(100 * failure_term[-1], 1) == 4.3, "Prose: failure_term 4.3 percent")
+    check([round(100 * x) for x in runtime_loss] == [10, 10, 10, 11, 11, 13, 15, 18], "Prose: eight bar labels")
+    check(round(100 * llama_loss_bound) == 10, "Prose: Llama loss bar at 10 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_min_str = fmt(n_min, precision=0, commas=True)
@@ -1958,7 +2043,7 @@ A first-order bound on program goodput needs no trace at all. The diagnostic fro
 
 When that bound or the job timeline flags a slow step, systematic triage begins outside the accelerator kernels. If a step misses its duration target while compute-stream utilization is low (as measured on a profiler timeline rather than coarse `nvidia-smi` activity, which spin-polling communication kernels can keep near 100 percent), the bottleneck lies in input stalls, host preprocessing, host kernel dispatch, or exposed communication, because optimizing a kernel cannot speed up a device whose compute stream is waiting for work. Only when the compute stream is actively executing kernels does diagnosis turn to whether those kernels are bound by arithmetic throughput or memory bandwidth, evaluated against the roofline's ridge point (the operational intensity where the memory-bandwidth slope meets the compute ceiling). Organized in order of application, these checks form a diagnostic decision tree (@fig-iron-law-flowchart) whose initial branches exit program goodput altogether. A device waiting for its next batch or for host-side preprocessing is losing runtime goodput at the input boundary, which returns the investigation to @sec-performance-engineering-runtime-goodput. Slow host kernel dispatch also surfaces at the flowchart's CPU check, but it stays a program goodput loss in the overhead term of the Fleet Law, so offloading preprocessing will not recover it.
 
-::: {#fig-iron-law-flowchart fig-env="figure" fig-pos="htb" fig-cap="**Iron Law Diagnostic Flowchart**: A triage flow for a job or replica whose retained steps miss their step-time target. Low compute-stream activity sends the diagnosis right, toward waits, and high compute-stream activity sends it down to the roofline. The I/O and CPU branches identify input waits and host preprocessing, which are runtime goodput losses at the input boundary, so a yes on either sends the reader back to @sec-performance-engineering-runtime-goodput rather than to the program. The communication-overhead leaf is exposed communication, a program goodput loss in the Fleet Law's communication term. Only a busy compute stream reaches the roofline panel, whose memory-bound and compute-bound leaves are candidate levers to test, not prescriptions. Fusion and tiling are developed in @sec-performance-engineering-program-goodput, serving precision and speculative decoding (verifying multiple draft tokens per weight read) in @sec-inference-scale, and expert routing in @sec-distributed-training-systems-systems-expert-parallelism-mixture-experts-bc45. Every path returns to re-profiling." fig-alt="Troubleshooting flowchart starting from a box reading Target is missed. A compute-stream utilization check sends its yes branch right along an overhead lane: an I/O-bound check whose yes branch leads to a green More DataLoader workers box, then a CPU-bound check whose yes branch leads to a green Offload preprocessing box, and whose no branch ends at a violet Comm overhead box. The utilization check's no branch leads down into a panel titled Intensity greater than ridge, which draws a small roofline: a blue rising slope over a blue memory-bound region meets a flat orange ceiling over an orange compute-bound region at a dot marked ridge. Below the blue region, a blue group holds operator fusion and INT4 or speculative decoding; below the orange region, an orange group holds FP8 math and MoE routing. Every remedy joins a bus into a Re-profile workload box, and a dashed loop labeled iterate until the target is met returns to the start."}
+::: {#fig-iron-law-flowchart fig-env="figure" fig-pos="htb" fig-cap="**Iron Law Diagnostic Flowchart**: A triage flow for a job or replica whose retained steps miss their step-time target. Low compute-stream activity sends the diagnosis right, toward waits, and high compute-stream activity sends it down to the roofline. The green I/O and host-preprocessing leaves identify input waits and host preprocessing, which are runtime goodput losses at the input boundary and send the reader back to @sec-performance-engineering-runtime-goodput rather than to the program. The violet leaves remain program goodput losses in the Fleet Law: slow host kernel dispatch sits in the overhead term (with CUDA graphs or fusion as candidate levers to test when profiling confirms launch overhead), and exposed communication sits in the communication term. Only a busy compute stream reaches the roofline panel, whose memory-bound and compute-bound leaves are candidate levers to test, not prescriptions. Fusion and tiling are developed in @sec-performance-engineering-program-goodput, serving precision and speculative decoding (verifying multiple draft tokens per weight read) in @sec-inference-scale, and expert routing in @sec-distributed-training-systems-systems-expert-parallelism-mixture-experts-bc45. Every path returns to re-profiling." fig-alt="Troubleshooting flowchart starting from a box reading Target is missed. A compute-stream utilization check sends its yes branch right along an overhead lane: an I/O-bound check whose yes branch leads to a green More DataLoader workers box, then a CPU-bound check (preprocessing or dispatch) whose yes branch splits into a green Host preprocessing box (offload, GPU decode, async) and a violet Host kernel dispatch box (CUDA graphs, fusion), and whose no branch ends at a violet Comm overhead box. The utilization check's no branch leads down into a panel titled Intensity greater than ridge, which draws a small roofline: a blue rising slope over a blue memory-bound region meets a flat orange ceiling over an orange compute-bound region at a dot marked ridge. Below the blue region, a blue group holds operator fusion and INT4 or speculative decoding; below the orange region, an orange group holds FP8 math and MoE routing. Every remedy joins a bus into a Re-profile workload box, and a dashed loop labeled iterate until the target is met returns to the start."}
 ![](images/svg/diagnostic-flow.svg)
 
 <!--
@@ -2322,6 +2407,7 @@ class LayerNormRoofline:
     check(1.7 < arithmetic_intensity_q.magnitude < 1.9, f"AI: expected ~1.8, got {arithmetic_intensity_q}")
     check(0.8 < bandwidth_utilization < 0.9, f"BW util: expected ~84%, got {bandwidth_utilization}")
     check(arithmetic_intensity_q < ridge / 100, "Prose says the kernel sits far below the ridge")
+    check(1 - bandwidth_utilization <= 1 / 6, "Prose: at most one sixth of peak bandwidth remains")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     achieved_tflop_per_s_str = fmt_flop_rate(achieved_flops, unit=TFLOPs / second, precision=0, commas=False)
@@ -2334,7 +2420,7 @@ A normalization kernel illustrates this three-step placement. Suppose hardware c
 
 The kernels of our 70B training job divide along the same line. Large general matrix multiply (GEMM) kernels in the attention projections and feed-forward blocks operate above the ridge point near the compute ceiling. By contrast, normalization, activation functions, softmax, residual additions, and the optimizer update sit far down the memory-bandwidth slope just like LayerNorm, executing a tiny fraction of the step's useful FLOPs while consuming a disproportionate share of local execution time. Comparing the time spent in matrix multiplications against the time spent in all other kernels therefore provides a rapid check on local program goodput losses. A step dominated by fast matrix multiplications loses its program goodput primarily to exposed communication and synchronization (as in our running example). A step spending substantial time in non-GEMM kernels, by contrast, has a local memory-traffic loss that operator fusion can recover.
 
-The serving replica's decode step sits even farther down the bandwidth slope. At batch size one, each of its eight accelerators must stream its entire weight shard from HBM to emit a single token. That minimum streaming time, about `{python} RooflineDiagnostic.decode_ms_str` per token (@sec-compute-infrastructure-memory-bandwidth-token-latency-1b38), serves as the named ideal for the replica's program goodput. Even at that ideal floor, the H100 tensor cores run at only `{python} RooflineDiagnostic.achieved_fp16_util_pct_str` of their FP16 peak, rendering MFU uninformative. Instead, the replica's program goodput is measured by MBU: the ratio of the weight-streaming floor time to the measured step time (@sec-performance-engineering-fleet-efficiency-metric-dff4).
+The serving replica's decode step sits even farther down the bandwidth slope. At batch size one, each of its eight accelerators must stream its entire weight shard from HBM to emit a single token. That minimum streaming time, about `{python} RooflineDiagnostic.decode_ms_str` per token (@sec-compute-infrastructure-memory-bandwidth-token-latency-1b38), serves as the named ideal for the replica's program goodput. Even at that ideal floor, useful throughput reaches only `{python} RooflineDiagnostic.achieved_fp16_util_pct_str` of the H100's FP16 peak, rendering MFU uninformative. Instead, the replica's program goodput is measured by MBU: the ratio of the weight-streaming floor time to the measured step time (@sec-performance-engineering-fleet-efficiency-metric-dff4).
 
 Because the weight-streaming floor counts only model parameters, a measured decode step always takes longer. Reading the key-value cache, executing the per-layer tensor-parallel AllReduce, and dispatching dozens of small kernels per layer all lengthen the step and lower MBU, appearing as program goodput losses of the replica. How large a batch the replica can accumulate to climb the roofline slope toward the ridge point is governed by its latency service-level objective in @sec-inference-scale.
 
@@ -2510,7 +2596,7 @@ class GradientAccumulationBudget:
 
 Each GPU holds the 16-bit gradients of its eighth of the 70B parameters, `{python} GradientAccumulationBudget.grad_shard_gb_str`, and a ring reduction across the `{python} FleetCapacityOpening.example_nodes_str` sends `{python} GradientAccumulationBudget.ring_factor_str` times that shard through the GPU's own network interface. Even at the full `{python} GradientAccumulationBudget.nic_bw_str` of an NDR port, the transfer takes at least `{python} GradientAccumulationBudget.t_reduce_ms_str`, `{python} GradientAccumulationBudget.reduce_over_step_mult_str` the entire `{python} FleetEfficiencyCalc.fleet_t_step_ms_str` microbatch step, so no bucket schedule can hide it inside one step. Sharding the optimizer state does not rescue a single step, because the ReduceScatter that must overlap with backpropagation still needs about `{python} GradientAccumulationBudget.t_reduce_scatter_ms_str`, longer than the whole step.
 
-The job therefore accumulates gradients over many microbatch steps and reduces them once per optimizer step. Holding a fully exposed reduction to `{python} GradientAccumulationBudget.target_share_pct_str` of the optimizer step requires accumulated computation `{python} GradientAccumulationBudget.compute_ratio_str` times as long as the reduction, about `{python} GradientAccumulationBudget.t_compute_needed_s_str`, which takes `{python} GradientAccumulationBudget.microbatches_str` microbatch steps of `{python} FleetEfficiencyCalc.fleet_t_step_ms_str`, or about `{python} GradientAccumulationBudget.tokens_per_update_m_str` million tokens per update. The archetype's 175B reference job makes the same trade at larger scale, accumulating `{python} GradientAccumulationBudget.ref_microbatches_str` microbatches per replica and spending about `{python} GradientAccumulationBudget.ref_share_pct_str` of its optimizer step on the data-parallel reduction. At `{python} GradientAccumulationBudget.microbatches_str` microbatches, the reduction adds about `{python} GradientAccumulationBudget.t_amortized_ms_str` per microbatch on average, time that lies outside the microbatch step behind the chapter's MFU figures and lowers program goodput over a whole optimizer step from `{python} OptimizerStepAccounting.program_micro_str` to about `{python} OptimizerStepAccounting.program_full_str`. The gradient reduction therefore cannot be what fills the `{python} FleetEfficiencyCalc.extra_step_ms_str` that each illustrative microbatch step spends beyond the node baseline. The constructed example assumes that this time is per-microbatch synchronization across the `{python} FleetCapacityOpening.example_nodes_str` and the collective waits it causes, which recur on every microbatch and cannot hide; the example does not size them as a particular operation.
+The job therefore accumulates gradients over many microbatch steps and reduces them once per optimizer step. Holding a fully exposed reduction to `{python} GradientAccumulationBudget.target_share_pct_str` of the optimizer step requires an accumulation interval `{python} GradientAccumulationBudget.compute_ratio_str` times as long as the reduction, about `{python} GradientAccumulationBudget.t_compute_needed_s_str`, which takes `{python} GradientAccumulationBudget.microbatches_str` microbatch steps of `{python} FleetEfficiencyCalc.fleet_t_step_ms_str`, or about `{python} GradientAccumulationBudget.tokens_per_update_m_str` million tokens per update. The archetype's 175B reference job makes the same trade at larger scale, accumulating `{python} GradientAccumulationBudget.ref_microbatches_str` microbatches per replica and spending about `{python} GradientAccumulationBudget.ref_share_pct_str` of its optimizer step on the data-parallel reduction. At `{python} GradientAccumulationBudget.microbatches_str` microbatches, the reduction adds about `{python} GradientAccumulationBudget.t_amortized_ms_str` per microbatch on average, time that lies outside the microbatch step behind the chapter's MFU figures and lowers program goodput over a whole optimizer step from `{python} OptimizerStepAccounting.program_micro_str` to about `{python} OptimizerStepAccounting.program_full_str`. The gradient reduction therefore cannot be what fills the `{python} FleetEfficiencyCalc.extra_step_ms_str` that each illustrative microbatch step spends beyond the node baseline. The constructed example assumes that this time is per-microbatch synchronization across the `{python} FleetCapacityOpening.example_nodes_str` and the collective waits it causes, which recur on every microbatch and cannot hide; the example does not size them as a particular operation.
 
 By contrast, intra-node collectives along the `model` axis have strict serial dependencies: each AllReduce completes an activation tensor that the very next operator in the same transformer layer consumes immediately, preventing subsequent operations in that layer from starting until the collective finishes. Because these `model`-axis exchanges never leave the node, their duration is already embedded inside the single-node baseline.
 
@@ -2675,7 +2761,7 @@ class NvlinkH100:
     tp_degree_str = fmt_int(tensor_parallel_degree, commas=False)
 ```
 
-Our 8-GPU serving replica, partitioned purely along the `model` axis within a single node, illustrates the opposite regime.\index{AllReduce!tensor-parallel decode} At batch size one, each per-layer AllReduce acts on a single `{python} NvlinkH100.b1_tensor_kb_str` FP16 activation vector and transfers roughly `{python} NvlinkH100.b1_vol_kb_str` per GPU across the `{python} NvlinkH100.tp_degree_str` GPUs under the large-$\DeviceCount$ $2\CollectivePayloadSize$ ring approximation (the exact $2(\DeviceCount - 1)/\DeviceCount$ factor used for the training step above yields `{python} NvlinkH100.b1_ring_vol_kb_str`)—orders of magnitude below the message size required to exit the latency-bound regime of @sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e. At this scale, fixed collective launch and protocol overhead (roughly `{python} NvlinkH100.launch_to_b1_transfer_mult_str` the wire transfer time itself) dominates the exchange, so a faster link would shorten only the small transfer portion. Stream overlap cannot hide the exchange either, because the immediately following layer operator awaits the reduced activation. Shortening this term requires either reducing the number of exchanges through the partitioning layout or cutting per-launch overhead via CUDA Graph replay. How larger decode batches alter this balance is analyzed in @sec-inference-scale-tensor-parallelism-b29f.
+Our 8-GPU serving replica, partitioned purely along the `model` axis within a single node, illustrates the opposite regime.\index{AllReduce!tensor-parallel decode} At batch size one, each per-layer AllReduce acts on a single `{python} NvlinkH100.b1_tensor_kb_str` FP16 activation vector and transfers roughly `{python} NvlinkH100.b1_vol_kb_str` per GPU across the `{python} NvlinkH100.tp_degree_str` GPUs under the large-$\DeviceCount$ $2\CollectivePayloadSize$ ring approximation (the exact $2(\DeviceCount - 1)/\DeviceCount$ factor used for the training step above yields `{python} NvlinkH100.b1_ring_vol_kb_str`)—at this replica's assumed launch overhead, nearly two orders of magnitude below the message size required to exit the latency-bound regime of @sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e. At this scale, collective launch overhead alone (roughly `{python} NvlinkH100.launch_to_b1_transfer_mult_str` the wire transfer time itself) dominates the exchange, so a faster link would shorten only the small transfer portion. Stream overlap cannot hide the exchange either, because the immediately following layer operator awaits the reduced activation. Shortening this term requires either reducing the number of exchanges through the partitioning layout or cutting per-launch overhead via CUDA Graph replay. How larger decode batches alter this balance is analyzed in @sec-inference-scale-tensor-parallelism-b29f.
 
 ### Kernel-level levers {#sec-performance-engineering-kernel-levers}
 
@@ -2889,6 +2975,11 @@ class GoodputDecomposition:
     check(program_full < program, "Full-step P must fall below the per-microbatch P")
     check(round(program_full, 3) == 0.456, f"Captions: full-step P about 0.456, got {program_full:.4f}")
     check(round(mpg, 3) == 0.282 and round(mpg_full, 3) == 0.268, f"Captions: MPG about 0.282 -> 0.268, got {mpg:.4f} -> {mpg_full:.4f}")
+    check(round(100 * after_r) == 59, "Prose: after_r bar label 59")
+    check(round(100 * r_share) == 6, "Prose: r_share bar label 6")
+    check(round(100 * p_share) == 31, "Prose: p_share bar label 31")
+    check(round(100 * llama_runtime) == 90, "Prose: llama_runtime bar label 90")
+    check(round(100 * llama_rp) == 37, "Prose: llama_rp bar label 37")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sched_str = fmt(sched, precision=2)
@@ -2976,7 +3067,7 @@ The pool product also rests on an assumption that the job product does not requi
 | **Pool product** (MPG)                                     |                                                                                                                                                                                                                                   `{python} GoodputDecomposition.mpg_str` | `{python} GoodputDecomposition.mpg_table_pct_str` useful | about `{python} GoodputDecomposition.llama_shared_str` on the same pool |                                                                               |
 | **Serving replica** (separate row)                         | Runtime from `{python} GoodputDecomposition.replica_runtime_day_str` (released daily) to about `{python} GoodputDecomposition.replica_runtime_hour_str` (one burst hour); program goodput as MBU against a floor of `{python} RooflineDiagnostic.decode_ms_str` per token |                                    Not added to training |                                                          Not applicable | @sec-inference-scale                                                          |
 
-: **Goodput Decomposition of the Running Example**: The three factors of the Llama 2 70B job and the share of fleet capacity each boundary loses, computed by @eq-perf-goodput-loss-shares in the order a job meets the losses. The scheduling layer comes from a constructed snapshot and the program layer from the example's constructed microbatch-scale step times, so both are illustrative. Program goodput is the per-microbatch value; the data-axis gradient reduction, amortized over the accumulated microbatches, lowers it to about `{python} GoodputDecomposition.program_full_str` over a full optimizer step and MPG from about `{python} GoodputDecomposition.mpg_precise_str` to about `{python} GoodputDecomposition.mpg_full_str`. The Llama 3 column multiplies factors reported over different measurement windows and is an estimate [@dubey2024llama]. The pool product assumes every job in the pool runs like the running example, so it is an upper bound. The serving replica's program goodput divides by a bandwidth ideal rather than peak arithmetic, so a fleet report carries it as its own row and never averages it with the training job's. {#tbl-performance-engineering-goodput-decomposition tbl-colwidths="[24,22,16,16,22]"}
+: **Goodput Decomposition of the Running Example**: The three factors of the Llama 2 70B job and the share of fleet capacity each boundary loses, computed by @eq-perf-goodput-loss-shares in the order a job meets the losses. The scheduling layer comes from a constructed snapshot and the program layer from the example's constructed microbatch-scale step times, so both are illustrative. Program goodput is the per-microbatch value; the data-axis gradient reduction, amortized over the accumulated microbatches, lowers it to about `{python} GoodputDecomposition.program_full_str` over a full optimizer step and MPG from about `{python} GoodputDecomposition.mpg_precise_str` to about `{python} GoodputDecomposition.mpg_full_str`. The Llama 3 column multiplies factors reported over different measurement windows and is an estimate [@dubey2024llama]. The pool product assumes every job in the pool runs like the running example; a pool of less efficient jobs scores lower. The serving replica's program goodput divides by a bandwidth ideal rather than peak arithmetic, so a fleet report carries it as its own row and never averages it with the training job's. {#tbl-performance-engineering-goodput-decomposition tbl-colwidths="[24,22,16,16,22]"}
 
 Read as a map of where the fleet's capacity went, @tbl-performance-engineering-goodput-decomposition shows that two boundaries carry almost all of the loss. The capacity lost before allocation and the capacity lost inside slow steps are each several times larger than the capacity lost to startup, input waits, checkpoints, failures, and preemptions combined (@fig-performance-engineering-goodput-waterfall). Those runtime interruptions are nevertheless the losses that operators see most directly in job logs and restart alerts.
 
@@ -3207,7 +3298,7 @@ An organization pays for fleet capacity by the accelerator-hour regardless of wh
 
 $$\UsefulAcceleratorHourCost = \frac{\AcceleratorHourlyPrice}{\MlProductivityGoodput} = \frac{\AcceleratorHourlyPrice}{\SchedulingGoodput \times \RuntimeGoodput \times \ProgramGoodput}$$ {#eq-perf-cost-per-useful-unit}
 
-This relation turns each goodput factor into an inverse cost multiplier: a loss at any boundary raises the price of every unit of useful output in exact proportion. Using the internal fleet reference rate of `{python} GoodputDecomposition.price_usd_str` from @sec-ops-scale-fleet-economics as the cost of one in-service accelerator-hour, dividing by scheduling goodput charges the scheduling loss once, consistent with the in-service denominator defined in @sec-performance-engineering-scheduling-goodput-counts. Under this accounting, the running example's pool pays roughly `{python} GoodputDecomposition.useful_price_usd_str` for each accelerator-hour of ideal-rate progress, or `{python} GoodputDecomposition.cost_mult_str` the raw capacity price. Because any unit of useful output—whether a training token or a served token—requires a fixed number of ideal-rate accelerator-hours, its unit cost carries the exact same multiplier. The spot-instance cost equation (@eq-fleet-orchestration-spot-cost) is the special case that divides the instance price by runtime goodput alone.
+This relation turns each goodput factor into an inverse cost multiplier. Using the internal fleet reference rate of `{python} GoodputDecomposition.price_usd_str` from @sec-ops-scale-fleet-economics as the cost of one in-service accelerator-hour, dividing by scheduling goodput charges the scheduling loss once, consistent with the in-service denominator defined in @sec-performance-engineering-scheduling-goodput-counts. Under this accounting, the running example's pool pays `{python} GoodputDecomposition.useful_price_usd_str` for each accelerator-hour of ideal-rate progress, or `{python} GoodputDecomposition.cost_mult_str` the raw capacity price. Because any unit of useful output—whether a training token or a served token—requires a fixed number of ideal-rate accelerator-hours, its unit cost carries the exact same multiplier. The spot-instance cost equation (@eq-fleet-orchestration-spot-cost) is the special case that divides the instance price by runtime goodput alone.
 
 A chargeback policy that bills each workload team only for the accelerator-hours its jobs hold charges the running example `{python} GoodputDecomposition.job_cost_mult_str` the raw rate per useful accelerator-hour and leaves the pool's scheduling loss unbilled. How an organization assigns that unallocated pool cost is a matter of cost-attribution policy (@sec-ml-operations-scale-cost-visibility-attribution-3f3a).
 
@@ -3292,6 +3383,14 @@ class TradeProductRule:
     )
     check(0.2 < runtime_affordable < 0.3, f"Prose: about a quarter of runtime goodput, got {runtime_affordable:.3f}")
     check(runtime_headroom < runtime_affordable / 2, "Prose: R's remaining relative gain is far smaller than what a P lever can afford")
+    check(round(runtime * program, 2) == 0.43, "Prose: 0.43, the running example")
+    check(round(runtime, 2) == 0.9, "Prose: eta_runtime 0.90")
+    check(round(program, 2) == 0.48, "Prose: eta_program 0.48")
+    check(round(program_ceiling, 2) == 0.65, "Prose: eta_program 0.65")
+    check(round(q_program - 1, 2) == 0.35, "Prose: plus 35 percent")
+    check(round(runtime_floor, 2) == 0.67, "Prose: eta_runtime about 0.67")
+    check(round(runtime_affordable, 2) == 0.26, "Prose: up to 26 percent")
+    check(round(runtime_headroom, 2) == 0.11, "Prose: plus 11 percent at most")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     runtime_affordable_pct_str = fmt_percent(round(runtime_affordable, 2), precision=0, style='prose')
@@ -3526,6 +3625,9 @@ class ElasticTradeReading:
     check(abs(rescale_break_even_h - 8.9) < 0.05, f"Must reproduce ch08: ~8.9 h break-even, got {rescale_break_even_h:.2f}")
     check(eff_256 > eff_512, "Prose: the smaller allocation runs at the higher scaling efficiency")
     check(freed_gpus == gpus_mid, "Prose: Strategy 3 leaves half of the full allocation to the pool")
+    check(gpus_small == 128, "Prose: 128 GPUs")
+    check(gpus_mid == 256, "Prose: step-up 128 to 256")
+    check(gpus_full == 512, "Prose: wait for 512")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpus_small_str = fmt_count(gpus_small, commas=False, label="GPU")
@@ -3543,7 +3645,7 @@ class ElasticTradeReading:
 
 The elastic scaling decision analyzed in @sec-fleet-orchestration-elastic-policies tests this product rule across all three boundaries. Consider an elastic job, separate from the running example, whose target batch is designed for `{python} ElasticTradeReading.gpus_full_str` under three strategies. The first starts immediately on `{python} ElasticTradeReading.gpus_small_str` and remains at that size. The second waits `{python} ElasticTradeReading.wait_h_str` in the queue for the full allocation of `{python} ElasticTradeReading.gpus_full_str`. The last starts immediately on `{python} ElasticTradeReading.gpus_small_str` and steps up to `{python} ElasticTradeReading.gpus_mid_str` when capacity frees, leaving the remaining devices to queued jobs. Because the global batch size is held fixed across all three strategies, each epoch delivers identical statistical progress. Program goodput separates the three options most strongly, because the scaling efficiencies (`{python} ElasticTradeReading.eff_256_pct_str` at `{python} ElasticTradeReading.gpus_mid_str` and `{python} ElasticTradeReading.eff_512_pct_str` at `{python} ElasticTradeReading.gpus_full_str`) equal the ratios of each larger allocation's program goodput to that of the baseline on `{python} ElasticTradeReading.gpus_small_str`. Runtime goodput separates them by a single non-productive interval, the `{python} ElasticTradeReading.rescale_min_str` pause required to checkpoint, reshard, and restart during the step-up transition (@sec-performance-engineering-runtime-goodput-counts). The step-up strategy retains its throughput advantage over the immediate small run unless that rescale pause exceeds roughly `{python} ElasticTradeReading.rescale_break_even_h_str`.
 
-Scheduling goodput—which belongs to the shared pool—determines which strategy serves the cluster best. The `{python} ElasticTradeReading.freed_gpus_str` that the step-up strategy leaves in the pool are worth whatever the queue can do with them. If waiting jobs form complete allocations on those devices immediately, the pool's MPG rises. If those devices sit in unallocated fragments that no queued gang can use, they become a scheduling loss, and giving the full allocation to the first job would have been more productive. Wall-clock completion time pulls in the opposite direction: the step-up strategy advances at nearly `{python} ElasticTradeReading.vs_immediate_mult_str` the rate of the immediate small run yet still trails the full allocation by roughly `{python} ElasticTradeReading.trails_pct_str` over the window. Consequently, a team facing a hard deadline prefers waiting for the full allocation, whereas a fleet operator managing a deep queue prefers the elastic step-up.
+Scheduling goodput—which belongs to the shared pool—determines which strategy serves the cluster best. The `{python} ElasticTradeReading.freed_gpus_str` that the step-up strategy leaves in the pool are worth whatever the queue can do with them. If waiting jobs immediately make progress in complete allocations on those devices, the pool's MPG rises relative to leaving them idle. If those devices sit in unallocated fragments that no queued gang can use, they become a scheduling loss, and giving the full allocation to the first job would have been more productive. Wall-clock completion time pulls in the opposite direction: the step-up strategy advances at nearly `{python} ElasticTradeReading.vs_immediate_mult_str` the rate of the immediate small run yet still trails the full allocation by roughly `{python} ElasticTradeReading.trails_pct_str` over the window. Consequently, a team facing a hard deadline prefers waiting for the full allocation, whereas a fleet operator managing a deep queue prefers the elastic step-up.
 
 ### Cross-boundary trades across the fleet stack {#sec-performance-engineering-priced-trades}
 
@@ -3622,6 +3724,12 @@ class CompilationDividend:
     check(abs(new_time_ms - _tpt * step_fraction) < 1e-9, "Notebook: compiled step = eager step x step fraction")
     check(round(1000.0 / base_tps, 2) == _tpt, "The eager step is the token rate's inverse at two decimals")
     check(1.5 < speedup < 1.7, f"Speedup should be ~1.58, got {speedup:.2f}")
+    check(payback.removed.get('matmul', 0) == 0, "Prose: unchanged matrix multiplies")
+    check(
+        round(round(gemm_share, 2) + round(elementwise_share, 2) * round(elem_keep, 2) + round(launch_share, 2) * round(launch_keep, 2), 3)
+        == round(step_fraction, 3),
+        "Prose: displayed weighted sum equals compiled fraction",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     base_tps_str = fmt_rate(base_tps, "tokens/s", commas=False)
@@ -3693,6 +3801,7 @@ class CompilationBreakEven:
     check(10 * minute < minutes_autotune < 60 * minute, "Autotune build should repay within an hour of single-stream generation")
     check(shared_repay < 1 * minute, "Prose: a shared artifact repays within a minute of pool time")
     check(0.2 < build_share_hour < 0.3, f"Prose: about a quarter of a burst-hour replica, got {build_share_hour:.3f}")
+    check(gpus_per_replica == 1, "Prose: one accelerator per replica")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     saved_per_token_str = fmt_time(saved_per_token, ms, precision=1, commas=False)
@@ -3728,7 +3837,7 @@ class CompilationBreakEven:
 
 :::
 
-A stored compilation artifact—or the autotuning cache that produced it—is built once for each combination of model version, shape range, and accelerator type, and its step-time savings accrue across every replica that loads it. By contrast, a per-replica build imposes a runtime loss on every replica, sized against the replica's lifetime in the same manner as the weight load and warmup analyzed in @sec-performance-engineering-runtime-evidence. Because replicas added for a traffic burst have the shortest lifetimes, per-replica compilation makes the exact capacity a fleet adds under urgency both slower to come online and less productive while it runs.
+A stored compilation artifact—or the autotuning cache that produced it—is built once for each combination of model version, shape range, and accelerator type, and its step-time savings accrue across every replica that loads it. By contrast, a per-replica build imposes a runtime loss on every replica, sized against the replica's lifetime in the same manner as the weight load and warmup analyzed in @sec-performance-engineering-runtime-evidence. Because replicas added for a traffic burst have the shortest lifetimes, per-replica compilation makes the exact capacity a fleet adds under urgency both slower to come online and less productive over its lifetime.
 
 Training jobs face the same trade-off across relaunches rather than across serving replicas. Unless compiled artifacts are cached persistently, a training job recompiles after every failure restart, every preemption, and every elastic resize to a new mesh, embedding compilation overhead into three terms of @eq-perf-runtime-loss-composition at once: initial startup, failure recovery warmup, and preemption warmup. Whereas startup is negligible for a week-long pretraining run, it represents a substantial fraction of held time for hour-long jobs (@sec-performance-engineering-runtime-composition)—and production fleets run large numbers of short jobs, including evaluations, debugging runs, and hyperparameter sweeps. A persistent compilation cache[^fn-compile-cache-keys] shared across launches turns a recurring per-launch runtime loss into a single build per program revision. Because the cache is keyed by the model revision, input shapes, device mesh, accelerator model, and compiler version, a compiler or hardware upgrade invalidates cached artifacts and pays every build anew, a cost caught by the startup regression checks of @tbl-performance-engineering-scaling-regression-tests.
 
@@ -3759,9 +3868,9 @@ Three measured dimensions span the efficiency frontier of a training fleet. Firs
 
 $$\TimeToResult = \JobQueueWaitTime + \frac{\IdealAcceleratorTime}{\DeviceCount \times \RuntimeGoodput \times \ProgramGoodput}$$ {#eq-perf-time-to-result}
 
-Scheduling goodput does not appear explicitly in the denominator of @eq-perf-time-to-result because unallocated capacity elsewhere in the pool does not slow a job that already holds its gang. The pool's contention enters the job's completion time solely through the initial queue wait $\JobQueueWaitTime$. The allocated device count $\DeviceCount$ does appear in the denominator, but program goodput $\ProgramGoodput$ declines as $\DeviceCount$ grows according to the layout's scaling efficiency. Adding devices therefore shortens held execution time only while the product $\DeviceCount \times \ProgramGoodput$ continues to rise, and each additional device lowers per-device program goodput. Consequently, a deadline-driven job purchases shorter completion time by holding more devices at lower program goodput, whereas a heavily loaded fleet maximizes total useful output by holding that job to a smaller, more efficient allocation. The three elastic scaling strategies analyzed in @sec-performance-engineering-trade-product-rule occupy three distinct points along this trade-off curve, and none of them Pareto-dominates the others.
+Scheduling goodput does not appear explicitly in the denominator of @eq-perf-time-to-result because unallocated capacity elsewhere in the pool does not slow a job that already holds its gang. For a fixed allocation, scheduling contention in the pool enters the job's completion time only through the initial queue wait $\JobQueueWaitTime$; interference from jobs that share the network appears instead as lower program goodput. The allocated device count $\DeviceCount$ does appear in the denominator, but program goodput $\ProgramGoodput$ declines as $\DeviceCount$ grows according to the layout's scaling efficiency. Adding devices therefore shortens held execution time only while the product $\DeviceCount \times \ProgramGoodput$ continues to rise, and each additional device lowers per-device program goodput. Consequently, a deadline-driven job purchases shorter completion time by holding more devices at lower program goodput, whereas a heavily loaded fleet maximizes total useful output by holding that job to a smaller, more efficient allocation. The three elastic scaling strategies analyzed in @sec-performance-engineering-trade-product-rule occupy three distinct points along this trade-off curve, and none of them Pareto-dominates the others.
 
-On a homogeneous fleet with a single capacity price, goodput and cost per useful unit are reciprocals of each other, reducing the frontier to a two-dimensional trade-off between goodput and time to result. The two dimensions separate whenever capacity tiers carry different prices. Preemptible spot capacity is discounted relative to reserved capacity but experiences more frequent interruptions, lowering runtime goodput alongside the hourly price; the spot-cost equation (@eq-fleet-orchestration-spot-cost) determines whether the price discount outweighs the runtime rework. Under the elastic scaling parameters of @sec-fleet-orchestration-elastic-policies and the spot interruption profile of @sec-fleet-orchestration-fallacies, the price discount more than compensates for the interruptions, placing spot configurations on every point of the cost-time frontier except the single fastest completion time (@fig-performance-engineering-efficiency-frontier). Choosing between reserved and on-demand instances, retaining older accelerator generations at a lower internal chargeback rate, or introducing a second accelerator family all pose the exact same trade-off, and each option must be evaluated by cost per useful unit rather than by raw price per accelerator-hour.
+On a homogeneous fleet with a single capacity price, cost per useful unit varies inversely with goodput, reducing the frontier to a two-dimensional trade-off between goodput and time to result. The two dimensions separate whenever capacity tiers carry different prices. Preemptible spot capacity is discounted relative to reserved capacity but experiences more frequent interruptions, lowering runtime goodput alongside the hourly price; the spot-cost equation (@eq-fleet-orchestration-spot-cost) determines whether the price discount outweighs the runtime rework. Under the elastic scaling parameters of @sec-fleet-orchestration-elastic-policies and the spot interruption profile of @sec-fleet-orchestration-fallacies, the price discount more than compensates for the interruptions, placing spot configurations on every point of the cost-time frontier except the single fastest completion time (@fig-performance-engineering-efficiency-frontier). Choosing between reserved and on-demand instances, retaining older accelerator generations at a lower internal chargeback rate, or introducing a second accelerator family all pose the exact same trade-off, and each option must be evaluated by cost per useful unit rather than by raw price per accelerator-hour.
 
 ```{python}
 #| echo: false
@@ -3862,6 +3971,28 @@ class EfficiencyFrontierPoints:
                 _fleet_dominated += 1
     check(_fleet_dominated == 0, "Prose: none of the three elastic strategies dominates another at one price")
     check(len(frontier) >= 3, "Figure: at least three non-dominated points")
+    check(target == 64, "Prose: 64 epochs")
+    check(frontier == {('spot', s) for s in strategies}.union({('fleet', 'wait')}), "Prose: all spot points and only fleet wait on frontier")
+    check(
+        points['fleet', 'wait'][0] < min(t for (tier, s), (t, c, g) in points.items() if tier == 'fleet' and s != 'wait'),
+        "Prose: fleet wait uniquely fastest at fleet price",
+    )
+    check(round(round(points['fleet', 'wait'][0], 9)) == 24, "Prose: fleet wait hours 24")
+    check(round(points['fleet', 'wait'][1], 2) == 1.25, "Prose: fleet wait cost 1.25")
+    check(round(points['fleet', 'wait'][2], 2) == 0.8, "Prose: fleet wait goodput 0.8")
+    check(round(round(points['fleet', 'step_up'][0], 9)) == 38, "Prose: fleet step_up hours 38")
+    check(round(points['fleet', 'step_up'][1], 2) == 1.11, "Prose: fleet step_up cost 1.11")
+    check(round(points['fleet', 'step_up'][2], 2) == 0.9, "Prose: fleet step_up goodput 0.9")
+    check(round(round(points['fleet', 'immediate'][0], 9)) == 64, "Prose: fleet immediate hours 64")
+    check(round(round(points['spot', 'wait'][0], 9)) == 32, "Prose: spot wait hours 32")
+    check(round(points['spot', 'wait'][1], 2) == 0.6, "Prose: spot wait cost 0.6")
+    check(round(points['spot', 'wait'][2], 2) == 0.58, "Prose: spot wait goodput 0.58")
+    check(round(round(points['spot', 'step_up'][0], 9)) == 51, "Prose: spot step_up hours 51")
+    check(round(points['spot', 'step_up'][1], 2) == 0.53, "Prose: spot step_up cost 0.53")
+    check(round(points['spot', 'step_up'][2], 2) == 0.66, "Prose: spot step_up goodput 0.66")
+    check(round(round(points['spot', 'immediate'][0], 9)) == 88, "Prose: spot immediate hours 88")
+    check(round(points['spot', 'immediate'][1], 2) == 0.48, "Prose: spot immediate cost 0.48")
+    check(round(points['spot', 'immediate'][2], 2) == 0.73, "Prose: spot immediate goodput 0.73")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     target_str = fmt_count(round(target), commas=False, label="epoch", plural_label="epochs")

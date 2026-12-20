@@ -63,7 +63,6 @@ VOLUMES = {
         "alt": "Agentic Machine Learning Systems Stack",
         "layers": ["Distributed Fleet", "Trajectory Learning", "Agent Runtime",
                    "Tool Actuation", "Context Memory", "Foundation Model"],
-        "tags": ["Network", "Compiler", "OS", "I/O", "Memory", "Processor"],
         "args": [0, 1, 2, 3, 4, 5],
         "rail": {"label": "TRAJECTORY", "arg": None},
     },

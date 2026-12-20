@@ -104,6 +104,7 @@ class NetworkRunningExampleCluster:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Guard the 175B FP16 gradient volume (350 GB) used in the running example.
     check(abs(grad_bytes.to(GB).magnitude - 350) < 1e-6, "Running example assumes a 350 GB FP16 gradient")
+    check(200 <= (grad_bytes / n_gpus).to(MB).magnitude < 600, "Prose: a few hundred megabytes")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_str = fmt_params(params)
@@ -318,6 +319,7 @@ class NetworkFabricsContextScenario:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ib_ndr_raw = Systems.Fabrics.InfiniBand_NDR.bandwidth  # 50 GB/s per port (per direction)
+    ndr_lanes = 4  # NVIDIA ConnectX-7 specifications, NDR 400 Gb/s port lane count
     nvlink_h100_raw = Hardware.Cloud.H100.nvlink.bandwidth  # 900 GB/s datasheet bidirectional total
     nvlink_h100_perdir = Hardware.Cloud.H100.nvlink.bandwidth_per_direction  # 450 GB/s one-way
     h100_flops_raw = Hardware.Cloud.H100.compute.peak_flops
@@ -469,6 +471,7 @@ class IbNdrWireRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariants: the output restates a registry value without a derived claim.
+    check(round(Systems.Fabrics.InfiniBand_NDR.bandwidth.to(Gbps).magnitude) == 4 * 100, "Prose: NDR is four 100 Gb/s lanes")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ib_ndr_gbit_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=Gbps, precision=0, commas=False)
@@ -579,6 +582,9 @@ class SpineOpticsCost:
     cluster_gpus = scenario.fleet.total_accelerators
     link_cost = scenario.cost_per_link  # per-link optics cost
     dac_cost = Infrastructure.Pricing.Network.DacCableUsd.rate  # passive copper cable
+    dac_min_m = 1  # assumption: lower end of the illustrated passive copper reach range
+    dac_max_m = 3  # assumption: DAC to AOC transition in the reach ladder
+    aoc_max_m = 30  # assumption: AOC to pluggable optics transition in the reach ladder
     aoc_cost = Infrastructure.Pricing.Network.AocCableUsd.rate  # active optical cable
     link_power = scenario.power_per_link  # one selected spine-side module per link; opposite end excluded
     rack_power_low = Infrastructure.Racks.AI_Standard.power_kw * kW  # dense AI rack lower bound
@@ -591,6 +597,12 @@ class SpineOpticsCost:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_power.to(kW).magnitude == 400, "20,000 selected spine-side modules at registry power should draw 400 kW")
+    check(dac_min_m == 1, "Prose: DAC minimum 1 meter")
+    check(dac_max_m == 3, "Prose: DAC maximum 3 meters")
+    check(aoc_max_m == 30, "Prose: AOC maximum 30 meters")
+    check(dac_cost < min(aoc_cost, link_cost), "Prose: Lowest cost")
+    check(n_links == 2 * cluster_gpus, "Prose: two spine-layer optical links per accelerator")
+    check(rack_power_low < rack_power_high, "Prose: ascending rack power range")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cluster_gpus_str = fmt_count(cluster_gpus, label="GPU", commas=True)
@@ -664,6 +676,7 @@ class SerDesPowerBudget:
     check(abs(gradient.to(GB).magnitude - 350) < 1e-6, "175B FP16 AllReduce should be 350 GB")
     check(interconnect_power.to(kW).magnitude == 75, "3,000 selected switch-side ports at 25 W should draw 75 kW")
     check(0.10 < power_fraction < 0.11, f"Interconnect should be ~10 percent of GPU power, got {power_fraction:.3f}")
+    check(port_power > Scenarios.SpineOpticsTraining10K.power_per_link, "Prose: port draws more than module")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     grad_gb_str = fmt_memory(gradient, unit=GB, precision=0, commas=False)
@@ -673,7 +686,7 @@ class SerDesPowerBudget:
     power_frac_pct_str = fmt_percent(power_fraction, precision=1, commas=False, style='prose')
 ```
 
-Driving thousands of high-speed links across a cluster burns tens of kilowatts just to serialize bits onto the wire, a noticeable share of the accelerators' own thermal budget. Every port depends on a **serializer/deserializer (SerDes)**\index{SerDes!definition}\index{Serializer/Deserializer|see{SerDes}} circuit that converts parallel data from the switch application-specific integrated circuit (ASIC) into a serial stream, and its power cost accumulates across the provisioned ports. For the `{python} NetworkRunningExampleCluster.n_gpus_value_str`-GPU reference cluster, assume a full-$\BisectionBandwidth$ fabric with roughly `{python} SerDesPowerBudget.n_links_str` high-speed links across its host and switch tiers. Count one selected switch-side port per link in this power subtotal. Each counted `{python} IbNdrWireRecap.ib_ndr_gbit_per_s_str` port is assigned `{python} SerDesPowerBudget.port_power_w_str`, more than the `{python} SpineOpticsCost.link_power_w_str` pluggable-module figure in the cost-of-distance estimate because it also counts the switch-side SerDes that drives the module. The model totals `{python} SerDesPowerBudget.interconnect_kw_str`, equivalent to `{python} SerDesPowerBudget.power_frac_pct_str` of the accelerators' combined thermal design power. This comparison isolates the assumed power of the selected switch-side ports, excluding the opposite endpoints and the rest of the switch chassis; it does not establish total fabric power or the fraction of measured cluster energy consumed by networking.
+Driving thousands of high-speed links across a cluster burns tens of kilowatts in switch-side serializers, deserializers, and optical modules, a noticeable share of the accelerators' own thermal budget. Every port depends on a **serializer/deserializer (SerDes)**\index{SerDes!definition}\index{Serializer/Deserializer|see{SerDes}} circuit that converts parallel data from the switch application-specific integrated circuit (ASIC) into a serial stream, and its power cost accumulates across the provisioned ports. For the `{python} NetworkRunningExampleCluster.n_gpus_value_str`-GPU reference cluster, assume a full-$\BisectionBandwidth$ fabric with roughly `{python} SerDesPowerBudget.n_links_str` high-speed links across its host and switch tiers. Count one selected switch-side port per link in this power subtotal. Each counted `{python} IbNdrWireRecap.ib_ndr_gbit_per_s_str` port is assigned `{python} SerDesPowerBudget.port_power_w_str`, more than the `{python} SpineOpticsCost.link_power_w_str` pluggable-module figure in the cost-of-distance estimate because it also counts the switch-side SerDes that drives the module. The model totals `{python} SerDesPowerBudget.interconnect_kw_str`, equivalent to `{python} SerDesPowerBudget.power_frac_pct_str` of the accelerators' combined thermal design power. This comparison isolates the assumed power of the selected switch-side ports, excluding the opposite endpoints and the rest of the switch chassis; it does not establish total fabric power or the fraction of measured cluster energy consumed by networking.
 
 ```{python}
 #| echo: false
@@ -919,6 +932,25 @@ class NetworkAlphaBeta:
     check(small_bw_term_pct < 10, f"Small msg should be latency-bound, got {small_bw_term_pct:.1f}% BW share")
     check(3.0 < small_speedup < 4.0, "Small-message speedup should be about 3.4× for IB vs Ethernet")
     check(3.5 < large_speedup < 4.5, "Large-message speedup should be about 4× for IB vs 100G Ethernet")
+    check(2 <= n_small.to(KB).magnitude < 10, "Prose: few-kilobyte pipeline control handoff")
+    check(
+        abs(
+            (
+                n_large
+                * Scenarios.DenseLLMPretrainingReference.system.total_accelerators
+                / Scenarios.DenseLLMPretrainingReference.workload.size_in_bytes(BYTES_FP16)
+            )
+            .to_base_units()
+            .magnitude
+            - 1
+        )
+        <= 0.05,
+        "Prose: rounded shard within 5% of one share",
+    )
+    check(eth_alpha > alpha_ib, "Prose: higher-latency stack")
+    check(eth_beta < beta_ib, "Prose: slower Ethernet")
+    check((alpha_ib + n_large / (2 * beta_ib)) <= 0.55 * t_large_ib, "Prose: approximately halves the transfer time")
+    check(round(eth_beta.to(Gbps).magnitude) == 100, "Prose: 100 Gb/s RoCE baseline")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_cross_ib_kb_str = fmt_memory(n_cross_ib, unit=KB, precision=0, commas=False)
@@ -988,6 +1020,8 @@ class AlphaBetaSameRate:
     check(beta == NetworkAlphaBeta.beta_ib, "Same-rate path must match the NDR line rate")
     check(small_ratio > 2, "Same-rate RoCE should stay several times slower for small messages")
     check(large_ratio < 1.01, "Same-rate RoCE should match NDR within 1 percent for large messages")
+    check(alpha == NetworkAlphaBeta.eth_alpha, "Prose: same RoCE startup as slower RoCE")
+    check(1 * microsecond < alpha - NetworkAlphaBeta.alpha_ib < 10 * microsecond, "Prose: a few microseconds")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     beta_gbit_per_s_str = fmt_bandwidth(beta, unit=Gbps, precision=0, commas=False)
@@ -1238,7 +1272,7 @@ class NetworkTransportBridgeRecap:
     n_gpus_str = fmt_count(Systems.Clusters.Training_1K.total_accelerators, commas=True, label="GPU")
 ```
 
-The $\MessageStartupLatency$-$\LinkBandwidth$ model quantifies the speed of a single link, but the 175B-parameter model requires `{python} NetworkTransportBridgeRecap.n_gpus_str` to work in concert. Scaling these transport primitives from a pair of nodes to a warehouse-scale supercomputer demands a **network topology**\index{Network topology!definition}: the pattern of links and switches that connects the endpoints, which fixes the $\BisectionBandwidth$, hop count, and cabling cost that global collective operations inherit.
+The $\MessageStartupLatency$-$\LinkBandwidth$ model quantifies the speed of a single link, but our 175B-parameter model runs on `{python} NetworkTransportBridgeRecap.n_gpus_str` working in concert. Scaling these transport primitives from a pair of nodes to a warehouse-scale supercomputer demands a **network topology**\index{Network topology!definition}: the pattern of links and switches that connects the endpoints, which fixes the $\BisectionBandwidth$, hop count, and cabling cost that global collective operations inherit.
 
 ## Level 3 Switch and Topology {#sec-network-fabrics-topology}
 
@@ -1279,6 +1313,7 @@ class NetworkTopologyRadixRecap:
     # The ToR paragraph hard-codes 4 DGX nodes × 8 GPUs = 32 GPUs per rack; the
     # downlink count doubles as that rack GPU count and as the rack divisor.
     check(downlinks == 4 * Systems.Nodes.DGX_H100.accelerators_per_node, "Leaf downlinks must equal the 32-GPU rack the ToR paragraph describes")
+    check(n_leaf_groups * downlinks >= n_gpus, "Prose: counted leaf switches cover the reference allocation")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt_count(n_gpus, commas=True, label="GPU")
@@ -1330,7 +1365,7 @@ class NonBlockingOversubscription:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     oversub_ratio_str = fmt(oversubscription_ratio, precision=0, commas=False)
     comm_pct_str = fmt_percent(comm_fraction, precision=0, commas=False, style='prose')
-    throughput_loss_pct_str = fmt_percent(throughput_loss_pct / 100, precision=1, commas=False, style='prose')
+    throughput_loss_pct_str = fmt_percent(round(throughput_loss_pct) / 100, precision=0, commas=False, style='prose')
 ```
 
 ```{python}
@@ -1405,7 +1440,7 @@ Bisection bandwidth measures cut capacity; a non-blocking fabric provides paths 
 
 ***Non-blocking fabric***\index{Non-blocking fabric!definition} is a network with sufficient internal path capacity to support any permutation of input-output port pairs simultaneously at full line rate under a suitable routing assignment.
 
-1.  **Significance**: In ML fleets, a non-blocking fabric can support full-rate permutation traffic with suitable routing, preserving the available $\BisectionBandwidth$ term for global collectives. A `{python} NonBlockingOversubscription.oversub_ratio_str`:1 oversubscribed spine, a common data-center compromise, halves the effective $\BisectionBandwidth$, doubling the communication time when that cut is the saturated bottleneck and dropping scaling efficiency $\ScalingEfficiency$ accordingly. In a scenario workload assumed to spend `{python} NonBlockingOversubscription.comm_pct_str` of each step communicating, doubling that share while the computation share stays fixed lengthens each step, and the longer step costs roughly `{python} NonBlockingOversubscription.throughput_loss_pct_str` of total cluster throughput. The bisection definition above and napkin math \ref{nbk-network-fabrics-bisection-bandwidth-cost-oversubscription} use `{python} BisectionDefinitionExample.oversub_ratio_str`:1 instead, a cost-optimized spine; that calculation writes out the throughput formula behind both results.
+1.  **Significance**: In ML fleets, a non-blocking fabric can support full-rate permutation traffic with suitable routing, preserving the available $\BisectionBandwidth$ term for global collectives. A `{python} NonBlockingOversubscription.oversub_ratio_str`:1 oversubscribed spine, a common data-center compromise, halves the effective $\BisectionBandwidth$, doubling the communication time when that cut is the saturated bottleneck and dropping scaling efficiency $\ScalingEfficiency$ accordingly. In a scenario workload assumed to spend `{python} NonBlockingOversubscription.comm_pct_str` of each step communicating, doubling communication time while computation time stays fixed lengthens each step, and the longer step costs roughly `{python} NonBlockingOversubscription.throughput_loss_pct_str` of total cluster throughput. The bisection definition above and napkin math \ref{nbk-network-fabrics-bisection-bandwidth-cost-oversubscription} use `{python} BisectionDefinitionExample.oversub_ratio_str`:1 instead, a cost-optimized spine; that calculation writes out the throughput formula behind both results.
 2.  **Distinction**: The guarantee concerns a permutation, in which each input and output belongs to one pairing. It does not promise full line rate from every sender to every receiver at once, nor does it make an arbitrary routing assignment free of contention.
 3.  **Common pitfall**: A frequent misconception is that non-blocking means zero congestion. Endpoint congestion (incast) can still occur if multiple senders simultaneously target the same receiver port, regardless of how much internal fabric capacity is available.
 
@@ -1433,11 +1468,11 @@ The ToR provides non-blocking bandwidth within a single rack, but connecting the
 
 ::: {#dfn-network-fabrics-fat-tree .callout-definition title="Fat-tree"}
 
-***Fat-tree***\index{Fat-tree!definition}\index{Clos network|see{Fat-tree}} is a hierarchical ML cluster network topology in which the number of parallel paths (and therefore aggregate cross-sectional capacity) increases at each switch tier toward the spine, so that a non-blocking (1:1) configuration provides full $\BisectionBandwidth$ and multiple equal-cost routes between any two nodes [@al-fares2008].
+***Fat-tree***\index{Fat-tree!definition}\index{Clos network|see{Fat-tree}} is a hierarchical ML cluster network topology in which parallel uplinks preserve aggregate capacity across tiers in a non-blocking (1:1) configuration, providing full $\BisectionBandwidth$ and multiple equal-cost routes between nodes in different pods [@al-fares2008].
 
 1.  **Significance**: A $\SwitchRadix$-ary fat-tree built from radix-$\SwitchRadix$ switches supports $\SwitchRadix^2/2$ hosts in a standalone two-tier configuration and $\SwitchRadix^3/4$ hosts in a three-tier configuration with full $\BisectionBandwidth$. With `{python} NetworkTopologyRadixRecap.radix_str`-port switches, a standalone two-tier fabric supports `{python} NetworkTopologyRadixRecap.two_tier_hosts_str` GPUs and a three-tier fabric supports `{python} NetworkTopologyRadixRecap.three_tier_hosts_str` hosts. This full-bisection guarantee is a capacity bound for suitable routing and admissible traffic; it does not eliminate endpoint contention or guarantee that a particular AllReduce implementation reaches line rate.
 2.  **Distinction**: Unlike a standard tree (where bandwidth at the root is a single bottleneck shared by all leaves), a fat-tree replaces each root with multiple spine switches whose combined uplink capacity matches the total edge bandwidth, eliminating the bottleneck.
-3.  **Common pitfall**: A frequent misconception is that fat-trees guarantee zero network cost. They require $\mathcal{O}(\TopologyEndpointCount\log \TopologyEndpointCount)$ switches and dense cabling, so a non-blocking three-tier fat-tree at the 4,000-GPU scale needs hundreds of switches and more than ten thousand links before a single accelerator is purchased.
+3.  **Common pitfall**: A frequent misconception is that fat-trees guarantee zero network cost. They require $\mathcal{O}(\TopologyEndpointCount\log \TopologyEndpointCount)$ switches and dense cabling. At the 4,000-GPU scale, a non-blocking three-tier fat-tree built from fully populated pods of `{python} NetworkTopologyRadixRecap.radix_str`-port switches needs hundreds of leaf and spine switches and more than ten thousand links, including host links, before a single accelerator is purchased.
 
 :::
 
@@ -1493,6 +1528,8 @@ class FatTreeScaling:
     check(fat_tree_pod_hosts_val == 1024, f"k=64 three-tier pod should hold 1,024 hosts, got {fat_tree_pod_hosts_val}")
     check(fat_tree_two_tier_hosts_val == NetworkTopologyRadixRecap.two_tier_hosts, "Radix recap and fat-tree cell must agree")
     check(scale_out_pods_val == 4, "Prose spells the scale-out pod count as 'four'")
+    check(scale_out_hosts_val == scale_out_pods_val * fat_tree_pod_hosts_val, "Prose: deployment fills the stated pods")
+    check(switch_cost_low < switch_cost_high, "Prose: ascending switch price range")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fat_tree_hosts_str = fmt_int(fat_tree_hosts_val, commas=True)
@@ -1528,6 +1565,10 @@ class NetworkFatTreeRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariants: the output restates a registry value without a derived claim.
+    check(
+        Systems.Clusters.Training_1K.total_accelerators <= Scenarios.FatTreeNdrSwitch.two_tier_hosts,
+        "Prose: fits within a standalone two-tier design",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(Systems.Clusters.Training_1K.total_accelerators, precision=0, commas=True)
@@ -1646,13 +1687,13 @@ class BisectionThroughputStep:
 
 **Math**:
 Bisection bandwidth ($\BisectionBandwidth$) is the minimum pipe diameter between halves of the cluster.
-Assume a unidirectional ring whose ranks alternate between the two halves of the cluster. Every ring edge then crosses the cut, with $\AcceleratorCount/2$ senders in each direction. Assume balanced routing, no competing traffic, and negligible startup latency. ReduceScatter plus AllGather contributes a traffic factor $2(\AcceleratorCount-1)/\AcceleratorCount$ = `{python} BisectionScaling.bbs_ring_factor_str` per GPU (derived in @sec-communication-collective-operations-collective-operations-ring-allreduce-ffce); multiplying by $\AcceleratorCount/2$ gives the bytes crossing the cut in each direction. With a `{python} BisectionScaling.bbs_gradient_gb_str` payload, a traffic factor of `{python} BisectionScaling.bbs_ring_factor_str`, and `{python} BisectionScaling.bbs_gpus_per_side_value_str` senders per direction, `{python} BisectionScaling.bbs_total_data_gb_str` crosses the cut. A ring that groups ranks within each half would have fewer crossing edges and a different cut-load bound.
+Assume a unidirectional ring whose ranks alternate between the two halves of the cluster. Every ring edge then crosses the cut, with $\AcceleratorCount/2$ senders in each direction. Assume balanced routing, no competing traffic, and negligible startup latency. ReduceScatter plus AllGather contributes a traffic factor $2(\AcceleratorCount-1)/\AcceleratorCount$ = `{python} BisectionScaling.bbs_ring_factor_str` per GPU (derived in @sec-communication-collective-operations-collective-operations-ring-allreduce-ffce); multiplying this factor by the per-GPU payload and by $\AcceleratorCount/2$ gives the bytes crossing the cut in each direction. With a `{python} BisectionScaling.bbs_gradient_gb_str` payload, a traffic factor of `{python} BisectionScaling.bbs_ring_factor_str`, and `{python} BisectionScaling.bbs_gpus_per_side_value_str` senders per direction, `{python} BisectionScaling.bbs_total_data_gb_str` crosses the cut. A ring that groups ranks within each half would have fewer crossing edges and a different cut-load bound.
 
 1. **Non-blocking (1:1)**: $\BisectionBandwidth =$ `{python} BisectionScaling.bbs_gpus_per_side_value_str` $\times$ `{python} BisectionScaling.bbs_beta_gb_per_s_str` $=$ `{python} BisectionScaling.bbs_bw_1_1_gb_per_s_str` per direction.
    - Time: `{python} BisectionScaling.bbs_total_data_gb_str` / `{python} BisectionScaling.bbs_bw_1_1_gb_per_s_str` $\approx$ `{python} BisectionScaling.bbs_time_1_1_s_str`.
 2. **Oversubscribed (`{python} BisectionScaling.bbs_oversubscription_ratio_str`:1)**: $\BisectionBandwidth =$ `{python} BisectionScaling.bbs_bw_1_1_gb_per_s_str` divided by `{python} BisectionScaling.bbs_oversubscription_ratio_str` = `{python} BisectionScaling.bbs_bw_4_1_gb_per_s_str` per direction.
    - Time: `{python} BisectionScaling.bbs_total_data_gb_str` / `{python} BisectionScaling.bbs_bw_4_1_gb_per_s_str` $\approx$ `{python} BisectionScaling.bbs_time_4_1_s_str`.
-3. **Throughput**: If the communication share stretches by the slowdown factor $\CommunicationSlowdownFactor$ while computation stays fixed, then `{python} BisectionThroughputStep.rel_eq_math`, a loss of about `{python} BisectionThroughputStep.loss_pct_str` of cluster throughput.
+3. **Throughput**: If communication time stretches by the slowdown factor $\CommunicationSlowdownFactor$ while computation time stays fixed, then `{python} BisectionThroughputStep.rel_eq_math`, a loss of about `{python} BisectionThroughputStep.loss_pct_str` of cluster throughput.
 4. **Cost**: That loss times the `{python} BisectionScaling.bbs_cluster_cost_m_usd_str` capital cost is about `{python} BisectionScaling.bbs_waste_m_usd_str`.
 
 **Systems insight**: For this cut-saturating placement, saving money on spine switches creates a `{python} BisectionScaling.bbs_slowdown_mult_str` bottleneck for global synchronization, and on a `{python} BisectionScaling.bbs_cluster_cost_m_usd_str` cluster that bottleneck idles about `{python} BisectionScaling.bbs_waste_m_usd_str` of compute. The same formula gives the `{python} NonBlockingOversubscription.throughput_loss_pct_str` loss of the `{python} NonBlockingOversubscription.oversub_ratio_str`:1 spine in the non-blocking definition. This is an equivalent-capacity cost under the stated workload assumptions, not a direct equipment loss. Oversubscription must be evaluated against the collective traffic actually crossing the constrained cut.
@@ -1718,6 +1759,7 @@ class RailLatency:
     speedup = (lat_std / lat_rail).to_base_units().magnitude
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(speedup == 3.0, f"Speedup {speedup:.1f}x unexpected")
+    check(n_nodes > Scenarios.FatTreeNdrSwitch.radix, "Prose: one rail needs more ports than the reference switch")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rol_hop_lat_us_str = fmt_time(t_hop, microsecond, precision=1, commas=False)
     rol_std_hops_str = fmt(n_hops_std, precision=0, commas=False)
@@ -1772,6 +1814,8 @@ class NetworkRailRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariants: the outputs restate registry counts without a derived claim.
+    check(_cluster.node.accelerators_per_node == 8, "Prose: eight parallel networks")
+    check(_cluster.count > Scenarios.FatTreeNdrSwitch.radix, "Prose: cannot realize this rail alone")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt_count(_cluster.total_accelerators, commas=True, label="GPU")
@@ -1895,6 +1939,7 @@ class TopologyScenario:
     link_bw = Systems.Fabrics.InfiniBand_NDR.bandwidth  # per link, per direction
     torus_dims = (8, 8, 16)  # scenario assumption: 3D torus shape for 1,024 endpoints
     dragonfly_taper = 0.75  # scenario assumption: global links provisioned at 3/4 of injection
+    dragonfly_min_terminals = 16_000  # @kim2008, threshold for the reported folded-Clos comparison
     rail_spine_taper = 0.5  # scenario assumption: 2:1 spine that bridges the rails
     cost_per_gbps = {  # scenario assumptions: interconnect cost, USD per Gb/s of bisection
         "fat_tree": 3.0,
@@ -1920,6 +1965,12 @@ class TopologyScenario:
     check(torus_dims[0] * torus_dims[1] * torus_dims[2] == n_gpus, "Torus shape must hold the whole cluster")
     check(abs(bisect_tb["fat_tree"] - 25.6) < 1e-9, "Non-blocking 1,024-GPU cut should be 25.6 TB/s")
     check(bisect_tb["torus"] < bisect_tb["rail"] < bisect_tb["dragonfly"] < bisect_tb["fat_tree"], "Scenario ordering the caption describes")
+    check(dragonfly_min_terminals == 16000, "Prose: at least 16,000 terminals")
+    check(cost_per_gbps["torus"] < min(v for k, v in cost_per_gbps.items() if k != "torus"), "Prose: torus uniquely cheapest")
+    check(cost_per_gbps["dragonfly"] > max(v for k, v in cost_per_gbps.items() if k != "dragonfly"), "Prose: dragonfly uniquely most expensive")
+    check(cost_per_gbps["rail"] < cost_per_gbps["fat_tree"], "Prose: price rises from rail to fat-tree")
+    check(rail_spine_taper == 1 / 2, "Prose: 2:1 bridging spine")
+    check(len(cost_per_gbps) == 4, "Prose: four topology configurations")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(n_gpus, precision=0, commas=True)
@@ -1935,7 +1986,7 @@ class TopologyScenario:
 
 At the scale of the `{python} TopologyScenario.n_gpus_str`-GPU reference cluster, the four families range in cut capacity from `{python} TopologyScenario.fat_tree_tb_str` in the non-blocking fat-tree down to `{python} TopologyScenario.torus_tb_str` in a 3D torus, while an assumed interconnect cost per Gb/s of bisection bandwidth runs from `{python} TopologyScenario.torus_cost_usd_str`/Gb/s for the switchless torus to `{python} TopologyScenario.dragonfly_cost_usd_str`/Gb/s for the tapered dragonfly (@fig-network-topologies). The cheapest capacity is also the least capacity, which is the trade every topology decision prices. The dragonfly's assumed cost per Gb/s is the highest here because its savings come from replacing long optical runs and switch tiers at large scale, which @kim2008 reports for systems of at least 16,000 terminals; at `{python} TopologyScenario.n_gpus_str` GPUs it has few such runs to replace. The rail's `{python} TopologyScenario.rail_tb_str` applies to cross-rail traffic only, because same-rank traffic stays on its own rail. Radix, endpoint count, link speed, routing mechanisms, and equipment pricing all shift these trade-offs; the topology family alone dictates neither raw cross-sectional capacity nor total cost.
 
-::: {#fig-network-topologies fig-env="figure" fig-pos="htb" fig-cap="**An Illustrative Bandwidth-Cost Scenario for ML Network Topologies**: $\BisectionBandwidth$ (TB/s, horizontal axis) against assumed cost per Gb/s (vertical axis) for four topology configurations on a `{python} TopologyScenario.n_gpus_str`-GPU cluster: fat-tree (`{python} TopologyScenario.fat_tree_tb_str`, `{python} TopologyScenario.fat_tree_cost_usd_str`/Gb/s), dragonfly with tapered global links (`{python} TopologyScenario.dragonfly_tb_str`, `{python} TopologyScenario.dragonfly_cost_usd_str`), rail-optimized with a 2:1 bridging spine (`{python} TopologyScenario.rail_tb_str`, `{python} TopologyScenario.rail_cost_usd_str`), and a 3D torus (`{python} TopologyScenario.torus_tb_str`, `{python} TopologyScenario.torus_cost_usd_str`). The bandwidths follow from the stated structures at one link rate; the costs are scenario inputs that illustrate the comparison method rather than universal properties of each topology family." fig-alt="Illustrative scatter plot of four topology configurations, bisection bandwidth in TB/s on the horizontal axis and assumed cost per Gb/s on the vertical axis, each point labeled with its name and both values. A dashed line labeled price rises with capacity rises from the 3D torus (lowest bandwidth, lowest cost) through rail-optimized to the fat-tree (highest bandwidth), all three drawn as light markers. The dragonfly is a larger solid marker with a bold label, the highest cost per Gb/s, and a dotted vertical riser labeled above the trend connects it down to the dashed line."}
+::: {#fig-network-topologies fig-env="figure" fig-pos="htb" fig-cap="**An Illustrative Bandwidth-Cost Scenario for ML Network Topologies**: $\BisectionBandwidth$ (TB/s, horizontal axis) against assumed cost per Gb/s (vertical axis) for four topology configurations on a `{python} TopologyScenario.n_gpus_str`-GPU cluster: fat-tree (`{python} TopologyScenario.fat_tree_tb_str`, `{python} TopologyScenario.fat_tree_cost_usd_str`/Gb/s), dragonfly with tapered global links (`{python} TopologyScenario.dragonfly_tb_str`, `{python} TopologyScenario.dragonfly_cost_usd_str`), rail-optimized with a 2:1 bridging spine (`{python} TopologyScenario.rail_tb_str`, `{python} TopologyScenario.rail_cost_usd_str`), and a 3D torus (`{python} TopologyScenario.torus_tb_str`, `{python} TopologyScenario.torus_cost_usd_str`). The bandwidth estimates assume a common link rate, a particular torus shape, and a chosen degree of tapering for the dragonfly's global links; the costs are scenario inputs that illustrate the comparison method rather than universal properties of each topology family." fig-alt="Illustrative scatter plot of four topology configurations, bisection bandwidth in TB/s on the horizontal axis and assumed cost per Gb/s on the vertical axis, each point labeled with its name and both values. A dashed line labeled price rises with capacity rises from the 3D torus (lowest bandwidth, lowest cost) through rail-optimized to the fat-tree (highest bandwidth), all three drawn as light markers. The dragonfly is a larger solid marker with a bold label, the highest cost per Gb/s, and a dotted vertical riser labeled above the trend connects it down to the dashed line."}
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -2245,8 +2296,9 @@ class TransceiverDegradationRisk:
     check(n_total_links == 12288, f"Total links {n_total_links} outside expected range")
     check(n_total_transceivers == 24576, f"Total transceivers {n_total_transceivers} outside expected range")
     check(0.2 < p_any_degradation < 0.23, f"Degradation probability {p_any_degradation:.2f} outside expected range")
+    check(n_gpus > Systems.Clusters.Training_1K.total_accelerators, "Prose: larger than the reference cluster")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    n_gpus_str = fmt_int(n_gpus, commas=False)
+    n_gpus_str = fmt_int(n_gpus, commas=True)
     p_degrade_pct_str = fmt_percent(
         p_transceiver_degrade,
         precision=3,
@@ -2274,7 +2326,7 @@ class TransceiverDegradationRisk:
 **Math**:
 Assume an all-optical three-tier non-blocking fat-tree (three optical link tiers per GPU, with two transceivers per link) and independent transceiver-degradation events with the same per-device probability.
 
-1. **Total exposure**: `{python} TransceiverDegradationRisk.n_gpus_str` $\times$ `{python} TransceiverDegradationRisk.links_per_gpu_str` = `{python} TransceiverDegradationRisk.total_links_str` links $\times$ 2 transceivers per link = `{python} TransceiverDegradationRisk.total_transceivers_str` transceivers.
+1. **Total exposure**: `{python} TransceiverDegradationRisk.n_gpus_str` $\times$ `{python} TransceiverDegradationRisk.links_per_gpu_str` = `{python} TransceiverDegradationRisk.total_links_str` links. The transceiver count is `{python} TransceiverDegradationRisk.total_links_str` links $\times$ 2 transceivers per link = `{python} TransceiverDegradationRisk.total_transceivers_str` transceivers.
 2. **Probability of zero transceiver degradations**: `{python} TransceiverDegradationRisk.no_degradation_prob_math`.
 3. **Probability of at least one degradation**: `{python} TransceiverDegradationRisk.any_degradation_prob_math` (about `{python} TransceiverDegradationRisk.any_degradation_prob_pct_str`).
 
@@ -2350,6 +2402,12 @@ class IncastCascadeFigure:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # fig-alt (literal) says "GPU 1, 2, 3, and 256, with 252 more implied".
     check(n_senders == 256, "fig-alt text assumes 256 senders")
+    check(round(sender_bw.to(GB / second).magnitude) == 50, "Prose: each send at 50 GB/s")
+    check(round(buffer.to(MB).magnitude) == 32, "Prose: 32 MB buffer")
+    check(round(egress_port.to(Gbps).magnitude) == 400, "Prose: 400 Gb/s arrow")
+    check(round(offered.to(TB / second).magnitude, 1) == 12.8, "Prose: alt text offered 12.8 TB/s")
+    check(round(oversub) == 256, "Prose: 256 times oversubscribed")
+    check(round(egress_port.to(GB / second).magnitude) == 50, "Prose: egress, 50 GB/s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_senders_str = fmt_count(n_senders, commas=False)
@@ -2421,6 +2479,8 @@ class IncastBurst:
     # SuperPOD prose spells these counts as words; fail loudly if the registry moves them.
     check(int(gpus_per_node) == 8, "SuperPOD prose says eight H100 GPUs per node")
     check(su_per_ref_cluster == 4, "SuperPOD prose says four scalable units")
+    check(sender_bw == egress_port, "Prose: senders and egress run at same rate")
+    check(overflow < feedback_rtt, "Prose: buffer fills before feedback")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_senders_str = fmt_count(n_senders, commas=False)
@@ -2444,7 +2504,7 @@ class IncastBurst:
 
 ***Incast***\index{Incast!definition} is a many-to-one ML cluster traffic pattern in which a large number of senders simultaneously transmit data to a single receiver port. It concentrates line-rate traffic from multiple sources into a single switch queue, and it can overflow the buffer if the burst outlasts the available buffering and control response, even when the rest of the fabric is uncongested.
 
-1.  **Significance**: Flat aggregation, synchronized storage reads, or other fan-in phases can direct many senders toward one receiver. The deliberately worst-case scenario here assumes a RoCE fabric whose ports all run at `{python} IncastBurst.port_gbit_per_s_str`. In it, `{python} IncastBurst.n_senders_str` senders each transmit at `{python} IncastBurst.sender_bw_gb_per_s_str` toward one switch egress, producing `{python} IncastBurst.offered_tb_per_s_str` of offered load against a `{python} IncastBurst.port_gbit_per_s_str` port. A `{python} IncastBurst.buffer_mb_str` buffer then overflows in $\BufferOverflowTime \approx$ `{python} IncastBurst.overflow_us_str` under the stated assumptions, after which the switch either drops packets or, in a PFC deployment, pauses its upstream neighbors. The example is a stress bound, not the traffic matrix of a ring AllReduce.
+1.  **Significance**: Flat aggregation, synchronized storage reads, or other fan-in phases can direct many senders toward one receiver. The deliberately worst-case scenario here assumes a RoCE fabric whose ports all run at `{python} IncastBurst.port_gbit_per_s_str`. In it, `{python} IncastBurst.n_senders_str` senders each transmit at `{python} IncastBurst.sender_bw_gb_per_s_str` toward one switch egress, producing `{python} IncastBurst.offered_tb_per_s_str` of offered load against a `{python} IncastBurst.port_gbit_per_s_str` port. A `{python} IncastBurst.buffer_mb_str` buffer then fills in $\BufferOverflowTime \approx$ `{python} IncastBurst.overflow_us_str` if arrivals continue at that rate. To prevent packet loss, a switch using PFC must request a pause before the buffer fills and leave room for packets that arrive while the pause takes effect. The example is a stress bound, not the traffic matrix of a ring AllReduce.
 2.  **Distinction**: Unlike general congestion (which occurs on shared internal links when aggregate traffic exceeds link capacity), incast is an endpoint bottleneck. It occurs even if every internal spine and leaf link is completely uncongested, because the bottleneck is the single destination port, not the fabric interior.
 3.  **Common pitfall**: Incast is not necessarily rare or unpredictable. Training jobs create it on a schedule, whenever many GPUs read dataset shards from or write checkpoints to the same storage node, and in the aggregation step of a tree or hierarchical reduction, where several ranks send partial sums to one parent. A gradient ring is different; its point-to-point flows can still collide at a shared egress, but that is a hot spot rather than many-to-one incast. The severity depends on the collective algorithm, topology, routing, and oversubscription, so it must be measured and mitigated rather than treated as an edge case.
 
@@ -2510,6 +2570,7 @@ class NetworkFabricsClusterRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariants: the outputs restate registry bandwidths and their rounded ratio.
+    check(nvlink_perdir > ib_ndr, "Prose: NVLink exceeds external port")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Per-direction-vs-per-port cliff (honest 9x; 900-vs-50 would double-count to 18x)
@@ -2601,6 +2662,7 @@ class VirtualizationIdleCost:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_vfs == 8, "Prose spells the VF count as 'eight'")
     check(abs(ckpt_time.to(second).magnitude - 2) < 1e-9, "100 GB at 50 GB/s should take 2 s")
+    check(0 < training_share < 1, "Prose: positive shares for both training and other traffic")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     training_share_pct_str = fmt_percent(training_share, precision=0, commas=False, style="prose")
@@ -2647,7 +2709,7 @@ However, hardware-level isolation still needs explicit bandwidth policy. SR-IOV 
 
 ### Traffic isolation and quality of service {#sec-network-fabrics-qos}
 
-Per-VF rate caps bound what each tenant injects at the NIC, but traffic from different tenants still merges on the fabric's shared switch buffers and spine links. When the 175B model is midway through a gradient AllReduce and a neighboring job with a dedicated NIC initiates a `{python} VirtualizationIdleCost.ckpt_gb_str` checkpoint save, that burst occupies a `{python} IbNdrVirtualizationRecap.ib_ndr_gbit_per_s_str` port for `{python} VirtualizationIdleCost.ckpt_s_str` at full line rate. It can also claim a large share of the shared spine links for that interval, which stretches every AllReduce whose traffic crosses them. To prevent this noisy-neighbor effect inside the fabric, high-performance switches rely on **quality of service (QoS)**\index{Quality of service!definition} mechanisms that enforce fairness at the packet and queue level.
+Per-VF rate caps bound what each tenant injects at the NIC, but traffic from different tenants still merges on the fabric's shared switch buffers and spine links. When the 175B model is midway through a gradient AllReduce and a neighboring job with a dedicated NIC initiates a `{python} VirtualizationIdleCost.ckpt_gb_str` checkpoint save, that burst occupies a `{python} IbNdrVirtualizationRecap.ib_ndr_gbit_per_s_str` port for `{python} VirtualizationIdleCost.ckpt_s_str` at full line rate. It can also claim a large share of the shared spine links for that interval, which can delay an AllReduce that competes with the burst for bandwidth on those links. To prevent this noisy-neighbor effect inside the fabric, high-performance switches rely on **quality of service (QoS)**\index{Quality of service!definition} mechanisms that enforce fairness at the packet and queue level.
 
 InfiniBand isolates traffic through virtual lanes (VLs)\index{Virtual lane!traffic isolation}, which maintain separate credit and buffer state within a physical link across up to 16 virtual lanes (one of them reserved for subnet management) [@infiniband2000spec]. If a storage burst exhausts the credits of its own lane, a gradient lane with available credits can continue transmitting, even though both lanes still share link bandwidth and arbitration. Ethernet and RoCE fabrics achieve a similar separation through device-dependent **traffic class**\index{Traffic class!definition} mappings and queue policies. Within those mappings, **enhanced transmission selection**\index{Enhanced transmission selection!definition} allocates a share of link bandwidth to each traffic class, and switches may also partition buffer and forwarding resources into **network slices**\index{Network slice!definition}. Across both stacks, these mechanisms reduce interference only when classification, resource allocation, and scheduling agree along the entire path, because shared priorities or buffer pools can still couple tenants.
 
@@ -2703,6 +2765,7 @@ class SilentWaste:
     check(n_links == SerDesPowerBudget.n_links, "Degraded-link exposure uses the SerDes estimate's link count")
     check(waste_lo < waste_hi, "Low waste estimate must be below the high estimate")
     check(cost_hi < 100_000, "Silent waste should be tens of thousands of dollars, not millions")
+    check(slowdown_hi < bw_loss, "Prose: step slowdown smaller than bandwidth loss")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt_count(n_gpus, commas=True, label="GPU")
@@ -2718,7 +2781,7 @@ class SilentWaste:
     p_any_pct_str = fmt_percent(round(p_any_degraded, 2), precision=0, commas=False, style="prose")  # rounded to whole percent
 ```
 
-Network performance problems in ML clusters are insidious because they show up as **silent waste**\index{Silent waste!definition} rather than explicit failures. A degraded transceiver causing a `{python} SilentWaste.bw_loss_pct_str` reduction in effective bandwidth might slow each training iteration by only `{python} SilentWaste.slowdown_pct_range_str`. The slowdown is small because the lost bandwidth stretches only the exposed communication share of the step (the `{python} NonBlockingOversubscription.comm_pct_str` assumed in the oversubscription estimate, less whatever overlap hides), and stretches it by roughly the inverse of the bandwidth that remains. A drift that small is easily masked by the natural variance of checkpointing or data loading. Over a `{python} SilentWaste.run_days_str`-day training run on `{python} SilentWaste.n_gpus_str`, this invisible drag accumulates to roughly `{python} SilentWaste.waste_gpu_hours_range_str` wasted GPU-hours, burning about `{python} SilentWaste.waste_cost_range_str` at `{python} SilentWaste.gpu_hour_rate_usd_str` without triggering a single alarm.
+Network performance problems in ML clusters are insidious because they show up as **silent waste**\index{Silent waste!definition} rather than explicit failures. A degraded transceiver causing a `{python} SilentWaste.bw_loss_pct_str` reduction in effective bandwidth might slow each training iteration by only `{python} SilentWaste.slowdown_pct_range_str`. The scenario assumes this slowdown. For a fixed transfer, communication time scales roughly inversely with available bandwidth. Only exposed communication delays the step, and overlap can reduce its share below the `{python} NonBlockingOversubscription.comm_pct_str` assumed in the oversubscription estimate. A drift that small is easily masked by the natural variance of checkpointing or data loading. Over a `{python} SilentWaste.run_days_str`-day training run on `{python} SilentWaste.n_gpus_str`, this invisible drag accumulates to roughly `{python} SilentWaste.waste_gpu_hours_range_str` wasted GPU-hours, burning about `{python} SilentWaste.waste_cost_range_str` at `{python} SilentWaste.gpu_hour_rate_usd_str` without triggering a single alarm.
 
 Traditional IT monitoring tools like SNMP or ICMP ping measure connectivity, not the sustained throughput required by RDMA. Effective observability\index{Monitoring!network} requires a three-layer approach: **application monitoring**\index{Application monitoring!definition} (NCCL algorithmic bandwidth), **transport monitoring**\index{Transport monitoring!definition} (PFC pause frames, retransmission rates), and **physical monitoring**\index{Physical monitoring!definition} (FEC errors, signal attenuation) [@jeaugey2017nccl; @gangidi2024rdma]. The three layers retrace the five-level model from the top down. Application monitoring observes the collective that Level 5 integrates, transport monitoring observes the Level 2 recovery and Level 4 congestion machinery, and physical monitoring observes the Level 1 wire. Only by correlating signals across these layers can operators detect that a "slow training run" is caused by a single degraded cable in one rack.
 
@@ -2779,6 +2842,7 @@ class IbNdrMonitoringRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariants: the outputs restate a registry value without a derived claim.
+    check(Systems.Fabrics.InfiniBand_NDR.bandwidth == 2 * Systems.Fabrics.InfiniBand_HDR.bandwidth, "Prose: half the expected bandwidth")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ib_ndr_gbit_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_NDR.bandwidth, unit=Gbps, precision=0, commas=False)
@@ -2846,6 +2910,8 @@ class DebugSlowdownScenario:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.14 < slowdown < 0.15, "4.2 s to 4.8 s should be a ~14 percent slowdown")
+    check(util_after < util_before, "Prose: GPU utilization dropped")
+    check(round(100 * (1 - (degraded_bw / expected_bw).to_base_units().magnitude)) == 50, "Prose: 50 percent bandwidth drop")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     run_days_str = fmt(run_days, precision=0, commas=False)
@@ -2910,6 +2976,7 @@ class NextGenLinkDensity:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(port_ratio_val) == 4, "1.6T should equal four 400G ports")
     check(equivalent_1_6t_ports_val == 64, "102.4 Tb/s should equal 64 * 1.6T ports")
+    check(round(ETHERNET_400G_BW.to(Gbps).magnitude) == 400, "Prose: 400G port")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     xdr_port_gbit_per_s_str = fmt_bandwidth(Systems.Fabrics.InfiniBand_XDR.bandwidth, unit=Gbps, precision=0, commas=False)
@@ -2992,7 +3059,7 @@ class OpticalDividend:
 
 ::: {#nbk-network-fabrics-napkin-math-optical-dividend .callout-notebook title="The optical dividend"}
 
-**Problem**: How much optics power does a `{python} OpticalDividend.switch_capacity_tbit_per_s_str` switch save by moving from pluggable transceivers to co-packaged optics?
+**Problem**: How much optics power does a `{python} OpticalDividend.switch_capacity_tbit_per_s_str` switch with `{python} OpticalDividend.n_ports_str` ports save by moving from pluggable transceivers to co-packaged optics?
 
 **Math**:
 
@@ -3105,6 +3172,8 @@ class BandwidthFallacy:
     from mlsysim.fmt import check
 
     check(speedup_pct < 25, f"Speedup ({speedup_pct:.1f}%) too high; fallacy argument weakened.")
+    check(t_ndr < t_hdr, "Prose: NDR reduces latency")
+    check(scenario.bandwidths["NDR"] == 2 * scenario.bandwidths["HDR"], "Prose: doubling the link rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     from mlsysim.fmt import fmt, fmt_bandwidth, fmt_time
@@ -3151,6 +3220,7 @@ class BisectionWasteRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(waste_val == BisectionScaling.waste, "Fallacy recap must match the bisection-bottleneck notebook")
+    check(waste_val.to(USD).magnitude / MILLION > round(waste_val.to(USD).magnitude / MILLION, 1), "Prose: estimate exceeds displayed millions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     oversub_ratio_b_value_str = fmt(oversub_ratio_b, precision=0, commas=False)

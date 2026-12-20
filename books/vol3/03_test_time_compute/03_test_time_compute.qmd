@@ -290,6 +290,7 @@ class AllocationAxes:
     check(depth_time > feedback_time > breadth_time, "Scenario critical-path ordering")
     check(breadth_premium == (candidates - 1) * prompt, "Breadth premium is the re-read prompt")
     check(bill_ratio > 1 and path_ratio > 1, "Breadth buys path length with bill")
+    check(depth_cost < feedback_cost < breadth_cost, "Prose: feedback has the middle bill")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     prompt_str = fmt_int(prompt)
@@ -509,6 +510,51 @@ class CoverageVsSelection:
     check(cov_small > 0.95 and vote_small < 0.5 and vote_large < 0.65, "Prose contrasts near-complete coverage with sub-60% voting")
     check(vote_gain_after_knee < 0.01 < 0.05 < cov_gain_after_knee, "Prose says voting stalls after 256 samples while coverage keeps rising")
     check(repair_k_cov > 3 * repair_1, "Prose says repository-repair coverage more than triples")
+    check(abs(100 * _at(_maj_rows, _small_model, _dataset, 1, "coverage") - 27) <= 1, "Prose: 8B coverage near 27% at k=1")
+    check(abs(100 * cov_small - 98) <= 1, "Prose: 8B coverage near 98% at k=10000")
+    check(abs(100 * vote_small - 43) <= 1, "Prose: 8B vote ends near 43%")
+    check(
+        all(
+            a[1] < b[1]
+            for a, b in zip(
+                sorted((r["k"], r["coverage"]) for r in _maj_rows if r["model"] == "Llama-3-8B-Instruct" and r["dataset"] == "MATH"),
+                sorted((r["k"], r["coverage"]) for r in _maj_rows if r["model"] == "Llama-3-8B-Instruct" and r["dataset"] == "MATH")[1:],
+            )
+        ),
+        "Prose: 8B coverage rises at every plotted size",
+    )
+    check(
+        max(r["majority_vote_accuracy"] for r in _maj_rows if r["model"] == "Llama-3-8B-Instruct" and r["dataset"] == "MATH" and r["k"] > 256)
+        - _at(_maj_rows, _small_model, _dataset, k_knee, "majority_vote_accuracy")
+        < 0.01,
+        "Prose: 8B vote never gains a point past the knee",
+    )
+    check(abs(100 * _at(_maj_rows, _large_model, _dataset, 1, "coverage") - 48) <= 1, "Prose: 70B coverage near 48% at k=1")
+    check(abs(100 * _at(_maj_rows, _large_model, _dataset, 10000, "coverage") - 98) <= 1, "Prose: 70B coverage near 98% at k=10000")
+    check(abs(100 * vote_large - 60) <= 1, "Prose: 70B vote ends near 60%")
+    check(
+        all(
+            a[1] < b[1]
+            for a, b in zip(
+                sorted((r["k"], r["coverage"]) for r in _maj_rows if r["model"] == "Llama-3-70B-Instruct" and r["dataset"] == "MATH"),
+                sorted((r["k"], r["coverage"]) for r in _maj_rows if r["model"] == "Llama-3-70B-Instruct" and r["dataset"] == "MATH")[1:],
+            )
+        ),
+        "Prose: 70B coverage rises at every plotted size",
+    )
+    check(
+        max(r["majority_vote_accuracy"] for r in _maj_rows if r["model"] == "Llama-3-70B-Instruct" and r["dataset"] == "MATH" and r["k"] > 256)
+        - _at(_maj_rows, _large_model, _dataset, k_knee, "majority_vote_accuracy")
+        < 0.01,
+        "Prose: 70B vote never gains a point past the knee",
+    )
+    check(abs(100 * repair_1 - 16) <= 1, "Prose: repair starts near 16%")
+    check(round(100 * repair_k_cov) == 56, "Prose: repair ends at 56%")
+    check(max(r["k"] for r in _cov_rows if r["dataset"] == "SWE-bench Lite (all 300)") == repair_k == 250, "Prose: repair stops at k=250")
+    check(
+        max(r["k"] for r in _maj_rows if r["dataset"] == "MATH" and r["model"] in ("Llama-3-8B-Instruct", "Llama-3-70B-Instruct")) == k_max == 10_000,
+        "Prose: math chart ends at ten thousand samples",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     k_max_str, k_knee_str, repair_k_str = fmt_int(k_max), fmt_int(k_knee), fmt_int(repair_k)
@@ -630,6 +676,9 @@ class BestOfN:
     check(cost_ratio > 2, "Parallel pool costs over twice as much per success")
     check(abs(p_mix - p) < 1e-12, "Mixed workload has the same average rate")
     check(true_mix < naive_mix - 0.3, "Averaging p overstates mixed-workload pass@N")
+    check(pools == (1, 2, 4, 8), "Prose: four plotted pools double from one to eight")
+    check(tuple(round(100 * p_i) for p_i in reversed(pass_at)) == (94, 76, 51, 30), "Prose: rounded bar labels match the four probabilities")
+    check(p_hard == 0, "Prose: hard tasks cannot pass")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     p_pct_str = fmt_percent(p, precision=0, style="prose")
@@ -714,7 +763,7 @@ scorer input tokens, which grows quadratically with the number of steps $\Scored
 
 ### How base rates limit check precision {#sec-vol3-test-time-compute-check-precision}
 
-When only 5 percent of generated patches actually fix a bug, even a test suite that falsely passes just 2 percent of broken patches leaves nearly a third of all passing candidates defective. The reliability question for any check is what share of the candidates that pass it are genuinely valid. Call meeting the full task specification $\text{Valid}$ and receiving a positive check verdict $\text{PASS}$. Let $\ValidCandidateRate = \Pr(\text{Valid})$ be the base rate of valid candidates in the generator's output distribution, $\VerifierFalseAcceptanceRate = \Pr(\text{PASS}\mid\neg\text{Valid})$ the **false-acceptance rate**\index{False acceptance rate!definition}, and $\VerifierFalseRejectionRate = \Pr(\neg\text{PASS}\mid\text{Valid})$ the **false-rejection rate**\index{False rejection rate!definition}. Here "acceptance" means passing the internal verifier, not authorization to ship to production. The valid-candidate rate $\ValidCandidateRate$ is not the test-pass probability $\AttemptPassProbability$ used in pass@$\IndependentAttemptCount$: $\ValidCandidateRate$ is the chance of meeting the full task specification, whereas $\AttemptPassProbability$ is the chance of passing the stated tests. A perfect check makes the two coincide; an imperfect check separates them, and the precision formula below measures the gap.
+When only 5 percent of generated patches actually fix a bug, even a test suite that falsely passes just 2 percent of broken patches, and wrongly fails 10 percent of good ones, leaves nearly a third of all passing candidates defective. The reliability question for any check is what share of the candidates that pass it are genuinely valid. Call meeting the full task specification $\text{Valid}$ and receiving a positive check verdict $\text{PASS}$. Let $\ValidCandidateRate = \Pr(\text{Valid})$ be the base rate of valid candidates in the generator's output distribution, $\VerifierFalseAcceptanceRate = \Pr(\text{PASS}\mid\neg\text{Valid})$ the **false acceptance rate**\index{False acceptance rate!definition}, and $\VerifierFalseRejectionRate = \Pr(\neg\text{PASS}\mid\text{Valid})$ the **false rejection rate**\index{False rejection rate!definition}. Here "acceptance" means passing the internal verifier, not authorization to ship to production. The valid-candidate rate $\ValidCandidateRate$ is not the test-pass probability $\AttemptPassProbability$ used in pass@$\IndependentAttemptCount$: $\ValidCandidateRate$ is the chance of meeting the full task specification, whereas $\AttemptPassProbability$ is the chance of passing the stated tests. A perfect check makes the two coincide; an imperfect check separates them, and the precision formula below measures the gap.
 
 The total probability that a random candidate passes the verifier is $\VerifierPassProbability=\ValidCandidateRate(1-\VerifierFalseRejectionRate)+(1-\ValidCandidateRate)\,\VerifierFalseAcceptanceRate$. Applying the same Bayes' rule that gave the defect share among one checker's passing patches (@eq-vol3-fm-checker-posterior) gives the precision of positive verdicts:
 
@@ -826,6 +875,24 @@ class CheckYield:
     check(math.isclose(task_loss.to(USD).magnitude, (any_selection * conditional_loss).to(USD).magnitude), "task loss identity")
     check(precision < precision_half_fa < 1 and precision < precision_double_p < 1, "sensitivity ordering")
     check(loss_to_bill > 100, "loss to bill ratio > 100")
+    check(
+        (
+            Scenarios.SparseValidPoolHalvedFalseAccept.valid_rate,
+            Scenarios.SparseValidPoolHalvedFalseAccept.false_reject_rate,
+            Scenarios.SparseValidPoolHalvedFalseAccept.false_accept_rate,
+        )
+        == (p, eps_fr, eps_fa / 2),
+        "Prose: isolate HalvedFalseAccept against baseline rates",
+    )
+    check(
+        (
+            Scenarios.SparseValidPoolDoubledValidRate.valid_rate,
+            Scenarios.SparseValidPoolDoubledValidRate.false_reject_rate,
+            Scenarios.SparseValidPoolDoubledValidRate.false_accept_rate,
+        )
+        == (2 * p, eps_fr, eps_fa),
+        "Prose: isolate DoubledValidRate against baseline rates",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Human-Readable Outputs
@@ -907,6 +974,11 @@ class ArgmaxSelection:
     check(abs(result.expected_max[1]) < 1e-6, "Mean of one standard normal is zero")
     check(0 < shift_small < shift_large < asym_large, "Selected error grows with N, below the asymptote")
     check(0 < gap_present < 1, "Probability bounds")
+    check(gap_rate < 0.05, "Prose: single draws miss the loophole more than 95% of the time")
+    check(
+        tuple(round(x, 2) for x in map(result.expected_max.get, (4, 16, 64), (0, 0, 0))) == (1.03, 1.77, 2.34),
+        "Prose: exercise Gaussian maxima match at the three named sizes",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_small_str = fmt_int(n_small)
@@ -1085,7 +1157,7 @@ Suppose the repair agent holds several partial candidates at once, some freshly 
 
 Decoding a candidate patch to full length after its first line already rests on a broken premise wastes every remaining token on that branch, yet checking after every short segment stalls generation behind a scorer. Search structures trade those two costs by choosing when to check and discard partial candidates. Flat sampling waits until the end: in best-of-$\CandidatePoolSize$, the runtime dispatches up to $\CandidatePoolSize$ independent generation calls and runs its selector only after all of them finish. Because the calls do not depend on one another, free serving capacity turns directly into lower latency through batching, provided the cluster can run all $\CandidatePoolSize$ streams without slowing per-token decoding, at the price of decoding every flawed branch to completion.
 
-**Beam search**\index{Beam search!definition}[^fn-beam-search-harpy] moves that check inside the generation loop. The runtime keeps a frontier of at most $\BeamWidth$ partial candidates (the beam width). At each step it generates a fixed number of extensions per retained candidate, scores the extended prefixes, and keeps only the top $\BeamWidth$ survivors for the next step. If fewer than $\BeamWidth$ survive a check, only those survivors advance, and the root starts as a single prompt. Step scores can combine model log-probabilities, a learned process scorer, or a deterministic check. While $\BeamWidth$ caps the survivors carried between stages, peak memory during expansion must hold $\BeamWidth$ times the branching factor in active extensions along with their KV caches, scores, and parent pointers.
+**Beam search**\index{Beam search!definition}[^fn-beam-search-harpy] moves that check inside the generation loop. The runtime keeps a frontier of at most $\BeamWidth$ partial candidates (the beam width). At each step it generates a fixed number of extensions per retained candidate, scores the extended prefixes, and keeps only the top $\BeamWidth$ survivors for the next step. If fewer than $\BeamWidth$ survive a check, only those survivors advance, and the root starts as a single prompt. Step scores can combine model log-probabilities, a learned process scorer, or a deterministic check. While $\BeamWidth$ caps the survivors carried between stages, a full beam produces $\BeamWidth$ times the branching factor extensions. Peak memory depends on how many KV caches, scores, and parent pointers remain live.
 
 Pruning at each step trades generation tokens for scoring work and bets on the accuracy of the step scorer. If a noisy step score drops a prefix that would have led to a working patch, a fixed-width beam search never visits that branch again unless backtracking is added. Conversely, killing a broken prefix early saves all the tokens and final test runs its completion would have cost. Step pruning pays off when scoring costs less than the avoided downstream generation and the step check rarely rejects valid prefixes.
 
@@ -1105,7 +1177,7 @@ Once that downward walk expands a new partial candidate, a process scorer or ste
 
 The three structures differ in where they prune (@fig-vol3-search-topologies). Best-of-$\CandidatePoolSize$ waits until all candidates finish, beam search prunes at every step boundary, and tree search expands one favored leaf at a time while updating visit counts and mean values along its path.
 
-::: {#fig-vol3-search-topologies data-explore="original-v3-search-topologies" data-explore-key="vol3:fig-vol3-search-topologies" fig-env="figure" fig-pos="htb" fig-cap="**Where Each Search Structure Prunes**: Best-of-$\CandidatePoolSize$ generates complete candidates independently and discards all but the selected one only at the end. Beam search generates the beam width times the extensions per candidate at each step, scores them, and keeps the beam width. Tree search expands the leaf its selection rule favors, evaluates it, and updates visit counts and value estimates along the path to the root. The drawings show structure only; the pool size, beam width, and depth are illustrative." fig-alt="Three panels of node diagrams. Best-of-N: a prompt node branches into four chains of three generated nodes each; past a dashed line labeled select, one final node is marked selected and three are marked pruned. Beam: a prompt node branches into two nodes, each of which generates two children; a dashed line labeled score, keep 2 marks two children pruned, the two survivors each generate two more, and a second dashed line labeled keep 2 marks two retained and two pruned. Tree search: an uneven tree in which one path from the prompt is drawn bold and ends at a new leaf labeled evaluated V, with a note that the bold path updates N sub visit, the visit count, and Q; other nodes are drawn dashed as not yet expanded. A legend identifies prompt, generated, retained or selected, generated then pruned, and not yet expanded nodes."}
+::: {#fig-vol3-search-topologies data-explore="original-v3-search-topologies" data-explore-key="vol3:fig-vol3-search-topologies" fig-env="figure" fig-pos="htb" fig-cap="**Where Each Search Structure Prunes**: Best-of-$\CandidatePoolSize$ generates complete candidates independently and discards all but the selected one only at the end. Beam search generates a fixed number of extensions per retained candidate at each step, scores them, and keeps at most the beam width. Tree search expands the leaf its selection rule favors, evaluates it, and updates visit counts and value estimates along the path to the root. The drawings show structure only; the pool size, beam width, and depth are illustrative." fig-alt="Three panels of node diagrams. Best-of-N: a prompt node branches into four chains of three generated nodes each; past a dashed line labeled select, one final node is marked selected and three are marked pruned. Beam: a prompt node branches into two nodes, each of which generates two children; a dashed line labeled score, keep 2 marks two children pruned, the two survivors each generate two more, and a second dashed line labeled keep 2 marks two retained and two pruned. Tree search: an uneven tree in which one path from the prompt is drawn bold and ends at a new leaf labeled evaluated V, with a note that the bold path updates N sub visit, the visit count, and Q; other nodes are drawn dashed as not yet expanded. A legend identifies prompt, generated, retained or selected, generated then pruned, and not yet expanded nodes."}
 ![](images/svg/search_topologies_comparison.svg)
 :::
 
@@ -1165,6 +1237,10 @@ class PrunedTree:
     check(p_prune < critical_prune, "Rejection rate is below the subcritical threshold")
     check(pruned_generated < unpruned_generated, "Pruning reduces generated nodes")
     check(generated_saving > p_prune, "Node saving exceeds the per-child rejection rate")
+    check(depth == 3, "Prose: worked tree spans three steps")
+    check(unpruned_generated == 155, "Prose: full tree generates 155 nodes")
+    check(round(100 * p_prune) == 68, "Prose: reference cut rounds to 68%")
+    check(round(pruned_generated, 1) == 25.8, "Prose: pruned count rounds to 25.8")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     wide_b_str = fmt_int(wide_b)
@@ -1488,6 +1564,10 @@ class StrategyComparison:
     check(max(b_input, prompt + revision_input) <= input_ceiling, "input within ceiling")
     check(max(b_output, rounds * output) <= output_ceiling, "output within ceiling")
     check(a_bill_per_pass < c_bill_per_pass < b_bill_per_pass, "cost ordering")
+    check(max_rounds == 3, "Prose: requested duration covers exactly three rounds")
+    check(a_pass < c_pass < b_pass, "Prose: feedback pass rate strictly between single and parallel")
+    check(c_bill_per_pass <= 1.25 * a_bill_per_pass, "Prose: feedback premium per pass stays within 25%")
+    check(2 * c_cost < b_cost, "Prose: feedback costs less than half of parallel per task")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     prompt_str = fmt_int(prompt)
@@ -1531,7 +1611,7 @@ A deliberation policy that allows `{python} StrategyComparison.max_rounds_str` f
 
 ::: {#nbk-03-strategy-comparison .callout-notebook title="Three policies, one deadline"}
 
-**Scenario**: Consider an automated software repair workload with a development regression suite that returns diagnostics to the search policy. An initial candidate passes the suite with hypothetical probability $\AttemptPassProbability$ = `{python} StrategyComparison.initial_pass_pct_str`, and repeated attempts on the same task draw candidates independently. A task records a stage pass when the policy returns a patch that passes this suite. Each policy runs under the same permissions and resource ceilings: at most `{python} StrategyComparison.input_ceiling_str` input tokens, `{python} StrategyComparison.output_ceiling_str` generated tokens, and `{python} StrategyComparison.check_ceiling_str` test runs, with up to `{python} StrategyComparison.concurrency_str` parallel workers and a hard `{python} StrategyComparison.deadline_str` deadline.
+**Scenario**: Consider an automated software repair workload with a development regression suite that returns diagnostics to the search policy. An initial candidate passes the suite with hypothetical probability $\AttemptPassProbability$ = `{python} StrategyComparison.initial_pass_pct_str`, and parallel attempts on the same task draw candidates independently. A task records a stage pass when the policy returns a patch that passes this suite. Each policy runs under the same permissions and resource ceilings: at most `{python} StrategyComparison.input_ceiling_str` input tokens, `{python} StrategyComparison.output_ceiling_str` generated tokens, and `{python} StrategyComparison.check_ceiling_str` test runs, with up to `{python} StrategyComparison.concurrency_str` parallel workers and a hard `{python} StrategyComparison.deadline_str` deadline.
 
 Each initial request sends `{python} StrategyComparison.prompt_str` prompt tokens, each candidate generates `{python} StrategyComparison.output_str` tokens, and running the test suite takes `{python} StrategyComparison.check_time_str`. Using the illustrative `{python} StrategyComparison.token_time_str` per-token decode time from @sec-vol3-foundation-model-per-call-work-estimate, assume that concurrent streams keep the same per-token rate and that tests run on dedicated workers without contention (omitting prefill, queueing, network transfer, and filtering overhead). Token prices are `{python} StrategyComparison.price_in_usd_str` per million prompt tokens and `{python} StrategyComparison.price_out_usd_str` per million output tokens, with no prefix-cache discount.
 

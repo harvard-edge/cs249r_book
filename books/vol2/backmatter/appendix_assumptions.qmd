@@ -91,6 +91,26 @@ class FleetQuickCalc:
     check(fail_per_day > 1, "Should see multiple failures per day")
     check(allreduce_time > 1 * second, "AllReduce should take multiple seconds")
     check(carbon_ratio > 30, "Poland/Quebec ratio should be large")
+    check(n_gpus_large == 100_000, "Prose: Mega tier is 100,000 GPUs")
+    check(fail_large_per_day / HOURS_PER_DAY >= 2, "Prose: Mega averages at least two GPU failures hourly")
+    check(
+        round(model_params_b) * round(bf16_bytes) == round(grad_q.to(GB).magnitude), "Prose: Displayed billions times byte width equals displayed GB"
+    )
+    check(
+        round(n_gpus_carbon * round(tdp.to(watt).magnitude) * round(pue, 2) / 10**6, 2) == round(facility_power_q.to(MW).magnitude, 2),
+        "Prose: Printed TDP and PUE reproduce MW",
+    )
+    check(
+        round(
+            (round(facility_power_q.to(MW).magnitude, 2) * MW * hours_per_month * round(carbon_quebec.to(gram / kWh).magnitude) * (gram / kWh))
+            .to(metric_ton)
+            .magnitude,
+            1,
+        )
+        == round(co2_quebec.magnitude, 1),
+        "Prose: Printed grid factor reproduces Quebec tons",
+    )
+    check(n_gpus_carbon == 10_000, "Prose: Facility run uses the ten thousand GPU baseline of line 814")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_small_str = fmt_count(n_gpus_small, label="GPU")
@@ -143,7 +163,7 @@ At fleet scale, failure becomes a continuous background process rather than an e
 How long does one AllReduce of the gradients of a `{python} FleetQuickCalc.model_b_str` model take?
 
 **Variables**:
-Use BF16 parameters and InfiniBand NDR with a nominal byte rate of `{python} FleetQuickCalc.ib_bw_gb_per_s_str` per port.
+Use BF16 parameters and gradients, and InfiniBand NDR links with a nominal byte rate of `{python} FleetQuickCalc.ib_bw_gb_per_s_str` per port.
 
 **Math**:
 The gradient payload is `{python} FleetQuickCalc.model_params_b_value_str` $\times 10^9 \times$ `{python} FleetQuickCalc.bf16_bytes_value_str` bytes = `{python} FleetQuickCalc.grad_gb_str`. The ring AllReduce napkin estimate is 2 $\times$ `{python} FleetQuickCalc.grad_gb_str`/`{python} FleetQuickCalc.ib_bw_gb_per_s_str` $\approx$ `{python} FleetQuickCalc.allreduce_s_str`.
@@ -202,6 +222,7 @@ class H100Recap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the outputs restate registry values.
+    check(round(Hardware.Cloud.H100.memory.capacity.to(GiB).magnitude) == 80, "Prose: H100 nameplate reads 80 GB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp16_tflop_per_s_str = fmt_flop_rate(Hardware.Cloud.H100.compute.peak_flops, unit=TFLOP / second, precision=0, commas=False)
@@ -264,6 +285,9 @@ class ArchetypeARecap:
     )
     check(ckpt_bpp == (BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE).to(byte).magnitude, "Resumable checkpoint must omit gradients")
     check(num_gpus == gpus_per_node * num_nodes, "Reference cluster must be nodes x accelerators per node")
+    check(round(params_q.to(param).magnitude / BILLION) == 175, "Prose: Reference model rounds to 175 billion parameters")
+    check(num_gpus == 1024, "Prose: Reference allocation has 1024 GPUs")
+    check(scenario.system.node.accelerator == Hardware.Cloud.H100, "Prose: Reference nodes use H100 accelerators")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(params_q, scale="B", precision=0, commas=False)
@@ -327,6 +351,27 @@ class ClusterConstants:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the outputs restate registry values.
+    check(Systems.Clusters.Research_256.total_accelerators == 256, "Prose: Research_256 matches the printed GPU tier")
+    check(Systems.Clusters.Production_2K.total_accelerators == 2048, "Prose: Production_2K matches the printed GPU tier")
+    check(Systems.Clusters.Frontier_8K.total_accelerators == 8192, "Prose: Frontier_8K matches the printed GPU tier")
+    check(Systems.Clusters.Mega_100K.total_accelerators == 100000, "Prose: Mega_100K matches the printed GPU tier")
+    check(Systems.Nodes.DGX_H100.accelerators_per_node == 8, "Prose: DGX has eight accelerators")
+    check(
+        Systems.Reliability.Gpu.mttf_hours / Systems.Clusters.Research_256.total_accelerators >= 2 * HOURS_PER_DAY,
+        "Prose: Research GPU interval spans multiple days",
+    )
+    check(
+        all(
+            count % Systems.Nodes.DGX_H100.accelerators_per_node == 0
+            for count in (
+                Systems.Clusters.Research_256.total_accelerators,
+                Systems.Clusters.Production_2K.total_accelerators,
+                Systems.Clusters.Frontier_8K.total_accelerators,
+                Systems.Clusters.Mega_100K.total_accelerators,
+            )
+        ),
+        "Prose: All four allocations fill whole DGX nodes without truncation",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     research_256_total_gpus_str, research_256_total_gpus_unit_str = _fmt_plain(Systems.Clusters.Research_256.total_accelerators, "GPUs")
@@ -417,9 +462,30 @@ class NetworkConstants:
         GB / second
     )
     wan_latency = (wan_example_distance / SPEED_OF_LIGHT_FIBER_KM_S).to(ms)
+    # Node-boundary latency cliff: multi-hop InfiniBand NDR fabric transit against the in-node links.
+    ib_over_pcie_latency = (Systems.Fabrics.InfiniBand_NDR.latency / Hardware.Tech.Interconnect.PCIeGen5.latency).to("").magnitude
+    ib_over_nvlink_latency = (Systems.Fabrics.InfiniBand_NDR.latency / Hardware.Tech.Interconnect.NVLink.latency).to("").magnitude
+    roce_over_nvlink_latency = (Systems.Fabrics.RoCE_400G.latency / Hardware.Tech.Interconnect.NVLink.latency).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No invariant asserted: the outputs restate registry values.
+    check(
+        1 < ib_over_pcie_latency < ib_over_nvlink_latency < roce_over_nvlink_latency, "Prose orders the latency cliff PCIe < NVLink < RoCE multiples"
+    )
+    check(
+        all(
+            100 <= bw.to(GB / second).magnitude < 1000
+            for bw in (Hardware.Cloud.V100.nvlink.bandwidth, Hardware.Cloud.A100.nvlink.bandwidth, Hardware.Cloud.H100.nvlink.bandwidth)
+        ),
+        "Prose: Aggregate NVLink rates are in the hundreds of GB/s",
+    )
+    check(5 <= nvlink_h100_ndr_ratio.to("").magnitude <= 20, "Prose: H100 one-way rate is within a factor of two of ten NDR ports")
+    check(Systems.Fabrics.Ethernet_400G.bandwidth.to(Gbps).magnitude == 400, "Prose: Nominal 400 GbE line rate")
+    check(Systems.Fabrics.Ethernet_800G.bandwidth.to(Gbps).magnitude == 800, "Prose: Nominal 800 GbE line rate")
+    check(Systems.Fabrics.RoCE_100G.bandwidth.to(Gbps).magnitude == 100, "Prose: Nominal 100 GbE line rate")
+    check(
+        wan_latency >= 100 * max(Systems.Fabrics.InfiniBand_NDR.latency, Systems.Fabrics.RoCE_400G.latency, Systems.Fabrics.Ethernet_100G.latency),
+        "Prose: WAN floor exceeds data center paths by at least two decades",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_v100_bw_str = fmt_val(Hardware.Cloud.V100.nvlink.bandwidth)
@@ -452,6 +518,8 @@ class NetworkConstants:
     LATENCY_INFINIBAND_unit_str = fmt_unit(Systems.Fabrics.InfiniBand_NDR.latency.to('ns'))
     nvlink_pcie_ratio_range_mult_str = fmt_multiple_range(round(nvlink_pcie_ratio_min), round(nvlink_pcie_ratio_max), precision=(0, 0), commas=False)
     nvlink_h100_ndr_ratio_mult_str = fmt_multiple(nvlink_h100_ndr_ratio.to("").magnitude, precision=0, commas=False)
+    ib_latency_cliff_range_mult_str = fmt_multiple_range(round(ib_over_pcie_latency), round(ib_over_nvlink_latency), precision=(0, 0), commas=False)
+    roce_over_nvlink_latency_mult_str = fmt_multiple(round(roce_over_nvlink_latency), precision=0, commas=False)
     wan_example_km_str = fmt_length(wan_example_distance, unit=km, precision=0)
     wan_fiber_speed_km_per_s_str = fmt_velocity(SPEED_OF_LIGHT_FIBER_KM_S, unit=km / second, precision=0, commas=True)
     wan_latency_ms_str = fmt_time(wan_latency, ms, precision=0, commas=False)
@@ -480,7 +548,7 @@ Splitting a single transformer layer across eight GPUs inside a server requires 
 
 ### Inter-node interconnects {.unnumbered}
 
-Once data crosses the node boundary, bandwidth drops by an order of magnitude and latency increases by 5--10$\times$. This cliff shapes every decision about parallelism strategy. Operations that require frequent, fine-grained communication (tensor parallelism) stay within the node, while operations with coarser communication patterns (data parallelism, pipeline parallelism) span nodes. To accommodate the different conventions used across chapters, @tbl-fleet-inter-node catalogs single-port, per-direction link rates in byte-rate form for each fabric and, for InfiniBand HDR and NDR, in bit-rate form as well.
+From one-way H100 NVLink to a single NDR port, bandwidth drops by about an order of magnitude, and crossing the InfiniBand NDR fabric (multi-hop transit through leaf and spine switches) costs `{python} NetworkConstants.ib_latency_cliff_range_mult_str` the latency of the PCIe and NVLink paths inside the node, while crossing a RoCE fabric costs `{python} NetworkConstants.roce_over_nvlink_latency_mult_str` the NVLink latency. This cliff shapes every decision about parallelism strategy. Operations that require frequent, fine-grained communication (tensor parallelism) stay within the node, while operations with coarser communication patterns (data parallelism, pipeline parallelism) span nodes. To accommodate the different conventions used across chapters, @tbl-fleet-inter-node catalogs single-port, per-direction link rates in byte-rate form for each fabric and, for InfiniBand HDR and NDR, in bit-rate form as well.
 
 | **Assumption**                                  |                            **Value**                             |                             **Unit**                            |
 |:------------------------------------------------|:----------------------------------------------------------------:|:---------------------------------------------------------------:|
@@ -562,6 +630,22 @@ class ReliabilityConstants:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the outputs restate registry values.
+    check(10_000 <= Systems.Reliability.Gpu.mttf_hours < 100_000, "Prose: GPU lifetime is in the ten-thousands of hours")
+    check(Systems.Nodes.DGX_H100.accelerators_per_node == 8, "Prose: Eight GPUs per server")
+    check(Systems.Nodes.DGX_H100.nics_per_node == 8, "Prose: Eight NICs per server")
+    check(
+        min(Systems.Reliability.Gpu.mttf_hours, Systems.Reliability.Nic.mttf_hours) >= 2 * 365 * HOURS_PER_DAY,
+        "Prose: GPU and NIC mean lifetimes span at least two years",
+    )
+    check(2 <= node_mttf_hours / 1000 < 10, "Prose: Thousand-node interruption interval is several single-digit hours")
+    check(
+        Systems.Clusters.Training_10K.count * Systems.Nodes.DGX_H100.accelerators_per_node == 10_000,
+        "Prose: Rail calculation spans ten thousand GPUs",
+    )
+    check(Scenarios.FullSystemFailures10K.n_devices == 10_000, "Prose: Shared-path comparison uses the same ten thousand GPUs")
+    check(len(Scenarios.FullSystemFailures10K.component_mttf) == 4, "Prose: Comparison has four subsystem classes")
+    check(Systems.Nodes.DGX_H100.nics_per_node == Systems.Nodes.DGX_H100.accelerators_per_node, "Prose: Each rail GPU has its own NIC")
+    check(Systems.Nodes.DGX_H100.series_psus == 0, "Prose: No power supply contributes a series failure term")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpu_mttf_hours_str, gpu_mttf_hours_unit_str = _fmt_plain(Systems.Reliability.Gpu.mttf_hours, "hours")
@@ -674,6 +758,14 @@ class CommModelConstants:
         Systems.SwitchFabric.AlphaNdr < Systems.Fabrics.InfiniBand_NDR.latency,
         "Single-hop collective launch α must remain below multi-hop end-to-end cluster transit",
     )
+    check(Systems.Fabrics.InfiniBand_NDR.bandwidth.to(Gbps).magnitude == 400, "Prose: NDR nominal rate is 400 gigabits per second")
+    check(hdr_alpha_lo_us < hdr_alpha_hi_us, "Prose: Displayed HDR endpoints form an ascending interval")
+    check(roce_alpha_lo_us < roce_alpha_hi_us, "Prose: Displayed RoCE endpoints form an ascending interval")
+    check(
+        Systems.Fabrics.Ethernet_100G.latency_us > max(ib_ndr_alpha_us, hdr_alpha_hi_us, roce_alpha_hi_us, Systems.Fabrics.InfiniBand_NDR.latency_us),
+        "Prose: TCP is slower than the listed RDMA paths",
+    )
+    check(Literature.Communication.RingAllreduceFactor == 2, "Prose: Ring traffic tends to twice the payload")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     IB_NDR_LATENCY_US_str, IB_NDR_LATENCY_US_unit_str = _fmt_plain(ib_ndr_alpha_us, "μs")
@@ -710,7 +802,7 @@ A small control message or fine-grained collective pays a per-message software a
 | RoCE nominal bandwidth ($\LinkBandwidth$)                 |   `{python} CommModelConstants.roce_100g_bw_gb_per_s_value_str`    |    `{python} CommModelConstants.roce_100g_bw_gb_per_s_unit_str`   |
 | TCP startup latency ($\MessageStartupLatency$)            |          `{python} CommModelConstants.TCP_LATENCY_US_str`          |       `{python} CommModelConstants.TCP_LATENCY_US_unit_str`       |
 
-: **Communication Model Parameters**: $\MessageStartupLatency$ (startup) and $\LinkBandwidth$ (bandwidth) from fabric specifications and measured cluster studies [@infiniband2000spec; @jiang2024megascale]. The model assumes the link sustains its nominal rate in each direction. Every RDMA $\MessageStartupLatency$ is an effective single-hop adjacent-rank launch latency (RDMA NIC, one switch hop, and communication-library software stack), following the convention of @tbl-interconnect-parameters. For InfiniBand NDR, the collective models use a single-hop startup of `{python} CommModelConstants.ib_ndr_alpha_str`. End-to-end transit across the leaf-spine fabric takes `{python} CommModelConstants.ib_ndr_multihop_str` for NDR (@tbl-fleet-inter-node). The TCP row reuses the end-to-end kernel TCP/IP figure, for which no separate single-hop value is tabulated, so kernel TCP/IP is at most roughly `{python} CommModelConstants.tcp_ndr_latency_ratio_mult_str` slower than this single-hop NDR launch latency (versus roughly `{python} CommModelConstants.tcp_multihop_ndr_ratio_mult_str` slower end-to-end across a multi-hop fabric in @tbl-fleet-latency-hierarchy), explaining why RDMA fabrics dominate synchronous training. {#tbl-fleet-alpha-beta}
+: **Communication Model Parameters**: $\MessageStartupLatency$ (startup) and $\LinkBandwidth$ (bandwidth) from fabric specifications and measured cluster studies [@infiniband2000spec; @jiang2024megascale]. The model assumes the link sustains its nominal rate in each direction. Every RDMA $\MessageStartupLatency$ is an effective single-hop adjacent-rank launch latency (RDMA NIC, one switch hop, and communication-library software stack), following the convention of @tbl-interconnect-parameters. For InfiniBand NDR, the collective models use a single-hop startup of `{python} CommModelConstants.ib_ndr_alpha_str`. End-to-end transit across the leaf-spine fabric takes `{python} CommModelConstants.ib_ndr_multihop_str` for NDR (@tbl-fleet-inter-node). The TCP row reuses the end-to-end kernel TCP/IP figure, for which no separate single-hop value is tabulated, so the assumed kernel TCP/IP latency is roughly `{python} CommModelConstants.tcp_ndr_latency_ratio_mult_str` the single-hop NDR launch latency (versus roughly `{python} CommModelConstants.tcp_multihop_ndr_ratio_mult_str` the NDR latency end-to-end across a multi-hop fabric in @tbl-fleet-latency-hierarchy), explaining why RDMA fabrics dominate synchronous training. {#tbl-fleet-alpha-beta}
 
 ### AllReduce cost model {.unnumbered}
 
@@ -765,6 +857,35 @@ class SustainabilityConstants:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(wue_air_cooled == Infrastructure.WUE_AIR_COOLED, "Air-cooled WUE must match Infrastructure.WUE_AIR_COOLED (0.5 L/kWh)")
     check(wue_liquid < wue_air_cooled < wue_evaporative, "WUE tiers must strictly increase: liquid < air-cooled < evaporative")
+    check(Systems.Clusters.Training_10K.total_accelerators == 10_000, "Prose: Facility example uses ten thousand accelerators")
+    check(tenk_h100_it_power * (Infrastructure.FacilityCooling.Legacy.pue - 1) >= 2 * MW, "Prose: 2023 industry-average example adds multiple MW")
+    check(
+        Infrastructure.FacilityCooling.LiquidCooled.pue
+        < min(Infrastructure.FacilityCooling.BestAir.pue, Infrastructure.FacilityCooling.Typical.pue, Infrastructure.FacilityCooling.Legacy.pue),
+        "Prose: Liquid PUE is the unique minimum",
+    )
+    check(
+        Infrastructure.FacilityCooling.Legacy.pue > Infrastructure.FacilityCooling.LiquidCooled.pue,
+        "Prose: 2023 facility draws more than liquid cooling",
+    )
+    check(
+        Infrastructure.Grids.Norway.carbon_intensity_g_kwh
+        < Infrastructure.Grids.Quebec.carbon_intensity_g_kwh
+        < Infrastructure.Grids.France.carbon_intensity_g_kwh
+        < Infrastructure.Grids.EU_Avg.carbon_intensity_g_kwh
+        < Infrastructure.Grids.US_Avg.carbon_intensity_g_kwh
+        < Infrastructure.Grids.Poland.carbon_intensity_g_kwh,
+        "Prose: All six grid rows rise from Norway through Poland",
+    )
+    check(
+        min(Infrastructure.Racks.AI_Standard.power_kw, Infrastructure.Racks.AI_High.power_kw) >= 2 * Infrastructure.Racks.Traditional.power_kw,
+        "Prose: Both AI racks draw at least twice conventional power",
+    )
+    check(
+        min(Infrastructure.Racks.AI_Standard.power_kw, Infrastructure.Racks.AI_High.power_kw) > Infrastructure.AIR_COOLING_LIMIT_KW,
+        "Prose: Both AI examples exceed air capacity",
+    )
+    check(Infrastructure.Racks.AI_Standard.power_kw < Infrastructure.Racks.AI_High.power_kw, "Prose: High density exceeds typical AI rack power")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pue_liquid_cooled_str, pue_liquid_cooled_unit_str = _fmt_plain(Infrastructure.FacilityCooling.LiquidCooled.pue, "(ratio)")
@@ -968,6 +1089,17 @@ class CapacityConstants:
     check(abs(_shared_5_sum - 0.40) < 1e-9, "Shared-fleet 5-term overhead budget must sum to 40 percent")
     check(abs(_dedicated_goodput - 0.82) < 1e-9, "Dedicated-cluster out-of-step runtime goodput must equal 82 percent")
     check(abs(_shared_goodput - 0.65) < 1e-9, "Shared-fleet out-of-step runtime goodput must equal 65 percent")
+    check(0 < Literature.Training.MfuLow < Literature.Training.MfuHigh < 1, "Prose: Training utilization rises from low to high below peak")
+    check(
+        0
+        < ReferenceStats.TrainingScaleProfiles.Eff8192Gpu
+        <= min(ReferenceStats.TrainingScaleProfiles.Eff256Gpu, ReferenceStats.TrainingScaleProfiles.Eff1024Gpu)
+        <= max(ReferenceStats.TrainingScaleProfiles.Eff256Gpu, ReferenceStats.TrainingScaleProfiles.Eff1024Gpu)
+        <= ReferenceStats.TrainingScaleProfiles.Eff32Gpu
+        < 1,
+        "Prose: Scaling losses span all rows with extrema at 8192 and 32 GPUs",
+    )
+    check(Systems.Clusters.Frontier_8K.total_accelerators == 8192, "Prose: Effective count uses the 8192 GPU efficiency tier")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     mfu_training_low_str, mfu_training_low_unit_str = _fmt_plain(Literature.Training.MfuLow, "(fraction)")
@@ -1012,7 +1144,7 @@ class CapacityConstants:
 
 ## Capacity Planning Assumptions {#sec-appdx-fleet-capacity-planning}
 
-Multiplying a cluster's GPU count by the H100's datasheet peak FLOP/s overstates delivered training throughput by roughly `{python} CapacityConstants.peak_overstate_range_mult_str` across the MFU and scaling tiers below, because single-device kernel inefficiency, multi-node communication stalls, and out-of-step operational downtime each take a cut. The capacity-planning assumptions\index{Assumptions!capacity planning} quantify the fraction of peak hardware performance that real workloads sustain on one device (MFU), how efficiently that performance scales as more machines are added (scaling efficiency), and what share of wall time is lost to operational pauses. Because these factors compound across the fleet, the planning equation is multiplicative:
+Multiplying a dedicated cluster's GPU count by the H100's datasheet peak FLOP/s overstates delivered training throughput by roughly `{python} CapacityConstants.peak_overstate_range_mult_str` across the MFU and scaling tiers below, because single-device kernel inefficiency, multi-node communication stalls, and out-of-step operational downtime each take a cut. The capacity-planning assumptions\index{Assumptions!capacity planning} quantify the fraction of peak hardware performance that real workloads sustain on one device (MFU), how efficiently that performance scales as more machines are added (scaling efficiency), and what share of wall time is lost to operational pauses. Because these factors compound across the fleet, the planning equation is multiplicative:
 
 $$ \EffectiveFleetThroughput = \DeviceCount\PeakRate \times \ModelFlopsUtilization \times \ScalingEfficiency \times (1 - \OperationalOverheadFraction) $$
 
@@ -1097,6 +1229,15 @@ class UnitConstants:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the factors are pint unit definitions.
+    check(
+        tuple((1 * u).to(byte).magnitude for u in (KB, MB, GB, TB, PB)) == tuple(1000**i for i in range(1, 6)),
+        "Prose: All data aliases use powers of one thousand",
+    )
+    check(
+        round(Systems.Fabrics.InfiniBand_NDR.bandwidth.to(Gbps).magnitude)
+        == 8 * round(Systems.Fabrics.InfiniBand_NDR.bandwidth.to(GB / second).magnitude),
+        "Prose: Whole-number NDR displays preserve the eightfold conversion",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     byte_factor_str, byte_base_str = _fmt_unit_identity("byte")
@@ -1193,6 +1334,16 @@ class AssumptionsSummaryRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No invariant asserted: the outputs restate registry values.
+    check(
+        Systems.Clusters.Frontier_8K.total_accelerators * HOURS_PER_DAY / Systems.Reliability.Gpu.mttf_hours > 1,
+        "Prose: Frontier averages more than one GPU failure per day",
+    )
+    check(round(Systems.Fabrics.Ethernet_100G.latency_us / ib_ndr_alpha_us) > 1, "Prose: Rounded TCP multiple shows an NDR advantage")
+    check(
+        round(Infrastructure.Grids.Poland.carbon_intensity_g_kwh / Infrastructure.Grids.Norway.carbon_intensity_g_kwh) > 1,
+        "Prose: Rounded Poland to Norway multiple shows a difference",
+    )
+    check(Systems.Clusters.Frontier_8K.total_accelerators == 8192, "Prose: Recap fleet matches the 8192 GPU scaling profile")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     frontier_8k_gpus_str = fmt_count(Systems.Clusters.Frontier_8K.total_accelerators)
@@ -1240,4 +1391,4 @@ The reference tables in this appendix mix H100 datasheet ceilings, empirical fai
 
 ## Summary {.unnumbered}
 
-Fleet-scale back-of-envelope estimates stay comparable across chapters only when they draw from a single shared assumption sheet. Every napkin-math calculation in this book that uses a shared fleet constant traces to a row in the reference tables of this appendix, and @tbl-fleet-assumption-provenance-catalog records whether that row comes from a datasheet, a fleet study, an MLSysIM model, an illustrative rate, or a book convention. Reliability rows set the failure clock, with failure already a steady-state condition at the `{python} AssumptionsSummaryRecap.frontier_8k_gpus_str`-GPU tier (@sec-appdx-reliability-foundations models it in depth). Communication rows decide whether synchronous training is viable, and the startup-latency gap of up to `{python} AssumptionsSummaryRecap.tcp_ndr_latency_ratio_mult_str` between single-hop InfiniBand NDR and kernel TCP explains why training clusters favor RDMA fabrics. Sustainability rows expose location as a lever, since grid carbon intensity differs by `{python} AssumptionsSummaryRecap.carbon_low_high_ratio_mult_str` between Norway and Poland. Capacity rows bridge peak hardware to useful throughput. At `{python} AssumptionsSummaryRecap.frontier_8k_gpus_str` GPUs, about `{python} AssumptionsSummaryRecap.scaling_eff_8192_pct_str` of ideal scaling is realized for the reference job at a fixed batch, and the four dedicated-cluster overhead categories consume about `{python} AssumptionsSummaryRecap.overhead_total_pct_str` of wall time (before shared-fleet scheduler preemption). When a deployment differs in fabric, region, MFU, or cluster size, substitute its values and re-evaluate the corresponding formulas.
+Fleet-scale back-of-envelope estimates stay comparable across chapters only when they draw from a single shared assumption sheet. Every napkin-math calculation in this book that uses a shared fleet constant traces to a row in the reference tables of this appendix, and @tbl-fleet-assumption-provenance-catalog records whether that row comes from a datasheet, a fleet study, an MLSysIM model, an illustrative rate, or a book convention. Reliability rows set the failure clock, with failure already a steady-state condition at the `{python} AssumptionsSummaryRecap.frontier_8k_gpus_str`-GPU tier (@sec-appdx-reliability-foundations models it in depth). Communication rows decide whether synchronous training is viable, and the roughly `{python} AssumptionsSummaryRecap.tcp_ndr_latency_ratio_mult_str` gap between end-to-end kernel TCP latency and single-hop InfiniBand NDR startup latency explains why training clusters favor RDMA fabrics. Sustainability rows expose location as a lever, since grid carbon intensity differs by `{python} AssumptionsSummaryRecap.carbon_low_high_ratio_mult_str` between Norway and Poland. Capacity rows bridge peak hardware to useful throughput. At `{python} AssumptionsSummaryRecap.frontier_8k_gpus_str` GPUs, about `{python} AssumptionsSummaryRecap.scaling_eff_8192_pct_str` of ideal scaling is realized for the reference job at a fixed batch, and the four dedicated-cluster overhead categories consume about `{python} AssumptionsSummaryRecap.overhead_total_pct_str` of wall time (before shared-fleet scheduler preemption). When a deployment differs in fabric, region, MFU, or cluster size, substitute its values and re-evaluate the corresponding formulas.
