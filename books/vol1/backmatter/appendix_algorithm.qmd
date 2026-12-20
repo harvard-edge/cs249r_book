@@ -203,7 +203,7 @@ The saving holds only at low density. Each stored nonzero carries its index, so 
 
 ### Operation cost reference {#sec-appdx-algorithm-foundations-computational-complexity-cheat-sheet-0c6c}
 
-Each common layer type reduces to the GEMMs and elementwise operations above, so its parameter count and forward-pass FLOPs follow from its shapes (@tbl-tensor-op-ref). Given layer dimensions and input shapes, the formulas give first-order estimates of model size and compute before hardware is provisioned. The attention row is the one to watch. Sequence length contributes an $\SequenceLength^2$ term, while hidden dimension contributes $\HiddenDimension^2$ projection work, so long-context models can shift the dominant cost without changing the parameter count.
+Each common layer type reduces to matrix multiplications and elementwise operations (such as activations and normalization), so its parameter count and forward-pass FLOPs follow from its shapes (@tbl-tensor-op-ref). Given layer dimensions and input shapes, the formulas give first-order estimates of model size and compute before hardware is provisioned. The attention row is the one to watch. Sequence length contributes an $\SequenceLength^2$ term, while hidden dimension contributes $\HiddenDimension^2$ projection work, so long-context models can shift the dominant cost without changing the parameter count.
 
 ```{=latex}
 \begingroup
@@ -227,7 +227,7 @@ The formulas in @tbl-tensor-op-ref specify *what* each layer computes and how ma
 
 ## Tensor Programming Primitives {#sec-appdx-algorithm-foundations-tensor-programming-primitives-1400}
 
-*Tensor programming* answers that question as the abstraction layer that translates linear algebra into array manipulations on hardware. When its flat-memory representation is misunderstood, code fails in three characteristic ways: a shape mismatch crashes the run, a transposed tensor loses contiguity and runs at a small fraction of peak throughput, or an unintended broadcast silently allocates gigabytes of memory.
+*Tensor programming* is the abstraction layer that translates linear algebra into array manipulations on hardware. When its flat-memory representation is misunderstood, code fails in three characteristic ways: a shape mismatch crashes the run, a transposed tensor loses contiguity and runs at a small fraction of peak throughput, or an unintended broadcast silently allocates gigabytes of memory.
 
 ### Shapes, strides, and memory layout {#sec-appdx-algorithm-foundations-shapes-strides-1aea}
 
@@ -241,7 +241,7 @@ A common optimization pattern is to materialize a transposed tensor once before 
 
 ### Broadcasting {#sec-appdx-algorithm-foundations-broadcasting-ec16}
 
-Zero-copy stride manipulation also powers **broadcasting**\index{Broadcasting!definition}, the rule that lets arithmetic operators combine tensors of different shapes without materializing duplicate copies of the smaller input. Frameworks compare dimensions from right to left and treat two dimensions as compatible when they are equal or when one of them is 1. A singleton dimension is then stretched virtually by setting its stride to zero. Yet an unintended singleton alignment, such as adding a $(\BatchSize, 1)$ column vector of predictions to a $(\BatchSize,)$ row vector of targets, silently allocates a $(\BatchSize, \BatchSize)$ output matrix that can exhaust memory or corrupt a loss calculation.
+Zero-copy stride manipulation also powers **broadcasting**\index{Broadcasting!definition}, the rule that lets arithmetic operators combine tensors of different shapes without materializing duplicate copies of the smaller input. Frameworks align shapes of different rank by padding the shorter shape on the left with leading ones, then compare dimensions from right to left and treat two dimensions as compatible when they are equal or when one of them is 1. A singleton dimension is then stretched virtually by setting its stride to zero. Yet an unintended singleton alignment, such as adding a $(\BatchSize, 1)$ column vector of predictions to a one-dimensional $(\BatchSize,)$ vector of targets (padded on the left to $(1, \BatchSize)$), silently allocates a $(\BatchSize, \BatchSize)$ output matrix that can exhaust memory or corrupt a loss calculation.
 
 Adding a $(3, 1)$ column tensor ($\BroadcastColumnTensor$) to a $(1, 4)$ row tensor ($\BroadcastRowTensor$) expands both virtually across their complementary singleton dimensions and generates a $(3, 4)$ matrix of pairwise sums $\BroadcastColumnElement_i + \BroadcastRowElement_j$ (@fig-broadcasting-rules). Dashed cell boundaries mark result elements whose operands are read through stride-0 views, so neither input is copied. Only the $(3, 4)$ output is allocated, and hardware repeatedly accesses identical input buffer addresses.
 
@@ -251,7 +251,7 @@ Adding a $(3, 1)$ column tensor ($\BroadcastColumnTensor$) to a $(1, 4)$ row ten
 
 Consider a concrete case: tensor A has shape `(32, 1, 64)` and tensor B has shape `(1, 128, 64)`. Comparing dimensions right to left, 64 matches 64, then 1 stretches to 128, then 1 stretches to 32, yielding result shape `(32, 128, 64)`. Writing out the expanded shape before running catches silent logic bugs that accidentally allocate a large tensor (for example, a `(Batch, Batch)` matrix instead of an element-wise `(Batch)` vector).
 
-Shapes, strides, and broadcasting govern how tensors flow through a model's forward pass. Training adds a second requirement, computing how much each parameter contributed to the error. Backpropagation meets that requirement and imposes the memory costs quantified in the training-memory decomposition below.
+Shapes, strides, and broadcasting govern how tensors flow through a model's forward pass. Training adds a second requirement, computing how much each parameter contributed to the error. Backpropagation meets that requirement, and @sec-appdx-algorithm-foundations-true-cost-training-memory-e54e quantifies the memory costs it imposes.
 
 ## Mechanics of Learning {#sec-appdx-algorithm-foundations-mechanics-learning-24f6}
 
@@ -670,9 +670,7 @@ class LogSumExp:
 
 **Setup**: A three-class classifier outputs logits $\LogitVector=$ `{python} LogSumExp.z_math`.
 
-**Without the trick (naive softmax)**:
-$$\text{
-`{python} LogSumExp.naive_exp0_math`, `{python} LogSumExp.naive_exp1_math`, `{python} LogSumExp.naive_exp2_math`}$$
+**Without the trick (naive softmax)**: `{python} LogSumExp.naive_exp0_math`, `{python} LogSumExp.naive_exp1_math`, `{python} LogSumExp.naive_exp2_math`
 
 These numbers are representable in FP64 but overflow FP32 (max $\approx 3.4 \times 10^{38}$). With FP16 (max $\approx 65{,}504$), even $e^{12}$ overflows. Raw logits rarely reach magnitude 100, but large intermediate values do arise (for example, unscaled attention scores or overconfident outputs). Because FP16 and BF16 are the standard training precisions, a naive softmax risks overflow often enough that the stable form is used by default.
 
@@ -694,7 +692,7 @@ Softmax: `{python} LogSumExp.sm_math`
 
 ## Derivations {#sec-appdx-algorithm-foundations-derivations-4b1d}
 
-The earlier sections used three results that the chapters rely on without proof: that reverse-mode differentiation costs a small constant multiple of a forward pass rather than scaling with parameter count, that tiled attention can normalize across blocks without materializing an $\SequenceLength \times \SequenceLength$ matrix in HBM, and that a fixed training compute budget splits predictably between model parameters and dataset tokens. Each derivation below proves one of those bounds and states its systems consequence.
+The book's chapters rely on three algorithmic bounds without proof: that reverse-mode differentiation costs a small constant multiple of a forward pass rather than scaling with parameter count, that tiled attention can normalize across blocks without materializing an $\SequenceLength \times \SequenceLength$ matrix in HBM, and that a fixed training compute budget splits predictably between model parameters and dataset tokens. Earlier sections of this appendix drew on the first two. Each derivation below proves one of the three bounds and states its systems consequence.
 
 ### Cost of reverse-mode differentiation {#sec-appdx-algorithm-baur-strassen}
 
@@ -910,7 +908,7 @@ Total HBM accesses comprise two components. The first is key and value reads, wh
 
 Because $\KvTileCount=\lceil \SequenceLength/\KvTileSize\rceil=\AsymptoticTightBound(\SequenceLength\AttentionHeadDimension/\SramCapacity)$, the total is
 $$ \text{HBM}_{\text{Flash}} = \AsymptoticTightBound\left(\SequenceLength\AttentionHeadDimension + \SequenceLength\AttentionHeadDimension \KvTileCount\right) = \AsymptoticTightBound\left(\SequenceLength\AttentionHeadDimension + \frac{\SequenceLength^2 \AttentionHeadDimension^2}{\SramCapacity}\right) = \AsymptoticTightBound\left(\frac{\SequenceLength^2 \AttentionHeadDimension^2}{\SramCapacity}\right), $$
-where the final equality follows for $\AttentionHeadDimension \leq \SramCapacity\leq \SequenceLength\AttentionHeadDimension$.
+where the final equality follows for $\AttentionHeadDimension \leq \SramCapacity\leq \SequenceLength\AttentionHeadDimension$. For fixed head dimension and SRAM capacity, the repeated tile reads still make HBM traffic grow quadratically with sequence length.
 
 The bound counts communication rather than arithmetic. FlashAttention still evaluates the same dense score blocks and may recompute intermediate quantities during backpropagation; its advantage comes from keeping those intermediates out of HBM.
 
@@ -1173,7 +1171,7 @@ The difference between @kaplan2020scaling and @hoffmann2022chinchilla shows how 
 
 :::
 
-Together, the three derivations bound the algorithmic costs that govern training at scale: reverse-mode differentiation keeps gradient compute within a small constant factor of the forward pass, tiled online softmax avoids storing the full attention score matrix in HBM, and constrained loss minimization balances parameter count against training tokens for a fixed FLOP budget. For fixed head dimension and SRAM capacity, the repeated tile reads still make HBM traffic grow quadratically with sequence length.
+Together, the three derivations bound the algorithmic costs that govern training at scale. Reverse-mode differentiation keeps gradient compute within a small constant factor of the forward pass, tiled online softmax avoids storing the full attention score matrix in HBM, and constrained loss minimization balances parameter count against training tokens for a fixed FLOP budget.
 
 ## Summary {.unnumbered}
 
