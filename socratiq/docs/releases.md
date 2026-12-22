@@ -66,6 +66,9 @@ npm run test:gateway
 python3 -m unittest discover -s tests -p 'test_deploy*.py'
 ```
 
+The deployment tests read the workflow files and need PyYAML
+(`python3 -m pip install PyYAML`).
+
 Run the version command once per intended release. Omit it when checking an
 already versioned candidate. Review and commit the source, tests, package files
 and generated artifacts in `books/shared/assets/scripts/socratiq/` and
