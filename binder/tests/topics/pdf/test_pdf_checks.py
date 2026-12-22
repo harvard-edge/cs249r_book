@@ -194,6 +194,11 @@ def test_text_too_close_to_a_table(tmp_path, text, last_rule, crowded):
     assert all(each.severity == "warning" for each in found)
 
 
+def test_the_axis_of_a_plot_is_not_prose(tmp_path):
+    axis = "Mon 20 Tue 21 Wed 22 Thu 23 Fri 24 Sat 25 Sun 26"
+    assert not list(table_spacing.find(_pdf(tmp_path, axis, at=212, rules=(120, 150, 200))))
+
+
 def test_two_lines_are_not_a_table(tmp_path):
     assert not list(table_spacing.find(_pdf(tmp_path, PROSE, at=212, rules=(120, 200))))
 

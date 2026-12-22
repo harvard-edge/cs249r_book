@@ -130,7 +130,9 @@ def _reads_like_prose(text: str) -> bool:
         return True
     words = re.findall(r"[A-Za-z][A-Za-z0-9_-]*", text)
     digits = sum(char.isdigit() for char in text)
-    return len(words) >= 7 and digits <= len(text) * 0.35 and bool(re.search(r"[a-z]", text))
+    # A sentence has words in lowercase. An axis such as "Mon 20 Tue 21 Wed 22" does not.
+    has_lowercase_word = any(word[0].islower() for word in words)
+    return len(words) >= 7 and digits <= len(text) * 0.35 and has_lowercase_word
 
 
 def _is_table_row(line: Strip, bottom: Strip, rules: Sequence[Strip]) -> bool:
