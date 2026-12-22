@@ -47,9 +47,14 @@ CASES = {
     "glued times": ("prose-leaks", "Size 128$\\times$32.\n", [(1, "math-closer-digit")]),
     "escape in a caption": (
         "prose-leaks", '![](a){fig-cap="a\\, b"}\n', [(1, "caption-attr-escape")]),
+    "value after math": (
+        "prose-leaks",
+        "Off by $\\pm$`{python} n`.\n",
+        [(1, "math-closer-before-inline-ref")],
+    ),
     "no leaks": (
         "prose-leaks",
-        'CO~2~, $a~b$, $128 \\times 32$, `a~b`\n![](a){fig-cap="a\\\\, b"}\n```\na~b\n```\n',
+        'CO~2~, $a~b$, $128 \\times 32$, `a~b` $`{python} n`$ $\\pm$ `{python} n`\n![](a){fig-cap="a\\\\, b"}\n```\na~b\n```\n',
         [],
     ),
     # list-spacing
@@ -66,8 +71,8 @@ CASES = {
     # div-fences
     "text after a fence": (
         "div-fences",
-        "::: note\n:::: note\n",
-        [(1, "malformed_div_fence_3"), (2, "malformed_div_fence_4")],
+        "::: note\n:::: note\n::::: note\n",
+        [(n, f"malformed_div_fence_{min(n + 2, 4)}") for n in (1, 2, 3)],
     ),
     "good fences": ("div-fences", ":::: {.a}\n::: {.b}\n:::\n::::\n```\n::: note\n```\n", []),
     # callouts
@@ -150,6 +155,13 @@ CASES = {
     "plain value": ("raw-tex-inline-value", "`{python} n` \\mbox{a}\n", []),
     # dropcaps
     "opens with a reference": ("dropcaps", CHAPTER + "@fig-a shows.\n", [(5, "dropcap_crossref")]),
+    "opens with a capitalized reference": (
+        "dropcaps", CHAPTER + "@Fig-a shows.\n", [(5, "dropcap_crossref")]),
+    "opens with a reference after a nested div": (
+        "dropcaps",
+        CHAPTER + ":::: {.a}\n::: {.b}\n:::\n::::\n@Fig-a shows.\n",
+        [(9, "dropcap_crossref")],
+    ),
     "opens with a link": ("dropcaps", CHAPTER + "[a](b) is.\n", [(5, "dropcap_link")]),
     "opens with code": ("dropcaps", CHAPTER + "`a` is.\n", [(5, "dropcap_inline")]),
     "opens with a word": (

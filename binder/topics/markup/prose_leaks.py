@@ -29,8 +29,9 @@ _VALUE = "\x01"  # stands for an inline {python} value
 def find(page: Page) -> Iterator[Finding]:
     """Report each leak outside code."""
     text = page.text
-    prose = _blank(_INLINE_CODE, _blank(_CODE_BLOCK, text))
-    for number, line in enumerate(prose.split("\n"), 1):
+    outside_blocks = _blank(_CODE_BLOCK, text)
+    prose = _blank(_INLINE_CODE, outside_blocks)
+    for number, line in enumerate(outside_blocks.split("\n"), 1):
         for _ in range(_closers_before_a_value(line)):
             yield Finding(
                 number,
@@ -71,7 +72,8 @@ def _blank(pattern: re.Pattern[str], text: str) -> str:
 
 def _closers_before_a_value(line: str) -> int:
     """Count the ``$`` signs that close math directly before an inline value."""
-    line = _INLINE_PYTHON.sub(_VALUE, line).replace("\\$", "  ").replace("$$", "  ")
+    line = _blank(_INLINE_CODE, _INLINE_PYTHON.sub(_VALUE, line))
+    line = line.replace("\\$", "  ").replace("$$", "  ")
     pieces = line.split("$")
     return sum(piece.startswith(_VALUE) for piece in pieces[2::2])
 
