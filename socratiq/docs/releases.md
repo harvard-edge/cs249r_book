@@ -41,8 +41,9 @@ anchor. If SocratiQ went first, it would save progress for sections that the
 new book then removes.
 
 This order needs a live reader that works on the new pages. Check out the
-branch with the new book, before it reaches `main`, and run the commands from
-the repository root.
+branch with the new book, before it reaches `main`. Install Quarto and the
+test tools (`cd socratiq && npm ci && npx playwright install chromium`), then
+run the commands from the repository root.
 
 1. Download the live reader and run the self-check test against it:
 
@@ -55,24 +56,25 @@ the repository root.
    The first release is an exception. The live build of November 24, 2026 has
    no graded self-checks, so every chapter fails with a timeout waiting for
    `.sq-overview`. Any other failure is a real problem. Build the new book and
-   copy the live reader over `reader.js` in the rendered output, not in
-   `books/shared`. Then check that a chapter has no console errors, the tutor
-   opens and the answers unfold.
-2. List the tracked sections that the new book drops or moves. The latest
-   deployment message for each volume names the commit that is live:
+   replace `reader.js` and `study.js` in the rendered output, not in
+   `books/shared`, with the live files. Serve that folder with
+   `python3 -m http.server`, since `quarto preview` would render it again.
+   Then check that a chapter has no console errors, the tutor opens and the
+   answers unfold.
+2. List the published sections that the new book drops or moves:
 
    ```sh
-   git fetch origin gh-pages
-   git log -1 --format=%s origin/gh-pages -- vol1/index.html
-   python3 socratiq/scripts/dropped_sections.py vol1=COMMIT vol2=COMMIT
+   git fetch origin gh-pages:refs/remotes/origin/gh-pages
+   python3 socratiq/scripts/dropped_sections.py vol1 vol2
    ```
 
-   Include every volume you publish. Progress saved for a listed section no
+   Name every volume you publish. Progress saved for a listed section no
    longer matches. Restore an anchor that was renamed by accident, commit it
    and check again.
-3. Prepare SocratiQ up to the last step before going live: version, tests,
-   preview on `dev`, merge to `main`, and an approver who is available. The
-   sections below describe each step.
+3. Merge the new book into `dev`, so that the tests and the preview use it.
+   Then prepare SocratiQ up to the last step before going live: version,
+   tests, preview on `dev`, merge to `main`, and an approver who is available.
+   The sections below describe each step.
 4. Publish the book and check a chapter in each volume.
 5. Publish SocratiQ. Only now announce features that the new guides describe.
 
