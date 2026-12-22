@@ -40,7 +40,7 @@ function Pandoc(doc)
   -- The name stands in for a computed value and keeps choices distinct.
   doc = doc:walk({Code = function(code)
     local name = code.text:match("^{python} (.+)")
-    if name then return pandoc.Str((name:gsub("[^%w]", ""))) end
+    if name then return pandoc.Str((name:gsub("[^%w]", string.byte))) end
   end})
   local kept = pandoc.Blocks{}
   for _, block in ipairs(doc.blocks) do
@@ -77,7 +77,7 @@ const chapters = [...volumes.keys()].flatMap(volume => catalog(volume).map(({pat
   const file = path.slice(1).replace(/\.html$/, '.qmd');
   const source = readFileSync(join(books, file), 'utf8');
   return {volume, path, file, source, mentions: source.match(/\.quiz(?![\w-])/g)?.length ?? 0};
-})).filter(({mentions}) => mentions);
+})).filter(({source}) => /\.(quiz|answer)(?![\w-])/.test(source));
 
 let project, browser;
 before(async () => {
@@ -131,6 +131,7 @@ async function answerAll() {
     button.click();
   };
   const report = {};
+  let opened;
   for (const section of document.querySelectorAll('section.level2[id^="sec-"]')) {
     const items = [...section.querySelectorAll('.quiz-item')];
     if (!items.length) continue;
@@ -141,7 +142,8 @@ async function answerAll() {
       // Questions start in a closed callout that counts the attempts.
       const callout = item.closest('details.callout-quiz-question');
       if (!callout?.querySelector('summary .sq-check-progress')) { report[section.id].push('no callout'); continue; }
-      if (item === items[0] && callout.open) { report[section.id].push('callout starts open'); continue; }
+      if (callout !== opened && callout.open) { report[section.id].push('callout starts open'); continue; }
+      opened = callout;
       const summary = callout.querySelector('summary');
       if (!visible(summary)) { report[section.id].push('callout cannot be opened'); continue; }
       if (!callout.open) summary.click();
@@ -154,14 +156,18 @@ async function answerAll() {
       if (reveal.open) { report[section.id].push('answer starts open'); continue; }
       const shown = item.cloneNode(true);
       shown.querySelectorAll('details.quiz-reveal, .sq-check').forEach(part => part.remove());
-      const question = {prompt: shown.textContent, explanation: reveal.textContent};
+      const solution = reveal.cloneNode(true);
+      solution.querySelector('summary').remove();
+      const question = {prompt: shown.textContent, summary: reveal.querySelector('summary').textContent, explanation: solution.textContent};
       const outcome = [];
       const choices = item.querySelectorAll('input[type=radio]').length;
       for (let i = 0; i < choices; i++) {
         item.querySelectorAll('input[type=radio]')[i].click();
         press(controls, 'Check answer');
-        const label = item.querySelectorAll('input[type=radio]')[i].closest('li, label').textContent;
-        outcome.push([label, await settled(controls, Boolean)]);
+        const choice = item.querySelectorAll('input[type=radio]')[i].closest('li');
+        // The answer names a letter, so the choices must show letters.
+        if (choice.parentElement.type.toLowerCase() !== 'a') throw new Error('Choices without letters: ' + choice.textContent);
+        outcome.push([choice.textContent, await settled(controls, Boolean)]);
         press(controls, 'Try again');
         await settled(controls, result => !result);
       }
@@ -171,6 +177,8 @@ async function answerAll() {
         press(controls, 'I recalled it');
         outcome.push(['', await settled(controls, result => result === 'practice')]);
       }
+      if (!reveal.open) reveal.querySelector('summary').click();
+      if (!visible(reveal.querySelector('.quiz-reveal-body'))) { report[section.id].push('answer cannot be read'); continue; }
       report[section.id].push({...question, outcome});
     }
   }
@@ -181,8 +189,8 @@ test('the volumes contain self-checks', () => {
   assert.ok(chapters.length, 'No chapter has a question; has the markup changed?');
 });
 
-// Smart quotes and math delimiters differ between the source and the page.
-const letters = text => text.replace(/[^\p{L}\p{N}]/gu, '');
+// Spacing and math delimiters differ between the source and the page.
+const letters = text => text.replace(/[\s\\()]/g, '');
 
 for (const {volume, path, file, mentions} of chapters) {
   test(`${file}: ${mentions} questions`, async t => {
@@ -211,6 +219,7 @@ for (const {volume, path, file, mentions} of chapters) {
     await page.goto(site + path);
     await page.waitForSelector('.sq-overview');
     const report = await page.evaluate(answerAll);
+    assert.deepEqual(Object.keys(report), sections.map(({id}) => id), 'The page has questions in other sections');
     for (const {id, questions} of sections) {
       // Only the authored letter may be graded as correct.
       const expected = questions.map(({type, answer, choices}) => type === 'mcq'
@@ -220,7 +229,8 @@ for (const {volume, path, file, mentions} of chapters) {
       assert.deepEqual(actual, expected, `${file}#${id}`);
       questions.forEach(({type, answer, prompt, explanation}, i) => {
         const found = report[id][i];
-        const opening = 'Answer' + (type === 'mcq' ? `The correct answer is ${answer}.` : '');
+        const opening = type === 'mcq' ? `The correct answer is ${answer}.` : '';
+        assert.equal(found.summary.trim(), 'Answer', `${file}#${id}: question ${i + 1}`);
         assert.equal(letters(found.prompt), letters(prompt), `${file}#${id}: question ${i + 1}`);
         assert.equal(letters(found.explanation), letters(opening + explanation), `${file}#${id}: answer ${i + 1}`);
       });
