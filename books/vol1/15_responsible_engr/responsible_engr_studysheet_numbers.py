@@ -7,6 +7,7 @@ Inputs the sheet chooses for its own examples and questions are marked ASSUMED.
 import math
 from pathlib import Path
 
+from mlsysim.fmt import check
 from mlsysim import Hardware, Infrastructure
 from mlsysim.engine.scenarios import Scenarios
 
@@ -102,6 +103,8 @@ def numbers() -> dict:
              qonesampled=f"{q1_launch * q1_sampled ** q1_k:.1f}")
 
     # ---- Q2 (ASSUMED 36 million requests a day; the chapter's service time, prices, cycles and carbon factor)
+    check(tco.training_cut == 0.5, "The training reduction must halve the workload.")
+    n["qtwohalf"], n["qtwohalving"] = {0.5: ("half", "halving")}[tco.training_cut]
     requests = 36e6
     hours_day = requests * tco.service_time.to("hour").magnitude
     inf_hours = hours_day * tco.service_days

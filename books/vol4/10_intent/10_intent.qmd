@@ -147,7 +147,7 @@ class IntentLeaseArchetypes:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Evidence horizons, mug intent lapse, latch contact
     # Mug on the conveyor: untracked and tracked target-evidence horizons. Both
-    # horizons charge the 3 mm initial error against the 15 mm tolerance. The
+    # horizons charge the initial error against the grasp tolerance. The
     # untracked root is Ch9's invalidation law T_inv = (E_max - E_0)/r
     # (@eq-mem-linear-horizon); the tracked one is sqrt(2 (r_tol - e_0) / a_slip),
     # shared with Ch3.
@@ -206,19 +206,20 @@ class IntentLeaseArchetypes:
     t_occ_block = occupancy.aisle_span_horizon
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # Canon values quoted in the prose
+    # Timing claims and static figure labels
     check(5 < windows_per_inference < 6, "Prose: One inference outlasts the evidence window more than five times over")
-    check(abs(tau_ev_untracked.magnitude - 60.0) < 1e-6, "Untracked mug horizon is 60 ms")
-    check(abs(tau_ev_tracked.magnitude - 219.09) < 5e-3, "Tracked mug horizon is 219 ms")
+    check(abs(tau_ev_untracked.magnitude - 60.0) < 1e-6, "fig10_lease_dynamics_tradeoff.svg draws an untracked horizon of 60 ms")
+    check(abs(tau_ev_tracked.magnitude - 219.09) < 5e-3, "margin_dynamic_reachability_shortfall_envelope.svg draws a tracked horizon of 219 ms")
     check(abs(grasp_error_budget.magnitude - 12.0) < 1e-6, "Mug error budget is 12 mm")
-    check(abs(err_stalled_untracked.magnitude - 43.0) < 1e-6, "Stalled untracked target sits 43 mm off")
-    check(abs(err_stalled_tracked.magnitude - 13.0) < 1e-6, "Stalled tracked target sits 13 mm off")
-    check(abs(t_arm_onset_after_expiry.magnitude - 22.0) < 1e-6, "Arm stop onset within 22 ms of intent expiry")
+    check(err_stalled_tracked < AISLE.grasp_tolerance < err_stalled_untracked, "Only tracking keeps the stalled target within tolerance")
+    check(abs(t_arm_onset_after_expiry.magnitude - 22.0) < 1e-6, "fig10_intent_lease_envelope.svg draws drive onset 22 ms after intent expiry")
     check(abs(RM.tcp_speed_limit.to(meter / second).magnitude - 1.0) < 1e-9, "TCP speed ceiling is 1.0 m/s")
-    # 2026-09-28 (M2): the intent rate is now 2 Hz, set by the computed intent latency.
-    check(abs(t_intent_period.magnitude - 500.0) < 1e-6, "2 Hz intent period is 500 ms")
+    check(
+        tau_ev_untracked < tau_ev_tracked < RM.intent_inference_latency < t_intent_period,
+        "Inference outlasts both leases but fits the proposal period",
+    )
     check(abs(err_at_intent_period.magnitude - 103.0) < 1e-6, "Error at the intent period")
-    check(abs(tau_ev_slow_drift.magnitude - 600.0) < 1e-6, "Slow-drift horizon in the figure")
+    check(abs(tau_ev_slow_drift.magnitude - 600.0) < 1e-6, "fig10_lease_dynamics_tradeoff.svg draws the settling horizon")
     check(
         abs(
             tau_ev_untracked.magnitude
@@ -238,30 +239,49 @@ class IntentLeaseArchetypes:
     check(n_intent_tokens == 7, "Intent model decodes seven values")
     check(abs(d_reach_tracked.magnitude - 219.09) < 5e-3, "TCP reach inside the tracked horizon is 219 mm")
     check(abs(d_reach_untracked.magnitude - 60.0) < 1e-6, "TCP reach inside the untracked horizon is 60 mm")
-    check(abs(t_transit_floor.magnitude - 300.0) < 1e-6, "Transit floor for the offset proposal is 300 ms")
+    check(abs(t_transit_floor.magnitude - 300.0) < 1e-6, "margin_dynamic_reachability_shortfall_envelope.svg draws a transit floor of 300 ms")
     check(t_transit_floor > tau_ev_tracked, "Offset proposal fails the transit lower bound")
-    check(n_captures_min == 2, "Staged approach needs at least two fresh captures")
+    check(n_captures_min == 2, "margin_dynamic_reachability_shortfall_envelope.svg draws a requirement for two fresh captures")
     check(abs(AISLE.t_lease.to(millisecond).magnitude - 60.0) < 1e-9, "Chunk lease is 60 ms")
     check(abs(f_at_brake_onset.to(newton).magnitude - 39.0) < 1e-9, "Force at brake onset")
     check(norm_goal_in <= 1.0 < norm_goal_out, "Inside and outside goal-set cases straddle the boundary")
-    check(abs(d_occ_tracked.magnitude - 350.5) < 0.5, "Coworker set grows about 350 mm over the tracked horizon")
-    check(abs(d_occ_long.magnitude - 3.2) < 1e-9, "Coworker set grows 3.2 m over 2 s at the ISO 13855 speed")
     check(occ_to_aisle > 2.0, "A 2 s forecast spans more than twice the aisle width")
-    check(abs(d_occ_untracked.magnitude - 96.0) < 1e-6, "Coworker set grows 96 mm over the untracked horizon")
     check(abs(t_renew_age.magnitude - 835.6) < 0.5, "Model-only renewal age is about 836 ms")
     check(abs(v_renew_max.magnitude - 14.36) < 0.05, "Model-only renewal ceiling is about 14.4 mm/s")
     check(v_renew_max < v_drift_slow < AISLE.v_conveyor, "Even the slow-drift case outruns a model-only renewal")
     check(abs(t_occ_block.to(millisecond).magnitude - 812.5) < 1e-6, "One person's growth term spans the aisle at 812.5 ms")
     check(tau_ev_tracked < t_occ_block < t_forecast_long, "Crossover lies between the tracked horizon and the 2 s forecast")
-    # margin_dynamic_reachability_shortfall_envelope.svg fig-alt hand-types 300 ms, 219 ms and 2 captures.
-    check(round(tau_ev_tracked.magnitude) == 219 and n_captures_min == 2, "Reachability envelope: alt values are stale")
+    check(
+        round(tau_ev_tracked.magnitude) == 219 and n_captures_min == 2,
+        "margin_dynamic_reachability_shortfall_envelope.svg draws the tracked horizon and capture count",
+    )
     check(norm_goal_in < 1.0, "Prose: The first offset is interior to the goal set")
     check(
         math.isclose(RM.intent_inference_latency.to(millisecond).magnitude, 335.60502222410946, rel_tol=1e-9),
-        "Prose: Intent inference latency changed from the modeled 335.60502222410946 ms",
+        "fig10_vla_cross_attention_intent_lease.svg draws the rounded inference time",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Bare magnitudes for alt text with spelled-out units
+    t_arm_onset_ms_str = fmt_int(t_arm_onset_after_expiry, unit=millisecond)
+    tau_untracked_ms_str = fmt_int(tau_ev_untracked, unit=millisecond)
+    tau_tracked_ms_str = fmt_int(tau_ev_tracked, unit=millisecond)
+    err_stalled_untracked_mm_str = fmt_int(err_stalled_untracked, unit=millimeter)
+    err_stalled_tracked_mm_str = fmt_int(err_stalled_tracked, unit=millimeter)
+    t_intent_infer_ms_str = fmt_int(RM.intent_inference_latency, unit=millisecond)
+    t_intent_period_ms_str = fmt_int(t_intent_period, unit=millisecond)
+    tau_slow_drift_ms_str = fmt_int(tau_ev_slow_drift, unit=millisecond)
+    t_transit_floor_ms_str = fmt_int(t_transit_floor, unit=millisecond)
+    d_occ_untracked_mm_str = fmt_int(d_occ_untracked, unit=millimeter)
+    d_occ_tracked_mm_str = fmt_int(d_occ_tracked, unit=millimeter)
+    d_occ_long_m_str = fmt(d_occ_long, unit=meter, precision=1)
+    r_tol_mm_str = fmt_int(AISLE.grasp_tolerance, unit=millimeter)
+    e0_mm_str = fmt_int(AISLE.grasp_initial_error, unit=millimeter)
+    t_stall_intent_ms_str = fmt_int(delta_t_stall_intent, unit=millisecond)
+    v_drift_slow_mm_s_str = fmt_int(v_drift_slow, unit=millimeter / second)
+    v_conveyor_mm_s_str = fmt_int(AISLE.v_conveyor, unit=millimeter / second)
+    t_forecast_long_s_str = fmt_int(t_forecast_long, unit=second)
+
     # Mug on the conveyor
     v_conveyor_str = fmt_velocity(AISLE.v_conveyor, unit=meter / second, precision=2)
     r_tol_str = fmt_length(AISLE.grasp_tolerance, unit=millimeter, precision=0)
@@ -627,15 +647,15 @@ Because conformal coverage guarantees hold marginally across scenes and degrade 
 # │ Context: @fig-10-vla-cross-attention-intent-lease (SVG labels are hand-typed).
 # │
 # │ Goal:    Fail the build if a rate or latency the figure draws changes.
-# │ Show:    intent inference 336 ms, intent rate 2 Hz, permission tick 1 kHz.
+# │ Show:    Intent inference latency, proposal rate, and permission tick.
 # │ How:     Reads RM from calc-intent-lease-duration-collision-exposure.
 # └─────────────────────────────────────────────────────────────────────────────
-check(round(RM.intent_inference_latency.to(millisecond).magnitude) == 336, "VLA figure: 336 ms inference label is stale")
-check(abs(RM.intent_rate.to(hertz).magnitude - 2.0) < 1e-9, "VLA figure: 2 Hz intent rate label is stale")
-check(abs(RM.permission_rate.to(hertz).magnitude - 1000.0) < 1e-9, "VLA figure: 1 kHz tick label is stale")
+check(round(RM.intent_inference_latency.to(millisecond).magnitude) == 336, "fig10_vla_cross_attention_intent_lease.svg draws 336 ms inference")
+check(abs(RM.intent_rate.to(hertz).magnitude - 2.0) < 1e-9, "fig10_vla_cross_attention_intent_lease.svg draws 2 Hz intent rate")
+check(abs(RM.permission_rate.to(hertz).magnitude - 1000.0) < 1e-9, "fig10_vla_cross_attention_intent_lease.svg draws 1 kHz tick")
 ```
 
-::: {#fig-10-vla-cross-attention-intent-lease fig-env="figure" fig-pos="t" fig-cap="**Grounded intent pipeline architecture across the silicon boundary**: Physical AI system architecture partitioning high-capacity deliberative reasoning on the Application Processor (AP) from deterministic safety enforcement on the real-time Safety Microcontroller Unit (MCU). The AP processes multimodal streams (RGB-D vision, natural language prompts, proprioception) through the intent model, whose computed `{python} IntentLeaseArchetypes.t_intent_infer_str` inference time fits within the period of its chosen `{python} IntentLeaseArchetypes.f_intent_str` rate. The running machine's intent model sends a target pose directly to the ambiguity filter. A producer such as VoxPoser can instead supply a candidate goal from a 3D cost field. A producer-side ambiguity filter, which passes only a singleton calibrated prediction set ($|\ConformalPredictionSet| = 1$), rejects ambiguous hypotheses before sending a structured intent proposal over the board-level link into the MCU's own memory; the two processors share no memory. Running at `{python} IntentLeaseArchetypes.f_permission_str`, the MCU independently verifies evidence epochs, physical actuator ceilings, and braking stopping reserve before latching the admitted intent lease in protected SRAM and arming the hardware lease timer to $\IntentLeaseExpiry$, whose expiry stops the drives without any message from the AP. The MCU echoes the lease digest and ceilings back to the AP trajectory planner, whose continuous path must pass separate trajectory admission before commands reach the joint drives (synthesized from Huang et al. [-@huang2023voxposer], Ahn et al. [-@ahn2022saycan], and Gray and Cheriton [-@gray1989leases])." fig-alt="Block diagram split by a dashed vertical boundary. On the application processor side, image, instruction, and state boxes feed an intent model box labeled inference 336 ms, runs at 2 Hz, with a target-pose arrow to an ambiguity diamond. A separate box labeled alternative producer sends a candidate goal from a 3D cost field to the same diamond. The no branch leads down to a grounding refusal box; the yes branch crosses the boundary on a board link labeled SPI and DMA with CRC, sequence, and expiry, into a dashed mailbox box in MCU SRAM. On the safety MCU side the mailbox feeds a permission path box labeled 1 kHz tick, which arms a lease timer above counting to t intent exp and writes a latched intent lease box. From the latched intent lease, an arrow labeled digest and ceilings crosses back to a trajectory planner box on the application processor side, which sends a trajectory proposal across the boundary into a separate trajectory admission box on the MCU side; the latched intent lease also bounds trajectory admission, which feeds joint drives. A red dashed lease-expiry line runs from the lease timer directly to the joint drives."}
+::: {#fig-10-vla-cross-attention-intent-lease fig-env="figure" fig-pos="t" fig-cap="**Grounded intent pipeline architecture across the silicon boundary**: Physical AI system architecture partitioning high-capacity deliberative reasoning on the Application Processor (AP) from deterministic safety enforcement on the real-time Safety Microcontroller Unit (MCU). The AP processes multimodal streams (RGB-D vision, natural language prompts, proprioception) through the intent model, whose computed `{python} IntentLeaseArchetypes.t_intent_infer_str` inference time fits within the period of its chosen `{python} IntentLeaseArchetypes.f_intent_str` rate. The running machine's intent model sends a target pose directly to the ambiguity filter. A producer such as VoxPoser can instead supply a candidate goal from a 3D cost field. A producer-side ambiguity filter, which passes only a singleton calibrated prediction set ($|\ConformalPredictionSet| = 1$), rejects ambiguous hypotheses before sending a structured intent proposal over the board-level link into the MCU's own memory; the two processors share no memory. Running at `{python} IntentLeaseArchetypes.f_permission_str`, the MCU independently verifies evidence epochs, physical actuator ceilings, and braking stopping reserve before latching the admitted intent lease in protected SRAM and arming the hardware lease timer to $\IntentLeaseExpiry$, whose expiry stops the drives without any message from the AP. The MCU echoes the lease digest and ceilings back to the AP trajectory planner, whose continuous path must pass separate trajectory admission before commands reach the joint drives (synthesized from Huang et al. [-@huang2023voxposer], Ahn et al. [-@ahn2022saycan], and Gray and Cheriton [-@gray1989leases])." fig-alt="Block diagram split by a dashed vertical boundary. On the application processor side, image, instruction, and state boxes feed an intent model box labeled inference `{python} IntentLeaseArchetypes.t_intent_infer_str`, runs at `{python} IntentLeaseArchetypes.f_intent_str`, with a target-pose arrow to an ambiguity diamond. A separate box labeled alternative producer sends a candidate goal from a 3D cost field to the same diamond. The no branch leads down to a grounding refusal box; the yes branch crosses the boundary on a board link labeled SPI and DMA with CRC, sequence, and expiry, into a dashed mailbox box in MCU SRAM. On the safety MCU side the mailbox feeds a permission path box labeled `{python} IntentLeaseArchetypes.f_permission_str` tick, which arms a lease timer above counting to t intent exp and writes a latched intent lease box. From the latched intent lease, an arrow labeled digest and ceilings crosses back to a trajectory planner box on the application processor side, which sends a trajectory proposal across the boundary into a separate trajectory admission box on the MCU side; the latched intent lease also bounds trajectory admission, which feeds joint drives. A red dashed lease-expiry line runs from the lease timer directly to the joint drives."}
 ![](images/svg/fig10_vla_cross_attention_intent_lease.svg){width="100%"}
 :::
 
@@ -850,7 +870,7 @@ Every row leaves admission the same two questions, whether the metric estimate i
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-intent-estimate-identity (the localization-region paragraph
 # │          and the figure cell after it).
-# │ Goal:    Express the mug-handle localization estimate as a 95 percent region
+# │ Goal:    Express the mug-handle localization estimate as a confidence region
 # │          and compare it with the mug's grasp tolerance axis by axis.
 # │ Show:    The three localization standard deviations, the 3-DOF chi-square
 # │          quantile, and the region's semi-axes.
@@ -870,7 +890,7 @@ class HandleEllipsoid:
     sigma_lat_x, sigma_lat_y, sigma_depth = REGION.sigmas  # category: illustrative (wrist-camera lateral, lateral, and depth std. devs.)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Principal semi-axes of the 95 percent region
+    # Principal semi-axes of the confidence region
     region = REGION.result
     coverage = REGION.coverage
     chi2_3dof_95 = region.quantile  # chi-square quantile, 3 degrees of freedom, 0.95
@@ -881,15 +901,19 @@ class HandleEllipsoid:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # The claims the prose makes
     check(abs(chi2_cdf - 0.95) < 1e-4, "7.815 is the 0.95 chi-square quantile for 3 degrees of freedom")
-    check(coverage == 0.95, "Prose: The handle confidence region has 95 percent coverage")
+    check(coverage == 0.95, "fig10_intent_lease_envelope.svg draws a 95 percent confidence region")
     check(semi_x < AISLE.grasp_tolerance and semi_y < AISLE.grasp_tolerance, "Lateral semi-axes fit the grasp tolerance")
     check(semi_z > AISLE.grasp_tolerance, "Depth semi-axis exceeds the grasp tolerance")
     check(AISLE.grasp_initial_error < AISLE.grasp_tolerance, "Admitted handle estimate fits the tolerance")
     check(semi_z > 2 * AISLE.grasp_tolerance, "Prose: Depth semi-axis exceeds double the permitted grasp error")
-    check(round(semi_x.to(millimeter).magnitude, 1) == 11.2, "Prose: Envelope alt text shows 11.2 mm on the x axis")
-    check(round(semi_z.to(millimeter).magnitude, 1) == 33.5, "Prose: Envelope alt text shows 33.5 mm on the z axis")
+    check(round(semi_x.to(millimeter).magnitude, 1) == 11.2, "fig10_intent_lease_envelope.svg draws the lateral semi-axis")
+    check(round(semi_z.to(millimeter).magnitude, 1) == 33.5, "fig10_intent_lease_envelope.svg draws the depth semi-axis")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Bare magnitudes for alt text with spelled-out units
+    semi_x_mm_str = fmt(semi_x, unit=millimeter, precision=1)
+    semi_z_mm_str = fmt(semi_z, unit=millimeter, precision=1)
+
     sigma_x_str = fmt_length(sigma_lat_x, unit=millimeter, precision=0)
     sigma_y_str = fmt_length(sigma_lat_y, unit=millimeter, precision=0)
     sigma_z_str = fmt_length(sigma_depth, unit=millimeter, precision=0)
@@ -921,18 +945,17 @@ The remedy, worked through in @sec-intent-admissible-goal-sets, decomposes the r
 # │          is drawn at 3 px/mm).
 # │
 # │ Goal:    Fail the build if a value the figure draws changes.
-# │ Show:    lateral 11.2 mm and depth 33.5 mm semi-axes, 15 mm tolerance,
-# │          22 ms drive onset after lease expiry.
+# │ Show:    Lateral and depth semi-axes, grasp tolerance, and drive onset.
 # │ How:     Reads calc-intent-handle-ellipsoid and
 # │          calc-intent-lease-duration-collision-exposure.
 # └─────────────────────────────────────────────────────────────────────────────
-check(round(semi_x.to(millimeter).magnitude, 1) == 11.2, "envelope figure: lateral semi-axis label is stale")
-check(round(semi_z.to(millimeter).magnitude, 1) == 33.5, "envelope figure: depth semi-axis label is stale")
-check(abs(AISLE.grasp_tolerance.to(millimeter).magnitude - 15.0) < 1e-9, "envelope figure: tolerance label is stale")
-check(abs(t_arm_onset_after_expiry.to(millisecond).magnitude - 22.0) < 1e-9, "envelope figure: drive onset label is stale")
+check(round(semi_x.to(millimeter).magnitude, 1) == 11.2, "fig10_intent_lease_envelope.svg draws lateral semi-axis")
+check(round(semi_z.to(millimeter).magnitude, 1) == 33.5, "fig10_intent_lease_envelope.svg draws depth semi-axis")
+check(abs(AISLE.grasp_tolerance.to(millimeter).magnitude - 15.0) < 1e-9, "fig10_intent_lease_envelope.svg draws tolerance")
+check(abs(t_arm_onset_after_expiry.to(millisecond).magnitude - 22.0) < 1e-9, "fig10_intent_lease_envelope.svg draws drive onset")
 ```
 
-::: {#fig-10-intent-lease-envelope fig-env="figure" fig-pos="t" fig-cap="**Localization uncertainty and authority expiry**: Panel (a) draws the handle estimate's 95 percent region to scale against the `{python} IntentLeaseArchetypes.r_tol_str` grasp tolerance: the lateral semi-axis of `{python} HandleEllipsoid.semi_x_str` fits, while the `{python} HandleEllipsoid.semi_z_str` depth semi-axis along the camera ray does not. Panel (b) sketches speed against time (@sec-intent-goals-expire, @sec-intent-lease): renewals keep the lease alive, and when they stop the lease expires, the drive takes `{python} IntentLeaseArchetypes.t_arm_onset_str` to begin braking, and a jerk-limited stop follows. The shaded area is the stopping distance, which must fit the clearance that remains; the dashed trace is motion with no lease, which never stops." fig-alt="Two panels. Left: a tall ellipse labeled 95 percent region, centered on point p0 below a wrist camera, overlaps a dashed square labeled tolerance 15 millimeters; the ellipse fits the square sideways, with a lateral dimension of 11.2 millimeters, but extends above and below it, with a depth dimension of 33.5 millimeters. Right: speed against time. A solid line at v max carries three renewal dots, then a red vertical line marks lease expiry, an amber band marks drive onset 22 milliseconds, and the line curves smoothly down to zero speed. The area under the speed curve from lease expiry to rest is shaded and labeled d stop equals the integral of v dt, at most the clearance left. A red dashed line continues at v max, labeled no lease, no stop. Brackets under the axis mark the admitted lease and the jerk-limited stop."}
+::: {#fig-10-intent-lease-envelope fig-env="figure" fig-pos="t" fig-cap="**Localization uncertainty and authority expiry**: Panel (a) draws the handle estimate's `{python} HandleEllipsoid.coverage_str` region to scale against the `{python} IntentLeaseArchetypes.r_tol_str` grasp tolerance: the lateral semi-axis of `{python} HandleEllipsoid.semi_x_str` fits, while the `{python} HandleEllipsoid.semi_z_str` depth semi-axis along the camera ray does not. Panel (b) sketches speed against time (@sec-intent-goals-expire, @sec-intent-lease): renewals keep the lease alive, and when they stop the lease expires, the drive takes `{python} IntentLeaseArchetypes.t_arm_onset_str` to begin braking, and a jerk-limited stop follows. The shaded area is the stopping distance, which must fit the clearance that remains; the dashed trace is motion with no lease, which never stops." fig-alt="Two panels. Left: a tall ellipse labeled `{python} HandleEllipsoid.coverage_str` region, centered on point p0 below a wrist camera, overlaps a dashed square labeled tolerance `{python} IntentLeaseArchetypes.r_tol_mm_str` millimeters; the ellipse fits the square sideways, with a lateral dimension of `{python} HandleEllipsoid.semi_x_mm_str` millimeters, but extends above and below it, with a depth dimension of `{python} HandleEllipsoid.semi_z_mm_str` millimeters. Right: speed against time. A solid line at v max carries three renewal dots, then a red vertical line marks lease expiry, an amber band marks drive onset `{python} IntentLeaseArchetypes.t_arm_onset_ms_str` milliseconds, and the line curves smoothly down to zero speed. The area under the speed curve from lease expiry to rest is shaded and labeled d stop equals the integral of v dt, at most the clearance left. A red dashed line continues at v max, labeled no lease, no stop. Brackets under the axis mark the admitted lease and the jerk-limited stop."}
 ![](images/svg/fig10_intent_lease_envelope.svg){width="100%"}
 :::
 
@@ -1096,7 +1119,7 @@ When the application processor stalls mid-reach, the active horizon limits how f
 
 On one clock, the proposer's timing loses to both horizons (@fig-10-mug-lease-timeline). Both idealized zero-additional-reserve countdowns end before the `{python} IntentLeaseArchetypes.t_intent_infer_str` inference returns and well before the next inference starts at `{python} IntentLeaseArchetypes.t_intent_period_str`, so the model can renew neither lease. Absent other renewals, each expiry is followed by the `{python} IntentLeaseArchetypes.t_arm_onset_str` stop onset. Under a qualified tracker the tracked countdown restarts with every tracked frame, long before it reaches `{python} IntentLeaseArchetypes.tau_tracked_str`, so the tracked bar in the figure shows the evidence horizon if renewals stop and no other deadline binds first. What follows that expiry is still motion, as panel (b) of @fig-10-intent-lease-envelope sketches in speed against time. The drive begins braking `{python} IntentLeaseArchetypes.t_arm_onset_str` after expiry, and the shaded stopping distance under the onset band and falling braking curve must already fit the clearance that remains. This is why the lease carries the stopping deadline as a term of its own (@sec-intent-lease).
 
-::: {#fig-10-mug-lease-timeline data-explore="original-v4-10-mug-lease-timeline" data-explore-key="vol4:fig-10-mug-lease-timeline" fig-env="figure" fig-pos="t" fig-cap="**Mug lease against the intent model's timing**: The top lane charges the conveyor mug's modeled target error against the `{python} IntentLeaseArchetypes.r_tol_str` grasp tolerance. Without tracking, belt speed exhausts it at `{python} IntentLeaseArchetypes.tau_untracked_str`; with a tracker that cancels belt velocity, residual slip exhausts it at `{python} IntentLeaseArchetypes.tau_tracked_str`. The bottom lane puts idealized countdowns with zero additional controller reserve on the Safety MCU's clock beside the `{python} IntentLeaseArchetypes.t_intent_infer_str` inference and the `{python} IntentLeaseArchetypes.t_intent_period_str` proposal period; each expiry is followed by the `{python} IntentLeaseArchetypes.t_arm_onset_str` stop onset (hatched). Neither lease can wait for the next proposal. If a host stall leaves the evidence `{python} IntentLeaseArchetypes.t_stall_intent_str` old, the untracked error bound reaches `{python} IntentLeaseArchetypes.err_stalled_untracked_str` and the tracked bound reaches `{python} IntentLeaseArchetypes.err_stalled_tracked_str`." fig-alt="Two stacked panels sharing a time axis from 0 to 560 milliseconds. Top: target error in millimeters against time. A dashed bronze line rises from 3 millimeters and crosses a dashed 15-millimeter tolerance line at 60 milliseconds; a solid teal curve crosses it at 219 milliseconds. Square markers at 200 milliseconds mark 43 and 13 millimeters. Bottom: three rows. An intent-model bar ends at 336 milliseconds, with a marker for the next proposal at 500 milliseconds. Two idealized zero-additional-reserve lease bars end at 60 and 219 milliseconds, each followed by a hatched 22-millisecond stop-onset segment."}
+::: {#fig-10-mug-lease-timeline data-explore="original-v4-10-mug-lease-timeline" data-explore-key="vol4:fig-10-mug-lease-timeline" fig-env="figure" fig-pos="t" fig-cap="**Mug lease against the intent model's timing**: The top lane charges the conveyor mug's modeled target error against the `{python} IntentLeaseArchetypes.r_tol_str` grasp tolerance. Without tracking, belt speed exhausts it at `{python} IntentLeaseArchetypes.tau_untracked_str`; with a tracker that cancels belt velocity, residual slip exhausts it at `{python} IntentLeaseArchetypes.tau_tracked_str`. The bottom lane puts idealized countdowns with zero additional controller reserve on the Safety MCU's clock beside the `{python} IntentLeaseArchetypes.t_intent_infer_str` inference and the `{python} IntentLeaseArchetypes.t_intent_period_str` proposal period; each expiry is followed by the `{python} IntentLeaseArchetypes.t_arm_onset_str` stop onset (hatched). Neither lease can wait for the next proposal. If a host stall leaves the evidence `{python} IntentLeaseArchetypes.t_stall_intent_str` old, the untracked error bound reaches `{python} IntentLeaseArchetypes.err_stalled_untracked_str` and the tracked bound reaches `{python} IntentLeaseArchetypes.err_stalled_tracked_str`." fig-alt="Two stacked panels sharing a time axis from 0 to 560 milliseconds. Top: target error in millimeters against time. A dashed bronze line rises from `{python} IntentLeaseArchetypes.e0_mm_str` millimeters and crosses a dashed `{python} IntentLeaseArchetypes.r_tol_mm_str`-millimeter tolerance line at `{python} IntentLeaseArchetypes.tau_untracked_ms_str` milliseconds; a solid teal curve crosses it at `{python} IntentLeaseArchetypes.tau_tracked_ms_str` milliseconds. Square markers at `{python} IntentLeaseArchetypes.t_stall_intent_ms_str` milliseconds mark `{python} IntentLeaseArchetypes.err_stalled_untracked_mm_str` and `{python} IntentLeaseArchetypes.err_stalled_tracked_mm_str` millimeters. Bottom: three rows. An intent-model bar ends at `{python} IntentLeaseArchetypes.t_intent_infer_ms_str` milliseconds, with a marker for the next proposal at `{python} IntentLeaseArchetypes.t_intent_period_ms_str` milliseconds. Two idealized zero-additional-reserve lease bars end at `{python} IntentLeaseArchetypes.tau_untracked_ms_str` and `{python} IntentLeaseArchetypes.tau_tracked_ms_str` milliseconds, each followed by a hatched `{python} IntentLeaseArchetypes.t_arm_onset_ms_str`-millisecond stop-onset segment."}
 
 ```{python}
 #| echo: false
@@ -1108,11 +1131,10 @@ On one clock, the proposer's timing loses to both horizons (@fig-10-mug-lease-ti
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-10-mug-lease-timeline
 # │
-# │ Goal:    show why the 2 Hz intent model cannot renew an untracked conveyor
+# │ Goal:    Show why the intent model cannot renew an untracked conveyor
 # │          target and what a tracker buys.
-# │ Show:    target error vs. time (untracked 60 ms, tracked 219 ms, 15 mm
-# │          tolerance, 43/13 mm after a 200 ms stall); lease countdowns with
-# │          the 22 ms stop onset beside 336 ms inference and the 500 ms period.
+# │ Show:    Tracked and untracked errors during a stall and lease countdowns
+# │          beside the inference time, proposal period, and stop onset.
 # │ How:     reads calc-intent-lease-duration-collision-exposure; no literals.
 # │ Provenance: Modeled target-error growth and lease timing from
 # │          IntentLeaseArchetypes using Embodied.Scenario.WarehouseAisle and
@@ -1245,20 +1267,19 @@ The belt speed and the slow settling drift from the cadence gap (napkin math \re
 # │ Context: @fig-10-lease-dynamics-tradeoff (SVG labels are hand-typed).
 # │
 # │ Goal:    Fail the build if a value the figure draws changes.
-# │ Show:    336 ms inference line; 15 mm tolerance curve through 600 ms at
-# │          20 mm/s (settling) and 60 ms at 200 mm/s (conveyor).
+# │ Show:    Inference time and the settling and conveyor points on the curve.
 # │ How:     Reads calc-intent-lease-duration-collision-exposure.
 # └─────────────────────────────────────────────────────────────────────────────
-check(round(RM.intent_inference_latency.to(millisecond).magnitude) == 336, "tradeoff figure: 336 ms inference line is stale")
-check(abs(AISLE.grasp_tolerance.to(millimeter).magnitude - 15.0) < 1e-9, "tradeoff figure: 15 mm tolerance label is stale")
-check(abs(AISLE.grasp_initial_error.to(millimeter).magnitude - 3.0) < 1e-9, "tradeoff figure: curve drawn with e0 = 3 mm")
-check(abs(v_drift_slow.to(millimeter / second).magnitude - 20.0) < 1e-9, "tradeoff figure: settling point is stale")
-check(abs(tau_ev_slow_drift.magnitude - 600.0) < 1e-6, "tradeoff figure: settling horizon is stale")
-check(abs(AISLE.v_conveyor.to(millimeter / second).magnitude - 200.0) < 1e-9, "tradeoff figure: conveyor point is stale")
-check(abs(tau_ev_untracked.magnitude - 60.0) < 1e-6, "tradeoff figure: conveyor horizon is stale")
+check(round(RM.intent_inference_latency.to(millisecond).magnitude) == 336, "fig10_lease_dynamics_tradeoff.svg draws 336 ms inference")
+check(abs(AISLE.grasp_tolerance.to(millimeter).magnitude - 15.0) < 1e-9, "fig10_lease_dynamics_tradeoff.svg draws 15 mm tolerance")
+check(abs(AISLE.grasp_initial_error.to(millimeter).magnitude - 3.0) < 1e-9, "fig10_lease_dynamics_tradeoff.svg draws a curve with e0 = 3 mm")
+check(abs(v_drift_slow.to(millimeter / second).magnitude - 20.0) < 1e-9, "fig10_lease_dynamics_tradeoff.svg draws settling point")
+check(abs(tau_ev_slow_drift.magnitude - 600.0) < 1e-6, "fig10_lease_dynamics_tradeoff.svg draws settling horizon")
+check(abs(AISLE.v_conveyor.to(millimeter / second).magnitude - 200.0) < 1e-9, "fig10_lease_dynamics_tradeoff.svg draws conveyor point")
+check(abs(tau_ev_untracked.magnitude - 60.0) < 1e-6, "fig10_lease_dynamics_tradeoff.svg draws conveyor horizon")
 ```
 
-::: {#fig-10-lease-dynamics-tradeoff fig-env="figure" fig-pos="t" fig-cap="**Evidence horizon and early filters**: Panel (a) plots the bound $\EvidenceHorizon\le(\PositionalTaskTolerance-\InitialTrackingError)/\DriftVelocityBound$ for the `{python} IntentLeaseArchetypes.r_tol_str` tolerance and `{python} IntentLeaseArchetypes.e0_str` initial error; the shaded region below the curve means only that the target remains within the task tolerance. The machine's computed `{python} IntentLeaseArchetypes.t_intent_infer_str` intent inference sits far above the `{python} IntentLeaseArchetypes.tau_untracked_str` conveyor horizon and below the `{python} IntentLeaseArchetypes.tau_slow_drift_str` settling horizon. Panel (b) shows the early proposal-admission stages that precede full trajectory synthesis and path-level checks." fig-alt="Panel (a): evidence age in milliseconds against drift speed in millimeters per second. A falling curve labeled r tol equals 15 millimeters separates a lower region labeled within tolerance from an upper region labeled error exceeds tolerance. Marked points read settling, 20 millimeters per second and 600 milliseconds, and conveyor, 60 milliseconds at 200 millimeters per second. A dashed horizontal line marks intent inference at 336 milliseconds. The bound formula sits below the axis. Panel (b): a vertical chain from intent proposal through sequence and evidence, workspace prefilter, transit lower bound, and effort and fallback clearance to the trajectory planner; each of the four checks has a fail branch to a shared early rejection box."}
+::: {#fig-10-lease-dynamics-tradeoff fig-env="figure" fig-pos="t" fig-cap="**Evidence horizon and early filters**: Panel (a) plots the bound $\EvidenceHorizon\le(\PositionalTaskTolerance-\InitialTrackingError)/\DriftVelocityBound$ for the `{python} IntentLeaseArchetypes.r_tol_str` tolerance and `{python} IntentLeaseArchetypes.e0_str` initial error; the shaded region below the curve means only that the target remains within the task tolerance. The machine's computed `{python} IntentLeaseArchetypes.t_intent_infer_str` intent inference sits far above the `{python} IntentLeaseArchetypes.tau_untracked_str` conveyor horizon and below the `{python} IntentLeaseArchetypes.tau_slow_drift_str` settling horizon. Panel (b) shows the early proposal-admission stages that precede full trajectory synthesis and path-level checks." fig-alt="Panel (a): evidence age in milliseconds against drift speed in millimeters per second. A falling curve labeled r tol equals `{python} IntentLeaseArchetypes.r_tol_mm_str` millimeters separates a lower region labeled within tolerance from an upper region labeled error exceeds tolerance. Marked points read settling, `{python} IntentLeaseArchetypes.v_drift_slow_mm_s_str` millimeters per second and `{python} IntentLeaseArchetypes.tau_slow_drift_ms_str` milliseconds, and conveyor, `{python} IntentLeaseArchetypes.tau_untracked_ms_str` milliseconds at `{python} IntentLeaseArchetypes.v_conveyor_mm_s_str` millimeters per second. A dashed horizontal line marks intent inference at `{python} IntentLeaseArchetypes.t_intent_infer_ms_str` milliseconds. The bound formula sits below the axis. Panel (b): a vertical chain from intent proposal through sequence and evidence, workspace prefilter, transit lower bound, and effort and fallback clearance to the trajectory planner; each of the four checks has a fail branch to a shared early rejection box."}
 ![](images/svg/fig10_lease_dynamics_tradeoff.svg){width="100%"}
 :::
 
@@ -1316,7 +1337,7 @@ Better sensing does not shorten the physical transit floor. The `{python} Intent
 :::
 
 ::: {.column-margin}
-![](images/svg/margin_dynamic_reachability_shortfall_envelope.svg){width="100%" fig-alt="Horizontal bar labeled transit floor, 300 milliseconds, runs past a red dashed line labeled evidence 219 milliseconds into a shaded region beyond it. Text below reads needs 2 captures."}
+![](images/svg/margin_dynamic_reachability_shortfall_envelope.svg){width="100%" fig-alt="Horizontal bar labeled transit floor, `{python} IntentLeaseArchetypes.t_transit_floor_ms_str` milliseconds, runs past a red dashed line labeled evidence `{python} IntentLeaseArchetypes.tau_tracked_ms_str` milliseconds into a shaded region beyond it. Text below reads needs `{python} IntentLeaseArchetypes.n_captures_str` captures."}
 
 *The `{python} IntentLeaseArchetypes.t_transit_floor_str` reach outlasts one `{python} IntentLeaseArchetypes.tau_tracked_str` evidence window; it needs `{python} IntentLeaseArchetypes.n_captures_str` captures.*
 :::
@@ -1377,7 +1398,7 @@ A set that outgrows the aisle is the root of the **freezing robot problem**\inde
 2. *Re-centering on fresh evidence:* A qualified tracker re-centers each set on new measurements ($\EvidenceEpoch \leftarrow \FreshEvidenceTime$), resetting the growth term and the propagated covariance, provided its accuracy and latency support the required bound.
 3. *Interaction-aware prediction:* Trautman and Krause's own remedy predicts the people and the robot jointly, so that each accounts for how the others will respond. Such predictions are learned or modeled proposals, and they may narrow a set only after their error has been bounded by the same kind of evidence the permission path demands of any other input.
 
-::: {#fig-10-dynamic-reachability-cones fig-env="figure" fig-pos="t" fig-cap="**Forward occupancy sets on the aisle**: A top-down view of a candidate corridor screened against a coworker's forward occupancy sets, centered on the last measured position. The discs show only the growth term $\HumanWalkingSpeedBound\FiniteChange \MonotonicClockInstant$ at the ISO 13855 speed of `{python} IntentLeaseArchetypes.v_h_str`: `{python} IntentLeaseArchetypes.d_occ_untracked_str` over the untracked `{python} IntentLeaseArchetypes.tau_untracked_str` horizon and `{python} IntentLeaseArchetypes.d_occ_tracked_str` over the tracked `{python} IntentLeaseArchetypes.tau_tracked_str` horizon; the body envelope $\ActorBodyRadius_k$ and the tracking term $\OccupancyCoverageMultiplier\TrackPositionDeviation$ add to every radius. The corridor enters the tracked set (red segment), so the screen refuses to authorize the entire corridor for the full tracked horizon and asks for a detour or yield. Over a `{python} IntentLeaseArchetypes.t_forecast_long_str` horizon the set grows to `{python} IntentLeaseArchetypes.d_occ_long_str` and spans the aisle." fig-alt="Top-down view of a horizontal aisle between two racks, with a gap in the lower rack for a cross aisle. A robot on the left has a straight path to a goal on the right. A coworker dot near the lower rack sits inside a small dashed disc labeled 96 millimeters at 60 milliseconds and a larger disc labeled 351 millimeters at 219 milliseconds. The path segment inside the larger disc is red and labeled as where the corridor enters the tracked set. A pale wash fills the aisle, labeled as the 3.2-meter set at 2 seconds spanning the aisle."}
+::: {#fig-10-dynamic-reachability-cones fig-env="figure" fig-pos="t" fig-cap="**Forward occupancy sets on the aisle**: A top-down view of a candidate corridor screened against a coworker's forward occupancy sets, centered on the last measured position. The discs show only the growth term $\HumanWalkingSpeedBound\FiniteChange \MonotonicClockInstant$ at the ISO 13855 speed of `{python} IntentLeaseArchetypes.v_h_str`: `{python} IntentLeaseArchetypes.d_occ_untracked_str` over the untracked `{python} IntentLeaseArchetypes.tau_untracked_str` horizon and `{python} IntentLeaseArchetypes.d_occ_tracked_str` over the tracked `{python} IntentLeaseArchetypes.tau_tracked_str` horizon; the body envelope $\ActorBodyRadius_k$ and the tracking term $\OccupancyCoverageMultiplier\TrackPositionDeviation$ add to every radius. The corridor enters the tracked set (red segment), so the screen refuses to authorize the entire corridor for the full tracked horizon and asks for a detour or yield. Over a `{python} IntentLeaseArchetypes.t_forecast_long_str` horizon the set grows to `{python} IntentLeaseArchetypes.d_occ_long_str` and spans the aisle." fig-alt="Top-down view of a horizontal aisle between two racks, with a gap in the lower rack for a cross aisle. A robot on the left has a straight path to a goal on the right. A coworker dot near the lower rack sits inside a small dashed disc labeled `{python} IntentLeaseArchetypes.d_occ_untracked_mm_str` millimeters at `{python} IntentLeaseArchetypes.tau_untracked_ms_str` milliseconds and a larger disc labeled `{python} IntentLeaseArchetypes.d_occ_tracked_mm_str` millimeters at `{python} IntentLeaseArchetypes.tau_tracked_ms_str` milliseconds. The path segment inside the larger disc is red and labeled as where the corridor enters the tracked set. A pale wash fills the aisle, labeled as the `{python} IntentLeaseArchetypes.d_occ_long_m_str`-meter set at `{python} IntentLeaseArchetypes.t_forecast_long_s_str` seconds spanning the aisle."}
 
 ```{python}
 #| echo: false
@@ -1391,8 +1412,7 @@ A set that outgrows the aisle is the root of the **freezing robot problem**\inde
 # │
 # │ Goal:    show the corridor screen against a coworker's growing set, and
 # │          why a multi-second horizon freezes the robot.
-# │ Show:    growth term v_h*dt at 1.6 m/s: 96 mm at 60 ms, 351 mm at 219 ms,
-# │          3.2 m at 2 s against the 1.3 m aisle.
+# │ Show:    Occupancy growth across evidence horizons against aisle width.
 # │ How:     reads calc-intent-lease-duration-collision-exposure; the scene
 # │          positions are drawing choices, declared below.
 # │ Provenance: Modeled forward-occupancy growth radii v_h * dt at ISO 13855
@@ -1424,7 +1444,7 @@ radii = {dt: V_H * dt for dt in (T_UNTR, T_TRK, T_LONG)}
 gap = abs(Y_PATH - P_ACTOR[1])  # actor-to-centerline distance
 r_trk = radii[T_TRK]
 half_chord = np.sqrt(max(r_trk**2 - gap**2, 0.0))
-check(radii[T_UNTR] < gap < r_trk, "drawn corridor clears the 60 ms set and meets the 219 ms set")
+check(radii[T_UNTR] < gap < r_trk, "The corridor clears the untracked set and meets the tracked set")
 check(radii[T_LONG] > 2 * W_AISLE, "2 s set spans more than twice the aisle width")
 
 # ┌── 3. PLOT ────────────────────────────────────────────────────────────────

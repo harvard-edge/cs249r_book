@@ -10,6 +10,7 @@ import math
 from pathlib import Path
 
 from mlsysim import Embodied, Scenarios
+from mlsysim.fmt import fmt_word
 
 
 def f(x, nd):
@@ -84,6 +85,7 @@ def numbers() -> dict:
     assert abs(round(t_age, 1) + round(wait, 0) - batched) < 1e-6
     btravel = v * batched
     extra = btravel - round(travel, 1)
+    n["waitperiods"] = fmt_word(nav.batch_frames - 1)
     n.update(batch=f(nav.batch_frames, 0), wait=f(wait, 0), batched=f(batched, 1), batchtravel=f(btravel, 1),
              extra=f(extra, 1), extrashare=f(100 * extra / round(remain, 1), 0))
 

@@ -82,7 +82,7 @@ A camera can recognize an obstacle correctly and still report where it stood bef
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_latency, fmt_length, fmt_velocity, check
+from mlsysim.fmt import fmt, fmt_latency, fmt_length, fmt_velocity, check
 
 class RackEndOpeningAge:
     """Travel during the navigation camera's observation age at the drive limit."""
@@ -99,10 +99,13 @@ class RackEndOpeningAge:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_age.to(millisecond).magnitude - 51.6) < 0.05, f"Unexpected t_age: {t_age}")
-    check(abs(v.to(meter / second).magnitude - 1.5) < 1e-9, f"Unexpected drive limit: {v}")
-    check(abs(dx.magnitude - 77.4) < 0.05, f"Unexpected travel during t_age: {dx}")
+    check(abs(v.to(meter / second).magnitude - 1.5) < 1e-9, f"margin_clearance_slip_ladder.svg draws the drive limit: {v}")
+    check(dx > AISLE.delta_loc, "Dispatch travel exceeds the localization allowance.")
+    check(abs(dx.magnitude - 77.4) < 0.05, f"margin_clearance_slip_ladder.svg draws the travel during t_age: {dx}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    travel_mm_str = fmt(dx.magnitude, precision=1)
+    speed_mps_str = fmt(v.to(meter / second).magnitude, precision=1)
     t_age_str = fmt_latency(t_age.to(millisecond), unit=millisecond, precision=1)
     v_str = fmt_velocity(v.to(meter / second), unit=meter / second, precision=1)
     dx_str = fmt_length(dx, unit=millimeter, precision=1)
@@ -226,17 +229,20 @@ class RollingShutterSkew:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(rows == 3040, f"Unexpected navigation-camera row count: {rows}")
     check(abs(t_row.magnitude - 5.46) < 0.005, f"Unexpected row interval: {t_row}")
-    check(abs(skew.magnitude - 24.9) < 0.05, f"Unexpected rolling-shutter skew: {skew}")
-    check(abs(blur.magnitude - 24.0) < 0.05, f"Unexpected per-row blur: {blur}")
+    check(abs(skew.magnitude - 24.9) < 0.05, f"margin_clearance_slip_ladder.svg draws the rolling-shutter skew: {skew}")
     check(abs(t_exp_half.magnitude - 8.0) < 0.05, f"Unexpected exposure-midpoint lag: {t_exp_half}")
     check(0.45 < skew_over_loc < 0.55, f"Prose says the along-track skew is about half of delta_loc: {skew_over_loc}")
     check(abs(lateral.magnitude - 9.1) < 0.05, f"Unexpected lateral skew from yaw: {lateral}")
     check(0.055 < lateral_share < 0.065, f"Prose says the lateral skew is about 6 percent of the side clearance: {lateral_share}")
     check(abs(skew_aisle.magnitude - 21.6) < 0.05, f"Unexpected skew at the aisle speed: {skew_aisle}")
     check(0.4 < skew_aisle_over_loc < 0.45, f"Notebook says the aisle speed still spends over two fifths of delta_loc: {skew_aisle_over_loc}")
-    check(round(delta_loc.to(millimeter).magnitude) == 50, "Prose: Row plot reference is 50 mm")
+    check(round(delta_loc.to(millimeter).magnitude) == 50, "margin_clearance_slip_ladder.svg draws the localization allowance at 50 mm")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    skew_mm_str = fmt(skew.magnitude, precision=1)
+    allowance_mm_str = fmt(delta_loc.to(millimeter).magnitude, precision=0)
+    blur_mm_str = fmt(blur.magnitude, precision=0)
+    skew_rounded_mm_str = fmt_int(skew.magnitude, commas=False)
     rows_str = fmt_int(rows)
     last_row_str = fmt_int(rows - 1)
     t_readout_str = fmt_latency(t_readout, unit=millisecond, precision=1)
@@ -328,7 +334,7 @@ Resolving this spatial artifact requires **rolling-shutter motion compensation**
 
 [^fn-imu-specific-force]: **Specific Force**: An accelerometer measures non-gravitational acceleration, $\LinearAcceleration-\GravityVector$, so a unit resting on the floor reads one $\Gravity$ upward and one in free fall reads zero. Dead reckoning must therefore rotate specific force into the navigation frame and restore the gravity vector, and an attitude error $\AttitudeError$ leaks $\Gravity\sin\AttitudeError$ into horizontal acceleration, which integrates twice into the per-row poses that de-skewing relies on. \index{Inertial measurement unit!specific force}
 
-::: {#fig-08-rolling-shutter-rows data-explore="original-v4-08-rolling-shutter-rows" data-explore-key="vol4:fig-08-rolling-shutter-rows" fig-env="figure" fig-pos="H" fig-cap="**Row-by-row sampling on the navigation camera**: At the `{python} RollingShutterSkew.v_str` drive limit, each of the `{python} RollingShutterSkew.rows_str` rows shifts its exposure midpoint `{python} RollingShutterSkew.t_row_str` after the row above it, so the bottom row's midpoint sees the rack upright from a camera position `{python} RollingShutterSkew.skew_str` farther down the aisle than the top row's midpoint (solid line; upper axis gives exposure-midpoint offset relative to row 0). The shaded band spans each row's `{python} RollingShutterSkew.t_exp_str` exposure symmetrically around that midpoint (`{python} RollingShutterSkew.blur_str` of within-row motion blur, completing at the right edge where readout occurs). Uncorrected, the skew alone spends about half of the `{python} RollingShutterSkew.delta_loc_str` localization allowance (dashed line)." fig-alt="Line plot with image row on the vertical axis, zero at the top, and camera position along the direction of travel at each row's exposure midpoint in millimeters on the horizontal axis, with exposure-midpoint offset in milliseconds on a second axis above. A straight line runs from zero at the top row to about 25 millimeters at the bottom row, centered inside a shaded exposure band about 24 millimeters wide whose right edge marks exposure completion and readout. A dashed vertical line at 50 millimeters marks the localization allowance."}
+::: {#fig-08-rolling-shutter-rows data-explore="original-v4-08-rolling-shutter-rows" data-explore-key="vol4:fig-08-rolling-shutter-rows" fig-env="figure" fig-pos="H" fig-cap="**Row-by-row sampling on the navigation camera**: At the `{python} RollingShutterSkew.v_str` drive limit, each of the `{python} RollingShutterSkew.rows_str` rows shifts its exposure midpoint `{python} RollingShutterSkew.t_row_str` after the row above it, so the bottom row's midpoint sees the rack upright from a camera position `{python} RollingShutterSkew.skew_str` farther down the aisle than the top row's midpoint (solid line; upper axis gives exposure-midpoint offset relative to row 0). The shaded band spans each row's `{python} RollingShutterSkew.t_exp_str` exposure symmetrically around that midpoint (`{python} RollingShutterSkew.blur_str` of within-row motion blur, completing at the right edge where readout occurs). Uncorrected, the skew alone spends about half of the `{python} RollingShutterSkew.delta_loc_str` localization allowance (dashed line)." fig-alt="Line plot with image row on the vertical axis, zero at the top, and camera position along the direction of travel at each row's exposure midpoint in millimeters on the horizontal axis, with exposure-midpoint offset in milliseconds on a second axis above. A straight line runs from zero at the top row to about `{python} RollingShutterSkew.skew_rounded_mm_str` millimeters at the bottom row, centered inside a shaded exposure band about `{python} RollingShutterSkew.blur_mm_str` millimeters wide whose right edge marks exposure completion and readout. A dashed vertical line at `{python} RollingShutterSkew.allowance_mm_str` millimeters marks the localization allowance."}
 
 ```{python}
 #| echo: false
@@ -447,7 +453,7 @@ Real lenses depart from this ideal pinhole projection through radial and tangent
 import math
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_angle, fmt_latency, fmt_length, fmt_velocity, check
+from mlsysim.fmt import fmt, fmt_angle, fmt_latency, fmt_length, fmt_velocity, check
 
 class CaptureTimingScale:
     """Machine-scale travel and lever-arm errors from timing and attitude offsets."""
@@ -473,10 +479,11 @@ class CaptureTimingScale:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(dx_per_ms.magnitude - 1.5) < 1e-9, f"Unexpected travel per ms: {dx_per_ms}")
     check(abs(dy_per_deg.magnitude - 19.2) < 0.05, f"Unexpected lateral error per degree: {dy_per_deg}")
-    check(abs(dx_trigger.magnitude - 12.0) < 1e-6, f"Unexpected trigger-correction travel: {dx_trigger}")
+    check(abs(dx_trigger.magnitude - 12.0) < 1e-6, f"margin_clearance_slip_ladder.svg draws the trigger-correction travel: {dx_trigger}")
     check(abs(dy_per_ms_jitter.magnitude - 0.55) < 1e-6, f"Unexpected lateral error per ms of jitter: {dy_per_ms_jitter}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    trigger_travel_mm_str = fmt(dx_trigger.magnitude, precision=0)
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
     z_str = fmt_length(z.to(meter), unit=meter, precision=2)
     dx_per_ms_str = fmt_length(dx_per_ms, unit=millimeter, precision=1)
@@ -538,13 +545,13 @@ $$\LidarFramePoint = \RadialRange \cdot \LidarBeamDirection(\LidarAzimuthAngle, 
 # │ Show:    precision 5-30 mm (1 sigma), accuracy 25 mm; 50 ms sweep; 75 mm
 # │          of travel and 25 mrad (1.4 degrees) of yaw across one sweep.
 # │ How:     Ouster OS1 Rev7 datasheet (firmware 3.1) precision and accuracy
-# │          (registry), specified in the 1024 x 10 Hz mode; sweep motion from
+# │          (registry), specified in the test mode; sweep motion from
 # │          Scenarios.WarehouseRackEndLidarAge (RM.lidar.scan_rate, the
 # │          drive limit, and the site's yaw rate).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt, fmt_latency, fmt_length, fmt_frequency, fmt_angle, check
+from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_length, fmt_frequency, fmt_angle, check
 
 class LidarSweep:
     """Range error and one-revolution motion distortion for the machine's OS1-64."""
@@ -556,8 +563,8 @@ class LidarSweep:
     precision_columns = 1024  # @ouster2025os1 Rev7 p. 2, columns per revolution
     precision_hz = 10  # @ouster2025os1 Rev7 p. 2, test mode
     f_scan = lidar.scan_rate  # category: datasheet (configured 20 Hz mode)
-    sigma_r_min = lidar.range_precision_min  # category: datasheet (registry: OS1 Rev7 precision min, 1 sigma, beyond 1 m)
-    sigma_r_max = lidar.range_precision_max  # category: datasheet (registry: OS1 Rev7 precision max, 1 sigma, beyond 1 m)
+    sigma_r_min = lidar.range_precision_min  # category: datasheet (registry: OS1 Rev7 precision min, one sigma in the test range)
+    sigma_r_max = lidar.range_precision_max  # category: datasheet (registry: OS1 Rev7 precision max, one sigma in the test range)
     bias_r = lidar.range_accuracy  # category: datasheet (registry: OS1 Rev7 accuracy, Lambertian targets)
     wavelength = lidar.laser_wavelength  # category: datasheet (registry: OS1 Rev7 laser wavelength)
     v = Scenarios.WarehouseRackEndLidarAge.speed.to(meter / second)  # category: illustrative (drive limit)
@@ -576,11 +583,9 @@ class LidarSweep:
     check(abs(dx_sweep.magnitude - 75.0) < 1e-6, f"Unexpected travel per sweep: {dx_sweep}")
     check(abs(dtheta_sweep.magnitude - 25.0) < 1e-6, f"Unexpected yaw per sweep: {dtheta_sweep}")
     check(wavelength.to(nanometer).magnitude < 1000, "The OS1-64 emits in the near infrared that silicon detectors sense.")
-    check(precision_threshold_m == 1, "Prose: OS1 test condition for minimum range boundary in meters is 1")
-    check(precision_columns == 1024, "Prose: OS1 test condition for columns per revolution is 1024")
-    check(precision_hz == 10, "Prose: OS1 test condition for scan frequency in Hz is 10")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    beam_count_str = fmt_int(lidar.channels, commas=False)
     precision_threshold_str = fmt(precision_threshold_m, precision=0)
     precision_columns_str = fmt(precision_columns, precision=0, commas=False)
     precision_rate_str = fmt(precision_hz, precision=0)
@@ -664,7 +669,7 @@ Restoring rigid geometric fidelity requires **continuous-time LiDAR de-skewing**
 $$\CartesianPosition_i(\LidarSweepStartTime) = \WorldLidarTransform^{-1}(\LidarSweepStartTime) \cdot \WorldLidarTransform(\TimeInstant_i) \cdot \CartesianPosition_i(\TimeInstant_i)$$
 De-skewing is what makes an accumulated LiDAR map usable. The returns registered in @fig-08-lidar-pointcloud, gathered over about 18 s of driving through a city intersection, keep crisp building facades, road striping, and parked vehicles only because each return was placed with the vehicle pose at its own firing epoch $\TimeInstant_i$. Independently moving obstacles in the environment require separate velocity estimation and clustering. Flash LiDAR architectures avoid sweep distortion altogether by illuminating the entire field of view with a single laser pulse to capture an instantaneous 3D range matrix. Distributing finite optical pulse energy across a wide solid angle, however, sharply limits maximum operational range compared to concentrated, steerable beams.
 
-::: {#fig-08-lidar-pointcloud fig-env="figure" fig-pos="htb" fig-cap="**Registered LiDAR point cloud**: Returns from a 64-beam spinning LiDAR on a moving car, registered into one map over about 18 s as a simultaneous localization and mapping (SLAM) estimator tracked the vehicle's trajectory, and shown in orthographic projection colored by return intensity times range. The sharp building edges and vehicles hold only because every return was placed with the pose at its own firing time; a single sweep is far sparser than this aggregate. (Credit: [Daniel L. Lu](https://commons.wikimedia.org/wiki/File:Ouster_OS1-64_lidar_point_cloud_of_intersection_of_Folsom_and_Dore_St,_San_Francisco.png), Wikimedia Commons, CC BY 4.0.)" fig-alt="Dense point cloud of a city street intersection seen from above at an angle, colored from dark blue through magenta to orange, showing parked cars, road markings, building facades, and trees."}
+::: {#fig-08-lidar-pointcloud fig-env="figure" fig-pos="htb" fig-cap="**Registered LiDAR point cloud**: Returns from a `{python} LidarSweep.beam_count_str`-beam spinning LiDAR on a moving car, registered into one map over about 18 s as a simultaneous localization and mapping (SLAM) estimator tracked the vehicle's trajectory, and shown in orthographic projection colored by return intensity times range. The sharp building edges and vehicles hold only because every return was placed with the pose at its own firing time; a single sweep is far sparser than this aggregate. (Credit: [Daniel L. Lu](https://commons.wikimedia.org/wiki/File:Ouster_OS1-64_lidar_point_cloud_of_intersection_of_Folsom_and_Dore_St,_San_Francisco.png), Wikimedia Commons, CC BY 4.0.)" fig-alt="Dense point cloud of a city street intersection seen from above at an angle, colored from dark blue through magenta to orange, showing parked cars, road markings, building facades, and trees."}
 ![](images/png/fig08_real_lidar_pointcloud.png){width="100%"}
 :::
 
@@ -712,7 +717,7 @@ The first mandatory property is the **capture timestamp**\index{Capture timestam
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_latency, fmt_length, fmt_velocity, check
+from mlsysim.fmt import fmt, fmt_latency, fmt_length, fmt_velocity, check
 
 class ArrivalStampOffset:
     """Age hidden by an arrival timestamp on the running machine's navigation camera."""
@@ -733,10 +738,11 @@ class ArrivalStampOffset:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(tau_recv.magnitude - 26.6) < 0.05, f"Unexpected arrival offset: {tau_recv}")
-    check(abs(dx_recv.magnitude - 39.9) < 0.05, f"Unexpected arrival-stamp displacement: {dx_recv}")
+    check(abs(dx_recv.magnitude - 39.9) < 0.05, f"margin_clearance_slip_ladder.svg draws the arrival-stamp displacement: {dx_recv}")
     check(tau_recv < AISLE.perception_age, "Arrival offset must be part of the full observation age")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    arrival_travel_mm_str = fmt(dx_recv.magnitude, precision=1)
     tau_recv_str = fmt_latency(tau_recv, unit=millisecond, precision=1)
     dx_recv_str = fmt_length(dx_recv, unit=millimeter, precision=1)
     v_str = fmt_velocity(v.to(meter / second), unit=meter / second, precision=1)
@@ -772,7 +778,7 @@ Networked sensors such as spinning LiDAR units and GigE Vision cameras cannot sh
 import math
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt, fmt_length, fmt_multiple, check
+from mlsysim.fmt import fmt, fmt_int, fmt_length, fmt_multiple, check
 
 class ExtrinsicErrorBudget:
     """Lever-arm errors from angular mount errors, set against the aisle clearances."""
@@ -793,11 +799,15 @@ class ExtrinsicErrorBudget:
     dx_over_loc = Scenarios.WarehouseLidarExtrinsicShift.result.angle_lateral_share
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(dy_frame.magnitude - 0.2618) < 0.0005, f"Unexpected 1-degree lever-arm error: {dy_frame}")
+    check(abs(dy_frame.magnitude - 0.2618) < 0.0005, f"margin_clearance_slip_ladder.svg draws the 1-degree lever-arm error: {dy_frame}")
     check(dy_frame > side_clearance, "Prose says the 1-degree error exceeds the side clearance")
     check(abs(dx_ext.magnitude - 50.0) < 0.05, f"Unexpected extrinsic-shift error: {dx_ext}")
     check(abs(dx_over_loc - 1.0) < 1e-4, "Prose says the extrinsic shift spends all of delta_loc")
-    # margin_clearance_slip_ladder.svg fig-alt hand-types 262 mm, 50 mm and 150 mm.
+    # margin_clearance_slip_ladder.svg draws the mount error and both clearance lines.
+    check(
+        theta_frame.to(degree).magnitude == 1 and d_frame.to(meter).magnitude == 15,
+        "margin_clearance_slip_ladder.svg draws a one-degree error at 15 m.",
+    )
     check(round(dy_frame.to(millimeter).magnitude) == 262, f"Slip-ladder mount rung drifted: {dy_frame}")
     check(
         abs(delta_loc.to(millimeter).magnitude - 50.0) < 1e-9 and abs(side_clearance.to(millimeter).magnitude - 150.0) < 1e-9,
@@ -805,6 +815,9 @@ class ExtrinsicErrorBudget:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    side_clearance_mm_str = fmt(side_clearance.to(millimeter).magnitude, precision=0)
+    mount_error_mm_str = fmt_int(dy_frame.to(millimeter).magnitude, commas=False)
+    mount_range_m_str = fmt(d_frame.to(meter).magnitude, precision=0)
     theta_frame_str = fmt(theta_frame.to(degree).magnitude, precision=0)
     d_frame_str = fmt_length(d_frame, unit=meter, precision=0)
     dy_frame_str = fmt_length(dy_frame, unit=meter, precision=2)
@@ -821,7 +834,7 @@ The second mandatory property is the **reference frame**\index{Reference frame!d
 When perception outputs omit the frame identifier or rely on nominal CAD dimensions rather than calibrated physical extrinsics, small angular offsets create large spatial errors that scale with distance. The same uncalibrated yaw error of $\ExtrinsicMisalignmentAngle =$ `{python} ExtrinsicErrorBudget.theta_frame_str`° that costs `{python} CaptureTimingScale.dy_per_deg_str` at the `{python} CaptureTimingScale.z_str` rack end grows linearly as the planner looks farther down the aisle. For an object at an illustrative range $\TargetRange =$ `{python} ExtrinsicErrorBudget.d_frame_str` down a long aisle, it induces a transverse position error $\ExtrinsicLateralError \approx \TargetRange \sin\ExtrinsicMisalignmentAngle$ of `{python} ExtrinsicErrorBudget.dy_frame_str`. This lateral offset is approximately `{python} ExtrinsicErrorBudget.dy_over_side_mult_str` the `{python} ExtrinsicErrorBudget.side_clearance_str` side clearance that the base maintains from the warehouse racks, causing the planner to either steer into the racking or falsely reject an open aisle as obstructed.
 
 ::: {.column-margin}
-![](images/svg/margin_clearance_slip_ladder.svg){width="100%" fig-alt="Two-group horizontal bar chart on a shared millimeter scale. Upper lateral group: a 1 degree mount error at 15 meters reaches 262 millimeters, crossing a dashed red line at the 150 millimeter lateral side clearance. Lower along-track group at 1.5 meters per second: dispatch age 77.4 millimeters, arrival stamp 39.9 millimeters, row skew 24.9 millimeters, and trigger stamp 12 millimeters, compared against a dotted slate line at the 50 millimeter along-track localization allowance, which dispatch age exceeds."}
+![](images/svg/margin_clearance_slip_ladder.svg){width="100%" fig-alt="Two-group horizontal bar chart on a shared millimeter scale. Upper lateral group: a `{python} ExtrinsicErrorBudget.theta_frame_str` degree mount error at `{python} ExtrinsicErrorBudget.mount_range_m_str` meters reaches `{python} ExtrinsicErrorBudget.mount_error_mm_str` millimeters, crossing a dashed red line at the `{python} ExtrinsicErrorBudget.side_clearance_mm_str` millimeter lateral side clearance. Lower along-track group at `{python} RackEndOpeningAge.speed_mps_str` meters per second: dispatch age `{python} RackEndOpeningAge.travel_mm_str` millimeters, arrival stamp `{python} ArrivalStampOffset.arrival_travel_mm_str` millimeters, row skew `{python} RollingShutterSkew.skew_mm_str` millimeters, and trigger stamp `{python} CaptureTimingScale.trigger_travel_mm_str` millimeters, compared against a dotted slate line at the `{python} RollingShutterSkew.allowance_mm_str` millimeter along-track localization allowance, which dispatch age exceeds."}
 
 *Along-track timing slips at `{python} ArrivalStampOffset.v_str` spend or exceed the `{python} ExtrinsicErrorBudget.delta_loc_str` localization allowance; laterally, a `{python} ExtrinsicErrorBudget.theta_frame_str`° mount error at `{python} ExtrinsicErrorBudget.d_frame_str` (`{python} ExtrinsicErrorBudget.dy_frame_str`) exceeds the `{python} ExtrinsicErrorBudget.side_clearance_str` side clearance.*
 :::
@@ -1098,7 +1111,7 @@ class SensorInformationAge:
     check(abs(tau_age.magnitude - 51.6) < 0.05, f"Unexpected t_age: {tau_age}")
     check(abs(tau_delay.magnitude - AISLE.tau_delay.to(millisecond).magnitude) < 1e-9, f"Delay sum disagrees with AISLE.tau_delay: {tau_delay}")
     check(abs(tau_delay.magnitude - 133.6) < 0.05, f"Unexpected tau_delay: {tau_delay}")
-    check(abs(v.magnitude - 1.5) < 1e-9, f"Unexpected drive limit: {v}")
+    check(abs(v.magnitude - 1.5) < 1e-9, f"margin_clearance_slip_ladder.svg draws the drive limit: {v}")
     check(abs(row_age.magnitude - 77.4) < 0.05, f"Unexpected observation-age row: {row_age}")
     check(abs(total_before.magnitude - 835.5) < 0.05, f"Unexpected running total before row 5: {total_before}")
     check(abs(total_after.magnitude - 912.9) < 0.05, f"Unexpected running total after row 5: {total_after}")
@@ -1636,6 +1649,8 @@ class StereoDepthError:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    far_range_m_str = fmt(z_far.to(meter).magnitude, precision=0)
+    near_range_m_str = fmt(z_near.to(meter).magnitude, precision=0)
     b_str = fmt_length(b, unit=meter, precision=2)
     f_px_str = fmt(f_px, precision=0)
     sigma_d_px_str = fmt(sigma_d_px, precision=1)
@@ -1732,7 +1747,7 @@ Here $\|\SpatialErrorVector\|_{\text{p99}}$ is an empirically certified 99th-per
 
 The two halves of the argument sit side by side in @fig-08-depth-uncertainty-clearance. In the upper panel, the stereo depth scale climbs quadratically past the LiDAR's flat datasheet precision for the specified `{python} LidarSweep.precision_mode_str` Hz mode. In the lower panel, the inset holds the estimate far enough out that only the measured residual tail, which unmodeled bias can enlarge, falls inside $\RequiredClearance$.
 
-::: {#fig-08-depth-uncertainty-clearance fig-env="figure" fig-pos="t" fig-cap="**Depth error scale and clearance inset**: (a) For the illustrative stereo rig, the one-standard-deviation depth scale grows with squared range, from `{python} StereoDepthError.sigma_z_near_str` at `{python} StereoDepthError.z_near_str` to `{python} StereoDepthError.sigma_z_far_str` at `{python} StereoDepthError.z_far_str`; the gray band is the OS1-64 datasheet range precision beyond 1 m in the specified 1024×10 Hz mode. Its transfer to the selected operating mode requires residual qualification. (b) A schematic error distribution along the viewing ray. Holding the estimate at $\ClearanceInset = \RequiredClearance + \|\SpatialErrorVector\|_{\text{p99}}$ keeps the true surface beyond $\RequiredClearance$ except in the shaded residual tail, which the quantile leaves and which bias can enlarge." fig-alt="Two stacked panels. Top: a line plot of one-sigma depth error in millimeters against range in meters, a curve rising quadratically with the point at 2 meters inside the flat gray band for OS1 datasheet precision at 1024 by 10 hertz and the point at 10 meters above it. Bottom: a schematic bell-shaped distribution with heavy tails along a distance axis with ticks for body, C safe, and C inset; the estimate sits at the dashed C inset line, an arrow between C safe and C inset is labeled with the 99th-percentile error norm, and the small part of the distribution closer than C safe is shaded red and labeled residual tail and bias."}
+::: {#fig-08-depth-uncertainty-clearance fig-env="figure" fig-pos="t" fig-cap="**Depth error scale and clearance inset**: (a) For the illustrative stereo rig, the one-standard-deviation depth scale grows with squared range, from `{python} StereoDepthError.sigma_z_near_str` at `{python} StereoDepthError.z_near_str` to `{python} StereoDepthError.sigma_z_far_str` at `{python} StereoDepthError.z_far_str`; the gray band is the OS1-64 datasheet range precision beyond `{python} LidarSweep.precision_threshold_str` m in the specified `{python} LidarSweep.precision_mode_str` Hz mode. Its transfer to the selected operating mode requires residual qualification. (b) A schematic error distribution along the viewing ray. Holding the estimate at $\ClearanceInset = \RequiredClearance + \|\SpatialErrorVector\|_{\text{p99}}$ keeps the true surface beyond $\RequiredClearance$ except in the shaded residual tail, which the quantile leaves and which bias can enlarge." fig-alt="Two stacked panels. Top: a line plot of one-sigma depth error in millimeters against range in meters, a curve rising quadratically with the point at `{python} StereoDepthError.near_range_m_str` meters inside the flat gray band for OS1 datasheet precision at `{python} LidarSweep.precision_columns_str` by `{python} LidarSweep.precision_rate_str` hertz and the point at `{python} StereoDepthError.far_range_m_str` meters above it. Bottom: a schematic bell-shaped distribution with heavy tails along a distance axis with ticks for body, C safe, and C inset; the estimate sits at the dashed C inset line, an arrow between C safe and C inset is labeled with the 99th-percentile error norm, and the small part of the distribution closer than C safe is shaded red and labeled residual tail and bias."}
 
 ```{python}
 #| echo: false
@@ -1746,7 +1761,7 @@ The two halves of the argument sit side by side in @fig-08-depth-uncertainty-cle
 # │          @sec-perception-error-clearance.
 # │
 # │ Goal:    Contrast a stereo depth scale that grows with squared range with
-# │          OS1-64 datasheet precision at 1024 x 10 Hz, then show what a
+# │          OS1-64 precision in the datasheet test mode, then show what a
 # │          validated quantile inset buys and what it leaves.
 # │ Show:    (a) sigma_z(z) for the illustrative stereo rig with its two quoted
 # │          points, and the OS1-64 precision band; (b) a schematic error
@@ -1757,7 +1772,7 @@ The two halves of the argument sit side by side in @fig-08-depth-uncertainty-cle
 # │ Provenance: Panel (a) evaluates sigma_z(z) = (z^2 / (B * f)) * sigma_d from
 # │             mlsysim Scenarios.WarehouseStereoRigDepthError (B = 0.20 m,
 # │             f = 800 px, sigma_d = 0.5 px) alongside the Ouster OS1-64 Rev 7
-# │             datasheet precision band (5-30 mm beyond 1 m at 1024x10 Hz) from
+# │             datasheet precision band for the test mode from
 # │             WarehouseMobileManipulator.lidar; panel (b) draws a symbolic
 # │             heavy-tailed density illustrating C_inset = C_safe + ||e||_p99.
 # │             Epistemic: modeled for panel (a) triangulation error law and

@@ -519,7 +519,7 @@ The budget has two terms that grow differently with speed: travel during the del
 from mlsysim import *
 from mlsysim.core.units import *
 from mlsysim.physics.robotics import calc_c2_stop_suffix, calc_scurve_stop_distance
-from mlsysim.fmt import fmt, fmt_length, fmt_latency, fmt_velocity, fmt_acceleration, fmt_percent, fmt_multiple, fmt_display_math, check
+from mlsysim.fmt import fmt, fmt_int, fmt_length, fmt_latency, fmt_velocity, fmt_acceleration, fmt_percent, fmt_multiple, fmt_display_math, check
 
 class StoppingBudget:
     """Elementary stopping budget of the loaded base at its drive limit (illustrative inputs)."""
@@ -546,6 +546,8 @@ class StoppingBudget:
     budget = STOP.result
     budget_half = HALF.result
     tau_sum = (t_age + t_lease + t_tick + t_bus + t_onset).to(millisecond)
+    age_rest = t_age - t_backbone
+    tick_bus = t_tick + t_bus
     blind = budget.delay_travel.to(millimeter)
     d_brake = budget.braking_travel.to(millimeter)
     d_stop = budget.stop_distance.to(millimeter)
@@ -566,16 +568,18 @@ class StoppingBudget:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(tau_sum.magnitude - tau_delay.to(millisecond).magnitude) < 1e-9, "tau_delay must equal its five registry terms.")
     check(abs((v_half - v / 2).to(meter / second).magnitude) < 1e-12, "The what-if is at half the drive limit.")
-    check(abs(tau_delay.to(millisecond).magnitude - 133.6) < 5e-3, f"Canon tau_delay is 133.6 ms, got {tau_delay}.")
+    check(
+        abs(tau_delay.to(millisecond).magnitude - 133.6) < 5e-3,
+        f"margin_prebrake_delay_composition_bar.svg draws Canon tau_delay 133.6 ms, got {tau_delay}.",
+    )
     check(abs(d_stop.magnitude - 762.9) < 5e-3, f"Canon elementary stop is 762.9 mm, got {d_stop}.")
     check(abs(spare.magnitude - 337.1) < 5e-3, f"Canon spare inside D_clear is 337.1 mm, got {spare}.")
     check(v_star < v, "At the drive limit braking, not delay, must dominate.")
     check(d_finished > d_clear, "Prose says the finished budget exceeds D_clear at the drive limit.")
     check(v_aisle < v, "Prose says the aisle speed sits below the drive limit.")
-    # margin_prebrake_delay_composition_bar.svg fig-alt hand-types 29.6, 2, and 20 ms
-    check(abs((t_age - t_backbone).to(millisecond).magnitude - 29.6) < 5e-3, "fig-alt: rest of observation age is 29.6 ms.")
-    check(abs((t_tick + t_bus).to(millisecond).magnitude - 2.0) < 1e-9, "fig-alt: tick plus bus is 2 ms.")
-    check(abs(t_onset.to(millisecond).magnitude - 20.0) < 1e-9, "fig-alt: brake onset is 20 ms.")
+    check(abs(age_rest.to(millisecond).magnitude - 29.6) < 5e-3, "margin_prebrake_delay_composition_bar.svg draws rest of observation age 29.6 ms.")
+    check(abs(tick_bus.to(millisecond).magnitude - 2.0) < 1e-9, "margin_prebrake_delay_composition_bar.svg draws tick plus bus 2 ms.")
+    check(abs(t_onset.to(millisecond).magnitude - 20.0) < 1e-9, "margin_prebrake_delay_composition_bar.svg draws brake onset 20 ms.")
     check(t_lease > t_age, "Margin caption says the lease costs more than the backbone; it is the largest term.")
     check(
         calc_scurve_stop_distance(v_aisle, a_brake, j_brake) + v_aisle * tau_delay + AISLE.delta_loc + AISLE.delta_margin + AISLE.eps_track < d_clear,
@@ -583,10 +587,9 @@ class StoppingBudget:
     )
     check(abs(2 * blind_half - blind) < 1e-9 * millimeter, "Prose: half speed halves delay distance")
     check(abs(4 * brake_half - d_brake) < 1e-9 * millimeter, "Prose: half speed quarters braking distance")
-    check(reaction_low_ms == 150, "Pitfall: low reaction endpoint in ms")
-    check(reaction_high_ms == 250, "Pitfall: high reaction endpoint in ms")
-    check(round(t_backbone.to(millisecond).magnitude) == 22, "Alt: backbone duration in ms")
-    check(round(t_lease.to(millisecond).magnitude) == 60, "Alt: lease duration in ms")
+    check(0 < reaction_low_ms < reaction_high_ms, "The reaction time range must increase.")
+    check(round(t_backbone.to(millisecond).magnitude) == 22, "margin_prebrake_delay_composition_bar.svg draws backbone duration in ms")
+    check(round(t_lease.to(millisecond).magnitude) == 60, "margin_prebrake_delay_composition_bar.svg draws lease duration in ms")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
@@ -611,7 +614,16 @@ class StoppingBudget:
     blind_half_str = fmt_length(blind_half, unit=millimeter, precision=1)
     brake_half_str = fmt_length(brake_half, unit=millimeter, precision=1)
 
-    _v = fmt(v, unit=meter / second, precision=1)
+    drive_mps_alt_str = fmt(v, unit=meter / second, precision=1)
+    crossover_mps_alt_str = fmt(v_star, unit=meter / second, precision=1)
+    subtotal_ms_alt_str = fmt(tau_sum, unit=millisecond, precision=1)
+    backbone_ms_alt_str = fmt(t_backbone, unit=millisecond, precision=0)
+    age_rest_ms_alt_str = fmt(age_rest, unit=millisecond, precision=1)
+    lease_ms_alt_str = fmt(t_lease, unit=millisecond, precision=0)
+    tick_bus_ms_alt_str = fmt(tick_bus, unit=millisecond, precision=0)
+    onset_ms_alt_str = fmt(t_onset, unit=millisecond, precision=0)
+    reaction_low_ms_num_str = fmt_int(reaction_low_ms)
+    reaction_high_ms_num_str = fmt_int(reaction_high_ms)
     _a = fmt(a_brake, unit=meter / second**2, precision=0)
     _tau_s = fmt(tau_delay, unit=second, precision=4)
     _blind = fmt(blind, unit=millimeter, precision=1)
@@ -623,9 +635,11 @@ class StoppingBudget:
     tau_sum_math = fmt_display_math(
         rf"\PrebrakeDelay = {fmt(t_age, unit=millisecond, precision=1)} + {fmt(t_lease, unit=millisecond, precision=0)} + {fmt(t_tick, unit=millisecond, precision=0)} + {fmt(t_bus, unit=millisecond, precision=0)} + {fmt(t_onset, unit=millisecond, precision=0)} = {fmt(tau_delay, unit=millisecond, precision=1)}\ \text{{ms}}"
     )
-    blind_math = fmt_display_math(rf"\SpeedAtDetection\,\PrebrakeDelay = {_v}\ \text{{m/s}} \times {_tau_s}\ \text{{s}} = {_blind}\ \text{{mm}}")
+    blind_math = fmt_display_math(
+        rf"\SpeedAtDetection\,\PrebrakeDelay = {drive_mps_alt_str}\ \text{{m/s}} \times {_tau_s}\ \text{{s}} = {_blind}\ \text{{mm}}"
+    )
     brake_math = fmt_display_math(
-        rf"\frac{{\SpeedAtDetection^2}}{{2 \CredibleBrakingDeceleration}} = \frac{{({_v}\ \text{{m/s}})^2}}{{2 \times {_a}\ \text{{m/s}}^2}} = {_brake}\ \text{{mm}}"
+        rf"\frac{{\SpeedAtDetection^2}}{{2 \CredibleBrakingDeceleration}} = \frac{{({drive_mps_alt_str}\ \text{{m/s}})^2}}{{2 \times {_a}\ \text{{m/s}}^2}} = {_brake}\ \text{{mm}}"
     )
     close_math = fmt_display_math(
         rf"\StoppingDistance = {_blind} + {_brake} = {_stop}\ \text{{mm}} \le \ClearDistance = {_clear}\ \text{{mm}}, \quad \ClearDistance - \StoppingDistance = {_spare}\ \text{{mm}}"
@@ -638,7 +652,7 @@ class StoppingBudget:
 Every input to the budget comes from the running machine. Its speed, deceleration, clear distance, and pre-brake delay are rows of the machine card (@tbl-01-machine-card), and the five terms of that delay come from the same MLSysIM registry, so the stopping calculation's givens are the ones every later chapter refines.
 
 ::: {.column-margin}
-![](images/svg/margin_prebrake_delay_composition_bar.svg){width="100%" fig-alt="One stacked horizontal bar bracketed above and labeled 133.6 milliseconds, the pre-brake subtotal. Left to right: the learned model's backbone, 22 milliseconds, in orange; the rest of the observation age, 29.6; the chunk lease, 60 milliseconds, in dark slate and the widest segment; a thin sliver of 2 for the permission tick and bus cycle; and brake onset, 20. All other segments are gray."}
+![](images/svg/margin_prebrake_delay_composition_bar.svg){width="100%" fig-alt="One stacked horizontal bar bracketed above and labeled `{python} StoppingBudget.subtotal_ms_alt_str` milliseconds, the pre-brake subtotal. Left to right: the learned model's backbone, `{python} StoppingBudget.backbone_ms_alt_str` milliseconds, in orange; the rest of the observation age, `{python} StoppingBudget.age_rest_ms_alt_str`; the chunk lease, `{python} StoppingBudget.lease_ms_alt_str` milliseconds, in dark slate and the widest segment; a thin sliver of `{python} StoppingBudget.tick_bus_ms_alt_str` for the permission tick and bus cycle; and brake onset, `{python} StoppingBudget.onset_ms_alt_str`. All other segments are gray."}
 
 *The learned backbone is `{python} StoppingBudget.t_backbone_str` of the `{python} StoppingBudget.tau_delay_str` subtotal. The lease costs more.*
 :::
@@ -668,7 +682,7 @@ Every input to the budget comes from the running machine. Its speed, deceleratio
 
 :::
 
-::: {#fig-01-kinematic-roofline data-explore="original-v4-01-kinematic-roofline" data-explore-key="vol4:fig-01-kinematic-roofline" fig-env="figure" fig-pos="htb" fig-cap="**Delay travel and braking travel against speed**: The elementary stopping budget of the loaded base, split into travel during the `{python} StoppingBudget.tau_delay_str` pre-brake subtotal, which grows linearly with speed, and braking travel at `{python} StoppingBudget.a_brake_str`, which grows with its square. The two terms are equal at the crossover speed $\StoppingCrossoverSpeed$; above it braking dominates. At the `{python} StoppingBudget.v_str` drive limit the elementary stop fits inside the `{python} StoppingBudget.d_clear_str` clear distance, before the allowances that later chapters add." fig-alt="Plot of distance in millimeters against speed from 0 to 2 meters per second. A straight line for travel during the delay and a rising parabola for braking travel cross at a marked crossover speed near 0.5 meters per second. Their sum rises more steeply and meets a dashed horizontal line marking the clear distance. A marked point at the drive limit of 1.5 meters per second sits on the sum curve below the line."}
+::: {#fig-01-kinematic-roofline data-explore="original-v4-01-kinematic-roofline" data-explore-key="vol4:fig-01-kinematic-roofline" fig-env="figure" fig-pos="htb" fig-cap="**Delay travel and braking travel against speed**: The elementary stopping budget of the loaded base, split into travel during the `{python} StoppingBudget.tau_delay_str` pre-brake subtotal, which grows linearly with speed, and braking travel at `{python} StoppingBudget.a_brake_str`, which grows with its square. The two terms are equal at the crossover speed $\StoppingCrossoverSpeed$; above it braking dominates. At the `{python} StoppingBudget.v_str` drive limit the elementary stop fits inside the `{python} StoppingBudget.d_clear_str` clear distance, before the allowances that later chapters add." fig-alt="Plot of distance in millimeters against speed from 0 to 2 meters per second. A straight line for travel during the delay and a rising parabola for braking travel cross at a marked crossover speed near `{python} StoppingBudget.crossover_mps_alt_str` meters per second. Their sum rises more steeply and meets a dashed horizontal line marking the clear distance. A marked point at the drive limit of `{python} StoppingBudget.drive_mps_alt_str` meters per second sits on the sum curve below the line."}
 
 ```{python}
 #| echo: false
@@ -821,7 +835,7 @@ The first pairwise exclusion shows why a learned model alone does not make a mac
 
 Conversely, delegated authority does not require end-to-end neural control. Most production autonomous systems adopt modular architectures where deep neural networks handle perception while deterministic trajectory planners compute actual actuator setpoints. These systems satisfy the delegated-authority test through perception: if an unvetted object detection or bounding-box estimate triggers an automated swerve or emergency braking maneuver, the learned representation directly dictates plant dynamics. The autonomous test vehicle in the Tempe collision examined in @sec-boundary-when-fails is such a machine: changing classifications in its modular perception fed the path predictions that decided whether it would brake.
 
-Shared autonomy falls within physical AI whenever a learned sub-system modifies live motion before a human operator can intervene. In a robotic surgical console equipped with learned haptic virtual fixtures (software-generated force barriers felt through the hand controls), for example, the assistive policy exerts real forces on the surgeon's hand controls (master tool manipulators) to guide motion around delicate anatomical structures. Even if the surgeon holds administrative responsibility for the procedure, high-bandwidth force cues alter physical tissue contact well within normal human neurological reaction latency (typically 150 ms to 250 ms). Because the machine enforces learned spatial guidance dynamically without requiring the surgeon to review and acknowledge each micro-correction, it exercises delegated authority over physical motion.
+Shared autonomy falls within physical AI whenever a learned sub-system modifies live motion before a human operator can intervene. In a robotic surgical console equipped with learned haptic virtual fixtures (software-generated force barriers felt through the hand controls), for example, the assistive policy exerts real forces on the surgeon's hand controls (master tool manipulators) to guide motion around delicate anatomical structures. Even if the surgeon holds administrative responsibility for the procedure, high-bandwidth force cues alter physical tissue contact well within normal human neurological reaction latency (typically `{python} StoppingBudget.reaction_low_ms_num_str` ms to `{python} StoppingBudget.reaction_high_ms_num_str` ms). Because the machine enforces learned spatial guidance dynamically without requiring the surgeon to review and acknowledge each micro-correction, it exercises delegated authority over physical motion.
 
 When classifying an ambiguous machine, engineers must evaluate each of the three criteria independently. Implementing an independent deterministic veto, such as an analog brake relay triggered by a certified safety lidar, does not strip a machine of delegated authority, because learned proposals still govern all nominal motion up to the intervention threshold. In contrast, requiring a human operator to screen and authorize every trajectory command before transmission reliably removes that authority. Once a design satisfies all three criteria, it qualifies as physical AI, and its computing architecture must respect the hard timing and causal boundaries established in @sec-boundary-causal-boundary.
 
@@ -901,7 +915,7 @@ Hardware fault isolation alone does not guarantee safety, because architectural 
 from mlsysim import *
 import numpy as np
 from mlsysim.core.units import hertz, kilohertz
-from mlsysim.fmt import check, fmt_frequency, fmt_word
+from mlsysim.fmt import check, fmt, fmt_frequency, fmt_word
 
 class LocatorRates:
     """Registry rates that fig01_machine_levels.svg draws as text."""
@@ -920,14 +934,18 @@ class LocatorRates:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     drawn = {"intent": 2.0, "chunk": 20.0, "step": 40.0, "tick": 1000.0}  # labels in the SVG
-    check(abs(f_intent - drawn["intent"]) < 1e-9, f"Locator draws intent at 2 Hz; registry says {f_intent}.")
-    check(abs(f_chunk - drawn["chunk"]) < 1e-9, f"Locator draws chunk renewal at 20 Hz; registry says {f_chunk}.")
-    check(abs(f_step - drawn["step"]) < 1e-9, f"Locator draws setpoints at 40 Hz; registry says {f_step}.")
-    check(abs(f_tick - drawn["tick"]) < 1e-9, f"Locator draws a 1 kHz permission loop; registry says {f_tick}.")
+    check(abs(f_intent - drawn["intent"]) < 1e-9, f"fig01_machine_levels.svg draws intent at 2 Hz; registry says {f_intent}.")
+    check(abs(f_chunk - drawn["chunk"]) < 1e-9, f"fig01_machine_levels.svg draws chunk renewal at 20 Hz; registry says {f_chunk}.")
+    check(abs(f_step - drawn["step"]) < 1e-9, f"fig01_machine_levels.svg draws setpoints at 40 Hz; registry says {f_step}.")
+    check(abs(f_tick - drawn["tick"]) < 1e-9, f"fig01_machine_levels.svg draws a 1 kHz permission loop; registry says {f_tick}.")
     check(span_orders == 4, "Prose: current and intent rates span four orders of magnitude")
     check(arm_rate.to(kilohertz).magnitude == 1, "Prose: the actuator control loop runs at 1 kHz")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    intent_hz_alt_str = fmt(f_intent, precision=0)
+    chunk_hz_alt_str = fmt(f_chunk, precision=0)
+    step_hz_alt_str = fmt(f_step, precision=0)
+    permission_khz_alt_str = fmt(RM.permission_rate, unit=kilohertz, precision=0)
     span_orders_word_str = fmt_word(span_orders)
     permission_khz_str = fmt_frequency(RM.permission_rate, unit=kilohertz, precision=0)
     step_hz_str = fmt_frequency(f_step * hertz, unit=hertz, precision=0)
@@ -937,7 +955,7 @@ class LocatorRates:
 
 Across the five stacked levels in @fig-01-locator, characteristic operating rates span `{python} LocatorRates.span_orders_word_str` orders of magnitude. The continuous physical World sits at the bottom, followed by the event-timed Boundary, the 10–25 kHz current loops of the mechanical Body, and the `{python} LocatorRates.permission_khz_str` permission loop of the Nervous System. At the top, the hierarchical Brain operates from `{python} LocatorRates.step_hz_str` setpoints to `{python} LocatorRates.intent_hz_str` intent models. The prominent gap between Brain and Nervous System marks the proposal boundary. Components above this line may only formulate proposals, while only deterministic subsystems below it possess the authority to command physical actuators. The operating frequencies charted across the levels reflect the reference architecture analyzed throughout this book, rather than immutable physical constants for every robotic platform. Subsequent chapters derive these timing budgets directly from task dynamics and mechanical plant characteristics. What holds across all physical AI systems is the proposal boundary that severs learned computation from unchecked execution authority.
 
-::: {#fig-01-locator fig-env="figure" fig-pos="htb" fig-cap="**The five-level machine**: Each band carries its pinned rate and the chapters that work on it. The wider gap between Brain and Nervous System marks the proposal boundary, above which a component may only propose. A chapter-opening stack with no level highlighted marks a governance chapter. The permission-loop rate shown is one implementation." fig-alt="Five stacked horizontal bands labeled from top to bottom Brain (learned proposers, intent model 2 hertz, chunk renewal 20 hertz, setpoints 40 hertz), Nervous System (permission path, lease, fallback, a 1 kilohertz loop in one implementation), Body (drives, transmission, windings, rails, current loop 10 to 25 kilohertz), Boundary (register write and sensor capture, event-timed), and World (contact, friction, payload, people, continuous). A wider gap between Brain and Nervous System is labeled proposal boundary, above may only propose, below may command. A dashed outline enclosing all five bands is labeled governance, lifecycle envelope, Part IV, no control rate. Chapter numbers sit at the right edge of each band: Brain 3, 6, 8 to 11; Nervous System 4, 12, 13; Body 2; Boundary 1, 8; World 5, 7."}
+::: {#fig-01-locator fig-env="figure" fig-pos="htb" fig-cap="**The five-level machine**: Each band carries its pinned rate and the chapters that work on it. The wider gap between Brain and Nervous System marks the proposal boundary, above which a component may only propose. A chapter-opening stack with no level highlighted marks a governance chapter. The permission-loop rate shown is one implementation." fig-alt="Five stacked horizontal bands labeled from top to bottom Brain (learned proposers, intent model `{python} LocatorRates.intent_hz_alt_str` hertz, chunk renewal `{python} LocatorRates.chunk_hz_alt_str` hertz, setpoints `{python} LocatorRates.step_hz_alt_str` hertz), Nervous System (permission path, lease, fallback, a `{python} LocatorRates.permission_khz_alt_str` kilohertz loop in one implementation), Body (drives, transmission, windings, rails, current loop 10 to 25 kilohertz), Boundary (register write and sensor capture, event-timed), and World (contact, friction, payload, people, continuous). A wider gap between Brain and Nervous System is labeled proposal boundary, above may only propose, below may command. A dashed outline enclosing all five bands is labeled governance, lifecycle envelope, Part IV, no control rate. Chapter numbers sit at the right edge of each band: Brain 3, 6, 8 to 11; Nervous System 4, 12, 13; Body 2; Boundary 1, 8; World 5, 7."}
 ![](images/svg/fig01_machine_levels.svg){width="100%"}
 :::
 
@@ -965,11 +983,8 @@ A warehouse model that recognizes an obstacle too late cannot recover the cleara
 # │          action suppression, braking cap, Cruise pullover, checkpoint).
 # │ Goal:    Print the investigators' own values once, and derive the travel
 # │          during action suppression from the two recorded speeds.
-# │ Show:    5.6 s first detection; 43.2 mph at 1.2 s before impact; 1 s
-# │          suppression ending at 0.2 s and 40.5 mph; takeover at 0.02 s;
-# │          18.7 m during suppression; 7 m/s^2 (0.71 g) chosen cap against
-# │          0.92 g (9.0 m/s^2) capability; Cruise about 20 ft (6.1 m) at up
-# │          to 7.7 mph.
+# │ Show:    Tempe detection, suppression, takeover, and braking capability,
+# │          plus the Cruise pullover distance and speed.
 # │ How:     cited literature (NTSB/HAR-19/03 and the Quinn Emanuel
 # │          report). Suppression travel is Scenarios.TempeActionSuppression,
 # │          the mean of the two recorded speeds over the suppression (trapezoid
@@ -986,7 +1001,6 @@ class IncidentRecord:
     SUPP = Scenarios.TempeActionSuppression
     # category: literature. NTSB/HAR-19/03 (2019), table pp. 15-16 and p. 13
     t_detect = 5.6 * second  # first detection, before impact
-    t_recognize = 1.2 * second  # emergency recognized and suppression begins, before impact
     v_recognize = SUPP.speed  # recorded speed at that instant
     t_suppress = SUPP.delay  # action-suppression period (p. 13)
     t_supp_end = 0.2 * second  # suppression ends, before impact
@@ -1001,28 +1015,32 @@ class IncidentRecord:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     g0 = (1 * standard_gravity).to(meter / second**2)
+    t_recognize = t_supp_end + t_suppress
     d_suppress = SUPP.result.delay_travel.to(meter)
     a_cap_g = (a_cap / g0).to("dimensionless").magnitude
     a_capable = SUPP.deceleration.to(meter / second**2)
     d_drag_m = d_drag.to(meter)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs((t_recognize - t_supp_end - t_suppress).to(second).magnitude) < 1e-9, "Suppression must span the two table rows.")
+    check(t_detect > t_recognize > t_supp_end > t_takeover, "Tempe events must follow the reported sequence.")
     check(abs(a_cap_g - 0.71) < 5e-3, f"NTSB states the cap as 0.71 g, got {a_cap_g}.")
     check(a_capable > a_cap, "The chosen cap must sit below the vehicle's capability.")
     check(abs((a_capable - g_capable * g0).to(meter / second**2).magnitude) < 1e-9, "The scenario brakes at the police-measured capability.")
-    check(abs(d_suppress.magnitude - 18.7) < 0.05, f"Suppression travel is about 18.7 m, got {d_suppress}.")
-    check(round(t_detect.to(second).magnitude, 1) == 5.6, "Alt: first detection 5.6 s before impact")
-    check(round(t_recognize.to(second).magnitude, 1) == 1.2, "Alt: emergency starts 1.2 s before impact")
-    check(round(t_takeover.to(second).magnitude, 2) == 0.02, "Alt: takeover 20 ms before impact")
+    check(abs(d_suppress.magnitude - 18.7) < 0.05, f"margin_tempe_suppression_strip.svg draws 18.7 m of suppression travel, got {d_suppress}.")
+    check(round(t_detect.to(second).magnitude, 1) == 5.6, "margin_tempe_suppression_strip.svg draws first detection 5.6 s before impact")
+    check(round(t_recognize.to(second).magnitude, 1) == 1.2, "margin_tempe_suppression_strip.svg draws emergency recognition 1.2 s before impact")
+    check(round(t_takeover.to(second).magnitude, 2) == 0.02, "margin_tempe_suppression_strip.svg draws takeover 20 ms before impact")
     check(v_supp_end < v_recognize, "Prose: lower speed at suppression end")
-    check(t_suppress.to(second).magnitude == 1, "Prose: action suppression lasts one second")
+    check(t_suppress.to(second).magnitude == 1, "margin_tempe_suppression_strip.svg draws a one-second suppression interval")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    detect_s_alt_str = fmt(t_detect, unit=second, precision=1)
+    recognize_s_alt_str = fmt(t_recognize, unit=second, precision=1)
+    suppression_m_alt_str = fmt(d_suppress, unit=meter, precision=1)
     t_detect_str = fmt_latency(t_detect, unit=second, precision=1)
     t_suppress_str = fmt_latency(t_suppress, unit=second, precision=0)
     t_suppress_word_str = fmt_word(t_suppress.to(second).magnitude)
-    t_recognize_math = fmt_math(rf"\ImpactInstant-{fmt(t_recognize, unit=second, precision=1)}\text{{ s}}")
+    t_recognize_math = fmt_math(rf"\ImpactInstant-{recognize_s_alt_str}\text{{ s}}")
     t_supp_end_math = fmt_math(rf"\ImpactInstant-{fmt(t_supp_end, unit=second, precision=1)}\text{{ s}}")
     t_takeover_math = fmt_math(rf"\ImpactInstant-{fmt(t_takeover, unit=second, precision=2)}\text{{ s}}")
     v_recognize_str = fmt_velocity(v_recognize, unit=mph, precision=1)
@@ -1056,7 +1074,7 @@ Despite continuing to track the detected object, the ADS did not brake in respon
 The ADS included an action-suppression interval intended to reduce responses to false alarms while the system checked the situation and allowed operator intervention [@ntsb2019uber]. That software choice directly consumed time available for a physical response. At `{python} IncidentRecord.t_recognize_math`, with the vehicle traveling at `{python} IncidentRecord.v_recognize_str`, the ADS recognized an emergency and entered its `{python} IncidentRecord.t_suppress_word_str`-second action-suppression period with braking withheld. At `{python} IncidentRecord.t_supp_end_math`, suppression ended with the vehicle at `{python} IncidentRecord.v_supp_end_str`. The ADS then initiated a plan for gradual slowdown and sounded an alert; it did not request emergency braking. The NTSB notes that communication delay leaves unclear whether that slowdown began before the operator disengaged the ADS at `{python} IncidentRecord.t_takeover_math` [@ntsb2019uber].
 
 ::: {.column-margin}
-![](images/svg/margin_tempe_suppression_strip.svg){width="100%" fig-alt="A column of five stacked cells in time order from top to bottom, headed seconds before impact: detected at 5.6 seconds, emergency recognized at 1.2 seconds, a red cell for the one-second action suppression labeled 18.7 meters with the brake withheld, slowdown planned at 0.2 seconds, and operator takeover at 0.02 seconds. Cell heights are not to scale."}
+![](images/svg/margin_tempe_suppression_strip.svg){width="100%" fig-alt="A column of five stacked cells in time order from top to bottom, headed seconds before impact: detected at `{python} IncidentRecord.detect_s_alt_str` seconds, emergency recognized at `{python} IncidentRecord.recognize_s_alt_str` seconds, a red cell for the `{python} IncidentRecord.t_suppress_word_str`-second action suppression labeled `{python} IncidentRecord.suppression_m_alt_str` meters with the brake withheld, slowdown planned at 0.2 seconds, and operator takeover at 0.02 seconds. Cell heights are not to scale."}
 
 *Recognition came seconds after detection; suppression then spent `{python} IncidentRecord.d_suppress_str` with the brake withheld.*
 :::
@@ -1263,7 +1281,7 @@ Engineering teams often attempt to enforce physical safety by adding penalty ter
 
 **Pitfall**: *Treating human supervisory intervention as instantaneous in shared-autonomy systems.*
 
-In shared-autonomy designs, such as a robotic surgical tool providing haptic guidance from a learned anatomical model, system designers sometimes treat the human operator as a failsafe catch-all. This assumption ignores the physiological limits of human reaction time, which ranges between 150 ms and 250 ms for simple tactile or visual reflexes and grows under cognitive load. Once console video and a handshake are added, the running machine's card budgets an in-loop takeover at `{python} MachineCard.value_str["t_takeover_in"]`. Over that interval, an actuator running on a `{python} LocatorRates.arm_khz_str` control loop can execute hundreds of unchecked cycles, generating enough force to tear soft tissue or damage a mechanical workpiece before the operator can intervene. Delegating authority to a human supervisor does not eliminate the machine's capacity for harm during the supervisory lag. The permission path must enforce local force, velocity, and displacement envelopes autonomously, preserving the established physical envelopes under their operating assumptions without relying on timely human overrides.
+In shared-autonomy designs, such as a robotic surgical tool providing haptic guidance from a learned anatomical model, system designers sometimes treat the human operator as a failsafe catch-all. This assumption ignores the physiological limits of human reaction time, which ranges between `{python} StoppingBudget.reaction_low_ms_num_str` ms and `{python} StoppingBudget.reaction_high_ms_num_str` ms for simple tactile or visual reflexes and grows under cognitive load. Once console video and a handshake are added, the running machine's card budgets an in-loop takeover at `{python} MachineCard.value_str["t_takeover_in"]`. Over that interval, an actuator running on a `{python} LocatorRates.arm_khz_str` control loop can execute hundreds of unchecked cycles, generating enough force to tear soft tissue or damage a mechanical workpiece before the operator can intervene. Delegating authority to a human supervisor does not eliminate the machine's capacity for harm during the supervisory lag. The permission path must enforce local force, velocity, and displacement envelopes autonomously, preserving the established physical envelopes under their operating assumptions without relying on timely human overrides.
 
 :::
 

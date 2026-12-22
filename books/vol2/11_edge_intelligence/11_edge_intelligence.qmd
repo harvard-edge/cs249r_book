@@ -103,6 +103,7 @@ from mlsysim.fmt import (
     check,
     fmt_magnitude,
     fmt_memory,
+    fmt_memory_capacity,
     fmt_multiple,
 )
 
@@ -121,11 +122,16 @@ class EdgeDeviceSpectrum:
     memory_ratio = (flagship_ram / mcu_sram).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        (flagship_ram.magnitude, profile.IotDeviceRamHigh.to(GiB).magnitude, mcu_sram.magnitude) == (16, 1, 256),
+        "edge_intelligence_device_memory_ladder.svg draws the phone, IoT and microcontroller capacities.",
+    )
     check(arduino_flash.to(MB).magnitude == 1, "Prose: about 1 MB of flash")
     check(mcu_sram < mcu_sram_high < flagship_ram, "Device memory endpoints should be ordered.")
     check(memory_ratio == 62_500, f"Expected the decimal nameplate ratio, got {memory_ratio:.0f}x")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    iot_ram_high_str = fmt_memory_capacity(profile.IotDeviceRamHigh, unit=GiB, precision=0, commas=False)
     mcu_sram_kb_str = fmt_memory(mcu_sram, unit=KB, precision=0, commas=False)
     flash_capacity_value_str = fmt_magnitude(arduino_flash, unit=MB, precision=0)
     arduino_flash_mb_str = fmt_memory(arduino_flash, unit=MB, precision=0, commas=False)
@@ -211,17 +217,18 @@ class EdgeAdaptationTierProfile:
         keyboard_background_budget_low < keyboard_background_budget_example <= keyboard_background_budget_high,
         "Keyboard background-budget example should sit inside its memory range.",
     )
-    check(round(keyboard_background_budget_example.to(MB).magnitude) == 300, "Prose: 300 MB allowance")
-    check(round(keyboard_gradient_example.to(MB).magnitude) == 75, "Prose: 75 MB update")
-    check(round(100 * keyboard_memory_share) == 25, "Prose: one quarter of the allowance")
-    check(keyboard_background_budget_high < 360 * MB, "Prose: 360 MB stack exceeds the maximum allowance")
-    check(360 * MB <= wearable_memory < 2 * (360 * MB), "Prose: 360 MB fits and consumes most watch memory")
+    check(round(keyboard_background_budget_example.to(MB).magnitude) == 300, "vol2_edge_intelligence_margin_001.svg draws 300 MB allowance")
+    check(round(keyboard_gradient_example.to(MB).magnitude) == 75, "vol2_edge_intelligence_margin_001.svg draws 75 MB update")
+    check(100 * keyboard_memory_share == 25, "vol2_edge_intelligence_margin_001.svg draws one quarter of the allowance")
     check(1 <= budget_phone_ram.to(GiB).magnitude < smartphone_ram.to(GiB).magnitude, "Prose: installed budget RAM in Tier 2")
     check(budget_device_memory_limit.to(GiB).magnitude <= 1, "Prose: under this limit stays below the Tier 3 cutoff")
     check(smartphone_ram.to("GB").magnitude < 13, "Prose: phone RAM below the guarded FP16 footprint range")
     check(fleet_devices >= 2_000_000, "Prose: fleet numbers in the millions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    keyboard_allowance_str = fmt_memory(keyboard_background_budget_example, unit=MB, precision=0, commas=False)
+    keyboard_update_str = fmt_memory(keyboard_gradient_example, unit=MB, precision=0, commas=False)
+    keyboard_low_value_str = fmt_magnitude(keyboard_background_budget_low, unit=MB, precision=0)
     wearable_system_memory_mb_str = fmt_memory_capacity(wearable_memory, unit=MiB, precision=0, commas=False)
     tiny_wearable_ram_mb_str = fmt_memory_capacity(tiny_wearable_ram, unit=MiB, precision=0, commas=False)
     smartphone_ram_gb_str = fmt_memory_capacity(smartphone_ram, unit=GiB, precision=0, commas=False)
@@ -515,6 +522,7 @@ class EdgeTrainingMemoryStack:
     stack = Scenarios.PhoneFullUpdateWorkingSet  # 10M FP32 parameters, Adam, activations 5x weights
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    watch = EdgeAdaptationTierProfile.wearable_memory
     weights = stack.weights
     gradients = stack.gradients
     optimizer_state = stack.optimizer_state
@@ -525,12 +533,17 @@ class EdgeTrainingMemoryStack:
     ceiling = stack.ceiling
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(weights.magnitude - 40) < 1e-6, f"10M FP32 weights drifted: {weights}")
-    check(abs(total.magnitude - 360) < 1e-6, f"Training stack drifted: {total}")
-    check(abs(amplification - 9) < 1e-9, f"Amplification drifted: {amplification}")
+    check(gradients == weights and optimizer_state == 2 * weights, "Gradients match weights and Adam doubles them.")
+    check(activations > weights + gradients + optimizer_state, "Activations dominate the training stack.")
+    check(total > EdgeAdaptationTierProfile.keyboard_background_budget_high, "Training exceeds the background allowance.")
+    check(total <= watch < 2 * total, "Training fits and consumes most watch memory.")
     check(floor == 4 and ceiling == 12, f"Range drifted: {floor}-{ceiling}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    weights_value_str = fmt_magnitude(weights, unit=MB, precision=0)
+    gradients_value_str = fmt_magnitude(gradients, unit=MB, precision=0)
+    optimizer_value_str = fmt_magnitude(optimizer_state, unit=MB, precision=0)
+    amplification_str = fmt_int(amplification, commas=False)
     weights_mb_str = fmt_memory(weights, unit=MB, precision=0, commas=False)
     gradients_mb_str = fmt_memory(gradients, unit=MB, precision=0, commas=False)
     optimizer_mb_str = fmt_memory(optimizer_state, unit=MB, precision=0, commas=False)
@@ -563,7 +576,7 @@ Panel (b) holds the `{python} EdgeTrainingMemoryStack.amplification_mult_str` pr
 ↪ The bytes per parameter that weights, gradients, and optimizer state occupy in mixed-precision Adam training are developed in @sec-appdx-dam-taxonomy-training-memory.
 :::
 
-::: {#fig-training-memory-amplifier fig-env="figure" fig-pos="htb" fig-cap="**The Training Memory Amplifier**: (a) On a linear axis, the training stack for a 10M-parameter FP32 model shows what fills memory: gradients match the weights, Adam state doubles them, and activations dominate. (b) On a log axis, inference weights and training totals keep the same ratio from 1M to 100M parameters. The configuration is illustrative (activations assumed at 5$\times$ the weights), producing a representative `{python} EdgeTrainingMemoryStack.amplification_mult_str` amplification." fig-alt="Two panels. Left: linear stacked bar for a 10M-parameter model, inference 40 MB against training 360 MB made of weights 40, gradients 40, Adam state 80, and activations 200 MB, with activations in dark blue and the rest in gray or light blue. Right: log-log plot of memory against parameters at 1M, 10M, and 100M, with a solid training-total line above a dashed inference line; the shaded band between them has the same height at every point, and a double arrow at each point is labeled 9 times."}
+::: {#fig-training-memory-amplifier fig-env="figure" fig-pos="htb" fig-cap="**The Training Memory Amplifier**: (a) On a linear axis, the training stack for a 10M-parameter FP32 model shows what fills memory: gradients match the weights, Adam state doubles them, and activations dominate. (b) On a log axis, inference weights and training totals keep the same ratio from 1M to 100M parameters. The configuration is illustrative (activations assumed at 5$\times$ the weights), producing a representative `{python} EdgeTrainingMemoryStack.amplification_mult_str` amplification." fig-alt="Two panels. Left: linear stacked bar for a 10M-parameter model, inference `{python} EdgeTrainingMemoryStack.weights_mb_str` against training `{python} EdgeTrainingMemoryStack.total_mb_str` made of weights `{python} EdgeTrainingMemoryStack.weights_value_str`, gradients `{python} EdgeTrainingMemoryStack.gradients_value_str`, Adam state `{python} EdgeTrainingMemoryStack.optimizer_value_str`, and activations `{python} EdgeTrainingMemoryStack.activations_mb_str`, with activations in dark blue and the rest in gray or light blue. Right: log-log plot of memory against parameters at 1M, 10M, and 100M, with a solid training-total line above a dashed inference line; the shaded band between them has the same height at every point, and a double arrow at each point is labeled `{python} EdgeTrainingMemoryStack.amplification_str` times."}
 
 ```{python}
 #| echo: false
@@ -709,7 +722,7 @@ class EdgeSmartphoneRamRecap:
 ```{=latex}
 \vspace*{7mm}
 ```
-![](images/svg/vol2_edge_intelligence_margin_001.svg){width="100%" fig-alt="Memory budget bar for a 300 MB background allowance, with a 75 MB gradient update filling one quarter and the rest left empty."}
+![](images/svg/vol2_edge_intelligence_margin_001.svg){width="100%" fig-alt="Memory budget bar for a `{python} EdgeAdaptationTierProfile.keyboard_allowance_str` background allowance, with a `{python} EdgeAdaptationTierProfile.keyboard_update_str` gradient update filling one quarter and the rest left empty."}
 
 *One gradient update claims a quarter of the background-memory allowance.*
 :::
@@ -934,8 +947,8 @@ class EdgeFedNpuRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1000 < compute_ratio < 2000, f"Flagship-to-IoT compute ratio unexpected: {compute_ratio:.0f}x")
-    check(mobile_npu_tops == a17_row["tops"] == 35, "Prose: A17 Pro near 35 TOPS")
-    check(release_year == a17_row["year"] == 2023, "Prose: A17 Pro step in 2023")
+    check(mobile_npu_tops == a17_row["tops"], "The A17 rating must agree with the plotted series.")
+    check(release_year == a17_row["year"], "The A17 release year must agree with the plotted series.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     release_year_str = fmt_int(release_year, commas=False)
@@ -946,7 +959,7 @@ class EdgeFedNpuRecap:
 
 Hardware capability contributes to on-device adaptation\index{On-device adaptation!hardware acceleration} feasibility alongside the algorithm and runtime. The mobile accelerator scaling tracked in @fig-edge-npu-tops shows Apple's stated rating climbing from under 1 TOPS on the A11 Bionic to nearly `{python} EdgeFedNpuRecap.mobile_npu_tops_str` on the A17 Pro, a step in `{python} EdgeFedNpuRecap.release_year_str` that may partly reflect a change in rating precision rather than in the hardware alone. These peak ratings concern forward inference. A training budget must also account for backward operators and the runtime that dispatches them.
 
-::: {#fig-edge-npu-tops fig-env="figure" fig-pos="htb" fig-cap="**Mobile NPU Performance Scaling**: Apple's stated peak Neural Engine rating by chip, rising from 0.6 TOPS on the A11 Bionic in 2017 to nearly 35 TOPS on the A17 Pro in 2023. The hollow A13 point is derived from Apple's stated speedups rather than a stated figure. The points are not joined because Apple does not state the rating precision; the 2023 step may partly reflect a change in number format rather than in the hardware alone. These inference-oriented peak ratings do not establish training throughput or backward-operator support. Ratings from @apple2017iphonex, @apple2018iphonexs, @apple2020a14, @apple2021iphone13pro, @apple2022iphone14pro, and @apple2023iphone15pro." fig-alt="Scatter plot of Apple Neural Engine peak ratings in TOPS against release year from 2017 to 2023. Each point is labeled with its chip. Filled markers denote stated ratings; the A13 marker is hollow because it is derived from stated speedups. No line connects the points. A dotted vertical line before the A17 Pro marks a possible change of rating precision."}
+::: {#fig-edge-npu-tops fig-env="figure" fig-pos="htb" fig-cap="**Mobile NPU Performance Scaling**: Apple's stated peak Neural Engine rating by chip, rising from 0.6 TOPS on the A11 Bionic in 2017 to nearly `{python} EdgeFedNpuRecap.mobile_npu_tops_str` on the A17 Pro in `{python} EdgeFedNpuRecap.release_year_str`. The hollow A13 point is derived from Apple's stated speedups rather than a stated figure. The points are not joined because Apple does not state the rating precision; the `{python} EdgeFedNpuRecap.release_year_str` step may partly reflect a change in number format rather than in the hardware alone. These inference-oriented peak ratings do not establish training throughput or backward-operator support. Ratings from @apple2017iphonex, @apple2018iphonexs, @apple2020a14, @apple2021iphone13pro, @apple2022iphone14pro, and @apple2023iphone15pro." fig-alt="Scatter plot of Apple Neural Engine peak ratings in TOPS against release year from 2017 to `{python} EdgeFedNpuRecap.release_year_str`. Each point is labeled with its chip. Filled markers denote stated ratings; the A13 marker is hollow because it is derived from stated speedups. No line connects the points. A dotted vertical line before the A17 Pro marks a possible change of rating precision."}
 
 ```{python}
 #| echo: false
@@ -1068,7 +1081,7 @@ class EdgeNpuSpeedup:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     m = Models.Vision.MobileNetV2
 
-    # Hardware.Mobile.iPhone15Pro models the 35 TOPS A17 Pro NPU; derive a
+    # Hardware.Mobile.iPhone15Pro models the A17 Pro NPU; derive a
     # compute-bound mobile CPU baseline on the same memory/dispatch envelope
     # (80 GFLOP/s FP32 SIMD peak at 20% sustained efficiency -> 16 GFLOP/s).
     h_npu = Hardware.Mobile.iPhone15Pro
@@ -1366,8 +1379,8 @@ class EdgeH100BwRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(a17_mem_bw < sd8g3_mem_bw < h100_mem_bw, "Mobile DRAM bandwidth should sit below HBM.")
     check(30 < ratio_vs_sd8g3 < ratio_vs_a17 < 80, f"HBM-to-mobile ratio drifted: {ratio_vs_sd8g3:.0f}-{ratio_vs_a17:.0f}x")
-    check(round(h100_mem_bw.to("GB/s").magnitude) == 3350, "Prose: 3,350 GB/s")
-    check(round(sd8g3_mem_bw.to("GB/s").magnitude) == 77, "Prose: 77 GB/s")
+    check(round(h100_mem_bw.to("GB/s").magnitude) == 3350, "edge_intelligence_bandwidth_ladder.svg draws 3,350 GB/s")
+    check(round(sd8g3_mem_bw.to("GB/s").magnitude) == 77, "edge_intelligence_bandwidth_ladder.svg draws 77 GB/s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_mem_bw_gb_per_s_str = fmt_qty_int(h100_mem_bw, GB / second)
@@ -1412,8 +1425,6 @@ class EdgeUpdateTraffic:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(int4_reduction == 8, "Prose: INT4 stores weights in one eighth of the FP32 bytes")
-    check(abs(step_traffic.magnitude - 800) < 1, f"Update traffic drifted: {step_traffic}")
-    check(abs(traffic_ratio - 20) < 0.01, f"Traffic ratio drifted: {traffic_ratio}")
     check(5 < step_floor.magnitude < 40, f"Step floor drifted: {step_floor}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1433,7 +1444,7 @@ Mobile language-model decode, the case already met as the autoregressive bottlen
 :::
 
 ::: {.column-margin}
-![](images/svg/edge_intelligence_bandwidth_ladder.svg){width="100%" fig-alt="Two-rung violet bandwidth ladder on a log scale. Top rung, data-center HBM3 at 3,350 GB/s. Bottom rung, mobile memory at 77 GB/s."}
+![](images/svg/edge_intelligence_bandwidth_ladder.svg){width="100%" fig-alt="Two-rung violet bandwidth ladder on a log scale. Top rung, data-center HBM3 at `{python} EdgeH100BwRecap.h100_mem_bw_gb_per_s_str`. Bottom rung, mobile memory at `{python} EdgeH100BwRecap.sd8g3_mem_bw_gb_per_s_str`."}
 
 *Data-center high-bandwidth memory (HBM) outruns flagship mobile memory bandwidth by about `{python} EdgeH100BwRecap.ratio_low_str` times.*
 :::
@@ -1449,7 +1460,7 @@ Small-batch decode is the familiar memory-bound case. Each token rereads weights
 #### Memory hierarchy optimization {#sec-edge-intelligence-memory-hierarchy-optimization-8396}
 
 ::: {.column-margin}
-![](images/svg/edge_intelligence_device_memory_ladder.svg){width="100%" fig-alt="Vertical ladder of three blue bars on a log scale showing device-class memory: phone 16 GB, IoT device up to 1 GB, microcontroller 256 KB."}
+![](images/svg/edge_intelligence_device_memory_ladder.svg){width="100%" fig-alt="Vertical ladder of three blue bars on a log scale showing device-class memory: phone `{python} EdgeDeviceSpectrum.flagship_ram_gb_str`, IoT device up to `{python} EdgeDeviceSpectrum.iot_ram_high_str`, microcontroller `{python} EdgeDeviceSpectrum.mcu_sram_kb_str`."}
 
 *Device memory spans more than four orders of magnitude, phone to microcontroller.*
 :::
@@ -1727,8 +1738,7 @@ Another efficient strategy is to constrain the weight update itself to low rank.
 # │ Goal:    Compare the parameters of a rank-4 update with full fine-tuning of
 # │          one transformer weight.
 # │ Show:    The full and rank-4 parameter counts and the percentage reduction.
-# │ How:     Read Scenarios.TransformerLayerRank4Update (rank 4 on a 768 x 768
-# │          weight).
+# │ How:     Read Scenarios.TransformerLayerRank4Update.
 # │ Note:    Scope: local; backs the rank-4 vs. full fine-tuning prose
 # │          comparison.
 # └─────────────────────────────────────────────────────────────────────────────
@@ -1736,7 +1746,7 @@ from mlsysim.fmt import check, fmt_int, fmt_math, fmt_percent
 
 class EdgeLowRankParams:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    update = Scenarios.TransformerLayerRank4Update  # rank 4 on a 768 x 768 transformer weight
+    update = Scenarios.TransformerLayerRank4Update
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     full_params = update.full_params
@@ -1745,9 +1755,8 @@ class EdgeLowRankParams:
     lora_reduction = update.reduction
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(update.in_dim == update.out_dim == 768, "Prose: square projection with 768 inputs and outputs")
+    check(update.in_dim == update.out_dim, "The projection is square.")
     check(update.rank == 4 and adapter_count == 2, "Prose: two rank-four adapter matrices")
-    check(full_params == 589_824, f"Full param count {full_params} unexpected")
     check(lora_params == 6_144, f"LoRA param count {lora_params} unexpected")
     check(0.98 < lora_reduction < 0.99, f"Reduction {lora_reduction:.3f} unexpected")
 
@@ -1884,10 +1893,10 @@ class StorageWall:
     per_context_savings = wall.per_context_savings
     total_storage_savings = wall.total_savings
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(per_context_savings == 200, f"Ratio {per_context_savings} unexpected")
+    check(per_context_savings == 200, "vol2_edge_intelligence_margin_002.svg draws a 200× span.")
     check(9 < total_storage_savings < 10, f"Total savings {total_storage_savings:.1f} unexpected")
-    check(round(size_full.to("MB").magnitude, 0) == 40, "Prose: 40 MB full model copy")
-    check(round(size_adapter.to("MB").magnitude, 1) == 0.2, "Prose: 0.2 MB adapter")
+    check(round(size_full.to("MB").magnitude, 0) == 40, "vol2_edge_intelligence_margin_002.svg draws 40 MB full model copy")
+    check(round(size_adapter.to("MB").magnitude, 1) == 0.2, "vol2_edge_intelligence_margin_002.svg draws 0.2 MB adapter")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ls_contexts_str = fmt_int(n_contexts, commas=False)
     ls_full_mb_str = fmt_qty_int(size_full, MB, commas=False)
@@ -1900,7 +1909,7 @@ class StorageWall:
 ```
 
 ::: {.column-margin}
-![](images/svg/vol2_edge_intelligence_margin_002.svg){width="100%" fig-alt="Blue memory ladder on a log scale comparing a 40 MB full model copy with a 0.2 MB adapter, with a 200× span marked between them."}
+![](images/svg/vol2_edge_intelligence_margin_002.svg){width="100%" fig-alt="Blue memory ladder on a log scale comparing a `{python} StorageWall.ls_full_mb_str` full model copy with a `{python} StorageWall.ls_adapter_mb_str` adapter, with a `{python} StorageWall.ls_savings_ratio_mult_str` span marked between them."}
 
 *Each new context costs an adapter, not a full model copy.*
 :::
@@ -2329,8 +2338,7 @@ class EdgeRoundUploadTime:
     upload_fast = (payload / uplink_high).to(second)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(payload.to(MB).magnitude - 50) < 1e-9, f"Expected 50 MB payload, got {payload}")
-    check(abs(upload_slow.to(second).magnitude - 400) < 1e-6, f"Slow upload drifted: {upload_slow}")
+    check(upload_slow > upload_fast, "The slow uplink must take longer.")
     check(abs(upload_fast.to(second).magnitude - 40) < 1e-6, f"Fast upload drifted: {upload_fast}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -2351,9 +2359,48 @@ A useful experiment log records local epochs, completed clients, rounds to targe
 ![](images/svg/federated-round-timeline.svg)
 :::
 
-The operating point depends on the deployment. Larger local updates can amortize transfer overhead, but they also change drift, completion time, and which clients finish. The network alone can move the optimum, as a cost model in relative units shows (@fig-fl-communication-computation). Its minimum $\LocalEpochCount^*$ shifts from $\LocalEpochCount=10$ on the fast-network curve to $\LocalEpochCount=40$ on the slow-network curve because amortizing expensive transfers justifies more local work. These curves are not measured convergence results. A deployment must establish whether additional local work actually reduces time to target after drift and client completion are counted, and adaptive epoch policies need the same outcome and coverage checks as fixed settings.
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LOCAL EPOCH OPTIMA
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-fl-communication-computation
+# │
+# │ Goal: Locate the minimum cost on each network.
+# │ Show: Epoch counts at the plotted minima.
+# │ How: Sample the same cost curves used in the figure.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+import numpy as np
+from mlsysim.fmt import check, fmt_int, fmt_math
 
-::: {#fig-fl-communication-computation fig-env="figure" fig-pos="htb" fig-cap="**Communication-Computation Trade-Off in Federated Learning**: As network bandwidth decreases from fast to slow, the time-minimizing number of local epochs shifts rightward because additional local computation amortizes more communication. The curves come from an illustrative cost model in relative units, not measurements; its growing local-work term stands in for the longer rounds and added drift that make excessive local work counterproductive." fig-alt="Log-scale plot of total training time in relative units against local epochs per round, with three violet curves labeled at their right ends: fast network dotted, medium network dashed, slow network solid. Each curve has a marked minimum with a dropline to the horizontal axis, labeled E star equals 10, 20, and 40 for the fast, medium, and slow networks. An arrow in a band beneath the plotting area, under the feet of the droplines, runs from E star equals 10 to E star equals 40 and is labeled slower network, larger E star."}
+class EdgeEpochCost:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    communication = (100, 400, 1600)  # scenario assumption: relative network costs
+    scales = (0.1, 0.12, 0.15)  # scenario assumption: curve scales
+    overhead = 5  # scenario assumption: fixed cost
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    epochs = np.linspace(1, 50, 200)
+    curves = []
+    for cost, scale in zip(communication, scales):
+        curves.append((cost / epochs + epochs + overhead) * scale)
+    fast, medium, slow = (round(float(x)) for x in epochs[np.argmin(curves, axis=1)])
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(fast < medium < slow, "Slower networks favor more local epochs.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fast_str = fmt_int(fast, commas=False)
+    medium_str = fmt_int(medium, commas=False)
+    slow_str = fmt_int(slow, commas=False)
+    fast_math = fmt_math(rf"\LocalEpochCount={fast_str}")
+    slow_math = fmt_math(rf"\LocalEpochCount={slow_str}")
+```
+
+The operating point depends on the deployment. Larger local updates can amortize transfer overhead, but they also change drift, completion time, and which clients finish. The network alone can move the optimum, as a cost model in relative units shows (@fig-fl-communication-computation). Its minimum $\LocalEpochCount^*$ shifts from `{python} EdgeEpochCost.fast_math` on the fast-network curve to `{python} EdgeEpochCost.slow_math` on the slow-network curve because amortizing expensive transfers justifies more local work. These curves are not measured convergence results. A deployment must establish whether additional local work actually reduces time to target after drift and client completion are counted, and adaptive epoch policies need the same outcome and coverage checks as fixed settings.
+
+::: {#fig-fl-communication-computation fig-env="figure" fig-pos="htb" fig-cap="**Communication-Computation Trade-Off in Federated Learning**: As network bandwidth decreases from fast to slow, the time-minimizing number of local epochs shifts rightward because additional local computation amortizes more communication. The curves come from an illustrative cost model in relative units, not measurements; its growing local-work term stands in for the longer rounds and added drift that make excessive local work counterproductive." fig-alt="Log-scale plot of total training time in relative units against local epochs per round, with three violet curves labeled at their right ends: fast network dotted, medium network dashed, slow network solid. Each curve has a marked minimum with a dropline to the horizontal axis, labeled E star equals `{python} EdgeEpochCost.fast_str`, `{python} EdgeEpochCost.medium_str`, and `{python} EdgeEpochCost.slow_str` for the fast, medium, and slow networks. An arrow in a band beneath the plotting area, under the feet of the droplines, runs from E star equals `{python} EdgeEpochCost.fast_str` to E star equals `{python} EdgeEpochCost.slow_str` and is labeled slower network, larger E star."}
 
 ```{python}
 #| echo: false
@@ -2380,16 +2427,8 @@ import numpy as np
 fig, ax, COLORS, plt = book_style.setup_plot(figsize=(5.3, 3.6))
 
 # ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
-E = np.linspace(1, 50, 200)
-
-y_fast = (100 / E) + (1.0 * E) + 5
-y_fast = y_fast * 0.1
-
-y_med = (400 / E) + (1.0 * E) + 5
-y_med = y_med * 0.12
-
-y_slow = (1600 / E) + (1.0 * E) + 5
-y_slow = y_slow * 0.15
+E = EdgeEpochCost.epochs
+y_fast, y_med, y_slow = EdgeEpochCost.curves
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
 # Network speed is one quantity (violet, the network role); line style separates
@@ -2417,7 +2456,7 @@ for name, y, ls, nudge in curves:
     ax.scatter(E[idx], y[idx], color=COLORS['VioletLine'], s=55, zorder=5, edgecolor='white', linewidth=1.2)
     # Every label sits above-right of its dot, where no dropline runs; the fast
     # label is lifted a little more to clear its own rising curve and ends well
-    # short of the E = 20 dropline.
+    # short of the medium-network dropline.
     ax.text(
         E[idx] + 0.6,
         y[idx] * (1.22 if name == 'Fast network' else 1.14),
@@ -2620,9 +2659,9 @@ class FederatedSavings:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(break_even == round(break_even) and break_even * update == raw_data, "The stated whole number of updates must equal the weekly raw upload.")
     check(daily < break_even < hourly, "Only the daily schedule saves uplink traffic.")
-    check(round(raw_data.to("MB").magnitude, 0) == 200, "Prose: 200 MB raw-image upload")
-    check(round(update.to("MB").magnitude, 1) == 2.5, "Prose: 2.5 MB federated update")
-    check(round(reduction, 0) == 80, "Prose: 80× span")
+    check(round(raw_data.to("MB").magnitude, 0) == 200, "vol2_edge_intelligence_margin_004.svg draws 200 MB raw-image upload")
+    check(round(update.to("MB").magnitude, 1) == 2.5, "vol2_edge_intelligence_margin_004.svg draws 2.5 MB federated update")
+    check(round(reduction, 0) == 80, "vol2_edge_intelligence_margin_004.svg draws 80× span")
     check(2 * daily * update < raw_data, "Prose: daily saves most traffic")
     check(daily == 7, "Prose: one round per day")
     check(hourly == 168, "Prose: a round every hour")
@@ -2638,7 +2677,7 @@ class FederatedSavings:
 ```
 
 ::: {.column-margin}
-![](images/svg/vol2_edge_intelligence_margin_004.svg){width="100%" fig-alt="Violet network ladder on a log scale comparing a 200 MB raw-image upload with a 2.5 MB federated update, with an 80× span marked between them."}
+![](images/svg/vol2_edge_intelligence_margin_004.svg){width="100%" fig-alt="Violet network ladder on a log scale comparing a `{python} FederatedSavings.fs_raw_data_mb_str` raw-image upload with a `{python} FederatedSavings.fs_update_mb_str` federated update, with an `{python} FederatedSavings.fs_reduction_mult_str` span marked between them."}
 
 *One compressed update is `{python} FederatedSavings.fs_reduction_mult_str` smaller than a week's raw-image upload.*
 :::
@@ -2846,8 +2885,8 @@ Illustrative peak compute ratings differ by about `{python} EdgeFedNpuRecap.comp
 # │ Context: Paragraph after the heterogeneity paragraph and @fig-mobile-ai-spread.
 # │
 # │ Goal: Replace a rated-compute contrast with a measured spread among phones.
-# │ Show: SoCs released 2020+ span ~400× in measured AI score; same-generation
-# │       flagships (2024-2025) still differ ~14×.
+# │ Show: Compare the fleet score spread with the spread among flagships
+# │       from the same generation.
 # │ How: Max/min ai_score over windows of data/ai_benchmark_socs.csv.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -2878,7 +2917,7 @@ class MobileAISpread:
     _leaders = sorted(_gen_rows, key=lambda r: r["ai_score"], reverse=True)[:2]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(300 <= fleet_spread <= 500, f"Prose says roughly 400x across the fleet window, got {fleet_spread:.0f}.")
+    check(abs(fleet_spread - 400) <= 100, f"Prose says roughly 400x across the fleet window, got {fleet_spread:.0f}.")
     check(10 <= gen_spread <= 18, f"Prose says ~14x within one generation, got {gen_spread:.1f}.")
     check("Tensor" in gen_lo["processor"], "Caption alt text names Google Tensor as the low same-generation flagship.")
     check("snapshot 2026-10-" in _source, "Prose: October 2026 snapshot")
@@ -2889,9 +2928,6 @@ class MobileAISpread:
     check(round(min(_scores)) == 1, "Prose: score floor about 1")
     check(round(max(_scores), -3) == 23000, "Prose: score ceiling about 23000")
     check(max(_scores) > 10**4 * min(_scores), "Prose: more than four orders of magnitude")
-    check(round(fleet_lo["ai_score"]) == 55, "Prose: fleet low about 55")
-    check(round(fleet_hi["ai_score"], -2) == 22600, "Prose: fleet high about 22600")
-    check(round(fleet_spread, -2) == 400, "Prose: bracket reads roughly 400 times")
     check((gen_lo["processor"], gen_lo["year"]) == ("Google Tensor G4", 2024), "Prose: low endpoint is Google Tensor G4 in 2024")
     check(gen_lo["lib"] == "nn", "Prose: Tensor G4 uses generic NN interface")
     check(
@@ -2907,6 +2943,10 @@ class MobileAISpread:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fleet_low_str = fmt_int(round(fleet_lo["ai_score"]))
+    fleet_high_str = fmt_int(round(fleet_hi["ai_score"], -2))
+    fleet_ratio_str = fmt_int(round(fleet_spread, -2))
+    last_year_str = fmt_int(last, commas=False)
     row_count_str = fmt_int(len(rows))
     fleet_first_str = fmt_int(fleet_first, commas=False)
     fleet_spread_mult_str = fmt_multiple(round(fleet_spread, -2))
@@ -2923,7 +2963,7 @@ class MobileAISpread:
 
 Measured scores show a spread of the same order among phones alone, without counting microcontrollers. The AI Benchmark from ETH Zurich runs a fixed suite of quantized and floating-point inference workloads on each phone processor through its Android acceleration path [@ignatov2019aibenchmark; @ethz2026aibenchmark]. Among processors released from `{python} MobileAISpread.fleet_first_str` on, which a client fleet can still contain, the scores span about `{python} MobileAISpread.fleet_spread_mult_str`, from the `{python} MobileAISpread.fleet_lo_name_str` (`{python} MobileAISpread.fleet_lo_year_str`) to the `{python} MobileAISpread.fleet_hi_name_str` (`{python} MobileAISpread.fleet_hi_year_str`), and @fig-mobile-ai-spread plots all `{python} MobileAISpread.row_count_str` processor-delegate configurations in the October 2026 ranking snapshot. Even recent 2024--2025 flagships differ by `{python} MobileAISpread.gen_spread_mult_str`, with the `{python} MobileAISpread.gen_lo_year_str` `{python} MobileAISpread.gen_lo_name_str` scoring that far below the `{python} MobileAISpread.gen_hi_year_str` `{python} MobileAISpread.gen_hi_name_str`, largely because each score reflects the processor's software path as well as its silicon. The Tensor G4 result runs through Android's generic neural-network interface, while the leaders use their vendors' own runtimes. These inference scores cannot tell a scheduler how long a local training update will take. A common work quota may leave faster clients idle or cause slower clients to miss the round deadline. To choose a quota, the scheduler needs timings for representative training updates on each device tier.
 
-::: {#fig-mobile-ai-spread fig-env="figure" fig-pos="htb" fig-cap="**Measured AI Performance across Phone Processors**: Aggregate AI Benchmark score of mobile systems-on-chip by release year on a logarithmic axis, colored by processor family. The shaded window marks processors from 2020 onward that a client fleet can still contain; the bracket gives the spread of scores within it. Scores measure inference through each processor's software acceleration path, not training speed. Data from @ethz2026aibenchmark, method of @ignatov2019aibenchmark." fig-alt="Log-scale scatter of AI Benchmark score from about 1 to 23,000 against release years 2010 to 2026, colored by family: Snapdragon, MediaTek Dimensity, Exynos, Google Tensor, Kirin, and others. Scores rise by more than four orders of magnitude over the period. A shaded window from 2020 to 2026 contains scores from about 55 to about 22,600, labeled as roughly 400 times. Google Tensor G4 in 2024 sits far below the Snapdragon and Dimensity flagships of the same years."}
+::: {#fig-mobile-ai-spread fig-env="figure" fig-pos="htb" fig-cap="**Measured AI Performance across Phone Processors**: Aggregate AI Benchmark score of mobile systems-on-chip by release year on a logarithmic axis, colored by processor family. The shaded window marks processors from `{python} MobileAISpread.fleet_first_str` onward that a client fleet can still contain; the bracket gives the spread of scores within it. Scores measure inference through each processor's software acceleration path, not training speed. Data from @ethz2026aibenchmark, method of @ignatov2019aibenchmark." fig-alt="Log-scale scatter of AI Benchmark score from about 1 to 23,000 against release years 2010 to `{python} MobileAISpread.last_year_str`, colored by family: Snapdragon, MediaTek Dimensity, Exynos, Google Tensor, Kirin, and others. Scores rise by more than four orders of magnitude over the period. A shaded window from `{python} MobileAISpread.fleet_first_str` to `{python} MobileAISpread.last_year_str` contains scores from about `{python} MobileAISpread.fleet_low_str` to about `{python} MobileAISpread.fleet_high_str`, labeled as roughly `{python} MobileAISpread.fleet_ratio_str` times. Google Tensor G4 in 2024 sits far below the Snapdragon and Dimensity flagships of the same years."}
 
 ```{python}
 #| echo: false
@@ -3420,6 +3460,83 @@ Once a model continues learning after release, what the fleet ships is no longer
 ::: {.column-margin .margin-pointer}
 ↪ The control plane that versions, releases, monitors, and rolls back a portfolio of models is developed in @sec-ops-scale.
 :::
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ EDGE INTELLIGENCE QUIZ
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Chapter self-checks.
+# │
+# │ Goal: Compute the answers from the chapter scenarios.
+# │ Show: Traffic, adapter sizes, round times and participation.
+# │ How: Reuse chapter quantities and apply the quiz premises.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.quizzes import emit_quiz
+from mlsysim.core.units import BITS_PER_BYTE
+from mlsysim.fmt import check, fmt, fmt_int, fmt_magnitude, fmt_multiple, fmt_percent, fmt_time
+
+class EdgeIntelligenceQuiz:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    rank = 8  # scenario assumption: quiz premise
+    initial_rounds = 40  # scenario assumption: quiz premise
+    final_rounds = 20  # scenario assumption: quiz premise
+    completed_share = 0.05  # scenario assumption: quiz premise
+    layer = EdgeLowRankParams.update
+    fleet_share = EdgeAdaptationTierProfile.budget_share
+    upload = EdgeRoundUploadTime.upload_slow
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    bandwidth = round(EdgeH100BwRecap.a17_mem_bw.to("GB/s").magnitude) * GB / second
+    rounded_step = EdgeUpdateTraffic.step_traffic / bandwidth
+    trainable = rank * (layer.in_dim + layer.out_dim)
+    removed = initial_rounds - final_rounds
+    saved = removed * upload
+    baseline = initial_rounds * upload
+    coverage = completed_share / fleet_share
+    weekly = FederatedSavings.hourly * FederatedSavings.update
+    ratio = (weekly / FederatedSavings.raw_data).to("").magnitude
+    inverse = 1 / ratio
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(removed > 0, "More local epochs must save rounds.")
+    check(coverage == 1 / 4, "Budget phones receive a quarter of their population weight.")
+    check(EdgeRoundUploadTime.payload == EdgeAdaptationTierProfile.federated_lora_update, "The adapter payload must match the quiz premise.")
+    check(
+        bandwidth == round(EdgeUpdateTraffic.stack.bandwidth.to("GB/s").magnitude) * GB / second,
+        "Both step estimates use the same phone bandwidth before rounding.",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    rounded_step_str = fmt_time(rounded_step, millisecond, precision=1, commas=False)
+    traffic_str = fmt_magnitude(EdgeUpdateTraffic.step_traffic, unit=MB, precision=0)
+    traffic_ratio_str = fmt_int(EdgeUpdateTraffic.traffic_ratio, commas=False)
+    dimension_str = fmt_int(layer.in_dim, commas=False)
+    rank_str = fmt_int(rank, commas=False)
+    trainable_str = fmt_int(trainable)
+    initial_rounds_str = fmt_int(initial_rounds, commas=False)
+    final_rounds_str = fmt_int(final_rounds, commas=False)
+    removed_str = fmt_int(removed, commas=False)
+    bits_str = fmt_int(BITS_PER_BYTE, commas=False)
+    uplink_str = fmt_magnitude(EdgeRoundUploadTime.uplink_low, unit=megabit / second, precision=0)
+    upload_str = fmt_time(upload, second, precision=0, commas=False)
+    saved_seconds_str = fmt_time(saved, second, precision=0, commas=True)
+    saved_hours_str = fmt_time(saved, hour, precision=1, commas=False)
+    baseline_str = fmt_time(baseline, hour, precision=1, commas=False)
+    completed_pct_str = fmt_percent(completed_share, precision=0, commas=False, style="prose")
+    completed_str = fmt(completed_share, precision=2, commas=False)
+    fleet_str = fmt(fleet_share, precision=2, commas=False)
+    coverage_str = fmt(coverage, precision=2, commas=False)
+    update_str = fmt_magnitude(FederatedSavings.update, unit=MB, precision=1)
+    weekly_str = fmt_magnitude(weekly, unit=MB, precision=0)
+    raw_str = fmt_magnitude(FederatedSavings.raw_data, unit=MB, precision=0)
+    ratio_mult_str = fmt_multiple(ratio, precision=1, commas=False)
+    inverse_mult_str = fmt_multiple(inverse, precision=2, commas=False)
+
+emit_quiz("vol2/11_edge_intelligence/edge_intelligence_quizzes.json", globals())
+```
 
 ::: { .quiz-end }
 :::

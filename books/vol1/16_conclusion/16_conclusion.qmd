@@ -123,7 +123,37 @@ Each regime names the lever that pays. Adding peak arithmetic throughput to a ba
 
 The regime belongs to the workload on a machine, so the same model can change regime, and the regime has to be checked before an optimization is chosen. GPT-2\index{GPT-2!memory bandwidth} training is compute-bound even though its decode is bandwidth-bound, because a training step reuses each weight across every token in the batch. ResNet-50\index{ResNet-50!batching efficiency} became input-bound in @sec-model-training, starved by a data pipeline that could not keep the accelerator fed.
 
-Precision and the machine move the regime as well. INT8 arithmetic doubles the H100's peak rate without raising its memory bandwidth, so it doubles the ridge point. A ResNet-50 layer whose activations still move at 16 bits does not halve its bytes, so its intensity rises less than the ridge does, and the layer can fall below the doubled ridge and become bandwidth-bound (@sec-hardware-acceleration-calculating-memory-bandwidth-bounds-7fc0). MobileNetV2\index{MobileNetV2!efficiency under constraint} changes regime with the machine. The network that is compute-bound on the phone NPU falls below the far higher ridge of an H100, where its depthwise layers wait on memory bandwidth (@sec-hardware-acceleration-heterogeneous-soc-ai-acceleration-b1bb). A recommendation model larger than DLRM, a larger decoder, a faster vision network, or a smaller keyword spotter\index{Keyword spotting!sub-megabyte models} differs from its lighthouse in scale, not in which term dominates, so the diagnosis carries forward to models that do not yet exist.
+```{python}
+#| echo: false
+#| output: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ H100 PRECISION AND RIDGE POINT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Lighthouse regime changes.
+# │ Goal:    Compare dense INT8 and FP16 at fixed bandwidth.
+# │ Show:    How the peak rate and ridge point scale together.
+# │ How:     Compare operations per second at the same decimal scale.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware
+from mlsysim.core.units import BYTES_FP16
+from mlsysim.fmt import check, fmt_int
+
+class PrecisionShift:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    rates = Hardware.Cloud.H100.compute.precision_flops
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    peak_ratio = rates["int8"].to("TOPS").magnitude / rates["fp16_dense"].to("TFLOP/s").magnitude
+    activation_bits = BYTES_FP16.to("bit").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(peak_ratio - 2) < 0.01, "The peak rate and fixed-bandwidth ridge must both double.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    activation_bits_str = fmt_int(activation_bits, commas=False)
+```
+
+Precision and the machine move the regime as well. INT8 arithmetic doubles the H100's peak rate without raising its memory bandwidth, so it doubles the ridge point. A ResNet-50 layer whose activations still move at `{python} PrecisionShift.activation_bits_str` bits does not halve its bytes, so its intensity rises less than the ridge does, and the layer can fall below the doubled ridge and become bandwidth-bound (@sec-hardware-acceleration-calculating-memory-bandwidth-bounds-7fc0). MobileNetV2\index{MobileNetV2!efficiency under constraint} changes regime with the machine. The network that is compute-bound on the phone NPU falls below the far higher ridge of an H100, where its depthwise layers wait on memory bandwidth (@sec-hardware-acceleration-heterogeneous-soc-ai-acceleration-b1bb). A recommendation model larger than DLRM, a larger decoder, a faster vision network, or a smaller keyword spotter\index{Keyword spotting!sub-megabyte models} differs from its lighthouse in scale, not in which term dominates, so the diagnosis carries forward to models that do not yet exist.
 
 ```{python}
 #| echo: false
@@ -246,7 +276,9 @@ class EnergyMovementMath:
     fp16_flop_energy = ENERGY_FLOP_FP16_PJ * flop
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    dram_access_bytes = (dram_access / dram_energy_per_byte).to("byte").magnitude
+    access_width = dram_access / dram_energy_per_byte
+    dram_access_bytes = access_width.to("byte").magnitude
+    dram_access_bits = access_width.to("bit").magnitude
     dram_vs_fp32 = (dram_access / fp32_flop_energy).to("").magnitude
     dram_vs_fp16 = (dram_access / fp16_flop_energy).to("").magnitude
     dram_vs_fp32_display = round(dram_vs_fp32)
@@ -255,10 +287,10 @@ class EnergyMovementMath:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(100 <= dram_vs_fp32 <= 1000, "DRAM/FP32 energy ratio left expected range.")
     check(100 <= dram_vs_fp16 <= 1000, "DRAM/FP16 energy ratio left expected range.")
-    check(dram_access_bytes == 4, "Prose: one DRAM access costs four bytes of movement")
     check(dram_vs_fp32_display < dram_vs_fp16_display, "Prose: FP32 sets the lower endpoint and cheaper FP16 the upper")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    dram_access_bits_str = fmt_int(dram_access_bits, commas=False)
     dram_access_math = fmt_math(rf"{fmt_int(dram_access_bytes)}\,\EnergyPerByteMoved")
     dram_vs_range_mult_str = fmt_multiple_range(
         dram_vs_fp32_display,
@@ -268,21 +300,21 @@ class EnergyMovementMath:
     )
 ```
 
-| **#**                           | **Principle**                    | **Part**          | **Core Equation/Statement**                                                                                                                                                                                                                                   | **What It Predicts**                                                                       |
-|:--------------------------------|:---------------------------------|:------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------|
-| \ref{pri-data-as-code}          | Data-as-Code Principle           | I: Foundations    | Learned behavior $\approx\text{Train}$(training data, training procedure)                                                                                                                                                                                     | Data changes behavior; other inputs also matter                                            |
-| \ref{pri-data-gravity}          | Data-Gravity Principle           | I: Foundations    | Move compute toward data when repeated transfer costs exceed placement costs                                                                                                                                                                                  | Depends on volume, reuse, network, and compute mobility                                    |
-| \ref{pri-iron-law}              | Iron Law of ML Systems           | II: Development   | $\Time=\DataVolume/\Bandwidth+\Operations/(\PeakRate \cdot \EfficiencyHw)+\Latency$; overlap ranges from max to sum                                                                                                                                           | D·A·M factors multiply; stages add or overlap                                              |
-| \ref{pri-silicon-contract}      | Silicon Contract                 | II: Development   | Each architecture saturates one resource (compute, bandwidth, or capacity) first                                                                                                                                                                              | Design must target the resource saturated first                                            |
-| \ref{pri-pareto-frontier}       | Pareto Frontier                  | III: Optimization | No feasible point is at least as good on every objective and strictly better on one                                                                                                                                                                           | Along the frontier, improving one objective worsens another                                |
-| \ref{pri-arithmetic-intensity}  | Arithmetic Intensity Law         | III: Optimization | $\AttainableComputeRate \le \min(\PeakRate,\; \ArithmeticIntensity \times \Bandwidth)$                                                                                                                                                                        | More compute cannot raise a bandwidth ceiling                                              |
-| \ref{pri-energy-movement}       | Energy-Movement Principle        | III: Optimization | $\TotalEnergy\approx \DataVolume\times \EnergyPerByteMoved+\Operations\times \EnergyPerOperation$; 32-bit dynamic RAM (DRAM) access (`{python} EnergyMovementMath.dram_access_math`) to FLOP cost ratio: `{python} EnergyMovementMath.dram_vs_range_mult_str` | Total energy depends on bytes moved, operations, and per-event costs                       |
-| \ref{pri-amdahl}                | Amdahl's Law                     | III: Optimization | $\text{Speedup} = \frac{1}{(1-\ParallelFraction) + \frac{\ParallelFraction}{\AcceleratedFractionSpeedup}}$                                                                                                                                                    | For fixed work, the serial fraction caps parallelism gains                                 |
-| \ref{pri-verification-gap}      | Verification Gap                 | IV: Deployment    | Deployment-population success probability must meet the specified target at the stated task-error tolerance                                                                                                                                                   | Specify distance, tolerance, population, and required success probability                  |
-| \ref{pri-statistical-drift}     | Statistical Drift Diagnostic     | IV: Deployment    | $\AccuracyAfterDeployment(\DeploymentAge)\approx\InitialAccuracy-\FittedSensitivity\cdot\StatisticalDivergence$                                                                                                                                               | A local fit; drift need not lower quality                                                  |
-| \ref{pri-training-serving-skew} | Training-Serving Skew Diagnostic | IV: Deployment    | $\TrainingServingSkew=\mathbb{E}[\lvert \ServingPathPredictor(\ModelInput)-\TrainingPathPredictor(\ModelInput)\rvert]$                                                                                                                                        | Output mismatch signals risk, not accuracy loss                                            |
-| \ref{pri-latency-budget}        | Latency Budget Principle         | IV: Deployment    | $\Pr[\EndToEndRequestLatency\le \CompletionDeadline]\ge \TargetCompletionQuantile$, where $\EndToEndRequestLatency$ sums the request-path delays                                                                                                              | The product SLO selects $\TargetCompletionQuantile$ and the deadline $\CompletionDeadline$ |
-| \ref{pri-bias-feedback}         | Bias Feedback Model              | IV: Deployment    | $\GroupDisparity(\FeedbackIntervalCount)\approx\GroupDisparity(0)\BiasFeedbackFactor^{\FeedbackIntervalCount}$ with fitted $\BiasFeedbackFactor$                                                                                                              | Feedback may amplify harm; measure and intervene                                           |
+| **#**                           | **Principle**                    | **Part**          | **Core Equation/Statement**                                                                                                                                                                                                                                                                                   | **What It Predicts**                                                                       |
+|:--------------------------------|:---------------------------------|:------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------|
+| \ref{pri-data-as-code}          | Data-as-Code Principle           | I: Foundations    | Learned behavior $\approx\text{Train}$(training data, training procedure)                                                                                                                                                                                                                                     | Data changes behavior; other inputs also matter                                            |
+| \ref{pri-data-gravity}          | Data-Gravity Principle           | I: Foundations    | Move compute toward data when repeated transfer costs exceed placement costs                                                                                                                                                                                                                                  | Depends on volume, reuse, network, and compute mobility                                    |
+| \ref{pri-iron-law}              | Iron Law of ML Systems           | II: Development   | $\Time=\DataVolume/\Bandwidth+\Operations/(\PeakRate \cdot \EfficiencyHw)+\Latency$; overlap ranges from max to sum                                                                                                                                                                                           | D·A·M factors multiply; stages add or overlap                                              |
+| \ref{pri-silicon-contract}      | Silicon Contract                 | II: Development   | Each architecture saturates one resource (compute, bandwidth, or capacity) first                                                                                                                                                                                                                              | Design must target the resource saturated first                                            |
+| \ref{pri-pareto-frontier}       | Pareto Frontier                  | III: Optimization | No feasible point is at least as good on every objective and strictly better on one                                                                                                                                                                                                                           | Along the frontier, improving one objective worsens another                                |
+| \ref{pri-arithmetic-intensity}  | Arithmetic Intensity Law         | III: Optimization | $\AttainableComputeRate \le \min(\PeakRate,\; \ArithmeticIntensity \times \Bandwidth)$                                                                                                                                                                                                                        | More compute cannot raise a bandwidth ceiling                                              |
+| \ref{pri-energy-movement}       | Energy-Movement Principle        | III: Optimization | $\TotalEnergy\approx \DataVolume\times \EnergyPerByteMoved+\Operations\times \EnergyPerOperation$; `{python} EnergyMovementMath.dram_access_bits_str`-bit dynamic RAM (DRAM) access (`{python} EnergyMovementMath.dram_access_math`) to FLOP cost ratio: `{python} EnergyMovementMath.dram_vs_range_mult_str` | Total energy depends on bytes moved, operations, and per-event costs                       |
+| \ref{pri-amdahl}                | Amdahl's Law                     | III: Optimization | $\text{Speedup} = \frac{1}{(1-\ParallelFraction) + \frac{\ParallelFraction}{\AcceleratedFractionSpeedup}}$                                                                                                                                                                                                    | For fixed work, the serial fraction caps parallelism gains                                 |
+| \ref{pri-verification-gap}      | Verification Gap                 | IV: Deployment    | Deployment-population success probability must meet the specified target at the stated task-error tolerance                                                                                                                                                                                                   | Specify distance, tolerance, population, and required success probability                  |
+| \ref{pri-statistical-drift}     | Statistical Drift Diagnostic     | IV: Deployment    | $\AccuracyAfterDeployment(\DeploymentAge)\approx\InitialAccuracy-\FittedSensitivity\cdot\StatisticalDivergence$                                                                                                                                                                                               | A local fit; drift need not lower quality                                                  |
+| \ref{pri-training-serving-skew} | Training-Serving Skew Diagnostic | IV: Deployment    | $\TrainingServingSkew=\mathbb{E}[\lvert \ServingPathPredictor(\ModelInput)-\TrainingPathPredictor(\ModelInput)\rvert]$                                                                                                                                                                                        | Output mismatch signals risk, not accuracy loss                                            |
+| \ref{pri-latency-budget}        | Latency Budget Principle         | IV: Deployment    | $\Pr[\EndToEndRequestLatency\le \CompletionDeadline]\ge \TargetCompletionQuantile$, where $\EndToEndRequestLatency$ sums the request-path delays                                                                                                                                                              | The product SLO selects $\TargetCompletionQuantile$ and the deadline $\CompletionDeadline$ |
+| \ref{pri-bias-feedback}         | Bias Feedback Model              | IV: Deployment    | $\GroupDisparity(\FeedbackIntervalCount)\approx\GroupDisparity(0)\BiasFeedbackFactor^{\FeedbackIntervalCount}$ with fitted $\BiasFeedbackFactor$                                                                                                                                                              | Feedback may amplify harm; measure and intervene                                           |
 
 : **Thirteen Quantitative Principles**: Each tool appears in the part where its governing constraint or diagnostic use first becomes visible. The collection combines bounds, decompositions, fitted models, policy requirements, and heuristics. Each row holds under its stated assumptions; together they provide a shared analytical vocabulary for system design, optimization, and deployment. {#tbl-thirteen-principles tbl-colwidths="[3,15,13,39,30]"}
 
@@ -322,7 +354,7 @@ Once placement fixes where the data sits, the iron law (principle \ref{pri-iron-
 
 The remaining four principles of the second question build on one another. The Pareto frontier\index{Pareto frontier!multi-objective optimization} (principle \ref{pri-pareto-frontier}) identifies the designs that no alternative beats on every objective at once, so improving one objective along the frontier requires a trade-off against another within the same feasible design set. The arithmetic intensity law\index{Arithmetic intensity!bottleneck diagnosis} (principle \ref{pri-arithmetic-intensity}) then diagnoses, for each candidate design on that frontier, whether compute or bandwidth caps the speed of its kernels on the target machine.
 
-Moving data through memory costs energy as well as time. The energy-movement decomposition\index{Energy-movement principle!data locality} (principle \ref{pri-energy-movement}) captures that cost by combining per-event costs with event counts. Under the reference energy constants, one 32-bit DRAM access costs about `{python} EnergyMovementMath.dram_vs_range_mult_str` as much as one arithmetic operation. The DRAM-versus-FP32 ratio derived in @sec-hardware-acceleration sits at the lower end of that range, and the cheaper FP16 operation sets the upper end. Which cost dominates a whole workload still depends on how many of each event occur. Even after memory traffic and kernel execution are tuned, Amdahl's law\index{Amdahl's law!preprocessing bottleneck} (principle \ref{pri-amdahl}) sets the ceiling on any parallelism gain, explaining why data loading and preprocessing can become bottlenecks in highly optimized systems.
+Moving data through memory costs energy as well as time. The energy-movement decomposition\index{Energy-movement principle!data locality} (principle \ref{pri-energy-movement}) captures that cost by combining per-event costs with event counts. Under the reference energy constants, one `{python} EnergyMovementMath.dram_access_bits_str`-bit DRAM access costs about `{python} EnergyMovementMath.dram_vs_range_mult_str` as much as one arithmetic operation. The DRAM-versus-FP32 ratio derived in @sec-hardware-acceleration sits at the lower end of that range, and the cheaper FP16 operation sets the upper end. Which cost dominates a whole workload still depends on how many of each event occur. Even after memory traffic and kernel execution are tuned, Amdahl's law\index{Amdahl's law!preprocessing bottleneck} (principle \ref{pri-amdahl}) sets the ceiling on any parallelism gain, explaining why data loading and preprocessing can become bottlenecks in highly optimized systems.
 
 ::: {.column-margin .margin-pointer}
 ↩ The compute-versus-bandwidth-boundary and hardware balance ($\RooflineRidgePoint$) are established in @sec-hardware-acceleration-hardware-balance.
@@ -717,7 +749,6 @@ class DecodeIntensity:
     flops_per_byte = flops_per_parameter / weight_bytes
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(flops_per_parameter == 2, "Prose: decode performs two FLOPs per parameter")
     check(flops_per_byte == 1, "Prose: batch-one FP16 decode yields one FLOP per byte")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1092,6 +1123,53 @@ Hennessy and Patterson's *Computer Architecture: A Quantitative Approach* gave p
 ```{=latex}
 \vspace{10mm}
 \endgroup
+```
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK VALUES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: conclusion_quizzes.json (HTML self-checks).
+# │ Goal:    Compute energy and end-to-end speedup answers.
+# │ Show:    Event costs, latency shares, and the reversed-share distractor.
+# │ How:     Use the chapter energy ratio and apply Amdahl’s law.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.quizzes import emit_quiz
+from mlsysim.fmt import check, fmt, fmt_int
+
+class ConclusionQuiz:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    operations_per_access = 100  # scenario assumption: quiz premise
+    inference_percent = 10  # scenario assumption: quiz premise
+    inference_speedup = 10  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    movement_ratio = EnergyMovementMath.dram_vs_fp32 / operations_per_access
+    inference_share = inference_percent / 100
+    preprocessing_share = 1 - inference_share
+    remaining_time = preprocessing_share + inference_share / inference_speedup
+    system_speedup = 1 / remaining_time
+    reversed_speedup = 1 / (inference_share + preprocessing_share / inference_speedup)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(movement_ratio > 1, "Movement must cost more than arithmetic in this example.")
+    check(1 < system_speedup < reversed_speedup < inference_speedup, "Accelerating the smaller share must yield the smaller system speedup.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    access_cost_str = fmt_int(EnergyMovementMath.dram_vs_fp32_display, commas=False)
+    operations_str = fmt_int(operations_per_access, commas=False)
+    movement_ratio_str = fmt(movement_ratio, precision=1)
+    inference_percent_str = fmt_int(inference_percent, commas=False)
+    inference_speedup_str = fmt_int(inference_speedup, commas=False)
+    inference_share_str = fmt(inference_share, precision=1)
+    preprocessing_share_str = fmt(preprocessing_share, precision=1)
+    remaining_time_str = fmt(remaining_time, precision=2)
+    system_speedup_str = fmt(system_speedup, precision=1)
+    reversed_speedup_str = fmt(reversed_speedup, precision=1)
+
+emit_quiz("vol1/16_conclusion/conclusion_quizzes.json", globals())
 ```
 
 ::: { .quiz-end }

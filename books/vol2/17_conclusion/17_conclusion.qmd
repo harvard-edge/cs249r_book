@@ -158,9 +158,9 @@ class ConclusionScaleFacts:
     straggler_drop = 1 - straggler.throughput
     llama_ref_ratio = llama_gpus / ref_gpus  # Llama 3 cluster vs. reference
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(round(tail_hit_probability * 100) == 63, "Tail probability changed")
+    check(tail_percentile > 0.9 and tail_hit_probability > 0.5, "A rare server delay becomes common across the request")
     check(3.0 < llama_hours_per_failure < 3.2, "Failure cadence changed")
-    check(round(straggler_drop * 100) == 20, "Straggler throughput drop changed")
+    check(0 < straggler_speed < 1 and straggler.throughput == straggler_speed, "The slowest worker limits throughput")
     check(llama_ref_ratio == 16, "Llama 3 cluster ratio changed")
     check(ring_factor == 2, "Prose: Ring AllReduce traffic approaches twice the message size per worker")
     check(
@@ -313,8 +313,8 @@ Growth can therefore break on either side. On the model side, the breakdown cond
 # │
 # │ Goal: Show how doubling the Archetype A reference cluster changes failure exposure.
 # │ Scope: chapter-anchor — expansion worked example in The Complete Production System.
-# │ Show: 1,024 -> 2,048 GPUs; GPU-only job MTBF ≈ 48.8 h -> 24.4 h; checkpoint overhead ≈ 1.41x;
-# │       10,000-GPU cluster of the full-system failure analysis (≈ 5.9% overhead).
+# │ Show: GPU-only interruption intervals and checkpoint overhead before and
+# │       after expansion, alongside the full-system failure estimate.
 # │ How: MTBF_job = MTTF_gpu / N; Young-Daly overhead ≈ sqrt(2·delta/MTBF_job), so it grows as sqrt(N).
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -336,9 +336,9 @@ class ConclusionExpansion:
     # Young-Daly optimum: overhead ≈ sqrt(2·delta/MTBF_job), so it grows as sqrt(N)
     ckpt_overhead_growth = expansion.overhead_growth
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(ref_gpus == 1024, "Reference cluster changed")
     check(abs(ckpt_overhead_growth - math.sqrt(expansion_factor)) < 1e-9, "Young-Daly scaling changed")
     check(ft_cluster_gpus > exp_gpus, "Failure-analysis cluster should exceed the expanded cluster")
+    check(math.isclose(2 * exp_job_mtbf_h, ref_job_mtbf_h), "Doubling the cluster halves the interruption interval")
     check(exp_gpus == 2 * ref_gpus, "Prose: expansion doubles the reference cluster")
     check(ft_cluster_gpus == Scenarios.FullSystemFailures10K.n_devices, "Prose: cluster size in the full-system analysis")
     check(Scenarios.FullSystemFailures10K.per_node.get("pcie", 0) >= 1, "Prose: full-system analysis includes pcie failures")
@@ -379,9 +379,8 @@ Serving adds a separate acceptance boundary. The contract of the fourth principl
 # │ Goal: Give the Young-Daly overhead an absolute baseline and turn the
 # │       expansion into a stated decision rule.
 # │ Scope: paragraph-local — expansion worked example only.
-# │ Show: 175B checkpoint ≈ 2.45 TB, write ≈ 24.5 s; overhead ≈ 1.7% at
-# │       1,024 GPUs -> ≈ 2.4% at 2,048; break-even step speedup ≈ 1.01x;
-# │       accelerator-hours at ideal speedup ≈ +0.7%.
+# │ Show: Checkpoint size, write time, overhead, break-even step speedup,
+# │       and accelerator-hours at ideal speedup.
 # │ How: overhead ≈ sqrt(2·T_write/MTBF_job), MTBF_job = MTTF_gpu/N (GPU-only);
 # │      run time ∝ T_step/(1 − overhead), so doubling shortens the run iff
 # │      speedup > (1 − o_ref)/(1 − o_exp); accelerator-hours scale by
@@ -405,7 +404,6 @@ class ConclusionExpansionOverhead:
     ideal_speedup = expansion.factor  # ideal step speedup equals the GPU ratio
     ideal_accel_hours_extra = expansion.accelerator_hours_change(ideal_speedup)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(ref_gpus == 1024, "Reference cluster changed")
     check(22 < t_write_h * 3600 < 27, "175B checkpoint write should be ~24.5 s")
     check(0.015 < overhead_ref < 0.018, "Reference overhead should be ~1.7%")
     check(0.022 < overhead_exp < 0.025, "Expanded overhead should be ~2.4%")
@@ -432,8 +430,7 @@ class ConclusionExpansionOverhead:
 # │ Goal: Put a number on the benefit side of the expansion trade-off, the loss
 # │       reduction a fitted compute scaling law predicts for doubling compute.
 # │ Scope: paragraph-local — expansion worked example only.
-# │ Show: Kaplan compute exponent 0.050; 2^-0.050 ≈ 0.966, a loss reduction
-# │       of ≈ 3.4 percent per doubling.
+# │ Show: Kaplan compute exponent and loss reduction per doubling.
 # │ How: L = (C / C_c)^(-alpha_C), so doubling C multiplies L by 2^(-alpha_C).
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -449,12 +446,11 @@ class ConclusionScalingGain:
     loss_factor = doubling.multiple_factor
     loss_reduction = doubling.multiple_reduction
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(alpha_compute - 0.050) < 1e-9, "Kaplan compute exponent changed")
     check(0.03 < loss_reduction < 0.04, "Doubling-compute loss reduction should be ~3.4 percent")
     check(compute_multiple == 2, "Prose: doubling compute")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     neg_alpha_compute_math = fmt_math(rf"-{alpha_compute:.3f}")
-    loss_factor_math = fmt_math(rf"2^{{-{alpha_compute:.3f}}} \approx {loss_factor:.3f}")
+    loss_factor_math = fmt_math(rf"{compute_multiple:.0f}^{{-{alpha_compute:.3f}}} \approx {loss_factor:.3f}")
     loss_reduction_pct_str = fmt_percent(loss_reduction, precision=1, commas=False, style='prose')
 ```
 
@@ -598,6 +594,64 @@ In @sec-vol2-introduction-scale-moment, a frontier training run stopped every fe
 A proposed larger run can now be judged rather than presumed necessary. Under the expansion example's independent, identical constant-rate failure model and unchanged checkpoint write time, doubling the fleet halves the expected interruption interval and raises optimized checkpoint-and-rework overhead by about `{python} ConclusionExpansion.ckpt_overhead_growth_mult_str`. Short of a superlinear step speedup, it buys calendar time only by spending more accelerator-hours on the same work. Whether that run should be built depends on the value of finishing sooner or of the diminishing quality gain that the fitted scaling curve predicts for more training compute, the measured time and energy required to deliver it, and the evidence its release requires. The engineering achievement is a justified decision, including the decision to retain the current fleet when expansion cannot meet those conditions. The same discipline applies whether the work scales training compute across thousands of accelerators or serves a model to millions of users under a latency contract. The engineer follows the binding constraint across the fleet, accounts for every displaced cost, and accepts a design only when the evidence supports it.
 
 *Prof. Vijay Janapa Reddi, Harvard University*
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK VALUES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: conclusion_quizzes.json (HTML self-checks).
+# │ Goal:    Give the quizzes the values this chapter computed.
+# │ Show:    Answers, distractors, and bare numbers used inside quiz math.
+# │ How:     Reuse the chapter's cells; emit_quiz fills in the quiz file.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.quizzes import emit_quiz
+from mlsysim.fmt import check, fmt, fmt_int, fmt_percent
+
+class ConclusionQuiz:
+    """Additional formats and the link power example for the self-checks."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    scale = ConclusionScaleFacts
+    expansion = ConclusionExpansion
+    overhead = ConclusionExpansionOverhead
+    link_share = 0.20  # scenario assumption: quiz premise
+    energy_cut = 0.5  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    tail_percent = 100 * scale.tail_hit_probability
+    ref_percent = 100 * overhead.overhead_ref
+    exp_percent = 100 * overhead.overhead_exp
+    loss_cut_percent = 100 * ConclusionScalingGain.loss_reduction
+    fleet_saving = link_share * energy_cut
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(energy_cut == 0.5, "Halving energy per bit saves half of link power")
+    check(0 < fleet_saving < link_share < energy_cut, "The correct saving must differ from each distractor")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    server_count_str = fmt_int(scale.tail_servers, commas=False)
+    percentile_probability_str = fmt(scale.tail_percentile, precision=2)
+    all_fast_str = fmt(scale.fanout.all_up, precision=3)
+    tail_probability_str = fmt(scale.tail_hit_probability, precision=3)
+    tail_rounded_str = fmt_int(round(tail_percent), commas=False)
+    tail_percent_str = fmt(tail_percent, precision=1)
+    ring_factor_str = fmt_int(scale.ring_factor, commas=False)
+    expansion_factor_str = fmt_int(expansion.expansion_factor, commas=False)
+    overhead_growth_str = fmt(expansion.ckpt_overhead_growth, precision=2)
+    ref_percent_str = fmt(ref_percent, precision=1)
+    exp_percent_str = fmt(exp_percent, precision=1)
+    loss_cut_percent_str = fmt(loss_cut_percent, precision=1)
+    link_share_str = fmt(link_share, precision=2)
+    energy_cut_str = fmt(energy_cut, precision=1)
+    fleet_saving_str = fmt(fleet_saving, precision=2)
+    link_share_pct_str = fmt_percent(link_share, precision=0, style="prose")
+    energy_cut_pct_str = fmt_percent(energy_cut, precision=0, style="prose")
+    fleet_saving_pct_str = fmt_percent(fleet_saving, precision=0, style="prose")
+
+emit_quiz("vol2/17_conclusion/conclusion_quizzes.json", globals())
+```
 
 ::: { .quiz-end }
 :::

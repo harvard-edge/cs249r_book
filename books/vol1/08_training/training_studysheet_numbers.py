@@ -9,7 +9,8 @@ student who redoes the arithmetic from the page gets the printed answer.
 import math
 from pathlib import Path
 
-from mlsysim import Hardware, Models, Systems
+from mlsysim import Hardware, Literature, Models, Systems
+from mlsysim.fmt import fmt_word
 from mlsysim.core.units import BYTES_FP16, BYTES_FP32
 from mlsysim.engine.scenarios import Scenarios
 from mlsysim.physics.communication import calc_ring_allreduce_data_factor
@@ -25,7 +26,7 @@ def r(x, nd=1):
 
 
 def numbers() -> dict:
-    n = {}
+    n = {"trainfactor": c(Literature.Chinchilla.ComputeConstant)}
     h100 = Hardware.Cloud.H100
     gpt2 = Models.Language.GPT2
 
@@ -60,6 +61,7 @@ def numbers() -> dict:
     a_std = r(acts.activations("none").to("GB").magnitude)
     a_fl = r(acts.activations("selective").to("GB").magnitude)
     a_score = r(a_std - a_fl)
+    n["gmicrocount"] = fmt_word(amp.batch_size / micro.batch_size)
     a_mic = r(micro.activations.to("GB").magnitude)
     a_fp32 = r(Scenarios.Gpt2XlBatch32ActivationsFp32.activations("none").to("GB").magnitude)
     t_std, t_fl, t_mic = r(static + a_std), r(static + a_fl), r(static + a_mic)

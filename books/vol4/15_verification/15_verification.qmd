@@ -96,24 +96,9 @@ Adversarial fault injection\index{Adversarial fault injection!definition} answer
 # │ Goal: Derive the two oracle bounds (powered deceleration onset after the last valid renewal,
 # │       stopping distance at the aisle speed) and the envelope points that
 # │       F1-F4 and A1-A4 are injected at, all from the machine's registry entry.
-# │ Show: 82 ms onset bound; 969.0 mm budget and 131.0 mm spare at 1.3 m/s;
-# │       100.8 ms of travel in that spare, 751.6 ms at the 0.75 m/s takeover
-# │       speed; the 1.44 m/s dry and 1.23 m/s inspected-floor ceilings; the
-# │       37.8 V sustained drive-bus sag, 4.8 V above the 33 V converter
-# │       lockout (150 A to cross it); the permission rail's 2.0 s hold-up against
-# │       1313.4 ms from flag to brakes set (F4b); F1's stop oracle from the
-# │       last valid renewal (751.9 mm at 1.3 m/s); the F1 record's oracle at
-# │       the restricted 1.0 m/s point (629.6 mm from the last valid renewal);
-# │       the Class 3 tank contrast (volume, not distance); F2's refusal
-# │       threshold, the 51.6 ms budgeted dispatch age plus the 0.2 ms clock-conversion
-# │       bound (51.8 ms upper age); the unbudgeted queue length that exhausts
-# │       the spare (100.8 ms, about three-quarters of the pre-brake subtotal);
-# │       a late-onset F1 trace's signed and normalized margins; the SoC's share
-# │       of the bus transient (1.6 A of 70 A); the discrepancy a spare-sized
-# │       simulated margin tolerates (0.131 in a 1 m position norm); the visible
-# │       arithmetic of the reference-event notebook (217.1 mm between the capture-
-# │       referenced subtotal and the F1 oracle) and the supply-headroom notebook
-# │       (headroom vanishes near 129 mOhm); checkpoint givens (a 90 ms onset).
+# │ Show: Onset and travel budgets at aisle, takeover, and restricted speeds,
+# │       friction ceilings, supply headroom, rail hold-up, and refusal age.
+# │       Compare the renewal and capture bounds and score the late trace.
 # │ How: MLSysIM scenarios: the finished stopping budgets
 # │      (Scenarios.WarehouseFinishedStop*, the jerk bound being the reference
 # │      C2 polynomial's peak jerk, @sec-planning-c2-stopping-suffix), the
@@ -123,6 +108,7 @@ Adversarial fault injection\index{Adversarial fault injection!definition} answer
 # │      (WarehousePermissionRailHoldUp); tank arithmetic by conservation of volume.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
+from mlsysim.physics.robotics import calc_scurve_stop_time
 from mlsysim.core.units import (
     ureg,
     kilogram,
@@ -140,6 +126,10 @@ from mlsysim.core.units import (
     standard_gravity,
 )
 from mlsysim.fmt import (
+    MarkdownStr,
+    fmt_magnitude,
+    fmt_qty_int,
+    fmt_frequency,
     fmt,
     fmt_latency,
     fmt_time,
@@ -186,7 +176,8 @@ class RackEndVerification:
     a_brake = AISLE.a_brake  # category: illustrative
     tau_delay = AISLE.tau_delay  # category: derived
     t_age = AISLE.perception_age  # category: derived
-    eps_sync = 0.2 * millisecond  # category: illustrative (clock-conversion bound, @sec-perception-observation-contract)
+    eps_sync = AISLE.clock_conversion_bound  # category: illustrative (clock-conversion bound, @sec-perception-observation-contract)
+    permission_rate = RM.permission_rate  # category: chosen
     t_lease = AISLE.t_lease  # category: chosen
     t_tick = AISLE.t_tick  # category: chosen
     t_bus = AISLE.t_bus  # category: illustrative
@@ -237,6 +228,10 @@ class RackEndVerification:
     budget = stop.required_distance.to(millimeter)
     spare = stop.spare.to(millimeter)
     t_spare = stop.delay_spare.to(millisecond)
+    latest_renewal = t_age + t_spare
+    aisle_stop_time = calc_scurve_stop_time(v_aisle, a_brake, j_brake)
+    command_time = t_lease + t_tick
+    frame_time = command_time + t_bus
     per_ms = (v_aisle * (1 * millisecond)).to(millimeter)
     stop_takeover = STOP.variant(speed=v_takeover).result
     budget_takeover = stop_takeover.required_distance.to(millimeter)
@@ -277,6 +272,9 @@ class RackEndVerification:
     travel_nominal = renewal.stop_distance.to(millimeter)
     travel_late = late.travel.to(millimeter)
     rho_onset = late.onset_margin.to(millisecond)
+    onset_deficit = -rho_onset
+    rest_nominal = onset_bound + aisle_stop_time
+    rest_late = onset_late + aisle_stop_time
     rho_dist = late.distance_margin.to(millimeter)
     # Normalized by chosen scales equal to the bounds themselves
     rho_onset_n = late.onset_margin_normalized
@@ -313,19 +311,18 @@ class RackEndVerification:
     queue_exhaust_ratio = (t_spare / tau_delay).to("dimensionless").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # margin_renewal_onset_deadline_bar.svg draws the total onset bound.
     check(abs(onset_bound.magnitude - 82.0) < 1e-9, "Canon: powered deceleration onset 82 ms after the last valid renewal.")
-    check(abs(tau_delay.to(millisecond).magnitude - 133.6) < 5e-3, "Canon: tau_delay 133.6 ms.")
-    check(abs(t_age.to(millisecond).magnitude - 51.6) < 5e-3, "Canon: t_age 51.6 ms.")
+    # margin_sync_blackout_drift_envelope.svg draws the clock bound.
     check(abs(eps_sync.to(millisecond).magnitude - 0.2) < 1e-9, "Clock-conversion bound must match the perception contract's 0.2 ms.")
-    check(abs(upper_age.magnitude - 51.8) < 5e-3, "Canon (D22): F2 dispatch-age check refuses above a 51.8 ms upper age.")
     check(abs(j_brake.magnitude - 64.0 / 9.0) < 1e-9, "Canon: the jerk bound is the reference polynomial's 7.11 m/s^3 peak.")
-    check(abs(budget.magnitude - 968.9925) < 5e-3, "Canon: budget at 1.3 m/s is 968.99 mm.")
     check(abs(spare.magnitude - 131.0075) < 5e-3, "Canon: spare at 1.3 m/s is 131.01 mm.")
     check(abs(c2_distance.magnitude - 605.3125) < 5e-3, "Canon: S-curve stop at 1.3 m/s is 605.31 mm.")
-    check(abs(t_spare.magnitude - 100.775) < 5e-3, "Canon: T_latest 100.8 ms.")
+    # margin_floor_friction_ceiling_knee.svg draws the two ceilings and friction threshold.
     check(abs(ceiling_dry.magnitude - 1.4367) < 5e-5, "Canon: dry-floor ceiling 1.4367 m/s.")
     check(abs(ceiling_insp.magnitude - 1.2309) < 5e-5, "Canon: inspected-floor ceiling 1.2309 m/s.")
     check(abs(mu_min - 0.204) < 5e-4, "Canon: friction needed for a_brake is 0.204.")
+    # fig15_f1_test_rig.svg draws the sag, headroom, and crossing current.
     check(abs(bus_min.magnitude - 37.8) < 5e-3, "Canon: the depleted drive bus sags to 37.8 V.")
     check(abs(bus_margin.magnitude - 4.8) < 5e-3, "The sustained screen leaves 4.8 V above the converter lockout.")
     check(abs(i_cross.magnitude - 150.0) < 1e-6, "Reaching the lockout takes a 150 A step.")
@@ -336,10 +333,8 @@ class RackEndVerification:
     check(t_spare < tau_delay, "A queue shorter than the budgeted pre-brake subtotal exhausts the spare.")
     check(abs(queue_exhaust_ratio - 0.754) < 5e-4, "The exhausting queue is about three-quarters of the pre-brake subtotal.")
     check(abs(overhead.magnitude - 190.0) < 1e-6, "Canon: fixed overhead 190 mm.")
-    check(
-        rho_onset.magnitude < 0 and abs(rho_dist.magnitude - 1.0) < 1e-9, "The nominal late trace fails onset but retains 1 mm of distance allowance."
-    )
-    check(abs(rho_onset_n + 30.0 / 82.0) < 1e-9, "Normalized onset margin is -30/82.")
+    check(lease_probe_at > t_lease, "The refused probe follows lease expiry.")
+    check(rho_onset < 0 < rho_dist, "The late trace misses onset but retains distance allowance.")
     check(rho_onset_n < 0 < rho_dist_n, "Only the onset predicate fails in the nominal trace.")
     check(soc_current < 0.05 * i_rail, "The SoC draws a few percent of the rail transient; drive current dominates.")
     check(drive_peak <= i_rail, "Two drive motors at their peak supply most of the transient.")
@@ -352,31 +347,26 @@ class RackEndVerification:
     check(abs(spare_takeover.magnitude - 563.71) < 5e-2, "Canon: spare at the 0.75 m/s takeover speed is 563.7 mm.")
     check(abs(t_spare_takeover.magnitude - 751.6) < 5e-2, "Canon: T_latest 751.6 ms at 0.75 m/s.")
     check(abs(flag_onset.magnitude - 22.0) < 1e-9, "Canon: stop onset within 22 ms of the flag.")
+    # fig15_f1_test_rig.svg draws the hold-up and flag-to-set interval.
     check(abs(rail_holdup.to(second).magnitude - 2.0) < 1e-9, "Canon: permission-rail hold-up 2.0 s.")
     check(abs(flag_to_set.magnitude - 1313.43) < 5e-3, "Canon: flag to brakes set 1313.43 ms.")
     check(abs(holdup_margin.magnitude - 686.57) < 5e-3, "Canon: hold-up margin 686.57 ms.")
     check(v_restricted < ceiling_insp, "The restricted point must sit below the inspected-floor ceiling.")
     check(abs(f1_preonset.magnitude - 82.0) < 1e-6, "Canon: 82 mm of pre-onset travel at 1.0 m/s.")
     check(abs(f1_c2.magnitude - 507.6) < 5e-2, "Canon: S-curve stop at 1.0 m/s on the inspected floor is 507.6 mm.")
-    check(abs(f1_stop_bound.magnitude - 629.6) < 5e-2, "Canon: F1 stop oracle 629.6 mm from the last valid renewal.")
-    check(
-        abs(f1_aisle_stop_bound.magnitude - 751.9125) < 5e-3 and f1_aisle_stop_bound < budget,
-        "F1 stop oracle at 1.3 m/s is 751.91 mm from the last valid renewal.",
-    )
-    check(
-        abs(budget_restricted.magnitude - 831.2) < 5e-2 and budget_restricted < d_clear,
-        "Canon: budget at 1.0 m/s on the inspected floor is 831.2 mm.",
-    )
-    # margin_renewal_onset_deadline_bar.svg fig-alt hand-types 60, 1, 1, and 20 ms (82 ms guarded above)
+    check(f1_aisle_stop_bound < budget, "The renewal oracle is shorter than the capture subtotal.")
+    check(budget_restricted < d_clear, "The restricted stop fits the clear distance.")
     check(
         abs(t_lease.to(millisecond).magnitude - 60.0) < 1e-9
         and abs(t_tick.to(millisecond).magnitude - 1.0) < 1e-9
         and abs(t_bus.to(millisecond).magnitude - 1.0) < 1e-9
         and abs(t_act.to(millisecond).magnitude - 20.0) < 1e-9,
-        "Onset-bar fig-alt: lease 60 ms, tick 1 ms, bus 1 ms, onset 20 ms.",
+        "margin_renewal_onset_deadline_bar.svg draws lease 60 ms, tick 1 ms, bus 1 ms, onset 20 ms.",
     )
-    # margin_floor_friction_ceiling_knee.svg fig-alt hand-types mu 0.12 and 1.3 m/s (0.204, 1.44, 1.23 guarded above)
-    check(abs(mu_insp - 0.12) < 1e-9 and abs(v_aisle.to(meter / second).magnitude - 1.3) < 1e-9, "Knee fig-alt: mu 0.12, aisle 1.3 m/s.")
+    check(
+        abs(mu_insp - 0.12) < 1e-9 and abs(v_aisle.to(meter / second).magnitude - 1.3) < 1e-9,
+        "margin_floor_friction_ceiling_knee.svg draws mu 0.12, aisle 1.3 m/s.",
+    )
     # Reference-event notebook: the closed-form stop matches the MLSysIM S-curve, and the
     # capture-referenced subtotal exceeds the F1 oracle by exactly age travel plus the two margins
     check(abs((sfx_v2 + sfx_jerk).to(millimeter).magnitude - c2_distance.magnitude) < 1e-6, "d_suffix = v^2/2a + v a/2j at 1.3 m/s.")
@@ -407,6 +397,29 @@ class RackEndVerification:
     check(enforcer_deadline <= t_tick, "Prose: Enforcer deadline fits one permission tick")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Plain magnitudes for alt text with spelled units or shared unit labels.
+    onset_bound_ms_str = fmt_magnitude(onset_bound, millisecond, precision=0)
+    t_lease_ms_str = fmt_magnitude(t_lease, millisecond, precision=0)
+    t_tick_ms_str = fmt_magnitude(t_tick, millisecond, precision=0)
+    t_bus_ms_str = fmt_magnitude(t_bus, millisecond, precision=0)
+    t_act_ms_str = fmt_magnitude(t_act, millisecond, precision=0)
+    upper_age_ms_str = fmt_magnitude(upper_age, millisecond, precision=1)
+    v_aisle_mps_str = fmt(v_aisle.to(meter / second).magnitude, precision=1)
+    ceiling_dry_mps_str = fmt(ceiling_dry.to(meter / second).magnitude, precision=2)
+    ceiling_insp_mps_str = fmt(ceiling_insp.to(meter / second).magnitude, precision=2)
+    latest_renewal_str = fmt_latency(round(latest_renewal.to(millisecond).magnitude) * millisecond, unit=millisecond, precision=0)
+    aisle_stop_time_str = fmt_latency(round(aisle_stop_time.to(millisecond).magnitude) * millisecond, unit=millisecond, precision=0)
+    # Preserve fixed decimal places in the alt text even for whole quantities.
+    v_restricted_decimal_str = MarkdownStr(f"{v_restricted.to(meter / second).magnitude:.1f} m/s")
+    permission_rate_str = fmt_frequency(permission_rate, unit="kHz")
+    rail_holdup_decimal_str = MarkdownStr(f"{rail_holdup.to(second):.1f~}")
+    flag_to_set_rounded_str = fmt_qty_int(flag_to_set, millisecond, commas=True)
+    command_time_str = fmt_latency(command_time, unit=millisecond, precision=0)
+    frame_time_str = fmt_latency(frame_time, unit=millisecond, precision=0)
+    frame_time_ms_str = fmt_magnitude(frame_time, millisecond, precision=0)
+    onset_margin_words_str = MarkdownStr(f"minus {fmt_latency(onset_deficit, unit=millisecond, precision=0)}")
+    rest_nominal_rounded_str = fmt_qty_int(rest_nominal, millisecond, commas=True)
+    rest_late_rounded_str = fmt_qty_int(rest_late, millisecond, commas=True)
     v_aisle_str = fmt_velocity(v_aisle, precision=1)
     v_drive_str = fmt_velocity(v_drive, precision=1)
     a_brake_str = fmt_acceleration(a_brake, precision=None)
@@ -550,9 +563,7 @@ class RackEndVerification:
 # │       @sec-placement-dispatch-admission to the aisle-speed spare, as the
 # │       placement and intervention chapters do, and give F4a a distance bound
 # │       from its flag for the case in which the drives keep their authority.
-# │ Show: 63.3 ms allocation; 82.3 mm of travel at 1.3 m/s; 48.7 mm and
-# │       37.5 ms of the 131.0 mm / 100.8 ms spare left; F4a bound from the
-# │       flag 673.9 mm (22 ms onset, resident stop, tracking inset).
+# │ Show: Admission charge, remaining distance and time, and the flag-referenced bound.
 # │ How: Delta_da is AISLE.t_dispatch_to_admission (MLSysIM), an allocation,
 # │      not a measurement; remainders by subtraction from RackEndVerification.
 # └─────────────────────────────────────────────────────────────────────────────
@@ -659,7 +670,7 @@ At the rack end, envelope boundaries come from the physical stopping budget rath
 Two conditional oracle bounds follow from that budget. Before any qualification trial, the harness must show that the bounds cover the whole execution path from the reference event to rest, because an interval left unallocated is an open qualification gap rather than a margin.
 
 ::: {.column-margin}
-![](images/svg/margin_renewal_onset_deadline_bar.svg){width="100%" fig-alt="Stacked bar spanning the 82 milliseconds from the last valid renewal to powered deceleration onset: a 60 milliseconds lease, a 1 millisecond tick and a 1 millisecond bus cycle, and 20 milliseconds from delivered stop command to drive onset."}
+![](images/svg/margin_renewal_onset_deadline_bar.svg){width="100%" fig-alt="Stacked bar spanning the `{python} RackEndVerification.onset_bound_ms_str` milliseconds from the last valid renewal to powered deceleration onset: a `{python} RackEndVerification.t_lease_ms_str` milliseconds lease, a `{python} RackEndVerification.t_tick_ms_str` millisecond tick and a `{python} RackEndVerification.t_bus_ms_str` millisecond bus cycle, and `{python} RackEndVerification.t_act_ms_str` milliseconds from delivered stop command to drive onset."}
 
 *Of the `{python} RackEndVerification.onset_bound_str` onset deadline, the lease takes `{python} RackEndVerification.t_lease_str`.*
 :::
@@ -671,7 +682,7 @@ Two conditional oracle bounds follow from that budget. Before any qualification 
 ↩ The lease path, from the last admission through the permission tick and bus cycle to brake onset, is established in @sec-nervous-lease-sizing.
 :::
 
-::: {#fig-15-reference-events fig-env="figure" fig-pos="H" fig-cap="**Three reference events, three bounds**: One stop on a time axis from capture, with the dispatch-to-admission interval drawn at the `{python} RackEndVerification.t_spare_str` that would spend the spare. That ceiling, not the `{python} AdmissionChargeVerification.delta_da_str` allocation, is drawn because the interval is still unmeasured and the ceiling is the longest value any trial could accept. The renewal-referenced F1 oracle counts travel over the `{python} RackEndVerification.onset_bound_str` lease path, the stop, and the tracking inset. The capture-referenced subtotal adds travel over the `{python} RackEndVerification.t_age_str` evidence age, the localization bound, and the protective margin, but not the dispatch-to-admission interval. An appearance-referenced bound would need both that interval and the unwitnessed appearance-to-capture interval, and no value for it exists yet." fig-alt="Horizontal time axis from capture, 0 to 300 milliseconds, with events marked: appearance before capture on a hatched interval labeled unmeasured and not to scale, capture at 0, dispatch at 51.6 ms with an upper value of 51.8, a red hatched dispatch-to-admission interval to the last valid renewal at about 152 ms labeled 100.8 ms spends the spare, lease expiry 60 ms later, a shaded onset allowance, and onset 82 ms after renewal, followed by a stop of 931 ms to rest at 1.3 m/s. Below, three bars: renewal-referenced, starting at the last valid renewal, 751.9 mm at 1.3 m/s and 629.6 mm at 1.0 m/s; capture-referenced, solid from capture to dispatch, dotted across the dispatch-to-admission interval, then solid, 969.0 mm at 1.3 m/s and 831.2 mm at 1.0 m/s; and appearance-referenced, starting with a hatched segment at appearance, labeled as needing a witnessed appearance-to-capture interval and a dispatch-to-admission bound, with no value yet."}
+::: {#fig-15-reference-events fig-env="figure" fig-pos="H" fig-cap="**Three reference events, three bounds**: One stop on a time axis from capture, with the dispatch-to-admission interval drawn at the `{python} RackEndVerification.t_spare_str` that would spend the spare. That ceiling, not the `{python} AdmissionChargeVerification.delta_da_str` allocation, is drawn because the interval is still unmeasured and the ceiling is the longest value any trial could accept. The renewal-referenced F1 oracle counts travel over the `{python} RackEndVerification.onset_bound_str` lease path, the stop, and the tracking inset. The capture-referenced subtotal adds travel over the `{python} RackEndVerification.t_age_str` evidence age, the localization bound, and the protective margin, but not the dispatch-to-admission interval. An appearance-referenced bound would need both that interval and the unwitnessed appearance-to-capture interval, and no value for it exists yet." fig-alt="Horizontal time axis from capture, 0 to 300 milliseconds, with events marked: appearance before capture on a hatched interval labeled unmeasured and not to scale, capture at 0, dispatch at `{python} RackEndVerification.t_age_str` with an upper value of `{python} RackEndVerification.upper_age_ms_str`, a red hatched dispatch-to-admission interval to the last valid renewal at about `{python} RackEndVerification.latest_renewal_str` labeled `{python} RackEndVerification.t_spare_str` spends the spare, lease expiry `{python} RackEndVerification.t_lease_str` later, a shaded onset allowance, and onset `{python} RackEndVerification.onset_bound_str` after renewal, followed by a stop of `{python} RackEndVerification.aisle_stop_time_str` to rest at `{python} RackEndVerification.v_aisle_str`. Below, three bars: renewal-referenced, starting at the last valid renewal, `{python} RackEndVerification.f1_aisle_stop_bound_str` at `{python} RackEndVerification.v_aisle_str` and `{python} RackEndVerification.f1_stop_bound_str` at `{python} RackEndVerification.v_restricted_decimal_str`; capture-referenced, solid from capture to dispatch, dotted across the dispatch-to-admission interval, then solid, `{python} RackEndVerification.budget_str` at `{python} RackEndVerification.v_aisle_str` and `{python} RackEndVerification.budget_restricted_str` at `{python} RackEndVerification.v_restricted_decimal_str`; and appearance-referenced, starting with a hatched segment at appearance, labeled as needing a witnessed appearance-to-capture interval and a dispatch-to-admission bound, with no value yet."}
 
 ```{python}
 #| echo: false
@@ -683,9 +694,7 @@ Two conditional oracle bounds follow from that budget. Before any qualification 
 # │ Context: @fig-15-reference-events
 # │ Goal:    show which intervals the renewal-, capture-, and appearance-referenced
 # │          bounds include
-# │ Show:    capture, dispatch at 51.6 ms, dispatch-to-admission drawn at the 100.8 ms
-# │          that spends the spare, last valid renewal, expiry, onset; bounds
-# │          751.9/629.6 mm (renewal) and 969.0/831.2 mm (capture)
+# │ Show: Capture through onset at the spare limit and the two reference bounds.
 # │ How:     event times and bounds from RackEndVerification
 # │ Provenance: Modeled renewal-, capture-, and appearance-referenced stopping-distance
 # │             oracle intervals from RackEndVerification and calc_scurve_stop_time.
@@ -715,7 +724,6 @@ T_stop = calc_scurve_stop_time(R.v_aisle, R.a_brake, R.j_brake).to(millisecond).
 # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────────
 check(abs((t_onset - t_renew) - R.onset_bound.magnitude) < 1e-9, "Renewal to onset is the 82 ms oracle bound.")
 check(abs(t_age + R.onset_bound.magnitude - R.tau_delay.to(millisecond).magnitude) < 1e-6, "Age plus onset bound is tau_delay.")
-check(abs(t_renew - 152.375) < 1e-3 and abs(t_onset - 234.375) < 1e-3, "Capture-to-admission 152.4 ms and capture-to-onset 234.4 ms maxima.")
 
 # ┌── 4. PLOT ─────────────────────────────────────────────────────────────────
 viz.set_book_style()
@@ -988,7 +996,7 @@ The F1 record fixes one trial at one envelope point, and even a clean pass there
 Sweeping travel speed alone on dry concrete and floor friction alone at a crawl passes both checks while missing the corner where aisle speed meets an inspected floor. Because physical mechanics, compute pipeline latency, and electrical power distribution interact at run time, independent minimum and maximum sweeps for individual variables leave the dangerous corners of the operating envelope untested:
 
 ::: {.column-margin}
-![](images/svg/margin_floor_friction_ceiling_knee.svg){width="100%" fig-alt="Optimistic all-weight screening curve of the speed ceiling against floor friction: flat at 1.44 meters per second for friction above 0.204, falling below it to 1.23 meters per second at a friction of 0.12. A dashed horizontal line at the 1.3 meters per second aisle speed turns red, over a shaded region, where it lies above the curve."}
+![](images/svg/margin_floor_friction_ceiling_knee.svg){width="100%" fig-alt="Optimistic all-weight screening curve of the speed ceiling against floor friction: flat at `{python} RackEndVerification.ceiling_dry_mps_str` meters per second for friction above `{python} RackEndVerification.mu_min_str`, falling below it to `{python} RackEndVerification.ceiling_insp_mps_str` meters per second at a friction of `{python} RackEndVerification.mu_insp_str`. A dashed horizontal line at the `{python} RackEndVerification.v_aisle_mps_str` meters per second aisle speed turns red, over a shaded region, where it lies above the curve."}
 
 *The `{python} RackEndVerification.v_aisle_str` aisle speed clears the dry-floor ceiling but not the inspected floor's.*
 :::
@@ -1350,8 +1358,7 @@ Duplicate writers (A1), tier bypass attempts (A2), and forged or replayed packet
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @fig-15-f1-test-rig (fig15_f1_test_rig.svg)
 # │ Goal:    keep the hand-drawn supply and hold-up labels pinned to the oracle cell
-# │ Show:    47.7 V bus, 33 V lockout, 37.8 V sag, 4.8 V headroom, 150 A step,
-# │          2.0 s hold-up, 1,313 ms flag to brakes set in the all-weight screen, 1 kHz permission tick
+# │ Show: Bus sag, lockout headroom, crossing current, hold-up, and permission rate.
 # │ How:     check() each drawn label against RackEndVerification
 # └─────────────────────────────────────────────────────────────────────────────
 
@@ -1376,14 +1383,15 @@ class VerificationRigFigure:
         (R.rail_holdup, second, 2.0, 1e-9),
         (R.flag_to_set, millisecond, 1313.0, 0.5),
         (R.t_tick, millisecond, 1.0, 1e-9),
+        (R.permission_rate, "kHz", 1.0, 1e-9),
     ):
-        check(abs(_q.to(_unit).magnitude - _drawn) < _tol, f"test-rig figure illustrative label {_drawn} is stale")
+        check(abs(_q.to(_unit).magnitude - _drawn) < _tol, f"fig15_f1_test_rig.svg draws {_drawn} {_unit}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Guard-only class: it pins the values drawn in the figure; no prose outputs.
 ```
 
-::: {#fig-15-f1-test-rig fig-env="figure" fig-pos="t" fig-cap="**The machine under test and its witnesses**: Each fault enters at a physical interface of the production machine, F1 at the proposer, F2 on the camera link, F3 on the fieldbus, and F4a and F4b on the supply, and every event the oracle scores is recorded by an instrument on its own clock and supply. F4a steps the supply itself, because the drive transient alone leaves the depleted bus above the converter lockout, and F4b opens the permission rail's feed, whose hold-up must outlast the time from flag to brakes set under the qualified loaded envelope; the figure's duration uses the optimistic all-weight screen (napkin math \ref{nbk-verification-supply-headroom})." fig-alt="Block diagram in two frames. The left frame, the machine under test, holds a camera feeding an application SoC running the chunk policy, a board link carrying proposals down to a safety microcontroller running the permission path at 1 kHz, a fieldbus down to the base drives, and torque down to the loaded base on the test floor. On the left, a drive bus at 47.7 V feeds the drives directly and the SoC through a converter with a 33 V lockout; an isolated converter with a 2.0 s held-up rail feeds the microcontroller. Red badges mark injection points F1 at the SoC, F2 on the camera link, F3 on the fieldbus, F4a at the drive bus with a sag to 37.8 V, 4.8 V above lockout and a 150 A step to cross, and F4b at the isolated converter with an illustrative 1,313 ms from flag to brakes set under the optimistic all-weight screen. The right frame, independent witnesses on their own clock and supply, holds a reference clock with trigger line, a logic analyzer, a fieldbus sniffer, current probes, encoders with a high-speed camera, and a rail digitizer, each tapped by a dashed line from the matching point on the machine."}
+::: {#fig-15-f1-test-rig fig-env="figure" fig-pos="t" fig-cap="**The machine under test and its witnesses**: Each fault enters at a physical interface of the production machine, F1 at the proposer, F2 on the camera link, F3 on the fieldbus, and F4a and F4b on the supply, and every event the oracle scores is recorded by an instrument on its own clock and supply. F4a steps the supply itself, because the drive transient alone leaves the depleted bus above the converter lockout, and F4b opens the permission rail's feed, whose hold-up must outlast the time from flag to brakes set under the qualified loaded envelope; the figure's duration uses the optimistic all-weight screen (napkin math \ref{nbk-verification-supply-headroom})." fig-alt="Block diagram in two frames. The left frame, the machine under test, holds a camera feeding an application SoC running the chunk policy, a board link carrying proposals down to a safety microcontroller running the permission path at `{python} RackEndVerification.permission_rate_str`, a fieldbus down to the base drives, and torque down to the loaded base on the test floor. On the left, a drive bus at `{python} RackEndVerification.bus_nominal_str` feeds the drives directly and the SoC through a converter with a `{python} RackEndVerification.bus_uvlo_str` lockout; an isolated converter with a `{python} RackEndVerification.rail_holdup_decimal_str` held-up rail feeds the microcontroller. Red badges mark injection points F1 at the SoC, F2 on the camera link, F3 on the fieldbus, F4a at the drive bus with a sag to `{python} RackEndVerification.bus_min_str`, `{python} RackEndVerification.bus_margin_str` above lockout and a `{python} RackEndVerification.i_cross_str` step to cross, and F4b at the isolated converter with an illustrative `{python} RackEndVerification.flag_to_set_rounded_str` from flag to brakes set under the optimistic all-weight screen. The right frame, independent witnesses on their own clock and supply, holds a reference clock with trigger line, a logic analyzer, a fieldbus sniffer, current probes, encoders with a high-speed camera, and a rail digitizer, each tapped by a dashed line from the matching point on the machine."}
 ![](images/svg/fig15_f1_test_rig.svg){width="95%"}
 :::
 
@@ -1409,9 +1417,7 @@ Neither the nominal sensor readout latency from a component datasheet nor the ti
 # │ Goal: Show how quickly oscillator drift between the application processor
 # │       and the safety microcontroller spends the 0.2 ms clock-conversion
 # │       bound that F2's refusal threshold rests on, and what a sync blackout costs.
-# │ Show: 200 ppm worst relative rate; bound consumed after 1 s unsynchronized;
-# │       20 us per 100 ms sync period; 80 us over a four-period blackout, 95 us
-# │       with one sigma of jitter; 100 us after a fifth missed period.
+# │ Show: Drift through blackout, jitter, and an additional missed period.
 # │ How: drift = rate x elapsed time; allowance = RackEndVerification.eps_sync.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import microsecond, millisecond, second
@@ -1443,16 +1449,21 @@ class ClockDriftVerification:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ppm_total == 200, "Worst relative rate must be 200 ppm.")
     check(abs(t_consume.magnitude - 1.0) < 1e-9, "Drift alone must consume the 0.2 ms bound after 1 s.")
+    # margin_sync_blackout_drift_envelope.svg draws the blackout drift.
     check(abs(drift_blackout.magnitude - 80.0) < 1e-9, "Four-period blackout must drift 80 us.")
     check(one_sigma < eps_sync.to(microsecond), "The one-sigma scenario must sit inside the conversion bound.")
     check(abs(fifth_share - 0.5) < 1e-9, "A fifth missed period must spend half the bound.")
-    # margin_sync_blackout_drift_envelope.svg fig-alt hand-types 80, 95, 100, and 200 us
+    check(n_blackout == 4, "The blackout spans four periods before the fifth missed sync.")
     check(
         abs(one_sigma.to(microsecond).magnitude - 95.0) < 1e-9 and abs(drift_fifth.to(microsecond).magnitude - 100.0) < 1e-9,
-        "Clock-envelope fig-alt: 95 us one-sigma, 100 us fifth period.",
+        "margin_sync_blackout_drift_envelope.svg draws 95 us one-sigma, 100 us fifth period.",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    eps_sync_us_str = fmt_int(round(eps_sync.to(microsecond).magnitude), commas=False)
+    drift_blackout_us_str = fmt_int(round(drift_blackout.to(microsecond).magnitude), commas=False)
+    one_sigma_us_str = fmt_int(round(one_sigma.to(microsecond).magnitude), commas=False)
+    drift_fifth_us_str = fmt_int(round(drift_fifth.to(microsecond).magnitude), commas=False)
     ppm_ap_str = fmt_int(ppm_ap)
     ppm_mcu_str = fmt_int(ppm_mcu)
     ppm_thermal_str = fmt_int(ppm_thermal)
@@ -1480,7 +1491,7 @@ If that guard is absent and clock drift or transit jitter breaches the boundary,
 That second mode is dangerous not for the travel during the clock error itself, which at `{python} RackEndVerification.per_ms_str` per millisecond is worth less than a millimeter across the whole `{python} RackEndVerification.eps_sync_str` bound, but because the error corrupts the refusal verdict. Because the dispatch-age check at admission adds the `{python} RackEndVerification.eps_sync_str` conversion bound to the measured timestamp difference to form a conservative upper age, the nominal navigation frame reaches its `{python} RackEndVerification.upper_age_str` dispatch-age check at admission with zero slack (@sec-perception-observation-contract). Once a slow microcontroller clock lags by more than the `{python} RackEndVerification.eps_sync_str` allowance, the uncompensated clock lag subtracts directly from the measured elapsed age, so the age check can no longer certify that an admitted frame lies within budget. A frame held back by an F2 stall then passes as fresh whenever the uncorrected drift exceeds the stall's extra age. Because drift keeps accumulating for as long as synchronization stays lost, the stall the check can miss grows with the blackout. The permission path may then admit proposals computed from obstacle coordinates older than the budget allows while the loaded base moves at `{python} RackEndVerification.v_aisle_str`.
 
 ::: {.column-margin}
-![](images/svg/margin_sync_blackout_drift_envelope.svg){width="100%" fig-alt="Bars of clock-conversion drift against a dashed 200 microsecond bound: 80 microseconds after a four-period sync blackout, 95 microseconds with one sigma of jitter added, and 100 microseconds after a fifth period."}
+![](images/svg/margin_sync_blackout_drift_envelope.svg){width="100%" fig-alt="Bars of clock-conversion drift against a dashed `{python} ClockDriftVerification.eps_sync_us_str` microsecond bound: `{python} ClockDriftVerification.drift_blackout_us_str` microseconds after a four-period sync blackout, `{python} ClockDriftVerification.one_sigma_us_str` microseconds with one sigma of jitter added, and `{python} ClockDriftVerification.drift_fifth_us_str` microseconds after a fifth period."}
 
 *A five-period blackout spends half the clock-conversion bound.*
 :::
@@ -1519,7 +1530,7 @@ Consider a modeled F1 reference trace at aisle speed (model arithmetic rather th
 
 Combining those two margins into a unified score via `min` requires normalizing them first, because taking an unweighted minimum across milliseconds and millimeters produces an uninterpretable quantity. Dividing each raw margin by a predeclared positive scale in its corresponding unit, and logging both the raw margins and their normalization factors, keeps the synthesized verdict physically meaningful. Choosing scales equal to the verification bounds themselves yields normalized margins of `{python} RackEndVerification.rho_onset_n_str` for onset timing and `{python} RackEndVerification.rho_dist_n_str` for stopping distance in @fig-15-hardware-fault-injection, making the onset predicate the governing term in the combined score. When several predicates have negative margins, alternative scales can change which one governs the compound score, so test engineers must fix normalization factors before executing verification runs; in this stipulated trace only onset fails, so positive rescaling cannot make distance the governing predicate.
 
-::: {#fig-15-hardware-fault-injection data-explore="original-v4-15-hardware-fault-injection" data-explore-key="vol4:fig-15-hardware-fault-injection" fig-env="figure" fig-pos="t" fig-cap="**One F1 trace against its oracle**: Model timelines, not measurements, of the channels an F1 trial must witness at `{python} RackEndVerification.v_aisle_str`, timed from the last valid renewal. The chunk lease expires at `{python} RackEndVerification.t_lease_str`, the next permission tick commands the stop, the fieldbus delivers it, and powered deceleration must begin by `{python} RackEndVerification.onset_bound_str`; a proposal probed after expiry is refused. The dashed trace brakes `{python} RackEndVerification.late_onset_str` late, so its onset margin is `{python} RackEndVerification.rho_onset_str` and its `{python} RackEndVerification.travel_late_str` of nominal travel retains `{python} RackEndVerification.rho_dist_str` against the `{python} RackEndVerification.f1_aisle_stop_bound_str` oracle. The on-time curve travels `{python} RackEndVerification.travel_nominal_str`; the tracking inset is an allowance in the oracle, not extra travel in either curve." fig-alt="Two stacked panels sharing time after the last valid renewal. The upper panel, from 0 to 130 milliseconds, shows five logic channels, each labeled with its witness instrument: proposer renewals with a pulse at 0, a task-killed mark just after it, and a refused probe at 65 ms; the chunk lease high until it expires at 60 ms; the stop command rising at the next tick, 61 ms; the drive frame rising at 62 ms; and powered deceleration rising at the 82 ms bound in green, with a dashed red trace rising at 112 ms, 30 ms past the bound, and a negative onset margin of minus 30 ms marked between them. A shaded onset allowance spans 62 to 82 ms. The lower panel, from 0 to about 1,200 ms, shows base speed falling in an S-curve from 1.3 m/s to rest at 1,013 ms for the green trace, 711.9 mm of nominal travel with 40 mm of distance allowance remaining, and at 1,043 ms for the dashed red trace, 750.9 mm and a positive distance margin of 1 mm against the 751.9 mm oracle."}
+::: {#fig-15-hardware-fault-injection data-explore="original-v4-15-hardware-fault-injection" data-explore-key="vol4:fig-15-hardware-fault-injection" fig-env="figure" fig-pos="t" fig-cap="**One F1 trace against its oracle**: Model timelines, not measurements, of the channels an F1 trial must witness at `{python} RackEndVerification.v_aisle_str`, timed from the last valid renewal. The chunk lease expires at `{python} RackEndVerification.t_lease_str`, the next permission tick commands the stop, the fieldbus delivers it, and powered deceleration must begin by `{python} RackEndVerification.onset_bound_str`; a proposal probed after expiry is refused. The dashed trace brakes `{python} RackEndVerification.late_onset_str` late, so its onset margin is `{python} RackEndVerification.rho_onset_str` and its `{python} RackEndVerification.travel_late_str` of nominal travel retains `{python} RackEndVerification.rho_dist_str` against the `{python} RackEndVerification.f1_aisle_stop_bound_str` oracle. The on-time curve travels `{python} RackEndVerification.travel_nominal_str`; the tracking inset is an allowance in the oracle, not extra travel in either curve." fig-alt="Two stacked panels sharing time after the last valid renewal. The upper panel, from 0 to 130 milliseconds, shows five logic channels, each labeled with its witness instrument: proposer renewals with a pulse at 0, a task-killed mark just after it, and a refused probe at `{python} RackEndVerification.lease_probe_at_str`; the chunk lease high until it expires at `{python} RackEndVerification.t_lease_str`; the stop command rising at the next tick, `{python} RackEndVerification.command_time_str`; the drive frame rising at `{python} RackEndVerification.frame_time_str`; and powered deceleration rising at the `{python} RackEndVerification.onset_bound_str` bound in green, with a dashed red trace rising at `{python} RackEndVerification.onset_late_str`, `{python} RackEndVerification.late_onset_str` past the bound, and a negative onset margin of `{python} RackEndVerification.onset_margin_words_str` marked between them. A shaded onset allowance spans `{python} RackEndVerification.frame_time_ms_str` to `{python} RackEndVerification.onset_bound_str`. The lower panel, from 0 to about 1,200 ms, shows base speed falling in an S-curve from `{python} RackEndVerification.v_aisle_str` to rest at `{python} RackEndVerification.rest_nominal_rounded_str` for the green trace, `{python} RackEndVerification.travel_nominal_str` of nominal travel with `{python} RackEndVerification.eps_track_str` of distance allowance remaining, and at `{python} RackEndVerification.rest_late_rounded_str` for the dashed red trace, `{python} RackEndVerification.travel_late_str` and a positive distance margin of `{python} RackEndVerification.rho_dist_str` against the `{python} RackEndVerification.f1_aisle_stop_bound_str` oracle."}
 
 ```{python}
 #| echo: false
@@ -1531,14 +1542,10 @@ Combining those two margins into a unified score via `min` requires normalizing 
 # │ Context: @fig-15-hardware-fault-injection
 # │ Goal:    show the channels an F1 trial must witness, to scale, against the
 # │          renewal-referenced oracle
-# │ Show:    lease expiry 60 ms, stop command at the next tick, fieldbus frame,
-# │          onset bound 82 ms and a late onset at 112 ms; base speed from
-# │          1.3 m/s to rest with 711.9 and 750.9 mm of nominal travel
+# │ Show: Lease expiry through brake onset and travel for both stop profiles.
 # │ How:     event times from RackEndVerification; jerk-limited stop profile from
 # │          calc_scurve_stop_time and the chapter's a_brake and j_brake
-# │ Provenance: Modeled F1 fault-injection witness channels (60 ms lease expiry, tick
-# │             dispatch, fieldbus frame, nominal 82 ms vs late 112 ms brake onset) from
-# │             RackEndVerification and calc_scurve_stop_time.
+# │ Provenance: Modeled witness channels from RackEndVerification and calc_scurve_stop_time.
 # └─────────────────────────────────────────────────────────────────────────────
 import numpy as np
 import matplotlib.pyplot as plt
@@ -1587,8 +1594,6 @@ check(
     "On-time speed integrates to nominal travel, excluding the tracking allowance.",
 )
 check(abs(np.trapezoid(v_late, t / 1000.0) * 1000.0 - R.travel_late.magnitude) < 0.01, "Late speed integrates to the nominal late travel.")
-check(abs(t_onset - 82.0) < 1e-9 and abs(t_late - 112.0) < 1e-9, "Trace onsets are 82 ms and 112 ms.")
-check(abs(t_probe - 65.0) < 1e-9, "The post-expiry probe is at 65 ms.")
 
 # ┌── 4. PLOT ─────────────────────────────────────────────────────────────────
 viz.set_book_style()
@@ -1617,7 +1622,7 @@ def step(y, t_on, hi_first, color, **kw):
         xs, yy = [0, t_on, t_on, xmax], [lo, lo, hi, hi]
     ax.plot(xs, yy, color=color, lw=1.6, zorder=4, **kw)
 
-# proposer: last valid renewal pulse at 0, task killed at 1 ms, probe refused at 65 ms
+# Proposer renewal, task termination, and refused post-expiry probe
 ax.plot([0, 0, 1.2, 1.2, xmax], [4, 4 + H, 4 + H, 4, 4], color=ink, lw=1.6, zorder=4)
 ax.plot([1.2], [4 + H + 0.12], marker="x", color=bad, ms=6, mew=1.6, zorder=5)
 ax.text(3.0, 4 + H + 0.12, "task killed", fontsize=9, color=bad, va="center")
@@ -1953,7 +1958,6 @@ class RareEventOvershoot:
     speedup = rare.speedup
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(gamma - 100.775) < 5e-3, "Failure threshold is the 100.8 ms spare-exhaustion delay.")
     check(1e-9 < p_true < 1e-8, "Operational failure probability is of order 1e-9.")
     check(n_levels == 4 and abs(m_ce - (gamma + m0)) < 1e-9, "Cross-entropy reaches the threshold in four levels.")
     check(percentile == 90 and math.isclose(m0 * math.log(inverse_share), levels[0]), "The first threshold must match the stated percentile")

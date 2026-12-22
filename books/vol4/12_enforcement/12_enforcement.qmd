@@ -99,6 +99,7 @@ class EnforcementLeaseStop:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     RM = Embodied.MobileManipulator.WarehouseMobileManipulator
     AISLE = Embodied.Scenario.WarehouseAisle
+    permission_rate = RM.permission_rate  # category: chosen
     chunk_rate = RM.chunk_rate  # category: chosen
     lease = AISLE.t_lease  # category: chosen
     heartbeat_rate = AISLE.heartbeat_rate  # category: chosen
@@ -123,11 +124,13 @@ class EnforcementLeaseStop:
     check(abs(t_age.to(millisecond).magnitude - 51.6) < 0.05, "The budgeted observation age is 51.6 ms.")
     check(abs(age_threshold.magnitude - 51.8) < 0.05, "The dispatch-age qualification threshold is 51.8 ms.")
     # fig12_canonical_fallback_ladder.svg and parts/images/svg/fig_part3_record_chain.svg draw 1 kHz, 60 ms, and 51.6 ms from these guards.
-    check(abs(tick.to(millisecond).magnitude - 1.0) < 1e-9, "The hand-drawn figures label the MCU tick 1 kHz.")
+    check(abs(tick.to(millisecond).magnitude - 1.0) < 1e-9, "fig12_canonical_fallback_ladder.svg draws a 1 kHz MCU rate.")
+    check(permission_rate == 1 / tick, "The permission rate must match the MCU tick.")
     check(1 / heartbeat_rate < heartbeat_timeout, "Prose: A healthy heartbeat arrives before silence is declared.")
     check(tick < self_watchdog, "Prose: The watchdog permits a full interval between successful services.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    permission_khz_str = fmt(permission_rate.to("kHz").magnitude, precision=0)
     chunk_rate_hz_str = fmt(chunk_rate.to(hertz).magnitude, precision=0)
     lease_ms_str = fmt_latency(lease, unit=millisecond, precision=0)
     heartbeat_rate_hz_str = fmt(heartbeat_rate.to(hertz).magnitude, precision=0)
@@ -1283,7 +1286,7 @@ When required braking effort exceeds physical actuator limits, no safety filter 
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import *
-from mlsysim.fmt import fmt, fmt_length, fmt_latency, fmt_velocity, fmt_torque, fmt_inertia, fmt_percent, fmt_word, check
+from mlsysim.fmt import fmt, fmt_length, fmt_latency, fmt_velocity, fmt_torque, fmt_inertia, MarkdownStr, fmt_percent, fmt_word, check
 
 class EnforcementAuthorityLoss:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1318,22 +1321,28 @@ class EnforcementAuthorityLoss:
     windup_excess = (windup_travel - spare).to(millimeter)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(bias.magnitude - 65.25) < 1e-9, "Bias is 65.25 of 87 N·m.")
+    check(abs((net_torque / torque_limit).magnitude - 0.25) < 1e-9, "Gravity leaves a quarter of peak torque for braking.")
+    # The SVG audit also matches the day in the fallback ladder rebuild date.
+    check(round(alpha_nom.to("1 / second ** 2").magnitude, 2) == 29.00, "Unbiased angular deceleration changed.")
     check(abs(alpha_nom.magnitude / alpha_eff.magnitude - 4.0) < 1e-9, "Bias quarters the braking deceleration.")
     check(abs(stop_ratio - 4.0) < 1e-9, "Bias quadruples the tool stopping travel.")
     check(tcp_speed <= tcp_limit, "The descending tool point stays inside the free-space TCP limit.")
     check(abs(windup_travel.magnitude - 195.0) < 1e-9, "Windup at 1.3 m/s adds 195 mm.")
     check(abs(spare.magnitude - 131.0075) < 1e-6, "The finished budget leaves 131.01 mm spare at 1.3 m/s.")
     check(windup_travel > spare, "Windup travel exceeds the spare.")
-    check(round(alpha_nom.to("1 / second ** 2").magnitude, 2) == 29.00, "Prose: Gravity figure alpha_nom rounds to 29.00.")
-    check(abs(d_nom.to(millimeter).magnitude - 19.862068965517242) < 1e-9, "Unbiased tool travel changed in mm.")
-    check(round(alpha_eff.to("1 / second ** 2").magnitude, 2) == 7.25, "Prose: Gravity figure alpha_eff rounds to 7.25.")
-    check(abs(d_eff.to(millimeter).magnitude - 79.44827586206897) < 1e-9, "Descending tool travel changed in mm.")
     check(abs((overrun - (d_eff - d_nom)).to(millimeter).magnitude) < 1e-9, "Overrun must equal descending travel minus unbiased travel.")
-    check(round(JOINT.alpha_ascending.to("1 / second ** 2").magnitude, 2) == 50.75, "Prose: Gravity figure JOINT.alpha_ascending rounds to 50.75.")
-    check(round(JOINT.tool_stop_ascending.to("millimeter").magnitude, 2) == 11.35, "Prose: Gravity figure JOINT.tool_stop_ascending rounds to 11.35.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    peak_nm_str = fmt(torque_limit.to("N*m").magnitude, precision=0)
+    peak_fixed_nm_str = MarkdownStr(f'{torque_limit.to("N*m").magnitude:.2f}')
+    bias_nm_str = fmt(bias.to("N*m").magnitude, precision=2)
+    net_torque_nm_str = fmt(net_torque.to("N*m").magnitude, precision=2)
+    ascending_nm_str = fmt(JOINT.torque_ascending.to("N*m").magnitude, precision=2)
+    alpha_nom_fixed_str = MarkdownStr(f'{alpha_nom.to("1/s**2").magnitude:.2f}')
+    alpha_ascending_str = fmt(JOINT.alpha_ascending.to("1/s**2").magnitude, precision=2)
+    d_nom_mm_str = fmt(d_nom.to("mm").magnitude, precision=2)
+    d_eff_mm_str = fmt(d_eff.to("mm").magnitude, precision=2)
+    d_ascending_mm_str = fmt(JOINT.tool_stop_ascending.to("mm").magnitude, precision=2)
     stop_ratio_word_str = fmt_word(stop_ratio)
     torque_limit_str = fmt_torque(torque_limit, precision=0)
     bias_str = fmt_torque(bias, precision=2)
@@ -1388,7 +1397,7 @@ Gravitational and dynamic biases are directionally asymmetric. When motion oppos
 
 The asymmetry is direction, not magnitude (@fig-12-arm-bias-braking). On the descent, gravity torque acts with the motion and leaves only `{python} EnforcementAuthorityLoss.net_torque_str` of the motor's peak for braking, while the same joint moving up recruits gravity and stops in less distance than the unbiased case. Whether the descending overrun reaches the workstation depends on the clearance left when braking begins, the margin the barrier certificate of @sec-enforcement-safe-sets-conditional-permission evaluates. The coworker's hand must never fall within the arm's biased stopping distance of `{python} EnforcementAuthorityLoss.d_eff_str` plus its blind travel during sensing and communication delay before the handover channel engages.
 
-::: {#fig-12-arm-bias-braking fig-env="figure" fig-pos="t" fig-cap="**Gravity decides how much braking is left**: (a) On the way down, gravity on the arm and mug loads the joint with `{python} EnforcementAuthorityLoss.bias_str` in the direction of motion, against the motor's `{python} EnforcementAuthorityLoss.torque_limit_str` peak. (b) The same motor leaves `{python} EnforcementAuthorityLoss.net_torque_str` for braking on the descent, a quarter of the unbiased case, so the tool stops in `{python} EnforcementAuthorityLoss.d_eff_str` instead of `{python} EnforcementAuthorityLoss.d_nom_str`; moving up, gravity adds to the braking torque. The certificate must use the descending case." fig-alt="Two stacked panels. Top, (a): sketch of a loaded arm joint: a link runs down and to the right from a pivot to a payload with a gravity arrow m g. A red curved arrow labeled tau bias 65.25 newton meters, gravity, turns clockwise with the descending motion; a green curved arrow labeled tau max 87 newton meters, motor, braking, turns counterclockwise; a black arrow at the payload marks omega, descending. Bottom, (b): horizontal bars of torque left for braking: no bias 87.00 newton meters, deceleration 29.00 radians per second squared, tool stops in 19.86 millimeters; descending, with gravity, 21.75 newton meters, 7.25, stops in 79.45 millimeters, in red; ascending, against gravity, 152.25 newton meters, 50.75, stops in 11.35 millimeters, in green."}
+::: {#fig-12-arm-bias-braking fig-env="figure" fig-pos="t" fig-cap="**Gravity decides how much braking is left**: (a) On the way down, gravity on the arm and mug loads the joint with `{python} EnforcementAuthorityLoss.bias_str` in the direction of motion, against the motor's `{python} EnforcementAuthorityLoss.torque_limit_str` peak. (b) The same motor leaves `{python} EnforcementAuthorityLoss.net_torque_str` for braking on the descent, a quarter of the unbiased case, so the tool stops in `{python} EnforcementAuthorityLoss.d_eff_str` instead of `{python} EnforcementAuthorityLoss.d_nom_str`; moving up, gravity adds to the braking torque. The certificate must use the descending case." fig-alt="Two stacked panels. Top, (a): sketch of a loaded arm joint: a link runs down and to the right from a pivot to a payload with a gravity arrow m g. A red curved arrow labeled tau bias `{python} EnforcementAuthorityLoss.bias_nm_str` newton meters, gravity, turns clockwise with the descending motion; a green curved arrow labeled tau max `{python} EnforcementAuthorityLoss.peak_nm_str` newton meters, motor, braking, turns counterclockwise; a black arrow at the payload marks omega, descending. Bottom, (b): horizontal bars of torque left for braking: no bias `{python} EnforcementAuthorityLoss.peak_fixed_nm_str` newton meters, deceleration `{python} EnforcementAuthorityLoss.alpha_nom_fixed_str` radians per second squared, tool stops in `{python} EnforcementAuthorityLoss.d_nom_mm_str` millimeters; descending, with gravity, `{python} EnforcementAuthorityLoss.net_torque_nm_str` newton meters, `{python} EnforcementAuthorityLoss.alpha_eff_str`, stops in `{python} EnforcementAuthorityLoss.d_eff_mm_str` millimeters, in red; ascending, against gravity, `{python} EnforcementAuthorityLoss.ascending_nm_str` newton meters, `{python} EnforcementAuthorityLoss.alpha_ascending_str`, stops in `{python} EnforcementAuthorityLoss.d_ascending_mm_str` millimeters, in green."}
 
 ```{python}
 #| echo: false
@@ -1600,15 +1609,23 @@ class KineticBarrierArm:
     ceiling_near = -JOINT.barrier_torque_demand(clear_near)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(alpha.magnitude - 7.25) < 1e-9, "Net braking headroom gives 7.25 rad/s^2.")
+    # margin_barrier_braking_demand_knee.svg draws the braking demands and zero crossing.
     check(abs(ceiling_far.magnitude + 80.078125) < 1e-9, "At 110 mm the barrier demands at least 80.1 N·m of braking.")
     check(abs(ceiling_zero.magnitude + torque_limit.magnitude) < 1e-9, "At h = 0 the barrier demands the full peak torque.")
     check(-ceiling_near > torque_limit, "At 70 mm the demanded braking torque exceeds the joint's peak torque.")
-    # margin_barrier_braking_demand_knee.svg and its fig-alt hand-type 80.1, 87, 89.1 N·m and 79.45, 70, 110 mm.
+    check(
+        (clear_far.to("mm").magnitude, clear_near.to("mm").magnitude, torque_limit.to("N*m").magnitude) == (110, 70, 87),
+        "margin_barrier_braking_demand_knee.svg draws the two clearances and peak torque.",
+    )
     check(abs(-ceiling_near.magnitude - 89.1) < 0.05, "At 70 mm the barrier demands 89.1 N·m.")
     check(abs(clear_zero.magnitude - 79.45) < 0.01, "The barrier's zero set sits at 79.45 mm of tool clearance.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    brake_far_nm_str = fmt((-ceiling_far).to("N*m").magnitude, precision=1)
+    brake_near_nm_str = fmt((-ceiling_near).to("N*m").magnitude, precision=1)
+    clear_zero_mm_str = fmt(clear_zero.to("mm").magnitude, precision=2)
+    clear_far_mm_str = fmt(clear_far.to("mm").magnitude, precision=0)
+    clear_near_mm_str = fmt(clear_near.to("mm").magnitude, precision=0)
     alpha_str = fmt(alpha.magnitude, precision=2)
     gamma_str = fmt(gamma.magnitude, precision=0)
     angle_far_str = fmt(angle_far.magnitude, precision=4)
@@ -1626,7 +1643,7 @@ Applying this kinetic barrier to the descending-arm parameters from @sec-enforce
 Evaluated at three clearances along that descent, the torque demand tightens rapidly as the tool nears the workstation. At `{python} KineticBarrierArm.clear_far_str` of tool clearance from the workstation surface, the angular clearance is $\AngularClearance =$ `{python} KineticBarrierArm.angle_far_str` $\text{rad}$ and the barrier certificate evaluates to $\BarrierFunction =$ `{python} KineticBarrierArm.h_far_str` $\text{rad}$, so substituting into @eq-enforce-kinetic-torque requires the joint to deliver at least `{python} KineticBarrierArm.brake_far_str` of counteracting braking torque. Most of that demand is not deceleration at all, because the first `{python} EnforcementAuthorityLoss.bias_str` cancels gravity to keep the joint from speeding up and only the remainder slows it, which is why a joint still outside its zero set already asks for most of its peak torque. At `{python} KineticBarrierArm.clear_zero_str`, the system reaches the zero set ($\BarrierFunction = 0$) where the barrier demands `{python} KineticBarrierArm.brake_zero_str`, the motor's full peak torque capacity. If clearance shrinks further to `{python} KineticBarrierArm.clear_near_str`, the inequality demands `{python} KineticBarrierArm.brake_near_str`, which exceeds peak actuator limits and places the state outside the control-admissible viable set. Under these scalar dynamics, fixed bias, and instantaneous maximum-braking assumptions, no controller initiated there can prevent contact.
 
 ::: {.column-margin}
-![](images/svg/margin_barrier_braking_demand_knee.svg){width="100%" fig-alt="Line of the braking torque the barrier demands against tool clearance, falling as clearance grows. A dot at 110 millimeters reads 80.1 newton meters. The line meets a red dashed line at the joint's 87 newton meter peak at 79.45 millimeters, where h equals 0, and a red dot at 70 millimeters reads 89.1 newton meters, above the peak, in a shaded red region."}
+![](images/svg/margin_barrier_braking_demand_knee.svg){width="100%" fig-alt="Line of the braking torque the barrier demands against tool clearance, falling as clearance grows. A dot at `{python} KineticBarrierArm.clear_far_mm_str` millimeters reads `{python} KineticBarrierArm.brake_far_nm_str` newton meters. The line meets a red dashed line at the joint's `{python} EnforcementAuthorityLoss.peak_nm_str` newton meter peak at `{python} KineticBarrierArm.clear_zero_mm_str` millimeters, where h equals 0, and a red dot at `{python} KineticBarrierArm.clear_near_mm_str` millimeters reads `{python} KineticBarrierArm.brake_near_nm_str` newton meters, above the peak, in a shaded red region."}
 
 *Inside `{python} KineticBarrierArm.clear_zero_str` of clearance the barrier asks for more braking than the joint has.*
 :::
@@ -1753,7 +1770,7 @@ When the arm approaches the cage-door latch too quickly while still proposing a 
 # │          the stage sub-budgets from Scenarios.WarehouseEnforcerCycleBudget;
 # │          sum the stages.
 # │ Note:    The guards also pin the values hand-typed in
-# │          margin_cbf_qp_cycle_budget_envelope.svg and its fig-alt.
+# │          margin_cbf_qp_cycle_budget_envelope.svg.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Embodied, Scenarios
 from mlsysim.core.units import microsecond, millisecond
@@ -1783,10 +1800,9 @@ class EnforcementCycleBudget:
     check(abs((total - wcet.to(microsecond)).magnitude) < 1e-9, "The stage sub-budgets must sum to the declared WCET.")
     check(wcet < deadline < tick, "The declared WCET must sit inside the deadline, and the deadline inside the tick.")
     check(unloaded < wcet, "The unloaded observed cycle must sit below the declared WCET.")
-    # margin_cbf_qp_cycle_budget_envelope.svg and its fig-alt hand-type 150, 250, 30, 400 and 135 us.
     check(
         [round(x.to(microsecond).magnitude) for x in (qp, wcet, reserve, deadline, unloaded)] == [150, 250, 30, 400, 135],
-        "The cycle-budget margin figure's alt text states 150, 250, 30, 400 and 135 us.",
+        "margin_cbf_qp_cycle_budget_envelope.svg draws 150, 250, 30, 400 and 135 us.",
     )
     check(len(CYCLE.stages) == 6, "Prose: The declared cycle has six allocations.")
 
@@ -1833,7 +1849,7 @@ Clamping each joint axis independently, or projecting a command onto a barrier a
 # │          and the clamp values; the angles come from its angle_deg helper.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt, check
+from mlsysim.fmt import fmt, fmt_math, check
 
 class CBFQPProjection:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1868,10 +1884,10 @@ class CBFQPProjection:
     check(a_dot_u_clip > b_scalar, "Prose: Clamping leaves a violation.")
     check(round(theta_nom_deg, 1) != round(theta_clip_deg, 1), "Prose: The displayed clamp angles differ.")
     check(abs(PROJ.angle_deg(u_proj) - theta_nom_deg) > 1e-9, "Prose: Projection changes direction too.")
-    check(a_vec == [2, 1], "Prose: The caption gives the ordered normal components as two and one.")
-    check(b_scalar == 5, "Prose: The figure names a five newton-meter bound.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    normal_math = fmt_math(rf"[{a_vec[0]:.0f},{a_vec[1]:.0f}]")
+    threshold_math = fmt_math(rf"{b_scalar:.0f}\text{{ N}}\cdot\text{{m}}")
     u_nom_1_str = fmt(u_nom[0], precision=1)
     u_nom_2_str = fmt(u_nom[1], precision=0)
     a_1_str = fmt(a_vec[0], precision=0)
@@ -1904,7 +1920,7 @@ Rotating the joint-torque vector exposes the distinction between **torque-space 
 
 The same correction has a picture in state space and one in torque space (@fig-12-cbf-safety-filter). In state space, an unsafe state-velocity vector that would cross the inset viable boundary is redirected back into the safe set; in the torque plane, the projection places $\CertifiedControlAction$ on the half-space boundary $\BarrierConstraintNormal^\top \ControlInput = \BarrierConstraintBound$, while the per-axis clamp leaves $\ClampedControlCommand$ outside it and skews its direction.
 
-::: {#fig-12-cbf-safety-filter fig-env="figure" fig-pos="t" fig-cap="**Kinetic barrier and torque projection**: Panel (a) schematically shows a velocity-dependent stopping boundary $\partial \ForwardInvariantSafeSet$ (solid red) and a contracted viable boundary (dashed blue) shifted inward by an inset margin $\Glyph{\delta}$ to absorb tracking, sensing, and hold errors; raw clearance $\Glyph{d}$ alone has relative degree two for torque. Panel (b) illustrates Euclidean projection of an unsafe nominal torque $\NominalControlCommand$ (outside the actuator box $\ControlInputSet$) onto the safe control set $\SafeControlSet$ (the intersection of the actuator limits $\ControlInputSet$ and the barrier half-space $\BarrierConstraintNormal^\top \ControlInput \le \BarrierConstraintBound$), whereas componentwise actuator clamping lands on the corner of $\ControlInputSet$ yet still violates the coupled barrier half-space. Panel (b) is schematic and not drawn to the worked example's values; that example's $[2,1]$ normal and $5\text{ N}\cdot\text{m}$ threshold are abstract arithmetic inputs, not coefficients derived from the arm example." fig-alt="Two panels: panel a shows a schematic inset stopping boundary in state space turning an unsafe velocity vector back inside the viable set; panel b shows a two-axis torque plane with a dashed actuator box U and an inclined barrier half-space line, where a nominal command above U is clamped onto the corner of U in the unsafe region while the quadratic program projects it orthogonally onto the safe half-space inside U."}
+::: {#fig-12-cbf-safety-filter fig-env="figure" fig-pos="t" fig-cap="**Kinetic barrier and torque projection**: Panel (a) schematically shows a velocity-dependent stopping boundary $\partial \ForwardInvariantSafeSet$ (solid red) and a contracted viable boundary (dashed blue) shifted inward by an inset margin $\Glyph{\delta}$ to absorb tracking, sensing, and hold errors; raw clearance $\Glyph{d}$ alone has relative degree two for torque. Panel (b) illustrates Euclidean projection of an unsafe nominal torque $\NominalControlCommand$ (outside the actuator box $\ControlInputSet$) onto the safe control set $\SafeControlSet$ (the intersection of the actuator limits $\ControlInputSet$ and the barrier half-space $\BarrierConstraintNormal^\top \ControlInput \le \BarrierConstraintBound$), whereas componentwise actuator clamping lands on the corner of $\ControlInputSet$ yet still violates the coupled barrier half-space. Panel (b) is schematic and not drawn to the worked example's values; that example's `{python} CBFQPProjection.normal_math` normal and `{python} CBFQPProjection.threshold_math` threshold are abstract arithmetic inputs, not coefficients derived from the arm example." fig-alt="Two panels: panel a shows a schematic inset stopping boundary in state space turning an unsafe velocity vector back inside the viable set; panel b shows a two-axis torque plane with a dashed actuator box U and an inclined barrier half-space line, where a nominal command above U is clamped onto the corner of U in the unsafe region while the quadratic program projects it orthogonally onto the safe half-space inside U."}
 ![](images/svg/fig12_cbf_safety_filter.svg){width="100%"}
 :::
 
@@ -1995,6 +2011,7 @@ from mlsysim.fmt import (
     fmt_stiffness,
     fmt_multiple,
     fmt_sci_qty,
+    fmt_magnitude,
     fmt,
     fmt_int,
     check,
@@ -2037,19 +2054,18 @@ class EnforcementContactForce:
     # Notebook operands: sqrt(k_H * mu) for the free and the clamped hand (N per m/s)
     imp_free = ((k_hand * m_red) ** 0.5).to(newton / (meter / second))
     imp_clamped = ((k_hand * m_eff) ** 0.5).to(newton / (meter / second))
+    unbraked_limit = (f_lim / df_dt).to(millisecond)
     clamp_ratio = (imp_clamped / imp_free).to("dimensionless").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(f_cmd.to(newton).magnitude - 39.0) < 1e-9, "Latch force at brake onset, guarded approach, is 39 N.")
     check(abs(x_rem.to(millimeter).magnitude - 0.1525) < 5e-5, "Remaining latch compression is 0.15 mm.")
-    check(abs(a_arm.to(meter / second**2).magnitude - 2.95) < 5e-3, "The guarded stop needs about 3 m/s^2 (2.95).")
-    check(abs(t_arm_stop.to(millisecond).magnitude - 10.0) < 0.5, "The guarded stop takes about 10 ms.")
     check(abs(f_cmd_hi.to(newton).magnitude - 95.0) < 1e-9, "Latch force at brake onset, unsupported approach, is 95 N.")
     check(abs(a_arm_hi.to(meter / second**2).magnitude - 400.0) < 1e-6, "The unsupported approach needs 400 m/s^2.")
     check(f_cmd < f_lim and f_cmd_hi < f_lim, "Both approaches reach brake onset below the latch limit.")
     check(abs(m_eff.to(kilogram).magnitude - 12.0) < 1e-9, "Arm effective contact mass is 12.0 kg.")
     check(abs(m_red.magnitude - 0.5714) < 5e-5, "Hand-arm reduced mass is 0.571 kg.")
     check(abs(f_at_tcp_limit.magnitude - 207.02) < 0.01, "Transient force at the TCP limit is 207 N.")
+    # margin_handover_clamp_force_envelope.svg draws both forces and the criterion.
     check(abs(f_handover.magnitude - 20.70) < 0.01, "Transient handover force is 20.7 N.")
     check(abs(f_handover_clamped.magnitude - 94.87) < 0.01, "Clamped handover force is 94.9 N.")
     check(f_handover < f_contact < f_handover_clamped, "Transient passes and clamped fails the criterion.")
@@ -2062,10 +2078,18 @@ class EnforcementContactForce:
         "Notebook: F_h / sqrt(k m_eff) reproduces the clamped ceiling.",
     )
     check(4.0 < clamp_ratio < 5.0, "Clamping multiplies the force by between four and five.")
-    # margin_handover_clamp_force_envelope.svg fig-alt hand-types 20.7 N, 94.9 N and the 50 N criterion.
     check(abs(f_contact.to(newton).magnitude - 50.0) < 1e-9, "The handover force criterion is 50 N.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    f_cmd_n_str = fmt(f_cmd.to("N").magnitude, precision=0)
+    a_arm_mps2_str = fmt_int(round(a_arm.to("m/s**2").magnitude))
+    t_arm_stop_ms_str = fmt_int(round(t_arm_stop.to("ms").magnitude))
+    unbraked_limit_ms_str = fmt_int(round(unbraked_limit.to("ms").magnitude))
+    f_handover_n_str = fmt(f_handover.to("N").magnitude, precision=1)
+    f_handover_clamped_n_str = fmt(f_handover_clamped.to("N").magnitude, precision=1)
+    f_trip_n_str = fmt(f_trip.to("N").magnitude, precision=0)
+    t_contact_val_str = fmt_magnitude(t_contact, millisecond, precision=0)
+    f_lim_n_str = fmt(f_lim.to("N").magnitude, precision=0)
     v_latch_str = fmt_velocity(v_latch, unit=meter / second, precision=2)
     v_latch_high_str = fmt_velocity(v_latch_high, unit=meter / second, precision=2)
     k_latch_str = fmt_sci_qty(k_latch, newton / meter, precision=1)
@@ -2109,7 +2133,7 @@ which evaluates to `{python} EnforcementContactForce.f_cmd_str` at brake onset�
 $$\MaximumPlateIndentation = \frac{\BrakingOnsetContactForce}{\LatchPlateStiffness} + \frac{\LatchApproachSpeed^2}{2\ArmStoppingDeceleration} \le \frac{\LatchForceLimit}{\LatchPlateStiffness}$$ {#eq-release-coupled-indentation}
 Against time since first contact (@fig-10-latch-force-budget), force climbs through the tripwire and across the loop-response window to `{python} EnforcementContactForce.f_cmd_str` at brake onset; a verified stop at the required deceleration then bends the curve over to peak at the `{python} EnforcementContactForce.f_lim_str` latch limit, while an unbraked run or long proposer stall crosses the limit within a few milliseconds (any force predicted above `{python} EnforcementContactForce.f_lim_str` is an extrapolation beyond the linear elastic model). The braking term ignores the plate's spring work, which would help decelerate the arm, so the bound is conservative. Below the limit the plate can compress only `{python} EnforcementContactForce.x_remaining_str` further, and stopping within that distance requires about `{python} EnforcementContactForce.a_arm_str`, an illustrative stop of about `{python} EnforcementContactForce.t_arm_stop_str`.
 
-::: {#fig-10-latch-force-budget data-explore="original-v4-10-latch-force-budget" data-explore-key="vol4:fig-10-latch-force-budget" fig-env="figure" fig-pos="t" fig-cap="**Latch contact force against time**: Force on the strike plate rises at `{python} EnforcementContactForce.df_dt_nms_str` from first contact. It crosses the `{python} EnforcementContactForce.f_trip_str` tripwire, but the `{python} EnforcementContactForce.t_contact_str` contact-loop response lets it reach `{python} EnforcementContactForce.f_cmd_str` when physical braking begins. A stop at about `{python} EnforcementContactForce.a_arm_str`, lasting about `{python} EnforcementContactForce.t_arm_stop_str`, brings the arm to rest exactly at the `{python} EnforcementContactForce.f_lim_str` limit; without the brake, force crosses the limit within a few milliseconds. The plate is modeled as a linear spring and the arm as rigid." fig-alt="Plot of contact force in newtons against time since first contact in milliseconds. A solid line rises straight from zero, passes a dotted tripwire line at 15 newtons, crosses a shaded band labeled response 2 milliseconds, and reaches a dot labeled brake onset 39 newtons. After the dot the line bends over and levels off exactly at a dashed limit line labeled latch limit 100 newtons, with a label reading arm stop about 3 meters per second squared, about 10 milliseconds. A dashed red line labeled no brake continues straight up from the dot and crosses the limit near 8 milliseconds. The region above the limit is shaded."}
+::: {#fig-10-latch-force-budget data-explore="original-v4-10-latch-force-budget" data-explore-key="vol4:fig-10-latch-force-budget" fig-env="figure" fig-pos="t" fig-cap="**Latch contact force against time**: Force on the strike plate rises at `{python} EnforcementContactForce.df_dt_nms_str` from first contact. It crosses the `{python} EnforcementContactForce.f_trip_str` tripwire, but the `{python} EnforcementContactForce.t_contact_str` contact-loop response lets it reach `{python} EnforcementContactForce.f_cmd_str` when physical braking begins. A stop at about `{python} EnforcementContactForce.a_arm_str`, lasting about `{python} EnforcementContactForce.t_arm_stop_str`, brings the arm to rest exactly at the `{python} EnforcementContactForce.f_lim_str` limit; without the brake, force crosses the limit within a few milliseconds. The plate is modeled as a linear spring and the arm as rigid." fig-alt="Plot of contact force in newtons against time since first contact in milliseconds. A solid line rises straight from zero, passes a dotted tripwire line at `{python} EnforcementContactForce.f_trip_n_str` newtons, crosses a shaded band labeled response `{python} EnforcementContactForce.t_contact_val_str` milliseconds, and reaches a dot labeled brake onset `{python} EnforcementContactForce.f_cmd_n_str` newtons. After the dot the line bends over and levels off exactly at a dashed limit line labeled latch limit `{python} EnforcementContactForce.f_lim_n_str` newtons, with a label reading arm stop about `{python} EnforcementContactForce.a_arm_mps2_str` meters per second squared, about `{python} EnforcementContactForce.t_arm_stop_ms_str` milliseconds. A dashed red line labeled no brake continues straight up from the dot and crosses the limit near `{python} EnforcementContactForce.unbraked_limit_ms_str` milliseconds. The region above the limit is shaded."}
 
 ```{python}
 #| echo: false
@@ -2247,7 +2271,7 @@ At the arm's `{python} EnforcementContactForce.tcp_limit_str` free-space limit e
 :::
 
 ::: {.column-margin}
-![](images/svg/margin_handover_clamp_force_envelope.svg){width="100%" fig-alt="Two horizontal bars of peak contact force at the handover speed: a free hand at 20.7 newtons, below a red dashed line at the 50 newton criterion, and a clamped hand at 94.9 newtons, in red, past it."}
+![](images/svg/margin_handover_clamp_force_envelope.svg){width="100%" fig-alt="Two horizontal bars of peak contact force at the handover speed: a free hand at `{python} EnforcementContactForce.f_handover_n_str` newtons, below a red dashed line at the `{python} EnforcementContactForce.f_contact_val_str` newton criterion, and a clamped hand at `{python} EnforcementContactForce.f_handover_clamped_n_str` newtons, in red, past it."}
 
 *At one handover speed a free hand passes the force criterion and a clamped hand fails it.*
 :::
@@ -2317,7 +2341,7 @@ A correct barrier calculation delivered after the permission deadline cannot pro
 In this two-processor design, the shield executes inside a `{python} EnforcementCycleBudget.rate_str` timer interrupt routine on the MCU. An unloaded cycle of acquisition, validation, and a typical active-set solve completes in about `{python} EnforcementCycleBudget.unloaded_us_str` $\MicroUnitPrefix\text{s}$, an illustrative estimate rather than a bound. The candidate path instead declares a worst-case execution-time requirement of `{python} EnforcementCycleBudget.wcet_us_str` $\MicroUnitPrefix\text{s}$ for the whole cycle, divided among six stages, and the whole sequence must finish inside the `{python} EnforcementCycleBudget.deadline_us_str` $\MicroUnitPrefix\text{s}$ deadline:
 
 ::: {.column-margin}
-![](images/svg/margin_cbf_qp_cycle_budget_envelope.svg){width="100%" fig-alt="One horizontal bar of the 250 microsecond declared WCET, split into the QP solve at 150 in orange, the other stages in dark slate, and the 30 microsecond reserve in light slate, with empty headroom out to a red dashed line at the 400 microsecond deadline. A small tick below the bar marks the unloaded run at 135."}
+![](images/svg/margin_cbf_qp_cycle_budget_envelope.svg){width="100%" fig-alt="One horizontal bar of the `{python} EnforcementCycleBudget.wcet_us_str` microsecond declared WCET, split into the QP solve at `{python} EnforcementCycleBudget.qp_us_str` in orange, the other stages in dark slate, and the `{python} EnforcementCycleBudget.reserve_us_str` microsecond reserve in light slate, with empty headroom out to a red dashed line at the `{python} EnforcementCycleBudget.deadline_us_str` microsecond deadline. A small tick below the bar marks the unloaded run at `{python} EnforcementCycleBudget.unloaded_us_str`."}
 
 *The QP solve takes `{python} EnforcementCycleBudget.qp_us_str` of the `{python} EnforcementCycleBudget.wcet_us_str` $\MicroUnitPrefix\text{s}$ declared cycle, inside a `{python} EnforcementCycleBudget.deadline_us_str` $\MicroUnitPrefix\text{s}$ deadline.*
 :::
@@ -2577,7 +2601,7 @@ That separation between software control and hardwired, out-of-band trip circuit
 
 The four rungs run on two paths (@fig-12-fallback-ladder). `PROJECT`, `HOLD`, and `STOP` run in safety MCU firmware at the `{python} EnforcementLeaseStop.loop_rate_str` tick and reach the drives through one arbiter, which selects a single actuation command $\SelectedActuationCommand$; `INHIBIT` bypasses the firmware on a hardware path that removes gate-drive supply (STO) and drops spring-brake holding current when the processor itself fails. The rungs trade response latency, control authority, and recovery cost, and the arbiter selects directly among those whose entry prerequisites still hold. A controlled stop demands verified drive electronics and sufficient stopping clearance; losing drive integrity forces unpowered mitigation with weaker physical guarantees.
 
-::: {#fig-12-fallback-ladder fig-env="figure" fig-pos="hb" fig-cap="**Fallback responses and the paths that run them**: The plant state and the failed check select one response directly; the four are alternatives, not steps of an escalation. PROJECT, HOLD, and STOP run in the safety MCU's firmware and reach the drives through its arbiter, which here passes the projected command. INHIBIT is the one response that survives loss of the MCU itself, so it bypasses the arbiter on a hardware path that removes gate-drive supply and lets the spring brakes set. On a moving machine that path also removes motor braking, and the machine coasts until the separately qualified brakes take hold." fig-alt="Four rows, each with a condition card on the left joined by an arrow to a response card. The first three responses, PROJECT, HOLD, and STOP, sit inside a dashed box labeled safety MCU firmware, 1 kHz, and feed a multiplexer whose selected input, PROJECT, connects to an output arrow labeled u act entering a tall box labeled drives and brakes. The fourth response, INHIBIT, sits in a separate dashed box labeled hardware interlock and connects directly to the drives box by an arrow labeled STO, brake supply. The PROJECT condition, proposal u nom admitted, is drawn dashed in bronze."}
+::: {#fig-12-fallback-ladder fig-env="figure" fig-pos="hb" fig-cap="**Fallback responses and the paths that run them**: The plant state and the failed check select one response directly; the four are alternatives, not steps of an escalation. PROJECT, HOLD, and STOP run in the safety MCU's firmware and reach the drives through its arbiter, which here passes the projected command. INHIBIT is the one response that survives loss of the MCU itself, so it bypasses the arbiter on a hardware path that removes gate-drive supply and lets the spring brakes set. On a moving machine that path also removes motor braking, and the machine coasts until the separately qualified brakes take hold." fig-alt="Four rows, each with a condition card on the left joined by an arrow to a response card. The first three responses, PROJECT, HOLD, and STOP, sit inside a dashed box labeled safety MCU firmware, `{python} EnforcementLeaseStop.permission_khz_str` kHz, and feed a multiplexer whose selected input, PROJECT, connects to an output arrow labeled u act entering a tall box labeled drives and brakes. The fourth response, INHIBIT, sits in a separate dashed box labeled hardware interlock and connects directly to the drives box by an arrow labeled STO, brake supply. The PROJECT condition, proposal u nom admitted, is drawn dashed in bronze."}
 ![](images/svg/fig12_canonical_fallback_ladder.svg){width="100%"}
 :::
 
@@ -2594,14 +2618,14 @@ Fallback selection is also only as sound as the state evidence behind it. The 20
 # │ Context: the Cruise war story below, the Tempe pitfall, and
 # │          @fig-12-uber-tempe-timeline.
 # │ Goal:    print the investigators' values instead of hand-typed literals.
-# │ Show:    Tempe first detection 5.6 s and recognition 1.2 s before impact;
+# │ Show:    Tempe detection and collision recognition times before impact;
 # │          Cruise pullover about 20 ft (6.1 m) at up to 7.7 mph (3.4 m/s).
 # │ How:     cited literature (NTSB/HAR-19/03 and the Quinn
 # │          Emanuel report), the same values @sec-boundary-when-fails loads.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Literature, Scenarios
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_latency, fmt_length, fmt_velocity, fmt, check
+from mlsysim.fmt import fmt_latency, fmt_length, fmt_velocity, fmt, fmt_word, check
 
 class EnforcementIncidentRecord:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -2620,11 +2644,14 @@ class EnforcementIncidentRecord:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(suppression.to(second).magnitude == 1, "Prose: Tempe action suppression lasts one second.")
     check(t_recognize < t_detect, "Recognition comes after first detection.")
-    # fig-12-uber-tempe-timeline fig-alt hand-types 5.6 s and 1.2 s.
-    check(abs(t_detect.magnitude - 5.6) < 1e-9 and abs(t_recognize.magnitude - 1.2) < 1e-9, "The NTSB times are 5.6 s and 1.2 s.")
+    # fig12_uber_tempe_classification_toggling.svg draws the detection and recognition times.
+    check(abs(t_detect.magnitude - 5.6) < 1e-9 and abs(t_recognize.magnitude - 1.2) < 1e-9, "The timeline must match the NTSB times.")
     check(abs(d_drag_m.magnitude - 6.096) < 1e-3, "20 ft is 6.1 m.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    suppression_word_str = fmt_word(suppression.to(second).magnitude)
+    detect_seconds_str = fmt(t_detect.to(second).magnitude, precision=1)
+    recognize_seconds_str = fmt(t_recognize.to(second).magnitude, precision=1)
     suppression_str = fmt(suppression.to(second).magnitude, precision=0)
     t_detect_str = fmt_latency(t_detect, unit=second, precision=1)
     t_recognize_str = fmt_latency(t_recognize, unit=second, precision=1)
@@ -2981,7 +3008,7 @@ Emergency stopping authority must be tied to deterministic spatial clearance rat
 
 :::
 
-::: {#fig-12-uber-tempe-timeline fig-env="figure" fig-pos="t" fig-cap="**Tempe detection and braking timeline**: The NTSB reports first detection `{python} EnforcementIncidentRecord.t_detect_str` before impact and recognition of imminent collision `{python} EnforcementIncidentRecord.t_recognize_str` before impact. The ADS suppressed its motion plan for one second and then planned gradual slowing; it did not perform emergency braking. Classification and path prediction failed: at each change of class the ADS discarded the object's tracking history. The Volvo forward-collision warning and automated emergency braking functions were disabled while the developmental ADS operated. (Adapted from NTSB/HAR-19/03 [@ntsb2019uber].)" fig-alt="Timeline from first ADS detection 5.6 seconds before impact to imminent-collision recognition 1.2 seconds before impact, one-second action suppression, gradual-slowdown plan, and impact. Separate note says the Volvo collision-warning and emergency-braking functions were disabled during ADS operation; each classification change discarded the object's tracking history."}
+::: {#fig-12-uber-tempe-timeline fig-env="figure" fig-pos="t" fig-cap="**Tempe detection and braking timeline**: The NTSB reports first detection `{python} EnforcementIncidentRecord.t_detect_str` before impact and recognition of imminent collision `{python} EnforcementIncidentRecord.t_recognize_str` before impact. The ADS suppressed its motion plan for `{python} EnforcementIncidentRecord.suppression_word_str` second and then planned gradual slowing; it did not perform emergency braking. Classification and path prediction failed: at each change of class the ADS discarded the object's tracking history. The Volvo forward-collision warning and automated emergency braking functions were disabled while the developmental ADS operated. (Adapted from NTSB/HAR-19/03 [@ntsb2019uber].)" fig-alt="Timeline from first ADS detection `{python} EnforcementIncidentRecord.detect_seconds_str` seconds before impact to imminent-collision recognition `{python} EnforcementIncidentRecord.recognize_seconds_str` seconds before impact, `{python} EnforcementIncidentRecord.suppression_word_str`-second action suppression, gradual-slowdown plan, and impact. Separate note says the Volvo collision-warning and emergency-braking functions were disabled during ADS operation; each classification change discarded the object's tracking history."}
 ![](images/svg/fig12_uber_tempe_classification_toggling.svg){width="100%"}
 :::
 

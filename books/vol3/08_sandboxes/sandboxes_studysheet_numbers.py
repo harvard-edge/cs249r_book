@@ -13,6 +13,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from mlsysim import Scenarios as SC
+from mlsysim.fmt import MarkdownStr, fmt_word
 from mlsysim.physics.statistics import calc_poisson_reserve, calc_poisson_tail
 
 
@@ -62,7 +63,7 @@ def numbers() -> dict:
     near(active, res.active, 1e-9)
     mu = lam * restore_ms / 1000
     near(mu, res.restore_arrivals, 1e-12)
-    p1, p2 = tail(mu, 1), tail(mu, 2)
+    p1, p2 = tail(mu, sc.initial_reserve), tail(mu, res.reserve)
     near(p1, res.initial_miss, 1e-12)
     near(p2, res.reserve_miss, 1e-12)
     assert p1 > target > p2 and res.reserve == 2
@@ -75,6 +76,7 @@ def numbers() -> dict:
     near(private_gb, res.private_memory.to("GB").magnitude, 1e-9)
     ratio = r(private_gb, 1) / r(pool_gb, 1)
     assert fx(ratio, 1) == fx(res.memory_ratio, 1), (ratio, res.memory_ratio)
+    n["initialreserve"] = MarkdownStr(fmt_word(sc.initial_reserve).capitalize())
     n.update(lam=fx(lam, 0), hold=fx(hold, 0), restore=fx(restore_ms, 0), restoresec=fx(restore_ms / 1000, 3),
              guestmib=fx(guest_mib, 0), guestgb=fx(guest_gb, 3), dirty=fx(dirty_mb, 0), standby=fx(standby_mb, 0),
              target=pct(target, 1), active=fx(active, 0), mu=fx(mu, 2), pone=pct(p1, 2), ptwo=pct(p2, 3),
@@ -122,6 +124,7 @@ def numbers() -> dict:
     block_total_kb = ws * block_kb
     near(file_gb, wr.file_copy.to("GB").magnitude, 1e-9)
     near(block_total_kb, wr.block_copy.to("KB").magnitude, 1e-9)
+    n["modifiedbytes"] = fmt_word(wc.modified.to("byte").magnitude)
     n.update(ws=f"{ws}", fixture=fx(fixture_gb, 1), block=fx(block_kb, 0), filecopy=fx(file_gb, 1),
              blockcopy=f"{block_total_kb:,.0f}")
 

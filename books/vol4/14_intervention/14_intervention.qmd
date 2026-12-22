@@ -104,6 +104,10 @@ class DisengagementRecord:
     first = next(r for r in _drv if r["report_year"] == 2015)
     latest = next(r for r in _drv if r["report_year"] == 2025)
     dl = next(r for r in _dls if r["report_year"] == 2025)
+    combined_miles = (latest["autonomous_miles"] + dl["autonomous_miles"]) / 1e6
+    whole_millions = int(combined_miles)
+    rate_rows = (_r2020, _r2021, latest, dl)
+    rates = [round(row["autonomous_miles"] / row["disengagements"], -3) for row in rate_rows]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(drop > 3 and miles_growth > 3, "Prose: the rate fell over threefold while miles grew over threefold")
@@ -115,16 +119,18 @@ class DisengagementRecord:
         "Alt: driverless points begin in 2023 and continue annually",
     )
     check(sum(r["autonomous_miles"] for r in _drv + _dls if r["report_year"] == 2015) < 500_000, "Alt: 2015 stacked mileage < 500_000")
-    check(sum(r["autonomous_miles"] for r in _drv + _dls if r["report_year"] == 2025) > 7_000_000, "Alt: 2025 stacked mileage > 7_000_000")
-    check(round(first["miles_per_disengagement"], -2) == 1200, "Alt: first rate rounds to 1200")
-    check(round(_r2020["miles_per_disengagement"], -3) == 30000, "Alt: _r2020 rate rounds to 30000")
-    check(round(_r2021["miles_per_disengagement"], -3) == 8000, "Alt: _r2021 rate rounds to 8000")
-    check(round(latest["miles_per_disengagement"], -3) == 19000, "Alt: latest rate rounds to 19000")
-    check(round(dl["miles_per_disengagement"], -3) == 72000, "Alt: dl rate rounds to 72000")
+    check(combined_miles > whole_millions, "Combined mileage exceeds the stated whole millions.")
+    check(rates == [round(row["miles_per_disengagement"], -3) for row in rate_rows], "Permit totals agree with the plotted rates.")
+    check(first["miles_per_disengagement"] < rates[0] > rates[1], "The safety-driver rate rises and then falls.")
     check(all(r["disengagements"] > 0 for r in _drv), "Prose: safety-driver filings record takeovers every year")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     first_str = fmt_int(round(first["miles_per_disengagement"], -2))
+    combined_millions_str = fmt_int(whole_millions)
+    rate_2020_str = fmt_int(rates[0])
+    rate_2021_str = fmt_int(rates[1])
+    latest_thousands_str = fmt_int(rates[2])
+    driverless_thousands_str = fmt_int(rates[3])
     latest_str = fmt_int(round(latest["miles_per_disengagement"], -2))
     latest_n_str = fmt_int(latest["disengagements"])
     drop_mult_str = fmt_multiple(round(drop, 1), precision=1)
@@ -133,7 +139,7 @@ class DisengagementRecord:
     dl_n_str = fmt_int(dl["disengagements"])
 ```
 
-:::: {#fig-14-disengagement-record fig-env="figure" fig-pos="htb" fig-cap="**A decade of reported takeovers**: Waymo's annual filings to the California DMV. (a) Autonomous miles driven on public roads under the safety-driver testing permit and the driverless testing permit. (b) Miles per reported disengagement under each permit, on a logarithmic axis. Each company defines which disengagements are reportable, and the regulator notes that the reports are not designed for comparison across companies; commercial deployment miles are excluded. Early years are transcribed from the filed PDFs. Data from @cadmv2026disengagement." fig-alt="Two panels with report years 2015 to 2025. Panel a is a stacked bar chart of autonomous miles in millions, safety-driver testing in blue and driverless testing in green, rising from under half a million miles to over 7 million in 2025. Panel b plots miles per disengagement on a logarithmic axis: a blue line for safety-driver testing rises from about 1,200 in 2015 to about 30,000 in 2020, falls to about 8,000 in 2021, and ends near 19,000 in 2025; green square markers for driverless testing appear from 2023 to 2025, the last point near 72,000."}
+:::: {#fig-14-disengagement-record fig-env="figure" fig-pos="htb" fig-cap="**A decade of reported takeovers**: Waymo's annual filings to the California DMV. (a) Autonomous miles driven on public roads under the safety-driver testing permit and the driverless testing permit. (b) Miles per reported disengagement under each permit, on a logarithmic axis. Each company defines which disengagements are reportable, and the regulator notes that the reports are not designed for comparison across companies; commercial deployment miles are excluded. Early years are transcribed from the filed PDFs. Data from @cadmv2026disengagement." fig-alt="Two panels with report years 2015 to 2025. Panel a is a stacked bar chart of autonomous miles in millions, safety-driver testing in blue and driverless testing in green, rising from under half a million miles to over `{python} DisengagementRecord.combined_millions_str` million in 2025. Panel b plots miles per disengagement on a logarithmic axis: a blue line for safety-driver testing rises from about `{python} DisengagementRecord.first_str` in 2015 to about `{python} DisengagementRecord.rate_2020_str` in 2020, falls to about `{python} DisengagementRecord.rate_2021_str` in 2021, and ends near `{python} DisengagementRecord.latest_thousands_str` in 2025; green square markers for driverless testing appear from 2023 to 2025, the last point near `{python} DisengagementRecord.driverless_thousands_str`."}
 
 ```{python}
 #| echo: false
@@ -431,7 +437,7 @@ Waiting consumes distance before the selected stop begins. The finished stopping
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import meter, second, millimeter, millisecond
-from mlsysim.fmt import fmt_length, fmt_latency, fmt_velocity, check
+from mlsysim.fmt import fmt_int, fmt_magnitude, fmt_length, fmt_latency, fmt_velocity, check
 
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 AISLE = Embodied.Scenario.WarehouseAisle
@@ -467,6 +473,7 @@ class InterventionAdmissionAllocation:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(delta_da.to(millisecond).magnitude - 63.31072) < 1e-6, f"allocation must match @sec-placement: {delta_da}")
     check(abs(t_ceiling.magnitude - 100.775) < 5e-3, f"aisle-speed ceiling on Delta_da: {t_ceiling}")
+    # margin_takeover_allowance_envelope.svg draws both waiting limits.
     check(abs(left_aisle.magnitude - 37.464) < 5e-3, f"waiting left at the aisle speed: {left_aisle}")
     check(abs(left_old.magnitude - 58.275) < 5e-3, f"0.8 m/s in-loop remainder before the charge: {left_old}")
     check(abs(short_old.magnitude - 5.036) < 5e-3, f"the retired 0.8 m/s misses by 5.0 ms once charged: {short_old}")
@@ -474,11 +481,15 @@ class InterventionAdmissionAllocation:
     check(abs(ceil_in_da.magnitude - 0.797) < 5e-4, f"Delta_da-charged in-loop ceiling: {ceil_in_da}")
     check(v_in < ceil_in_da < v_in + v_step, "The slow-down is the charged ceiling rounded down to the resolution.")
     check(abs(left_in_da.magnitude - 83.298) < 5e-3, f"Charged with Delta_da, the derived in-loop slow-down still leaves 83.3 ms: {left_in_da}")
+    check(at_aisle.takeover > left_aisle > AISLE.t_handshake, "Only the handshake fits the aisle waiting limit.")
     check(abs(t_latest_in_da.magnitude - 688.298) < 5e-3, f"charged waiting limit at the in-loop slow-down: {t_latest_in_da}")
     check(v_ool < ceil_ool_da, "The crawl must survive the Delta_da charge.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     delta_da_str = fmt_latency(delta_da, unit=millisecond, precision=1)
+    aisle_whole_ms_str = fmt_int(round(left_aisle.to(millisecond).magnitude), commas=False)
+    aisle_ms_str = fmt_magnitude(left_aisle, unit=millisecond, precision=1)
+    request_ms_str = fmt_magnitude(t_latest_in_da, unit=millisecond, precision=1)
     left_aisle_str = fmt_latency(left_aisle, unit=millisecond, precision=1)
     left_old_str = fmt_latency(left_old, unit=millisecond, precision=1)
     short_old_str = fmt_latency(short_old, unit=millisecond, precision=1)
@@ -591,6 +602,7 @@ class InterventionTakeoverBudget:
     budget_da = ib.machine_with_dispatch.required_distance.to(millimeter)  # complete budget, the one a design must meet
     spare_da = ib.machine_with_dispatch.spare.to(millimeter)
     t_sum = (t_sensory + t_cognitive + t_motor + t_comm).to(millisecond)
+    request_time = t_in - t_handshake
     travel_in = ib.takeover_travel.to(millimeter)
     travel_ool = ob.takeover_travel.to(millimeter)
     travel_prebrake_ool = ob.with_takeover_and_dispatch.delay_travel.to(millimeter)  # all coasting before braking begins
@@ -629,12 +641,19 @@ class InterventionTakeoverBudget:
     )
     check(abs((stop - calc_scurve_stop_distance(v, a_brake, j_brake)).to(millimeter).magnitude) < 1e-9, "Resident stop matches MLSysIM.")
     check(abs(travel_over_spare - 16.15) < 0.01, f"in-loop travel over the complete spare: {travel_over_spare}")
-    check(round(t_sensory.to(millisecond).magnitude) == 200, "Alt: sensory stage rounds to 200 ms")
-    check(round(t_cognitive.to(millisecond).magnitude) == 170, "Alt: cognitive stage rounds to 170 ms")
-    check(round(t_motor.to(millisecond).magnitude) == 100, "Alt: motor stage rounds to 100 ms")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
+    video_ms_str = fmt_magnitude(t_video, unit=millisecond, precision=0)
+    sensory_ms_str = fmt_magnitude(t_sensory, unit=millisecond, precision=0)
+    cognitive_ms_str = fmt_magnitude(t_cognitive, unit=millisecond, precision=0)
+    motor_ms_str = fmt_magnitude(t_motor, unit=millisecond, precision=0)
+    request_ms_str = fmt_magnitude(request_time, unit=millisecond, precision=0)
+    handshake_ms_str = fmt_magnitude(t_handshake, unit=millisecond, precision=0)
+    takeover_ms_str = fmt_magnitude(t_in, unit=millisecond, precision=0)
+    aisle_speed_str = fmt_magnitude(v, unit=meter / second, precision=2)
+    travel_mm_str = fmt_int(round(travel_in.to(millimeter).magnitude), commas=False)
+    spare_mm_str = fmt_int(round(spare_da.to(millimeter).magnitude), commas=False)
     d_clear_str = fmt_length(d_clear, unit=meter, precision=2)
     spare_str = fmt_length(spare, unit=millimeter, precision=1)
     spare_da_str = fmt_length(spare_da, unit=millimeter, precision=1)
@@ -715,7 +734,7 @@ Road regulation sizes that waiting interval generously for a vehicle that can ke
 
 Even the much shorter in-loop interval fails at aisle speed; drawn to scale, the Mode 1 budget shows where the clearance goes (@fig-14-in-loop-takeover-strip). The `{python} InterventionTakeoverBudget.spare_da_str` spare of the complete budget corresponds to `{python} InterventionAdmissionAllocation.left_aisle_str` at the `{python} InterventionTakeoverBudget.v_str` aisle speed, so the machine has spent it long before the `{python} InterventionTakeoverBudget.t_video_str` video stage ends and before the operator has perceived anything. The video stage, the perceptual, cognitive, and motor cycles, and the handshake are all travel the budget cannot absorb, `{python} InterventionTakeoverBudget.travel_in_str` in total.
 
-::: {#fig-14-in-loop-takeover-strip fig-env="figure" fig-pos="t" fig-cap="**Where an in-loop takeover spends its time**: The `{python} InterventionTakeoverBudget.t_in_str` in-loop takeover drawn to scale from scene capture through the operator's request and its confirmation. The stages are video transport to the console, the operator's perceptual, cognitive, and motor cycles at the slow end of the Model Human Processor, and the four-phase handshake through commit notification. Local commit starts the enforcer-owned blend before notification; the full exchange remains the conservative waiting allocation. The distance row converts the same axis into travel at the `{python} InterventionTakeoverBudget.v_str` aisle speed; the bracket at its left marks the `{python} InterventionTakeoverBudget.spare_da_str` spare of the complete budget, which the machine exhausts within the video stage." fig-alt="Timing strip with three lanes over 0 to about 630 milliseconds. The console lane starts at scene capture and holds a video interval from 0 to 104 milliseconds. The operator lane holds perceive 200, decide 170, and act 100 milliseconds end to end, ending with the operator's request at 574. The permission lane holds a 31 millisecond handshake ending at commit notification at 605 milliseconds. Local commit precedes notification. A bracket above spans the whole 605 millisecond takeover. A distance row below, labeled travel at 1.30 meters per second, carries a bracket of 786 millimeters across the whole interval and a short bracket of 49 millimeters of spare ending near 37 milliseconds."}
+::: {#fig-14-in-loop-takeover-strip fig-env="figure" fig-pos="t" fig-cap="**Where an in-loop takeover spends its time**: The `{python} InterventionTakeoverBudget.t_in_str` in-loop takeover drawn to scale from scene capture through the operator's request and its confirmation. The stages are video transport to the console, the operator's perceptual, cognitive, and motor cycles at the slow end of the Model Human Processor, and the four-phase handshake through commit notification. Local commit starts the enforcer-owned blend before notification; the full exchange remains the conservative waiting allocation. The distance row converts the same axis into travel at the `{python} InterventionTakeoverBudget.v_str` aisle speed; the bracket at its left marks the `{python} InterventionTakeoverBudget.spare_da_str` spare of the complete budget, which the machine exhausts within the video stage." fig-alt="Timing strip with three lanes over 0 to about 630 milliseconds. The console lane starts at scene capture and holds a video interval from 0 to `{python} InterventionTakeoverBudget.video_ms_str` milliseconds. The operator lane holds perceive `{python} InterventionTakeoverBudget.sensory_ms_str`, decide `{python} InterventionTakeoverBudget.cognitive_ms_str`, and act `{python} InterventionTakeoverBudget.motor_ms_str` milliseconds end to end, ending with the operator's request at `{python} InterventionTakeoverBudget.request_ms_str`. The permission lane holds a `{python} InterventionTakeoverBudget.handshake_ms_str` millisecond handshake ending at commit notification at `{python} InterventionTakeoverBudget.takeover_ms_str` milliseconds. Local commit precedes notification. A bracket above spans the whole `{python} InterventionTakeoverBudget.takeover_ms_str` millisecond takeover. A distance row below, labeled travel at `{python} InterventionTakeoverBudget.aisle_speed_str` meters per second, carries a bracket of `{python} InterventionTakeoverBudget.travel_mm_str` millimeters across the whole interval and a short bracket of `{python} InterventionTakeoverBudget.spare_mm_str` millimeters of spare ending near `{python} InterventionAdmissionAllocation.aisle_whole_ms_str` milliseconds."}
 
 ```{python}
 #| echo: false
@@ -728,11 +747,10 @@ Even the much shorter in-loop interval fails at aisle speed; drawn to scale, the
 # │
 # │ Goal: Draw the Mode 1 takeover stages on one to-scale time axis with the
 # │       travel they cost at the aisle speed.
-# │ Show: video 104 + perceive 200 + decide 170 + act 100 + handshake 31
-# │       = 605 ms; 786.5 mm of travel at 1.3 m/s against the complete-budget spare.
+# │ Show: Operator and transport stages, total travel and spare clearance.
 # │ How: the shared viz.takeover_strip builder reads the scenario terms;
 # │      InterventionTakeoverBudget supplies the speed and the spare.
-# │ Provenance: Modeled Mode 1 remote-operator takeover latency stages and 1.3 m/s
+# │ Provenance: Modeled Mode 1 remote-operator takeover latency stages and
 # │             aisle travel distance against spare clearance from InterventionTakeoverBudget.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import viz
@@ -1270,10 +1288,10 @@ class InterventionTimeoutBudget:
     check(abs(short_ool_p99.magnitude - 1347.17) < 5e-3, f"The crawl must not cover the 99th-percentile takeover: {short_ool_p99}")
     check(admitted.magnitude == 100, f"tick-rounded fallback dispatch: {admitted}")
     check(t_latest < config, "The clearance deadline must bind before the configured ceiling.")
+    # margin_takeover_allowance_envelope.svg draws both durations and speeds.
     check(abs(t_handshake.to(millisecond).magnitude - 31.0) < 1e-9, f"four-phase handshake: {t_handshake}")
-    # The margin figure compares these durations with both speeds’ waiting allowances after the dispatch-to-admission charge.
-    check(abs(t_in.to(millisecond).magnitude - 605.0) < 1e-9, f"in-loop takeover in the fig-alt: {t_in}")
-    check(abs(v_in.to(meter / second).magnitude - 0.75) < 1e-9 and abs(v.to(meter / second).magnitude - 1.3) < 1e-9, "speeds in the fig-alt")
+    check(abs(t_in.to(millisecond).magnitude - 605.0) < 1e-9, f"in-loop takeover in the drawing: {t_in}")
+    check(abs(v_in.to(meter / second).magnitude - 0.75) < 1e-9 and abs(v.to(meter / second).magnitude - 1.3) < 1e-9, "speeds in the drawing")
     check(
         config == at_request.configured_timeout and config < t_input < t_commit < t_in, "A policy request at capture expires before operator input."
     )
@@ -1442,7 +1460,7 @@ The two ways to mix them fail in opposite directions. A live check that takes th
 The `{python} InterventionTimeoutBudget.t_handshake_str` protocol exchange fits the aisle-speed allowance on both budgets. The sourced `{python} InterventionTimeoutBudget.t_in_str` in-loop response does not. It exceeds the aisle-speed allowance several times over, so an in-loop request needs a slower machine, and the human response time, not the machine, sets how much slower. Assuming a faster human gives the wrong answer. At `{python} InterventionTimeoutBudget.v_fast_str`, the partial budget leaves `{python} InterventionTimeoutBudget.t_latest_fast_str`, and the sourced response overruns it by `{python} InterventionTimeoutBudget.short_fast_str`. Once admission is charged, even the console exchange alone exceeds the allowance.
 
 ::: {.column-margin}
-![](images/svg/margin_takeover_allowance_envelope.svg){width="100%" fig-alt="The handshake bar ends at 31 milliseconds, just before the red dashed waiting limit of 37.5 milliseconds at 1.3 meters per second. The in-loop takeover bar reaches 605 milliseconds. A dotted line at 688.3 milliseconds marks the waiting limit at 0.75 meters per second."}
+![](images/svg/margin_takeover_allowance_envelope.svg){width="100%" fig-alt="The handshake bar ends at `{python} InterventionTakeoverBudget.handshake_ms_str` milliseconds, just before the red dashed waiting limit of `{python} InterventionAdmissionAllocation.aisle_ms_str` milliseconds at `{python} InterventionWaitingAllowance.v_hi_str` meters per second. The in-loop takeover bar reaches `{python} InterventionTakeoverBudget.takeover_ms_str` milliseconds. A dotted line at `{python} InterventionAdmissionAllocation.request_ms_str` milliseconds marks the waiting limit at `{python} InterventionWaitingAllowance.v_lo_str` meters per second."}
 
 *After the dispatch-to-admission charge, the handshake still fits at aisle speed. The whole takeover needs the slow-down.*
 :::
@@ -1655,6 +1673,7 @@ from fractions import Fraction
 from mlsysim.physics import calc_smoothstep_blend_window
 from mlsysim.physics.robotics import calc_scurve_stop_distance, calc_quintic_blend_duration
 from mlsysim.fmt import (
+    fmt_magnitude,
     fmt,
     fmt_int,
     fmt_math,
@@ -1751,10 +1770,10 @@ class InterventionBlendBudget:
         abs((arm_blend - calc_quintic_blend_duration(arm_delta, arm_rate)).to(millisecond).magnitude) < 1e-9,
         "Arm window matches the quintic blend bound.",
     )
-    # margin_blended_stop_distance_envelope.svg fig-alt hand-types 140.6, 246.1, 328.4 mm
+    # margin_blended_stop_distance_envelope.svg draws the step, resident and blended stops.
     check(
-        round(d_ideal.to(millimeter).magnitude, 1) == 140.6 and round(d_res.to(millimeter).magnitude, 1) == 246.1,
-        f"stops in the fig-alt: {d_ideal}, {d_res}",
+        round(d_ideal.to(millimeter).magnitude) == 141 and round(d_res.to(millimeter).magnitude, 1) == 246.1,
+        f"stops in the drawing: {d_ideal}, {d_res}",
     )
     check(excess_in.magnitude > d_over_res.to(millimeter).magnitude, "Reserve use must cover at least the final excess.")
     check(abs(arm_blend.magnitude - 37.5) < 1e-9, f"arm blend window: {arm_blend}")
@@ -1799,6 +1818,9 @@ class InterventionBlendBudget:
     d_blend_str = fmt_length(d_blend, unit=millimeter, precision=1)
     d_after_str = fmt_length(d_after, unit=millimeter, precision=1)
     d_total_str = fmt_length(d_total, unit=millimeter, precision=1)
+    ideal_mm_str = fmt_magnitude(d_ideal, unit=millimeter, precision=1)
+    resident_mm_str = fmt_magnitude(d_res, unit=millimeter, precision=1)
+    total_mm_str = fmt_magnitude(d_total, unit=millimeter, precision=1)
     d_ideal_str = fmt_length(d_ideal, unit=millimeter, precision=1)
     d_penalty_str = fmt_length(d_penalty, unit=millimeter, precision=1)
     d_res_str = fmt_length(d_res, unit=millimeter, precision=1)
@@ -1826,7 +1848,7 @@ That longer ramp carries the base farther before full braking begins. Integratin
 An instantaneous step takeover would stop in `{python} InterventionBlendBudget.d_ideal_str`, so even this partial ramp-and-brake model adds `{python} InterventionBlendBudget.d_penalty_str` of travel. The partial model is also `{python} InterventionBlendBudget.d_over_res_str` longer than the `{python} InterventionBlendBudget.d_res_str` resident stop from the same speed. For the one-dimensional model starting at zero acceleration and ending at rest with zero acceleration, the resident profile is a minimum-distance stop under the stated deceleration and jerk bounds (@sec-planning-c2-stopping-suffix), so a different complete transition into braking must be checked against that baseline, and this partial comparison lacks the required terminal transition to compete as a complete profile. For a braking command, the resident stop is already the bumpless transfer. The base's blend window therefore governs base command changes that do not stop the machine, such as the first manual command after an automatic stop, where the blend starts from rest. Even then, the enforcer admits each blended tick only while the resident stop from the resulting state still fits; where no blend fits, the base receives the resident stop itself, the suffix the fallback ladder's stop rung executes.
 
 ::: {.column-margin}
-![](images/svg/margin_blended_stop_distance_envelope.svg){width="100%" fig-alt="Three horizontal bars of stopping distance from the in-loop takeover speed: an idealized step stop of 140.6 millimeters in gray, the jerk-limited resident stop of 246.1 millimeters, and a smoothstep blend followed by braking of 328.4 millimeters. A dashed reference line at the resident stop is crossed only by the blended bar."}
+![](images/svg/margin_blended_stop_distance_envelope.svg){width="100%" fig-alt="Three horizontal bars of stopping distance from the in-loop takeover speed: an idealized step stop of `{python} InterventionBlendBudget.ideal_mm_str` millimeters in gray, the jerk-limited resident stop of `{python} InterventionBlendBudget.resident_mm_str` millimeters, and a smoothstep blend followed by braking of `{python} InterventionBlendBudget.total_mm_str` millimeters. A dashed reference line at the resident stop is crossed only by the blended bar."}
 
 *Under the stated stopping model, the blend adds travel beyond the resident stop.*
 :::
@@ -2167,7 +2189,7 @@ import os as _os
 import re as _re
 from mlsysim import Literature
 from mlsysim.core.units import second
-from mlsysim.fmt import check, fmt_time
+from mlsysim.fmt import check, fmt_int, fmt_time
 
 class InterventionFlight2904Strip:
     """Timing values drawn in ws_flight2904_authority_lockout.svg."""
@@ -2186,17 +2208,19 @@ class InterventionFlight2904Strip:
     _guides = {int(m) for m in _re.findall(r'<line x1="(\d+)" y1="30"', _svg)}
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # ws_flight2904_authority_lockout.svg draws the gear and brake events.
     check(_guides == {x0_px + px_per_s * t_left_gear_s, x0_px + px_per_s * t_brake_s}, "flight 2904 strip guides are stale")
     check(f"left gear contact, {t_left_gear_s} s" in _svg, "flight 2904 left-gear label is stale")
     check(f"brakes act, {t_brake_s} s" in _svg, "flight 2904 brake label is stale")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_brake_s_str = fmt_time(t_brake_s * second, unit=second, precision=0)
+    brake_seconds_str = fmt_int(t_brake_s, commas=False)
 ```
 
 ::: {#ws-intervention-when-automation-holds-authority-crew-cannot .callout-war-story title="Ground-contact interlocks on flight 2904"}
 
-![](images/svg/ws_flight2904_authority_lockout.svg){fig-alt="To-scale timing strip over fifteen seconds after the right main gear touches down. The right gear is on the ground from time zero; the left gear strut stays uncompressed until 9 seconds. A crew command bar for brakes and reversers runs from touchdown. Ground spoilers and thrust reversers are locked out until 9 seconds and deployed afterward. Wheel brakes show no braking while the wheels aquaplane until 13 seconds, then braking." width=100%}
+![](images/svg/ws_flight2904_authority_lockout.svg){fig-alt="To-scale timing strip over fifteen seconds after the right main gear touches down. The right gear is on the ground from time zero; the left gear strut stays uncompressed until 9 seconds. A crew command bar for brakes and reversers runs from touchdown. Ground spoilers and thrust reversers are locked out until 9 seconds and deployed afterward. Wheel brakes show no braking while the wheels aquaplane until `{python} InterventionFlight2904Strip.brake_seconds_str` seconds, then braking." width=100%}
 
 **Context**: On Lufthansa Flight 2904 at Warsaw, the flight crew executed an approach based on outdated wind reports, encountering an unreported tailwind that caused the aircraft to touch down at high speed far down a waterlogged runway. After touchdown, the crew commanded wheel braking and reverse thrust, but the aircraft's automated logic withheld the ground spoilers and thrust reversers, and aquaplaning on the waterlogged runway left the wheel brakes little grip [@bfu1994warsaw].
 
@@ -2537,7 +2561,7 @@ Flipping a bit in an authority register does not complete a safe supervisory han
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import meter, second, millimeter, millisecond
-from mlsysim.fmt import fmt_length, fmt_latency, fmt_velocity, check
+from mlsysim.fmt import fmt_magnitude, fmt_length, fmt_latency, fmt_velocity, check
 
 AISLE = Embodied.Scenario.WarehouseAisle
 
@@ -2545,7 +2569,7 @@ class InterventionFixedWindowPitfall:
     """A configured acknowledgment window judged against the budget at two speeds."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    at_aisle = Scenarios.WarehouseFixedWindowAtAisleSpeed  # the 500 ms window waited out at the aisle speed
+    at_aisle = Scenarios.WarehouseFixedWindowAtAisleSpeed  # the configured window waited out at the aisle speed
     at_crawl = Scenarios.WarehouseFixedWindowAtCrawl  # the same window at the crawl
     v = at_aisle.speed  # category: chosen
     v_crawl = at_crawl.speed  # category: chosen
@@ -2577,12 +2601,11 @@ class InterventionFixedWindowPitfall:
     )
     check(abs(overrun.magnitude - 601.30) < 5e-3, f"complete-budget aisle overrun: {overrun}")
     check(abs(t_left_crawl.to(second).magnitude - 5.2245) < 5e-4, f"complete-budget margin left after window at crawl: {t_left_crawl}")
-    # margin_fixed_window_stop_envelope.svg fig-alt hand-types 500 ms, 1.70 m (1701 mm), 0.32 m (316 mm), 1.10 m (1100 mm)
+    # margin_fixed_window_stop_envelope.svg draws both stops, speeds and the clearance.
     check(round(d_stop.magnitude) == 1701 and round(d_stop_crawl.magnitude) == 316, f"window stops: {d_stop}, {d_stop_crawl}")
-    check(
-        round(window.to(millisecond).magnitude) == 500 and round(d_clear.to(millimeter).magnitude) == 1100, "window and clear distance in the fig-alt"
-    )
-    check(abs(v_crawl.to(meter / second).magnitude - 0.15) < 1e-9, f"crawl speed in the fig-alt: {v_crawl}")
+    check(d_stop_crawl < d_clear < d_stop, "Only the aisle-speed stop crosses the clearance line.")
+    check(round(d_clear.to(millimeter).magnitude) == 1100, "Clear distance in the drawing.")
+    check(abs(v_crawl.to(meter / second).magnitude - 0.15) < 1e-9, f"crawl speed in the drawing: {v_crawl}")
     check(
         abs((d_stop - d_clear - overrun).to(millimeter).magnitude) < 1e-6,
         "The overrun is the window stop beyond the clear distance at the aisle speed.",
@@ -2591,6 +2614,11 @@ class InterventionFixedWindowPitfall:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
+    window_ms_str = fmt_magnitude(window, unit=millisecond, precision=0)
+    clearance_m_str = fmt_magnitude(d_clear, unit=meter, precision=2)
+    stop_m_str = fmt_magnitude(d_stop, unit=meter, precision=2)
+    crawl_stop_m_str = fmt_magnitude(d_stop_crawl, unit=meter, precision=2)
+    crawl_speed_str = fmt_magnitude(v_crawl, unit=meter / second, precision=2)
     v_crawl_str = fmt_velocity(v_crawl, unit=meter / second, precision=2)
     window_str = fmt_latency(window, unit=millisecond, precision=0)
     travel_str = fmt_length(travel, unit=meter, precision=2)
@@ -2600,7 +2628,7 @@ class InterventionFixedWindowPitfall:
 ```
 
 ::: {.column-margin}
-![](images/svg/margin_fixed_window_stop_envelope.svg){width="100%" fig-alt="Two bars of stopping distance with a 500-millisecond acknowledgment window waited out on the complete budget: 1.70 meters at 1.3 meters per second, crossing a red dashed limit at the 1.10 meter rack-end clearance, and 0.32 meters at 0.15 meters per second, well inside it."}
+![](images/svg/margin_fixed_window_stop_envelope.svg){width="100%" fig-alt="Two bars of stopping distance with a `{python} InterventionFixedWindowPitfall.window_ms_str`-millisecond acknowledgment window waited out on the complete budget: `{python} InterventionFixedWindowPitfall.stop_m_str` meters at `{python} InterventionWaitingAllowance.v_hi_str` meters per second, crossing a red dashed limit at the `{python} InterventionFixedWindowPitfall.clearance_m_str` meter rack-end clearance, and `{python} InterventionFixedWindowPitfall.crawl_stop_m_str` meters at `{python} InterventionFixedWindowPitfall.crawl_speed_str` meters per second, well inside it."}
 
 *One `{python} InterventionFixedWindowPitfall.window_str` window overruns at aisle speed and idles at a crawl.*
 :::

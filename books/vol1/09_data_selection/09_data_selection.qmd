@@ -88,7 +88,10 @@ Training pays to acquire, label, score, move, and process examples even though t
 from mlsysim import Models, Hardware, Literature, Scenarios
 from mlsysim.engine import calibration
 from mlsysim.core.units import GB, byte, count, param, flop, second, day, kWh, joule
+import math
 from mlsysim.fmt import (
+    MarkdownStr,
+    sci_latex,
     check,
     fmt_count,
     fmt_memory,
@@ -104,6 +107,10 @@ from mlsysim.fmt import (
     fmt,
 )
 
+def unit_fraction_word(denominator):
+    """English uses half instead of the ordinal for a denominator of two."""
+    return "half" if denominator == 2 else fmt_word(denominator, ordinal=True)
+
 class GPT2DataWall:
     """GPT-2 XL on one eight-accelerator machine: compute outruns its own corpus."""
 
@@ -113,7 +120,7 @@ class GPT2DataWall:
     chinchilla = Models.Language.Chinchilla_70B
     gopher = Models.Language.Gopher_280B
     # Scenarios.Gpt2XlWebTextCorpus: WebText at about 4 bytes per token, the
-    # run's estimated FLOPs at six FLOPs per parameter per token, and one
+    # run's estimated FLOPs at the Chinchilla coefficient, and one
     # eight-H100 machine at the reference MFU (the training chapter's GPT-2 run).
     run = Scenarios.Gpt2XlWebTextCorpus
     gpt2 = run.workload
@@ -130,6 +137,7 @@ class GPT2DataWall:
     chinchilla_tokens_t = chinchilla.training_tokens.to("count").magnitude / 1e12
     gopher_params_b = gopher.parameters.to("param").magnitude / 1e9
     unique_tokens = run.unique_tokens
+    unique_exponent = round(math.log10(unique_tokens.magnitude))
     optimal_tokens = run.optimal_tokens
     shortfall = run.shortfall
     tokens_per_param_have = run.unique_tokens_per_param
@@ -139,6 +147,7 @@ class GPT2DataWall:
     node_energy = run.run_energy
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(math.isclose(unique_tokens.magnitude, 10**unique_exponent), "Quiz expresses the unique corpus as a power of ten.")
     check(compute_constant == run.flops_per_param_token, "Prose: the training estimate uses the Chinchilla coefficient")
     check(data_exponent == 0.095, "Prose: Kaplan data exponent is 0.095")
     check(chinchilla_params_b == 70 and chinchilla_tokens_t == 1.4, "Prose: Chinchilla has 70 billion parameters and 1.4 trillion training tokens")
@@ -149,10 +158,16 @@ class GPT2DataWall:
     # Must agree with the training chapter's run (35 days, about 590 kWh on one H100)
     check(4.2 < node_time.to(day).magnitude < 4.6, f"Expected about 4.4 days on eight H100s, got {node_time.to(day)}.")
     check(550 < node_energy.to(kWh).magnitude < 620, f"Energy must match the one-H100 run, about 590 kWh, got {node_energy.to(kWh)}.")
-    check(run.flops_per_param_token == 6, "Prose: six FLOPs per parameter per token")
     check(node_accelerators == 8, "Prose: eight H100s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    balance_share_str = MarkdownStr(f"a {unit_fraction_word(round(shortfall))}")
+    target_word_str = MarkdownStr(fmt_word(tokens_per_param_opt).capitalize())
+    compute_constant_str = fmt_int(compute_constant)
+    budget_sci_str = MarkdownStr(sci_latex(training_flops.magnitude, precision=1))
+    params_sci_str = MarkdownStr(sci_latex(gpt2.parameters.to(param).magnitude, precision=1))
+    processed_sci_str = MarkdownStr(sci_latex(tokens_processed.magnitude, precision=2))
+    unique_exponent_str = fmt_int(unique_exponent)
     flops_word_str = fmt_word(compute_constant)
     node_accelerators_word_str = fmt_word(node_accelerators)
     training_cost_math = fmt_math(rf"{fmt_int(compute_constant)}\Parameters\DatasetSize")
@@ -612,6 +627,7 @@ class IcrCoresetComparison:
     # A subset that matched the full-data gain would raise ICR by 1/keep fraction.
     matched_gain_icr_value = 1 / coreset_fraction_value
     reduction_fraction_value = 1 - coreset_fraction_value
+    keep_denominator = round(1 / coreset_fraction_value)
     dropped_image_count = imagenet_size.magnitude - coreset_size
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
@@ -622,6 +638,10 @@ class IcrCoresetComparison:
     check(acc_gain_coreset_pp < acc_gain_random_pp, "Prose: smaller coreset gain")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    subset_size_word_str = MarkdownStr(f"{unit_fraction_word(keep_denominator)}-size")
+    icr_ratio_str = fmt(icr_ratio_value, precision=1)
+    subset_gain_str = fmt(acc_gain_coreset_pp, precision=1)
+    full_gain_str = fmt_int(acc_gain_random_pp)
     resnet50_fwd_gflop_str = fmt_flops(resnet50_fwd_flops, unit=GFLOPs, precision=1)
     resnet50_fwdbwd_gflop_str = fmt_flops(resnet50_fwdbwd_flops, unit=GFLOPs, precision=1)
     full_epoch_flops_str = fmt_sci_flops(full_epoch_flops, precision=1)
@@ -888,7 +908,7 @@ class ChinchillaDiagnostic:
 
 Within the fitted Chinchilla regime, compute-optimal model parameters and training tokens grew at roughly equal rates.[^fn-chinchilla-token-ratio] Training a dense transformer costs approximately `{python} GPT2DataWall.training_cost_math` FLOPs for $\Parameters$ parameters and $\DatasetSize$ tokens, the forward-plus-backward accounting derived for the GPT-2 lighthouse in @sec-model-training-iron-law-training-performance-a53f. Under an equal scaling regime where parameters and tokens grow proportionally ($\Parameters \propto \DatasetSize$), total compute scales quadratically ($\Operations \propto \DatasetSize^2$), directly implying that optimal token count scales as the square root of the compute budget ($\ComputeOptimalTokenCount \propto \sqrt{\Operations}$). Doubling compute therefore corresponds to about $\sqrt{2} - 1$, or `{python} ChinchillaDiagnostic.doubling_token_growth_pct_str`, more tokens under those assumptions. The study's fitted balance, commonly quoted as about `{python} ChinchillaDiagnostic.tokens_per_param_opt_str` tokens per parameter, is the reference value for the diagnostic that follows, not a universal optimum.
 
-GPT-2 sits well short of that reference. One pass through WebText supplies about `{python} GPT2DataWall.tokens_per_param_have_str` tokens per parameter, a third of the fitted balance. The estimated compute budget corresponds to about `{python} GPT2DataWall.corpus_passes_str` such passes (@sec-data-selection-data-selection-fundamentals-e839). Repetition keeps the arithmetic budget but not the learning per FLOP, which is the regime where better tokens, rather than more compute, move the run toward the compute-optimal frontier.
+GPT-2 sits well short of that reference. One pass through WebText supplies about `{python} GPT2DataWall.tokens_per_param_have_str` tokens per parameter, `{python} GPT2DataWall.balance_share_str` of the fitted balance. The estimated compute budget corresponds to about `{python} GPT2DataWall.corpus_passes_str` such passes (@sec-data-selection-data-selection-fundamentals-e839). Repetition keeps the arithmetic budget but not the learning per FLOP, which is the regime where better tokens, rather than more compute, move the run toward the compute-optimal frontier.
 
 [^fn-chinchilla-token-ratio]: [offset=-1mm] **Tokens per parameter**\index{Chinchilla!tokens-per-parameter diagnostic}: The ratio $\DatasetSize/\Parameters$ compares training tokens with model parameters; GPT-3 used approximately `{python} ChinchillaDiagnostic.gpt3_dn_ratio_str` tokens per parameter [@brown2020language], while Llama 2 70B used approximately `{python} ChinchillaDiagnostic.llama2_dn_ratio_str` [@touvron2023llama2]. These descriptive ratios do not establish whether either run is compute-optimal under a different architecture, corpus, objective, or hardware budget. Controlled model-size and token-count sweeps are required for that diagnosis.
 
@@ -1092,6 +1112,9 @@ class SelectionInequalityCalc:
     savings_b_fraction = coreset.saving_fraction(proxy)
     b_beats_a_time = total_a_time - total_b_time
     coreset_image_count = round(image_count.magnitude * coreset_fraction_value)
+    baseline_minutes = round(baseline_time.to(minute).magnitude)
+    subset_minutes = train_a_time.to(minute).magnitude
+    limit_minutes = baseline_minutes - subset_minutes
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(savings_b_fraction > savings_a_fraction, "Proxy selection must outperform full-model selection.")
@@ -1102,6 +1125,10 @@ class SelectionInequalityCalc:
     check(savings_a_fraction > 0.5, "Prose: even the slower option saves a majority")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    baseline_minutes_str = fmt_int(baseline_minutes)
+    subset_minutes_str = fmt_int(round(subset_minutes))
+    subset_precise_str = fmt(subset_minutes, precision=1)
+    limit_minutes_str = fmt_int(round(limit_minutes))
     score_a_s_str = fmt_time(round(score_a_time.magnitude) * second, 'second', precision=0, style='word')
     score_b_s_str = fmt_time(round(score_b_time.magnitude) * second, 'second', precision=0, style='word')
     total_a_min_str = fmt_time(total_a_time, 'minute', precision=1, style='word')
@@ -1167,23 +1194,27 @@ class FpFallacyCalc:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     curated_cost_ratio_value = (raw_sample_count / curated_sample_count).to("").magnitude
     data_scale_value = scaling.scale
+    cut_denominator = round(1 / cifar_el2n_cut)
     synthetic_acc_drop_pp = synthetic_gen1_acc_pct - synthetic_gen5_acc_pct
     savings = training_run_cost * efficiency_gain_pct_value / 100
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(pile_size.to("GB").magnitude) == 886, "Prose: The Pile occupies approximately 886 GB")
     check(curated_accuracy_pct > raw_accuracy_pct, "Curated small dataset must outperform raw large dataset.")
-    check(abs(synthetic_acc_drop_pp - 17.0) < 0.1, f"Expected 17 pp accuracy drop, got {synthetic_acc_drop_pp}")
+    check(abs(synthetic_acc_drop_pp - 17.0) < 0.1, "vol1_data_selection_margin_004.svg draws the accuracy drop")
     check(abs(data_scale_value - 10) < 1e-9, f"Prose says the dataset scales tenfold, got {data_scale_value}.")
     check(0 < acc_gain_10x_pp < 10, "Prose: small single-digit point gain")
-    check(synthetic_generations == 5, "Prose: five generations")
-    check(round(synthetic_gen1_acc_pct) == 95, "Prose: initial accuracy 95 percent")
-    check(round(synthetic_gen5_acc_pct) == 78, "Prose: final accuracy 78 percent")
-    check(cifar_el2n_cut == 0.5, "Prose: half of CIFAR-10")
+    check(synthetic_generations == 5, "vol1_data_selection_margin_004.svg draws the final generation")
+    check(round(synthetic_gen1_acc_pct) == 95, "vol1_data_selection_margin_004.svg draws initial accuracy")
+    check(round(synthetic_gen5_acc_pct) == 78, "vol1_data_selection_margin_004.svg draws final accuracy")
+    check(cut_denominator > 1 and math.isclose(cifar_el2n_cut * cut_denominator, 1), "EL2N removes a unit fraction of CIFAR-10.")
     check(round(100 * imagenet_prototype_cut) == 20, "Prose: ImageNet cut 20 percent")
     check(autoaugment_search_gpu_hours == 15000, "RandAugment footnote: AutoAugment search took 15,000 GPU-hours")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    el2n_share_str = MarkdownStr(unit_fraction_word(cut_denominator))
+    last_generation_str = MarkdownStr(f"generation {fmt_int(synthetic_generations)}")
+    drop_points_str = fmt_int(synthetic_acc_drop_pp)
     scale_word_str = fmt_word(data_scale_value)
     generations_word_str = fmt_word(synthetic_generations)
     prototype_cut_pct_str = fmt_percent(imagenet_prototype_cut, precision=0, style="prose")
@@ -1220,16 +1251,13 @@ class FpFallacyCalc:
 # │ Context: Paragraph introducing @fig-selection-inequality.
 # │
 # │ Goal: Show how the split between selection overhead and subset training decides the outcome.
-# │ Show: 5 percent overhead + 40 percent subset = 55 percent saving; 60 percent overhead = no saving.
-# │ How:  Illustrative time units with full training = 100, matching the figure's bars.
-# │
-# │ Note:    The figure cell below draws the same illustrative bars from its own
-# │          arrays; keep the two in step.
+# │ Show: Savings with lightweight scoring and no savings with heavyweight scoring.
+# │ How:  Share normalized training times with the stacked bar chart below.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_percent, check
 
 class SelectionRegimes:
-    """Illustrative cheap and expensive scoring against full training (= 100 units)."""
+    """Illustrative cheap and expensive scoring against full training."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     full_train_units = 100  # scenario assumption: normalized full training time
@@ -1243,14 +1271,16 @@ class SelectionRegimes:
     cheap_saving_fraction = 1 - cheap_total_units / full_train_units
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(cheap_saving_fraction - 0.55) < 1e-9, f"Prose says lightweight scoring yields 55 percent net savings, got {cheap_saving_fraction:.3f}.")
-    check(expensive_total_units >= full_train_units, "Prose says heavyweight scoring wipes out all subset-training gains.")
-    check(full_train_units == 100, "Prose: baseline bar 100")
-    check(cheap_overhead_units == 5, "Prose: efficient overhead 5")
-    check(subset_train_units == 40, "Prose: subset training 40")
-    check(expensive_overhead_units == 60, "Prose: expensive overhead 60")
+    check(cheap_total_units < full_train_units, "Lightweight scoring saves time.")
+    check(expensive_total_units == full_train_units, "Heavyweight scoring exactly cancels the savings.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    full_train_str = fmt_int(full_train_units)
+    cheap_overhead_str = fmt_int(cheap_overhead_units)
+    expensive_overhead_str = fmt_int(expensive_overhead_units)
+    subset_train_str = fmt_int(subset_train_units)
+    cheap_total_str = fmt_int(cheap_total_units)
+    expensive_total_str = fmt_int(expensive_total_units)
     cheap_overhead_pct_str = fmt_percent(cheap_overhead_units / full_train_units, precision=0, commas=False, style='prose')
     subset_pct_str = fmt_percent(subset_train_units / full_train_units, precision=0, commas=False, style='prose')
     cheap_saving_pct_str = fmt_percent(cheap_saving_fraction, precision=0, commas=False, style='prose')
@@ -1259,7 +1289,7 @@ class SelectionRegimes:
 
 End-to-end wall-clock time divides into selection overhead and subset training, and the split decides the outcome across three regimes (@fig-selection-inequality). As illustrative shares of the full training run, lightweight proxy scoring limits selection overhead to `{python} SelectionRegimes.cheap_overhead_pct_str` while subset training takes `{python} SelectionRegimes.subset_pct_str` of the full training time, which yields `{python} SelectionRegimes.cheap_saving_pct_str` net savings. Heavyweight scoring, such as repeated per-epoch scoring passes or a heavier scorer rather than a single forward pass, expends `{python} SelectionRegimes.expensive_overhead_pct_str` overhead on selection, which wipes out all subset-training efficiency gains.
 
-::: {#fig-selection-inequality fig-env="figure" fig-pos="htb" fig-cap="**The Selection Inequality**: In this illustrative example, data selection only improves end-to-end training time at matched quality if the overhead of selection plus training on the subset is less than training on the full dataset. A lightweight selection function (proxy model, cached embeddings) keeps selection overhead low; an expensive selection function (repeated full-model scoring passes or per-sample gradient scoring) can negate the savings." fig-alt="Stacked bar chart comparing three approaches: Baseline shows a single tall bar (100) for full training; Efficient Selection shows two short stacked bars (5 selection overhead plus 40 subset training) totaling 45 with a 55 percent savings annotation; Expensive Selection shows two stacked bars (60 selection overhead plus 40 subset training) totaling 100 with a No savings annotation."}
+::: {#fig-selection-inequality fig-env="figure" fig-pos="htb" fig-cap="**The Selection Inequality**: In this illustrative example, data selection only improves end-to-end training time at matched quality if the overhead of selection plus training on the subset is less than training on the full dataset. A lightweight selection function (proxy model, cached embeddings) keeps selection overhead low; an expensive selection function (repeated full-model scoring passes or per-sample gradient scoring) can negate the savings." fig-alt="Stacked bar chart comparing three approaches: Baseline shows a single tall bar (`{python} SelectionRegimes.full_train_str`) for full training; Efficient Selection shows two short stacked bars (`{python} SelectionRegimes.cheap_overhead_str` selection overhead plus `{python} SelectionRegimes.subset_train_str` subset training) totaling `{python} SelectionRegimes.cheap_total_str` with a `{python} SelectionRegimes.cheap_saving_pct_str` savings annotation; Expensive Selection shows two stacked bars (`{python} SelectionRegimes.expensive_overhead_str` selection overhead plus `{python} SelectionRegimes.subset_train_str` subset training) totaling `{python} SelectionRegimes.expensive_total_str` with a No savings annotation."}
 
 ```{python}
 #| echo: false
@@ -1273,11 +1303,7 @@ End-to-end wall-clock time divides into selection overhead and subset training, 
 # │          expensive-selection scenarios, with the savings and no-savings
 # │          annotations.
 # │ How:     Plot stacked bars for baseline, efficient, and expensive selection scenarios.
-# │ Note:    Provenance: constructed illustrative cost breakdown (full training =
-# │          100 relative cost units, subset training = 40, selection overhead =
-# │          5 vs 60).
-# │ Provenance: Constructed illustrative cost breakdown (full training = 100 relative
-# │             cost units, subset training = 40, selection overhead = 5 vs 60).
+# │ Provenance: Constructed time budgets from SelectionRegimes.
 # └─────────────────────────────────────────────────────────────────────────────
 # ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
 # │ Visualize the total training cost components under selection.
@@ -1289,12 +1315,11 @@ fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 3.8))
 # —Plot: Selection Inequality Stacked Bars ---
 
 # ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
-# Scenario assumption (illustrative, per the caption): relative cost units with
-# full training = 100; the subset trains at 40 and selection costs 5 or 60.
+# Use the same time budgets as the caption and alt text.
 categories = ['Baseline', 'Efficient Selection', 'Expensive Selection']
-full_train_cost = np.array([100, 0, 0])
-selection_overhead = np.array([0, 5, 60])
-subset_train_cost = np.array([0, 40, 40])
+full_train_cost = np.array([SelectionRegimes.full_train_units, 0, 0])
+selection_overhead = np.array([0, SelectionRegimes.cheap_overhead_units, SelectionRegimes.expensive_overhead_units])
+subset_train_cost = np.array([0, SelectionRegimes.subset_train_units, SelectionRegimes.subset_train_units])
 efficient_total = selection_overhead[1] + subset_train_cost[1]
 savings_pct = 100 * (1 - efficient_total / full_train_cost[0])
 
@@ -1343,7 +1368,9 @@ ax.text(
     va='center',
     bbox=dict(facecolor='white', alpha=0.8, edgecolor='none', pad=0.5),
 )
-ax.annotate("", xy=(1.85, 100), xytext=(0.15, 100), arrowprops=dict(arrowstyle="-", linestyle="--", color=COLORS['grid']))
+ax.annotate(
+    "", xy=(1.85, full_train_cost[0]), xytext=(0.15, full_train_cost[0]), arrowprops=dict(arrowstyle="-", linestyle="--", color=COLORS['grid'])
+)
 ax.text(
     2,
     103,
@@ -1370,7 +1397,7 @@ Web-scale scraping routinely gathers boilerplate text, duplicate images, and mal
 
 ### The case for smaller datasets {#sec-data-selection-case-smaller-datasets-215e}
 
-On CIFAR-10, @paul2021deep report that EL2N pruning, which scores each example by its prediction error early in training, removed half of the training data without reducing accuracy. On ImageNet-1K, @ganguli2022 report that a prototype metric, which scores each image by its distance from the center of its cluster in an embedding learned without labels, discarded `{python} FpFallacyCalc.prototype_cut_pct_str` of the data without sacrificing performance. These empirical pruning studies confirm that dataset volume alone does not determine model accuracy, because large corpora carry substantial redundancy\index{Data redundancy!empirical evidence} where many examples contribute almost no gradient signal while still costing a full training step. The pattern extends to language modeling, where web-scraped corpora like The Pile[^fn-the-pile-diversity] and C4[^fn-c4-dataset-filtering] contain enough duplicate and templated content to make deduplication a systems issue. In the datasets studied by @lee2022, deduplicated training reduced memorization while preserving or improving perplexity, a measure of how surprised a language model is by held-out text (lower is better). Still, these reported gains are benchmark-specific, because pruning effectiveness depends on how redundant the dataset is, which selection algorithm is used, and the capacity of the target model, so teams must validate aggressive pruning on their own task before committing to it.
+On CIFAR-10, @paul2021deep report that EL2N pruning, which scores each example by its prediction error early in training, removed `{python} FpFallacyCalc.el2n_share_str` of the training data without reducing accuracy. On ImageNet-1K, @ganguli2022 report that a prototype metric, which scores each image by its distance from the center of its cluster in an embedding learned without labels, discarded `{python} FpFallacyCalc.prototype_cut_pct_str` of the data without sacrificing performance. These empirical pruning studies confirm that dataset volume alone does not determine model accuracy, because large corpora carry substantial redundancy\index{Data redundancy!empirical evidence} where many examples contribute almost no gradient signal while still costing a full training step. The pattern extends to language modeling, where web-scraped corpora like The Pile[^fn-the-pile-diversity] and C4[^fn-c4-dataset-filtering] contain enough duplicate and templated content to make deduplication a systems issue. In the datasets studied by @lee2022, deduplicated training reduced memorization while preserving or improving perplexity, a measure of how surprised a language model is by held-out text (lower is better). Still, these reported gains are benchmark-specific, because pruning effectiveness depends on how redundant the dataset is, which selection algorithm is used, and the capacity of the target model, so teams must validate aggressive pruning on their own task before committing to it.
 
 [^fn-the-pile-diversity]: **The Pile**\index{Pile, The!data diversity}: An approximately `{python} FpFallacyCalc.pile_gb_str` English text corpus (reported as 825 gibibytes by the source) aggregating twenty-two sub-datasets, including PubMed, ArXiv, GitHub, Project Gutenberg, Common Crawl, Stack Exchange, Wikipedia, and USPTO patents [@gao2020pile]. Its multi-source design makes it a useful example of data diversity: each source family has a different duplication, quality, and domain-coverage profile, so selection pipelines must preserve coverage while removing redundant text.
 
@@ -1557,7 +1584,7 @@ GraNd and EL2N circumvent this barrier with lightweight first-order approximatio
 
 EL2N error is not the same signal as predictive uncertainty, since a confident prediction of the wrong class produces a large EL2N error despite low predictive uncertainty. High scores identify examples the proxy finds difficult, though they can also flag mislabeled or outlying records and therefore need coverage and quality checks. The EL2N study also reports useful score transfer across several architectures, which allows a small proxy model to score candidates for a larger target model.
 
-[^fn-el2n-grand-scoring]: **EL2N (error L2-norm) and GraNd (gradient normed)**\index{EL2N!proxy transferability}: These methods score samples based on their error or gradient norm early in training, identifying samples the model finds most difficult. On CIFAR-10, scores computed early in training, a small fraction of the full schedule, sufficed to prune half the data without accuracy loss [@paul2021deep]. The practicality of this approach also relies on *transferability*, where scores from a small proxy model can guide data selection for a much larger target model.
+[^fn-el2n-grand-scoring]: **EL2N (error L2-norm) and GraNd (gradient normed)**\index{EL2N!proxy transferability}: These methods score samples based on their error or gradient norm early in training, identifying samples the model finds most difficult. On CIFAR-10, scores computed early in training, a small fraction of the full schedule, sufficed to prune `{python} FpFallacyCalc.el2n_share_str` the data without accuracy loss [@paul2021deep]. The practicality of this approach also relies on *transferability*, where scores from a small proxy model can guide data selection for a much larger target model.
 
 [^fn-forgetting-events-pruning]: **Forgetting events**\index{Forgetting events!pruning trade-off}: This method identifies valuable examples by tracking when the model "forgets" them, transitioning from a correct to an incorrect classification during training. The central trade-off is the high cost of this analysis, which requires a full training run. However, the resulting importance scores can transfer from small proxy models to larger target models (for example, ResNet-18 to ResNet-50), enabling inexpensive proxy-based selection when ranking quality holds for the target task [@toneva2019empirical].
 
@@ -2861,8 +2888,11 @@ class FoundationCostAmortization:
     label_cost_reduction = fm.label_cost_reduction
     marginal_compute_reduction = fm.marginal_compute_reduction
     crossover_tasks_value = fm.crossover_tasks
+    saved_hours = (scratch_compute_per_task - finetune_compute_per_task).to(hour).magnitude
+    first_win = math.floor(crossover_tasks_value) + 1
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(first_win % 10 not in (1, 2, 3) or 11 <= first_win % 100 <= 13, "Quiz ordinal ends in th.")
     check(scratch_compute_total.to("hour").magnitude == 10000, "Prose: scratch training totals 10,000 GPU-hours")
     check(foundation_compute_total.to("hour").magnitude == 10500, "Prose: foundation training totals 10,500 GPU-hours")
     check(label_cost_reduction > 1.0, "Fine-tuning must require fewer labels than scratch training.")
@@ -2871,6 +2901,11 @@ class FoundationCostAmortization:
     check(task_count == 10, f"Prose says the bar charts span ten downstream tasks, got {task_count}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    first_win_str = fmt_int(first_win)
+    saved_hours_str = fmt_int(saved_hours)
+    scratch_hours_str = fmt_int(scratch_compute_per_task.to(hour).magnitude)
+    finetune_hours_str = fmt_int(finetune_compute_per_task.to(hour).magnitude)
+    pretrain_hours_str = fmt_int(pretrain_compute.to(hour).magnitude)
     tasks_word_str = fmt_word(task_count)
     n_tasks_str = fmt(task_count, precision=0, commas=False)
     cost_per_label_usd_str = fmt_usd(cost_per_label.to(USD / count).magnitude, precision=0, commas=False)
@@ -3516,6 +3551,7 @@ class DataEchoingRoi:
     echo_time = echo.echoed_run_time
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(echo_factor_value == math.ceil(ratio_r_value), "The quiz asks for the smallest sufficient whole echo factor.")
     check(1.5 < ratio_r_value < 2.0, f"Expected the host about 1.8x slower than the accelerator, got {ratio_r_value:.2f}.")
     check(echo_factor_value >= ratio_r_value, "Prose: the echo factor exceeds the ratio, so the accelerator never waits.")
     check(echo_throughput == gpu_throughput, "Prose: echoed throughput reaches accelerator capacity.")
@@ -3717,13 +3753,8 @@ class CostBreakdown:
     medical_price = pricing.Labeling.MedicalHigh.rate.to("dollar").magnitude
     storage_low = pricing.Storage.S3StandardLowPerTbMonth.rate.to("USD/GB/month").magnitude
     storage_high = pricing.Storage.NvmeLowPerTbMonth.rate.to("USD/GB/month").magnitude
-    # Scenarios.ImageNetDataCostBreakdown: a $50K license, every training image
-    # labeled at the crowd rate, the archive kept 12 months in object storage, and
-    # a campaign of 30 runs. The dataset is paid for once; the accelerators are
-    # not. A published model is the survivor of hyperparameter sweeps, restarts,
-    # and ablations, so costing a single run understates compute by that factor;
-    # 30 is a deliberately conservative campaign size. Each run is 100 epochs on
-    # one H100 at the compute-bound rate of ResNetEpochOnH100.
+    # The campaign pays for data once and compute for each sweep, restart,
+    # and ablation at the compute-bound rate of ResNetEpochOnH100.
     bill = Scenarios.ImageNetDataCostBreakdown
     raw_data_cost = bill.acquisition.to(USD)
     label_count = bill.labels.to(count)  # every training image is labeled
@@ -3770,7 +3801,7 @@ class CostBreakdown:
     check(train_run_count == 30, f"Prose says costing a single run would understate compute roughly thirtyfold, got {train_run_count} runs.")
     check(
         train_compute_cost < 0.1 * label_cost,
-        f"Prose: even a 30-run campaign's compute stays far below labeling, got {train_compute_cost.to(USD).magnitude:.2f}.",
+        f"Prose: the whole campaign's compute stays far below labeling, got {train_compute_cost.to(USD).magnitude:.2f}.",
     )
     check(
         abs(label_cost.to(USD).magnitude - 1_281_167 * 0.05) < 0.01,
@@ -3989,8 +4020,7 @@ class DeduplicationAmortization:
     """Deduplication pipeline ROI: negative at 1 run, highly profitable at 50 runs."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Scenarios.MinHashPipelineAmortization: $50K of engineering, $5K of one-time
-    # MinHash compute, $10K saved per training run.
+    # Engineering and signature compute are paid once, savings recur per run.
     pipeline = Scenarios.MinHashPipelineAmortization
     cost_build = pipeline.build_cost.to(USD).magnitude  # $ engineering time
     cost_compute_once = pipeline.operating_cost.to(USD).magnitude  # $ one-time MinHash compute
@@ -4003,8 +4033,16 @@ class DeduplicationAmortization:
     rois = []
     for _r in runs:
         rois.append(pipeline.net_return(_r))
+    positive_runs = math.floor(cost_investment / savings_per_run) + 1
+    previous_runs = positive_runs - 1
+    previous_saved = previous_runs * savings_per_run
+    positive_saved = positive_runs * savings_per_run
+    previous_roi = pipeline.net_return(previous_runs)
+    positive_roi = pipeline.net_return(positive_runs)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(previous_roi < 0 < positive_roi, "ROI changes sign between adjacent runs.")
+    check(previous_saved == cost_build, "Ignoring signature compute makes the previous run count look sufficient.")
     check(rois[0] < 0, "Single-run ROI must be negative (investment not yet recovered).")
     check(rois[1] < 0 < rois[2], "Break-even must fall between 5 and 10 runs, as the table shows.")
     check(rois[3] > 5, "50-run ROI must be several times the investment.")
@@ -4015,6 +4053,17 @@ class DeduplicationAmortization:
     check(abs(rois[1]) <= 0.10, "Prose: five runs within ten percent of break-even")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    build_str = fmt_int(cost_build)
+    compute_once_str = fmt_int(cost_compute_once)
+    saving_str = fmt_int(savings_per_run)
+    investment_str = fmt_int(cost_investment)
+    previous_runs_str = fmt_int(previous_runs)
+    previous_word_str = MarkdownStr(fmt_word(previous_runs).capitalize())
+    positive_runs_str = fmt_int(positive_runs)
+    previous_saved_str = fmt_int(previous_saved)
+    positive_saved_str = fmt_int(positive_saved)
+    previous_roi_str = MarkdownStr(f"−{abs(previous_roi):.1%}")
+    positive_roi_str = MarkdownStr(f"{positive_roi:+.1%}")
     runs_1_str = fmt_int(runs[0])
     runs_5_str = fmt_int(runs[1])
     runs_10_str = fmt_int(runs[2])
@@ -4262,7 +4311,7 @@ Synthetic samples cost almost nothing to acquire, so generative models can look 
 ```{=latex}
 \vspace*{-20mm}
 ```
-![](images/svg/vol1_data_selection_margin_004.svg){width="100%" fig-alt="A single red line falls from 95 percent accuracy at generation 1 to 78 percent at generation 5, a 17-percentage-point decline."}
+![](images/svg/vol1_data_selection_margin_004.svg){width="100%" fig-alt="A single red line falls from `{python} FpFallacyCalc.synthetic_gen1_acc_pct_str` accuracy at generation 1 to `{python} FpFallacyCalc.synthetic_gen5_acc_pct_str` at `{python} FpFallacyCalc.last_generation_str`, a `{python} FpFallacyCalc.drop_points_str`-percentage-point decline."}
 
 *Illustrative model collapse: accuracy erodes with each recursive synthetic generation.*
 :::
@@ -4328,12 +4377,16 @@ class FpPitfallCalc:
     majority_class_acc_pct = 97
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    total_time = selection_time_bad + training_time
+    loss_time = total_time - full_training_time
+    training_saving = full_training_time - training_time
     selection_overhead_ratio_value = bad.overhead_ratio
     selection_overhead_good_fraction = good.selection_share
     rare_class_count = coverage.rare * count
     expected_rare_in_coreset = coverage.expected_kept * count
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(training_time < full_training_time, "Subset training alone saves time.")
     check(expected_rare_in_coreset < min_sample_threshold, "Random coreset should drop rare class below minimum threshold.")
     check(selection_time_bad > full_training_time, "Prose: scoring alone exceeds baseline")
     check(selection_time_good + training_time < full_training_time, "Prose: proxy plus subset beats baseline")
@@ -4341,6 +4394,12 @@ class FpPitfallCalc:
     check(expected_rare_in_coreset <= 0.75 * min_sample_threshold, "Prose: at least a quarter below the floor")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    subset_hours_str = fmt_int(training_time.to("hour").magnitude)
+    selection_hours_str = fmt_int(selection_time_bad.to("hour").magnitude)
+    baseline_hours_str = fmt_int(full_training_time.to("hour").magnitude)
+    total_hours_str = fmt_int(total_time.to("hour").magnitude)
+    loss_hours_str = fmt_int(loss_time.to("hour").magnitude)
+    saving_hours_str = fmt_int(training_saving.to("hour").magnitude)
     selection_time_bad_hours_str = fmt_time(selection_time_bad, 'hour', precision=0, commas=False, style='word')
     training_time_hours_str = fmt_time(
         training_time,
@@ -4399,7 +4458,7 @@ Textbook formulations of active learning assume an oracle that labels queries in
 
 **Fallacy**: *If a technique works on ImageNet, it will work on my dataset.*
 
-CIFAR-10 and ImageNet are redundant across canonical object classes. EL2N pruning removed half of CIFAR-10 without accuracy loss, and a self-supervised prototype metric removed `{python} FpFallacyCalc.prototype_cut_pct_str` of ImageNet without loss (@sec-data-selection-case-smaller-datasets-215e). Histopathology, satellite imagery, and industrial defect detection have heavy-tailed feature distributions in which safety-critical patterns appear in a few rare samples. A cut tuned on these benchmarks can remove the few examples that separate subtle pathologies. Geometric coreset algorithms also depend on embeddings, and a feature extractor pretrained on natural images may not resolve fine-grained domain distinctions. Teams should measure the redundancy of their own data and validate retention across critical slices before pruning.
+CIFAR-10 and ImageNet are redundant across canonical object classes. EL2N pruning removed `{python} FpFallacyCalc.el2n_share_str` of CIFAR-10 without accuracy loss, and a self-supervised prototype metric removed `{python} FpFallacyCalc.prototype_cut_pct_str` of ImageNet without loss (@sec-data-selection-case-smaller-datasets-215e). Histopathology, satellite imagery, and industrial defect detection have heavy-tailed feature distributions in which safety-critical patterns appear in a few rare samples. A cut tuned on these benchmarks can remove the few examples that separate subtle pathologies. Geometric coreset algorithms also depend on embeddings, and a feature extractor pretrained on natural images may not resolve fine-grained domain distinctions. Teams should measure the redundancy of their own data and validate retention across critical slices before pruning.
 
 :::
 
@@ -4442,6 +4501,49 @@ Data selection changes *what* the system learns from. @Sec-model-compression tur
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DATA SELECTION QUIZ
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: data_selection_quizzes.json (HTML self-checks).
+# │ Goal:    Test linear pacing and coverage feasibility.
+# │ Show:    Warmup work and the combined class minimum.
+# │ How:     Sum the pacing schedule and the disjoint coverage floors.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.quizzes import emit_quiz
+
+class DataSelectionQuiz:
+    """Examples specific to the data selection quizzes."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    warmup_epochs = 10  # scenario assumption: quiz premise
+    floor_a = 600  # scenario assumption: quiz premise
+    floor_b = 500  # scenario assumption: quiz premise
+    budget = 1_000  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    equivalent_epochs = (warmup_epochs + 1) / 2
+    warmup_share = equivalent_epochs / warmup_epochs
+    required = floor_a + floor_b
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(required > budget, "The disjoint floors exceed the coreset budget.")
+    check(abs(warmup_share - 0.5) < 0.1, "Warmup costs roughly half the full schedule.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    epochs_str = fmt_int(warmup_epochs)
+    equivalent_str = fmt(equivalent_epochs, precision=1)
+    warmup_pct_str = fmt_int(round(100 * warmup_share))
+    floor_a_str = fmt_int(floor_a)
+    floor_b_str = fmt_int(floor_b)
+    budget_str = fmt_int(budget)
+    required_str = fmt_int(required)
+
+emit_quiz("vol1/09_data_selection/data_selection_quizzes.json", globals())
+```
 
 ::: { .quiz-end }
 :::

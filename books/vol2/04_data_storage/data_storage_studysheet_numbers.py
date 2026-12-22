@@ -9,7 +9,7 @@ against the unrounded model value. All storage units are decimal (GB = 1e9 bytes
 import math
 from pathlib import Path
 
-from mlsysim import Hardware, Models, Systems
+from mlsysim import BYTES_FP16, BYTES_FP32, Hardware, Models, Systems
 from mlsysim.engine.scenarios import Scenarios as SC
 
 
@@ -66,6 +66,7 @@ def numbers() -> dict:
     drain = ckpt_gb / durable
     interval = ck.save_interval.to("s").magnitude
     pause_pct = round(write, 2) / interval * 100
+    n.update(halfbytes=c(BYTES_FP16.to("byte").magnitude), singlebytes=c(BYTES_FP32.to("byte").magnitude))
     n.update(params=c(params_b), bytesperparam=c(bpp), ckptgb=c(ckpt_gb), shardgb=fx(shard, 2),
              localbw=c(local), writes=fx(write, 2), durablebw=c(durable / 1000), drains=fx(drain, 2),
              intervalmin=c(interval / 60), intervals=c(interval), pausepct=fx(pause_pct, 2))

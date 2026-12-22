@@ -269,7 +269,7 @@ Across the principle sections beginning in @sec-responsible-ai-architecting-fair
 # │ How:     Percent ranges per technique/column; accuracy deltas become loss
 # │          magnitudes; the PGD-k training row reads as a multiplier.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_multiple_range, fmt_percent_range, fmt_word
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_multiple_range, fmt_percent_range, fmt_word
 
 class RaiOverheadTable:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -287,6 +287,10 @@ class RaiOverheadTable:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     attack_word_str = fmt_word(pgd.attack_passes)
     passes_word_str = fmt_word(passes)
+    attack_cap_str = MarkdownStr(attack_word_str.capitalize())
+    passes_str = fmt_int(passes)
+    attack_str = fmt_int(pgd.attack_passes)
+    update_str = fmt_int(pgd.update_passes)
     dp_accuracy_str = fmt_percent_range(
         abs(-1) / 100, abs(-20) / 100, precision=0, style="symbol", max_ratio=6
     )  # Responsible-AI technique overheads (accuracy, training, inference, ...
@@ -404,7 +408,7 @@ Computational costs and architectural constraints determine which controls a dep
 # │ How:     Load the per-group confusion counts
 # │          (Scenarios.LoanScreeningTwoGroups), derive each rate and gap.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_percent, fmt_pp, fmt_word
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math, fmt_percent, fmt_pp, fmt_word
 
 class FairnessWorkedExample:
     """All three fairness criteria on the 200-applicant loan scenario."""
@@ -430,22 +434,19 @@ class FairnessWorkedExample:
     tpr_gap = round(tpr_a, 2) - tpr_b  # 0.29 (from displayed TPRs)
     fpr_a = _S.fpr("A")  # 0.55
     fpr_b = _S.fpr("B")  # 0.20
+    a_qualified = _S.groups["A"]["tp"] + _S.groups["A"]["fn"]
+    b_qualified = _S.groups["B"]["tp"] + _S.groups["B"]["fn"]
+    a_defaults = a_total - a_qualified
+    b_defaults = b_total - b_qualified
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(a_total == b_total == 100, "Prose: each group has 100 applicants")
-    check((approval_a, approval_b) == (0.70, 0.40), "Prose: approval rates of 70 and 40 percent")
-    # The bullets type the repaid/defaulted split of each approved group.
-    check(
-        (_S.groups["A"]["tp"], _S.groups["A"]["fp"], _S.groups["B"]["tp"], _S.groups["B"]["fp"]) == (40, 30, 30, 10),
-        "Prose: A approved 40 repaid, 30 defaulted; B 30 repaid, 10 defaulted",
-    )
+    check(approval_a > approval_b and tpr_a > tpr_b, "Both gaps favor Group A")
     check(a_total == a_approved + a_rejected and b_total == b_approved + b_rejected, "Approved + rejected must equal each group's applicant total")
     check(
         abs(parity_gap - 0.30) < 0.005 and abs(tpr_gap - 0.29) < 0.005,
         f"Callout states a 0.30 parity gap and a 0.29 TPR gap favoring Group A; got {parity_gap:.3f} and {tpr_gap:.3f}",
     )
-    check((_S.groups["A"]["fn"], _S.groups["A"]["tn"]) == (5, 25), "Prose: group A rejected repayment and default counts")
-    check((_S.groups["B"]["fn"], _S.groups["B"]["tn"]) == (20, 40), "Prose: group B rejected repayment and default counts")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     approval_a_pct_str = fmt_percent(approval_a, precision=0, style="prose")
@@ -464,10 +465,55 @@ class FairnessWorkedExample:
     tpr_gap_str = fmt(tpr_gap, precision=2, commas=False)
     _approval_a = fmt(approval_a, precision=2, commas=False)
     _approval_b = fmt(approval_b, precision=2, commas=False)
-    _tpr_a = fmt(tpr_a, precision=2, commas=False)
-    _tpr_b = fmt(tpr_b, precision=2, commas=False)
+    tpr_a_str = fmt(tpr_a, precision=2, commas=False)
+    tpr_b_str = fmt(tpr_b, precision=2, commas=False)
     parity_gap_math = fmt_math(_approval_a + " - " + _approval_b + " = " + parity_gap_str)
-    tpr_gap_math = fmt_math(_tpr_a + " - " + _tpr_b + " = " + tpr_gap_str)
+    tpr_gap_math = fmt_math(tpr_a_str + " - " + tpr_b_str + " = " + tpr_gap_str)
+    a_qualified_str = fmt_int(a_qualified)
+    b_qualified_str = fmt_int(b_qualified)
+    tpr_working_math = MarkdownStr(rf"""\begin{{gather*}}
+\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \FirstComparedGroupLabel, \TrueOutcome = 1) = \frac{{{a_tp_str}}}{{{a_tp_str} + {_S.groups["A"]["fn"]:.0f}}} = \frac{{{a_tp_str}}}{{{a_qualified_str}}} \approx {tpr_a_str}
+\\
+\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \SecondComparedGroupLabel, \TrueOutcome = 1) = \frac{{{b_tp_str}}}{{{b_tp_str} + {b_fn_str}}} = \frac{{{b_tp_str}}}{{{b_qualified_str}}} = {tpr_b_str}
+\end{{gather*}}""")
+    fpr_working_math = MarkdownStr(rf"""\begin{{gather*}}
+\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \FirstComparedGroupLabel, \TrueOutcome = 0) = \frac{{{a_fp_str}}}{{{a_fp_str} + {a_tn_str}}} = \frac{{{a_fp_str}}}{{{a_defaults:.0f}}} \approx {fpr_a:.2f}
+\\
+\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \SecondComparedGroupLabel, \TrueOutcome = 0) = \frac{{{b_fp_str}}}{{{b_fp_str} + {b_tn_str}}} = \frac{{{b_fp_str}}}{{{b_defaults:.0f}}} = {fpr_b:.2f}
+\end{{gather*}}""")
+    _fence = "`" * 3
+    fairlearn_listing_str = MarkdownStr(f"""{_fence}{{.python}}
+import numpy as np
+from fairlearn.metrics import MetricFrame, selection_rate
+from sklearn.metrics import accuracy_score, precision_score
+
+def false_positive_rate(y_true, y_pred):
+    y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)
+    negatives = y_true == 0
+    if not negatives.any():
+        return float("nan")  # No observed negatives: rate is unmeasurable.
+    return ((y_pred == 1) & negatives).sum() / negatives.sum()
+
+# Loan approval model evaluation across demographic groups
+mf = MetricFrame(
+    metrics={{
+        "approval_rate": selection_rate,
+        "accuracy": accuracy_score,
+        "precision": precision_score,
+        "false_positive_rate": false_positive_rate,
+    }},
+    y_true=loan_repaid_actual,  # observed repayment outcome, not past approval
+    y_pred=loan_approvals_predicted,
+    sensitive_features=applicant_demographics["ethnicity"],
+)
+
+# NaN means a group lacks negative examples, not that its FPR is zero.
+# Display performance disparities across groups
+print("Loan Approval Performance by Group:")
+print(mf.by_group)
+# Hypothetical output on the running loan example:
+# approval_rate {_approval_a} for group A, {_approval_b} for group B
+{_fence}""")
     parity_gap_pp_attr_str = fmt_pp(parity_gap * 100, precision=0, style="prose", attributive=True)
     tpr_gap_pp_attr_str = fmt_pp(tpr_gap * 100, precision=0, style="prose", attributive=True)
     tpr_a_pct_str = fmt_percent(round(tpr_a, 2), precision=0, commas=False, style='prose')
@@ -575,11 +621,7 @@ The next calculation assumes that repayment labels are also known for rejected a
 **Calculating equality of opportunity (true positive rate [TPR])**:
 
 Among applicants who *would actually repay* ($\TrueOutcome=1$):
-\begin{gather*}
-\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \FirstComparedGroupLabel, \TrueOutcome = 1) = \frac{40}{40 + 5} = \frac{40}{45} \approx 0.89
-\\
-\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \SecondComparedGroupLabel, \TrueOutcome = 1) = \frac{30}{30 + 20} = \frac{30}{50} = 0.60
-\end{gather*}
+`{python} FairnessWorkedExample.tpr_working_math`
 
 **Disparity**: `{python} FairnessWorkedExample.tpr_gap_math` (`{python} FairnessWorkedExample.tpr_gap_pp_attr_str` gap in TPR)
 
@@ -588,11 +630,7 @@ The model violates equality of opportunity. Among qualified applicants who would
 **Calculating equalized odds (true positive rate [TPR] and false positive rate [FPR])**:
 
 The TPR values are calculated in the preceding step. For false positive rates among applicants who *would not repay* ($\TrueOutcome=0$):
-\begin{gather*}
-\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \FirstComparedGroupLabel, \TrueOutcome = 0) = \frac{30}{30 + 25} = \frac{30}{55} \approx 0.55
-\\
-\Pr(\BinaryClassifier(\ModelInput) = 1 \mid \ProtectedGroupMembership = \SecondComparedGroupLabel, \TrueOutcome = 0) = \frac{10}{10 + 40} = \frac{10}{50} = 0.20
-\end{gather*}
+`{python} FairnessWorkedExample.fpr_working_math`
 
 The model also has unequal false positive rates. It incorrectly approves `{python} FairnessWorkedExample.fpr_a_pct_str` of Group A applicants who will default, but only `{python} FairnessWorkedExample.fpr_b_pct_str` of Group B applicants who will default. The model is therefore more lenient with Group A applicants who will not repay.
 
@@ -612,12 +650,6 @@ $$
 \text{PPV}(\FirstComparedGroupLabel) = \frac{\Pr(\TrueOutcome=1, \BinaryClassifier(\ModelInput)=1 \mid \ProtectedGroupMembership=\FirstComparedGroupLabel)}{\Pr(\BinaryClassifier(\ModelInput)=1 \mid \ProtectedGroupMembership=\FirstComparedGroupLabel)} = \text{PPV}(\SecondComparedGroupLabel)
 $$
 
-Evaluating this condition on the loan-approval example yields the respective predictive values:
-\begin{align*}
-\text{PPV}(\FirstComparedGroupLabel) &= \frac{40}{70} = 0.571 \\
-\text{PPV}(\SecondComparedGroupLabel) &= \frac{30}{40} = 0.750
-\end{align*}
-
 ```{python}
 #| echo: false
 #| label: ppv-gap-calc
@@ -631,7 +663,7 @@ Evaluating this condition on the loan-approval example yields the respective pre
 # │ How: Load the predicted-positive counts (scenario), derive each PPV and the gap.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_math, fmt_percent, fmt_range
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_math, fmt_percent, fmt_range
 
 class PpvGap:
     """Positive predictive value gap between the two loan groups."""
@@ -653,9 +685,16 @@ class PpvGap:
     _ppv_a = fmt(ppv_a, precision=3, commas=False)
     _ppv_b = fmt(ppv_b, precision=3, commas=False)
     gap_math = fmt_math(_ppv_b + " - " + _ppv_a + " = " + gap_str)
+    ppv_working_math = MarkdownStr(rf"""\begin{{align*}}
+\text{{PPV}}(\FirstComparedGroupLabel) &= \frac{{{FairnessWorkedExample.a_tp_str}}}{{{FairnessWorkedExample.a_approved_str}}} = {_ppv_a} \\
+\text{{PPV}}(\SecondComparedGroupLabel) &= \frac{{{FairnessWorkedExample.b_tp_str}}}{{{FairnessWorkedExample.b_approved_str}}} = {_ppv_b}
+\end{{align*}}""")
     ppv_a_pct_str = fmt_percent(round(ppv_a, 2), precision=0, commas=False, style='prose')
     ppv_b_pct_str = fmt_percent(round(ppv_b, 2), precision=0, commas=False, style='prose')
 ```
+
+Evaluating this condition on the loan-approval example yields the respective predictive values:
+`{python} PpvGap.ppv_working_math`
 
 The positive predictive value gap is `{python} PpvGap.gap_math`. Group B's predicted positives are actually positive `{python} PpvGap.ppv_b_pct_str` of the time, while Group A's are only `{python} PpvGap.ppv_a_pct_str` accurate. This violates predictive parity\index{Predictive parity!equal positive predictive value} for hard decisions and reveals that the model is less reliable when predicting approval for Group A. Demonstrating score calibration itself would require comparing observed outcome frequencies with predicted probabilities within each group, using score bins with sufficient support. That check is essential in high-stakes decisions where people rely on predicted probabilities, because a miscalibrated model systematically over- or underpredicts risk for specific groups, misallocating resources and eroding trust.
 
@@ -682,35 +721,18 @@ Because the admissions conflict concerns hard decisions and the impossibility th
 
 The conflict persists as the classification threshold moves. In the synthetic two-group example of @fig-fairness-metric-disagreement, where the groups have unequal base rates, every threshold from 0.15 to 0.85 leaves at least one of demographic parity, equalized odds, and equal opportunity substantially violated. The exact pattern depends on the chosen score distributions. A threshold that reduces one measured gap need not minimize the others, so the policy must specify which criterion governs the decision and evaluate the remaining gaps.
 
-::: {#fig-fairness-metric-disagreement fig-env="figure" fig-pos="htb" fig-cap="**Fairness Metric Disagreement Across Thresholds**: Three fairness metrics on the [0, 1] scale—demographic parity (absolute selection-rate gap), equalized odds (average absolute odds difference, the mean of the absolute TPR and FPR gaps), and equal opportunity (absolute TPR gap)—computed on synthetic scores for two groups with differing base rates as the classification threshold varies over a nontrivial operating range. At every evaluated threshold, at least one metric is substantially violated, and different metrics dominate across different threshold ranges, illustrating practical trade-offs among selection-rate, error-rate, and opportunity criteria. Trivial always-positive or always-negative classifiers fall outside the evaluated range. The shaded region marks the largest of the three violations at each threshold." fig-alt="Line plot of demographic parity (solid), equalized odds via average absolute odds difference (dashed), and equal opportunity (dash-dot) violations against classification threshold from 0.15 to 0.85, all on the 0 to 1 scale. Demographic parity forms the upper boundary from 0.15 to about 0.59, equal opportunity forms the upper boundary above about 0.59, and equalized odds tracks below the outer envelope. A gray shaded area under the highest curve marks the largest violation at each threshold. A dotted horizontal line marks the lowest value of that envelope, an open circle at the left end labeled smallest worst-case gap sits on it, and a hatched band between zero and that line is labeled as a band the worst-case gap never falls into."}
-
 ```{python}
 #| echo: false
-#| warning: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ FAIRNESS METRIC DISAGREEMENT (FIGURE)
+# │ FAIRNESS METRIC CROSSOVER
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-fairness-metric-disagreement—Chouldechova-Kleinberg
-# │
-# │ Goal: Plot DP, Equalized Odds (AOD), Equal Opportunity vs threshold over a
-# │       nontrivial operating range, all on the shared [0, 1] scale.
-# │ Show: Three curves; threshold sweep; impossibility illustration.
-# │ How: Synthetic scores_a/b, labels_a/b; compute metrics per threshold;
-# │      book_style.setup_plot().
-# │ Provenance: Constructed two-group Beta score simulation (seeded n=5,000 per group,
-# │             expected base rates 0.66 and 0.27, realized ~0.67 and ~0.27,
-# │             Beta(3,2) vs Beta(2,3)) illustrating Chouldechova-Kleinberg
-# │             metric disagreement across thresholds.
+# │ Context: @fig-fairness-metric-disagreement
+# │ Goal:    Find the change in the largest disparity.
+# │ Show:    The interpolated threshold.
+# │ How:     Sweep the same scores used by the plot.
 # └─────────────────────────────────────────────────────────────────────────────
-# ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
-# │ Plot DP, Equalized Odds (AOD), Equal Opportunity vs threshold; show no
 import numpy as np
-import matplotlib.pyplot as plt
-from binder.tools.figures import style as book_style
 
-fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.6, 3.7))
-
-# ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
 np.random.seed(42)
 n_per_group = 5000
 
@@ -728,7 +750,6 @@ dp_diff = []
 eo_diff = []
 eqopp_diff = []
 
-# ┌── 3. RENDER ────────────────────────────────────────────────────────────────
 for t in thresholds:
     pred_a = (scores_a >= t).astype(int)
     pred_b = (scores_b >= t).astype(int)
@@ -758,11 +779,55 @@ eo_arr = np.array(eo_diff)
 eqopp_arr = np.array(eqopp_diff)
 max_violation = np.maximum(np.maximum(dp_arr, eo_arr), eqopp_arr)
 
-# Threshold where equal opportunity overtakes demographic parity (fig-alt cites it;
-# registry pin keeps the alt text in step): linear interpolation at the sign change.
+# Interpolate where equal opportunity overtakes demographic parity.
 _j = int(np.where(np.diff(np.sign(dp_arr - eqopp_arr)))[0][0])
 _d0, _d1 = dp_arr[_j] - eqopp_arr[_j], dp_arr[_j + 1] - eqopp_arr[_j + 1]
 dp_eqopp_crossover = float(thresholds[_j] + (thresholds[_j + 1] - thresholds[_j]) * _d0 / (_d0 - _d1))
+
+class FairnessCrossover:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    threshold = dp_eqopp_crossover
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    parity_first = dp_arr[0] > eqopp_arr[0]
+    opportunity_last = eqopp_arr[-1] > dp_arr[-1]
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(parity_first and opportunity_last, "Equal opportunity overtakes demographic parity")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    threshold_str = fmt(threshold, precision=2)
+```
+
+::: {#fig-fairness-metric-disagreement fig-env="figure" fig-pos="htb" fig-cap="**Fairness Metric Disagreement Across Thresholds**: Three fairness metrics on the [0, 1] scale—demographic parity (absolute selection-rate gap), equalized odds (average absolute odds difference, the mean of the absolute TPR and FPR gaps), and equal opportunity (absolute TPR gap)—computed on synthetic scores for two groups with differing base rates as the classification threshold varies over a nontrivial operating range. At every evaluated threshold, at least one metric is substantially violated, and different metrics dominate across different threshold ranges, illustrating practical trade-offs among selection-rate, error-rate, and opportunity criteria. Trivial always-positive or always-negative classifiers fall outside the evaluated range. The shaded region marks the largest of the three violations at each threshold." fig-alt="Line plot of demographic parity (solid), equalized odds via average absolute odds difference (dashed), and equal opportunity (dash-dot) violations against classification threshold from 0.15 to 0.85, all on the 0 to 1 scale. Demographic parity forms the upper boundary from 0.15 to about `{python} FairnessCrossover.threshold_str`, equal opportunity forms the upper boundary above about `{python} FairnessCrossover.threshold_str`, and equalized odds tracks below the outer envelope. A gray shaded area under the highest curve marks the largest violation at each threshold. A dotted horizontal line marks the lowest value of that envelope, an open circle at the left end labeled smallest worst-case gap sits on it, and a hatched band between zero and that line is labeled as a band the worst-case gap never falls into."}
+
+```{python}
+#| echo: false
+#| warning: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ FAIRNESS METRIC DISAGREEMENT (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-fairness-metric-disagreement—Chouldechova-Kleinberg
+# │
+# │ Goal: Plot DP, Equalized Odds (AOD), Equal Opportunity vs threshold over a
+# │       nontrivial operating range, all on the shared [0, 1] scale.
+# │ Show: Three curves; threshold sweep; impossibility illustration.
+# │ How: Synthetic scores_a/b, labels_a/b; compute metrics per threshold;
+# │      book_style.setup_plot().
+# │ Provenance: Constructed two-group Beta score simulation (seeded n=5,000 per group,
+# │             expected base rates 0.66 and 0.27, realized ~0.67 and ~0.27,
+# │             Beta(3,2) vs Beta(2,3)) illustrating Chouldechova-Kleinberg
+# │             metric disagreement across thresholds.
+# └─────────────────────────────────────────────────────────────────────────────
+# ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
+# │ Plot DP, Equalized Odds (AOD), Equal Opportunity vs threshold; show no
+import numpy as np
+import matplotlib.pyplot as plt
+from binder.tools.figures import style as book_style
+
+fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.6, 3.7))
+
+# ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
 
 # Worst-case violation envelope: the largest of the three gaps at each threshold
 v_min = float(max_violation.min())
@@ -885,7 +950,7 @@ Causal conclusions require assumptions that observational data\index{Counterfact
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 import math
-from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_percent
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math, fmt_percent
 
 class FairnessZTest:
     """Two-proportion z-test for the loan-example approval-rate gap."""
@@ -907,6 +972,10 @@ class FairnessZTest:
     n_small = _T.small_n_per_group  # 10 per group
     small_total = 2 * n_small
     z_small = _T.z_at(n_small)  # 1.35
+    pooled_n = n_a + n_b
+    complement = 1 - p_pooled
+    inverse_sizes = 1 / n_a + 1 / n_b
+    pooled_se = math.sqrt(p_pooled * complement * inverse_sizes)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     unpooled_se = math.sqrt(p_a * (1 - p_a) / n_a + p_b * (1 - p_b) / n_b)
@@ -916,13 +985,10 @@ class FairnessZTest:
     check(abs(ci_low - 0.17) < 0.005 and abs(ci_high - 0.43) < 0.005, "Prose: the interval runs from 0.17 to 0.43")
     check(z > z_critical, "z must exceed the critical value to reject H0")
     check(z_small < z_critical, "the same gap on the small sample must not reach the critical value")
-    check(n_a == n_b == 100, "Prose: 100 per group")
-    check(p_a == 0.70, "Prose: First group approval 0.70")
-    check(p_b == 0.40, "Prose: Second group approval 0.40")
-    check(math.isclose(z_critical, 1.9599639845400534), "Prose: 95 percent critical value 1.96")
-    check(_T.significance == 0.05 and math.isclose(gap, 0.30), "Prose: 5 percent significance and a 30-point gap")
+    check(n_a == n_b, "The example assumes equal sample sizes")
+    check(_T.significance == 0.05, "The example uses a five percent significance level")
     check(math.erfc(abs(z) / math.sqrt(2)) < tail_bound == 0.001, "Prose: two-sided p below 0.001")
-    check(small_total == 20, "Prose: 20 applications in the small example")
+    check(n_small < n_a, "The comparison reduces the sample size")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     small_total_str = fmt_int(small_total)
@@ -942,6 +1008,14 @@ class FairnessZTest:
     n_small_str = fmt(n_small, precision=0, commas=False)
     z_small_str = fmt(z_small, precision=2, commas=False)
     z_small_math = fmt_math(r"\ProportionTestStatistic = " + z_small_str)
+    rate_a_str = fmt(p_a, precision=2)
+    rate_b_str = fmt(p_b, precision=2)
+    critical_str = fmt(z_critical, precision=2)
+    pooled_str = fmt(p_pooled, precision=2)
+    pooled_test_math = MarkdownStr(rf"""\begin{{align*}}
+\PooledSampleApprovalRate &= \frac{{{n_a:.0f}({rate_a_str}) + {n_b:.0f}({rate_b_str})}}{{{pooled_n:.0f}}} = {pooled_str} \\
+\ProportionTestStatistic &= \frac{{{rate_a_str} - {rate_b_str}}}{{\sqrt{{{pooled_str}({complement:.2f})({inverse_sizes:.2f})}}}} = \frac{{{gap_str}}}{{{pooled_se:.4f}}} = {z_str}
+\end{{align*}}""")
 ```
 
 Even before a team models causal pathways, monitoring realized disparities in production faces a statistical challenge: a `{python} FairnessZTest.gap_points_str`-point approval gap observed on `{python} FairnessZTest.small_total_str` loan applications could be sampling noise, and a single-axis audit that checks race and gender separately can report high accuracy on both while masking severe errors where those attributes intersect. Turning a fairness criterion into evidence a launch authority can act on requires a point metric with a denominator and a confidence interval, coverage of the intersections where errors concentrate, and a governed choice of the criterion the deployment will be judged against.
@@ -1033,10 +1107,7 @@ $$
 where $\FirstGroupSampleApprovalRate$ and $\SecondGroupSampleApprovalRate$ are the sample approval rates, $\PooledSampleApprovalRate= \frac{\FirstGroupSampleSize\FirstGroupSampleApprovalRate+ \SecondGroupSampleSize\SecondGroupSampleApprovalRate}{\FirstGroupSampleSize+ \SecondGroupSampleSize}$ is the pooled proportion, and $\FirstGroupSampleSize$, $\SecondGroupSampleSize$ are sample sizes.
 
 For the loan example with `{python} FairnessZTest.sample_size_math`, `{python} FairnessZTest.rate_a_math`, `{python} FairnessZTest.rate_b_math`:
-\begin{align*}
-\PooledSampleApprovalRate &= \frac{100(0.70) + 100(0.40)}{200} = 0.55 \\
-\ProportionTestStatistic &= \frac{0.70 - 0.40}{\sqrt{0.55(0.45)(0.02)}} = \frac{0.30}{0.0704} = 4.26
-\end{align*}
+`{python} FairnessZTest.pooled_test_math`
 
 With `{python} FairnessZTest.z_math` (far exceeding critical value `{python} FairnessZTest.critical_math`, the value the statistic exceeds in magnitude only `{python} FairnessZTest.significance_pct_str` of the time when the null hypothesis holds), the test rejects $\StatisticalHypothesis_0$ and concludes the demographic parity violation is statistically significant at `{python} FairnessZTest.bound_math`, where the p-value $\ObservedSignificanceLevel$ is the probability of a gap at least this large under $\StatisticalHypothesis_0$. A confidence interval reports the same evidence as a range of plausible gaps, the observed gap plus or minus the critical value times the gap's standard error, and it narrows only with the square root of the group sample sizes. For the loan example, the `{python} FairnessZTest.confidence_pct_str` interval on the `{python} FairnessZTest.gap_str` gap runs from `{python} FairnessZTest.ci_low_str` to `{python} FairnessZTest.ci_high_str`, whereas the same rates on `{python} FairnessZTest.n_small_str` applicants per group give only `{python} FairnessZTest.z_small_math`, below the critical value. A test of equal opportunity compares true positive rates across groups among applicants with $\TrueOutcome=1$. Equalized odds also requires comparing false positive rates among applicants with $\TrueOutcome=0$.
 
@@ -1128,6 +1199,7 @@ class GenderShadesReaudit:
     _controls = [r for r in rows if not r["target"]]
     _drops = {(r["company"], r["subgroup"]): r["error_may2017_pct"] - r["error_aug2018_pct"] for r in rows if r["error_may2017_pct"] is not None}
     _others = [r["error_aug2018_pct"] for r in _controls if r["subgroup"] != "darker female"]
+    other_max = round(max(_others))
     _source = viz.load_series("vol2/16_responsible_ai/data/gender_shades_audit.csv").provenance["source"]
     _by_company = [
         (_drops[c, "darker female"], _drops[c, "darker male"], _drops[c, "lighter female"], _drops[c, "lighter male"])
@@ -1157,7 +1229,6 @@ class GenderShadesReaudit:
     check(round(kairos_after, 1) == 22.5, "Prose: kairos_after 22.5")
     check(round(_err(rows, "Face++", "darker male", "may2017"), 1) == 0.7, "Prose: Face++ darker men may2017 0.7")
     check(round(_err(rows, "Face++", "darker male", "aug2018"), 1) == 1.3, "Prose: Face++ darker men aug2018 1.3")
-    check(round(max(_others)) == 7, "Prose: control subgroup maximum about seven")
     check(
         sum(r["error_aug2018_pct"] < 1 and r["error_aug2018_pct"] < r["error_may2017_pct"] for r in _other_pairs) > len(_other_pairs) / 2,
         "Prose: majority of other paired errors fall to less than one percent",
@@ -1168,11 +1239,12 @@ class GenderShadesReaudit:
     facepp_before_str, facepp_after_str = fmt(facepp_before, precision=1), fmt(facepp_after, precision=1)
     msft_before_str, msft_after_str = fmt(msft_before, precision=1), fmt(msft_after, precision=1)
     amazon_after_str, kairos_after_str = fmt(amazon_after, precision=1), fmt(kairos_after, precision=1)
+    other_max_str = fmt(other_max, precision=0)
 ```
 
 Errors fell after the disparity was published, although the evidence shows an association rather than a controlled effect. In August 2018, about six months after the Gender Shades results were published, @raji2019 repeated the audit on the same benchmark. Each of the three companies that had been named had reduced its error on darker-skinned women: IBM from `{python} GenderShadesReaudit.ibm_before_str` to `{python} GenderShadesReaudit.ibm_after_str` percent, Face++ from `{python} GenderShadesReaudit.facepp_before_str` to `{python} GenderShadesReaudit.facepp_after_str`, and Microsoft from `{python} GenderShadesReaudit.msft_before_str` to `{python} GenderShadesReaudit.msft_after_str` (@fig-gender-shades-audit). Two systems the original audit had not named, from Amazon and Kairos, measured for the first time in 2018, misclassified `{python} GenderShadesReaudit.amazon_after_str` and `{python} GenderShadesReaudit.kairos_after_str` percent of darker-skinned women, comparable to the named systems' 2017 levels. The result still suggests that a specific, published intersectional audit can act as an operational lever as well as a measurement.
 
-::: {#fig-gender-shades-audit fig-env="figure" fig-pos="htb" fig-cap="**Audit and Re-audit**: Gender-classification error by skin-type and gender subgroup on the Pilot Parliaments Benchmark, for the three systems named in the 2018 Gender Shades audit (measured in spring 2017, red) and in an August 2018 re-audit (blue), and for two systems first measured in the re-audit (blue only). Errors fell most for the darker-skinned women the audit had highlighted. Data from @buolamwini2018gender (Table 4) and @raji2019 (Table 1)." fig-alt="Dumbbell chart with five company groups of four subgroup rows each, error rate from 0 to about 35 percent. For IBM, Face++, and Microsoft, red dots mark 2017 errors and blue dots 2018 errors joined by gray bars: darker-skinned women fall from 34.7 to 17.0 percent for IBM, 34.5 to 4.1 for Face++, and 20.8 to 1.5 for Microsoft, and most other subgroups fall to near zero, although Face++ error for darker-skinned men rises from 0.7 to 1.3 percent. Amazon and Kairos show only 2018 values, with darker-skinned women at 31.4 and 22.5 percent and other subgroups at up to about 7 percent."}
+::: {#fig-gender-shades-audit fig-env="figure" fig-pos="htb" fig-cap="**Audit and Re-audit**: Gender-classification error by skin-type and gender subgroup on the Pilot Parliaments Benchmark, for the three systems named in the 2018 Gender Shades audit (measured in spring 2017, red) and in an August 2018 re-audit (blue), and for two systems first measured in the re-audit (blue only). Errors fell most for the darker-skinned women the audit had highlighted. Data from @buolamwini2018gender (Table 4) and @raji2019 (Table 1)." fig-alt="Dumbbell chart with five company groups of four subgroup rows each, error rate from 0 to about 35 percent. For IBM, Face++, and Microsoft, red dots mark 2017 errors and blue dots 2018 errors joined by gray bars: darker-skinned women fall from 34.7 to 17.0 percent for IBM, 34.5 to 4.1 for Face++, and 20.8 to 1.5 for Microsoft, and most other subgroups fall to near zero, although Face++ error for darker-skinned men rises from 0.7 to 1.3 percent. Amazon and Kairos show only 2018 values, with darker-skinned women at 31.4 and 22.5 percent and other subgroups at up to about `{python} GenderShadesReaudit.other_max_str` percent."}
 
 ```{python}
 #| echo: false
@@ -1473,6 +1545,7 @@ class FairnessTaxAnalysis:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     flipped_share_b = (group_a_approval_pct - group_b_approval_unconstrained_pct) / 100.0
     flipped_slice_repay_rate = 1.0 - flipped_slice_default_rate
+    group_b_parity = group_b_approval_unconstrained_pct + 100 * flipped_share_b
     # Flipping a slice with true default rate d from Reject (acc=d) to Approve (acc=1-d)
     # shifts group accuracy by (1 - d) - d = 1 - 2d.
     delta_acc_b_pp = flipped_share_b * (1.0 - 2.0 * flipped_slice_default_rate) * 100.0
@@ -1491,10 +1564,10 @@ class FairnessTaxAnalysis:
     )
     check(abs(acc_constrained - _S.constrained_accuracy) < 1e-9, "Derived parity accuracy must match scenario")
     check(abs(fairness_tax - 4.0) < 0.01, f"Expected 4.0 pp fairness tax, got {fairness_tax}")
-    check(round(group_a_approval_pct) == 80, "Prose: group_a_approval_pct 80 percent")
-    check(round(group_b_approval_unconstrained_pct) == 60, "Prose: group_b_approval_unconstrained_pct 60 percent")
-    check(round(acc_baseline) == 85, "Prose: acc_baseline 85 percent")
-    check(round(acc_constrained) == 81, "Prose: acc_constrained 81 percent")
+    check(round(group_a_approval_pct) == 80, "responsible_ai_fairness_tax.svg draws group_a_approval_pct 80 percent")
+    check(round(group_b_approval_unconstrained_pct) == 60, "responsible_ai_fairness_tax.svg draws group_b_approval_unconstrained_pct 60 percent")
+    check(round(acc_baseline) == 85, "responsible_ai_fairness_tax.svg draws acc_baseline 85 percent")
+    check(round(acc_constrained) == 81, "responsible_ai_fairness_tax.svg draws acc_constrained 81 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     acc_unconstrained_pct_str = fmt_percent(round(acc_baseline) / 100, precision=0, commas=False, style='prose')
@@ -1513,11 +1586,14 @@ class FairnessTaxAnalysis:
     flipped_share_b_pct_str = fmt_percent(flipped_share_b, precision=0, commas=False, style='prose')
     flipped_slice_default_pct_str = fmt_percent(flipped_slice_default_rate, precision=0, commas=False, style='prose')
     flipped_slice_repay_pct_str = fmt_percent(flipped_slice_repay_rate, precision=0, commas=False, style='prose')
+    group_b_initial_str = fmt_int(group_b_approval_unconstrained_pct)
+    group_b_parity_str = fmt_percent(group_b_parity / 100, precision=0, style="prose")
+    baseline_str = fmt_int(acc_baseline)
     delta_acc_b_drop_pp_str = fmt_pp(abs(delta_acc_b_pp), precision=0, commas=False)
 ```
 
 ::: {.column-margin}
-![](images/svg/responsible_ai_fairness_tax.svg){width="100%" fig-alt="Two slope panels separated by a thin rule and drawn at the same scale, comparing a base policy with a parity policy. Top panel, labeled approval: a thin light-gray line labeled A stays flat at 80 percent while a heavy dark line labeled B rises from 60 to 80 percent. Bottom panel, labeled acc.: a dark line falls from 85 to 81 percent."}
+![](images/svg/responsible_ai_fairness_tax.svg){width="100%" fig-alt="Two slope panels separated by a thin rule and drawn at the same scale, comparing a base policy with a parity policy. Top panel, labeled approval: a thin light-gray line labeled A stays flat at `{python} FairnessTaxAnalysis.group_a_approval_pct_str` while a heavy dark line labeled B rises from `{python} FairnessTaxAnalysis.group_b_initial_str` to `{python} FairnessTaxAnalysis.group_b_parity_str`. Bottom panel, labeled acc.: a dark line falls from `{python} FairnessTaxAnalysis.baseline_str` to `{python} FairnessTaxAnalysis.acc_parity_pct_str`."}
 
 *Lifting Group B's approval rate to parity costs `{python} FairnessTaxAnalysis.fairness_tax_points_str` points of accuracy.*
 :::
@@ -1631,9 +1707,60 @@ class EqualOpportunityThreshold:
 
 :::
 
-A separate illustrative loan scenario partitions applicants into Subgroup A (higher score distribution, blue band) and Subgroup B (lower score distribution, amber band), and the summary panels of @fig-fairness-example contrast two operating regimes. Applying a single global threshold ($\ClassificationThreshold = 0.75$) approves qualified applicants in Subgroup B at only 25 percent TPR compared to 75 percent for Subgroup A, a threefold opportunity disparity. Conversely, shifting to group-adapted thresholds ($\FirstGroupClassificationThreshold= 0.75$ for Subgroup A and $\SecondGroupClassificationThreshold= 0.45$ for Subgroup B) equalizes true positive rates at 75 percent. That policy requires the authorized decision component to access the relevant group attribute and log the governing threshold. Neither the attribute lookup nor the policy decision must run on the client, but the system must preserve evidence explaining why identical scores receive different decisions.
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SUBGROUP APPROVAL THRESHOLDS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-fairness-example
+# │ Goal:    Compare uniform and adapted cutoffs.
+# │ Show:    Qualified approval rates for each subgroup.
+# │ How:     Count scores meeting each cutoff.
+# └─────────────────────────────────────────────────────────────────────────────
+# Illustrative applicant scores (four qualified and four default per subgroup)
+subgroup_a_def = [0.20, 0.52, 0.59, 0.66]
+subgroup_a_qual = [0.72, 0.78, 0.84, 0.94]
+subgroup_b_def = [0.06, 0.13, 0.20, 0.44]
+subgroup_b_qual = [0.36, 0.50, 0.62, 0.89]
 
-::: {#fig-fairness-example fig-env="figure" fig-pos="htb" fig-cap="**Threshold-Dependent Fairness**: Lowering Subgroup B's cutoff from 0.75 to 0.45 equalizes true positive rates at 75 percent across both subgroups without altering the underlying model scores. Doing so assigns different decisions to identical scores between 0.45 and 0.75, introduces serving-time policy complexity, and requires authorized access to the group attribute at inference time." fig-alt="Two stacked panels, each with a blue band for Subgroup A and an amber band for Subgroup B holding plus markers for qualified applicants and open circles for defaults along a 0 to 1 score axis, with the approval region at or above each threshold shaded darker. Panel a draws one dashed threshold at 0.75 across both bands and lists TPR 75 percent for Subgroup A and 25 percent for Subgroup B. Panel b draws a threshold at 0.75 in the Subgroup A band and at 0.45 in the Subgroup B band and lists TPR 75 percent for both."}
+gamma_cls = 0.75  # uniform threshold
+theta_a = 0.75  # group-adapted threshold, Subgroup A
+theta_b = 0.45  # group-adapted threshold, Subgroup B
+
+def qualified_percent(scores, cutoff):
+    return 100 * sum(score >= cutoff for score in scores) / len(scores)
+
+class SubgroupThresholds:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    uniform = gamma_cls
+    adapted_a, adapted_b = theta_a, theta_b
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    uniform_a = qualified_percent(subgroup_a_qual, uniform)
+    uniform_b = qualified_percent(subgroup_b_qual, uniform)
+    parity_a = qualified_percent(subgroup_a_qual, adapted_a)
+    parity_b = qualified_percent(subgroup_b_qual, adapted_b)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(uniform_a == 3 * uniform_b > 0, "Uniform thresholds give a threefold disparity")
+    check(parity_a == parity_b == uniform_a, "Adaptation matches the original Group A rate")
+    check(uniform == adapted_a > adapted_b, "Only the Group B cutoff falls")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    uniform_str = fmt(uniform, precision=2)
+    adapted_a_str = fmt(adapted_a, precision=2)
+    adapted_b_str = fmt(adapted_b, precision=2)
+    uniform_a_str = fmt_int(uniform_a)
+    uniform_b_str = fmt_int(uniform_b)
+    parity_str = fmt_int(parity_a)
+    uniform_math = fmt_math(rf"\ClassificationThreshold = {uniform_str}")
+    adapted_a_math = fmt_math(rf"\FirstGroupClassificationThreshold= {adapted_a_str}")
+    adapted_b_math = fmt_math(rf"\SecondGroupClassificationThreshold= {adapted_b_str}")
+```
+
+A separate illustrative loan scenario partitions applicants into Subgroup A (higher score distribution, blue band) and Subgroup B (lower score distribution, amber band), and the summary panels of @fig-fairness-example contrast two operating regimes. Applying a single global threshold (`{python} SubgroupThresholds.uniform_math`) approves qualified applicants in Subgroup B at only `{python} SubgroupThresholds.uniform_b_str` percent TPR compared to `{python} SubgroupThresholds.uniform_a_str` percent for Subgroup A, a threefold opportunity disparity. Conversely, shifting to group-adapted thresholds (`{python} SubgroupThresholds.adapted_a_math` for Subgroup A and `{python} SubgroupThresholds.adapted_b_math` for Subgroup B) equalizes true positive rates at `{python} SubgroupThresholds.parity_str` percent. That policy requires the authorized decision component to access the relevant group attribute and log the governing threshold. Neither the attribute lookup nor the policy decision must run on the client, but the system must preserve evidence explaining why identical scores receive different decisions.
+
+::: {#fig-fairness-example fig-env="figure" fig-pos="htb" fig-cap="**Threshold-Dependent Fairness**: Lowering Subgroup B's cutoff from `{python} SubgroupThresholds.uniform_str` to `{python} SubgroupThresholds.adapted_b_str` equalizes true positive rates at `{python} SubgroupThresholds.parity_str` percent across both subgroups without altering the underlying model scores. Doing so assigns different decisions to identical scores between `{python} SubgroupThresholds.adapted_b_str` and `{python} SubgroupThresholds.uniform_str`, introduces serving-time policy complexity, and requires authorized access to the group attribute at inference time." fig-alt="Two stacked panels, each with a blue band for Subgroup A and an amber band for Subgroup B holding plus markers for qualified applicants and open circles for defaults along a 0 to 1 score axis, with the approval region at or above each threshold shaded darker. Panel a draws one dashed threshold at `{python} SubgroupThresholds.uniform_str` across both bands and lists TPR `{python} SubgroupThresholds.uniform_a_str` percent for Subgroup A and `{python} SubgroupThresholds.uniform_b_str` percent for Subgroup B. Panel b draws a threshold at `{python} SubgroupThresholds.adapted_a_str` in the Subgroup A band and at `{python} SubgroupThresholds.adapted_b_str` in the Subgroup B band and lists TPR `{python} SubgroupThresholds.parity_str` percent for both."}
 ```{python}
 #| echo: false
 #| warning: false
@@ -1666,16 +1793,6 @@ COLORS = book_style.COLORS
 
 c_dark = COLORS['primary']
 c_sec = COLORS['secondary']
-
-# Illustrative applicant scores (four qualified and four default per subgroup)
-subgroup_a_def = [0.20, 0.52, 0.59, 0.66]
-subgroup_a_qual = [0.72, 0.78, 0.84, 0.94]
-subgroup_b_def = [0.06, 0.13, 0.20, 0.44]
-subgroup_b_qual = [0.36, 0.50, 0.62, 0.89]
-
-gamma_cls = 0.75  # uniform threshold
-theta_a = 0.75  # group-adapted threshold, Subgroup A
-theta_b = 0.45  # group-adapted threshold, Subgroup B
 
 y_a, y_b = 1.0, 0.0
 half = 0.33
@@ -1814,38 +1931,7 @@ Offline and CI-stage audits are the first place these metrics run, and open-sour
 
 ::: {#lst-bias-detection lst-cap="**Bias Detection with Fairlearn**: Illustrative audit excerpt for evaluating a loan-approval model across demographic groups. The excerpt assumes aligned arrays of observed outcomes, predictions, and demographic labels."}
 
-```{.python}
-import numpy as np
-from fairlearn.metrics import MetricFrame, selection_rate
-from sklearn.metrics import accuracy_score, precision_score
-
-def false_positive_rate(y_true, y_pred):
-    y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)
-    negatives = y_true == 0
-    if not negatives.any():
-        return float("nan")  # No observed negatives: rate is unmeasurable.
-    return ((y_pred == 1) & negatives).sum() / negatives.sum()
-
-# Loan approval model evaluation across demographic groups
-mf = MetricFrame(
-    metrics={
-        "approval_rate": selection_rate,
-        "accuracy": accuracy_score,
-        "precision": precision_score,
-        "false_positive_rate": false_positive_rate,
-    },
-    y_true=loan_repaid_actual,  # observed repayment outcome, not past approval
-    y_pred=loan_approvals_predicted,
-    sensitive_features=applicant_demographics["ethnicity"],
-)
-
-# NaN means a group lacks negative examples, not that its FPR is zero.
-# Display performance disparities across groups
-print("Loan Approval Performance by Group:")
-print(mf.by_group)
-# Hypothetical output on the running loan example:
-# approval_rate 0.70 for group A, 0.40 for group B
-```
+`{python} FairnessWorkedExample.fairlearn_listing_str`
 
 :::
 
@@ -1975,9 +2061,12 @@ class MonitoringScale:
     alerts = _S.false_alerts_per_interval  # 7.5/day
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(false_alarm_rate == 0.05, "Prose: 5 percent false-alarm rate")
+    check(false_alarm_rate == 0.05, "responsible_ai_monitoring_scale.svg draws 5 percent false-alarm rate")
     check(events < inferences, "Sampling must reduce the logged volume")
-    check(metrics == 150 and abs(alerts - 7.5) < 1e-9, f"Prose tracks 150 metrics with 7.5 spurious alerts a day; got {metrics} and {alerts}")
+    check(
+        metrics == 150 and abs(alerts - 7.5) < 1e-9,
+        "responsible_ai_monitoring_scale.svg draws 150 metrics and seven and a half false alerts per interval",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     qps_str = fmt(qps, precision=0)
@@ -1996,7 +2085,7 @@ class MonitoringScale:
 ```{=latex}
 \vspace*{-5mm}
 ```
-![](images/svg/responsible_ai_monitoring_scale.svg){width="100%" fig-alt="A grid of 150 small gray squares labeled 150 metrics times 5 percent. Seven and a half squares are red, labeled about 7.5 false alerts per interval."}
+![](images/svg/responsible_ai_monitoring_scale.svg){width="100%" fig-alt="A grid of `{python} MonitoringScale.metrics_str` small gray squares labeled `{python} MonitoringScale.metrics_str` metrics times `{python} MonitoringScale.false_alarm_pct_str`. Seven and a half squares are red, labeled about `{python} MonitoringScale.alerts_str` false alerts per interval."}
 
 *At a `{python} MonitoringScale.false_alarm_pct_str` false-alarm rate, `{python} MonitoringScale.metrics_str` metrics raise about `{python} MonitoringScale.alerts_str` spurious alerts per interval.*
 :::
@@ -2136,6 +2225,8 @@ class UnlearningCostAnalysis:
     full_time_days = _S.planning_days
     sisa_cost_m = _S.shard_cost.to(USD).magnitude / MILLION
     sisa_time_hr = _S.shard_time.to(hour).magnitude
+    shard_dollars = sisa_cost_m * MILLION
+    shard_thousands = shard_dollars / 1000
     shard_fraction = _S.shard_share
     cost_ratio = full_cost_m / sisa_cost_m
     single_fp16_weights = model.size_in_bytes("fp16")
@@ -2152,12 +2243,12 @@ class UnlearningCostAnalysis:
     check(abs(full_tokens.to("count").magnitude - 300 * BILLION) < 0.5, "Expected 300B corpus tokens")
     check(abs(shard_tokens.to("count").magnitude - 3 * BILLION) < 0.5, "Expected 3B tokens per shard")
     check(abs(shard_fraction - 0.01) < 1e-9, "Expected 1 percent shard share")
-    check(abs(cost_ratio - 100) < 1e-6, "Expected 100-fold retraining cost ratio")
+    check(abs(cost_ratio - 100) < 1e-6, "The cost ladder describes about a hundredfold savings")
     check(20 < full_time_days < 60, f"Full retrain should take about a month, got {full_time_days:.1f} days")
     check(abs(single_fp16_weights.to(GB).magnitude - 350.0) < 1.0, "Unexpected FP16 checkpoint size")
     check(abs(sisa_fp16_weights.to(TB).magnitude - 35.0) < 0.1, "Unexpected 100-shard FP16 weight footprint")
-    check(abs(full_cost_m - 4.6) < 0.05, "Prose: full run 4.6 million dollars")
-    check(abs(sisa_cost_m - 0.046) < 0.0000005, "Prose: shard cost 46 thousand dollars")
+    check(abs(full_cost_m - 4.6) < 0.05, "responsible_ai_unlearning_cost_ladder.svg draws full run 4.6 million dollars")
+    check(abs(sisa_cost_m - 0.046) < 0.0000005, "responsible_ai_unlearning_cost_ladder.svg draws shard cost 46 thousand dollars")
     check(1 - (1 - 1 / n_shards) ** deletion_requests_per_day >= 0.95, "Prose: nearly all shards touched (at least 95 percent expected coverage)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -2183,6 +2274,10 @@ class UnlearningCostAnalysis:
     full_cost_m_usd_str = fmt_usd(full_cost_m * MILLION, scale="M", precision=1, commas=False)
     shard_fraction_pct_str = fmt_percent(shard_fraction, precision=0, commas=False, style='prose')
     n_shards_str = fmt(n_shards, precision=0, commas=False)
+    full_millions_str = fmt(full_cost_m, precision=1)
+    shard_thousands_str = fmt_int(shard_thousands)
+    shard_dollars_str = fmt_int(shard_dollars)
+    requests_str = fmt_int(deletion_requests_per_day)
     full_to_sisa_cost_ratio_str = fmt_ratio(cost_ratio, precision=0, commas=False)
     sisa_cost_usd_str = fmt_usd(sisa_cost_m * MILLION, precision=0)
     sisa_time_hr_str = fmt_time(sisa_time_hr, 'hour', precision=1, commas=False, style='word')
@@ -2399,7 +2494,7 @@ Full retraining is a useful reference, but its feasibility depends on access to 
 Machine unlearning seeks to remove specified training influence without repeating the entire training run. @cao2015 proposed converting suitable learning algorithms into a summation form, in which the trained model depends on the data only through sums over training examples, allowing a deletion to subtract its terms from those sums and recompute the model. SISA instead localizes retraining to affected shards [@bourtoule2021]. It still needs the retained data and training state required by that procedure. The removal claim must specify its reference and verification method; a loss increase on deleted examples is different evidence from retraining without them. Method selection therefore depends on retained state, model quality, operational cost, and the removal guarantee the deployment must support.
 
 ::: {.column-margin}
-![](images/svg/responsible_ai_unlearning_cost_ladder.svg){width="100%" fig-alt="Two-rung cost ladder on a log scale. Top rung, full retraining at 4.6 million dollars; bottom rung, SISA sharded unlearning at 46 thousand dollars, about 100× cheaper."}
+![](images/svg/responsible_ai_unlearning_cost_ladder.svg){width="100%" fig-alt="Two-rung cost ladder on a log scale. Top rung, full retraining at `{python} UnlearningCostAnalysis.full_millions_str` million dollars; bottom rung, SISA sharded unlearning at `{python} UnlearningCostAnalysis.shard_thousands_str` thousand dollars, about 100× cheaper."}
 
 *For one isolated erasure, SISA cuts retraining cost about `{python} UnlearningCostAnalysis.full_to_sisa_cost_ratio_str` times; a daily batch that touches most shards erodes the saving.*
 :::
@@ -2478,7 +2573,7 @@ Explainability methods can be broadly categorized based on when they operate and
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import MILLION, Scenarios
-from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_word
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math, fmt_word
 
 class LoanAttribution:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -2496,9 +2591,12 @@ class LoanAttribution:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(baseline == 0.50 and shifts == (-0.05, -0.25, -0.12), "Prose: the three contributions reduce the baseline in the stated order")
-    check(math.isclose(approval, 0.08) and math.isclose(denial, 0.92), "Prose: approval and denial probabilities")
-    check(count == 3 and subsets == 8, "Prose: three features give eight coalitions")
-    check(features == 20 and large_subsets == 2**features == 1048576, "Prose: twenty features require about one million coalitions")
+    check(0 < approval < baseline and denial > approval, "The contributions favor denial")
+    check(count == 3 and subsets == 8, "vol2_responsible_ai_margin_001.svg draws eight coalitions for three features")
+    check(
+        features == 20 and large_subsets == 2**features == 1048576,
+        "vol2_responsible_ai_margin_001.svg draws about one million coalitions for twenty features",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     count_word_str = fmt_word(count)
@@ -2508,15 +2606,16 @@ class LoanAttribution:
     income_math = fmt_math(_terms[0])
     debt_math = fmt_math(_terms[1])
     credit_math = fmt_math(_terms[2])
-    _sum_terms = " ".join("- " + term[1:] if term.startswith("-") else "+ " + term for term in _terms)
-    _approval = fmt(approval, precision=2, commas=False)
+    sum_terms_str = MarkdownStr(" ".join("- " + term[1:] if term.startswith("-") else "+ " + term for term in _terms))
+    approval_str = fmt(approval, precision=2, commas=False)
     denial_str = fmt(denial, precision=2, commas=False)
-    approval_math = fmt_math(rf"\Pr(\text{{approve}}) = {_approval}")
-    sum_math = fmt_math(rf"{baseline_str} {_sum_terms} = {_approval} = \Pr(\text{{approve}})")
+    approval_math = fmt_math(rf"\Pr(\text{{approve}}) = {approval_str}")
+    sum_math = fmt_math(rf"{baseline_str} {sum_terms_str} = {approval_str} = \Pr(\text{{approve}})")
     denial_math = fmt_math(rf"\Pr(\text{{deny}}) = {denial_str}")
     subsets_math = fmt_math(rf"2^{fmt_int(count)}={fmt_int(subsets)}")
     large_subsets_math = fmt_math(rf"2^{{{fmt_int(features)}}}\approx{fmt_int(round(large_subsets / MILLION))}")
     features_word_str = fmt_word(features)
+    subsets_str = fmt_int(subsets)
 ```
 
 Post-hoc approaches are widely used in image and tabular domains, where explanations can be rendered as saliency maps or feature rankings. To illustrate how SHAP attribution works in practice, consider a trained random forest model predicting loan approval ($\text{approve}=1$, $\text{deny}=0$) based on `{python} LoanAttribution.count_word_str` features: `income`, `debt_ratio`, and `credit_score`. For a specific applicant who was denied, with income of \$45,000, debt ratio of 0.55 (55 percent of income goes to debt), and credit score of 620, the model outputs `{python} LoanAttribution.approval_math`, that is, denial with probability `{python} LoanAttribution.denial_str`. SHAP values, based on Shapley values from cooperative game theory,[^fn-shapley-value-attribution] measure each feature's contribution to moving the approval probability from a baseline (the expected prediction over a declared background distribution, here `{python} LoanAttribution.baseline_math`) to this individual prediction.
@@ -2531,7 +2630,7 @@ Shapley values are additive, so the contributions sum from the baseline to the p
 ```{=latex}
 \vspace*{-5mm}
 ```
-![](images/svg/vol2_responsible_ai_margin_001.svg){width="100%" fig-alt="Two-bar log-scale ladder: 3 features need 8 subset evaluations, 20 features need about 1 million, with a double arrow labeled 2 to the n subsets between them."}
+![](images/svg/vol2_responsible_ai_margin_001.svg){width="100%" fig-alt="Two-bar log-scale ladder: 3 features need `{python} LoanAttribution.subsets_str` subset evaluations, 20 features need about 1 million, with a double arrow labeled 2 to the n subsets between them."}
 
 *Exact subset enumeration grows exponentially; model-specific algorithms can avoid it.*
 :::
@@ -3471,6 +3570,7 @@ class DriverlessExposure:
     first_miles_str = fmt_int(round(first["cumulative_ro_miles_millions"]))
     last_miles_str = fmt_int(round(last["cumulative_ro_miles_millions"]))
     growth_mult_str = fmt_multiple(round(growth))
+    growth_str = fmt_int(round(growth))
     injury_rate_str = fmt(injury["waymo_ipmm"], precision=2)
     injury_bench_str = fmt(injury["bench_ipmm"], precision=1)
     injury_count_str = fmt_int(injury["waymo_count"])
@@ -3873,17 +3973,19 @@ class AutomationBias:
     check(0 < sensitivity - s_ai <= 0.05, "Prose: positive gain of at most five percentage points")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    _fail_prob = fmt(fail_prob, precision=3, commas=False)
-    _ai_error = fmt(ai_error, precision=2, commas=False)
-    _alpha = fmt(alpha, precision=1, commas=False)
-    fail_prob_math = fmt_math(rf"{_ai_error} \times {_alpha} = {_fail_prob}")
+    fail_prob_str = fmt(fail_prob, precision=3, commas=False)
+    ai_error_str = fmt(ai_error, precision=2, commas=False)
+    alpha_str = fmt(alpha, precision=1, commas=False)
+    fail_prob_math = fmt_math(rf"{ai_error_str} \times {alpha_str} = {fail_prob_str}")
     human_sensitivity_pct_str = fmt_percent(s_human, precision=0, commas=False, style='prose')
     ai_sensitivity_pct_str = fmt_percent(s_ai, precision=0, commas=False, style='prose')
     ai_sensitivity_prose_pct_str = fmt_percent(s_ai, precision=0, commas=False, style='prose')
     alpha_range_pct_str = fmt_range(round(alpha_low * 100), round(alpha_high * 100), precision=0, commas=False, unit="percent")
-    alpha_pct_math = fmt_math(r"\MissAcceptanceProbability = " + _alpha)
-    ai_error_pct_math = fmt_math(r"1 - \AiStandaloneSensitivity = " + _ai_error)
+    alpha_pct_math = fmt_math(r"\MissAcceptanceProbability = " + alpha_str)
+    ai_error_pct_math = fmt_math(r"1 - \AiStandaloneSensitivity = " + ai_error_str)
     sensitivity_pct_str = fmt_percent(sensitivity, precision=1, commas=False, style='prose')
+    sensitivity_str = fmt(sensitivity, precision=3)
+    acceptance_pct_str = fmt_percent(alpha, precision=0, style="prose")
 ```
 
 :::: {#nbk-responsible-ai-automation-bias-paradox .callout-notebook title="The automation bias paradox"}
@@ -4180,16 +4282,17 @@ class RepresentationTax:
     acquisition_total_m = acquisition_total / MILLION
     harmonized_low_m = acquisition_total_m * (1 + overhead_low)
     harmonized_high_m = acquisition_total_m * (1 + overhead_high)
+    low_factor = 1 + overhead_low
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     from mlsysim.fmt import fmt_usd, check
 
-    check(acquisition_total_m == 125, "Expected $125M acquisition total")
+    check(acquisition_total_m == 125, "responsible_ai_representation_tax_ladder.svg draws $125M acquisition total")
     check(round(subgroup_acc) < round(overall_acc), "Prose: lower displayed subgroup accuracy")
-    check(round(100 * overhead_low) == 30, "Prose: low overhead 30 percent")
-    check(round(harmonized_low_m, 1) == 162.5, "Prose: low total 162.5 million")
-    check(round(100 * overhead_high) == 50, "Prose: high overhead 50 percent")
-    check(round(harmonized_high_m, 1) == 187.5, "Prose: high total 187.5 million")
+    check(round(100 * overhead_low) == 30, "responsible_ai_representation_tax_ladder.svg draws low overhead 30 percent")
+    check(round(harmonized_low_m, 1) == 162.5, "responsible_ai_representation_tax_ladder.svg draws low total 162.5 million")
+    check(round(100 * overhead_high) == 50, "responsible_ai_representation_tax_ladder.svg draws high overhead 50 percent")
+    check(round(harmonized_high_m, 1) == 187.5, "responsible_ai_representation_tax_ladder.svg draws high total 187.5 million")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     from mlsysim.fmt import fmt, fmt_count, fmt_percent, fmt_usd
@@ -4209,10 +4312,16 @@ class RepresentationTax:
     hospitals_target_value_str = fmt(hospitals_target, precision=0, commas=False)
     cost_low_usd_str = fmt_usd(low_cost_per_image, precision=0, commas=False)
     cost_high_usd_str = fmt_usd(high_cost_per_image, precision=0, commas=False)
+    acquisition_m_str = fmt_int(acquisition_total_m)
+    low_m_str = fmt(harmonized_low_m, precision=1)
+    high_m_str = fmt(harmonized_high_m, precision=1)
+    midpoint_str = fmt_int(midpoint_cost_per_image)
+    low_factor_str = fmt(low_factor, precision=1)
+    images_tex_str = MarkdownStr(fmt_int(images_per_subgroup).replace(",", "{,}"))
 ```
 
 ::: {.column-margin}
-![](images/svg/responsible_ai_representation_tax_ladder.svg){width="100%" fig-alt="One horizontal bar on a linear dollar scale from zero. A solid orange segment is labeled 125 million dollars; a lighter two-tone extension is labeled plus 30 to 50 percent, and a bracket under the 30 to 50 percent part reads 162.5 to 187.5 million dollars total."}
+![](images/svg/responsible_ai_representation_tax_ladder.svg){width="100%" fig-alt="One horizontal bar on a linear dollar scale from zero. A solid orange segment is labeled `{python} RepresentationTax.acquisition_m_str` million dollars; a lighter two-tone extension is labeled plus 30 to 50 percent, and a bracket under the 30 to 50 percent part reads `{python} RepresentationTax.low_m_str` to `{python} RepresentationTax.high_m_str` million dollars total."}
 
 *Harmonizing scanners, protocols, and labels adds 30--50 percent to the acquisition cost.*
 :::
@@ -4346,7 +4455,7 @@ class ExplainabilityRetrofitCost:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     from mlsysim.fmt import check
 
-    check(total_low_ms == 150 and total_high_ms == 300, "Unexpected SHAP latency range")
+    check(0 < overhead_low_ms < overhead_high_ms, "Inline explanations increase latency across the range")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     from mlsysim.fmt import fmt, fmt_multiple_range, fmt_time
@@ -4357,6 +4466,11 @@ class ExplainabilityRetrofitCost:
     shap_overhead_low_ms_str = fmt_time(overhead_low_ms, 'millisecond', precision=0, commas=False)
     shap_overhead_high_ms_str = fmt_time(overhead_high_ms, 'millisecond', precision=0, commas=False)
     shap_total_low_ms_str = fmt_time(total_low_ms, 'millisecond', precision=0, commas=False)
+    base_str = fmt(base_latency_ms, precision=0)
+    overhead_low_str = fmt(overhead_low_ms, precision=0)
+    total_low_str = fmt(total_low_ms, precision=0)
+    capacity_low_str = fmt(capacity_low, precision=1)
+    capacity_high_str = fmt(capacity_high, precision=0)
     shap_total_high_ms_str = fmt_time(total_high_ms, 'millisecond', precision=0, commas=False)
 ```
 
@@ -4449,6 +4563,51 @@ Responsible governance joins performance, security, robustness, and sustainabili
 [^fn-sociotechnical-system-etymology]: **Sociotechnical system**\index{Sociotechnical system!etymology}: Coined by the Tavistock Institute in the 1950s to describe the interdependent relationship between humans and technology in the workplace. ML fleets are sociotechnical systems in exactly this sense, because their "performance" is not merely a benchmark score but an emergent property of how model outputs interact with user behavior, legal frameworks, and physical resource constraints.
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RESPONSIBLE AI QUIZ
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: End-of-chapter review
+# │ Goal:    Evaluate alternatives to the worked examples.
+# │ Show:    Rate comparisons and sensitivity under independent review.
+# │ How:     Reuse the chapter scenarios for each alternative.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.quizzes import emit_quiz
+from mlsysim.fmt import check, fmt, fmt_percent
+
+class ResponsibleAiQuiz:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    loans = FairnessWorkedExample
+    review = AutomationBias
+    exposure = DriverlessExposure
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    tp_a = loans._S.groups["A"]["tp"]
+    tp_b = loans._S.groups["B"]["tp"]
+    swapped = tp_a / loans.b_qualified - tp_b / loans.a_qualified
+    all_applicants = (tp_a - tp_b) / loans.a_total
+    ratio = loans.tpr_b / loans.tpr_a
+    independent = 1 - review.ai_error * (1 - review.s_human)
+    initial_incidents = exposure.injury["waymo_ipmm"] * exposure.first["cumulative_ro_miles_millions"]
+    incident_growth = exposure.implied_injury_count / initial_incidents
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(loans.a_total == loans.b_total, "The all-applicant comparison uses equal group sizes")
+    check(independent > review.sensitivity, "Independent review overstates team sensitivity")
+    check(math.isclose(incident_growth, exposure.growth), "At constant risk incidents grow with miles")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    swapped_str = fmt(swapped, precision=2)
+    all_applicants_str = fmt(all_applicants, precision=2)
+    ratio_str = fmt(ratio, precision=2)
+    independent_str = fmt_percent(independent, precision=1, style="prose")
+    incident_growth_str = fmt_int(round(incident_growth))
+
+emit_quiz("vol2/16_responsible_ai/responsible_ai_quizzes.json", globals())
+```
 
 ::: { .quiz-end }
 :::

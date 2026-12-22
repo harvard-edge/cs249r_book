@@ -12,6 +12,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from mlsysim import Scenarios as SC
+from mlsysim.fmt import check
 
 
 def fx(x, nd):
@@ -37,6 +38,7 @@ def numbers() -> dict:
 
     # ---- Front: horizon compounding (chapter: HorizonCompounding, Scenarios.UncheckedRepairHorizon)
     hz = SC.UncheckedRepairHorizon
+    check(hz.extended_horizon == 200, "The study sheet plots the horizon through 200 turns")
     hres = hz.result
     step_ok, h_short, h_long = hz.step_success, hz.short_horizon, hz.long_horizon
     p_short, p_long = hres.success[h_short], hres.success[h_long]
@@ -59,6 +61,7 @@ def numbers() -> dict:
     attempts = 1 / p_acc
     c_eff = c_attempt / p_acc
     near(c_eff, cres.cost_per_accepted, 1e-9)
+    check(cut == 0.5, "The study sheet describes half-price tokens")
     c_cheap = r(c_model * (1 - cut) + c_other, 2)
     near(c_cheap, cres.cheaper_attempt_cost, 1e-9)
     c_eff_cheap = c_cheap / p_acc

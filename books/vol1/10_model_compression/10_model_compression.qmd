@@ -137,7 +137,7 @@ class CompressionDeploymentScale:
     check(260 < token_stream_time.to(millisecond).magnitude < 290, f"Prose says about 270 ms per token, got {token_stream_time}.")
     check(2.0 < token_stream_energy.to(joule).magnitude < 2.5, f"Prose says about 2 J of DRAM energy per token, got {token_stream_energy}.")
     check(token_stream_power.to(watt).magnitude > phone_tdp_max_w, "Prose says the DRAM traffic alone exceeds the phone's sustained power envelope.")
-    check(round(llm_175b_params) == 175, "Alt 175B frontier model")
+    check(round(llm_175b_params) == 175, "vol1_model_compression_margin_001.svg draws 175B FP16")
     check(10**5.5 <= (llm_175b_mem_fp16 / mcu_ram).to("").magnitude < 10**6.5, "Prose about six orders of magnitude")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -156,7 +156,7 @@ class CompressionDeploymentScale:
 ```
 
 ::: {.column-margin}
-![](images/svg/vol1_model_compression_margin_001.svg){width="100%" fig-alt="Vertical log-scale ladder of blue bars: a 175B FP16 weight footprint at top towers over a phone RAM bar, which towers over a tiny microcontroller RAM bar at the bottom."}
+![](images/svg/vol1_model_compression_margin_001.svg){width="100%" fig-alt="Vertical log-scale ladder of blue bars: a `{python} CompressionDeploymentScale.llm_175b_str`B FP16 weight footprint at top towers over a phone RAM bar, which towers over a tiny microcontroller RAM bar at the bottom."}
 
 *Frontier weights dwarf phone and microcontroller memory; compression bridges the gap.*
 :::
@@ -189,8 +189,7 @@ Across deployment targets, the disparity in weight memory spans about `{python} 
 # │          @fig-smallest-capable-model.
 # │
 # │ Goal: Show how fast the size needed for a fixed benchmark score fell.
-# │ Show: Smallest dense model at >= 60% MMLU: Gopher 280B (Dec 2021) →
-# │       Qwen3-1.7B-Base (May 2025), ~165× smaller in ~3.4 years.
+# │ Show: The decline in parameter count between the first and last records.
 # │ How: Running minimum of parameters among data/mmlu_dense_models.csv
 # │      rows at or above the threshold, ordered by release date.
 # │
@@ -221,27 +220,34 @@ class SmallestCapableModel:
     first, last = frontier[0], frontier[-1]
     shrink = first["parameters"] / last["parameters"]
     span_years = (dt.date.fromisoformat(last["date"]) - dt.date.fromisoformat(first["date"])).days / (SEC_PER_YEAR_LEAP / SEC_PER_DAY)
-    named_records = ["Chinchilla 70B", "LLAMA 2 34B", "Mistral 7B", "Phi-3-mini", "Qwen2.5-Coder-3B"]
+    families = ("Chinchilla ", "LLAMA 2 ", "Mistral ", "Phi-3-mini", "Qwen2.5-Coder-")
+    records = list(filter(lambda row, names=families: row["model"].startswith(names), frontier))
+    chinchilla, llama, mistral, phi, coder = records
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(first["model"].startswith("Gopher") and last["model"] == "Qwen3-1.7B-Base", "Prose names Gopher and Qwen3-1.7B-Base.")
+    check(first["model"].startswith("Gopher") and last["model"].startswith("Qwen3-"), "The record series runs from Gopher to Qwen3.")
     check(120 <= shrink <= 200, f"Expected ~165x shrink, got {shrink:.0f}.")
     check(3 < span_years < 4, f"Expected about 3.4 years, got {span_years:.1f}.")
     check(threshold == 0.60, "Caption MMLU cutoff 60 percent")
-    check("2021-10" <= first["date"][:7] <= "2021-12", "Alt Gopher in late 2021")
-    check(last["date"][:7] == "2025-05", "Alt Qwen3 in May 2025")
-    check(list(filter(named_records.__contains__, (r["model"] for r in frontier))) == named_records, "Alt named intermediate records in order")
+    check(last["model"] == f"Qwen3-{last['parameters'] / 1e9:g}B-Base", "The final model name must match its parameter count.")
+    check(first["date"][5:7] >= "10", "Gopher arrived late in the year.")
+    check(last["date"][5:7] == "05", "The final record arrived in May.")
+    check(all(row["model"].startswith(name) for row, name in zip(records, families)), "The intermediate models appear in the order described.")
+    check(chinchilla["parameters"] == Models.Language.Chinchilla_70B.parameters.to(param).magnitude, "Chinchilla count matches the registry.")
     check("2020-04" <= min(r["date"] for r in rows)[:7] <= "2020-09", "Alt series begins mid-2020")
     check("2025-04" <= max(r["date"] for r in rows)[:7] <= "2025-09", "Alt series ends mid-2025")
     check(10**8.65 <= min(r["parameters"] for r in rows) < 10**8.75, "Alt lower extent about 10 to the 8.7")
     check(10**11.65 <= max(r["parameters"] for r in rows) < 10**11.75, "Alt upper extent about 10 to the 11.7")
     check(first["parameters"] == gopher_spec.parameters.to(param).magnitude, "Gopher row matches the registry's parameter count")
     check(int(first["date"][:4]) == gopher_spec.release_year, "Gopher row matches the registry's release year")
-    check(round(first["parameters"] / 1e9) == 280, "Alt Gopher 280B")
-    check(round(last["parameters"] / 1e9, 1) == 1.7, "Alt Qwen3 1.7B")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    first_year_str = fmt_int(gopher_spec.release_year, commas=False)
+    first_billions_str = fmt_int(first["parameters"] / 1e9, commas=False)
+    chinchilla_billions_str = fmt_int(chinchilla["parameters"] / 1e9, commas=False)
+    llama_billions_str = fmt_int(llama["parameters"] / 1e9, commas=False)
+    mistral_billions_str = fmt_int(mistral["parameters"] / 1e9, commas=False)
+    coder_billions_str = fmt_int(coder["parameters"] / 1e9, commas=False)
+    first_year_str = fmt_int(int(first["date"][:4]), commas=False)
     threshold_pct_str = fmt_percent(threshold, precision=0, style="prose")
     first_params_str = fmt_count(gopher_spec.parameters.to(param).magnitude, scale="B", scale_style="word")
     last_params_str = fmt_count(last["parameters"], scale="B", scale_style="word", precision=1)
@@ -253,7 +259,7 @@ class SmallestCapableModel:
 
 The record of language models shows how much ground that counterweight can recover. @Fig-smallest-capable-model follows the smallest dense model reported to score at least `{python} SmallestCapableModel.threshold_pct_str` on the Massive Multitask Language Understanding (MMLU) benchmark [@hendrycks2021mmlu] at each point in time. That size fell from `{python} SmallestCapableModel.first_params_str` parameters for Gopher at the end of `{python} SmallestCapableModel.first_year_str` to `{python} SmallestCapableModel.last_params_str` for `{python} SmallestCapableModel.last_model_str` in `{python} SmallestCapableModel.last_year_str`, about `{python} SmallestCapableModel.shrink_mult_str` smaller in `{python} SmallestCapableModel.span_years_str` years [@epochai2026benchmarks; @yang2025qwen3]. Better training data, longer training, and distillation from larger models all contributed, so the decline is not compression alone, but it shows that a capability first reached at frontier scale can later fit a far smaller deployment budget.
 
-::: {#fig-smallest-capable-model fig-env="figure" fig-pos="htb" fig-cap="**Smallest Model Reaching a Fixed Score**: Parameter counts of dense language models against release date on a logarithmic axis, with models scoring at least 60 percent on the MMLU benchmark in blue and the rest in gray. The red step line tracks the smallest model at or above that score released up to each date. Scores are as reported by each source, and parameter counts come from model names, so the line is a lower envelope of reported results rather than a controlled comparison. Data from @epochai2026benchmarks, with 2025 models from their technical reports [@yang2025qwen3]." fig-alt="Scatter plot of parameters on a logarithmic axis from about 10 to the 8.7 to 10 to the 11.7 against release dates from mid-2020 to mid-2025. Blue points mark models at or above 60 percent MMLU and gray points those below. A red step line descends from Gopher 280B in late 2021 through several smaller record holders, including Chinchilla 70B, Llama 2 34B, Mistral 7B, Phi-3-mini, and Qwen2.5-Coder-3B, to Qwen3-1.7B-Base in May 2025."}
+::: {#fig-smallest-capable-model fig-env="figure" fig-pos="htb" fig-cap="**Smallest Model Reaching a Fixed Score**: Parameter counts of dense language models against release date on a logarithmic axis, with models scoring at least 60 percent on the MMLU benchmark in blue and the rest in gray. The red step line tracks the smallest model at or above that score released up to each date. Scores are as reported by each source, and parameter counts come from model names, so the line is a lower envelope of reported results rather than a controlled comparison. Data from @epochai2026benchmarks, with 2025 models from their technical reports [@yang2025qwen3]." fig-alt="Scatter plot of parameters on a logarithmic axis from about 10 to the 8.7 to 10 to the 11.7 against release dates from mid-2020 to mid-2025. Blue points mark models at or above 60 percent MMLU and gray points those below. A red step line descends from Gopher `{python} SmallestCapableModel.first_billions_str`B in late `{python} SmallestCapableModel.first_year_str` through several smaller record holders, including Chinchilla `{python} SmallestCapableModel.chinchilla_billions_str`B, Llama 2 `{python} SmallestCapableModel.llama_billions_str`B, Mistral `{python} SmallestCapableModel.mistral_billions_str`B, Phi-3-mini, and Qwen2.5-Coder-`{python} SmallestCapableModel.coder_billions_str`B, to `{python} SmallestCapableModel.last_model_str` in May `{python} SmallestCapableModel.last_year_str`."}
 
 ```{python}
 #| echo: false
@@ -289,13 +295,13 @@ _fx = [_yr(r["date"]) for r in _S.frontier] + [max(_yr(r["date"]) for r in _abov
 _fy = [r["parameters"] for r in _S.frontier] + [_S.frontier[-1]["parameters"]]
 ax.step(_fx, _fy, where="post", color=COLORS["RedLine"], lw=1.8, label="Smallest model at or above 60%", zorder=4)
 _label_cfg = {
-    "Gopher 280B": ((4, 4), "left"),
-    "Chinchilla 70B": ((4, 4), "left"),
-    "LLAMA 2 34B": ((4, 4), "left"),
-    "Mistral 7B": ((-5, -10), "right"),
-    "Phi-3-mini": ((-6, -9), "right"),
-    "Qwen2.5-Coder-3B": ((2, -13), "right"),
-    "Qwen3-1.7B-Base": ((2, -13), "right"),
+    _S.first["model"]: ((4, 4), "left"),
+    _S.chinchilla["model"]: ((4, 4), "left"),
+    _S.llama["model"]: ((4, 4), "left"),
+    _S.mistral["model"]: ((-5, -10), "right"),
+    _S.phi["model"]: ((-6, -9), "right"),
+    _S.coder["model"]: ((2, -13), "right"),
+    _S.last["model"]: ((2, -13), "right"),
 }
 for _r in _S.frontier:
     if _r["model"] in _label_cfg:
@@ -1433,7 +1439,61 @@ Removing a large share of a layer's weights in a single step can collapse accura
 
 Iterative pruning removes capacity gradually, alternating each structural cut with fine-tuning so that the network recovers before the next cut. Across three successive prune-and-retrain cycles, accuracy drops after each cut and recovers during the fine-tuning that follows (@fig-iterative-pruning).
 
-::: {#fig-iterative-pruning fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Iterative Pruning Performance**: Three rows depict successive prune-then-fine-tune cycles, each removing two of the original twenty-two channels. Accuracy drops from 0.995 to 0.971 after the first prune, recovers to 0.992 after fine-tuning, and settles at 0.991 after all three cycles, a 0.4 percent loss with 27 percent fewer channels." fig-alt="Three-row workflow showing iterative pruning. Each row displays CNN architecture, prune step with red arrow, accuracy drop box, fine-tune gears icon, and accuracy recovery. Values progress from 0.995 to 0.991 final accuracy."}
+```{python}
+#| echo: false
+#| label: pruning-schedule-accuracy-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ILLUSTRATIVE PRUNING SCHEDULE ACCURACY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Iterative-pruning paragraph below and the one-shot pruning
+# │          paragraph that follows @fig-iterative-pruning and
+# │          @fig-oneshot-pruning.
+# │
+# │ Goal: Derive the channel share and accuracy losses the two figures illustrate.
+# │ Show: Channel share removed and relative loss for each schedule.
+# │ How: Illustrative accuracies drawn in the two figures; losses relative to
+# │      the unpruned accuracy.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_percent
+
+class PruningScheduleAccuracy:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Illustrative values drawn in @fig-iterative-pruning and @fig-oneshot-pruning.
+    total_channels = 22  # scenario assumption: channels before pruning
+    removed_channels = 6  # scenario assumption: channels removed in all
+    acc_base = 0.995  # scenario assumption: unpruned accuracy
+    acc_iter_first_cut = 0.971  # scenario assumption: after the first prune
+    acc_iter_first_tune = 0.992  # scenario assumption: after the first fine-tune
+    acc_iter_final = 0.991  # scenario assumption: after three cycles
+    acc_oneshot_cut = 0.914  # scenario assumption: after the one-shot prune
+    acc_oneshot_final = 0.943  # scenario assumption: after one-shot fine-tuning
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    channel_cut = removed_channels / total_channels
+    iter_loss = (acc_base - acc_iter_final) / acc_base
+    oneshot_loss = (acc_base - acc_oneshot_final) / acc_base
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(oneshot_loss > iter_loss, "One-shot pruning must end below the iterative schedule.")
+    check(round(acc_iter_first_cut, 3) == 0.971, "Caption first cut 0.971")
+    check(round(acc_iter_first_tune, 3) == 0.992, "Caption first recovery 0.992")
+    check(round(acc_oneshot_cut, 3) == 0.914, "Caption one-shot cut 0.914")
+    check(round(acc_oneshot_final, 3) == 0.943, "Caption one-shot recovery 0.943")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    acc_base_str = fmt(acc_base, precision=3, commas=False)
+    acc_iter_first_cut_str = fmt(acc_iter_first_cut, precision=3, commas=False)
+    acc_iter_first_tune_str = fmt(acc_iter_first_tune, precision=3, commas=False)
+    acc_iter_final_str = fmt(acc_iter_final, precision=3, commas=False)
+    acc_oneshot_cut_str = fmt(acc_oneshot_cut, precision=3, commas=False)
+    acc_oneshot_final_str = fmt(acc_oneshot_final, precision=3, commas=False)
+    channel_cut_pct_str = fmt_percent(round(channel_cut, 2), precision=0, commas=False, style='prose')
+    iter_loss_pct_str = fmt_percent(round(iter_loss, 3), precision=1, commas=False, style='prose')
+    oneshot_loss_pct_str = fmt_percent(round(oneshot_loss, 2), precision=0, commas=False, style='prose')
+```
+
+::: {#fig-iterative-pruning fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Iterative Pruning Performance**: Three rows depict successive prune-then-fine-tune cycles, each removing two of the original twenty-two channels. Accuracy drops from 0.995 to 0.971 after the first prune, recovers to 0.992 after fine-tuning, and settles at 0.991 after all three cycles, a `{python} PruningScheduleAccuracy.iter_loss_pct_str` loss with `{python} PruningScheduleAccuracy.channel_cut_pct_str` fewer channels." fig-alt="Three-row workflow showing iterative pruning. Each row displays CNN architecture, prune step with red arrow, accuracy drop box, fine-tune gears icon, and accuracy recovery. Values progress from 0.995 to 0.991 final accuracy."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\sffamily]
@@ -1642,65 +1702,6 @@ minimum width=27mm,minimum height=29mm,
 
 :::
 
-```{python}
-#| echo: false
-#| label: pruning-schedule-accuracy-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ ILLUSTRATIVE PRUNING SCHEDULE ACCURACY
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Iterative-pruning paragraph below and the one-shot pruning
-# │          paragraph that follows @fig-iterative-pruning and
-# │          @fig-oneshot-pruning.
-# │
-# │ Goal: Derive the channel share and accuracy losses the two figures illustrate.
-# │ Show: 27 percent of channels removed; 0.4 percent (iterative) versus about
-# │       5 percent (one-shot) relative accuracy loss.
-# │ How: Illustrative accuracies drawn in the two figures; losses relative to
-# │      the unpruned accuracy.
-# │
-# │ Note: The TikZ figures and their YAML captions carry the same values by hand.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_percent
-
-class PruningScheduleAccuracy:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Illustrative values drawn in @fig-iterative-pruning and @fig-oneshot-pruning.
-    total_channels = 22  # scenario assumption: channels before pruning
-    removed_channels = 6  # scenario assumption: channels removed in all
-    acc_base = 0.995  # scenario assumption: unpruned accuracy
-    acc_iter_first_cut = 0.971  # scenario assumption: after the first prune
-    acc_iter_first_tune = 0.992  # scenario assumption: after the first fine-tune
-    acc_iter_final = 0.991  # scenario assumption: after three cycles
-    acc_oneshot_cut = 0.914  # scenario assumption: after the one-shot prune
-    acc_oneshot_final = 0.943  # scenario assumption: after one-shot fine-tuning
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    channel_cut = removed_channels / total_channels
-    iter_loss = (acc_base - acc_iter_final) / acc_base
-    oneshot_loss = (acc_base - acc_oneshot_final) / acc_base
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(channel_cut - 0.2727) < 0.001, f"Prose says 27 percent of channels, got {channel_cut:.4f}.")
-    check(abs(iter_loss - 0.0040) < 0.0002, f"Prose says a 0.4 percent iterative loss, got {iter_loss:.4f}.")
-    check(abs(oneshot_loss - 0.0523) < 0.001, f"Prose says about a 5 percent one-shot loss, got {oneshot_loss:.4f}.")
-    check(oneshot_loss > iter_loss, "One-shot pruning must end below the iterative schedule.")
-    check(round(acc_iter_first_cut, 3) == 0.971, "Caption first cut 0.971")
-    check(round(acc_iter_first_tune, 3) == 0.992, "Caption first recovery 0.992")
-    check(round(acc_oneshot_cut, 3) == 0.914, "Caption one-shot cut 0.914")
-    check(round(acc_oneshot_final, 3) == 0.943, "Caption one-shot recovery 0.943")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    acc_base_str = fmt(acc_base, precision=3, commas=False)
-    acc_iter_first_cut_str = fmt(acc_iter_first_cut, precision=3, commas=False)
-    acc_iter_first_tune_str = fmt(acc_iter_first_tune, precision=3, commas=False)
-    acc_iter_final_str = fmt(acc_iter_final, precision=3, commas=False)
-    acc_oneshot_cut_str = fmt(acc_oneshot_cut, precision=3, commas=False)
-    acc_oneshot_final_str = fmt(acc_oneshot_final, precision=3, commas=False)
-    channel_cut_pct_str = fmt_percent(round(channel_cut, 2), precision=0, commas=False, style='prose')
-    iter_loss_pct_str = fmt_percent(round(iter_loss, 3), precision=1, commas=False, style='prose')
-    oneshot_loss_pct_str = fmt_percent(round(oneshot_loss, 2), precision=0, commas=False, style='prose')
-```
-
 In the illustrative workflow, a convolutional network loses six channels with recovery between successive cuts. Rather than removing all six channels in a single pass, the pipeline removes two channels per cycle across three iterations, fine-tuning the remaining parameters after each cut. The initial cut drops accuracy from `{python} PruningScheduleAccuracy.acc_base_str` to `{python} PruningScheduleAccuracy.acc_iter_first_cut_str`, but brief fine-tuning restores performance to `{python} PruningScheduleAccuracy.acc_iter_first_tune_str`. Two subsequent prune-and-tune cycles produce a final model at `{python} PruningScheduleAccuracy.acc_iter_final_str` accuracy, a `{python} PruningScheduleAccuracy.iter_loss_pct_str` degradation despite a `{python} PruningScheduleAccuracy.channel_cut_pct_str` reduction in channel count. Staging structural surgery across multiple retraining intervals allows surviving weights to adjust their representations along the loss landscape.
 
 ##### One-shot pruning {#sec-model-compression-oneshot-pruning-12a1}
@@ -1709,7 +1710,7 @@ In the illustrative workflow, a convolutional network loses six channels with re
 
 Applying one-shot pruning to the same network illustrates the hazard of aggressive structural truncation. Removing all six highlighted channels at once (@fig-oneshot-pruning) causes a sharp accuracy drop from `{python} PruningScheduleAccuracy.acc_base_str` to `{python} PruningScheduleAccuracy.acc_oneshot_cut_str`, from which fine-tuning recovers only partially to `{python} PruningScheduleAccuracy.acc_oneshot_final_str`, leaving about a `{python} PruningScheduleAccuracy.oneshot_loss_pct_str` quality penalty under the recovery procedure shown. The two figures illustrate a mechanism, not a controlled result. Both runs end with the same tensor geometry, but the iterative run also received three rounds of fine-tuning, so its better final accuracy mixes the benefit of smaller cuts with the benefit of more recovery training. A fair comparison holds the final structure and the total recovery budget fixed.
 
-::: {#fig-oneshot-pruning fig-env="figure" fig-pos="htb" fig-cap="**Illustrative One-Shot Pruning Impact**: All six channels (27 percent) are removed simultaneously, causing accuracy to drop from 0.995 to 0.914. Fine-tuning recovers only to 0.943, a 5 percent degradation from the original accuracy." fig-alt="Single-row workflow showing one-shot pruning. CNN with six red-highlighted channels to prune, followed by accuracy drop from 0.995 to 0.914, fine-tuning gears, and partial recovery to 0.943."}
+::: {#fig-oneshot-pruning fig-env="figure" fig-pos="htb" fig-cap="**Illustrative One-Shot Pruning Impact**: All six channels (`{python} PruningScheduleAccuracy.channel_cut_pct_str`) are removed simultaneously, causing accuracy to drop from 0.995 to 0.914. Fine-tuning recovers only to 0.943, a `{python} PruningScheduleAccuracy.oneshot_loss_pct_str` degradation from the original accuracy." fig-alt="Single-row workflow showing one-shot pruning. CNN with six red-highlighted channels to prune, followed by accuracy drop from 0.995 to 0.914, fine-tuning gears, and partial recovery to 0.943."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\sffamily]
@@ -4144,6 +4145,8 @@ from mlsysim import viz
 from mlsysim import INT8_BITS
 from mlsysim.fmt import check, fmt, fmt_int
 
+import math
+
 class ResNetActivationProfile:
     """Digitized ResNet-50 layer1.0.conv2 post-ReLU activation histogram."""
 
@@ -4162,6 +4165,7 @@ class ResNetActivationProfile:
     levels_above_p9999 = int8_levels * (max_thr - p9999_thr) / max_thr
     at_one = next(r for r in rows if r["bin_left"] <= 1.0 < r["bin_right"])
     tail_count = sum(r["count"] for r in filter(lambda r, cutoff=entropy_thr: r["bin_left"] >= cutoff, rows))
+    tail_orders = int(math.log10(peak_row["count"] / max_bin_count))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(peak_row["count"] > 1e6, "Peak bin exceeds 10^6 activations.")
@@ -4179,6 +4183,7 @@ class ResNetActivationProfile:
     check(round(max_thr, 2) == 2.09, "Alt maximum 2.09")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tail_orders_word_str = fmt_word(tail_orders)
     peak_x_str = fmt(peak_row["bin_center"], precision=2, commas=False)
     p9999_thr_str = fmt(p9999_thr, precision=2, commas=False)
     entropy_thr_str = fmt(entropy_thr, precision=2, commas=False)
@@ -4192,7 +4197,7 @@ Mapping an unnecessarily wide real-valued interval to the `{python} ResNetActiva
 
 In one ResNet-50 convolutional layer (`layer1.0.conv2` post-ReLU activations [@wu2020integer]), bin counts peak above $10^6$ near `{python} ResNetActivationProfile.peak_x_str` and drop by nearly three orders of magnitude before reaching 1.0, while a sparse tail extends to a single-activation maximum at `{python} ResNetActivationProfile.max_thr_str` (@fig-resnet-activations-histogram). Setting the range with the **max** threshold (`{python} ResNetActivationProfile.max_thr_str`) spends about `{python} ResNetActivationProfile.levels_above_entropy_str` of the `{python} ResNetActivationProfile.int8_levels_str` INT8 levels on the almost empty range above the KL-entropy threshold and about `{python} ResNetActivationProfile.levels_above_p9999_str` on the range above the percentile threshold, whereas the **percentile** (99.99 percent, `{python} ResNetActivationProfile.p9999_thr_str`) and KL **entropy** (`{python} ResNetActivationProfile.entropy_thr_str`) thresholds clip those rare outliers so more integer bins resolve the dense bulk. Task validation must still verify that clipping the extreme tail preserves accuracy on rare inputs.
 
-::: {#fig-resnet-activations-histogram data-explore="original-v1-activation-clipping" data-explore-key="vol1:fig-resnet-activations-histogram" fig-env="figure" fig-pos="htb" fig-cap="**Activation Distribution and Calibration Thresholds**: Logarithmic activation-count histogram for ResNet-50 `layer1.0.conv2` post-ReLU inputs across 100 bins. Counts peak above one million near `{python} ResNetActivationProfile.peak_x_str` and fall by more than six orders of magnitude to a single outlier near `{python} ResNetActivationProfile.max_thr_str`; vertical dashed lines compare the percentile (99.99 percent, `{python} ResNetActivationProfile.p9999_thr_str`), KL-entropy (`{python} ResNetActivationProfile.entropy_thr_str`), and max (`{python} ResNetActivationProfile.max_thr_str`) calibration thresholds. Digitized from @wu2020integer." fig-alt="Histogram of ResNet-50 layer1.0.conv2 post-ReLU activation values from 0.0 to 2.1 on a logarithmic count vertical axis spanning 1 to 10 million. Counts peak above one million near 0.12, decay below ten thousand near 1.0, and end at isolated single-element outliers near 2.09. Three vertical dashed lines mark the 99.99 percent clipping threshold at 1.12, the KL-entropy threshold at 1.39, and the maximum threshold at 2.09."}
+::: {#fig-resnet-activations-histogram data-explore="original-v1-activation-clipping" data-explore-key="vol1:fig-resnet-activations-histogram" fig-env="figure" fig-pos="htb" fig-cap="**Activation Distribution and Calibration Thresholds**: Logarithmic activation-count histogram for ResNet-50 `layer1.0.conv2` post-ReLU inputs across 100 bins. Counts peak above one million near `{python} ResNetActivationProfile.peak_x_str` and fall by more than `{python} ResNetActivationProfile.tail_orders_word_str` orders of magnitude to a single outlier near `{python} ResNetActivationProfile.max_thr_str`; vertical dashed lines compare the percentile (99.99 percent, `{python} ResNetActivationProfile.p9999_thr_str`), KL-entropy (`{python} ResNetActivationProfile.entropy_thr_str`), and max (`{python} ResNetActivationProfile.max_thr_str`) calibration thresholds. Digitized from @wu2020integer." fig-alt="Histogram of ResNet-50 layer1.0.conv2 post-ReLU activation values from 0.0 to 2.1 on a logarithmic count vertical axis spanning 1 to 10 million. Counts peak above one million near 0.12, decay below ten thousand near 1.0, and end at isolated single-element outliers near 2.09. Three vertical dashed lines mark the 99.99 percent clipping threshold at 1.12, the KL-entropy threshold at 1.39, and the maximum threshold at 2.09."}
 
 ```{python}
 #| echo: false
@@ -5095,7 +5100,7 @@ class H100Int8Speedup:
     bandwidth_bound_speedup = (BYTES_FP16 / BYTES_INT8).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(1.9 < int8_speedup < 2.1, f"Prose says H100 INT8 peak is about 2x dense FP16, got {int8_speedup:.2f}x.")
+    check(1.9 < int8_speedup < 2.1, f"model_compression_quantization_roofline.svg draws Compute 2×, got {int8_speedup:.2f}x.")
     check(bandwidth_bound_speedup == 2, "FP16-to-INT8 should halve the bytes moved.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -5220,6 +5225,7 @@ class GPT2DecodeQuantization:
     context_tokens = fp16_decode.context_tokens  # GPT-2's maximum context
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    int4_bytes = BYTES_INT4.to("byte").magnitude
     head_dim = model.hidden_dim // model.heads
     kv_cache = fp16_decode.kv_cache_bytes
     fp16_weights = fp16_decode.weight_bytes
@@ -5234,16 +5240,19 @@ class GPT2DecodeQuantization:
     weight_ratio = (fp16_weights / int4_weights).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(int4_bytes == 0.5, "Each INT4 parameter occupies half a byte.")
     check(fp16_bytes == 2 and INT4_BITS == 4, "Prose: FP16 uses two bytes and INT4 uses four bits.")
     check(fp16_total < phone_ram, "GPT-2 XL FP16 weights plus a full KV cache should fit the phone's memory.")
     check(2.9 <= speedup <= 3.3, f"INT4 weights with an FP16 KV cache should yield about 3.1x here, got {speedup:.2f}x")
     check(60 < fp16_latency.to(ms).magnitude < 70, f"Prose says about 65 ms per FP16 token, got {fp16_latency}.")
     check(context_tokens == model.context_length, "Prose full context")
     check(int4_decode.kv_cache_bytes == kv_cache, "Prose unchanged cache traffic")
-    check(round(speedup, 1) == 3.1, "Alt memory speedup 3.1x")
+    check(round(speedup, 1) == 3.1, "model_compression_quantization_roofline.svg draws Memory 3.1×")
     check(4 * int4_weights == fp16_weights, "Prose quarter weight bytes")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    int4_bytes_word_str = MarkdownStr({0.5: "half"}[int4_bytes])
+    fp16_traffic_gb_str = fmt_memory(fp16_total, unit=GB, precision=2, commas=False)
     weight_ratio_mult_str = fmt_multiple(weight_ratio, precision=0, commas=True)
     fp16_bytes_word_str = fmt_word(fp16_bytes)
     int4_bits_str = fmt_int(INT4_BITS)
@@ -5278,7 +5287,7 @@ class GPT2DecodeQuantization:
 
 **Fix (INT4 weights)**:
 
-1.  **Weights**: `{python} GPT2DecodeQuantization.int4_size_gb_str` at half a byte per parameter, for `{python} GPT2DecodeQuantization.int4_total_gb_str` per token with the unchanged FP16 KV cache.
+1.  **Weights**: `{python} GPT2DecodeQuantization.int4_size_gb_str` at `{python} GPT2DecodeQuantization.int4_bytes_word_str` a byte per parameter, for `{python} GPT2DecodeQuantization.int4_total_gb_str` per token with the unchanged FP16 KV cache.
 2.  **Speed**: Streaming that total takes `{python} GPT2DecodeQuantization.int4_latency_ms_str`, or about `{python} GPT2DecodeQuantization.int4_tokens_per_s_str`.
 
 **Systems insight**: INT4 weights yield a `{python} GPT2DecodeQuantization.speedup_mult_str` speedup in this traffic model, below the `{python} GPT2DecodeQuantization.weight_ratio_mult_str` weight reduction because the FP16 KV-cache traffic is unchanged. The model already fit in memory at FP16; quantization bought speed, not feasibility. The realized speedup still depends on a kernel that unpacks INT4 weights inside the matrix multiplication rather than in a separate pass.
@@ -5424,7 +5433,7 @@ plt.close()
 :::
 
 ::: {.column-margin}
-![](images/svg/model_compression_quantization_roofline.svg){width="100%" fig-alt="Mini roofline with one workload dot on the memory-bound slope labeled Memory 3.1× and one workload dot on the compute-bound ceiling labeled Compute 2×."}
+![](images/svg/model_compression_quantization_roofline.svg){width="100%" fig-alt="Mini roofline with one workload dot on the memory-bound slope labeled Memory `{python} GPT2DecodeQuantization.speedup_mult_str` and one workload dot on the compute-bound ceiling labeled Compute `{python} H100Int8Speedup.int8_speedup_mult_str`."}
 
 *Quantization speedup depends on whether memory bandwidth or compute throughput is the limit.*
 :::
@@ -5573,10 +5582,13 @@ class ConvFusionCalc:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(fusion.height == fusion.width == 28, "Prose: the feature map is 28 pixels square.")
-    check(fused_transfers == 2, "Only the input read and final output write should remain.")
+    check(fused_transfers == 2, "vol1_model_compression_margin_002.svg draws Fused: 2.")
+    check(unfused_transfers == 6, "vol1_model_compression_margin_002.svg draws Unfused: 6.")
     check(transfer_reduction == 3, "Conv-BN-ReLU fusion must reduce activation transfers threefold.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    unfused_count_str = fmt_int(unfused_transfers, commas=False)
+    fused_count_str = fmt_int(fused_transfers, commas=False)
     spatial_math = fmt_math(f"{fusion.height}{{\\times}}{fusion.width}")
     transfer_reduction_mult_str = fmt_multiple(round(transfer_reduction), precision=0, commas=False)
     conv_bn_relu_mem_math = fmt_math(
@@ -5586,7 +5598,7 @@ class ConvFusionCalc:
 ```
 
 ::: {.column-margin}
-![](images/svg/vol1_model_compression_margin_002.svg){width="100%" fig-alt="A blue bar labeled HBM sits between two rows of orange kernel boxes. Above it, three separate boxes labeled Unfused: 6 each connect to the bar by one up arrow and one down arrow. Below it, one wide box with dashed internal dividers, labeled Fused: 2, connects by a single down arrow and a single up arrow."}
+![](images/svg/vol1_model_compression_margin_002.svg){width="100%" fig-alt="A blue bar labeled HBM sits between two rows of orange kernel boxes. Above it, three separate boxes labeled Unfused: `{python} ConvFusionCalc.unfused_count_str` each connect to the bar by one up arrow and one down arrow. Below it, one wide box with dashed internal dividers, labeled Fused: `{python} ConvFusionCalc.fused_count_str`, connects by a single down arrow and a single up arrow."}
 
 *Activation traffic falls from six transfers to two.*
 :::
@@ -6574,11 +6586,10 @@ from mlsysim import Models, Scenarios
 from mlsysim.fmt import fmt, check, fmt_params, fmt_flops, fmt_percent
 
 class MobileNetWidthMultiplier:
-    """MobileNetV2 at width 1.0 versus 0.75: the camera pipeline stand-in."""
+    """Full and pruned MobileNetV2 widths for the camera pipeline."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     width = Models.Vision.MobileNetV2_Alpha0_75.width_multiplier
-    # Scenarios.MobileNetV2BlurPipelinePhone: the camera model at width 1.0 and 0.75.
     camera = Scenarios.MobileNetV2BlurPipelinePhone
     full = camera.full
     narrow = camera.pruned
@@ -6588,11 +6599,11 @@ class MobileNetWidthMultiplier:
     param_fraction = camera.param_fraction
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(width == 0.75, "Prose: channel width scales by 0.75.")
-    check(0.65 < flop_fraction < 0.75, f"Prose says width 0.75 keeps about 70 percent of the arithmetic, got {flop_fraction:.2f}.")
-    check(flop_fraction > 0.75**2, "Prose says the measured arithmetic falls less than the ideal square law.")
+    check(0 < width < 1, "Pruning must narrow the network.")
+    check(0.65 < flop_fraction < 0.75, f"Prose says the pruned network keeps about 70 percent of the arithmetic, got {flop_fraction:.2f}.")
+    check(flop_fraction > width**2, "Prose says the measured arithmetic falls less than the ideal square law.")
     check(narrow.parameters < full.parameters, "Prose narrower network cuts parameters")
-    check("alpha=0.75" in narrow.name, "Prose MobileNet width 0.75")
+    check(narrow.width_multiplier == width, "The camera uses the stated MobileNet width.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     width_str = fmt(width, precision=2, commas=False)
@@ -6620,7 +6631,7 @@ Each step is profiled on the phone before the next is taken, because each one ch
 # │          and its frame time against the frame budget.
 # │ Show:    FP32, channel-pruned FP32, and pruned INT8 MobileNetV2; weight
 # │          megabytes and frame milliseconds for each stage.
-# │ How:     Registry weight bytes for width 1.0 and width 0.75; the running
+# │ How:     Registry weight bytes before and after pruning; the running
 # │          case's frame times scaled by the pruned network's arithmetic share.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models, Scenarios
@@ -6631,9 +6642,7 @@ class CameraCompressionWaterfall:
     """Weight memory and frame time after each model change in the camera sequence."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Scenarios.MobileNetV2BlurPipelinePhone: channel pruning keeps 75 percent of
-    # every layer's channels, which yields the width-0.75 network; on a given
-    # processor, frame time scales with arithmetic, because channel pruning leaves
+    # On a given processor, frame time scales with arithmetic because pruning leaves
     # dense tensors that run the same kernels on fewer channels.
     camera = Scenarios.MobileNetV2BlurPipelinePhone
     full = camera.full
@@ -6662,6 +6671,7 @@ class CameraCompressionWaterfall:
     check(pruned_mem < fp32_mem, "Alt pruning reduces weight memory")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    flop_symbol_str = fmt_percent(round(flop_fraction * 100) / 100, precision=0, style="symbol")
     fp32_mem_str = fmt_memory(fp32_mem, unit=MB, precision=1, commas=False)
     pruned_mem_str = fmt_memory(pruned_mem, unit=MB, precision=1, commas=False)
     pruned_int8_mem_str = fmt_memory(pruned_int8_mem, unit=MB, precision=1, commas=False)
@@ -6672,7 +6682,7 @@ class CameraCompressionWaterfall:
     int8_byte_cut_mult_str = fmt_multiple(int8_byte_cut, precision=0, commas=False)
 ```
 
-::: {#fig-compression-waterfall fig-env="figure" fig-pos="htb" fig-cap="**Compression Waterfall for the Camera Pipeline**: MobileNetV2 weight memory (left) and frame time (right) after each model change, against the `{python} ModelDeviceComparison.frame_budget_ms_str` budget of a `{python} ModelDeviceComparison.frame_rate_str` FPS camera. Weight memory follows from the parameter counts. The FP32 frame time is the running case's illustrative value, and the hatched bars scale the running case's frame times by the share of arithmetic the pruned network keeps. Channel pruning to width 0.75 keeps `{python} CameraCompressionWaterfall.flop_fraction_pct_str` of the arithmetic but leaves the frame near `{python} CameraCompressionWaterfall.pruned_cpu_frame_ms_str` on the CPU. INT8 cuts the weights by `{python} CameraCompressionWaterfall.int8_byte_cut_mult_str` and moves the model onto the integer accelerator, which brings the frame to about `{python} CameraCompressionWaterfall.pruned_int8_frame_ms_str`. Folding and fusion, applied at compile time, are not modeled." fig-alt="Two bar panels side by side over three stages labeled FP32 on CPU, channel-pruned on CPU, and pruned INT8 on accelerator. The left panel shows weight memory in megabytes falling at each stage, with the largest drop at INT8. The right panel shows frame time in milliseconds against a dashed red frame-budget line; the first two bars sit far above the line and the third falls below it. The second and third frame-time bars are hatched."}
+::: {#fig-compression-waterfall fig-env="figure" fig-pos="htb" fig-cap="**Compression Waterfall for the Camera Pipeline**: MobileNetV2 weight memory (left) and frame time (right) after each model change, against the `{python} ModelDeviceComparison.frame_budget_ms_str` budget of a `{python} ModelDeviceComparison.frame_rate_str` FPS camera. Weight memory follows from the parameter counts. The FP32 frame time is the running case's illustrative value, and the hatched bars scale the running case's frame times by the share of arithmetic the pruned network keeps. Channel pruning to width `{python} MobileNetWidthMultiplier.width_str` keeps `{python} CameraCompressionWaterfall.flop_fraction_pct_str` of the arithmetic but leaves the frame near `{python} CameraCompressionWaterfall.pruned_cpu_frame_ms_str` on the CPU. INT8 cuts the weights by `{python} CameraCompressionWaterfall.int8_byte_cut_mult_str` and moves the model onto the integer accelerator, which brings the frame to about `{python} CameraCompressionWaterfall.pruned_int8_frame_ms_str`. Folding and fusion, applied at compile time, are not modeled." fig-alt="Two bar panels side by side over three stages labeled FP32 on CPU, channel-pruned on CPU, and pruned INT8 on accelerator. The left panel shows weight memory in megabytes falling at each stage, with the largest drop at INT8. The right panel shows frame time in milliseconds against a dashed red frame-budget line; the first two bars sit far above the line and the third falls below it. The second and third frame-time bars are hatched."}
 
 ```{python}
 #| echo: false
@@ -6768,7 +6778,7 @@ That pruned graph is the distillation student. Teacher supervision recovers its 
 
 Because these transformations interact through shared parameters and activation distributions, alternative schedules should be compared at matched recovery and calibration budgets. Combining techniques also changes the size-quality trade-off itself [@han2016deep]. On VGG-16 evaluated on ImageNet (@fig-compression-methods), standalone SVD and pruning curves hit steep top-5 accuracy cliffs below about `{python} BertCompression.vgg16_svd_cliff_pct_str` and `{python} BertCompression.vgg16_pruning_cliff_pct_str` model size respectively, whereas combining pruning with quantization extends the near-zero-loss plateau down to roughly `{python} BertCompression.vgg16_combined_plateau_pct_str` of the original parameter footprint.
 
-::: {#fig-compression-methods fig-env="figure" fig-pos="htb" fig-cap="**Compression Methods on VGG-16 (ImageNet)**: Top-5 ImageNet accuracy change against compressed model-size ratio for pruning plus quantization, pruning alone, quantization alone, and singular value decomposition (SVD) on VGG-16. Combining pruning with quantization reaches the smallest model-size ratio near baseline accuracy; the ordering is model- and implementation-specific. Digitized from @han2016deep." fig-alt="Line graph of VGG-16 ImageNet top-5 accuracy change from minus 5 to plus 0.4 percentage points versus compressed model-size ratio from 2 to 21 percent across four series: pruning plus quantization, pruning only, quantization only, and SVD. SVD drops steeply below 15 percent model size, quantization only and pruning only drop below about 8 percent, while pruning plus quantization stays near zero loss down to roughly 3 percent."}
+::: {#fig-compression-methods fig-env="figure" fig-pos="htb" fig-cap="**Compression Methods on VGG-16 (ImageNet)**: Top-5 ImageNet accuracy change against compressed model-size ratio for pruning plus quantization, pruning alone, quantization alone, and singular value decomposition (SVD) on VGG-16. Combining pruning with quantization reaches the smallest model-size ratio near baseline accuracy; the ordering is model- and implementation-specific. Digitized from @han2016deep." fig-alt="Line graph of VGG-16 ImageNet top-5 accuracy change from minus 5 to plus 0.4 percentage points versus compressed model-size ratio from 2 to 21 percent across four series: pruning plus quantization, pruning only, quantization only, and SVD. SVD drops steeply below `{python} BertCompression.vgg16_svd_cliff_pct_str` model size, quantization only and pruning only drop below about `{python} BertCompression.vgg16_pruning_cliff_pct_str`, while pruning plus quantization stays near zero loss down to roughly `{python} BertCompression.vgg16_combined_plateau_pct_str`."}
 
 ```{python}
 #| echo: false
@@ -6946,10 +6956,16 @@ class AmdahlCompression:
     max_speedup = request.speedup_bound
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        round(model_fraction * 100) == 20 and round(non_model_fraction * 100) == 80,
+        "vol1_model_compression_margin_004.svg draws Model 20% and Other 80%.",
+    )
     check(0 < flops_reduction < 1, "FLOPs-reduction comparison should be a fractional optimization target.")
     check(abs(max_speedup - 1.25) < 1e-12, "Amdahl example should yield 1.25x maximum speedup.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    model_share_value_str = fmt_int(model_fraction * 100, commas=False)
+    other_share_value_str = fmt_int(non_model_fraction * 100, commas=False)
     flops_reduction_pct_str = fmt_percent(flops_reduction, precision=0, commas=False, style='prose')
     model_fraction_pct_str = fmt_percent(model_fraction, precision=0, commas=False, style='prose')
     non_model_pct_str = fmt_percent(non_model_fraction, precision=0, commas=False, style='prose')
@@ -6957,7 +6973,7 @@ class AmdahlCompression:
 ```
 
 ::: {.column-margin}
-![](images/svg/vol1_model_compression_margin_004.svg){width="100%" fig-alt="A horizontal stacked bar has a narrow orange segment at the left, labeled Model 20% above it, and a wide slate-gray segment labeled Other 80% filling the rest."}
+![](images/svg/vol1_model_compression_margin_004.svg){width="100%" fig-alt="A horizontal stacked bar has a narrow orange segment at the left, labeled Model `{python} AmdahlCompression.model_share_value_str`% above it, and a wide slate-gray segment labeled Other `{python} AmdahlCompression.other_share_value_str`% filling the rest."}
 
 *Non-model work dominates latency, so compression caps speedup at `{python} AmdahlCompression.max_speedup_mult_str`.*
 :::
@@ -7050,11 +7066,14 @@ class ResNet50Int8Metrics:
         profile_case.passes_top1 and not profile_case.passes_calibration,
         "Prose says the INT8 candidate passes the accuracy limit and fails the calibration limit.",
     )
-    check(calibration_error_limit == 3.0, f"The acceptance example fails INT8 on a 3 percent calibration-error limit, got {calibration_error_limit}.")
-    check(round(calibration_error_fp32, 1) == 2.1, "Alt FP32 calibration 2.1 percent")
-    check(round(calibration_error_int8, 1) == 3.4, "Alt INT8 calibration 3.4 percent")
+    check(calibration_error_limit == 3.0, "model_compression_int8_beforeafter.svg draws Limit 3.0%.")
+    check(round(calibration_error_fp32, 1) == 2.1, "model_compression_int8_beforeafter.svg draws FP32 2.1%.")
+    check(round(calibration_error_int8, 1) == 3.4, "model_compression_int8_beforeafter.svg draws INT8 3.4%.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    calibration_limit_pct_str = MarkdownStr(f"{calibration_error_limit:.1f}%")
+    top1_limit_pct_str = fmt_percent(top1_limit / 100, precision=1, style="symbol")
+    top1_drop_str = fmt(top1_drop, precision=1, commas=False)
     fp32_top1_pct_str = fmt_percent(fp32_top1 / 100, precision=1, commas=False, style='symbol')
     fp32_top1_prose_pct_str = fmt_percent(fp32_top1 / 100, precision=1, commas=False, style='prose')
     int8_top1_pct_str = fmt_percent(int8_top1 / 100, precision=1, commas=False, style='symbol')
@@ -7070,8 +7089,10 @@ class ResNet50Int8Metrics:
     fp32_energy_mj_str = fmt_energy(fp32_energy, unit=mJ, precision=1, commas=False)
     int8_energy_mj_str = fmt_energy(int8_energy, unit=mJ, precision=1, commas=False)
     tdp_w_str = fmt_power(h.tdp, unit=watt, precision=0)
+    calibration_error_fp32_value_str = fmt(calibration_error_fp32, precision=1, commas=False)
     calibration_error_fp32_pct_str = fmt_percent(calibration_error_fp32 / 100, precision=1, commas=False, style='symbol')
     calibration_error_fp32_prose_pct_str = fmt_percent(calibration_error_fp32 / 100, precision=1, commas=False, style='prose')
+    calibration_error_int8_value_str = fmt(calibration_error_int8, precision=1, commas=False)
     calibration_error_int8_pct_str = fmt_percent(calibration_error_int8 / 100, precision=1, commas=False, style='symbol')
     calibration_error_int8_prose_pct_str = fmt_percent(calibration_error_int8 / 100, precision=1, commas=False, style='prose')
     top1_drop_pp_str = fmt_pp(top1_drop, precision=1, commas=False, style="symbol")
@@ -7109,7 +7130,7 @@ Converting weights to INT8 shrinks the raw weight payload by `{python} ResNet50I
 The quality side of the profile moves less visibly. While aggregate top-1 accuracy drops by only `{python} ResNet50Int8Metrics.top1_drop_pp_prose_str` (from `{python} ResNet50Int8Metrics.fp32_top1_prose_pct_str` to `{python} ResNet50Int8Metrics.int8_top1_prose_pct_str`), confidence-calibration error (the gap between predicted probability and observed accuracy, distinct from the range calibration of quantization) increases from `{python} ResNet50Int8Metrics.calibration_error_fp32_prose_pct_str` to `{python} ResNet50Int8Metrics.calibration_error_int8_prose_pct_str`. Post-quantization probability distributions drift, which can compromise safety-critical confidence thresholds even when top-1 classification accuracy appears preserved. Production deployment decisions require corresponding quality, latency, and energy measurements using a supported execution path on target hardware.
 
 ::: {.column-margin}
-![](images/svg/model_compression_int8_beforeafter.svg){width="100%" fig-alt="Two horizontal gray bars start from a shared zero line, labeled FP32 2.1% and INT8 3.4%. A red dashed vertical line labeled Limit 3.0% crosses them; the FP32 bar ends to its left and the INT8 bar extends past it."}
+![](images/svg/model_compression_int8_beforeafter.svg){width="100%" fig-alt="Two horizontal gray bars start from a shared zero line, labeled FP32 `{python} ResNet50Int8Metrics.calibration_error_fp32_value_str`% and INT8 `{python} ResNet50Int8Metrics.calibration_error_int8_value_str`%. A red dashed vertical line labeled Limit `{python} ResNet50Int8Metrics.calibration_limit_pct_str` crosses them; the FP32 bar ends to its left and the INT8 bar extends past it."}
 
 *The INT8 candidate fails the calibration limit despite holding accuracy.*
 :::
@@ -7906,6 +7927,91 @@ A production artifact is a model whose structure, representation, and execution 
 These optimization techniques compress the model's logic, reducing the work the algorithm asks the machine to perform. Whether less work becomes less time depends on the silicon that executes it, and this chapter repeatedly ran into the memory wall, the regime where fetching a weight costs more than computing with it. @Sec-hardware-acceleration starts from that wall and from the ResNet-50 INT8 profile that closed this chapter. It explains how GPUs, TPUs, and NPUs organize tensor units, systolic arrays, and tiered SRAM/HBM hierarchies to keep arithmetic fed, which is what decides whether a quantized or sparse representation actually runs faster.
 
 :::
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MODEL COMPRESSION QUIZ
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: End-of-section self-checks.
+# │ Goal: Keep quiz answers consistent with the chapter examples.
+# │ Show: Streaming times, factor sizes, quantization codes and speedup limits.
+# │ How: Apply the quiz premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.quizzes import emit_quiz
+from mlsysim.core.units import BITS_PER_BYTE
+
+class ModelCompressionQuiz:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    rank = 256  # scenario assumption: quiz premise
+    index_bits = 16  # scenario assumption: quiz premise
+    model_pct = 40  # scenario assumption: quiz premise
+    phone = ModelDeviceComparison
+    quant = QuantizationMathCalc
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    stream_share = phone.mobilenet_stream_share
+    share_bound = math.floor(stream_share * 100) + 1
+    int8_stream = phone.gpt2_stream * BYTES_INT8 / BYTES_FP16
+    fp32_stream = phone.gpt2_stream * BYTES_FP32 / BYTES_FP16
+    factors = LowRankFactorization.lowrank.model_copy(update={"rank": rank})
+    factor_count = factors.update_params / (factors.in_dim * rank)
+    grid = quant.grid.model_copy(update={"alpha": -quant.beta, "beta": -quant.alpha})
+    span = grid.hi - grid.lo
+    value_bytes = BYTES_INT8.to("byte").magnitude
+    index_bytes = index_bits / BITS_PER_BYTE
+    entry_bytes = value_bytes + index_bytes
+    equal_index_pct = 100 * (1 - value_bytes / (value_bytes + value_bytes))
+    model_share = model_pct / 100
+    rest = 1 - model_share
+    ceiling = 1 / rest
+    inverse_share = 1 / model_share
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(stream_share < 0.01, "Weight streaming takes under one percent of the frame.")
+    check(factors.in_dim == factors.out_dim, "The quiz factors a square matrix.")
+    check(index_bytes > value_bytes, "The wider index raises the break-even sparsity.")
+    check(rest > model_share, "Most request time remains outside inference.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    int8_stream_ms_str = fmt_time(round(int8_stream.to("ms").magnitude), "millisecond", precision=0, commas=False)
+    share_bound_str = fmt_int(share_bound, commas=False)
+    budget_ms_str = fmt_int(round(phone.frame_budget.to("ms").magnitude), commas=False)
+    int4_ms_str = fmt_int(round(phone.gpt2_int4_stream.to("ms").magnitude), commas=False)
+    fp32_ms_str = fmt_int(round(fp32_stream.to("ms").magnitude), commas=False)
+    factor_count_str = fmt_int(factor_count, commas=False)
+    rank_str = fmt_int(rank, commas=False)
+    compression_str = fmt_int(factors.compression, commas=False)
+    zero_point_str = fmt_int(grid.zero_point, commas=False)
+    span_str = fmt_int(span, commas=False)
+    steps_str = fmt_int(grid.steps, commas=False)
+    offset_str = fmt_int(-grid.lo, commas=False)
+    low_str = fmt_int(grid.lo, commas=False)
+    high_str = fmt_int(grid.hi, commas=False)
+    bits_str = fmt_int(grid.bits, commas=False)
+    value_bytes_str = fmt_int(value_bytes, commas=False)
+    index_bits_str = fmt_int(index_bits, commas=False)
+    index_bytes_str = fmt_int(index_bytes, commas=False)
+    entry_bytes_str = fmt_int(entry_bytes, commas=False)
+    equal_index_pct_str = fmt_int(equal_index_pct, commas=False)
+    model_pct_str = fmt_int(model_pct, commas=False)
+    rest_pct_str = fmt_int(rest * 100, commas=False)
+    factor_word_str = fmt_word(int(factor_count))
+    mobile_ms_value_str = fmt(phone.mobilenet_stream.to("ms").magnitude, precision=2, commas=False)
+    stream_share_str = fmt(stream_share, precision=3, commas=False)
+    int4_gb_value_str = fmt(phone.gpt2_int4_read.weight_bytes.to("GB").magnitude, precision=2, commas=False)
+    fp16_ms_value_str = fmt(phone.gpt2_stream.to("ms").magnitude, precision=1, commas=False)
+    bus_rate_str = fmt(phone.phone_bw.to("GB/s").magnitude, precision=1, commas=False)
+    dense_millions_str = fmt(factors.full_params / 1e6, precision=1, commas=False)
+    factor_millions_str = fmt(factors.update_params / 1e6, precision=1, commas=False)
+    zero_exact_str = fmt(grid.zero_point_exact, precision=2, commas=False)
+    rest_str = fmt(rest, precision=1, commas=False)
+    ceiling_str = fmt(ceiling, precision=2, commas=False)
+    inverse_share_str = fmt(inverse_share, precision=1, commas=False)
+
+emit_quiz("vol1/10_model_compression/model_compression_quizzes.json", globals())
+```
 
 ::: { .quiz-end }
 :::

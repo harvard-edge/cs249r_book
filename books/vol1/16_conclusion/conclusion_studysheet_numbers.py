@@ -7,7 +7,8 @@ Inputs the sheet chooses for its own questions are marked ASSUMED.
 """
 from pathlib import Path
 
-from mlsysim import Hardware, Models
+from mlsysim import Hardware, Literature, Models
+from mlsysim.fmt import fmt_word
 from mlsysim.core.units import BYTES_FP16, BYTES_INT8, HOURS_PER_DAY, DAYS_PER_YEAR
 from mlsysim.engine.scenarios import Scenarios as SC
 
@@ -35,6 +36,7 @@ def numbers() -> dict:
     t_cmp = d.compute_time.to("ms").magnitude
     ridge = peak / bw
     intensity = flop_g / w_gb                                       # FLOP per byte
+    n["fppword"] = fmt_word(Literature.Chinchilla.DecodeConstant).capitalize()
     n.update(llparams=f"{ll.workload.parameters.to('param').magnitude / 1e9:.0f}", llshards=c(shards),
              llgb=f"{w_gb:.0f}", llgflop=f"{flop_g:.0f}", llbw=f"{bw:.1f}", llpeak=c(peak),
              lltmem=f"{t_mem:.1f}", lltcmp=f"{t_cmp:.3f}", llratio=f"{d.bound_ratio:.0f}",

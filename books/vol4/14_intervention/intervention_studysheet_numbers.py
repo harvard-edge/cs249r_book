@@ -134,7 +134,7 @@ def numbers() -> dict:
     assert qv < a ** 2 / j and qv <= true_ceiling and abs(qv - true_ceiling) < 0.005
     n.update(qb=f(b, 4), qrad=f(rad, 4), qroot=f(root, 4), qceil=f(qv, 3))
 
-    # ---- Q2: ASSUMED arm joint-torque change 24 N.m under the chapter's 750 N.m/s torque-rate ceiling
+    # ---- Q2: ASSUMED arm joint-torque change 24 N.m under the chapter's torque-rate ceiling
     smax = 15 / 8                                           # peak slope of the quintic smoothstep
     rate = Scenarios.WarehouseTakeoverBrakingBlend.torque_rate_limit.to("N*m/s").magnitude  # chapter InterventionBlendBudget arm_rate
     dq = 24.0

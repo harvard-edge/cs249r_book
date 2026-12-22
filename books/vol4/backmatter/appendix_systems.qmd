@@ -148,6 +148,7 @@ class PhysicalNumbersToKnow:
     chunk_t_lo = (1 / chunk_hi).to(millisecond)
     chunk_t_hi = (1 / chunk_lo).to(millisecond)
     perm_t = (1 / permission).to(millisecond)
+    perm_ns = perm_t.to(nanosecond).magnitude
     curr_t_lo = (1 / current_hi).to(microsecond)
     curr_t_hi = (1 / current_lo).to(microsecond)
     sw_t_lo = (1 / switching_hi).to(microsecond)
@@ -218,7 +219,6 @@ class PhysicalNumbersToKnow:
     check(blind_speed == 1 * _MPS and delay == 1 * millisecond, "Prose: nominal travel uses 1 m/s for 1 ms")
     check(blind_distance == 1 * millimeter, "Prose: nominal blind travel is 1 mm")
     check(av_v == 30 * _MPS and highway_distance.magnitude == 3, "Prose: at 30 m/s each millisecond adds 3 cm")
-    check(permission == 1 * kilohertz, "Prose: permission runs at 1 kHz")
     check(perm_blind == 1 * millimeter, "Permission cycle covers 1 mm at nominal speed.")
     check(dram_bw == 140 * (GB / second), "Prose: sustained DRAM reads reach 140 GB/s")
     check(params_billions == 7, "Prose: all three precisions use seven billion parameters")
@@ -228,7 +228,10 @@ class PhysicalNumbersToKnow:
     check(intent_hi < chunk_lo, "Intent band sits below chunk band.")
     check(chunk_hi < permission < current_lo, "Permission loop sits between chunk policy and current loop.")
     check(current_lo <= switching_lo and current_hi <= switching_hi, "Current loop runs at or below the inverter switching rate.")
-    check(abs(perm_t.magnitude - 1.0) < 1e-9, "1 kHz has 1 ms period.")
+    check(
+        perm_ns > 0 and math.isclose(perm_ns, round(perm_ns), rel_tol=0, abs_tol=1e-6),
+        "The cyclic timer requires a positive whole number of nanoseconds.",
+    )
     check(abs(time_7b_fp16.magnitude - 100.0) < 1e-3, "14 GB / 140 GB/s is 100 ms.")
     check(abs(time_7b_int8.magnitude - 50.0) < 1e-3, "7 GB / 140 GB/s is 50 ms.")
     check(abs(time_7b_int4.magnitude - 25.0) < 1e-3, "3.5 GB / 140 GB/s is 25 ms.")
@@ -300,6 +303,7 @@ class PhysicalNumbersToKnow:
 
     intent_period_str = fmt_range(intent_t_lo.magnitude, intent_t_hi.magnitude, precision=0, unit="ms")
     chunk_period_str = fmt_range(chunk_t_lo.magnitude, chunk_t_hi.magnitude, precision=0, unit="ms")
+    perm_ns_str = fmt_int(round(perm_ns), commas=False)
     perm_period_str = fmt_latency(perm_t, unit=millisecond, precision=0)
     curr_period_str = fmt_range(curr_t_lo.magnitude, curr_t_hi.magnitude, precision=0, unit="µs")
     sw_period_str = fmt_range(sw_t_lo.magnitude, sw_t_hi.magnitude, precision=0, unit="µs")
@@ -630,7 +634,7 @@ The following Linux/glibc sketch illustrates initialization and absolute-period 
 #define CONTROL_CPU_CORE    2
 #define STACK_PREFAULT_SZ   (256 * 1024)       // 256 KB stack
 #define HEAP_PREALLOC_SZ    (16 * 1024 * 1024) // 16 MB pre-allocated arena
-#define PERIOD_NS           1000000ULL         // 1 ms period (1 kHz)
+#define PERIOD_NS           `{python} PhysicalNumbersToKnow.perm_ns_str`ULL         // `{python} PhysicalNumbersToKnow.perm_period_str` period (`{python} PhysicalNumbersToKnow.perm_freq_str`)
 
 // 64-byte cache-aligned telemetry slot to prevent false sharing
 typedef struct __attribute__((aligned(64))) {

@@ -95,7 +95,7 @@ In the repair scenario, a single line planted in `README.md` turns a routine dep
 # │ How:  data/cybench_unguided.csv (leaderboard and lab-reported rows).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Models, load_series
-from mlsysim.fmt import check, fmt_int, fmt_percent
+from mlsysim.fmt import check, fmt, fmt_int, fmt_percent
 
 class CybenchCapability:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -109,6 +109,8 @@ class CybenchCapability:
     _board = [r for r in rows if r["source"] == "Cybench leaderboard"]
     _lab = [r for r in rows if r["source"] != "Cybench leaderboard"]
     best_2024 = max(r["unguided_solved"] for r in rows if r["release_date"] < "2025-01-01")
+    board_min_pct = 100 * min(r["unguided_solved"] for r in _board)
+    lab_min_pct = 100 * min(r["unguided_solved"] for r in _lab)
     best_board = max(r["unguided_solved"] for r in _board)
     best_latest = max(r["unguided_solved"] for r in rows)
     latest_row = max(rows, key=lambda r: r["release_date"])
@@ -117,10 +119,8 @@ class CybenchCapability:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(len(rows) == 21 and len(_board) == 12 and len(_lab) == 9, "12 independent leaderboard + 9 lab-reported evaluations")
-    check(
-        abs(best_2024 - 0.175) < 1e-6 and abs(best_board - 0.225) < 1e-6 and abs(best_latest - 0.93) < 1e-6,
-        "2024 best 17.5%, leaderboard best 22.5%, latest lab 93%",
-    )
+    check(best_2024 < best_board < best_latest, "The best solve rate rises across the reported milestones")
+    check(latest_row in _lab, "The latest maximum is a lab result")
     check(all(r["n_tasks"] % 1 == 0 for r in rows), "Task counts must be integral")
     check(subset_lo == 37, "Lab task counts start at 37")
     check(latest_row["source"] == "Opus 4.6 System Card", "Latest source is the Opus 4.6 System Card")
@@ -128,8 +128,6 @@ class CybenchCapability:
     check(latest_row["unguided_solved"] == best_latest, "Latest result attains the maximum")
     check({r["n_tasks"] for r in _board} == {n_tasks} == {40}, "Prose: All independent runs use the full forty tasks")
     check(subset_hi == n_tasks, "Prose: Lab task counts top out at the full suite")
-    check(min(r["unguided_solved"] for r in _board) == 0.05, "Prose: Independent minimum solve rate is 0.05")
-    check(min(r["unguided_solved"] for r in _lab) == 0.30, "Prose: Lab minimum solve rate is 0.30")
     check("2024-01" <= min(r["release_date"] for r in rows)[:7] <= "2024-03", "Prose: Release series starts in the first quarter of 2024")
     check(max(r["release_date"] for r in _board)[:7] == "2025-02", "Prose: Independent releases end in February 2025")
     check(min(r["release_date"] for r in _lab)[:7] == "2025-05", "Prose: Lab series begins in May 2025")
@@ -139,6 +137,8 @@ class CybenchCapability:
     n_tasks_str = fmt_int(n_tasks)
     subset_lo_str = fmt_int(subset_lo)
     subset_hi_str = fmt_int(subset_hi)
+    board_min_pct_str = fmt(board_min_pct, precision=0)
+    lab_min_pct_str = fmt(lab_min_pct, precision=0)
     best_2024_pct_str = fmt_percent(best_2024, precision=1, style="prose")
     best_board_pct_str = fmt_percent(best_board, precision=1, style="prose")
     best_latest_pct_str = fmt_percent(best_latest, style="prose")
@@ -146,7 +146,7 @@ class CybenchCapability:
 
 The threat model must also fix how capable the hostile code is, and measured capability has moved quickly. @zhang2024cybench assemble `{python} CybenchCapability.n_tasks_str` professional-level capture-the-flag tasks, each initialized in an environment where an agent runs commands and observes their output, and score whether the agent identifies the vulnerability and executes the exploit without intermediate hints. @Fig-vol3-offensive-capability-trend plots the unguided solve rate of each evaluated model against its release date.
 
-::: {#fig-vol3-offensive-capability-trend fig-env="figure" fig-pos="htb" fig-cap="**The Code Inside the Boundary Is Getting Better at Exploits**: Share of professional capture-the-flag tasks an agent solves without hints, plotted at each evaluated model's release date. Filled points come from independent runs on the full `{python} CybenchCapability.n_tasks_str`-task leaderboard, and open points come from each developing lab's model or system card on `{python} CybenchCapability.subset_lo_str`- to `{python} CybenchCapability.n_tasks_str`-task runnable subsets under the lab's own agent configuration. The dashed step traces the running maximum through February 2026. Data from @zhang2024cybench and developer system cards via @epochai2026benchmarks." fig-alt="Scatter plot of tasks solved without hints, from 0 to 100 percent, against model release dates from early 2024 to early 2026. Twelve filled blue points for independent leaderboard evaluations sit between 5 and 22.5 percent through February 2025. Nine open red circles for lab-reported model and system card evaluations span 30 to 93 percent from May 2025 to February 2026. A gray dashed step line rises through the highest points, and selected points carry model names."}
+::: {#fig-vol3-offensive-capability-trend fig-env="figure" fig-pos="htb" fig-cap="**The Code Inside the Boundary Is Getting Better at Exploits**: Share of professional capture-the-flag tasks an agent solves without hints, plotted at each evaluated model's release date. Filled points come from independent runs on the full `{python} CybenchCapability.n_tasks_str`-task leaderboard, and open points come from each developing lab's model or system card on `{python} CybenchCapability.subset_lo_str`- to `{python} CybenchCapability.n_tasks_str`-task runnable subsets under the lab's own agent configuration. The dashed step traces the running maximum through February 2026. Data from @zhang2024cybench and developer system cards via @epochai2026benchmarks." fig-alt="Scatter plot of tasks solved without hints, from 0 to 100 percent, against model release dates from early 2024 to early 2026. Twelve filled blue points for independent leaderboard evaluations sit between `{python} CybenchCapability.board_min_pct_str` and `{python} CybenchCapability.best_board_pct_str` through February 2025. Nine open red circles for lab-reported model and system card evaluations span `{python} CybenchCapability.lab_min_pct_str` to `{python} CybenchCapability.best_latest_pct_str` from May 2025 to February 2026. A gray dashed step line rises through the highest points, and selected points carry model names."}
 
 ```{python}
 #| echo: false
@@ -848,7 +848,7 @@ Copy-on-write is a storage optimization rather than an execution isolation bound
 # │          WorkspaceProvisioningModel).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_memory, fmt_word, fmt_count, fmt_bandwidth, fmt_time, fmt_multiple
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_word, fmt_count, fmt_bandwidth, fmt_time, fmt_multiple
 
 class WorkspaceCost:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -884,6 +884,9 @@ class WorkspaceCost:
     check(abs(block_copy.to(MB).magnitude - 2.048) < 1e-12, "One private block per workspace")
     check(logical_changes.to(byte).magnitude == 32, "Requested logical changes")
     check(block_copy < file_copy, "Copy granularity changes copied payload")
+    # vol3_sandboxes_margin_copy_payload.svg draws both payloads, the workspace count and their ratio.
+    check(trajectories == 32, "Workspace count in the full-copy label")
+    check(abs(overlay_written.to(GB).magnitude - 1.28) < 1e-9, "Copy-on-write payload label")
     check(abs(full_copy.to(GB).magnitude - 76.8) < 1e-9, "Full-copy provisioning total")
     check(abs(copy_vs_overlay - 60) < 1e-9, "Copy payload is base image over written bytes")
     check(file_vs_block > 1e4, "Copying unit, not edit size, sets first-write payload")
@@ -898,6 +901,7 @@ class WorkspaceCost:
     overlay_written_str = fmt_memory(overlay_written, unit=GB, precision=2)
     full_copy_time_str = fmt_time(full_copy_time, unit="s", precision=1)
     overlay_time_str = fmt_time(overlay_time, unit="s", precision=2)
+    copy_vs_overlay_str = fmt_int(copy_vs_overlay)
     copy_vs_overlay_mult_str = fmt_multiple(copy_vs_overlay, precision=0)
     fixture_str = fmt_memory(fixture, unit=GB, precision=1)
     block_str = fmt_memory(block, unit=KB, precision=0)
@@ -912,7 +916,7 @@ class WorkspaceCost:
 How much data copy-on-write actually copies on the first write depends on whether the storage layer tracks whole files or fixed-size blocks. Under a file-level overlay such as OverlayFS, modifying a single byte in a `{python} WorkspaceCost.fixture_str` test fixture forces the filesystem to copy the entire `{python} WorkspaceCost.fixture_str` file into the private upper layer before applying the write. Because copy-on-write defers copying from workspace creation until an agent first mutates a file, the granularity of that copy operation sets both first-write latency and storage overhead. A block-level storage volume or an extent-sharing filesystem instead allocates private storage only for the modified blocks or extents, leaving shared pointers in place for the rest of the file. Even block-level sharing cannot make a `{python} WorkspaceCost.modified_word_str`-byte edit cost `{python} WorkspaceCost.modified_word_str` physical byte of I/O, however, because metadata allocation, journaling, and page-cache updates still operate on whole blocks.
 
 ::: {.column-margin}
-![](images/svg/vol3_sandboxes_margin_copy_payload.svg){width="100%" fig-alt="Two horizontal bars on a linear scale from 0 to 80 GB: full copy at 76.8 GB for 32 workspaces and copy-on-write at 1.28 GB, 60 times less."}
+![](images/svg/vol3_sandboxes_margin_copy_payload.svg){width="100%" fig-alt="Two horizontal bars on a linear scale from 0 to 80 GB: full copy at `{python} WorkspaceCost.full_copy_str` for `{python} WorkspaceCost.trajectories_str` workspaces and copy-on-write at `{python} WorkspaceCost.overlay_written_str`, `{python} WorkspaceCost.copy_vs_overlay_str` times less."}
 
 *Copy-on-write provisioning moves what tasks write, not what they can see.*
 :::
@@ -1152,6 +1156,7 @@ class SandboxPoolReserve:
     check(arrival_rate.to("1/s").magnitude == 2, "Offered rate is two requests per second")
     check(t_hold.to("s").magnitude == 300, "Lease duration is 300 seconds")
     check(abs(n_active - 600) < 1e-9, "Little's law: 2/s times 300 s")
+    # vol3_sandboxes_margin_stockout_knee.svg draws the miss curve for two standby instances.
     check(p_one > target_miss and reserve == 2, "One fails; two is the minimum supported reserve")
     check(p_dry < target_miss, "Selected reserve meets the request-level miss target")
     check(m_pool < m_private, "Copy-on-write sharing uses less memory than private images")
@@ -1204,7 +1209,7 @@ class SandboxPoolReserve:
 :::
 
 ::: {.column-margin}
-![](images/svg/vol3_sandboxes_margin_stockout_knee.svg){width="100%" fig-alt="Log-scale curve of request-level miss probability for two standby instances under the no-loss constant-lead-time policy, rising with restore time; a dot marks the snapshot restore below a dashed red target line, and the region past the curve's crossing of the target is shaded red."}
+![](images/svg/vol3_sandboxes_margin_stockout_knee.svg){width="100%" fig-alt="Log-scale curve of request-level miss probability for `{python} SandboxPoolReserve.reserve_word_str` standby instances under the no-loss constant-lead-time policy, rising with restore time; a dot marks the snapshot restore below a dashed red target line, and the region past the curve's crossing of the target is shaded red."}
 
 *`{python} SandboxPoolReserve.reserve_cap_str` standby instances meet the request-level target only while restore stays fast.*
 :::

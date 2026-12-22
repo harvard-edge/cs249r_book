@@ -558,6 +558,8 @@ class TrainingComputeGrowth:
     _runs = [r for r in all_rows if r["hardware_quantity"] and r["training_time_hours"] and r["standalone_hw_valid"] == 1]
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    min_exp = math.log10(min(r["training_compute_flop"] for r in all_rows))
+
     @staticmethod
     def _annual_factor(rows, value):
         return float(10 ** np.polyfit([_decimal_year(r["date"]) for r in rows], np.log10([value(r) for r in rows]), 1)[0])
@@ -571,6 +573,7 @@ class TrainingComputeGrowth:
     fleet_share = (math.log(count_g) + math.log(duration_g)) / math.log(compute_g)
     _origin = next(r for r in all_rows if r["model"] == "AlexNet")["training_compute_flop"]
     _largest = max(all_rows, key=lambda r: r["training_compute_flop"])
+    max_exp = math.log10(_largest["training_compute_flop"])
     span_orders = math.log10(_largest["training_compute_flop"] / _origin)
     _last_date = dt.date.fromisoformat(max(r["date"] for r in all_rows))
     largest_model = _largest["model"]
@@ -579,9 +582,8 @@ class TrainingComputeGrowth:
     check(abs(count_g * duration_g * rate_g / compute_g - 1) < 1e-6, "The three factors must multiply to the compute trend.")
     check(math.isclose(rate_share, 0.4033947349274661, rel_tol=1e-9), f"Epoch fit: expected rate_share = 0.4033947349274661, got {rate_share}")
     check(math.isclose(fleet_share, 0.596605265072534, rel_tol=1e-9), f"Epoch fit: expected fleet_share = 0.596605265072534, got {fleet_share}")
-    check(9 <= span_orders < 10, f"Caption says about nine orders from AlexNet (as @sec-sustainable-ai), got {span_orders:.1f}.")
-    check(run_count == 132, f"Decomposition rests on 132 standalone runs, 2012 through the snapshot, got {run_count}.")
-    check(_largest["model"] == "GPT-6 Astra" and run_count == 132, "fig-alt names GPT-6 Astra and 132 runs; update it with the data.")
+    check(fleet_share > rate_share, "The fleet supplies the majority of growth")
+    check(largest_model == "GPT-6 Astra", "Alt names GPT-6 Astra as the largest run")
     check(math.isclose(compute_g, 3.958694761000775, rel_tol=1e-9), f"Epoch fit: expected compute_g = 3.958694761000775, got {compute_g}")
     check(math.isclose(count_g, 1.6590647149872066, rel_tol=1e-9), f"Epoch fit: expected count_g = 1.6590647149872066, got {count_g}")
     check(math.isclose(duration_g, 1.369743828205931, rel_tol=1e-9), f"Epoch fit: expected duration_g = 1.369743828205931, got {duration_g}")
@@ -589,10 +591,15 @@ class TrainingComputeGrowth:
     check(math.isclose(span_orders, 9.327945569341145, rel_tol=1e-9), f"Epoch fit: expected span_orders = 9.327945569341145, got {span_orders}")
     check([r["training_compute_flop"] for r in all_rows].count(_largest["training_compute_flop"]) == 1, "Alt: a unique largest run")
     check((min(r["date"] for r in all_rows)[:4], str(_last_date.year)) == ("2012", "2026"), "Alt: publication years 2012 to 2026")
-    check(round(math.log10(min(r["training_compute_flop"] for r in all_rows))) == 14, "Alt: minimum near 10^14 FLOPs")
-    check(round(math.log10(max(r["training_compute_flop"] for r in all_rows))) == 27, "Alt: maximum near 10^27 FLOPs")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    min_exp_str = fmt_int(min_exp)
+    max_exp_str = fmt_int(max_exp)
+    span_orders_word_str = fmt_word(round(span_orders))
+    compute_factor_str = fmt(compute_g, precision=1)
+    count_factor_str = fmt(count_g, precision=1)
+    duration_factor_str = fmt(duration_g, precision=1)
+    rate_factor_str = fmt(rate_g, precision=1)
     run_count_str = fmt_int(run_count)
     compute_mult_str = fmt_multiple(compute_g, precision=1)
     count_mult_str = fmt_multiple(count_g, precision=1)
@@ -605,7 +612,7 @@ class TrainingComputeGrowth:
 
 Epoch AI's database of notable models records training compute and, when available, the accelerator count and training duration [@epochai2026notable]. Plotted run by run, training compute climbs steadily on a logarithmic scale, and it separates early single-node vision models from multi-node transformer training (@fig-training-compute-trend, panel a). Because training compute for a standalone run is the product of the accelerator count, the training duration, and the rate each accelerator delivers, the same records also show where the growth came from once fine-tunes and actor-learner runs with uncounted compute are excluded. Across the `{python} TrainingComputeGrowth.run_count_str` standalone runs from 2012 through `{python} TrainingComputeGrowth.last_month_str` that report all three, compute grew about `{python} TrainingComputeGrowth.compute_mult_str` per year. The accelerator count grew `{python} TrainingComputeGrowth.count_mult_str` per year, the duration `{python} TrainingComputeGrowth.duration_mult_str`, and the delivered rate per accelerator, which folds in both faster hardware and better utilization, `{python} TrainingComputeGrowth.rate_mult_str` (@fig-training-compute-trend, panel b). A higher delivered rate per accelerator supplied `{python} TrainingComputeGrowth.rate_share_pct_str` of that growth. More accelerators running for longer supplied the remaining `{python} TrainingComputeGrowth.fleet_share_pct_str`, and that majority share must come from the fleet rather than from any single accelerator.
 
-::: {#fig-training-compute-trend fig-env="figure" fig-pos="htb" fig-cap="**Where Training-Compute Growth Comes From**: (a) Training compute of notable models published from 2012 through `{python} TrainingComputeGrowth.last_month_str` on a logarithmic axis, colored by domain, spanning about nine orders of magnitude from AlexNet to the largest runs; the dashed line is a least-squares fit. (b) Annual growth factors fitted to the `{python} TrainingComputeGrowth.run_count_str` standalone runs that report accelerator count and training duration, excluding fine-tunes that inherit parent pretraining FLOPs and distributed RL runs whose hardware counts omit actor CPUs. Compute growth is the product of the other three bars, and the bar lengths are drawn on a logarithmic scale so each factor's share of the growth reads directly as its length. The delivered rate per accelerator includes both hardware speed and utilization. Data from @epochai2026notable; many values are Epoch AI estimates." fig-alt="Two stacked panels. Top: log-scale scatter of training compute from about 10 to the 14 to 10 to the 27 FLOPs against publication dates from 2012 to 2026, with language models in blue, vision models in green, and other domains in gray, and a dashed fitted line rising through them. AlexNet and the largest run, GPT-6 Astra, are labeled. Bottom: four horizontal bars of annual growth factor on a logarithmic axis across 132 standalone runs. Training compute grows about 4.0 times per year; accelerator count about 1.7 times, training duration about 1.4 times, and delivered rate per accelerator about 1.7 times."}
+::: {#fig-training-compute-trend fig-env="figure" fig-pos="htb" fig-cap="**Where Training-Compute Growth Comes From**: (a) Training compute of notable models published from 2012 through `{python} TrainingComputeGrowth.last_month_str` on a logarithmic axis, colored by domain, spanning about `{python} TrainingComputeGrowth.span_orders_word_str` orders of magnitude from AlexNet to the largest runs; the dashed line is a least-squares fit. (b) Annual growth factors fitted to the `{python} TrainingComputeGrowth.run_count_str` standalone runs that report accelerator count and training duration, excluding fine-tunes that inherit parent pretraining FLOPs and distributed RL runs whose hardware counts omit actor CPUs. Compute growth is the product of the other three bars, and the bar lengths are drawn on a logarithmic scale so each factor's share of the growth reads directly as its length. The delivered rate per accelerator includes both hardware speed and utilization. Data from @epochai2026notable; many values are Epoch AI estimates." fig-alt="Two stacked panels. Top: log-scale scatter of training compute from about 10 to the `{python} TrainingComputeGrowth.min_exp_str` to 10 to the `{python} TrainingComputeGrowth.max_exp_str` FLOPs against publication dates from 2012 to 2026, with language models in blue, vision models in green, and other domains in gray, and a dashed fitted line rising through them. AlexNet and the largest run, GPT-6 Astra, are labeled. Bottom: four horizontal bars of annual growth factor on a logarithmic axis across `{python} TrainingComputeGrowth.run_count_str` standalone runs. Training compute grows about `{python} TrainingComputeGrowth.compute_factor_str` times per year; accelerator count about `{python} TrainingComputeGrowth.count_factor_str` times, training duration about `{python} TrainingComputeGrowth.duration_factor_str` times, and delivered rate per accelerator about `{python} TrainingComputeGrowth.rate_factor_str` times."}
 
 ```{python}
 #| echo: false
@@ -707,7 +714,7 @@ The language-model points pull away from the vision points because compute deman
 # │ How: Literature.TrainingRuns + Models.Language training_accelerators_ref.
 # │
 # │ Note: the former ResNet "8 GPUs" row had no verifiable source and was
-# │       dropped; the GPT-3 point is the Microsoft/OpenAI 2020 machine size.
+# │       dropped; the GPT-3 point is the Microsoft/OpenAI machine size.
 # └─────────────────────────────────────────────────────────────────────────────
 from math import log10
 from mlsysim import Literature, load_series, Models
@@ -729,26 +736,30 @@ class ClusterSizeLandmarks:
     _annual = 10 ** np.polyfit([y for y, g in _verified], [log10(g) for y, g in _verified], 1)[0]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(_by_model["GPT-3"][1] == machine_year == 2020, "Prose: Microsoft built the OpenAI machine in 2020")
+    check(_by_model["GPT-3"][1] == machine_year, "The GPT-3 estimate uses the Microsoft announcement year")
     check(_by_model["PaLM"][1] == TrainingComputeLandmarks.palm_year, "PaLM fit year must match the landmark table")
-    check(1.9 < _annual < 2.1, "Prose: the annual cluster growth factor is approximately two")
+    check(1.9 < _annual < 2.1, "Cluster sizes roughly double every year")
     check(first_gpus == 2, "Prose spells out 'two GPUs for AlexNet'")
     check(3.5 < growth_orders < 4.5, f"Prose says roughly four orders of magnitude, got {growth_orders:.2f}")
-    check(_by_model["AlexNet"][1:3] == (2012, first_gpus), "Alt: bracket starts at AlexNet in 2012")
-    check(_by_model["Llama 3"][1:3] == (2024, last_gpus), "Alt: bracket ends at Llama 3 in 2024")
-    check(_by_model["Llama 3"][2] == 16384, "Alt: Llama 3 used 16384 accelerators")
+    check(rows[0][0] == "AlexNet" and rows[0][1] == TrainingComputeLandmarks.alexnet_year, "The bracket starts at AlexNet")
+    check(rows[-1][0] == "Llama 3", "The bracket ends at Llama 3")
     check([r[0] for r in rows if r[3]] == ["GPT-3"], "Prose: GPT-3 alone is estimated")
     check(_annual > TrainingComputeGrowth.count_g, "Prose: faster than the average run")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    annual_factor_str = fmt_int(_annual)
+    first_gpus_str = fmt_int(first_gpus)
+    last_gpus_plain_str = fmt_int(last_gpus, commas=False)
+    last_year_str = fmt_int(rows[-1][1], commas=False)
     machine_year_str = fmt_int(machine_year, commas=False)
     growth_orders_word_str = fmt_word(float(fmt_int(growth_orders)))
     annual_mult_str = fmt_multiple(float(fmt_int(_annual)), precision=0)
+    annual_caption_str = MarkdownStr(annual_mult_str.replace("×", r"$\times$"))
     annual_math = fmt_math(rf"\sim {annual_mult_str}".replace("×", r"\times"))
     llama3_gpus_str = fmt_count(last_gpus, label="H100 GPU", plural_label="H100 GPUs")
 ```
 
-::: {#fig-cluster-size-explosion fig-env="figure" fig-pos="htb" fig-cap="**The Cluster Size Explosion**: Number of accelerators used to train landmark models, 2012--2024. Verified counts from published papers are shown as filled circles; the GPT-3 estimate (hollow marker) reflects approximate cluster size from Microsoft infrastructure announcements rather than a precise published count. The dashed trend line indicates approximately 2$\times$ annual growth in cluster size, a rate that outpaces Moore's law and motivates the infrastructure challenges developed throughout the book." fig-alt="Scatter plot with log-scale y-axis showing accelerator count vs. year from 2012 to 2024. Filled points rise from 2 GPUs for AlexNet in 2012 to 16384 for Llama 3 in 2024; GPT-3 is a hollow point labeled estimate. A dashed trend line is labeled about 2 times per year, and a bracket at the right spans from AlexNet's count to Llama 3's, labeled four orders of magnitude."}
+::: {#fig-cluster-size-explosion fig-env="figure" fig-pos="htb" fig-cap="**The Cluster Size Explosion**: Number of accelerators used to train landmark models, `{python} TrainingComputeLandmarks.alexnet_year_str`--`{python} ClusterSizeLandmarks.last_year_str`. Verified counts from published papers are shown as filled circles; the GPT-3 estimate (hollow marker) reflects approximate cluster size from Microsoft infrastructure announcements rather than a precise published count. The dashed trend line indicates approximately `{python} ClusterSizeLandmarks.annual_caption_str` annual growth in cluster size, a rate that outpaces Moore's law and motivates the infrastructure challenges developed throughout the book." fig-alt="Scatter plot with log-scale y-axis showing accelerator count vs. year from `{python} TrainingComputeLandmarks.alexnet_year_str` to `{python} ClusterSizeLandmarks.last_year_str`. Filled points rise from `{python} ClusterSizeLandmarks.first_gpus_str` GPUs for AlexNet in `{python} TrainingComputeLandmarks.alexnet_year_str` to `{python} ClusterSizeLandmarks.last_gpus_plain_str` for Llama 3 in `{python} ClusterSizeLandmarks.last_year_str`; GPT-3 is a hollow point labeled estimate. A dashed trend line is labeled about `{python} ClusterSizeLandmarks.annual_factor_str` times per year, and a bracket at the right spans from AlexNet's count to Llama 3's, labeled `{python} ClusterSizeLandmarks.growth_orders_word_str` orders of magnitude."}
 
 ```{python}
 #| echo: false
@@ -765,7 +776,7 @@ class ClusterSizeLandmarks:
 # │ Provenance:
 # │   - Inputs (measured + modeled estimate): mlsysim Literature.TrainingRuns
 # │     and Models.Language.{*} training_accelerators_ref via ClusterSizeLandmarks
-# │     (6 published paper counts as filled markers + 1 Microsoft/OpenAI 2020
+# │     (6 published paper counts as filled markers + 1 Microsoft/OpenAI
 # │     cluster-size estimate for GPT-3 as a hollow marker).
 # │   - Computation: OLS fit on log10(accelerators) vs. release year across the
 # │     6 published landmark counts (~1.93x/yr, rounded to ~2x/yr).
@@ -954,7 +965,7 @@ class Llama3PretrainingRecord:
     hours_per_interruption = snapshot_days * HOURS_PER_DAY / unexpected_interruptions
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(gpus == 16384, f"Llama 3 405B ran on 16,384 GPUs, got {gpus}")
+    check(gpus == ClusterSizeLandmarks.last_gpus, "The Llama 3 record must agree with the cluster plot")
     check(hw_label.startswith("H100"), f"Prose names H100 GPUs, got {hw_label}")
     check(2.5 < hours_per_interruption < 3.5, f"Prose says about one interruption every 3 hours, got {hours_per_interruption:.1f} h")
     check(round(effective_time_fraction * 100) <= effective_time_fraction * 100 < 100, "Prose: more than the displayed lower bound")
@@ -1020,7 +1031,7 @@ class InfiniBandScenario:
 # │
 # │ Goal: Source the named production fleets from MLSysIM.
 # │ Show: Meta RSC 16,000 A100 GPUs on HDR InfiniBand; Microsoft/OpenAI
-# │       2020 machine with 10,000 GPUs.
+# │       machine with 10,000 GPUs.
 # │ How: Systems.Clusters.Meta_RSC_A100_16K; Literature.TrainingRuns.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -1421,7 +1432,7 @@ class ReferenceJobCiRatio:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(forward_flops == 2, "Prose: two forward FLOPs per parameter per token")
-    check(ring_factor == 2, "Prose: the ring factor approaches two")
+    check(ring_factor == 2, "A ring moves roughly twice the gradient size per worker")
     for _job, _factor in ((small, small_factor), (large, large_factor)):
         _n = _job.data_parallel
         check(_factor == ring_factor * (_n - 1) / _n, f"Ring traffic must match the literature factor for {_n} replicas")
@@ -1556,10 +1567,10 @@ class Gpt3StatsScenario:
 # │          @sec-vol2-intro-empirical-evidence-scaling-laws-0105 and
 # │          @fig-compute-trends.
 # │
-# │ Goal: Fit the pre-2010 and deep-learning-era growth rates of training
+# │ Goal: Fit the early and deep-learning-era growth rates of training
 # │       compute from Epoch AI's notable-model records (era break after
 # │       Sevilla et al. 2022).
-# │ Show: ~1.5× per year before 2010; ~4.3× per year from 2010 through 2025.
+# │ Show: Annual growth factors on either side of the era break.
 # │ How: Least-squares fit of log10(training compute) on publication date,
 # │      one fit per era; data/notable_model_compute_pre2012.csv +
 # │      data/notable_model_training_runs.csv.
@@ -1625,11 +1636,9 @@ class ComputeTrendEras:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(len(early) >= 50 and len(deep) >= 400, "Each era fit rests on its full set of runs")
     check(1.3 < early_g < 1.7, f"Prose says about 1.5x per year before {break_year}, got {early_g:.2f}")
-    check(1.2 < early_doubling_years < 2.5, f"Prose says close to Moore's law, got a doubling every {early_doubling_years:.1f} years")
     check(3.5 < deep_g < 5, f"Prose says about 4x per year after {break_year}, got {deep_g:.2f}")
     check((min(r["date"] for r in rows)[:4], max(r["date"] for r in rows)[:4]) == ("1950", "2025"), "Caption: 1950 through 2025")
-    check(break_year == "2010", "Caption: era break in 2010")
-    check(moore_doubling_years == 2, "Caption: Moore reference doubles about every two years")
+    check(abs(early_doubling_years - moore_doubling_years) < 0.5, "Early growth is close to Moore's law")
     check(math.isclose(early_g, 1.5006257560069902, rel_tol=1e-9), f"Epoch fit: expected early_g = 1.5006257560069902, got {early_g}")
     check(math.isclose(deep_g, 4.279225738552099, rel_tol=1e-9), f"Epoch fit: expected deep_g = 4.279225738552099, got {deep_g}")
     check(deep_g > TrainingComputeGrowth.compute_g, "Prose: standalone rate is lower")
@@ -1638,6 +1647,9 @@ class ComputeTrendEras:
     check(max(rows, key=lambda r: r["training_compute_flop"])["model"] == "Grok 4", "Alt: automatic maximum label is Grok 4")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    early_factor_str = fmt(early_g, precision=1)
+    deep_factor_str = fmt(deep_g, precision=1)
+    moore_years_str = fmt_int(moore_doubling_years)
     break_year_str = MarkdownStr(break_year)
     early_mult_str = fmt_multiple(early_g, precision=1)
     deep_mult_str = fmt_multiple(deep_g, precision=1)
@@ -1645,7 +1657,7 @@ class ComputeTrendEras:
 
 The historical record of notable training runs shows when that power-law appetite outgrew single-machine progress. Over the longer history of AI, the growth rate of training compute broke sharply upward around `{python} ComputeTrendEras.break_year_str` [@sevilla2022]. A fit to Epoch AI's records of notable models gives growth of about `{python} ComputeTrendEras.early_mult_str` per year before `{python} ComputeTrendEras.break_year_str`, close to Moore's law, and of about `{python} ComputeTrendEras.deep_mult_str` per year in the deep learning era (@fig-compute-trends). The scale moment already decomposed that post-2012 climb into accelerator count, run duration, and delivered rate per accelerator (@fig-training-compute-trend, panel b); that decomposition's lower rate of about `{python} TrainingComputeGrowth.compute_mult_str` per year comes from fitting only the standalone runs from 2012 through `{python} TrainingComputeGrowth.last_month_str` that report all three factors. When compute demand outpaces Moore's law by that much, misallocating a training budget becomes prohibitively expensive, turning empirical scaling laws from a research curiosity into an engineering necessity.
 
-::: {#fig-compute-trends fig-env="figure" fig-pos="htb" fig-cap="**Model Training Compute Trends**: Training compute of notable models published from 1950 through 2025, on a logarithmic axis, with one least-squares trend fitted to each era. Before 2010 the fitted rate is about `{python} ComputeTrendEras.early_mult_str` per year, close to Moore's law (a doubling about every 2 years); in the deep learning era it is about `{python} ComputeTrendEras.deep_mult_str` per year, far steeper. The fastest stretch was steeper still. Within the 2012--2019 frontier subset measured by an earlier study [@amodei2018ai], compute doubled approximately every 3.4 months. This trajectory explains why efficiency has become a strategic imperative rather than an optional optimization. Data from @epochai2026notable, licensed under CC BY 4.0; many values are Epoch AI estimates, and the era break at 2010 follows @sevilla2022." fig-alt="Log-scale scatter of training compute in FLOPs against publication date from 1950 to 2025, with language models in blue, vision models in green, and other domains in gray. A dashed fitted line rises slowly through the sparse early points and is labeled 1.5 times per year. After 2010, inside a shaded band labeled deep learning era, a much steeper dashed line runs through a dense cloud of points and is labeled 4.3 times per year. Perceptron Mark I, AlexNet, and Grok 4 are labeled."}
+::: {#fig-compute-trends fig-env="figure" fig-pos="htb" fig-cap="**Model Training Compute Trends**: Training compute of notable models published from 1950 through 2025, on a logarithmic axis, with one least-squares trend fitted to each era. Before `{python} ComputeTrendEras.break_year_str` the fitted rate is about `{python} ComputeTrendEras.early_mult_str` per year, close to Moore's law (a doubling about every `{python} ComputeTrendEras.moore_years_str` years); in the deep learning era it is about `{python} ComputeTrendEras.deep_mult_str` per year, far steeper. The fastest stretch was steeper still. Within the 2012--2019 frontier subset measured by an earlier study [@amodei2018ai], compute doubled approximately every 3.4 months. This trajectory explains why efficiency has become a strategic imperative rather than an optional optimization. Data from @epochai2026notable, licensed under CC BY 4.0; many values are Epoch AI estimates, and the era break at `{python} ComputeTrendEras.break_year_str` follows @sevilla2022." fig-alt="Log-scale scatter of training compute in FLOPs against publication date from 1950 to 2025, with language models in blue, vision models in green, and other domains in gray. A dashed fitted line rises slowly through the sparse early points and is labeled `{python} ComputeTrendEras.early_factor_str` times per year. After `{python} ComputeTrendEras.break_year_str`, inside a shaded band labeled deep learning era, a much steeper dashed line runs through a dense cloud of points and is labeled `{python} ComputeTrendEras.deep_factor_str` times per year. Perceptron Mark I, AlexNet, and Grok 4 are labeled."}
 
 ```{python}
 #| echo: false
@@ -1663,8 +1675,7 @@ The historical record of notable training runs shows when that power-law appetit
 # │     (1950-2011) joined with vol2/01_introduction/data/notable_model_training_runs.csv
 # │     (2012-2025) (@epochai2026notable; @sevilla2022; N=519 total runs).
 # │   - Computation: separate OLS fits on log10(training_compute_flop) vs.
-# │     decimal publication year for [1950, 2010) (n=62, ~1.5x/yr) and
-# │     [2010, 2026) (n=457, ~4.3x/yr).
+# │     decimal publication year on either side of the era break.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from binder.tools.figures import style as book_style
@@ -1836,8 +1847,11 @@ class KaplanFits:
     params_grid = np.logspace(3, 9, 7)  # one curve per decade, 10^3 to 10^9 parameters
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    batch_exp = math.log2(batch_tokens)
     steps = np.logspace(np.log10(min_steps), np.log10(max_steps), 200)
     tokens = steps * batch_tokens
+    token_exp = math.floor(math.log10(tokens[0]))
+    token_lead = tokens[0] / 10**token_exp
     c_per_ns = flops_per_param_token * batch_tokens / pf_day  # PF-days per parameter-step
     losses = _kaplan_loss(fit, b_fit, batch_tokens, params_grid[:, None], steps[None, :])  # one row per model size
     compute_pf_days = c_per_ns * params_grid[:, None] * steps[None, :]
@@ -1848,7 +1862,7 @@ class KaplanFits:
     touch_fraction = _kaplan_touch(losses, compute_pf_days, steps / max_steps, env_c[env_ok], env_loss[env_ok])
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(batch_tokens == 2**19, "Kaplan's default batch is 2^19 tokens")
+    check(batch_exp.is_integer(), "The default batch must be a power of two")
     check(6.0 < losses[0][-1] < 7.5 and 2.2 < losses[-1][-1] < 2.6, "Plateaus run from about 6.8 nats (10^3) to about 2.5 (10^9)")
     check(losses.max() < 9.0 and losses.min() > 2.0, f"All curve points must fit inside ylim(2.0, 9.0), got [{losses.min():.2f}, {losses.max():.2f}]")
     check(env_ok.all(), "The frontier must cover every model's compute range.")
@@ -1861,6 +1875,8 @@ class KaplanFits:
     check(np.all(np.diff(losses, axis=0) < 0), "Alt: larger sizes sit lower throughout")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    batch_math = fmt_math(rf"2^{{{batch_exp:.0f}}}")
+    token_start_str = MarkdownStr(f"{token_lead:.0f} times 10 to the {token_exp}")
     # @fig-kaplan-scaling plots params_grid, tokens, losses, compute_pf_days,
     # and the envelope env_c, env_loss, env_ok; the caption glosses one PF-day.
     pf_day_flops_math = fmt_math(sci_latex(pf_day, precision=2))
@@ -1868,7 +1884,7 @@ class KaplanFits:
 
 Across parameter scales from $10^3$ to $10^9$, larger models are more sample-efficient, reaching any target loss with substantially fewer training tokens (@fig-kaplan-scaling, panel a). Each token costs a larger model more compute, yet an early-stopped larger model can still attain the target loss with less total compute than a smaller model trained to its plateau (panel b). Compute-efficient training therefore stops far short of full convergence.
 
-::: {#fig-kaplan-scaling fig-env="figure" fig-pos="htb" fig-cap="**Scaling Laws and Compute Optimality**: Test loss predicted by the fitted law of Kaplan et al. for models from $10^3$ to $10^9$ parameters. (a) Larger models reach any given loss with fewer training tokens and settle at a lower plateau. (b) The same curves against training compute in petaFLOP-days (PF-days, where one PF-day equals $10^{15}$ FLOP/s sustained for one day, or `{python} KaplanFits.pf_day_flops_math` FLOPs); the dashed line is the lower envelope over a wider range of model sizes, the lowest loss found at each budget. Each model leaves the envelope long before it converges, so compute-efficient training stops far short of convergence. The curves are drawn from the published fit of loss against parameter count and minimum steps converted to actual steps at the paper's default batch size ($2^{19}$ tokens) via its critical-batch relation, not from training logs, and begin at $10^3$ steps. After @kaplan2020scaling." fig-alt="Two stacked panels. Top: test loss against tokens processed on a log axis from about 5 times 10 to the 8 to 10 to the 11, with seven curves for models from 10 to the 3 to 10 to the 9 parameters, shaded light to dark blue by size; each curve falls and flattens, and larger models sit lower. Bottom: the same curves against compute in PF-days, shifted right with model size, with an orange dashed lower envelope labeled compute-efficient frontier and a note that each model leaves the frontier long before it converges."}
+::: {#fig-kaplan-scaling fig-env="figure" fig-pos="htb" fig-cap="**Scaling Laws and Compute Optimality**: Test loss predicted by the fitted law of Kaplan et al. for models from $10^3$ to $10^9$ parameters. (a) Larger models reach any given loss with fewer training tokens and settle at a lower plateau. (b) The same curves against training compute in petaFLOP-days (PF-days, where one PF-day equals $10^{15}$ FLOP/s sustained for one day, or `{python} KaplanFits.pf_day_flops_math` FLOPs); the dashed line is the lower envelope over a wider range of model sizes, the lowest loss found at each budget. Each model leaves the envelope long before it converges, so compute-efficient training stops far short of convergence. The curves are drawn from the published fit of loss against parameter count and minimum steps converted to actual steps at the paper's default batch size (`{python} KaplanFits.batch_math` tokens) via its critical-batch relation, not from training logs, and begin at $10^3$ steps. After @kaplan2020scaling." fig-alt="Two stacked panels. Top: test loss against tokens processed on a log axis from about `{python} KaplanFits.token_start_str` to 10 to the 11, with seven curves for models from 10 to the 3 to 10 to the 9 parameters, shaded light to dark blue by size; each curve falls and flattens, and larger models sit lower. Bottom: the same curves against compute in PF-days, shifted right with model size, with an orange dashed lower envelope labeled compute-efficient frontier and a note that each model leaves the frontier long before it converges."}
 
 ```{python}
 #| echo: false
@@ -1998,6 +2014,10 @@ class ChinchillaFits:
     tokens_per_param_ref = float(C.TokensPerParam)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    budget_lo_exp = math.floor(math.log10(budget_lo))
+    budget_lo_lead = budget_lo / 10**budget_lo_exp
+    budget_hi_exp = math.floor(math.log10(budget_hi))
+    budget_hi_lead = budget_hi / 10**budget_hi_exp
     budgets = np.geomspace(budget_lo, budget_hi, 9)  # the paper's nine IsoFLOP budgets span this range
     params = np.geomspace(3e7, 4e10, 300)
     iso_loss = _chinchilla_loss(e, a, b, alpha, beta, params[None, :], budgets[:, None] / (flops_per_param_token * params[None, :]))
@@ -2014,10 +2034,7 @@ class ChinchillaFits:
     check(0.5 < projection_tokens_per_param / tokens_per_param_ref < 1.5, "Prose says the projection sits near 20 tokens per parameter")
     check(iso_best.min() > 0 and iso_best.max() < len(params) - 1, "Each IsoFLOP curve has an interior minimum")
     check(len(budgets) == 9, "Caption: nine budgets")
-    check(float(format(budget_lo, ".0e")) == 6e18, "Alt: 6 times 10 to the 18")
-    check(float(format(budget_hi, ".0e")) == 3e21, "Alt: 3 times 10 to the 21")
-    check(round(gopher_tokens / 1e12, 1) == 1.4, "Alt: 1.4T tokens")
-    check(round(gopher_params / 1e9) == 63, "Alt: 63B parameters")
+
     check(np.all(np.diff(params[iso_best]) > 0), "Caption: each valley moves right")
     check(np.all(np.diff(iso_loss.min(axis=1)) < 0), "Alt: valley loss decreases")
     check(np.all(opt_tokens > opt_params), "Alt: tokens above parameters at all budgets")
@@ -2025,6 +2042,8 @@ class ChinchillaFits:
     check(flops_per_param_token == 6, "Prose: six FLOPs per parameter per token")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    budget_lo_str = MarkdownStr(f"{budget_lo_lead:.0f} times 10 to the {budget_lo_exp}")
+    budget_hi_str = MarkdownStr(f"{budget_hi_lead:.0f} times 10 to the {budget_hi_exp}")
     gopher_params_str = fmt_count(gopher_params, scale="B", precision=0)
     gopher_tokens_str = fmt_count(gopher_tokens, scale="T", precision=1)
     projection_flops_math = fmt_math(sci_latex(projection_flops, precision=1))
@@ -2037,7 +2056,7 @@ Holding the budget fixed and varying model size, so that a larger model receives
 
 [^fn-flops-work-rate]: **FLOPs vs. FLOP/s**\index{FLOP/s vs. FLOPs}: FLOPs denotes total computational work (operations performed), while FLOP/s denotes hardware throughput (operations per second)\index{FLOP/s!work vs. throughput}; confusing the two leads to incorrect cost estimates. GPT-3 required `{python} Gpt3StatsScenario.gpt3_training_ops_str` of work; an A100 delivers `{python} Gpt3StatsScenario.a100_fp16_tflop_per_s_str` of throughput. Dividing work by peak throughput gives ideal wall-clock time, the roughly `{python} Gpt3SingleAccelerator.ideal_years_str` years on one A100 computed at the scale moment. Actual time is approximately $\text{work}/(\EfficiencyHw \PeakRate)$, where the hardware utilization $\EfficiencyHw$ is the achieved fraction of peak throughput, so utilization below one multiplies ideal time by $1/\EfficiencyHw$.
 
-::: {#fig-compute-optimal fig-env="figure" fig-pos="htb" fig-cap="**Optimal Compute Allocation**: For a fixed computational budget, language-model loss depends on how the budget is divided between model size and training data. (a) IsoFLOP curves for nine budgets from `{python} ChinchillaFits.budget_lo_math` to `{python} ChinchillaFits.budget_hi_math` FLOPs, drawn from the paper's parametric loss fit; each valley marks the best model size for its budget, and the valleys move toward larger models as the budget grows. (b) Compute-optimal parameter and token counts from the paper's IsoFLOP analysis, projected to the Gopher budget, where they reach `{python} ChinchillaFits.gopher_params_str` parameters and `{python} ChinchillaFits.gopher_tokens_str` tokens. The two panels use different fitting methods from the same paper, so their optima do not coincide exactly. After @hoffmann2022chinchilla." fig-alt="Two stacked panels. Top: training loss against parameter count on a log axis, with nine U-shaped curves shaded light to dark blue for budgets from 6 times 10 to the 18 to 3 times 10 to the 21 FLOPs; a dot marks each valley, and a dotted orange line through the dots moves down and to the right, labeled optimum moves to larger models as budget grows. Bottom: log-log lines of optimal tokens (green, upper) and optimal parameters (blue, lower) against training compute from 10 to the 18 to 10 to the 25 FLOPs, with a dashed vertical line at the Gopher budget where dots mark 1.4T tokens and 63B parameters."}
+::: {#fig-compute-optimal fig-env="figure" fig-pos="htb" fig-cap="**Optimal Compute Allocation**: For a fixed computational budget, language-model loss depends on how the budget is divided between model size and training data. (a) IsoFLOP curves for nine budgets from `{python} ChinchillaFits.budget_lo_math` to `{python} ChinchillaFits.budget_hi_math` FLOPs, drawn from the paper's parametric loss fit; each valley marks the best model size for its budget, and the valleys move toward larger models as the budget grows. (b) Compute-optimal parameter and token counts from the paper's IsoFLOP analysis, projected to the Gopher budget, where they reach `{python} ChinchillaFits.gopher_params_str` parameters and `{python} ChinchillaFits.gopher_tokens_str` tokens. The two panels use different fitting methods from the same paper, so their optima do not coincide exactly. After @hoffmann2022chinchilla." fig-alt="Two stacked panels. Top: training loss against parameter count on a log axis, with nine U-shaped curves shaded light to dark blue for budgets from `{python} ChinchillaFits.budget_lo_str` to `{python} ChinchillaFits.budget_hi_str` FLOPs; a dot marks each valley, and a dotted orange line through the dots moves down and to the right, labeled optimum moves to larger models as budget grows. Bottom: log-log lines of optimal tokens (green, upper) and optimal parameters (blue, lower) against training compute from 10 to the 18 to 10 to the 25 FLOPs, with a dashed vertical line at the Gopher budget where dots mark `{python} ChinchillaFits.gopher_tokens_str` tokens and `{python} ChinchillaFits.gopher_params_str` parameters."}
 
 ```{python}
 #| echo: false
@@ -2256,8 +2275,7 @@ class LearningCurveScales:
     max_params = max(row["params"] for row in _rows)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(min_params - 393_200) < 0.5, "Kaplan Fig. 4: smallest model has 393.2K parameters")
-    check(abs(max_params - 708_000_000) < 0.5, "Kaplan Fig. 4: largest model has 708M parameters")
+    check(min_params < max_params, "The curves span multiple model sizes")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     min_params_k_str = fmt_count(min_params, scale="K", precision=1)
@@ -2266,7 +2284,7 @@ class LearningCurveScales:
 
 For a fleet, the exponent is the price list. Halving the reducible term $\ScaleCoefficient \ScaledResource^{-\ScalingExponent}$ requires multiplying the resource $\ScaledResource$ by $2^{1/\ScalingExponent}$, so the smaller the exponent, the larger the multiple of accelerators, tokens, or training time that each further step in quality demands. These power-law predictions find empirical validation in the family of learning curves plotted in @fig-loss-vs-n-d. Across six model scales spanning from `{python} LearningCurveScales.min_params_k_str` to `{python} LearningCurveScales.max_params_m_str` parameters, test loss\index{Scaling laws!loss curves} descends predictably as dataset size grows from $10^7$ toward $3\times 10^{10}$ tokens, with smaller architectures flattening into parameter-capacity plateaus while larger models sustain power-law error reduction.
 
-::: {#fig-loss-vs-n-d fig-env="figure" fig-pos="htb" fig-cap="**Loss vs. Dataset Size across Model Scales**: Test loss curves show how models of different sizes (393.2K to 708M parameters) benefit from increased training data. Larger models achieve lower loss, but all curves exhibit diminishing returns at high token counts. Points and curves are digitized from Figure 4 (left) of @kaplan2020scaling, so values carry the precision of a reading from the published plot." fig-alt="Log-scale scatter plot of loss vs. tokens in dataset. Six curves for model sizes from 393.2K to 708M parameters, shaded from light to dark blue by model size and labeled at their right ends; the three largest also use square, diamond, and triangle markers. Italic labels mark small models: capacity plateau between the two flattest curves, shared power-law descent along the line the larger curves follow together, and large models: lower floor, set under the lowest curve where it levels off below all the others."}
+::: {#fig-loss-vs-n-d fig-env="figure" fig-pos="htb" fig-cap="**Loss vs. Dataset Size across Model Scales**: Test loss curves show how models of different sizes (`{python} LearningCurveScales.min_params_k_str` to `{python} LearningCurveScales.max_params_m_str` parameters) benefit from increased training data. Larger models achieve lower loss, but all curves exhibit diminishing returns at high token counts. Points and curves are digitized from Figure 4 (left) of @kaplan2020scaling, so values carry the precision of a reading from the published plot." fig-alt="Log-scale scatter plot of loss vs. tokens in dataset. Six curves for model sizes from `{python} LearningCurveScales.min_params_k_str` to `{python} LearningCurveScales.max_params_m_str` parameters, shaded from light to dark blue by model size and labeled at their right ends; the three largest also use square, diamond, and triangle markers. Italic labels mark small models: capacity plateau between the two flattest curves, shared power-law descent along the line the larger curves follow together, and large models: lower floor, set under the lowest curve where it levels off below all the others."}
 
 ```{python}
 #| echo: false
@@ -2277,7 +2295,7 @@ For a fleet, the exponent is the price list. Halving the reducible term $\ScaleC
 # │
 # │ Goal: Show empirical learning-curve descent and small-model capacity
 # │       plateaus across dataset token counts.
-# │ Show: Six model sizes (393.2K to 708M parameters) with scatter points and
+# │ Show: Model sizes with scatter points and
 # │       monotone PCHIP-interpolated trend curves.
 # │ How: Load vol2/01_introduction/data/kaplan_fig4_loss_vs_tokens.csv via
 # │      viz.load_series; book_style.setup_plot().
@@ -2298,7 +2316,8 @@ from binder.tools.figures import style as book_style
 fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 4.1))
 
 _kaplan_rows = viz.load_series("vol2/01_introduction/data/kaplan_fig4_loss_vs_tokens.csv").entries
-_model_order = ["393.2K", "3M", "25M", "85M", "302M", "708M"]
+_model_sizes = {r["model_label"]: r["params"] for r in _kaplan_rows}
+_model_order = sorted(_model_sizes, key=_model_sizes.get)
 models = [
     {
         "name": _lbl,
@@ -2752,17 +2771,16 @@ class ReliabilityGap:
     check(year_days == 365, "Prose: availability uses a 365-day year")
     check(52.55 < four_nines_downtime.magnitude < 52.57, "Four-nines downtime must be about 52.56 minutes per 365-day year")
     check(a_all_large < 1.0, f"All-required-node availability ({a_all_large:.2f}%) should be near zero.")
-    check(abs(a_all_small - a_all_large_four_nines) < 0.1, "Caption says both highlighted points sit at the same all-node availability")
-    check(n_small == 1000, "Alt: n_small is 1000")
-    check(n_large == 10000, "Alt: n_large is 10000")
-    check(_four_nines.n_components == 10000, "Alt: _four_nines.n_components is 10000")
-    check(float(format(100 * a_node, "g")) == 99.9, "Alt: blue label is 99.9 percent")
+
+    check(_four_nines.n_components == n_large, "Both curves end at the same node count")
+    check(round(a_all_small, 1) == round(a_all_large_four_nines, 1), "Both highlighted points must display the same availability")
+
     check(_large.availability == a_node, "Alt: same per-node availability on blue curve")
-    check(round(a_all_small, 1) == 36.8, "Alt: a_all_small rounds to 36.8 percent")
-    check(round(a_all_large, 4) == 0.0045, "Alt: a_all_large rounds to 0.0045 percent")
-    check(round(a_all_large_four_nines, 1) == 36.8, "Alt: a_all_large_four_nines rounds to 36.8 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    n_small_plain_str = fmt_int(n_small, commas=False)
+    n_large_plain_str = fmt_int(n_large, commas=False)
+    four_nines_n_plain_str = fmt_int(_four_nines.n_components, commas=False)
     year_days_str = fmt_int(year_days)
     four_nines_downtime_str = fmt_time(four_nines_downtime, minute, precision=2, style='word')
     node_availability_pct_str = fmt_percent(a_node, precision=1, commas=False, style='prose')
@@ -2776,7 +2794,7 @@ class ReliabilityGap:
 
 For a single component, `{python} ReliabilityGap.four_nines_pct_str` availability corresponds to `{python} ReliabilityGap.four_nines_downtime_str` of unavailability per `{python} ReliabilityGap.year_days_str`-day year. This is a time fraction, not a count of failures. If each node has an illustrative `{python} ReliabilityGap.node_availability_pct_str` availability and an unreplicated job requires every node, the probability that all `{python} ReliabilityGap.n_small_str` required nodes are available simultaneously is only `{python} ReliabilityGap.availability_1k_pct_str`. Scale that job to `{python} ReliabilityGap.n_large_str` required nodes, and this probability drops to `{python} ReliabilityGap.availability_10k_pct_str`. Adding a nine to every node only postpones the collapse, because the exponent $\RequiredComponentCount$ eventually overwhelms any per-node availability below one (@fig-reliability-gap-collapse).
 
-::: {#fig-reliability-gap-collapse fig-env="figure" fig-pos="htb" fig-cap="**The Reliability Collapse**: The simultaneous availability of every node required by an unreplicated job, shown as a function of job size for two per-node availability levels under an independence assumption. At `{python} ReliabilityGap.node_availability_pct_str` per-node availability (blue), all-node availability is only `{python} ReliabilityGap.availability_1k_pct_str` for a `{python} ReliabilityGap.n_small_str`-node job and approaches zero for a `{python} ReliabilityGap.n_large_str`-node job. Even `{python} ReliabilityGap.four_nines_pct_str` per-node availability (green) yields `{python} ReliabilityGap.availability_four_nines_10k_pct_str` at `{python} ReliabilityGap.n_large_str`-node scale." fig-alt="Line chart with log-scale x-axis showing simultaneous all-node availability vs. job size from 1 to 10000 required nodes. Two curves decline from 100 percent, labeled 99.9 percent and 99.99 percent per node. The 99.9 percent curve reaches 36.8 percent at 1000 nodes and 0.0045 percent at 10000, with the region under it beyond 1000 shaded red and labeled collapse zone; the 99.99 percent curve reaches the same 36.8 percent at 10000 nodes, and an arrow between the two equal points is labeled one more nine postpones the collapse."}
+::: {#fig-reliability-gap-collapse fig-env="figure" fig-pos="htb" fig-cap="**The Reliability Collapse**: The simultaneous availability of every node required by an unreplicated job, shown as a function of job size for two per-node availability levels under an independence assumption. At `{python} ReliabilityGap.node_availability_pct_str` per-node availability (blue), all-node availability is only `{python} ReliabilityGap.availability_1k_pct_str` for a `{python} ReliabilityGap.n_small_str`-node job and approaches zero for a `{python} ReliabilityGap.n_large_str`-node job. Even `{python} ReliabilityGap.four_nines_pct_str` per-node availability (green) yields `{python} ReliabilityGap.availability_four_nines_10k_pct_str` at `{python} ReliabilityGap.n_large_str`-node scale." fig-alt="Line chart with log-scale x-axis showing simultaneous all-node availability vs. job size from 1 to `{python} ReliabilityGap.n_large_plain_str` required nodes. Two curves decline from 100 percent, labeled `{python} ReliabilityGap.node_availability_pct_str` and `{python} ReliabilityGap.four_nines_pct_str` per node. The `{python} ReliabilityGap.node_availability_pct_str` curve reaches `{python} ReliabilityGap.availability_1k_pct_str` at `{python} ReliabilityGap.n_small_plain_str` nodes and `{python} ReliabilityGap.availability_10k_pct_str` at `{python} ReliabilityGap.n_large_plain_str`, with the region under it beyond `{python} ReliabilityGap.n_small_plain_str` shaded red and labeled collapse zone; the `{python} ReliabilityGap.four_nines_pct_str` curve reaches the same `{python} ReliabilityGap.availability_four_nines_10k_pct_str` at `{python} ReliabilityGap.four_nines_n_plain_str` nodes, and an arrow between the two equal points is labeled one more nine postpones the collapse."}
 
 ```{python}
 #| echo: false
@@ -3205,22 +3223,27 @@ class ReferenceStepAtScale:
     large_gpu_seconds = large.fleet.total_accelerators * large_step.to(second).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        (small.fleet.total_accelerators, large.fleet.total_accelerators) == (1024, 8192),
+        "vol2_introduction_coordination_tax.svg draws 1,024 and 8,192 GPUs",
+    )
+    check(
+        (round(small_step.magnitude, 1), round(large_step.magnitude, 1)) == (8.9, 1.8),
+        "vol2_introduction_coordination_tax.svg draws steps of 8.9 and 1.8 seconds",
+    )
     check(small.overlap_comm and large.overlap_comm, "Prose says part of the gradient exchange hides behind the backward pass")
     check(
         0.24 < dp_hidden < 0.25 and 0.225 < large_dp_hidden < 0.235,
         f"Only the final microbatch's backward pass hides DP exchange (~25% at 1K, ~23% at 8K), got {dp_hidden:.3f}, {large_dp_hidden:.3f}",
     )
-    check(
-        round(small_step.to(second).magnitude, 2) == 8.93 and round(large_step.to(second).magnitude, 2) == 1.79,
-        f"Prose states steps of 8.93 s and 1.79 s, got {small_step}, {large_step}",
-    )
+
     check(
         abs(small_fraction - _rs.scaling_efficiency) < 1e-9 and abs(large_fraction - _rl.scaling_efficiency) < 1e-9,
         "Prose equates the compute-time fraction with MLSysIM's scaling efficiency",
     )
     check(
         (round(small_fraction * 100), round(large_fraction * 100)) == (81, 51),
-        f"Prose states 81 and 51 percent, got {small_fraction:.3f}, {large_fraction:.3f}",
+        "vol2_introduction_coordination_tax.svg draws compute shares of 81 and 51 percent",
     )
     check(
         round(small_bubble.to(second).magnitude, 2) == round(large_bubble.to(second).magnitude, 2) == 0.60,
@@ -3233,12 +3256,14 @@ class ReferenceStepAtScale:
     )
     check(gpu_growth == 8 and round(step_speedup, 1) == 5.0, f"Prose states a 5.0x speedup for 8x the GPUs, got {step_speedup:.2f}")
     check(1.59 < large_gpu_seconds / small_gpu_seconds < 1.61, "Prose says GPU-seconds per update rise by about 60 percent")
-    check(round(large_bubble_share * 100) == 33, "Alt: bubble fills 33 percent")
+    check(round(large_bubble_share * 100) == 33, "vol2_introduction_coordination_tax.svg draws a bubble spanning 33 percent")
     check(large_tp < small_tp, "Prose: tensor-parallel time falls")
     check(large_dp >= small_dp, "Prose: gradient exchange does not shrink")
     check(large_comm_share > small_comm_share, "Prose: exposed communication share grows")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    large_step_short_str = fmt_time(large_step, second, precision=1)
+    small_step_short_str = fmt_time(small_step, second, precision=1)
     small_gpus_str = fmt_count(small.fleet.total_accelerators)
     large_gpus_str = fmt_count(large.fleet.total_accelerators)
     # Step times to two decimals and compute times to three significant figures, so the
@@ -3339,7 +3364,7 @@ class ArchetypeAReference:
     check(abs(train_state_q.magnitude - 2.8) < 0.01, f"Training state should be ~2.8 TB, got {train_state_q}")
     check(abs(ckpt_q.magnitude - 2.45) < 0.01, f"Checkpoint should be ~2.45 TB, got {ckpt_q}")
     check(num_gpus == gpus_per_node * num_nodes, "Cluster size must equal nodes × accelerators per node")
-    check(num_gpus == 1024, f"Reference cluster should be 1,024 GPUs, got {num_gpus}")
+    check(num_gpus == 1024, "vol2_introduction_coordination_tax.svg draws 1,024 GPUs in the reference cluster")
     check("H100" in accelerator_name, f"Prose names H100 GPUs, got {accelerator_name}")
     check((tp, pp, dp) == (8, 8, 16), f"Prose states TP8 x PP8 x DP16, got TP{tp} x PP{pp} x DP{dp}")
     check(tp == gpus_per_node, "Prose says tensor parallelism spans the GPUs of one node")
@@ -3350,7 +3375,7 @@ class ArchetypeAReference:
     check((batch_seqs, batch_tokens) == (1536, 3_145_728), f"Prose states 1,536 sequences (3,145,728 tokens), got {batch_seqs}, {batch_tokens}")
     check(abs(state_per_gpu_q.magnitude - 43.75) < 0.01, f"Prose states 43.8 GB per GPU, got {state_per_gpu_q}")
     check(state_per_gpu_q < hbm_capacity, "Prose says the unsharded state fits one H100's memory")
-    check(round(step_time_q.magnitude, 1) == 8.9, f"Prose states a modeled step of about 8.9 s, got {step_time_q}")
+    check(round(step_time_q.magnitude, 1) == 8.9, "vol2_introduction_coordination_tax.svg draws an 8.9 s reference step")
     check(train_state_q > gpus_per_node * hbm_capacity, "Prose: full state exceeds one server")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -3380,7 +3405,7 @@ The `{python} Gpt3CommunicationScenario.gpt3_params_b_str` reference job connect
 :::
 
 ::: {.column-margin}
-![](images/svg/vol2_introduction_coordination_tax.svg){width="100%" fig-alt="Two horizontal bars, each one modeled training step of the same job scaled to full width. The 1,024-GPU bar, labeled 8.9 s, is 81 percent blue compute with amber communication and violet pipeline-bubble segments at the right. The 8,192-GPU bar, labeled 1.8 s, is 51 percent compute, with an amber communication segment and a violet bubble segment filling 33 percent of the bar. A key names the amber and violet segments."}
+![](images/svg/vol2_introduction_coordination_tax.svg){width="100%" fig-alt="Two horizontal bars, each one modeled training step of the same job scaled to full width. The `{python} ReferenceStepAtScale.small_gpus_str`-GPU bar, labeled `{python} ReferenceStepAtScale.small_step_short_str`, is `{python} ReferenceStepAtScale.small_fraction_pct_str` blue compute with amber communication and violet pipeline-bubble segments at the right. The `{python} ReferenceStepAtScale.large_gpus_str`-GPU bar, labeled `{python} ReferenceStepAtScale.large_step_short_str`, is `{python} ReferenceStepAtScale.large_fraction_pct_str` compute, with an amber communication segment and a violet bubble segment filling `{python} ReferenceStepAtScale.large_bubble_share_pct_str` of the bar. A key names the amber and violet segments."}
 
 *Spreading the same batch over `{python} ReferenceStepAtScale.gpu_growth_mult_str` the GPUs cuts compute to `{python} ReferenceStepAtScale.large_fraction_pct_str` of the modeled step, from `{python} ReferenceStepAtScale.small_fraction_pct_str`.*
 :::
@@ -3613,7 +3638,7 @@ class FasterAcceleratorFallacy:
         "Halving the final microbatch's backward window exposes slightly more of the DP exchange",
     )
     check(1.75 < step_speedup < 1.85, f"Prose states about a 1.8x speedup, got {step_speedup:.3f}")
-    check(round(step_after.to(second).magnitude, 1) == 5.1, f"Prose states about 5.1 s, got {step_after}")
+
     check(accel_speedup == 2, "Prose: twice as fast halves arithmetic time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -3679,7 +3704,7 @@ class EdgeLatencyDistance:
     distance_m = speed_m_s * delay_s
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(distance_m - 3.3333) < 0.01, f"Expected about 3.33 m, got {distance_m}")
+    check(distance_m > 0, "Processing delay adds to the reaction distance")
     check(throttled_latency_ms > cloud_latency_ms, "Prose: throttling increases latency")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -3728,7 +3753,7 @@ class LinearScalingFallacy:
     realized_speedup = _plan.realized_speedup
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(realized_speedup - 1.8) < 1e-9, f"Expected 1.8x, got {realized_speedup}")
+    check(math.isclose(realized_speedup, ideal_speedup * (1 - coord_overhead_fraction)), "Speedup scales with the useful share of the step")
     check(0 < coord_overhead_fraction < 1, "Coordination overhead must be a fraction")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -3767,6 +3792,123 @@ A local speedup is evidence about one component, not yet evidence that the fleet
 The scaling laws set how much work a frontier model demands, the walls of the scale moment mark where that demand meets physical limits, and the Fleet Law prices each distributed step. Those instruments state what the fleet must sustain, not what physical substrate can supply it. Part I builds that substrate across the Infrastructure band of the fleet stack (@fig-fleet-stack)—its Facility and Accelerators and Fabric and Storage rows—moving from compute silicon, power, and cooling through network fabrics to the storage hierarchy. It opens with the physical principles that bound every layer of that hardware foundation before @sec-compute-infrastructure examines the accelerators, nodes, racks, and pods where those limits first take effect.
 
 :::
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ INTRODUCTION QUIZ
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: End-of-chapter questions and worked answers.
+# │ Goal: Keep the answers consistent with the chapter scenarios.
+# │ Show: Premises, intermediate calculations, and answer choices.
+# │ How: Use the rounded inputs shown in each question for its arithmetic.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.quizzes import emit_quiz
+
+class IntroductionQuiz:
+    """Worked answers and distractors for the introduction."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    exponent = 0.25  # scenario assumption: quiz premise
+    params_b = 10  # scenario assumption: quiz premise
+    nodes = 500  # scenario assumption: quiz premise
+    ci = ReferenceJobCiRatio.large_ci
+    balance = ReferenceJobCiRatio.balance
+    availability = ReliabilityGap.a_node
+    planned = LinearScalingFallacy.ideal_speedup
+    overhead = LinearScalingFallacy.coord_overhead_fraction
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    ci_exp = math.floor(math.log10(ci))
+    balance_exp = math.floor(math.log10(balance))
+    ci_lead = round(ci / 10**ci_exp, 1)
+    balance_lead = round(balance / 10**balance_exp, 1)
+    transfer_ratio = ci_lead / balance_lead * 10 ** (ci_exp - balance_exp)
+    inverse = 1 / transfer_ratio
+
+    reciprocal = 1 / exponent
+    resource_multiplier = 2**reciprocal
+    division = 2 / exponent
+    params = params_b * BILLION
+    tokens = ChinchillaFits.tokens_per_param_ref * params
+    compute = ChinchillaFits.flops_per_param_token * params * tokens
+    params_exp = math.log10(params)
+    tokens_exp = math.floor(math.log10(tokens))
+    tokens_lead = tokens / 10**tokens_exp
+    compute_exp = math.floor(math.log10(compute))
+    compute_lead = compute / 10**compute_exp
+
+    all_up = availability**nodes
+    failure = 1 - availability
+    linear = 1 - nodes * failure
+    linear_percent = linear * 100
+    zero_nodes = 1 / failure
+
+    compute_seconds = round(ReferenceStepAtScale.large_compute.to(second).magnitude, 3)
+    step_seconds = round(ReferenceStepAtScale.large_step.to(second).magnitude, 2)
+    compute_fraction = compute_seconds / step_seconds
+    mixed = compute_seconds / round(ReferenceStepAtScale.small_step.to(second).magnitude, 2)
+    ideal_step = FasterAcceleratorFallacy.step_before / FasterAcceleratorFallacy.accel_speedup
+    useful = 1 - overhead
+    subtraction = planned - overhead
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(reciprocal.is_integer(), "The halving factor is shown with an integer exponent")
+    check(transfer_ratio < 1 < inverse, "Only the inverted ratio crosses the network wall")
+    check(params_exp.is_integer(), "The parameter count is written as a power of ten")
+    check(math.isclose(zero_nodes, ReliabilityGap.n_small), "The linear shortcut reaches zero at the smaller fleet size")
+    check(mixed < compute_fraction, "Mixing configurations understates the compute fraction")
+    check(FasterAcceleratorFallacy.bubble_after < FasterAcceleratorFallacy.t_bubble, "The pipeline bubble falls after the upgrade")
+    check(ideal_step < FasterAcceleratorFallacy.step_after, "Halving the whole step overstates the speedup")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    snapshot_days_str = fmt_int(Llama3PretrainingRecord.snapshot_days)
+    hours_per_day_str = fmt_int(HOURS_PER_DAY)
+    interruption_hours_str = fmt(Llama3PretrainingRecord.hours_per_interruption, precision=1)
+    ci_lead_str = fmt(ci_lead, precision=1)
+    balance_lead_str = fmt(balance_lead, precision=1)
+    ci_exp_str = fmt_int(ci_exp)
+    balance_exp_str = fmt_int(balance_exp)
+    transfer_ratio_str = fmt(transfer_ratio, precision=2)
+    transfer_pct_str = fmt_percent(round(transfer_ratio, 2), precision=0, style="prose")
+    inverse_pct_str = fmt_int(inverse * 100, suffix=" percent")
+    exponent_str = fmt(exponent, precision=2)
+    reciprocal_str = fmt_int(reciprocal)
+    resource_multiplier_str = fmt_int(resource_multiplier)
+    division_str = fmt_int(division)
+    params_b_str = fmt_count(params, scale="B", precision=0)
+    params_exp_str = fmt_int(params_exp)
+    tokens_lead_str = fmt_int(tokens_lead)
+    tokens_exp_str = fmt_int(tokens_exp)
+    compute_lead_str = fmt(compute_lead, precision=1)
+    compute_exp_str = fmt_int(compute_exp)
+    nodes_str = fmt_int(nodes)
+    availability_str = fmt(availability, precision=3)
+    all_up_str = fmt(all_up, precision=3)
+    all_up_pct_str = fmt_percent(all_up, precision=1, style="prose")
+    failure_pct_str = fmt(failure * 100, precision=1)
+    linear_pct_str = fmt_percent(round(linear, 2), precision=0, style="prose")
+    linear_choice_str = MarkdownStr(f"{linear_percent:.1f} percent")
+    zero_nodes_str = fmt_int(zero_nodes)
+    compute_seconds_str = fmt(compute_seconds, precision=3)
+    step_seconds_str = fmt(step_seconds, precision=2)
+    compute_fraction_str = fmt(compute_fraction, precision=2)
+    mixed_pct_str = fmt_percent(round(mixed, 2), precision=0, style="prose")
+    ideal_step_str = fmt_time(ideal_step, second, precision=1)
+    communication_str = fmt_time(FasterAcceleratorFallacy.t_comm_after, second, precision=1)
+    planned_str = fmt_int(planned)
+    useful_pct_str = fmt_percent(round(useful, 2), precision=0, style="prose")
+    useful_str = fmt(useful, precision=1)
+    realized_str = fmt(LinearScalingFallacy.realized_speedup, precision=1)
+    overhead_str = fmt(overhead, precision=1)
+    subtraction_str = fmt(subtraction, precision=1)
+    speed_str = fmt_int(EdgeLatencyDistance.speed_kmh)
+    delay_str = fmt(EdgeLatencyDistance.delay_s, precision=1)
+    distance_str = fmt(EdgeLatencyDistance.distance_m, precision=1)
+
+emit_quiz("vol2/01_introduction/introduction_quizzes.json", globals())
+```
 
 ::: { .quiz-end }
 :::

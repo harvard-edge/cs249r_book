@@ -148,7 +148,7 @@ Here $\SystemInstructionTokenCount$ counts the static system instructions, $\Too
 # │       measurements of any product; bills assume no prefix reuse.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_math, fmt_multiple, fmt_percent
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_multiple, fmt_percent
 
 class UsableContextBudget:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -185,8 +185,9 @@ class UsableContextBudget:
     check(1.5 < bill_ratio < 3, "Appending bills roughly twice the selected input")
     check(obs_budget == horizon * digest_max, "Notebook division gives an exact whole-token allowance")
     check(r.overflow_turn <= 0.9 * horizon, "Overflow leaves at least a tenth of the run unfinished")
-    check(horizon == 30, "Bill plot ends on the thirtieth call")
-    check(round(bill_ratio, 1) == 2.1, "Bill annotation rounds to 2.1x")
+    # The study sheet TikZ axis also ends at this turn.
+    check(horizon == 30, "ch04_append_select_bill.svg draws turn 30")
+    check(round(bill_ratio, 1) == 2.1, "ch04_append_select_bill.svg draws a 2.1× bracket")
     check(system_tokens == 3000, "Exercise 1 retains 3k instruction tokens")
     check(state_tokens == 24000, "Exercise 1 retains 24k state tokens")
     check(obs_per_turn == 4000, "Exercises 1 and 2 append 4k per call")
@@ -216,6 +217,7 @@ class UsableContextBudget:
     append_bill_str = fmt_int(append_bill)
     select_bill_str = fmt_int(select_bill)
     bill_mult_str = fmt_multiple(bill_ratio, precision=1)
+    bill_ratio_str = fmt(bill_ratio, precision=1)
     window_needed_str = fmt_int(window_needed)
 ```
 
@@ -234,7 +236,7 @@ class UsableContextBudget:
 :::
 
 ::: {.column-margin}
-![](images/svg/ch04_append_select_bill.svg){width="100%" fig-alt="Two curves of cumulative input bill, in tokens, from turn 1 to turn 30. A red curve labeled append bends upward; a blue line labeled select rises straight. A bracket at turn 30 spans the gap between them, labeled 2.1 times."}
+![](images/svg/ch04_append_select_bill.svg){width="100%" fig-alt="Two curves of cumulative input bill, in tokens, from turn 1 to turn `{python} UsableContextBudget.horizon_str`. A red curve labeled append bends upward; a blue line labeled select rises straight. A bracket at turn `{python} UsableContextBudget.horizon_str` spans the gap between them, labeled `{python} UsableContextBudget.bill_ratio_str` times."}
 
 *Appending re-reads every result, so its bill bends upward; selection stays linear.*
 :::
@@ -317,6 +319,8 @@ Length degrades comprehension even when every required fact remains in the input
 # │ How:  data/fiction_livebench_by_length.csv, models scored at every
 # │       length through 60K tokens.
 # └─────────────────────────────────────────────────────────────────────────────
+from itertools import product
+
 import numpy as np
 from mlsysim import load_series
 from mlsysim.fmt import check, fmt_int, fmt_percent
@@ -325,6 +329,16 @@ class ContextLengthComprehension:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _rows = load_series("vol3/04_context_engineering/data/fiction_livebench_by_length.csv").entries
     band_lengths = ["0", "400", "1k", "2k", "4k", "8k", "16k", "32k", "60k"]
+    traces = [
+        ("gpt-5-2025-08-07_medium", "GPT-5 (medium)", "BlueLine", "o"),
+        ("grok-4-0709", "Grok 4", "VioletLine", "s"),
+        ("kimi-k2.5_high", "Kimi K2.5 (high)", "GreenLine", "^"),
+        ("deepinfra/Qwen3-Next-80B-A3B-Thinking", "Qwen3-Next-80B-A3B (thinking)", "OrangeLine", "D"),
+        ("chutes/gpt-oss-120b", "gpt-oss-120b", "BrownLine", "v"),
+        ("nvidia-nemotron-nano-9b-v2", "Nemotron Nano 9B v2", "RedLine", "P"),
+    ]
+    lengths = band_lengths + ["120k", "192k"]
+    low_bar = 0.40  # scenario assumption: bound for the two lower traces
     _cols = ["score_" + n for n in band_lengths]
     _scored = (lambda rows=_rows, cols=_cols: [r for r in rows if all(r[c] is not None for c in cols)])()
     _arr = (lambda scored=_scored, cols=_cols: np.array([[r[c] for c in cols] for r in scored]))()
@@ -345,38 +359,41 @@ class ContextLengthComprehension:
     lo_60k = min(r["score_60k"] for r in _scored)
     hi_60k = max(r["score_60k"] for r in _scored)
     _by_model = {r["model"]: r for r in _rows}
+    _trace_rows = list(map(_by_model.__getitem__, (trace[0] for trace in traces)))
+    _plot_cols = ["score_" + n for n in lengths]
+    _top_scores = [row[col] for row, col in product(_trace_rows[:3], _plot_cols)]
+    _low_cols = _cols[band_lengths.index("8k") :]
+    _low_scores = [row[col] for row, col in product(_trace_rows[4:], _low_cols)]
+    orange_end = _trace_rows[3]["score_192k"]
+    band_low = round(q25["60k"], 1)
+    band_high = round(q75["60k"], 1)
+    top_low = round(min(_top_scores), 1)
+    top_high = max(_top_scores)
+    orange_rounded = round(orange_end, 1)
+    median_loss = 1 - median["60k"] / median_short
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(median_short > median_8k >= median_60k, "Prose says the median falls with length")
     check(n_hold < n_scored / 10, "Prose says only a few models hold 90% at 60K")
-    check(median_short - median_60k > 1 / 3, "Caption says the median model loses more than a third by 60K")
+    check(median_loss > 1 / 3, "Caption says the median model loses more than a third by 60K")
     check(q25["0"] >= 0.85, "Even the lower quartile starts within 15 points of perfect")
-    check(0.35 <= q25["60k"] < 0.45, "Lower band edge rounds to 40% at 60K")
-    check(0.65 <= q75["60k"] < 0.75, "Upper band edge rounds to 70% at 60K")
+    check(min(_top_scores) >= 0.75, "The top three traces stay near the top at every length")
+    check(band_low < band_high, "The shaded band has distinct edges at 60K")
+    check(orange_end < _trace_rows[3]["score_0"], "The orange trace falls by the last length")
+    check(max(_low_scores) < low_bar, "Both lower traces stay below the bound from 8K through 60K")
     check(
-        (lambda rows, cols: all(0.75 <= (r[c] or 0) <= 1 for r in rows for c in cols))(
-            [_by_model["gpt-5-2025-08-07_medium"], _by_model["grok-4-0709"], _by_model["kimi-k2.5_high"]], _cols + ["score_120k", "score_192k"]
-        ),
-        "Top three traces remain near 80% or better at every plotted length",
-    )
-    check(0.45 <= (_by_model["deepinfra/Qwen3-Next-80B-A3B-Thinking"]["score_192k"] or 0) < 0.55, "Orange endpoint rounds to half")
-    check(
-        all(
-            (r["score_8k"] if r["score_8k"] is not None else 1) < 0.4
-            for r in (_by_model["chutes/gpt-oss-120b"], _by_model["nvidia-nemotron-nano-9b-v2"])
-        ),
-        "Brown and red traces are under 40% at 8K",
-    )
-    check(
-        all(
-            r["score_60k"] is not None and r["score_120k"] is None and r["score_192k"] is None
-            for r in (_by_model["chutes/gpt-oss-120b"], _by_model["nvidia-nemotron-nano-9b-v2"])
-        ),
+        all(r["score_60k"] is not None and r["score_120k"] is None and r["score_192k"] is None for r in _trace_rows[4:]),
         "Both low traces end at 60K",
     )
     check(median_8k > median_60k, "Displayed median drops again from 8K to 60K")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    band_low_str = fmt_percent(band_low, precision=0)
+    band_high_pct_str = fmt_percent(band_high, precision=0, style="prose")
+    top_low_str = fmt_percent(top_low, precision=0)
+    top_high_pct_str = fmt_percent(top_high, precision=0, style="prose")
+    orange_end_pct_str = fmt_percent(orange_rounded, precision=0, style="prose")
+    low_bar_pct_str = fmt_percent(low_bar, precision=0, style="prose")
     n_scored_str = fmt_int(n_scored)
     n_hold_str = fmt_int(n_hold)
     questions_str = fmt_int(questions)
@@ -390,7 +407,7 @@ class ContextLengthComprehension:
     hi_60k_pct_str = fmt_percent(round(hi_60k, 2), precision=0, style="prose")
 ```
 
-::: {#fig-vol3-context-length-comprehension fig-env="figure" fig-pos="htb" fig-cap="**Comprehension Falls with Context Length**: Comprehension accuracy on versions of the same stories, ranging from the shortest rewrite to 192K tokens. The shaded band spans the middle half of the `{python} ContextLengthComprehension.n_scored_str` models scored at every length through 60K tokens; colored lines trace six individual models. A few models stay near the top at every length, while median accuracy falls by more than a third from the shortest version to 60K tokens. Each point from 400 to 60K tokens rests on `{python} ContextLengthComprehension.questions_str` questions (`{python} ContextLengthComprehension.questions_0_str` on the shortest rewrite, benchmark bucket 0, and `{python} ContextLengthComprehension.questions_long_str` at 120K and 192K), limiting the precision of comparisons at individual lengths. Data from @fictionlive2025bench via @epochai2026benchmarks." fig-alt="Line chart of comprehension accuracy from 0 to 100 percent against story length placed in context, with eleven categories from the shortest rewrite (benchmark bucket 0) to 192k tokens. A gray band falls from near 100 percent on the shortest rewrite to roughly between 40 and 70 percent at 60k. Three colored lines stay between about 80 and 100 percent across all lengths. One orange line falls to about 50 percent, and two lines fall below 40 percent by 8k tokens and stop at 60k. A legend below the chart names the band and six models."}
+::: {#fig-vol3-context-length-comprehension fig-env="figure" fig-pos="htb" fig-cap="**Comprehension Falls with Context Length**: Comprehension accuracy on versions of the same stories, ranging from the shortest rewrite to 192K tokens. The shaded band spans the middle half of the `{python} ContextLengthComprehension.n_scored_str` models scored at every length through 60K tokens; colored lines trace six individual models. A few models stay near the top at every length, while median accuracy falls by more than a third from the shortest version to 60K tokens. Each point from 400 to 60K tokens rests on `{python} ContextLengthComprehension.questions_str` questions (`{python} ContextLengthComprehension.questions_0_str` on the shortest rewrite, benchmark bucket 0, and `{python} ContextLengthComprehension.questions_long_str` at 120K and 192K), limiting the precision of comparisons at individual lengths. Data from @fictionlive2025bench via @epochai2026benchmarks." fig-alt="Line chart of comprehension accuracy from 0 to 100 percent against story length placed in context, with eleven categories from the shortest rewrite (benchmark bucket 0) to 192k tokens. A gray band falls from near 100 percent on the shortest rewrite to roughly between `{python} ContextLengthComprehension.band_low_str` and `{python} ContextLengthComprehension.band_high_pct_str` at 60k. Three colored lines stay between about `{python} ContextLengthComprehension.top_low_str` and `{python} ContextLengthComprehension.top_high_pct_str` across all lengths. One orange line falls to about `{python} ContextLengthComprehension.orange_end_pct_str`, and two lines fall below `{python} ContextLengthComprehension.low_bar_pct_str` by 8k tokens and stop at 60k. A legend below the chart names the band and six models."}
 
 ```{python}
 #| echo: false
@@ -415,18 +432,11 @@ fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 4.1))
 
 # ┌── 1. DATA ─────────────────────────────────────────────────────────────────
 entries = book_style.load_series("vol3/04_context_engineering/data/fiction_livebench_by_length.csv").entries
-lengths = ["0", "400", "1k", "2k", "4k", "8k", "16k", "32k", "60k", "120k", "192k"]
+lengths = ContextLengthComprehension.lengths
 x = np.arange(len(lengths))
 _C = ContextLengthComprehension  # models scored at every length through 60k
 band_lengths = _C.band_lengths
-traces = [
-    ("gpt-5-2025-08-07_medium", "GPT-5 (medium)", "BlueLine", "o"),
-    ("grok-4-0709", "Grok 4", "VioletLine", "s"),
-    ("kimi-k2.5_high", "Kimi K2.5 (high)", "GreenLine", "^"),
-    ("deepinfra/Qwen3-Next-80B-A3B-Thinking", "Qwen3-Next-80B-A3B (thinking)", "OrangeLine", "D"),
-    ("chutes/gpt-oss-120b", "gpt-oss-120b", "BrownLine", "v"),
-    ("nvidia-nemotron-nano-9b-v2", "Nemotron Nano 9B v2", "RedLine", "P"),
-]
+traces = _C.traces
 
 # ┌── 2. RENDER ───────────────────────────────────────────────────────────────
 ax.fill_between(
@@ -651,6 +661,7 @@ class ContextLayoutPrice:
     check(trunk_tokens == 24_000, "Prose: Exercise 4 keeps a 24,000-token trunk")
     check(leaf_tokens == 8_000, "Prose: Exercise 4 selects an 8,000-token leaf")
     check(warm_turns == turns - 3, "One cold call, two trunk changes, the rest leaf changes")
+    check(trunk_changes == 2, "The trunk refresh question says the baseline rewrites twice")
     check(context_tokens == 47_000, "Request equals the evidence notebook's selecting policy")
     check(refresh_ratio == 4, "A trunk rewrite prefills four times the uncached tokens of a leaf-only call")
     check(3 < cost_ratio < 3.5, "Unstable layout bills a little over three times the stable one")
@@ -809,22 +820,6 @@ $$
 \CompactionCycleTurnCount = \left\lceil \frac{\CompactionTriggerLength - \CompactionTargetLength}{\TurnAppendLength} \right\rceil.
 $$ {#eq-vol3-hysteretic-compaction-cadence}
 
-::: {.column-margin}
-![](images/svg/ch04_compaction_sawtooth.svg){width="100%" fig-alt="A blue sawtooth of request length over turns 1 to 30 climbs from a dashed low line to a dashed high line, where a red dot marks each compaction and the line drops back to low. A solid red limit line sits above the high line."}
-
-*Hysteresis turns compaction into a sawtooth whose gap sets the cadence.*
-:::
-
-Because context length is checked at turn boundaries, the serialized length just before compaction is $\CompactionTargetLength + \CompactionCycleTurnCount\TurnAppendLength$, which can overshoot $\CompactionTriggerLength$ by up to $\TurnAppendLength - 1$ tokens. That possible overshoot makes $\CompactionTriggerLength$ a soft threshold: when tool outputs vary widely in size, the runtime must either trim oversized observations or stage them behind handles so a single large output cannot cross the hard ceiling $\ContextWindow - \OutputLimit$. If the runtime calls a model to write the summary, that compaction call also needs its own input and output budgets.
-
-Compaction directly affects prompt-cache spend. A pass that rewrites the trunk invalidates cached KV blocks from the end of the root onward, incurring the trunk-prefill cost shown in Call $\Glyph{n+2}$ of @fig-vol3-context-zones. Over a cycle of $\CompactionCycleTurnCount$ task turns and one compaction pass, let ${\TaskTurnCost}_{\CompactionCycleTurnIndex}$ be the total cost of task turn $\CompactionCycleTurnIndex$ (cached and uncached input tokens plus generated output tokens). Let $\CompactionPassCost$ be the full cost of the compaction pass under the same billing rules. The amortized cost per task turn is
-
-$$
-\AmortizedTurnCost = \frac{\sum_{i=1}^{\CompactionCycleTurnCount} {\TaskTurnCost}_{i} + \CompactionPassCost}{\CompactionCycleTurnCount}.
-$$ {#eq-vol3-hysteretic-compaction-cost}
-
-Any cache misses caused by rewriting the trunk already appear in the uncached token charges of the following ${\TaskTurnCost}_{\CompactionCycleTurnIndex}$ terms, so adding a separate cache-invalidation penalty would double-count them. Beyond prompt tokens, a full cost comparison must also count external storage, handle-retrieval latency, repeated checks, and runs that fail because needed context was dropped too early. A schedule that minimizes per-turn token spend $\AmortizedTurnCost$ can still raise the effective cost per accepted task ($\CostPerAcceptedTask$) if heavy compression sends the agent down dead ends. The watermark gap $(\CompactionTriggerLength - \CompactionTargetLength)$ sets $\CompactionCycleTurnCount$ and therefore how many turns share $\CompactionPassCost$.
-
 ```{python}
 #| echo: false
 #| label: calc-vol3-compaction-cadence
@@ -879,7 +874,7 @@ class CompactionCadence:
     check(narrow_trigger + output_reserve <= window, "Alternate reserve fits")
     check(frequency_ratio == 4, "Narrow gap compacts four times as often")
     check(passes == 2, "Two passes in the step budget, matching the layout notebook's trunk-rewrite count")
-    check(horizon == 30, "Sawtooth covers thirty turns")
+    check(horizon == 30, "ch04_compaction_sawtooth.svg draws turn 30")
     check(low == Scenarios.RepairContextBudget.result.selected_request, "Reset length equals the selected request")
     check(overshoot > 0, "Trigger is crossed rather than reached exactly")
 
@@ -902,6 +897,22 @@ class CompactionCadence:
     passes_str = fmt_int(passes)
     cadence_math = fmt_math(rf"\CompactionCycleTurnCount = \lceil ({high:,} - {low:,}) / {arrival:,} \rceil = {cadence}".replace(",", "{,}"))
 ```
+
+::: {.column-margin}
+![](images/svg/ch04_compaction_sawtooth.svg){width="100%" fig-alt="A blue sawtooth of request length over turns 1 to `{python} CompactionCadence.horizon_str` climbs from a dashed low line to a dashed high line, where a red dot marks each compaction and the line drops back to low. A solid red limit line sits above the high line."}
+
+*Hysteresis turns compaction into a sawtooth whose gap sets the cadence.*
+:::
+
+Because context length is checked at turn boundaries, the serialized length just before compaction is $\CompactionTargetLength + \CompactionCycleTurnCount\TurnAppendLength$, which can overshoot $\CompactionTriggerLength$ by up to $\TurnAppendLength - 1$ tokens. That possible overshoot makes $\CompactionTriggerLength$ a soft threshold: when tool outputs vary widely in size, the runtime must either trim oversized observations or stage them behind handles so a single large output cannot cross the hard ceiling $\ContextWindow - \OutputLimit$. If the runtime calls a model to write the summary, that compaction call also needs its own input and output budgets.
+
+Compaction directly affects prompt-cache spend. A pass that rewrites the trunk invalidates cached KV blocks from the end of the root onward, incurring the trunk-prefill cost shown in Call $\Glyph{n+2}$ of @fig-vol3-context-zones. Over a cycle of $\CompactionCycleTurnCount$ task turns and one compaction pass, let ${\TaskTurnCost}_{\CompactionCycleTurnIndex}$ be the total cost of task turn $\CompactionCycleTurnIndex$ (cached and uncached input tokens plus generated output tokens). Let $\CompactionPassCost$ be the full cost of the compaction pass under the same billing rules. The amortized cost per task turn is
+
+$$
+\AmortizedTurnCost = \frac{\sum_{i=1}^{\CompactionCycleTurnCount} {\TaskTurnCost}_{i} + \CompactionPassCost}{\CompactionCycleTurnCount}.
+$$ {#eq-vol3-hysteretic-compaction-cost}
+
+Any cache misses caused by rewriting the trunk already appear in the uncached token charges of the following ${\TaskTurnCost}_{\CompactionCycleTurnIndex}$ terms, so adding a separate cache-invalidation penalty would double-count them. Beyond prompt tokens, a full cost comparison must also count external storage, handle-retrieval latency, repeated checks, and runs that fail because needed context was dropped too early. A schedule that minimizes per-turn token spend $\AmortizedTurnCost$ can still raise the effective cost per accepted task ($\CostPerAcceptedTask$) if heavy compression sends the agent down dead ends. The watermark gap $(\CompactionTriggerLength - \CompactionTargetLength)$ sets $\CompactionCycleTurnCount$ and therefore how many turns share $\CompactionPassCost$.
 
 ::: {#nbk-04-compaction-cadence .callout-notebook title="Spacing compaction passes"}
 
@@ -1262,16 +1273,18 @@ $$ {#eq-vol3-constraint-retention}
 # │ How: Hypothetical independent per-round loss; one specified item only.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt_int, fmt_percent
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_word
 
 class ConstraintRetention:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.CompactionConstraintRetention
+    initial_round = 0  # scenario assumption: before any compaction
     loss_per_round = 1 - scenario.step_success  # hypothetical probability one item is lost per round
     short_rounds = scenario.short_horizon
     long_rounds = scenario.long_horizon
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    survive_initial = scenario.step_success**initial_round
     survive_short = scenario.result.success[short_rounds]
     survive_long = scenario.result.success[long_rounds]
 
@@ -1279,12 +1292,14 @@ class ConstraintRetention:
     check(scenario.target_success == 0.5, "Prose: Even odds means 50 percent survival")
     check(0 < survive_long < survive_short < 1, "Survival falls with more rounds")
     check(survive_long < 0.2 < 0.5 < survive_short, "Endpoints show the stated contrast")
-    check(short_rounds == 10, "Green marker is at round ten")
-    check(round(100 * survive_short, 1) == 59.9, "Green annotation shows 59.9%")
-    check(long_rounds == 40, "Red marker is at round forty")
-    check(round(100 * survive_long, 1) == 12.9, "Red annotation shows 12.9%")
+    check(short_rounds == 10, "ch04_constraint_survival.svg draws the green marker at round ten")
+    check(round(100 * survive_short, 1) == 59.9, "ch04_constraint_survival.svg draws 59.9%")
+    check(long_rounds == 40, "ch04_constraint_survival.svg draws the red marker at round forty")
+    check(round(100 * survive_long, 1) == 12.9, "ch04_constraint_survival.svg draws 12.9%")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    initial_round_str = fmt_word(initial_round)
+    survive_initial_pct_str = fmt_percent(survive_initial, precision=0, style="prose")
     loss_pct_str = fmt_percent(loss_per_round, style="prose", precision=0)
     target_pct_str = fmt_percent(scenario.target_success, style="prose", precision=0)
     short_rounds_str = fmt_int(short_rounds)
@@ -1294,7 +1309,7 @@ class ConstraintRetention:
 ```
 
 ::: {.column-margin}
-![](images/svg/ch04_constraint_survival.svg){width="100%" fig-alt="A red curve of single-constraint survival probability falls from 100 percent at zero rounds toward zero. A green dot at 10 rounds is labeled 59.9 percent and a red dot at 40 rounds is labeled 12.9 percent."}
+![](images/svg/ch04_constraint_survival.svg){width="100%" fig-alt="A red curve of single-constraint survival probability falls from `{python} ConstraintRetention.survive_initial_pct_str` at `{python} ConstraintRetention.initial_round_str` rounds toward zero. A green dot at `{python} ConstraintRetention.short_rounds_str` rounds is labeled `{python} ConstraintRetention.survive_short_pct_str` and a red dot at `{python} ConstraintRetention.long_rounds_str` rounds is labeled `{python} ConstraintRetention.survive_long_pct_str`."}
 
 *A small per-round loss compounds geometrically over repeated compactions.*
 :::
