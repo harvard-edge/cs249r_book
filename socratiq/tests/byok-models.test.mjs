@@ -21,6 +21,20 @@ const makeStore = (entries = {}) => {
   const map = new Map(Object.entries(entries));
   return { getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, String(v)), removeItem: k => map.delete(k) };
 };
+const studyConfig = record => {
+  globalThis.window = undefined;
+  globalThis.localStorage = makeStore({ userSettings: JSON.stringify({ customAPI: record }) });
+  const { model, apiKey } = CustomAPIAdapter.getCustomAPIConfig(CustomAPIAdapter.getRuntimeSettings());
+  return [model, apiKey];
+};
+// Drain a Study Tools stream, keeping what the learner saw and any failure.
+const studyStream = async (provider, body) => {
+  let seen = '';
+  try {
+    for await (const chunk of CustomAPIAdapter._parseStreamingResponse(new Response(body), provider)) seen += chunk;
+  } catch (error) { return { seen, error }; }
+  return { seen };
+};
 const readerBody = (provider, model) => {
   const { messages: sent, system, ...body } = JSON.parse(buildByokRequest({ config: { enabled: true, provider, model, apiKey: KEY }, messages }).body);
   return body;
@@ -56,12 +70,12 @@ test('reader requests give built-in models low effort and room to think', () => 
     ['anthropic', 'claude-haiku-5-5', { max_tokens: 6144, output_config: { effort: 'low' } }],
     ['google-gemini', 'gemini-3.5-flash-lite', { max_tokens: 6144, reasoning_effort: 'minimal' }],
     ['google-gemini', 'gemini-3.8-flash', { max_tokens: 6144, reasoning_effort: 'low' }],
-    ['openai', 'gpt-6-luna', { max_completion_tokens: 6144, reasoning_effort: 'none' }],
+    ['openai', 'gpt-6-luna', { max_completion_tokens: 2048, reasoning_effort: 'none' }],
     ['openrouter', 'google/gemini-3.5-flash-lite', { max_tokens: 6144, reasoning_effort: 'minimal' }],
     ['openrouter', 'google/gemini-3.8-flash', { max_tokens: 6144, reasoning_effort: 'low' }],
     ['openrouter', 'anthropic/claude-sonnet-5.6', { max_tokens: 6144, reasoning_effort: 'low' }],
     ['openrouter', 'anthropic/claude-haiku-5.5', { max_tokens: 6144, reasoning_effort: 'low' }],
-    ['openrouter', 'openai/gpt-6-luna', { max_tokens: 6144, reasoning_effort: 'none' }],
+    ['openrouter', 'openai/gpt-6-luna', { max_tokens: 2048, reasoning_effort: 'none' }],
     ['groq', 'openai/gpt-oss-120b', { max_tokens: 2048 }],
     ['groq', 'openai/gpt-oss-20b', { max_tokens: 2048 }],
     ['ollama', 'gemma3:270m', { max_tokens: 2048 }],
@@ -73,20 +87,51 @@ test('reader requests give built-in models low effort and room to think', () => 
   assert.deepEqual(covered, Object.values(BYOK_PROVIDERS).flatMap(spec => spec.presetModels.map(model => `${spec.id} ${model}`)).sort());
 });
 
-test('a model the reader typed gets no effort level', () => {
+test('a model the reader typed keeps its earlier limit and gets no effort level', () => {
   assert.deepEqual(readerBody('openai', 'gpt-4o'), { model: 'gpt-4o', stream: true, max_completion_tokens: 2048 });
   assert.deepEqual(readerBody('google-gemini', 'typed-model'), { model: 'typed-model', stream: true, max_tokens: 2048 });
-  assert.deepEqual(readerBody('anthropic', 'claude-haiku-4-5'), { model: 'claude-haiku-4-5', stream: true, max_tokens: 6144 });
+  assert.deepEqual(readerBody('anthropic', 'claude-haiku-4-5'), { model: 'claude-haiku-4-5', stream: true, max_tokens: 2048 });
 });
 
 test('Study Tools requests send no temperature to hosted providers', () => {
-  assert.deepEqual(studyBody('anthropic', 'claude-sonnet-5-6'), { model: 'claude-sonnet-5-6', max_tokens: 6144, output_config: { effort: 'low' }, stream: true });
+  assert.deepEqual(studyBody('anthropic', 'claude-sonnet-5-6'), { model: 'claude-sonnet-5-6', max_tokens: 5096, output_config: { effort: 'low' }, stream: true });
+  assert.deepEqual(studyBody('anthropic', 'claude-haiku-4-5'), { model: 'claude-haiku-4-5', max_tokens: 1000, stream: true });
+  assert.deepEqual(studyBody('google-gemini', 'gemini-3.5-flash-lite'), { model: 'gemini-3.5-flash-lite', reasoning_effort: 'minimal', stream: true });
   assert.deepEqual(studyBody('google-gemini', 'gemini-3.8-flash'), { model: 'gemini-3.8-flash', reasoning_effort: 'low', stream: true });
   assert.deepEqual(studyBody('openai', 'gpt-6-luna', false), { model: 'gpt-6-luna', reasoning_effort: 'none', stream: false });
   assert.deepEqual(studyBody('open-router', 'anthropic/claude-sonnet-5.6'), { model: 'anthropic/claude-sonnet-5.6', reasoning_effort: 'low', stream: true });
   assert.deepEqual(studyBody('groq', 'openai/gpt-oss-120b'), { model: 'openai/gpt-oss-120b', stream: true });
-  const native = CustomAPIAdapter._formatRequestForProvider(messages, { provider: 'google-gemini', model: 'gemini-3.8-flash', endpoint: 'https://generativelanguage.googleapis.com/v1beta' });
-  assert.deepEqual(Object.keys(native).sort(), ['contents', 'systemInstruction']);
+});
+
+test('native Gemini requests set the documented thinking level for built-in models only', () => {
+  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/';
+  for (const [model, thinkingLevel] of [['gemini-3.5-flash-lite', 'minimal'], ['gemini-3.8-flash', 'low'], ['typed-model']]) {
+    const expected = thinkingLevel && { thinkingConfig: { thinkingLevel } };
+    const config = { enabled: true, provider: 'google-gemini', model, endpoint, apiKey: KEY };
+    assert.deepEqual(JSON.parse(buildByokRequest({ config, messages }).body).generationConfig, expected);
+    assert.deepEqual(CustomAPIAdapter._formatRequestForProvider(messages, config).generationConfig, expected);
+  }
+});
+
+test('a built-in name on a custom or local endpoint gets no effort level or extra room', () => {
+  const body = (provider, model, endpoint) => {
+    const { messages: sent, prompt, system, options, ...rest } = CustomAPIAdapter._formatRequestForProvider(messages, { provider, model, endpoint });
+    return rest;
+  };
+  assert.deepEqual(body('openai', 'gpt-6-luna', 'https://constructed.invalid/v1/chat'), { model: 'gpt-6-luna', stream: true });
+  assert.deepEqual(body('anthropic', 'claude-sonnet-5-6', 'https://constructed.invalid/v1/messages'), { model: 'claude-sonnet-5-6', max_tokens: 1000, stream: true });
+  assert.deepEqual(body('ollama', 'gpt-6-luna', 'http://localhost:11434/v1/chat/completions'), { model: 'gpt-6-luna', stream: true });
+  assert.deepEqual(readerBody('ollama', 'gpt-6-luna'), { model: 'gpt-6-luna', stream: true, max_tokens: 2048 });
+});
+
+test('Ollama requests and answers follow the endpoint path', async () => {
+  const format = endpoint => CustomAPIAdapter._formatRequestForProvider(messages, { provider: 'ollama', model: 'gemma3:270m', endpoint });
+  const native = format('http://localhost:11434/api/generate');
+  assert.deepEqual([native.prompt, native.system, native.messages], ['Question', 'Policy', undefined]);
+  const compatible = format('http://localhost:11434/v1/chat/completions');
+  assert.deepEqual([compatible.prompt, compatible.messages], [undefined, messages]);
+  const chat = [{ choices: [{ delta: { content: 'Local' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }];
+  assert.equal((await studyStream('ollama', chat.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n')).seen, 'Local');
 });
 
 test('Study Tools reads its defaults from the shared provider list', () => {
@@ -110,9 +155,11 @@ const moved = [
   ['openrouter', 'google/gemini-2.5-flash', 'google/gemini-3.5-flash-lite'],
   ['openrouter', 'anthropic/claude-sonnet-4', 'anthropic/claude-sonnet-5.6'],
   ['openrouter', 'openai/gpt-4.1-mini', 'openai/gpt-6-luna'],
-  ['openrouter', 'meta-llama/llama-4-scout:free', 'google/gemini-3.5-flash-lite'],
 ];
 const kept = [
+  ['openrouter', 'meta-llama/llama-4-scout:free'],
+  ['openai', 'llama-3.3-70b-versatile'],
+  ['ollama', 'gpt-4.1-mini'],
   ['google-gemini', 'gemini-2.5-flash-lite'],
   ['anthropic', 'claude-sonnet-4-6'],
   ['openai', 'gpt-4.1-custom'],
@@ -131,16 +178,33 @@ test('a saved retired model moves to its replacement and nothing else changes', 
     ]) {
       assert.deepEqual(readActiveByokConfig({ sessionStore, localStore }), { ...config, model: replacement });
     }
-    const study = CustomAPIAdapter.getCustomAPIConfig({ customAPI: record });
-    assert.deepEqual([study.model, study.apiKey], [replacement, KEY]);
+    assert.deepEqual(studyConfig(record), [replacement, KEY]);
   }
 });
 
-test('reading a session-only record writes no key to local storage', () => {
-  const localStore = makeStore();
-  localStore.setItem = () => assert.fail('a read must not write');
-  const sessionStore = makeStore({ [BYOK_SESSION_KEY]: JSON.stringify({ version: 1, enabled: true, provider: 'anthropic', model: 'claude-sonnet-4-20250514', apiKey: KEY }) });
+test('a retired name on a custom endpoint is not a retired model', () => {
+  assert.deepEqual(studyConfig({ enabled: true, provider: 'openai', model: 'gpt-4.1', endpoint: 'https://constructed.invalid/v1/chat', apiKey: KEY, saveLocally: true }), ['gpt-4.1', KEY]);
+});
+
+test('a retired name saved again after migration stays', () => {
+  const sessionStore = makeStore();
+  const localStore = makeStore({ userSettings: '{}' });
+  const model = 'llama-3.3-70b-versatile';
+  saveByokConfig({ enabled: true, provider: 'groq', model, apiKey: KEY, saveLocally: true }, { sessionStore, localStore });
+  assert.equal(readActiveByokConfig({ sessionStore, localStore }).model, model);
+  assert.equal(readActiveByokConfig({ sessionStore: makeStore(), localStore }).model, model);
+  assert.equal(readerBody('groq', model).model, model);
+  assert.deepEqual(studyConfig(JSON.parse(localStore.getItem('userSettings')).customAPI), [model, KEY]);
+});
+
+test('migrating a session-only record writes nothing', () => {
+  const writes = [];
+  const watch = store => Object.assign(store, { setItem: (...entry) => writes.push(entry) });
+  const record = JSON.stringify({ version: 1, enabled: true, provider: 'anthropic', model: 'claude-sonnet-4-20250514', apiKey: KEY, saveLocally: false });
+  const sessionStore = watch(makeStore({ [BYOK_SESSION_KEY]: record }));
+  const localStore = globalThis.localStorage = watch(makeStore({ userSettings: '{}' }));
   assert.equal(readActiveByokConfig({ sessionStore, localStore }).model, 'claude-sonnet-5-6');
+  assert.deepEqual(writes, []);
 });
 
 const ask = events => {
@@ -155,7 +219,59 @@ test('the reader hides thinking and reports a cut-off Claude answer', async () =
   assert.equal(await ask([thinking, text('Answer.'), ...stop('end_turn')]), 'Answer.');
   await assert.rejects(ask([thinking, ...stop('max_tokens')]), /cut off before it finished/);
   await assert.rejects(ask([text('Partial'), ...stop('max_tokens')]), error => /cut off/.test(error.message) && error.partialAnswer === 'Partial');
-  await assert.rejects(ask([text('Partial'), ...stop('refusal')]), error => /could not finish/.test(error.message) && error.partialAnswer === undefined);
+  await assert.rejects(ask([text('Partial'), ...stop('model_context_window_exceeded')]), /cut off/);
+  await assert.rejects(ask([text('Partial'), { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }]), /Overloaded/);
+  await assert.rejects(ask([text('Partial')]), /ended before the answer was complete/);
+  for (const events of [[thinking, ...stop('refusal')], [text('Partial'), ...stop('refusal')]]) {
+    await assert.rejects(ask(events), error => /^Your AI provider declined/.test(error.message) && error.partialAnswer === undefined);
+  }
+});
+
+const geminiEvent = (finishReason, ...parts) => ({ candidates: [{ content: { parts }, ...(finishReason ? { finishReason } : {}) }] });
+
+test('native Gemini answers join every text part and leave thoughts out', () => {
+  const answer = geminiEvent('STOP', { text: 'Private', thought: true }, { text: 'One ' }, { text: 'two' });
+  assert.deepEqual(parseByokEvent(JSON.stringify(answer), 'gemini-native'), { content: 'One two', finishReason: 'stop', done: true });
+  assert.equal(CustomAPIAdapter._extractContentFromStreamingResponse(answer, 'google-gemini'), 'One two');
+  assert.equal(CustomAPIAdapter._extractContentFromNonStreamingResponse(answer, 'google-gemini'), 'One two');
+  assert.equal(parseByokEvent(JSON.stringify(geminiEvent('SAFETY')), 'gemini-native').finishReason, 'SAFETY');
+});
+
+test('Study Tools accepts each normal ending and rejects every other one', async () => {
+  const lines = (...events) => events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('');
+  const chat = (content, finish_reason = null) => ({ choices: [{ delta: { content }, finish_reason }] });
+  const local = (...events) => events.map(event => JSON.stringify(event)).join('\n');
+  const complete = [
+    ['openai', lines(chat('Text')) + 'data: [DONE]\n\n'],
+    ['openai', (lines(chat('Text')) + 'data: [DONE]').replaceAll('\n', '\r\n')],
+    ['openai', lines(chat('Text', 'stop'))],
+    ['openai', lines(chat('Text', 'stop'), { choices: [], usage: {} }) + 'data: [DONE]\n\n'],
+    ['openai', lines(chat('Text', 'stop')).trimEnd()],
+    ['open-router', ': OPENROUTER PROCESSING\n\n' + lines(chat('Text', 'stop'), chat('', 'stop'))],
+    ['anthropic', lines(text('Text'), ...stop('end_turn'))],
+    ['google-gemini', lines(geminiEvent('STOP', { text: 'Text' }))],
+    ['ollama', local({ response: 'Text', done: false }, { response: '', done: true }) + '\n'],
+    ['ollama', local({ response: 'Text', done: false }, { response: '', done: true, done_reason: 'stop' })],
+  ];
+  for (const [provider, body] of complete) assert.deepEqual(await studyStream(provider, body), { seen: 'Text' }, body);
+
+  const incomplete = [
+    ['openai', lines(chat('Text'))],
+    ['openai', lines(chat('Text', 'length')).trimEnd()],
+    ['openai', lines(chat('Text', 'content_filter')) + 'data: [DONE]\n\n'],
+    ['open-router', lines(chat('Text'), { error: { message: 'Upstream' }, choices: [{ delta: { content: '' }, finish_reason: 'error' }] })],
+    ['anthropic', lines(text('Text'))],
+    ['anthropic', lines(text('Text'), { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } })],
+    ['anthropic', lines(text('Text'), ...stop('refusal'))],
+    ['anthropic', lines(text('Text'), ...stop('model_context_window_exceeded'))],
+    ...['SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'MAX_TOKENS'].map(reason => ['google-gemini', lines(geminiEvent(null, { text: 'Text' }), geminiEvent(reason))]),
+    ['ollama', local({ response: 'Text', done: false })],
+    ['ollama', local({ response: 'Text', done: false }, { response: '', done: true, done_reason: 'length' })],
+  ];
+  for (const [provider, body] of incomplete) {
+    const { seen, error } = await studyStream(provider, body);
+    assert.deepEqual([seen, error?.incomplete], ['Text', true], body);
+  }
 });
 
 test('a null content delta is an empty one', () => {
@@ -171,7 +287,9 @@ test('Study Tools reads the text after a thinking block and rejects a cut-off an
   useProvider('anthropic');
   const content = [{ type: 'thinking', thinking: '' }, { type: 'text', text: 'Answer' }];
   assert.equal((await single({ content, stop_reason: 'end_turn' })).trim(), 'Answer');
-  await assert.rejects(single({ content, stop_reason: 'max_tokens' }), /stopped before the answer was complete/);
+  for (const stop_reason of ['max_tokens', 'refusal', 'model_context_window_exceeded']) {
+    await assert.rejects(single({ content, stop_reason }), /stopped before the answer was complete/);
+  }
   useProvider('openai');
   await assert.rejects(single({ choices: [{ message: { content: 'Partial' }, finish_reason: 'length' }] }), /stopped before the answer was complete/);
 

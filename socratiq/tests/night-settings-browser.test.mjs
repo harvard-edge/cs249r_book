@@ -81,6 +81,78 @@ test('constructed legacy settings and import corruption preserve stored data', {
         ollama: ['gemma3:270m', 'http://localhost:11434/api/generate'],
       },
     });
+    const switching = await page.evaluate(async () => {
+      const { SettingsManager } = await import('/js/components/settings/settings.js');
+      const { htmlContent } = await import('/indexHtml.js');
+      const { tryMultipleProvidersSingle } = await import('/js/libs/agents/cloudflareAgent.js');
+      const key = 'sk-ant-constructed-remembered-key';
+      const newKey = 'sk-constructed-second-key';
+      const anthropic = { enabled: true, provider: 'anthropic', endpoint: 'https://api.anthropic.com/v1/messages', model: 'claude-sonnet-5-6', apiKey: key, saveLocally: true, modelChecked: true };
+      const remembered = () => ['socratiq_byok_persisted_v1', 'userSettings'].map(name => localStorage.getItem(name)?.includes(key) === true);
+      const originalFetch = window.fetch;
+      const run = async steps => {
+        localStorage.setItem('userSettings', JSON.stringify({ customAPI: anthropic }));
+        localStorage.setItem('socratiq_byok_persisted_v1', JSON.stringify({ version: 1, ...anthropic }));
+        sessionStorage.removeItem('socratiq_byok_session_v1');
+        const host = document.createElement('div');
+        const root = host.attachShadow({ mode: 'open' });
+        root.innerHTML = htmlContent;
+        document.body.append(host);
+        const manager = new SettingsManager(root);
+        manager.init();
+        const field = id => root.querySelector(id);
+        const edit = (id, value, type) => { field(id).value = value; field(id).dispatchEvent(new Event(type, { bubbles: true })); };
+        const loaded = field('#api-key').value === key;
+        const results = [];
+        for (const step of steps) {
+          edit(...step);
+          manager.updateSlider(1);
+          let sent = null;
+          window.fetch = async (url, options) => { sent = { host: new URL(url).host, leaked: JSON.stringify(options).includes(key) }; return new Response('', { status: 401 }); };
+          await tryMultipleProvidersSingle({ prompt: 'Constructed question' }).catch(() => {});
+          results.push({ ...sent, key: field('#api-key').value, remember: field('#save-locally').checked, remembered: remembered() });
+        }
+        window.fetch = originalFetch;
+        host.remove();
+        return { loaded, results };
+      };
+      return {
+        provider: await run([['#ai-provider', 'openai', 'change'], ['#api-model', 'typed-model', 'input'], ['#api-key', newKey, 'input']]),
+        ollama: await run([['#ai-provider', 'ollama', 'change']]),
+        address: await run([['#api-endpoint', 'https://api.anthropic.com/v1/other', 'change'], ['#api-endpoint', 'https://constructed.invalid/v1/messages', 'change']]),
+      };
+    });
+    const cleared = { leaked: false, key: '', remember: false, remembered: [true, true] };
+    assert.deepEqual(switching, {
+      provider: { loaded: true, results: [
+        { host: 'api.openai.com', ...cleared },
+        { host: 'api.openai.com', ...cleared },
+        { host: 'api.openai.com', leaked: false, key: 'sk-constructed-second-key', remember: false, remembered: [false, false] },
+      ] },
+      ollama: { loaded: true, results: [{ host: 'localhost:11434', ...cleared, remembered: [false, false] }] },
+      address: { loaded: true, results: [
+        { host: 'api.anthropic.com', leaked: true, key: 'sk-ant-constructed-remembered-key', remember: true, remembered: [true, true] },
+        { host: 'constructed.invalid', ...cleared },
+      ] },
+    });
+    const readerClear = await page.evaluate(async () => {
+      const { SettingsManager } = await import('/js/components/settings/settings.js');
+      const { htmlContent } = await import('/indexHtml.js');
+      const { saveByokConfig, clearByokConfig } = await import(performance.getEntriesByType('resource').map(entry => entry.name).find(name => name.includes('byok-provider.js')));
+      saveByokConfig({ enabled: true, provider: 'anthropic', apiKey: 'sk-ant-constructed-cleared-key', saveLocally: true });
+      const host = document.createElement('div');
+      const root = host.attachShadow({ mode: 'open' });
+      root.innerHTML = htmlContent;
+      document.body.append(host);
+      const manager = new SettingsManager(root);
+      manager.init();
+      const loaded = manager.settings.customAPI.apiKey;
+      clearByokConfig();
+      manager.updateSlider(1);
+      host.remove();
+      return [loaded, localStorage.getItem('userSettings').includes('constructed-cleared-key'), manager.settings.customAPI.apiKey];
+    });
+    assert.deepEqual(readerClear, ['sk-ant-constructed-cleared-key', false, '']);
     const imports = await page.evaluate(async () => {
       const { SpacedRepetitionIndexDBHandler } = await import('/js/components/spaced_repetition/handlers/spaced-repetition-indexdb.js');
       const { getDBInstance } = await import('/js/libs/utils/indexDb.js');

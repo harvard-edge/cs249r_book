@@ -21,8 +21,11 @@ time, which replaces the all-books report and shared plan of preview build 1.4.0
 ### Personal AI models
 
 - Offer current models for personal keys: Gemini 3.5 Flash-Lite and 3.8 Flash, Claude Sonnet 5.6 and Haiku 5.5, GPT-6 Luna, and gpt-oss on Groq. The earlier built-in names have been retired or will be soon.
-- Move a saved setting that names a retired built-in model to its replacement. Any other model name you typed stays as it is, and your key stays where you saved it.
-- Ask the built-in Gemini, Claude and GPT models for little or no thinking and allow extra output for it, so answers are less likely to be cut short. Study Tools now reports a cut-off answer from a personal provider instead of treating it as complete.
+- Move an older saved setting that names a retired built-in model to its replacement when it uses the provider's own address. Models on Ollama or a custom address keep their names, a free model is never replaced by a paid one, and a retired name you enter again stays.
+- Clear the key field in Study Tools when you change the provider or move the address to another host, so a key goes only to the service it belongs to. A remembered key stays until you enter a new one, choose a local model or turn off your personal model.
+- Ask the built-in Gemini, Claude and GPT models for little or no thinking. In the reader, and for Claude in Study Tools, allow extra output for models that still think, so answers are less likely to be cut short.
+- Report an answer from a personal provider as incomplete when it is cut off, declined, interrupted or ended by an error. Study Tools previously showed some of these as complete.
+- Keep Ollama working in Study Tools after the page reloads.
 
 ### Preview build 1.5.0
 

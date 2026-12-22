@@ -77,42 +77,58 @@ export const BYOK_PROVIDERS = Object.freeze({
 });
 
 // Names that earlier SocratiQ builds filled in and that providers have retired
-// or scheduled for shutdown. Any other saved name is the reader's own choice.
+// or scheduled for shutdown, keyed by provider. Any other saved name is the
+// reader's own choice. A free model is never replaced by one that costs money.
 const RETIRED_MODELS = new Map([
-  ['gemini-2.5-flash', 'gemini-3.5-flash-lite'],
-  ['gemini-2.5-pro', 'gemini-3.8-flash'],
-  ['claude-sonnet-4-20250514', 'claude-sonnet-5-6'],
-  ['claude-3-sonnet-20240229', 'claude-sonnet-5-6'],
-  ['claude-3-5-haiku-latest', 'claude-haiku-5-5'],
-  ['gpt-4.1', 'gpt-6-luna'],
-  ['gpt-4.1-mini', 'gpt-6-luna'],
-  ['gpt-3.5-turbo', 'gpt-6-luna'],
-  ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
-  ['llama-3.1-8b-instant', 'openai/gpt-oss-20b'],
-  ['google/gemini-2.5-flash', 'google/gemini-3.5-flash-lite'],
-  ['anthropic/claude-sonnet-4', 'anthropic/claude-sonnet-5.6'],
-  ['openai/gpt-4.1-mini', 'openai/gpt-6-luna'],
-  ['meta-llama/llama-4-scout:free', 'google/gemini-3.5-flash-lite'],
+  ['google-gemini/gemini-2.5-flash', 'gemini-3.5-flash-lite'],
+  ['google-gemini/gemini-2.5-pro', 'gemini-3.8-flash'],
+  ['anthropic/claude-sonnet-4-20250514', 'claude-sonnet-5-6'],
+  ['anthropic/claude-3-sonnet-20240229', 'claude-sonnet-5-6'],
+  ['anthropic/claude-3-5-haiku-latest', 'claude-haiku-5-5'],
+  ['openai/gpt-4.1', 'gpt-6-luna'],
+  ['openai/gpt-4.1-mini', 'gpt-6-luna'],
+  ['openai/gpt-3.5-turbo', 'gpt-6-luna'],
+  ['groq/llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
+  ['groq/llama-3.1-8b-instant', 'openai/gpt-oss-20b'],
+  ['openrouter/google/gemini-2.5-flash', 'google/gemini-3.5-flash-lite'],
+  ['openrouter/anthropic/claude-sonnet-4', 'anthropic/claude-sonnet-5.6'],
+  ['openrouter/openai/gpt-4.1-mini', 'openai/gpt-6-luna'],
 ]);
-
-export function currentModelName(model) {
-  return RETIRED_MODELS.get(model) ?? model;
-}
 
 // The lowest effort level each built-in model accepts. Models a reader types are not
 // listed because a provider rejects an effort level its model does not support.
 const LEAST_EFFORT = new Map([
-  ['gemini-3.5-flash-lite', 'minimal'],
-  ['gemini-3.8-flash', 'low'],
-  ['claude-sonnet-5-6', 'low'],
-  ['claude-haiku-5-5', 'low'],
-  ['gpt-6-luna', 'none'],
-  ['google/gemini-3.5-flash-lite', 'minimal'],
-  ['google/gemini-3.8-flash', 'low'],
-  ['anthropic/claude-sonnet-5.6', 'low'],
-  ['anthropic/claude-haiku-5.5', 'low'],
+  ['google-gemini/gemini-3.5-flash-lite', 'minimal'],
+  ['google-gemini/gemini-3.8-flash', 'low'],
+  ['anthropic/claude-sonnet-5-6', 'low'],
+  ['anthropic/claude-haiku-5-5', 'low'],
   ['openai/gpt-6-luna', 'none'],
+  ['openrouter/google/gemini-3.5-flash-lite', 'minimal'],
+  ['openrouter/google/gemini-3.8-flash', 'low'],
+  ['openrouter/anthropic/claude-sonnet-5.6', 'low'],
+  ['openrouter/anthropic/claude-haiku-5.5', 'low'],
+  ['openrouter/openai/gpt-6-luna', 'none'],
 ]);
+
+// The same name on another host can be a different model, so both tables apply
+// only at the provider's own address.
+function lookupModel(table, { provider, model, endpoint }) {
+  const id = normalizeProviderId(provider);
+  try {
+    const official = BYOK_PROVIDERS[id].endpoint;
+    if (new URL(endpoint || official).host !== new URL(official).host) return undefined;
+  } catch { return undefined; }
+  return table.get(`${id}/${model}`);
+}
+
+/**
+ * Move a saved record from a retired built-in model. Records saved since this
+ * check began carry modelChecked, so a retired name a reader enters again stays.
+ */
+export function migrateSavedModel(saved) {
+  const model = saved.modelChecked ? undefined : lookupModel(RETIRED_MODELS, saved);
+  return model ? { ...saved, model } : saved;
+}
 
 // Thinking counts toward the output limit, so it gets its own room on top of the answer's.
 const THINKING_TOKENS = 4096;
@@ -121,21 +137,35 @@ const THINKING_TOKENS = 4096;
  * Output limit and effort fields for a chat request. Omit maxTokens to leave the
  * provider's own limit in place. Anthropic has none, so it always needs a value.
  */
-export function byokOutputFields(provider, model, maxTokens) {
-  const id = normalizeProviderId(provider);
-  const effort = LEAST_EFFORT.get(model);
-  if (id === 'anthropic') {
-    return {
-      max_tokens: maxTokens + THINKING_TOKENS,
-      ...(effort ? { output_config: { effort } } : {}),
-    };
-  }
+export function byokOutputFields(config, maxTokens) {
+  const id = normalizeProviderId(config.provider);
+  const effort = lookupModel(LEAST_EFFORT, config);
+  const limit = maxTokens && effort && effort !== 'none' ? maxTokens + THINKING_TOKENS : maxTokens;
   // OpenAI's reasoning models reject the older max_tokens name.
   const limitField = id === 'openai' ? 'max_completion_tokens' : 'max_tokens';
   return {
-    ...(maxTokens ? { [limitField]: maxTokens + (effort ? THINKING_TOKENS : 0) } : {}),
-    ...(effort ? { reasoning_effort: effort } : {}),
+    ...(limit ? { [limitField]: limit } : {}),
+    ...(effort ? (id === 'anthropic' ? { output_config: { effort } } : { reasoning_effort: effort }) : {}),
   };
+}
+
+export function geminiThinkingFields(config) {
+  const thinkingLevel = lookupModel(LEAST_EFFORT, config);
+  return thinkingLevel ? { generationConfig: { thinkingConfig: { thinkingLevel } } } : {};
+}
+
+export function geminiText(payload) {
+  return payload?.candidates?.[0]?.content?.parts?.map(part => (part.thought ? '' : part.text || '')).join('') || '';
+}
+
+/**
+ * Read a provider's own finish reason as 'stop' (complete), 'length' (cut off),
+ * null (none given yet), or the provider's word for any other early stop.
+ */
+export function normalizeFinishReason(reason) {
+  if (['stop', 'STOP', 'end_turn', 'stop_sequence', 'eos'].includes(reason)) return 'stop';
+  if (['length', 'max_tokens', 'MAX_TOKENS', 'model_context_window_exceeded'].includes(reason)) return 'length';
+  return reason || null;
 }
 
 const ALLOWED_HTTPS_KEY_HOSTS = new Set([
@@ -290,7 +320,7 @@ export function normalizeByokConfig(raw = {}) {
   const provider = normalizeProviderId(raw.provider) || 'google-gemini';
   const spec = BYOK_PROVIDERS[provider] || BYOK_PROVIDERS['google-gemini'];
   const model = typeof raw.model === 'string' && raw.model.trim()
-    ? currentModelName(raw.model.trim().slice(0, 160))
+    ? raw.model.trim().slice(0, 160)
     : spec.defaultModel;
   let endpoint = typeof raw.endpoint === 'string' && raw.endpoint.trim()
     ? raw.endpoint.trim().slice(0, 500)
@@ -325,7 +355,7 @@ export function readActiveByokConfig(options = {}) {
       if (sessionRaw && sessionRaw.length <= 8192) {
         const parsed = JSON.parse(sessionRaw);
         if (parsed?.version === 1) {
-          const cfg = normalizeByokConfig(parsed);
+          const cfg = normalizeByokConfig(migrateSavedModel(parsed));
           setMemoryByokConfig(cfg);
           return cfg;
         }
@@ -340,7 +370,7 @@ export function readActiveByokConfig(options = {}) {
         if (persistedRaw && persistedRaw.length <= 8192) {
           const parsed = JSON.parse(persistedRaw);
           if (parsed?.version === 1 && parsed.saveLocally === true) {
-            const cfg = normalizeByokConfig(parsed);
+            const cfg = normalizeByokConfig(migrateSavedModel(parsed));
             setMemoryByokConfig(cfg);
             return cfg;
           }
@@ -355,7 +385,7 @@ export function readActiveByokConfig(options = {}) {
         if (legacyRaw && legacyRaw.length <= 65536) {
           const legacy = JSON.parse(legacyRaw);
           if (legacy?.customAPI?.enabled && legacy?.customAPI?.saveLocally === true && legacy?.customAPI?.apiKey) {
-            const cfg = normalizeByokConfig(legacy.customAPI);
+            const cfg = normalizeByokConfig(migrateSavedModel(legacy.customAPI));
             setMemoryByokConfig(cfg);
             return cfg;
           }
@@ -394,7 +424,7 @@ export function saveByokConfig(input, {
     globalThis.__SOCRATIQ_BYOK_SESSION_STORE__ = sessionStore || null;
     globalThis.__SOCRATIQ_BYOK_LOCAL_STORE__ = localStore || null;
   } catch {}
-  const payload = JSON.stringify({ version: 1, ...config });
+  const payload = JSON.stringify({ version: 1, modelChecked: true, ...config });
 
   let sessionWriteSucceeded = false;
   try {
@@ -437,6 +467,7 @@ export function saveByokConfig(input, {
         model: config.model,
         apiKey: config.saveLocally ? config.apiKey : '',
         saveLocally: config.saveLocally,
+        modelChecked: true,
       };
       localStore.setItem('userSettings', JSON.stringify(legacy));
     }
@@ -657,7 +688,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
       headers,
       body: JSON.stringify({
         model: normalized.model || BYOK_PROVIDERS.anthropic.defaultModel,
-        ...byokOutputFields(provider, normalized.model, maxTokens),
+        ...byokOutputFields(normalized, maxTokens),
         ...(systemText ? { system: systemText } : {}),
         messages: conversation.map(m => ({
           role: m.role === 'assistant' ? 'assistant' : 'user',
@@ -687,6 +718,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
           parts: [{ text: m.content }],
         })),
         ...(systemText ? { systemInstruction: { parts: [{ text: systemText }] } } : {}),
+        ...geminiThinkingFields(normalized),
       }),
     };
   }
@@ -703,7 +735,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
     body: JSON.stringify({
       model: normalized.model,
       messages,
-      ...byokOutputFields(provider, normalized.model, maxTokens),
+      ...byokOutputFields(normalized, maxTokens),
       stream,
     }),
   };
@@ -729,11 +761,7 @@ export function parseByokEvent(rawData, format = 'openai') {
   if (format === 'anthropic') {
     if (payload.type === 'message_stop') return { done: true };
     if (payload.type === 'message_delta') {
-      const stopReason = payload.delta?.stop_reason;
-      return {
-        content: '',
-        finishReason: { max_tokens: 'length', refusal: 'refusal' }[stopReason] ?? (stopReason ? 'stop' : null),
-      };
+      return { content: '', finishReason: normalizeFinishReason(payload.delta?.stop_reason) };
     }
     if (payload.type === 'content_block_delta' && typeof payload.delta?.text === 'string') {
       return { content: payload.delta.text, finishReason: null };
@@ -743,11 +771,10 @@ export function parseByokEvent(rawData, format = 'openai') {
 
   if (format === 'gemini-native') {
     const candidate = payload?.candidates?.[0];
-    const text = candidate?.content?.parts?.map(p => p.text || '').join('') || '';
     const finish = candidate?.finishReason;
     return {
-      content: text,
-      finishReason: finish === 'MAX_TOKENS' ? 'length' : (finish === 'STOP' ? 'stop' : null),
+      content: geminiText(payload),
+      finishReason: normalizeFinishReason(finish),
       done: finish === 'STOP',
     };
   }
@@ -758,7 +785,5 @@ export function parseByokEvent(rawData, format = 'openai') {
   if (typeof content !== 'string') {
     throw new Error('The custom AI provider returned an unexpected response.');
   }
-  const rawFinish = choice.finish_reason ?? null;
-  const finishReason = rawFinish === 'end_turn' || rawFinish === 'STOP' ? 'stop' : rawFinish;
-  return { content, finishReason };
+  return { content, finishReason: normalizeFinishReason(choice.finish_reason) };
 }

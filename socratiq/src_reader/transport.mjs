@@ -538,8 +538,8 @@ export function createExplanationRequest({
       if (gapAfterText) throw gapError();
 
       if (controller.signal.aborted) throw abortError(controller.signal, timedOut, cancelledByCaller);
-      // Thinking can use up a personal model's output limit before any text arrives.
-      if (!sawContent && !(usingByok && finishReason === 'length')) {
+      // A personal model can be cut off while thinking, or decline, before any text arrives.
+      if (!sawContent && !(usingByok && finishReason && finishReason !== 'stop')) {
         throw new Error(malformedEvents
           ? (usingByok ? 'The custom AI provider returned an unreadable stream.' : 'The explanation service returned an unreadable stream.')
           : 'The explanation service returned no answer. Please try again.');
@@ -547,7 +547,9 @@ export function createExplanationRequest({
       if (finishReason === 'length') throw new Error('The explanation was cut off before it finished. Please try again.');
       if (finishReason && finishReason !== 'stop') {
         // A provider stop such as a content filter is not a cut-off: its partial text is not kept.
-        const stopped = new Error('The explanation service could not finish this answer. Please try again.');
+        const stopped = new Error(usingByok
+          ? 'Your AI provider declined or could not finish this answer. Try rephrasing your question.'
+          : 'The explanation service could not finish this answer. Please try again.');
         stopped.discardPartial = true;
         throw stopped;
       }

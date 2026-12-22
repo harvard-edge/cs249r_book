@@ -1,6 +1,5 @@
 import { TokenCounter } from '../utils/tokenCounter.js';
-import { BYOK_PROVIDERS, BYOK_SESSION_KEY, byokOutputFields, currentModelName, normalizeProviderId, redactSecrets } from '../../../../src_shared/byok-provider.js';
-import { MAX_OUTPUT_TOKENS } from '../../../../src_shared/provider-config.js';
+import { BYOK_PROVIDERS, BYOK_SESSION_KEY, byokOutputFields, geminiText, geminiThinkingFields, migrateSavedModel, normalizeFinishReason, normalizeProviderId, redactSecrets } from '../../../../src_shared/byok-provider.js';
 
 /**
  * Custom API Adapter for handling user-provided API endpoints
@@ -34,7 +33,7 @@ export class CustomAPIAdapter {
             enabled: true,
             provider: byok.provider === 'openrouter' ? 'open-router' : byok.provider,
             endpoint: typeof byok.endpoint === 'string' ? byok.endpoint : '',
-            model: typeof byok.model === 'string' ? byok.model : '',
+            model: typeof byok.model === 'string' ? migrateSavedModel(byok).model : '',
             apiKey: typeof byok.apiKey === 'string' ? byok.apiKey : '',
             saveLocally: byok.saveLocally === true,
           }};
@@ -45,6 +44,7 @@ export class CustomAPIAdapter {
     if (saved.customAPI && saved.customAPI.saveLocally !== true) {
       saved = {...saved,customAPI:{...saved.customAPI,apiKey:''}};
     }
+    if (saved.customAPI) saved = {...saved,customAPI:migrateSavedModel(saved.customAPI)};
     return saved;
   }
   
@@ -98,7 +98,7 @@ export class CustomAPIAdapter {
     return {
       endpoint: settings.customAPI.endpoint,
       provider: settings.customAPI.provider,
-      model: currentModelName(settings.customAPI.model) || this._getDefaultModel(settings.customAPI.provider),
+      model: settings.customAPI.model || this._getDefaultModel(settings.customAPI.provider),
       apiKey: settings.customAPI.apiKey || null
     };
   }
@@ -149,7 +149,7 @@ export class CustomAPIAdapter {
     
     const response = await this._sendRequest(messages, config, false);
     const data = await response.json();
-    this._assertComplete(data);
+    this._isFinished(data);
     
     // Handle different response formats
     const content = this._extractContentFromNonStreamingResponse(data, config.provider);
@@ -203,6 +203,8 @@ export class CustomAPIAdapter {
     const conversation = messages.filter(message => message.role !== 'system');
     switch (config.provider) {
       case 'ollama':
+        // Ollama serves its own format and the OpenAI format at different paths.
+        if (String(config.endpoint || '').includes('/v1/')) break;
         return {
           model: config.model,
           prompt: conversation.length === 1 ? conversation[0].content : conversation.map(message => `${message.role}: ${message.content}`).join('\n\n'),
@@ -220,13 +222,14 @@ export class CustomAPIAdapter {
             role: message.role === 'assistant' ? 'model' : 'user',
             parts: [{ text: message.content }],
           })),
-          ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {})
+          ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+          ...geminiThinkingFields(config)
         };
         
       case 'anthropic':
         return {
           model: config.model,
-          ...byokOutputFields(config.provider, config.model, MAX_OUTPUT_TOKENS),
+          ...byokOutputFields(config, 1000),
           messages: conversation,
           ...(system ? { system } : {}),
           stream: streaming
@@ -237,7 +240,7 @@ export class CustomAPIAdapter {
     return {
       messages: messages,
       model: config.model,
-      ...byokOutputFields(config.provider, config.model),
+      ...byokOutputFields(config),
       stream: streaming
     };
   }
@@ -324,21 +327,23 @@ export class CustomAPIAdapter {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let finished = false;
     
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      
-      buffer += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(value, { stream: !done });
       const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
+      // The last line can arrive without a newline.
+      buffer = done ? '' : lines.pop();
       
-      for (const line of lines) {
-        const isEvent = line.startsWith('data: ');
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        const isEvent = line.startsWith('data:');
         // Ollama sends JSON objects directly without 'data: ' prefix
-        if (!isEvent && !(provider === 'ollama' && line.trim())) continue;
-        const data = isEvent ? line.slice(6) : line;
+        if (!isEvent && !(provider === 'ollama' && line.startsWith('{'))) continue;
+        const data = isEvent ? line.slice(5).trim() : line;
         if (data === '[DONE]') return;
+        if (!data) continue;
 
         let parsed;
         try {
@@ -350,20 +355,27 @@ export class CustomAPIAdapter {
         if (!parsed) continue;
         const content = this._extractContentFromStreamingResponse(parsed, provider);
         if (content) yield content;
-        this._assertComplete(parsed);
-        if (!isEvent && parsed.done) return;
+        if (this._isFinished(parsed)) finished = true;
+        if (parsed.done === true || parsed.type === 'message_stop') return;
       }
+      if (done) break;
     }
+    if (!finished) throw this._incompleteError();
   }
   
-  // A cut-off or declined answer is not a finished one, as on the shared service.
-  static _assertComplete(parsed) {
-    const reason = parsed.choices?.[0]?.finish_reason ?? parsed.candidates?.[0]?.finishReason
-      ?? parsed.delta?.stop_reason ?? parsed.stop_reason ?? parsed.done_reason;
-    if (!['length', 'MAX_TOKENS', 'max_tokens', 'content_filter', 'refusal'].includes(reason)) return;
+  static _incompleteError() {
     const error = new Error('Your AI provider stopped before the answer was complete. Please try again.');
     error.incomplete = true;
-    throw error;
+    return error;
+  }
+  
+  // True once the provider reports a normal finish. An error, a cut-off or a
+  // refusal throws, so a partial answer is never taken for a whole one.
+  static _isFinished(parsed) {
+    const reason = normalizeFinishReason(parsed.choices?.[0]?.finish_reason ?? parsed.candidates?.[0]?.finishReason
+      ?? parsed.delta?.stop_reason ?? parsed.stop_reason ?? parsed.done_reason);
+    if (parsed.error || (reason && reason !== 'stop')) throw this._incompleteError();
+    return reason === 'stop';
   }
   
   /**
@@ -375,7 +387,7 @@ export class CustomAPIAdapter {
   static _extractContentFromStreamingResponse(parsed, provider) {
     switch (provider) {
       case 'ollama':
-        return parsed.response;
+        return parsed.choices?.[0]?.delta?.content ?? parsed.response;
         
       case 'openai':
       case 'open-router':
@@ -383,7 +395,7 @@ export class CustomAPIAdapter {
         return parsed.choices?.[0]?.delta?.content;
         
       case 'google-gemini':
-        return parsed.choices?.[0]?.delta?.content ?? parsed.candidates?.[0]?.content?.parts?.[0]?.text;
+        return parsed.choices?.[0]?.delta?.content ?? geminiText(parsed);
         
       case 'anthropic':
         return parsed.delta?.text;
@@ -405,7 +417,7 @@ export class CustomAPIAdapter {
   static _extractContentFromNonStreamingResponse(data, provider) {
     switch (provider) {
       case 'ollama':
-        return data.response;
+        return data.choices?.[0]?.message?.content ?? data.response;
         
       case 'openai':
       case 'open-router':
@@ -413,7 +425,7 @@ export class CustomAPIAdapter {
         return data.choices?.[0]?.message?.content;
         
       case 'google-gemini':
-        return data.choices?.[0]?.message?.content ?? data.candidates?.[0]?.content?.parts?.[0]?.text;
+        return data.choices?.[0]?.message?.content ?? geminiText(data);
         
       case 'anthropic':
         // A thinking block can come before the text.
