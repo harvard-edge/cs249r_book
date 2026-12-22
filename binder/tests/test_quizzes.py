@@ -3,6 +3,7 @@
 from pathlib import Path
 import shutil
 import subprocess
+import zipfile
 
 import pytest
 
@@ -95,21 +96,48 @@ def test_malformed_question_stops_every_build(tmp_path, name, website):
     assert message in result.stderr
 
 
-@pytest.mark.parametrize("output", ["html", "epub"])
+def render_book(folder, output, questions):
+    """Render a book whose chapters end with questions, through Quarto itself."""
+    (folder / "_quarto.yml").write_text(
+        "project:\n  type: book\nbook:\n  title: Book\n  author: Author\n  chapters: [index.qmd, one.qmd, two.qmd]\n"
+        f'filters: ["{FILTER}"]\nformat: {{html: {{theme: none}}}}\n')
+    (folder / "index.qmd").write_text("# Preface\n\nHello.\n")
+    for name, block in (("one", questions), ("two", MCQ)):
+        (folder / f"{name}.qmd").write_text(
+            f"# Chapter {name} {{#sec-{name}}}\n\n## Practice {{#sec-{name}-last}}\n\nBody of {name}.\n\n{block}")
+    return subprocess.run(["quarto", "render", "--to", output], cwd=folder, text=True, capture_output=True)
+
+
+def book_text(folder, output):
+    if output == "epub":
+        with zipfile.ZipFile(next(folder.glob("_book/*.epub"))) as book:
+            return "".join(book.read(name).decode() for name in book.namelist() if name.endswith(".xhtml"))
+    pattern = "_book/*.html" if output == "html" else "**/*.tex"
+    return "".join(path.read_text(encoding="utf-8") for path in folder.glob(pattern))
+
+
+# The PDF is made from the LaTeX output, which needs no TeX installation.
+@pytest.mark.parametrize("output", ["html", "latex", "epub"])
+def test_quarto_puts_questions_only_on_the_website(tmp_path, output):
+    result = render_book(tmp_path, output, MCQ)
+    assert result.returncode == 0, result.stderr
+    text = book_text(tmp_path, output)
+    assert "Body of one." in text and "Body of two." in text
+    for part in ("quiz-item", "Second wins", "correct answer is", "Learning Objective"):
+        assert text.count(part) == (2 if output == "html" else 0), part
+
+
+@pytest.mark.parametrize("output", ["html", "latex", "epub"])
 def test_malformed_question_stops_quarto_itself(tmp_path, output):
-    """Quarto runs filters its own way and can succeed after one raises an error."""
-    (tmp_path / "_quarto.yml").write_text(f"project:\n  type: default\nfilters:\n  - {FILTER}\n")
-    page = tmp_path / "page.qmd"
-    for questions, passes in ((MCQ, True), (BROKEN["repeated choice"][0], False)):
-        page.write_text("---\ntitle: Page\n---\n\n## Practice {#sec-example}\n\nBody.\n\n" + questions)
-        result = subprocess.run(["quarto", "render", page.name, "--to", output],
-                                cwd=tmp_path, text=True, capture_output=True)
-        assert (result.returncode == 0) == passes, result.stderr
-    assert "[Quiz] sec-example: a choice is empty or repeated" in result.stderr
+    """Quarto can report an error raised by a filter and still publish the page."""
+    result = render_book(tmp_path, output, BROKEN["repeated choice"][0])
+    assert result.returncode != 0
+    assert "[Quiz] sec-one-last: a choice is empty or repeated" in result.stderr
+    assert "Second wins" not in book_text(tmp_path, output) if output != "epub" else not list(tmp_path.glob("_book/*.epub"))
 
 
 @pytest.mark.parametrize("arguments", [
-    {"after": "More body.\n"}, {"after": "### Deeper {#sec-deep}\n"}, {"before": "Body.\n\n"}, {"before": "# Title {#sec-t}\n\n"}])
+    {"after": "More body.\n"}, {"after": "::: {#refs}\n:::\n"}, {"after": "### Deeper {#sec-deep}\n"}, {"before": "Body.\n\n"}, {"before": "# Title {#sec-t}\n\n"}])
 def test_question_must_close_a_section(tmp_path, arguments):
     assert run(tmp_path, question(), **arguments).returncode != 0
 

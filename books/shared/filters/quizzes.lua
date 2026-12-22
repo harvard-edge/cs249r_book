@@ -139,9 +139,17 @@ local function quiz_item(prompt, answer, key, index)
   return { pandoc.Div(item, pandoc.Attr("", {"quiz-item"}, key and {["data-key"] = tostring(index)} or {})) }
 end
 
+-- Quarto ends a page with hidden blocks and separates the chapters of a PDF or
+-- EPUB with comments. They may follow a question; an author's text may not.
+local function from_quarto(block)
+  if has_class(block, "hidden") then return true end
+  local raw = block.t == "Para" and #block.content == 1 and block.content[1] or block
+  return (raw.t == "RawBlock" or raw.t == "RawInline") and raw.text:match("^<!%-%- quarto%-file%-metadata") ~= nil
+end
+
 local function place(doc)
   local website = quarto.doc.is_format("html:js")
-  local out, items, section = pandoc.Blocks{}, {}, nil
+  local out, items, trailing, section = pandoc.Blocks{}, {}, {}, nil
 
   -- The callout id is a stable deep link to the section's questions.
   local function close()
@@ -149,19 +157,21 @@ local function place(doc)
       out:insert(pandoc.Div({pandoc.OrderedList(items)},
         pandoc.Attr("quiz-question-" .. section, {"callout", "callout-quiz-question"})))
     end
-    items = {}
+    out:extend(trailing)
+    items, trailing = {}, {}
   end
 
   for _, block in ipairs(doc.blocks) do
     if has_class(block, "quiz") then
       if (section or "") == "" then fail(section, "a question needs a ## section with an id above it") end
       table.insert(items, quiz_item(parse(block, section)))
+    elseif #items > 0 and from_quarto(block) then
+      table.insert(trailing, block)
     else
       if block.t == "Header" and block.level <= 2 then
         close()
         section = block.level == 2 and block.identifier or nil
-      elseif #items > 0 and not (block.t == "Div" and #block.content == 0) then
-        -- Quarto itself ends each page with an empty block.
+      elseif #items > 0 then
         fail(section, "questions must be the last thing in their ## section")
       end
       out:insert(block)
