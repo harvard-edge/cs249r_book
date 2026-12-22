@@ -1,6 +1,5 @@
 ---
 number-offset: [16]
-quiz: conclusion_quizzes.json
 concepts: conclusion_concepts.yml
 engine: jupyter
 ---
@@ -76,6 +75,36 @@ Those four parts meet in a frontier-model production system\index{Frontier model
 :::
 
 Across that fleet stack, the physical substrate\index{Physical substrate!hardware limits}\index{Infrastructure!rates and physical limits} supplies the rates that higher layers inherit. Accelerator topology\index{Accelerator!topology}, data-loading throughput, and network contention constrain how the Distribution band\index{Fleet Stack!Distribution band} partitions, synchronizes, and recovers work. The Serving band\index{Fleet Stack!Serving band} converts that coordinated execution into a service with latency, availability, and cost obligations. The Governance band\index{Fleet Stack!Governance band} determines whether the service remains secure, robust, sustainable, and accountable. Six principles state these inherited constraints as engineering claims, in the order of the book's four parts.
+
+::: {.quiz type="mcq" answer="C"}
+Accelerators are upgraded to finish local work twice as fast, yet, with input stalls and arrival skew between ranks ruled out, uninterrupted training step time barely changes. Where has the binding constraint moved?
+
+a. The service contract that decides whether capacity reaches users
+b. The local arithmetic on each upgraded accelerator
+c. The fabric that carries gradients between workers
+d. The recovery machinery that restores state after failures
+
+::: {.answer}
+At scale the binding constraint can leave the node, so faster local work barely changes a step dominated by the congested gradient collective. Local arithmetic is tempting, but it already runs twice as fast without shortening the step.
+
+*Learning Objective*: Identify where a binding constraint moves once it leaves the node.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A model meets live latency targets, but release is blocked because subgroup error rates were never measured. Which fleet-stack band binds?
+
+a. Governance, which keeps the service secure, robust, and accountable
+b. Serving, which sets latency, availability, and cost obligations
+c. Distribution, which partitions, synchronizes, and recovers the work
+d. Infrastructure, which supplies the rates higher layers inherit
+
+::: {.answer}
+The technical system already works; what fails is an accountability obligation, which the Governance band owns. Serving is tempting because the question cites live latency, but its latency contract is already met.
+
+*Learning Objective*: Classify a release blocker by the fleet-stack band that owns it.
+:::
+:::
 
 ## Six Principles of Distributed ML Systems {#sec-conclusion-six-principles-distributed-ml-systems-746a}
 
@@ -297,6 +326,72 @@ Sustainability thus becomes an engineering discipline with its own accounting ch
 
 Taken together, the six principles describe the qualitative change\index{Scale Moment!production behavior} that scale produces across a fleet. Each larger regime brings behavior that emerges\index{Scale Moment!emergent phenomena} from familiar mechanisms, as the scale moment first showed. A training job that scales from 8 GPUs to 8,000 can meet communication bottlenecks, load imbalance, or synchronization overhead that were negligible at 8, and a serving fleet handling a million requests a day expects a one-in-a-million per-request failure about once a day. Stragglers\index{Straggler!throughput impact} that bottleneck clusters, network partitions\index{Network partition!distributed training} that split training, and heterogeneity across hardware generations\index{Hardware heterogeneity!fleet load balancing} that complicates load balancing therefore become routine design inputs rather than anomalies. Because empirical scaling laws (principle \ref{pri-universal-scaling}) keep carrying teams that pursue lower loss into larger regimes, a production design must weigh the quality gain those laws predict against the full-stack costs the six principles govern.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: SIX PRINCIPLES OF DISTRIBUTED ML SYSTEMS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Six Principles of Distributed ML Systems".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_int, fmt_math
+
+class SelfCheckSixPrinciplesDistributed:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    scale = ConclusionScaleFacts
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    tail_percent = 100 * scale.tail_hit_probability
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    server_count_str = fmt_int(scale.tail_servers, commas=False)
+    percentile_probability_str = fmt(scale.tail_percentile, precision=2)
+    all_fast_str = fmt(scale.fanout.all_up, precision=3)
+    tail_probability_str = fmt(scale.tail_hit_probability, precision=3)
+    tail_rounded_str = fmt_int(round(tail_percent), commas=False)
+    tail_percent_str = fmt(tail_percent, precision=1)
+    fleet_tail_probability_math = fmt_math(
+        rf"1 - {percentile_probability_str}^{{{server_count_str}}} \approx 1 - {all_fast_str} = {tail_probability_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="D"}
+Under the Fleet Law, where do checkpoint pauses and failure-detection timeouts land when averaged over a training run?
+
+a. The compute term, divided across devices like local arithmetic
+b. The communication term, since checkpoints move bytes to storage
+c. A separate reliability term beside the three C$^3$ terms
+d. The synchronization term, alongside barrier and straggler waits
+
+::: {.answer}
+Pauses and timeouts are run-level waiting, so they add to $\SynchronizationTime(\DeviceCount)$ averaged over the run. Checkpoints do move bytes, but the cost the step pays is the pause, not collective transfer.
+
+*Learning Objective*: Map checkpoint and detection costs onto the Fleet Law's terms.
+:::
+:::
+
+::: {.quiz type="fill"}
+A request fans out to `{python} ConclusionScaleFacts.tail_servers_str` with independent delays. The chance that at least one exceeds its `{python} ConclusionScaleFacts.tail_percentile_str`th-percentile latency is about ____ percent.
+
+::: {.answer}
+`{python} SelfCheckSixPrinciplesDistributed.tail_rounded_str` (about `{python} SelfCheckSixPrinciplesDistributed.tail_percent_str`). `{python} SelfCheckSixPrinciplesDistributed.fleet_tail_probability_math`, so a latency rare for one server becomes common for the request.
+
+*Learning Objective*: Calculate the fan-out tail probability under independent server delays.
+:::
+:::
+
+::: {.quiz type="short"}
+A hardware upgrade cuts energy per query, yet the fleet's total emissions rise. How can both hold?
+
+::: {.answer}
+Cheaper computation expands deployment, so usage growth outpaces per-query savings, the Jevons paradox of AI. Only an absolute carbon budget enforced by accounting and admission bounds the total. Check that you linked lower cost to growing usage.
+
+*Learning Objective*: Explain how efficiency gains can coexist with rising total emissions.
+:::
+:::
+
 ## The Complete Production System {#sec-conclusion-complete-production-system-3885}
 
 A team that doubles its training cluster to chase the next point on a scaling curve halves the ideal arithmetic time per step, yet the added accelerators also increase collective traffic, shorten the interval between hardware interruptions, and draw against a fixed facility power budget. Empirical scaling laws set the demand for that fleet growth and the Fleet Law (@eq-conclusion-fleet-law) sets its price, so together they say when growth pays and where it breaks. The scaling curve estimates what growth buys; it does not oblige an organization to buy it. Scaling pays only while the predicted quality gain justifies what the fleet charges across every term that moves with $\DeviceCount$. Increasing $\DeviceCount$ reduces the ideal compute term $\IronLawComputeTime/\DeviceCount$ for fixed work and unchanged per-device rates, whereas $\CommunicationTime(\DeviceCount)$, $\SynchronizationTime(\DeviceCount)$, and interruption exposure depend on the partition, schedule, and component count and carry no such guarantee. Within a fixed facility, the power and cooling envelope does not grow with the job, and a successful model then pays its serving cost for as long as it runs.
@@ -503,6 +598,97 @@ On the expanded cluster, a training run that falls behind its schedule exercises
 
 A fairness alert calls for a different diagnosis. If too few outcomes have labels to establish whether the release criterion failed, additional reviewers can help clear the backlog. If the evidence shows that the available policies cannot satisfy two fairness criteria together, the person accountable for release must decide which criterion governs. A security incident may point to artifact provenance, access permissions, or rollback evidence rather than network perimeter failure. The discipline is to follow the constraint until the row that owns it and the trade-off it carries are visible. When the fix changes what ships, the evidence from the final step enters the release record of the same end-to-end evaluation contract.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE COMPLETE PRODUCTION SYSTEM
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Complete Production System".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckCompleteProductionSystem:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    expansion = ConclusionExpansion
+    overhead = ConclusionExpansionOverhead
+    unchanged_overhead = 1  # distractor: no calculation behind it
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    mtbf_ratio = expansion.exp_job_mtbf_h / expansion.ref_job_mtbf_h
+    inverted_growth = 1 / expansion.ckpt_overhead_growth
+    ref_percent = 100 * overhead.overhead_ref
+    exp_percent = 100 * overhead.overhead_exp
+    loss_cut_percent = 100 * ConclusionScalingGain.loss_reduction
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(mtbf_ratio < inverted_growth < unchanged_overhead < expansion.ckpt_overhead_growth, "Only the correct choice increases checkpoint overhead")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    expansion_factor_str = fmt_int(expansion.expansion_factor, commas=False)
+    mtbf_ratio_str = fmt(mtbf_ratio, precision=2)
+    inverted_growth_str = fmt(inverted_growth, precision=2)
+    unchanged_overhead_str = fmt(unchanged_overhead, precision=0, suffix=".00")
+    overhead_growth_str = fmt(expansion.ckpt_overhead_growth, precision=2)
+    ref_percent_str = fmt(ref_percent, precision=1)
+    exp_percent_str = fmt(exp_percent, precision=1)
+    loss_cut_percent_str = fmt(loss_cut_percent, precision=1)
+    checkpoint_overhead_growth_math = fmt_math(rf"\sqrt{{{expansion_factor_str}}} \approx {overhead_growth_str}")
+```
+
+::: {.quiz type="order"}
+Order these five steps of the diagnostic procedure for a fleet problem:
+
+(1) Locate the fleet-stack row that owns the intervention
+(2) Attach a metric that makes the symptom falsifiable
+(3) State the cost the change displaces elsewhere
+(4) Record the observed user- or operator-visible symptom
+(5) Use C$^3$ to identify the binding term
+
+::: {.answer}
+The correct order is: (4), (2), (5), (1), (3). Symptom, falsifiable metric, binding term, owning row, displaced cost. Diagnosis needs the metric first, because only measured evidence shows which term binds and therefore which row owns the change.
+
+*Learning Objective*: Sequence the steps of the fleet diagnostic procedure.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Doubling the reference cluster halves the job's mean time between interruptions. At the Young-Daly interval, checkpoint-and-rework overhead changes by what factor?
+
+a. `{python} SelfCheckCompleteProductionSystem.mtbf_ratio_str` times
+b. `{python} SelfCheckCompleteProductionSystem.inverted_growth_str` times
+c. `{python} SelfCheckCompleteProductionSystem.unchanged_overhead_str` times
+d. `{python} SelfCheckCompleteProductionSystem.overhead_growth_str` times
+
+::: {.answer}
+Optimized overhead is about $\sqrt{2\CheckpointWriteTime/\SystemMtbf}$ for write time $\CheckpointWriteTime$ and interruption interval $\SystemMtbf$, so halving $\SystemMtbf$ multiplies it by `{python} SelfCheckCompleteProductionSystem.checkpoint_overhead_growth_math`, from about `{python} SelfCheckCompleteProductionSystem.ref_percent_str` to `{python} SelfCheckCompleteProductionSystem.exp_percent_str` percent. A twofold rise would need linear scaling.
+
+*Learning Objective*: Calculate how checkpoint overhead scales when cluster size doubles.
+:::
+:::
+
+::: {.quiz type="fill"}
+In the fitted compute power law, loss scales as compute to the power `{python} ConclusionScalingGain.neg_alpha_compute_math`. Doubling compute cuts loss by about ____ percent.
+
+::: {.answer}
+`{python} SelfCheckCompleteProductionSystem.loss_cut_percent_str`\. `{python} ConclusionScalingGain.loss_factor_math`, so each doubling removes the same fraction of an ever smaller loss.
+
+*Learning Objective*: Calculate the loss reduction a fitted law predicts for doubled compute.
+:::
+:::
+
+::: {.quiz type="short"}
+After the expansion, a step profile shows accelerators idle at gradient-synchronization barriers. What evidence separates a communication bottleneck from late-arriving ranks?
+
+::: {.answer}
+Aligned per-rank traces. Barrier waits alone cannot tell slow collective transfer from ranks arriving late; little arrival skew with more exposed transfer time points to communication. Check that you separated arrival skew from exposed collective time.
+
+*Learning Objective*: Distinguish communication-bound stalls from arrival skew using per-rank traces.
+:::
+:::
+
 ## Competencies Mastered {#sec-conclusion-mastered-da67}
 
 Running that six-step diagnostic across the proposed cluster expansion tests competence in every band of the fleet stack. Accepting the expansion requires evidence that reduced compute time survives communication and recovery costs, while releasing its model requires a separate serving and governance judgment. Mastery means identifying those dependencies, choosing the measurements that test them, and defending the decision within the stated assumptions. Each band of the stack contributes one checkable part of that defense.
@@ -521,6 +707,54 @@ In the Governance band, the governing question is who bears the costs and risks 
 
 These competencies connect model development to the consequences of deployment. They also supply a test of transfer. When a new workload or substrate appears, the engineer must identify its accounting boundary, constraints, and evidence requirements before accepting an efficiency claim.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: COMPETENCIES MASTERED
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Competencies Mastered".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_int, fmt_math
+
+class SelfCheckMastered:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    scale = ConclusionScaleFacts
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    ring_factor_str = fmt_int(scale.ring_factor, commas=False)
+    ring_startup_time_math = fmt_math(rf"{ring_factor_str}(\DeviceCount-1)\MessageStartupLatency")
+    ring_payload_volume_math = fmt_math(rf"{ring_factor_str}(\DeviceCount-1)\CollectivePayloadSize/\DeviceCount")
+    ring_volume_limit_math = fmt_math(rf"{ring_factor_str}\CollectivePayloadSize")
+```
+
+::: {.quiz type="mcq" answer="A"}
+For a fixed message, which term of Ring AllReduce completion time grows linearly with the worker count?
+
+a. The latency term, since the ring adds steps per worker
+b. The bandwidth term, since each worker relays the whole message
+c. Both terms, since every worker adds one step and one chunk
+d. Neither term, since each worker sends a shrinking share
+
+::: {.answer}
+The latency term `{python} SelfCheckMastered.ring_startup_time_math` grows linearly, while per-worker bytes `{python} SelfCheckMastered.ring_payload_volume_math` level off near `{python} SelfCheckMastered.ring_volume_limit_math`. Both terms growing is tempting, but each chunk shrinks as $\CollectivePayloadSize/\DeviceCount$ while the steps grow.
+
+*Learning Objective*: Predict which Ring AllReduce term grows with worker count.
+:::
+:::
+
+::: {.quiz type="short"}
+Estimating a fleet's failure cadence from constant-rate component MTTF and fleet size needs one more input. What is it, and why?
+
+::: {.answer}
+The failure-dependence model. MTTF divided by fleet size assumes independent failures, while shared power, switches, or cooling correlate them and change the cadence. Check that you named the independence assumption.
+
+*Learning Objective*: Explain why failure-cadence estimates require a dependence model.
+:::
+:::
+
 ## Where the Limiting Constraint Moves Next {#sec-conclusion-path-forward-caa2}
 
 When a reasoning model spends seconds of test-time compute on a single user prompt or an optical interconnect replaces copper across a switching tier, that test of transfer applies directly. The limiting constraint shifts again. The same six principles govern workloads and substrates that are only now emerging. Test-time compute, introduced among the scaling regimes in @sec-vol2-intro-resourceconstrained-scaling-regimes-062d, already moves part of the scaling curve from the training cluster into the serving path, where @sec-inference-logic-wall prices it as a per-request compute budget. Beneath the fleet, new interconnect and packaging substrates change the rates that every Fleet Law term inherits. Each shift relocates cost without exempting it from the Fleet Law.
@@ -536,6 +770,72 @@ Candidate substrates attack different factors of that physical account: energy p
 A lower energy per bit reaches the fleet only in proportion to the links' share of fleet power, the affected-share arithmetic of Amdahl's law applied to energy. At fixed traffic, halving the energy per bit saves at most half of the links' share of fleet power, not half of fleet power. A lower link-energy measurement alone therefore does not establish a better fleet. The optical dividend of @sec-network-fabrics-optical sizes the optics power saving for one switch and for a cluster of switches, the starting point for that share calculation. Even a substrate that wins the energy comparison still needs fault tolerance and responsible governance before it improves the fleet.
 
 Whatever the substrate, the discipline stays the same. An engineer chooses the unit of useful work, accounts for its full resource cost, and states which comparisons the evidence supports. Judging an optimization inside a narrower boundary hides the costs that resurface elsewhere in the fleet.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: WHERE THE LIMITING CONSTRAINT MOVES NEXT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Where the Limiting Constraint Moves Next".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_percent, fmt_math
+
+class SelfCheckPathForward:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    no_saving = 0  # distractor: no calculation behind it
+    link_share = 0.20  # scenario assumption: quiz premise
+    energy_cut = 0.5  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    fleet_saving = link_share * energy_cut
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(energy_cut == 0.5, "Halving energy per bit saves half of link power")
+    check(no_saving < fleet_saving < link_share < energy_cut, "The correct saving must differ from each distractor")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    link_share_str = fmt(link_share, precision=2)
+    energy_cut_str = fmt(energy_cut, precision=1)
+    fleet_saving_str = fmt(fleet_saving, precision=2)
+    no_saving_pct_str = fmt_percent(no_saving, precision=0, style="prose")
+    link_share_pct_str = fmt_percent(link_share, precision=0, style="prose")
+    energy_cut_pct_str = fmt_percent(energy_cut, precision=0, style="prose")
+    fleet_saving_pct_str = fmt_percent(fleet_saving, precision=0, style="prose")
+    fleet_energy_savings_math = fmt_math(rf"{link_share_str} \times {energy_cut_str} = {fleet_saving_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+A reasoning model now spends seconds of test-time compute. Where does that move part of the scaling curve's cost?
+
+a. Into the training cluster, as extra steps per run
+b. Into the serving path, as compute per request
+c. Into the storage tier, as larger writes per checkpoint
+d. Into the fabric, as AllToAll dispatch per expert layer
+
+::: {.answer}
+Test-time compute is spent per prompt at inference, so the serving path pays it as a per-request budget. AllToAll dispatch is a real fabric cost of mixture-of-experts models, not of test-time reasoning.
+
+*Learning Objective*: Identify where test-time compute relocates scaling cost.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Interconnect links draw `{python} SelfCheckPathForward.link_share_pct_str` of a fleet's power. At fixed traffic, halving their energy per bit cuts fleet power by at most how much?
+
+a. `{python} SelfCheckPathForward.no_saving_pct_str`
+b. `{python} SelfCheckPathForward.fleet_saving_pct_str`
+c. `{python} SelfCheckPathForward.link_share_pct_str`
+d. `{python} SelfCheckPathForward.energy_cut_pct_str`
+
+::: {.answer}
+Only the links' share shrinks: `{python} SelfCheckPathForward.fleet_energy_savings_math` of fleet power. A cut by half would treat all fleet power as link energy, the error the affected-share arithmetic of Amdahl's law prevents.
+
+*Learning Objective*: Calculate the fleet-level saving from a link-energy improvement.
+:::
+:::
 
 ## Fallacies and Pitfalls {#sec-conclusion-fallacies-pitfalls}
 
@@ -573,6 +873,41 @@ Postponing security, fairness, privacy, and carbon accounting can create archite
 
 :::
 
+::: {.quiz type="mcq" answer="C"}
+In an equal-work, barrier-dominated step, one worker runs at `{python} ConclusionScaleFacts.straggler_speed_pct_str` of peer speed. A faster kernel speeds every other worker. What happens to throughput?
+
+a. It rises in proportion to the faster kernel's speedup
+b. It recovers to the level of uniformly fast workers
+c. It stays unchanged, since the straggler still sets step time
+d. It falls further, since fast workers wait longer at barriers
+
+::: {.answer}
+The barrier waits for the slowest worker, so the straggler still sets step time and the `{python} ConclusionScaleFacts.straggler_drop_pct_str` loss remains. Falling further is tempting, but longer idle waits at the barrier do not lengthen the step.
+
+*Learning Objective*: Analyze why speeding non-straggler workers leaves a barrier step unchanged.
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: A change that raises accelerator utilization through larger batches improves the fleet as long as no measured metric gets worse.
+
+::: {.answer}
+False. The cost can move to a layer no one measures, such as tail latency; displacement of overhead requires measuring where the transferred cost lands.
+
+*Learning Objective*: Evaluate a local utilization gain against displaced, unmeasured costs.
+:::
+:::
+
+::: {.quiz type="short"}
+Why can adding audit trails and deletion workflows after deployment cost more than designing them in?
+
+::: {.answer}
+Retrofitting may require reconstructing evidence never captured or redesigning deployed components, an architectural debt. Identifying obligations at design time lets teams budget those paths and test them before release. Check that you named missing evidence or redesign.
+
+*Learning Objective*: Explain why deferred governance controls create architectural debt.
+:::
+:::
+
 ## Summary {#sec-conclusion-summary}
 
 At fleet scale, improving a model or accelerator does not establish that the complete service improves, because the limiting constraint can leave the node. The engineering object is the coupled system that moves data, schedules work, survives failure, serves users, and satisfies governance obligations under physical and organizational constraints. Within their fitted regime, scaling laws set the demand for fleet growth, the Fleet Law sets its price, and the six principles locate where in the fleet that price is paid.
@@ -594,67 +929,6 @@ In @sec-vol2-introduction-scale-moment, a frontier training run stopped every fe
 A proposed larger run can now be judged rather than presumed necessary. Under the expansion example's independent, identical constant-rate failure model and unchanged checkpoint write time, doubling the fleet halves the expected interruption interval and raises optimized checkpoint-and-rework overhead by about `{python} ConclusionExpansion.ckpt_overhead_growth_mult_str`. Short of a superlinear step speedup, it buys calendar time only by spending more accelerator-hours on the same work. Whether that run should be built depends on the value of finishing sooner or of the diminishing quality gain that the fitted scaling curve predicts for more training compute, the measured time and energy required to deliver it, and the evidence its release requires. The engineering achievement is a justified decision, including the decision to retain the current fleet when expansion cannot meet those conditions. The same discipline applies whether the work scales training compute across thousands of accelerators or serves a model to millions of users under a latency contract. The engineer follows the binding constraint across the fleet, accounts for every displaced cost, and accepts a design only when the evidence supports it.
 
 *Prof. Vijay Janapa Reddi, Harvard University*
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SELF-CHECK VALUES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: conclusion_quizzes.json (HTML self-checks).
-# │ Goal:    Give the quizzes the values this chapter computed.
-# │ Show:    Answers, distractors, and bare numbers used inside quiz math.
-# │ How:     Reuse the chapter's cells; emit_quiz fills in the quiz file.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.quizzes import emit_quiz
-from mlsysim.fmt import check, fmt, fmt_int, fmt_percent
-
-class ConclusionQuiz:
-    """Additional formats and the link power example for the self-checks."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    scale = ConclusionScaleFacts
-    expansion = ConclusionExpansion
-    overhead = ConclusionExpansionOverhead
-    link_share = 0.20  # scenario assumption: quiz premise
-    energy_cut = 0.5  # scenario assumption: quiz premise
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    tail_percent = 100 * scale.tail_hit_probability
-    ref_percent = 100 * overhead.overhead_ref
-    exp_percent = 100 * overhead.overhead_exp
-    loss_cut_percent = 100 * ConclusionScalingGain.loss_reduction
-    fleet_saving = link_share * energy_cut
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(energy_cut == 0.5, "Halving energy per bit saves half of link power")
-    check(0 < fleet_saving < link_share < energy_cut, "The correct saving must differ from each distractor")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    server_count_str = fmt_int(scale.tail_servers, commas=False)
-    percentile_probability_str = fmt(scale.tail_percentile, precision=2)
-    all_fast_str = fmt(scale.fanout.all_up, precision=3)
-    tail_probability_str = fmt(scale.tail_hit_probability, precision=3)
-    tail_rounded_str = fmt_int(round(tail_percent), commas=False)
-    tail_percent_str = fmt(tail_percent, precision=1)
-    ring_factor_str = fmt_int(scale.ring_factor, commas=False)
-    expansion_factor_str = fmt_int(expansion.expansion_factor, commas=False)
-    overhead_growth_str = fmt(expansion.ckpt_overhead_growth, precision=2)
-    ref_percent_str = fmt(ref_percent, precision=1)
-    exp_percent_str = fmt(exp_percent, precision=1)
-    loss_cut_percent_str = fmt(loss_cut_percent, precision=1)
-    link_share_str = fmt(link_share, precision=2)
-    energy_cut_str = fmt(energy_cut, precision=1)
-    fleet_saving_str = fmt(fleet_saving, precision=2)
-    link_share_pct_str = fmt_percent(link_share, precision=0, style="prose")
-    energy_cut_pct_str = fmt_percent(energy_cut, precision=0, style="prose")
-    fleet_saving_pct_str = fmt_percent(fleet_saving, precision=0, style="prose")
-
-emit_quiz("vol2/17_conclusion/conclusion_quizzes.json", globals())
-```
-
-::: { .quiz-end }
-:::
 
 ```{=latex}
 \part{key:backmatter}

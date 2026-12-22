@@ -1,6 +1,5 @@
 ---
 number-offset: [8]
-quiz: performance_engineering_quizzes.json
 concepts: performance_engineering_concepts.yml
 engine: jupyter
 notation-local: [\DataStallFraction, \IdealAcceleratorTime, \JobStartupTime, \PreemptionRate, \PreemptionTaxTime, \TimeToResult, \UnshardedLocalExecutionTime, \UsefulAcceleratorHourCost]
@@ -196,6 +195,68 @@ A serving replica of the same model provides the running example's inference twi
 The serving twin also marks where fleet-efficiency accounting stops and request-level serving design begins. In production serving, requests share execution across dynamically formed batches, occupy key-value cache memory, and must satisfy tail-latency targets; @sec-inference-scale develops how a serving engine manages uneven arrivals under those constraints. Here, the boundary test is whether a loss would persist even under a steady, uncontended stream of work. A replica held off-line while loading weights, or a decode step that reads weights more slowly than the node's memory bandwidth allows, fails to use held hardware even without arrival bursts and is counted here over windows of hours to weeks. By contrast, a request delayed behind an oversized batch is a queueing phenomenon caused by uneven arrivals and belongs to serving analysis. Headroom that a replica holds in reserve to absorb traffic spikes appears in goodput accounting as ready capacity running below its ideal rate, whereas choosing how much headroom a latency target requires is a serving decision.
 
 This chapter builds the measurement and optimization discipline that turns those scattered losses into one engineering budget. We begin by defining *ML goodput* (@sec-performance-engineering-measurement-scale), which factors useful fleet output into scheduling, runtime, and program goodput on non-overlapping boundaries. We then establish the reproducible measurement contract and hierarchical fleet profiling needed to localize which factor moved without drowning the cluster in trace data (@sec-performance-engineering-measuring-goodput). From there, we trace the three factors in chronological order. We attribute scheduling losses (@sec-performance-engineering-scheduling-goodput) and runtime losses (@sec-performance-engineering-runtime-goodput) to the orchestration and fault-tolerance mechanisms developed in earlier chapters, and then diagnose (@sec-performance-engineering-profiling) and recover (@sec-performance-engineering-program-goodput) the program-goodput losses that this chapter owns directly. Finally, we compose all three factors into a whole-fleet waterfall and cost per useful accelerator-hour (@sec-performance-engineering-whole-fleet) and evaluate optimizations that trade one goodput factor against another along the fleet's efficiency frontier (@sec-performance-engineering-frontier-objective).
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: WHERE FLEET CAPACITY GOES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Where Fleet Capacity Goes".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_percent, fmt_math
+
+class SelfCheckFleetCapacity:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    llama3 = Scenarios.Llama3_405BGoodput16K
+    kept_time, mfu = llama3.runtime, llama3.program
+    useful_share = llama3.result.mpg
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    mfu_gap = 1 - mfu
+    subtract_gap = kept_time - mfu_gap
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(subtract_gap < useful_share, "Subtracting the gap understates useful work")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    kept_time_str = fmt(round(kept_time, 2), precision=2)
+    kept_time_pct_str = fmt_percent(kept_time, precision=0, style="prose")
+    mfu_str = fmt(round(mfu, 2), precision=2)
+    mfu_pct_str = fmt_percent(mfu, precision=0, style="prose")
+    useful_share_str = fmt(round(useful_share, 2), precision=2)
+    useful_share_pct_str = fmt_percent(round(useful_share, 2), precision=0, style="prose")
+    subtract_gap_str = fmt_percent(round(subtract_gap, 2), precision=0, style="prose")
+    gap_str = fmt_percent(round(mfu_gap, 2), precision=0, style="prose")
+    useful_compute_share_math = fmt_math(rf"{kept_time_str} \times {mfu_str} \approx {useful_share_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+Llama 3 405B kept about `{python} SelfCheckFleetCapacity.kept_time_pct_str` of elapsed time as effective training time and ran its kept steps at about `{python} SelfCheckFleetCapacity.mfu_pct_str` MFU. What share of held peak-rate capacity became progress?
+
+a. About `{python} SelfCheckFleetCapacity.subtract_gap_str`
+b. About `{python} SelfCheckFleetCapacity.useful_share_pct_str`
+c. About `{python} SelfCheckFleetCapacity.mfu_pct_str`
+d. About `{python} SelfCheckFleetCapacity.kept_time_pct_str`
+
+::: {.answer}
+The two fractions multiply: `{python} SelfCheckFleetCapacity.useful_compute_share_math`. Subtracting the `{python} SelfCheckFleetCapacity.gap_str` MFU gap from `{python} SelfCheckFleetCapacity.kept_time_pct_str` gives `{python} SelfCheckFleetCapacity.subtract_gap_str`, which charges that gap against all elapsed time instead of only the kept time.
+
+*Learning Objective*: Calculate the share of held capacity that became training progress.
+:::
+:::
+
+::: {.quiz type="short"}
+What test decides whether a serving replica's capacity loss belongs in fleet-efficiency accounting rather than serving analysis?
+
+::: {.answer}
+A loss counts here if it would persist under a steady, uncontended stream of work, such as weight loading before traffic. Delay behind an oversized batch comes from uneven arrivals, a serving matter. Check that you named the steady-stream test.
+
+*Learning Objective*: Apply the steady-stream test to classify a serving replica's loss.
+:::
+:::
 
 ## ML Goodput {#sec-performance-engineering-measurement-scale}
 
@@ -785,6 +846,46 @@ These four measures complement rather than replace one another. SLO goodput appl
 ↪ Portfolio-level goodput dashboards that apply MPG across teams and workload classes are developed in @sec-ml-operations-scale-advanced-fleet-metrics-ml-productivity-goodput-mpg-fabf.
 :::
 
+::: {.quiz type="mcq" answer="C"}
+Why do scheduling, runtime, and program goodput multiply into MPG without counting any lost interval twice?
+
+a. Each factor divides by the same offered fleet capacity-time
+b. Each factor maps onto one distinct axis of the C$^3$ taxonomy
+c. Each factor divides by the capacity the previous factor passed
+d. Each factor is reported by the team that owns its lever
+
+::: {.answer}
+Each denominator is the preceding numerator, so adjacent terms cancel and leave ideal-rate useful time over offered capacity-time. Dividing every factor by offered capacity would count an early loss again in each later factor.
+
+*Learning Objective*: Explain why the three goodput factors multiply without double counting.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A synchronous checkpoint halts step execution, while an asynchronous checkpoint's background writes slow the running steps. Which factors do they lower?
+
+a. Runtime goodput for both kinds of checkpoint
+b. Runtime goodput for synchronous, program for asynchronous
+c. Program goodput for both kinds of checkpoint
+d. Program goodput for synchronous, runtime for asynchronous
+
+::: {.answer}
+A synchronous pause is held time that retains no step, a runtime loss. Background writes lengthen retained steps below the ideal rate, a program loss; charging both to runtime misses those slowed steps.
+
+*Learning Objective*: Classify synchronous and asynchronous checkpoint costs by goodput boundary.
+:::
+:::
+
+::: {.quiz type="short"}
+Why must the MFU used as program goodput come from retained steps rather than be averaged over a whole wall-clock run?
+
+::: {.answer}
+A run-averaged MFU already includes restart and synchronous checkpoint time, and runtime goodput charges those same intervals, so multiplying the two counts the interruptions twice. Check that you linked the shared interruption time to double counting.
+
+*Learning Objective*: Explain why run-averaged MFU double-counts interruptions in the product.
+:::
+:::
+
 ## Measuring Goodput {#sec-performance-engineering-measuring-goodput}
 
 Two measurements of the running Llama 2 70B job taken a week apart can report noticeably different program goodput because they traced different ranks, spanned a framework upgrade, started timing before compilation finished, or averaged across a failure recovery. The job's real efficiency on the cluster need not have changed at all. A goodput factor can guide engineering decisions only when repeated measurements are directly comparable and when a drop can be traced cleanly to the boundary that lost the capacity. Measuring goodput at fleet scale therefore requires three elements: a measurement contract that holds confounding variables fixed, a diagnostic hierarchy that identifies the losing factor before probing its internal mechanism, and a telemetry sampling strategy whose collection overhead the production fleet can afford.
@@ -1160,6 +1261,36 @@ Detecting a regression and verifying an optimization are the same measurement pe
 
 A measurement contract that locks down each factor's window, a three-rung telemetry ladder that localizes losses from the cheapest record downward, and continuous baselines that catch regressions together make each goodput boundary observable in production. The first boundary a workload encounters is the formation of a complete allocation, where fleet capacity can be lost before a single step begins.
 
+::: {.quiz type="mcq" answer="B"}
+Why must a runtime goodput measurement span days to weeks when a few hundred warmed steps suffice for program goodput?
+
+a. Runtime losses arrive with demand cycles that fill the queue
+b. Runtime losses come from rare episodes such as node failures
+c. Runtime losses come from collectives that grow with node count
+d. Runtime losses come from memory stalls inside each training step
+
+::: {.answer}
+Failures and rollbacks are episodic, so a window shorter than the time between interruptions can miss them and report a misleadingly high factor. Demand cycles set the scheduling window, not the runtime window.
+
+*Learning Objective*: Explain why runtime goodput needs a long measurement window.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A job retained fewer steps than planned, and scheduler records show its complete gang was held all week. Which record should the team read next?
+
+a. A step trace collected from a sample of ranks
+b. The pool's fragmentation index over the same week
+c. The job timeline of steps, checkpoints, and restarts
+d. Hardware counters for the job's most expensive kernel
+
+::: {.answer}
+Scheduler records cannot see inside a held allocation, and the timeline settles runtime goodput by logging startup, input waits, checkpoint pauses, and rework. A step trace first can pronounce the job healthy while restarts consumed its week.
+
+*Learning Objective*: Apply the localization ladder to choose the next diagnostic record.
+:::
+:::
+
 ## Scheduling Goodput {#sec-performance-engineering-scheduling-goodput}
 
 Partially assembled gangs, scattered node fragments, and draining reservations waste accelerator hours *before* any workload holds a complete allocation, whereas zombie jobs, input starvation, exposed collectives, and fragmented key-value caches waste capacity inside an allocation a job already holds. A cluster orchestrator's general health dashboards surface both classes of waste together, but scheduling goodput counts only the pre-allocation losses; fixing the post-allocation losses leaves scheduling goodput unchanged. Separating pre-allocation losses from post-allocation losses, and quantifying the pre-allocation share, is what scheduling goodput adds to the orchestrator's own view. The policy levers that recover those scheduling losses (atomic gang admission, backfill, bin packing, topology-aware placement, quota lending, and preemption policy) are developed in @sec-fleet-orchestration.
@@ -1318,6 +1449,57 @@ This constructed pool snapshot—which also anchors the whole-fleet synthesis in
 A single fleet-wide average also conceals how scheduling policy distributes goodput across job sizes, which is why production fleets track scheduling goodput by size cohort. Across Google's TPU fleet, scheduling goodput exceeds 95 percent for every size cohort, peaking at the smallest and largest jobs while dipping for medium-sized jobs [@wongpanich2025fleet]. Every one of those measured cohorts sits far above the constructed snapshot of this section, which illustrates the scheduling losses rather than describing a measured fleet. Preemption policy explains that U-shaped curve. Evicting a multi-pod training run would discard a long initialization and significant post-checkpoint work, so the scheduler shields the largest gangs from preemption. At the other extreme, single-node jobs finish quickly and pack easily into small gaps when preempted, so the scheduler uses them to defragment the pool and concentrates evictions on medium-sized gangs instead. Raising the scheduling guarantee for one size class therefore lowers it for another—a policy trade-off that a single fleet-wide average hides.
 
 The `{python} FleetCapacityOpening.replica_gpus_word_str`-GPU serving replica crosses the scheduling boundary as a single indivisible gang: one full node across which tensor parallelism partitions the model weights. Because each replica requires a whole node, serving pools are sensitive to the intra-node fragmentation that small training or evaluation jobs leave behind. A pool can have dozens of free GPUs scattered across partial nodes and still have zero whole nodes available. Both idle GPUs on fragmented nodes that cannot accommodate a queued replica and dedicated serving nodes sitting without a placed replica count as scheduling losses. Once placed on a node, however, the replica holds a complete allocation even before it can answer requests: weight loading, warmup, and graph compilation are runtime losses, while spare capacity held on a ready replica for traffic bursts is a program loss. Placement records, replica lifecycle logs, and decode traces separate the three. For a replica as for a training job, scheduling goodput ends where a complete allocation begins, which leaves open how much of that held time becomes retained work.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: SCHEDULING GOODPUT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Scheduling Goodput".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_percent, fmt_math
+
+class SelfCheckSchedulingGoodput:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    snapshot = SchedulingGoodputSnapshot
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    assigned_str = fmt_percent(round(snapshot.allocated_share, 2), precision=0)
+    incomplete_str = fmt_percent(round(snapshot.incomplete_gang_share, 2), precision=0)
+    waiting_str = fmt_percent(round(snapshot.input_wait_share, 2), precision=0)
+    scheduling_str = fmt_percent(round(snapshot.scheduling_goodput, 2), precision=0, style="prose")
+    scheduling_goodput_math = fmt_math(
+        rf"{SchedulingGoodputSnapshot.allocated_str} - {SchedulingGoodputSnapshot.incomplete_gang_str} = {SchedulingGoodputSnapshot.scheduling_goodput_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="D"}
+Which factor records a zombie job that keeps its complete allocation after execution has stopped?
+
+a. Scheduling goodput, because orchestration leases clean it up
+b. Program goodput, because its steps run below peak
+c. Cluster availability, because the devices sit out of service
+d. Runtime goodput, because held time retains no steps
+
+::: {.answer}
+The allocation is already complete, so the scheduling numerator counts it; its held time then fails the retained-step boundary. Charging it to scheduling because leases remove it would subtract the same hours twice.
+
+*Learning Objective*: Classify a zombie job's loss at its first failed boundary.
+:::
+:::
+
+::: {.quiz type="fill"}
+In a pool snapshot, `{python} SchedulingGoodputSnapshot.allocated_pct_str` of in-service capacity is assigned to jobs. Within that `{python} SelfCheckSchedulingGoodput.assigned_str`, `{python} SelfCheckSchedulingGoodput.incomplete_str` points are gangs awaiting members and `{python} SelfCheckSchedulingGoodput.waiting_str` points are complete allocations waiting for input. Scheduling goodput is ____.
+
+::: {.answer}
+`{python} SchedulingGoodputSnapshot.scheduling_goodput_str` (`{python} SelfCheckSchedulingGoodput.scheduling_str`). Only complete allocations count: `{python} SelfCheckSchedulingGoodput.scheduling_goodput_math`; the input wait sits inside complete allocations, a runtime loss.
+
+*Learning Objective*: Calculate scheduling goodput from a pool's allocation snapshot.
+:::
+:::
 
 ## Runtime Goodput {#sec-performance-engineering-runtime-goodput}
 
@@ -1853,6 +2035,36 @@ Every lost interval is charged once, at the first boundary it fails to cross, an
 - [ ] **Which window**: Why can a one-day measurement report a runtime goodput near one for a job that loses a tenth of its held time over a month?
 - [ ] **Composing runtime loss**: Given a data stall ratio, a checkpoint interval, a failure rate with its recovery time, and a preemption budget, can you add the runtime loss terms and name the interval that must not be counted twice?
 
+:::
+
+::: {.quiz type="mcq" answer="B"}
+When computing runtime goodput, which steps count toward productive time?
+
+a. Steps that finish before the next hardware failure
+b. Steps recorded by a committed checkpoint
+c. Steps that run after the gang-complete timestamp
+d. Steps that run at the job's fault-free step rate
+
+::: {.answer}
+A step is retained once a committed checkpoint records it, and productive time counts retained steps at the fault-free duration. Steps finished after the last checkpoint and before a failure are erased and become rework.
+
+*Learning Objective*: Identify which steps count as retained progress in runtime goodput.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+For the `{python} RuntimeGoodputComposition.job_gpus_num_str`-GPU running example, which lever can recover the most held time?
+
+a. An input pipeline that keeps batches ready
+b. Faster checkpoint writes to shared storage
+c. Warm restarts that shorten failure recovery
+d. Faster startup before the first training step
+
+::: {.answer}
+Input waits take about `{python} RuntimeGoodputComposition.input_wait_pct_str` of held time, against about `{python} RuntimeGoodputComposition.ckpt_waste_pct_str` for checkpoints and `{python} RuntimeGoodputComposition.failure_term_pct_str` for recovery. Failure-driven terms grow with device count, so on a mid-sized job they stay small.
+
+*Learning Objective*: Compare runtime loss terms to choose the lever with most reach.
+:::
 :::
 
 ## Program Goodput {#sec-performance-engineering-profiling}
@@ -2425,6 +2637,94 @@ Stepping back from individual kernels to the full four-level drill-down, an acce
 
 The final row of @tbl-performance-engineering-bottleneck-patterns is the most frequently misdiagnosed in practice; checking the per-step input-wait field in the job timeline distinguishes an input stall from an exposed collective before any profiler trace is opened. Once the hierarchical drill-down concludes, it hands off a specific Fleet Law term and its share of the step—exposed cross-node communication for our training job, whose share the constructed example assumes, and the gap above the weight-streaming floor for our serving replica—which @sec-performance-engineering-program-goodput now recovers through targeted engineering levers.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: PROGRAM GOODPUT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Program Goodput".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_magnitude, fmt_percent, fmt_math
+
+class SelfCheckProfiling:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    fleet = FleetEfficiencyCalc
+    kernel = LayerNormRoofline
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    inverted_mfu = fleet.local_mfu / fleet.scaling_eff
+    bandwidth_limit = 1 / kernel.bandwidth_utilization
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(inverted_mfu > fleet.local_mfu, "Inverting the step ratio overstates fleet MFU")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    node_ms_value_str = fmt_magnitude(fleet.t_local_step, "ms", precision=0)
+    fleet_ms_value_str = fmt_magnitude(fleet.t_fleet_step, "ms", precision=0)
+    local_str = fmt_percent(round(fleet.local_mfu, 2), precision=0)
+    global_str = fmt_percent(round(fleet.global_mfu, 2), precision=0)
+    inverted_str = fmt_percent(round(inverted_mfu, 2), precision=0, style="prose")
+    rate_str = fmt_magnitude(kernel.achieved_flops, TFLOPs / second, precision=0)
+    bandwidth_str = fmt_magnitude(kernel.achieved_bw, TB / second, precision=1)
+    peak_str = fmt_magnitude(kernel.peak_bw, TB / second, precision=2)
+    ridge_str = fmt_int(round(kernel.ridge.to(flop / byte).magnitude))
+    intensity_str = fmt_magnitude(kernel.arithmetic_intensity_q, flop / byte, precision=1)
+    utilization_str = fmt_percent(round(kernel.bandwidth_utilization, 2), precision=0)
+    limit_str = fmt(bandwidth_limit, precision=1)
+    global_flop_utilization_math = fmt_math(rf"{local_str} \times {node_ms_value_str}/{fleet_ms_value_str} \approx {global_str}")
+    arithmetic_intensity_math = fmt_math(rf"{rate_str}/{bandwidth_str} \approx {intensity_str}")
+    bandwidth_utilization_math = fmt_math(rf"{bandwidth_str}/{peak_str} \approx {utilization_str}")
+    bandwidth_speedup_limit_math = fmt_math(rf"{peak_str}/{bandwidth_str} \approx {limit_str}\times")
+```
+
+::: {.quiz type="order"}
+Order the levels of a step drill-down, from first consulted to last:
+
+1. Hardware performance counters for one kernel
+2. Job and fleet metrics such as MFU
+3. Kernel timelines on a single rank
+4. Framework and distributed traces across ranks
+
+::: {.answer}
+The correct order is: 2, 4, 3, 1. Fleet metrics detect the loss, distributed traces find a lagging rank or exposed collective, kernel timelines show launch gaps and overlap, and counters explain one kernel. Each level is collected only where the level above points.
+
+*Learning Objective*: Sequence the four levels of the program-goodput drill-down.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A node baseline runs a `{python} SelfCheckProfiling.node_ms_value_str` ms step at `{python} FleetEfficiencyCalc.fleet_local_mfu_pct_str` MFU. At `{python} FleetEfficiencyCalc.fleet_gpus_num_str` GPUs with the same per-device work, the step takes `{python} SelfCheckProfiling.fleet_ms_value_str` ms. What is fleet MFU?
+
+a. About `{python} FleetEfficiencyCalc.fleet_global_mfu_pct_str`
+b. About `{python} FleetEfficiencyCalc.fleet_local_mfu_pct_str`
+c. About `{python} FleetEfficiencyCalc.scaling_eff_pct_str`
+d. About `{python} SelfCheckProfiling.inverted_str`
+
+::: {.answer}
+With equal per-device work, MFU scales inversely with step time: `{python} SelfCheckProfiling.global_flop_utilization_math` percent. The `{python} FleetEfficiencyCalc.scaling_eff_pct_str` is the scaling efficiency itself, and `{python} SelfCheckProfiling.inverted_str` inverts the ratio.
+
+*Learning Objective*: Calculate fleet MFU from a node baseline and two step times.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A LayerNorm kernel achieves `{python} SelfCheckProfiling.rate_str` TFLOP/s and `{python} SelfCheckProfiling.bandwidth_str` TB/s of its `{python} SelfCheckProfiling.peak_str` TB/s HBM peak, far below a `{python} SelfCheckProfiling.ridge_str` FLOP/byte ridge point. Which change has the most room to speed it up?
+
+a. Run it on an accelerator with a higher compute peak
+b. Tune its memory access pattern to reach peak bandwidth
+c. Fuse it into the preceding operator's kernel
+d. Raise its occupancy through a better instruction mix
+
+::: {.answer}
+Its intensity, `{python} SelfCheckProfiling.arithmetic_intensity_math` FLOP/byte, sits on the bandwidth slope, and `{python} SelfCheckProfiling.bandwidth_utilization_math` percent of peak bandwidth is already used. Access tuning gains at most `{python} SelfCheckProfiling.bandwidth_speedup_limit_math`; fusion removes an intermediate write and read, cutting the bytes that bound it.
+
+*Learning Objective*: Select a kernel lever from its measured roofline position.
+:::
+:::
+
 ## Recovering Program Goodput {#sec-performance-engineering-program-goodput}
 
 Tuning a single-device kernel when a step is bound by cross-node gradient reductions, or overlapping collectives when the step is bound by host kernel launches, leaves the critical path untouched. Recovering program goodput requires changing how a retained step executes, and an optimization helps only to the extent that it shortens an exposed term of the step. Three families of levers target distinct Fleet Law terms:
@@ -2802,6 +3102,31 @@ A program fix recovers goodput only through the exposed term it shortens, and on
 
 - [ ] **Non-additive speedups**: Two fixes each shorten the node step when measured alone. Can you describe how applying both could yield less than the sum of their savings, and one way it could yield more?
 
+:::
+
+::: {.quiz type="mcq" answer="D"}
+After a sharding-annotation change, a step trace shows an unexpected AllGather in every layer. What does this most likely indicate?
+
+a. The model axis was placed across nodes instead of within one
+b. Stream scheduling left each layer's collective exposed on the step
+c. The data axis grew when the job was resized elastically
+d. Two derived tensor layouts conflict, so the compiler reshards them
+
+::: {.answer}
+Propagation inserts a resharding collective wherever inferred layouts disagree, often after a reshape or one misannotated tensor. Placing the model axis across nodes changes how fast collectives run, not which collectives the compiler inserts.
+
+*Learning Objective*: Diagnose an unintended resharding collective from a step trace.
+:::
+:::
+
+::: {.quiz type="short"}
+A trace shows a collective now overlapped beneath matrix multiplications, yet the step barely shortened. Explain why.
+
+::: {.answer}
+Collective libraries launch their own kernels, which compete with the matrix multiplications for SMs, L2 cache, and HBM bandwidth, stretching compute. Overlap helps only when the exposed time removed exceeds that contention delay. Check that you named shared-resource contention.
+
+*Learning Objective*: Explain why overlapped communication can still lengthen the step.
+:::
 :::
 
 ## The Whole Fleet {#sec-performance-engineering-whole-fleet}
@@ -3282,6 +3607,57 @@ This relation turns each goodput factor into an inverse cost multiplier. Using t
 A chargeback policy that bills each workload team only for the accelerator-hours its jobs hold charges the running example `{python} GoodputDecomposition.job_cost_mult_str` the raw rate per useful accelerator-hour and leaves the pool's scheduling loss unbilled. How an organization assigns that unallocated pool cost is a matter of cost-attribution policy (@sec-ml-operations-scale-cost-visibility-attribution-3f3a).
 
 Raising any goodput factor lowers the cost of every useful unit in proportion. Lifting the running example's program goodput to its single-node ceiling would reduce the cost of useful work by `{python} GoodputDecomposition.p_ceiling_cost_cut_pct_str` without purchasing a single additional accelerator. That single-factor calculation holds only when the other two factors stay fixed, whereas many practical levers improve one factor at the expense of another.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE WHOLE FLEET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Whole Fleet".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_int, fmt_math
+
+class SelfCheckWholeFleet:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    pool = GoodputDecomposition
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    price_str = fmt(pool.price, precision=0)
+    useful_price_str = fmt(pool.useful_price, precision=2)
+    rounded_price_str = fmt_int(round(pool.useful_price))
+    useful_accelerator_cost_math = fmt_math(rf"{price_str}/{GoodputDecomposition.mpg_precise_str} \approx {useful_price_str}")
+    program_goodput_sensitivity_math = fmt_math(
+        rf"{GoodputDecomposition.sched_str} \times {GoodputDecomposition.runtime_str} \approx {GoodputDecomposition.p_point_str}"
+    )
+```
+
+::: {.quiz type="fill"}
+At `{python} SelfCheckWholeFleet.price_str` dollars per in-service accelerator-hour and an MPG of `{python} GoodputDecomposition.mpg_precise_str`, one accelerator-hour of ideal-rate progress costs about ____ dollars.
+
+::: {.answer}
+`{python} SelfCheckWholeFleet.useful_price_str` (about `{python} SelfCheckWholeFleet.rounded_price_str`). Useful cost is the capacity price divided by MPG: `{python} SelfCheckWholeFleet.useful_accelerator_cost_math` dollars, so every boundary loss raises the price of useful work.
+
+*Learning Objective*: Calculate cost per useful accelerator-hour from price and MPG.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+For the running example (scheduling `{python} GoodputDecomposition.sched_str`, runtime `{python} GoodputDecomposition.runtime_str`, program `{python} GoodputDecomposition.program_str`), one added point of program goodput raises MPG by about how many points?
+
+a. `{python} GoodputDecomposition.r_point_str`
+b. `{python} GoodputDecomposition.s_point_str`
+c. `{python} GoodputDecomposition.program_str`
+d. `{python} GoodputDecomposition.p_point_str`
+
+::: {.answer}
+A point of any factor is worth the product of the other two: `{python} SelfCheckWholeFleet.program_goodput_sensitivity_math`. The `{python} GoodputDecomposition.s_point_str` multiplies runtime by program, which is what a scheduling point is worth.
+
+*Learning Objective*: Calculate a factor's marginal value from the other two factors.
+:::
+:::
 
 ## Trading Between Factors {#sec-performance-engineering-frontier-objective}
 
@@ -4115,6 +4491,67 @@ A lever that raises one goodput factor and lowers another is judged by the produ
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: TRADING BETWEEN FACTORS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Trading Between Factors".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_percent, fmt_math
+
+class SelfCheckFrontierObjective:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    trade = TradeProductRule
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    retained_runtime = 1 / trade.q_program
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    affordable_str = fmt_percent(round(trade.runtime_affordable, 2), precision=0)
+    retained_str = fmt(retained_runtime, precision=2)
+    retained_pct_str = fmt_percent(round(retained_runtime, 2), precision=0, style="prose")
+    program_goodput_retained_math = fmt_math(rf"{GoodputDecomposition.program_str}/{GoodputDecomposition.program_ceiling_str} \approx {retained_str}")
+```
+
+::: {.quiz type="mcq" answer="C"}
+An autotuning compiler searches for many minutes before a job's first step. Across which quantity is that build time repaid?
+
+a. The wall-clock hours the deployment stays live
+b. The number of devices in the job's mesh
+c. The number of executions that share its output
+d. The number of steps between checkpoint commits
+
+::: {.answer}
+Savings accrue per execution, so a build pays off once the time saved across executions sharing the compiled artifact exceeds the build time. Wall-clock deployment time alone repays nothing if few executions reuse it.
+
+*Learning Objective*: Identify what amortizes a compilation build's cost.
+:::
+:::
+
+::: {.quiz type="fill"}
+Raising the running example's program goodput from `{python} GoodputDecomposition.program_str` to its single-node ceiling of `{python} GoodputDecomposition.program_ceiling_str` nets a gain unless runtime goodput falls by more than about ____ percent of its starting value.
+
+::: {.answer}
+`{python} SelfCheckFrontierObjective.affordable_str`\. Break-even keeps the product fixed: `{python} SelfCheckFrontierObjective.program_goodput_retained_math`, so runtime goodput can drop to `{python} SelfCheckFrontierObjective.retained_pct_str` of its start.
+
+*Learning Objective*: Calculate how much runtime loss a program gain can absorb.
+:::
+:::
+
+::: {.quiz type="short"}
+With runtime goodput fixed, use the time-to-result equation to explain when adding devices stops shortening held execution time.
+
+::: {.answer}
+Held time is ideal accelerator-time over device count times runtime and program goodput. Program goodput falls as devices are added, so time shrinks only while device count times program goodput rises. Check that you linked scaling efficiency to that product.
+
+*Learning Objective*: Explain the limit on shortening time to result with more devices.
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-performance-engineering-fallacies}
 
 An organization that evaluates a single efficiency metric in isolation can report a fleet MFU exceeding the best published flagship runs while its shared cluster turns little more than a quarter of its offered capacity into training progress. Each of the following misconceptions treats a single factor, a single observation window, or a single kernel as the entire efficiency story; the corresponding goodput boundary exposes what that narrow view leaves out.
@@ -4201,6 +4638,75 @@ MPG counts retained steps at the ideal rate under the assumption that each step 
 
 Each of these pitfalls measures a single boundary in isolation and mistakes it for the whole system. Returning every diagnosis and every trade-off to the full multiplicative accounting prevents local optimizations from masking fleet-level losses.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_percent, fmt_math
+
+class SelfCheckFallacies:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    pool = GoodputDecomposition
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    before_program = pool.s_share * pool.runtime
+    relative_sched_gain = pool.s_share / pool.sched
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(pool.s_full_gain < before_program < pool.s_share, "Each later boundary reduces recovered capacity")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    gain_str = fmt(pool.s_full_gain, precision=2)
+    gain_points_str = fmt_percent(round(pool.s_full_gain, 2), precision=0)
+    before_program_str = fmt_percent(round(before_program, 2), precision=0)
+    lost_points_str = fmt_percent(round(pool.s_share, 2), precision=0)
+    relative_gain_str = fmt_percent(round(relative_sched_gain, 2), precision=0)
+    recoverable_goodput_gain_math = fmt_math(
+        rf"{GoodputDecomposition.s_share_str} \times {GoodputDecomposition.runtime_str} \times {GoodputDecomposition.program_str} \approx {gain_str}"
+    )
+```
+
+::: {.quiz type="tf"}
+True or False: A job whose retained steps run at higher MFU than Llama 3 405B's is using its shared fleet well.
+
+::: {.answer}
+False. MFU measures only program goodput. The running example's steps run at `{python} GoodputDecomposition.program_str`, above Llama 3's `{python} GoodputDecomposition.llama_program_str`, yet the pool's MPG is only `{python} GoodputDecomposition.mpg_str`.
+
+*Learning Objective*: Evaluate why high MFU does not show fleet-level efficiency.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+In the running example (scheduling `{python} GoodputDecomposition.sched_str`, runtime `{python} GoodputDecomposition.runtime_str`, program `{python} GoodputDecomposition.program_str`), how many points of offered capacity would a perfect scheduler add as useful progress?
+
+a. About `{python} SelfCheckFallacies.gain_points_str` points
+b. About `{python} SelfCheckFallacies.before_program_str` points
+c. About `{python} SelfCheckFallacies.lost_points_str` points
+d. About `{python} SelfCheckFallacies.relative_gain_str` points
+
+::: {.answer}
+Recovered capacity must still cross the later boundaries: `{python} SelfCheckFallacies.recoverable_goodput_gain_math`. The `{python} SelfCheckFallacies.lost_points_str` points is the historical loss share, which overstates the gain; `{python} SelfCheckFallacies.before_program_str` forgets the program boundary.
+
+*Learning Objective*: Analyze why a loss share overstates a lever's recoverable gain.
+:::
+:::
+
+::: {.quiz type="short"}
+Explain why a healthy mean step time can hide the program goodput lost to one intermittently throttling rank.
+
+::: {.answer}
+A synchronous step finishes only when its slowest rank does, so each episode delays the whole group. Averaging thousands of steps smears those stalls into a small uniform slowdown that per-rank percentiles expose. Check that you named the synchronous wait.
+
+*Learning Objective*: Analyze how a mean step time masks intermittent straggler losses.
+:::
+:::
+
 ## Summary {#sec-performance-engineering-summary}
 
 A machine learning fleet can be fully allocated and visibly busy while most of its capacity never becomes useful model progress. Capacity leaks away at three distinct boundaries across a workload's lifecycle: before a job holds a complete gang allocation, while the job holds accelerators without retaining progress, and inside retained steps that execute below the ideal rate. Allocation and activity counters miss these losses, because a gang waiting for its last members counts as allocated and an accelerator spinning in a collective counts as busy. Scheduling goodput, runtime goodput, and program goodput multiply because each boundary passes only the capacity that survives it to the next (@eq-perf-ml-productivity-goodput).
@@ -4234,78 +4740,3 @@ Everything measured in this chapter averaged capacity over windows of hours to w
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ PERFORMANCE ENGINEERING QUIZ
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Review questions on fleet efficiency and useful work.
-# │ Goal:    Keep answers and distractors tied to the worked examples.
-# │ Show:    Loss shares, rates, costs, and break-even ratios.
-# │ How:     Apply each proposed calculation to the chapter inputs.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.quizzes import emit_quiz
-from mlsysim.fmt import check, fmt, fmt_int, fmt_magnitude, fmt_percent
-
-class PerformanceEngineeringQuiz:
-    """Alternative calculations and numeric labels used in the review questions."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    losses = GoodputLossShares
-    snapshot = SchedulingGoodputSnapshot
-    fleet = FleetEfficiencyCalc
-    kernel = LayerNormRoofline
-    pool = GoodputDecomposition
-    trade = TradeProductRule
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    subtract_gap = losses.runtime_goodput - losses.program_gap
-    inverted_mfu = fleet.local_mfu / fleet.scaling_eff
-    bandwidth_limit = 1 / kernel.bandwidth_utilization
-    retained_runtime = 1 / trade.q_program
-    before_program = pool.s_share * pool.runtime
-    relative_sched_gain = pool.s_share / pool.sched
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(subtract_gap < losses.useful_share, "Subtracting the gap understates useful work")
-    check(inverted_mfu > fleet.local_mfu, "Inverting the step ratio overstates fleet MFU")
-    check(pool.s_full_gain < before_program < pool.s_share, "Each later boundary reduces recovered capacity")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    subtract_gap_str = fmt_percent(round(subtract_gap, 2), precision=0, style="prose")
-    gap_str = fmt_percent(round(losses.program_gap, 2), precision=0, style="prose")
-    assigned_str = fmt_percent(round(snapshot.allocated_share, 2), precision=0)
-    incomplete_str = fmt_percent(round(snapshot.incomplete_gang_share, 2), precision=0)
-    waiting_str = fmt_percent(round(snapshot.input_wait_share, 2), precision=0)
-    scheduling_str = fmt_percent(round(snapshot.scheduling_goodput, 2), precision=0, style="prose")
-    node_ms_str = fmt_magnitude(fleet.t_local_step, "ms", precision=0)
-    fleet_ms_str = fmt_magnitude(fleet.t_fleet_step, "ms", precision=0)
-    local_str = fmt_percent(round(fleet.local_mfu, 2), precision=0)
-    global_str = fmt_percent(round(fleet.global_mfu, 2), precision=0)
-    inverted_str = fmt_percent(round(inverted_mfu, 2), precision=0, style="prose")
-    rate_str = fmt_magnitude(kernel.achieved_flops, TFLOPs / second, precision=0)
-    bandwidth_str = fmt_magnitude(kernel.achieved_bw, TB / second, precision=1)
-    peak_str = fmt_magnitude(kernel.peak_bw, TB / second, precision=2)
-    ridge_str = fmt_int(round(kernel.ridge.to(flop / byte).magnitude))
-    intensity_str = fmt_magnitude(kernel.arithmetic_intensity_q, flop / byte, precision=1)
-    utilization_str = fmt_percent(round(kernel.bandwidth_utilization, 2), precision=0)
-    limit_str = fmt(bandwidth_limit, precision=1)
-    price_str = fmt(pool.price, precision=0)
-    useful_price_str = fmt(pool.useful_price, precision=2)
-    rounded_price_str = fmt_int(round(pool.useful_price))
-    affordable_str = fmt_percent(round(trade.runtime_affordable, 2), precision=0)
-    retained_str = fmt(retained_runtime, precision=2)
-    retained_pct_str = fmt_percent(round(retained_runtime, 2), precision=0, style="prose")
-    gain_str = fmt(pool.s_full_gain, precision=2)
-    gain_points_str = fmt_percent(round(pool.s_full_gain, 2), precision=0)
-    before_program_str = fmt_percent(round(before_program, 2), precision=0)
-    lost_points_str = fmt_percent(round(pool.s_share, 2), precision=0)
-    relative_gain_str = fmt_percent(round(relative_sched_gain, 2), precision=0)
-
-emit_quiz("vol2/09_performance_engineering/performance_engineering_quizzes.json", globals())
-```
-
-::: { .quiz-end }
-:::

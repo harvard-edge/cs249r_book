@@ -47,6 +47,13 @@ Release body. Omit any section that has no entries for a given release.
   DGX Spark 140 W (GB10 chip TDP); STM32F4 capacity is its 1 MiB flash;
   iPhone 15 Pro battery 12.7 Wh. Pixel 8 and Snapdragon 8 Gen 3 NPU rates are
   marked as estimates.
+- Added the A100 80 GB PCIe card, per-stack HBM1, HBM3E, and HBM4 interfaces,
+  TensorCores per TPU v4 chip, compute dies per B200, and the DGX H100 height
+  in rack units.
+
+### Workload & Model Registry
+
+- Added ResNet-50 ImageNet top-1 accuracy (torchvision V1 weights).
 
 ### Python API
 

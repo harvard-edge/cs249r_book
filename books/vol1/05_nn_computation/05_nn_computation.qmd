@@ -1,6 +1,5 @@
 ---
 number-offset: [4]
-quiz: nn_computation_quizzes.json
 concepts: nn_computation_concepts.yml
 engine: jupyter
 notation-local: [\AllOnesVector, \BatchLabelComponent, \BatchLabelMatrix, \BatchPredictedProbability, \ChainRuleInput, \ChainRuleIntermediate, \ChainRuleOutput, \CorrectClassIndex, \CorrectClassLogit, \CorrectClassProbability, \CurrentLayerWidth, \CurrentModelParameters, \ExampleIndex, \FinalLayerWidth, \HiddenUnitOutput, \InputFeatureIndex, \MacAccumulator, \ManualReviewCost, \ManualReviewFraction, \MaximumLogit, \MisclassifiedFraction, \NetworkFunction, \NetworkOutput, \NeuronActivation, \NeuronConnectionWeight, \NeuronIndex, \PenultimateLayerWidth, \PreviousLayerWidth, \TrueLabelComponent, \UpdatedModelParameters, \WeightPenaltyStrength]
@@ -283,6 +282,36 @@ class EarlySystemsClaims:
 
 \newpage
 
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Which failure is characteristic of a neural classifier's dense arithmetic?
+
+a. Values grow or shrink until they stop carrying information.
+b. A misordered branch sends some inputs down the wrong path.
+c. A missing rule leaves certain input patterns with no output.
+d. A loop exits early and skips the remaining layers.
+
+::: {.answer}
+A stack of multiply-accumulates has almost no branches, so it rarely fails logically; it fails numerically when values leave a useful range. A misordered branch is the failure of a rule-based program, not of dense arithmetic.
+
+*Learning Objective*: Explain why neural models fail numerically rather than logically.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+In the training loop, what usually dominates the cost of the update stage?
+
+a. Moving every weight, gradient, and optimizer value through memory.
+b. Multiply-accumulates, one per weight for each example in the batch.
+c. Evaluating the loss over `{python} MNISTInference.classes_word_str` class scores per example.
+d. Carrying the error signal back through every layer.
+
+::: {.answer}
+The update touches every parameter's weight, gradient, and optimizer state while doing little arithmetic on each, so bytes moved set its cost. One MAC per weight per example describes the forward pass, not the update.
+
+*Learning Objective*: Identify the dominant cost of the parameter update stage.
+:::
 :::
 
 ## Neural Network Fundamentals {#sec-neural-computation-neural-network-fundamentals-07e4}
@@ -2124,6 +2153,90 @@ If any of these feel unclear, review the earlier sections on neural network fund
 :::
 
 With network architecture, neurons, and parameters in place, architecture answers *what* the model computes, whereas training answers *how* it learns. The mechanics reveal systems constraints because training adds backward computation, saved activations, gradients, and optimizer state. Batch size then becomes a joint statistical and hardware choice, because it changes gradient noise (how far a gradient averaged over a few examples strays from the gradient over the whole training set), activation memory, data reuse, and parallel efficiency at once.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: NEURAL NETWORK FUNDAMENTALS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Neural Network Fundamentals".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.fmt import check, fmt, fmt_int, fmt_word, fmt_math
+
+class SelfCheckNeuralNetworkFundamentals:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    depth = 10  # scenario assumption: quiz premise
+    chain = Scenarios.TwentySigmoidLayers.variant(depth=depth)
+    widths = DepthWidthCost.sweep_widths
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    survival = chain.surviving_fraction
+    rounded_exponent = round(math.log10(survival))
+    doubled_depth_exponent = round(math.log10(survival**2))
+    half_depth_exponent = round(math.log10(math.sqrt(survival)))
+    survival_exponent = math.floor(math.log10(survival))
+    survival_mantissa = survival / 10**survival_exponent
+    width_factor = widths[-1] / widths[-2]
+    matrix_factor = width_factor**2
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(width_factor == 2, "The question doubles the hidden width.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    slope_str = fmt(chain.peak_slope, precision=2)
+    depth_str = fmt_int(depth)
+    depth_word_str = fmt_word(depth)
+    rounded_exponent_str = fmt_int(rounded_exponent)
+    survival_mantissa_str = fmt(survival_mantissa, precision=1)
+    survival_exponent_str = fmt_int(survival_exponent)
+    width_factor_str = fmt_int(width_factor)
+    matrix_factor_str = fmt_int(matrix_factor)
+    doubled_depth_math = fmt_math(rf"10^{{{fmt_int(doubled_depth_exponent)}}}")
+    half_depth_math = fmt_math(rf"10^{{{fmt_int(half_depth_exponent)}}}")
+    gradient_scale_bound_math = fmt_math(rf"10^{{{rounded_exponent_str}}}")
+    sigmoid_max_slope_math = fmt_math(rf"{slope_str}")
+    gradient_survival_factor_math = fmt_math(rf"{slope_str}^{{{depth_str}}} \approx {survival_mantissa_str} \times 10^{{{survival_exponent_str}}}")
+    matrix_size_growth_math = fmt_math(rf"{width_factor_str} \times {width_factor_str} = {matrix_factor_str}")
+```
+
+::: {.quiz type="short"}
+Why does stacking three weight matrices with no activation functions between them add no representational power?
+
+::: {.answer}
+Multiplying weight matrices yields one more weight matrix, so the stack collapses into a single linear map that can only draw straight decision boundaries. Activations between layers break that collapse. Check that you named the collapse into one matrix.
+
+*Learning Objective*: Explain why linear layers without activations collapse to one map.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Sigmoid's derivative is at most `{python} SelfCheckNeuralNetworkFundamentals.slope_str`. Along a `{python} SelfCheckNeuralNetworkFundamentals.depth_str`-layer sigmoid path, the activation-derivative factors alone scale the gradient by at most about what?
+
+a. About `{python} SelfCheckNeuralNetworkFundamentals.doubled_depth_math` of its original size
+b. About `{python} SelfCheckNeuralNetworkFundamentals.gradient_scale_bound_math` of its original size
+c. About `{python} SelfCheckNeuralNetworkFundamentals.half_depth_math` of its original size
+d. About `{python} SelfCheckNeuralNetworkFundamentals.sigmoid_max_slope_math` of its original size
+
+::: {.answer}
+Each sigmoid layer contributes a factor of at most `{python} SelfCheckNeuralNetworkFundamentals.slope_str`, so `{python} SelfCheckNeuralNetworkFundamentals.depth_word_str` layers give `{python} SelfCheckNeuralNetworkFundamentals.gradient_survival_factor_math`. Keeping a single factor of `{python} SelfCheckNeuralNetworkFundamentals.slope_str` ignores that the factors compound layer after layer.
+
+*Learning Objective*: Calculate how sigmoid saturation compounds across layers.
+:::
+:::
+
+::: {.quiz type="fill"}
+In a deep network whose hidden layers share one width, doubling that width multiplies each hidden-to-hidden layer's MACs by about ____.
+
+::: {.answer}
+`{python} SelfCheckNeuralNetworkFundamentals.matrix_factor_str`\. Each hidden-to-hidden matrix is width by width, so `{python} SelfCheckNeuralNetworkFundamentals.matrix_size_growth_math`. Adding layers instead grows MACs only linearly.
+
+*Learning Objective*: Apply the quadratic width rule to predict a layer's MACs.
+:::
+:::
 
 ## Learning Process {#sec-neural-computation-learning-process-0b83}
 
@@ -4142,6 +4255,93 @@ If any concepts feel unclear, review the earlier sections on forward passes, los
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: LEARNING PROCESS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Learning Process".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.fmt import fmt, fmt_math
+
+class SelfCheckLearningProcess:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    correct_prob = SevenThreeTrace.p_seven
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    wrong_loss = -math.log(SevenThreeTrace.p_three)
+    complement_loss = -math.log1p(-correct_prob)
+    base_ten_loss = -math.log10(correct_prob)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(complement_loss < wrong_loss < base_ten_loss < SevenThreeTrace.loss, "Loss choices must stay distinct.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    complement_loss_str = fmt(complement_loss, precision=2)
+    base_ten_loss_str = MarkdownStr(f"{base_ten_loss:.2f}")
+    wrong_loss_str = fmt(wrong_loss, precision=2)
+    cross_entropy_loss_math = fmt_math(rf"-\ln({SevenThreeTrace.p_seven_str}) \approx {SevenThreeTrace.loss_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+Training loss keeps falling for 50 epochs, but validation loss bottoms out at epoch 20 and then rises. What is happening?
+
+a. Underfitting: the model lacks capacity for the target function.
+b. Overfitting: the model fits quirks of its training sample.
+c. Vanishing gradients: early layers have stopped receiving updates.
+d. Slow convergence: the learning rate is too small to progress.
+
+::: {.answer}
+Falling training loss with rising validation loss is a widening generalization gap, the signature of overfitting. Underfitting would leave both losses high, without this gap.
+
+*Learning Objective*: Diagnose overfitting from training and validation loss curves.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+For an image of a seven, the network assigns `{python} SevenThreeTrace.p_seven_str` to 'seven' and `{python} SevenThreeTrace.p_three_str` to 'three'. What is the cross-entropy loss, using the natural log?
+
+a. About `{python} SelfCheckLearningProcess.complement_loss_str`
+b. About `{python} SelfCheckLearningProcess.wrong_loss_str`
+c. About `{python} SelfCheckLearningProcess.base_ten_loss_str`
+d. About `{python} SevenThreeTrace.loss_str`
+
+::: {.answer}
+With a one-hot label, cross-entropy reduces to the negative log of the correct-class probability: `{python} SelfCheckLearningProcess.cross_entropy_loss_math`. Using the `{python} SevenThreeTrace.p_three_str` on 'three' gives `{python} SelfCheckLearningProcess.wrong_loss_str`, but the loss ignores wrong-class probabilities.
+
+*Learning Objective*: Calculate cross-entropy loss from the correct-class probability.
+:::
+:::
+
+::: {.quiz type="short"}
+In the running network's backward pass, why does the first layer skip its input-gradient matrix product?
+
+::: {.answer}
+That product would give gradients for the raw pixels, which are fixed inputs that nothing updates; only the weight-gradient product is needed. Check that you said the pixels need no gradient.
+
+*Learning Objective*: Explain why the first layer skips its input-gradient product.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Raising the training batch from `{python} MnistTrainingMemoryCalc.batch_size_str` to `{python} MnistTrainingMemoryCalc.large_batch_size_str` multiplies which memory term by `{python} MnistTrainingMemoryCalc.batch_growth_str`?
+
+a. The weights read on every forward pass
+b. The gradients produced for every parameter
+c. The Adam optimizer's two moment buffers
+d. The activations saved for the backward pass
+
+::: {.answer}
+Saved activations scale with batch size, while weights, gradients, and Adam buffers scale with parameter count, which batch size leaves unchanged. Gradients average over the batch, yet only one gradient per parameter is stored.
+
+*Learning Objective*: Predict which training-memory term scales with batch size.
+:::
+:::
+
 ## Inference Pipeline {#sec-neural-computation-inference-pipeline-5372}
 
 Training transforms randomly initialized weights into parameters that encode useful patterns, but deployment executes those parameters under a different resource profile. During inference,\index{Inference!deployment phase}\index{Training vs. inference!resource differences}[^fn-inference-phase-shift] the same mathematical operators face a different operating regime. Online latency deadlines or offline throughput targets replace the training objective, gradients and optimizer state disappear from memory, and target execution environments range from milliwatt edge processors to multi-accelerator cloud servers. This transition reshapes how memory bandwidth, compute capacity, and pipeline stages govern system performance. Because ordinary inference never updates the weights, a deployed model adapts to a changing world only through monitored data collection, validation, and retraining, a loop that @sec-ml-operations develops.
@@ -4495,6 +4695,92 @@ Use the MNIST classifier (`{python} MnistInferenceResourceLocal.mnist_arch_str`)
 :::
 
 Recognizing a digit was not always a benchmark. Decades before large datasets and specialized accelerators, the same task ran in production, in the mail-sorting and check-reading systems where neural inference first met a physical deadline.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: INFERENCE PIPELINE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Inference Pipeline".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckInferencePipeline:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    inference_pct = 60  # scenario assumption: quiz premise
+    inference_gain = 10  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    inference = inference_pct / 100
+    host = 1 - inference
+    duration = host + inference / inference_gain
+    speedup = 1 / duration
+    swapped_shares = 1 / (inference + host / inference_gain)
+    limit = 1 / host
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(1 < speedup < limit < inference_gain, "Host work caps the end-to-end gain.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    intensity_str = fmt(MnistFlopsCalc.batch_arith_intensity, precision=1)
+    host_pct_str = fmt_int(host * 100)
+    inference_pct_str = fmt_int(inference_pct)
+    inference_gain_str = fmt_int(inference_gain)
+    host_str = fmt(host, precision=1)
+    inference_str = fmt(inference, precision=1)
+    duration_str = fmt(duration, precision=2)
+    speedup_str = fmt(speedup, precision=1)
+    limit_str = fmt(limit, precision=1)
+    swapped_shares_math = fmt_math(rf"{fmt(swapped_shares, precision=1)}\times")
+    model_speedup_math = fmt_math(rf"{inference_gain_str}\times")
+    system_speedup_math = fmt_math(rf"{speedup_str}\times")
+    host_speedup_limit_math = fmt_math(rf"{limit_str}\times")
+    remaining_time_fraction_math = fmt_math(rf"{host_str} + {inference_str}/{inference_gain_str} = {duration_str}")
+    amdahl_speedup_math = fmt_math(rf"1/{duration_str} \approx {speedup_str}\times")
+```
+
+::: {.quiz type="mcq" answer="C"}
+Why can a sequential feed-forward inference pass keep only the largest adjacent pair of activation buffers live?
+
+a. Inference stores activations in a narrower format than training does.
+b. Skip connections let later layers reuse the earliest activation buffer.
+c. Each output is dead once the next layer consumes it.
+d. Batching folds every layer's activations into one shared buffer.
+
+::: {.answer}
+With no backward pass, a layer's output is needed only until the next layer has produced its own, so its storage can be overwritten. A skip connection does the opposite: a later consumer extends a buffer's lifetime.
+
+*Learning Objective*: Explain why inference memory needs only adjacent activation buffers.
+:::
+:::
+
+::: {.quiz type="short"}
+Serving one request at a time leaves the running network near 0.5 FLOP/byte. Why does batching `{python} MNISTInference.batch_str` requests raise this to about `{python} SelfCheckInferencePipeline.intensity_str`?
+
+::: {.answer}
+At batch one, each dense layer is a matrix-vector product that reads every weight for a single MAC. Batching makes it a matrix-matrix product, so one weight read serves all `{python} MNISTInference.batch_str` inputs. Check that you linked weight reuse to intensity.
+
+*Learning Objective*: Explain how batching raises a dense layer's arithmetic intensity.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Host CPU preprocessing and postprocessing take `{python} SelfCheckInferencePipeline.host_pct_str`% of each request's time, inference the other `{python} SelfCheckInferencePipeline.inference_pct_str`%. If inference becomes `{python} SelfCheckInferencePipeline.model_speedup_math` faster, what end-to-end speedup results?
+
+a. About `{python} SelfCheckInferencePipeline.swapped_shares_math`
+b. About `{python} SelfCheckInferencePipeline.system_speedup_math`
+c. About `{python} SelfCheckInferencePipeline.host_speedup_limit_math`
+d. About `{python} SelfCheckInferencePipeline.model_speedup_math`
+
+::: {.answer}
+The new time is `{python} SelfCheckInferencePipeline.remaining_time_fraction_math` of the original, so speedup is `{python} SelfCheckInferencePipeline.amdahl_speedup_math`. A `{python} SelfCheckInferencePipeline.model_speedup_math` gain applies only to the accelerated `{python} SelfCheckInferencePipeline.inference_pct_str`%, and the host share caps speedup at `{python} SelfCheckInferencePipeline.host_speedup_limit_math`.
+
+*Learning Objective*: Apply Amdahl's law to a request's host-side stages.
+:::
+:::
 
 ## Handwritten Digit Recognition {#sec-neural-computation-case-study-usps-digit-recognition-97be}
 
@@ -4973,6 +5259,97 @@ Modern edge systems face different power, latency, and deployment budgets, but t
 ↩ The D·A·M taxonomy and its three diagnostic axes are established in @sec-introduction-defining-ml-systems-d4af.
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: HANDWRITTEN DIGIT RECOGNITION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Handwritten Digit Recognition".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math
+
+class SelfCheckCaseStudyUsps:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    review_cents = 10  # scenario assumption: quiz premise
+    error_dollars = 10  # scenario assumption: quiz premise
+    rejected = UspsLenetSpecs.usps_rejected
+    error = UspsLenetSpecs.usps_accepted_error
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    accepted = 1 - rejected
+    wrong = accepted * error
+    error_cents = error_dollars * 100
+    review_only = rejected * review_cents
+    errors_only = wrong * error_cents
+    cost = review_only + errors_only
+    overestimate = review_only + error * error_cents
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(overestimate > cost, "Ignoring rejections must overstate the cost.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    rejected_pct_str = fmt(rejected * 100, precision=1)
+    error_pct_str = fmt_int(error * 100)
+    review_only_str = fmt(review_only, precision=1)
+    errors_only_str = fmt(errors_only, precision=1)
+    review_cents_str = fmt_int(review_cents)
+    error_dollars_str = fmt_int(error_dollars)
+    error_cents_str = fmt_int(error_cents, commas=False)
+    accepted_str = fmt(accepted, precision=3)
+    error_str = fmt(error, precision=2)
+    wrong_str = fmt(wrong, precision=5)
+    rejected_str = fmt(rejected, precision=3)
+    # Preserve the trailing decimal place even for a whole number of cents.
+    cost_str = MarkdownStr(f"{cost:.1f}")
+    overestimate_str = fmt(overestimate, precision=1)
+    incorrect_acceptances_math = fmt_math(rf"{accepted_str} \times {error_str} = {wrong_str}")
+    expected_decision_cost_math = fmt_math(rf"{rejected_str} \times {review_cents_str} + {wrong_str} \times {error_cents_str} \approx {cost_str}")
+```
+
+::: {.quiz type="tf"}
+True or False: If raising the confidence threshold rejects only digits the network had classified correctly, the error rate among accepted digits falls.
+
+::: {.answer}
+False. The same mistakes now sit among fewer accepted digits, so any error rate above zero rises. It can fall only when the newly rejected digits include mistakes.
+
+*Learning Objective*: Analyze how raising a rejection threshold changes accepted error.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A reader sends `{python} SelfCheckCaseStudyUsps.rejected_pct_str`% of digits to review at `{python} SelfCheckCaseStudyUsps.review_cents_str` cents each and errs on `{python} SelfCheckCaseStudyUsps.error_pct_str`% of accepted digits at `{python} SelfCheckCaseStudyUsps.error_dollars_str` dollars each. What is the expected cost per arriving digit?
+
+a. About `{python} SelfCheckCaseStudyUsps.review_only_str` cents
+b. About `{python} SelfCheckCaseStudyUsps.errors_only_str` cents
+c. About `{python} SelfCheckCaseStudyUsps.cost_str` cents
+d. About `{python} SelfCheckCaseStudyUsps.overestimate_str` cents
+
+::: {.answer}
+Wrong accepts are `{python} SelfCheckCaseStudyUsps.incorrect_acceptances_math` of arrivals, so cost is `{python} SelfCheckCaseStudyUsps.expected_decision_cost_math` cents. Skipping the accepted-fraction step overstates errors and gives `{python} SelfCheckCaseStudyUsps.overestimate_str` cents.
+
+*Learning Objective*: Calculate expected cost per item at a rejection threshold.
+:::
+:::
+
+::: {.quiz type="order"}
+Order the stages of the composite document-recognition pipeline:
+
+(1) Check each confidence against the threshold
+(2) Capture the image of the address field
+(3) Segment and normalize the individual digits
+(4) Run the network on each digit
+(5) Send each digit onward or to review
+
+::: {.answer}
+The correct order is: (2), (3), (4), (1), (5). The network expects isolated, size-normalized digits, so acquisition and preprocessing come first, and only scores checked against a threshold can trip a sorting gate or go to review.
+
+*Learning Objective*: Sequence the stages of a document-recognition pipeline.
+:::
+:::
+
 ## D·A·M Reading of Neural Computation {#sec-neural-computation-deep-learning-ai-triad-09cb}
 
 ```{python}
@@ -5032,6 +5409,70 @@ No axis can be tuned alone. A larger input improves fidelity but grows the first
 
 ::: {.column-margin .margin-pointer}
 ↪ Screening heuristics that narrow these competing hypotheses, each confirmed against profiler traces and hardware counters, are collected for reference in @sec-appdx-dam-taxonomy-rules-thumb-f94f.
+:::
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: D·A·M READING OF NEURAL COMPUTATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "D·A·M Reading of Neural Computation".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_word, fmt_math
+
+class SelfCheckDeepLearningAi:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    normal = FloatFormatLimits.fp16_min_normal
+    double_width, double_height = DamMnistDataAxis.doubled_shape
+    double_pixels, double_hidden = DamMnistDataAxis.doubled.layer_widths[:2]
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    normal_exponent = math.floor(math.log10(normal))
+    normal_mantissa = normal / 10**normal_exponent
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    normal_mantissa_str = fmt(normal_mantissa, precision=2)
+    normal_exponent_str = fmt_int(normal_exponent)
+    double_width_str = fmt_int(double_width)
+    double_height_str = fmt_int(double_height)
+    double_pixels_str = MarkdownStr(fmt_int(double_pixels).replace(",", "{,}"))
+    double_hidden_str = fmt_int(double_hidden)
+    double_weights_str = MarkdownStr(DamMnistDataAxis.w1_doubled_str.replace(",", "{,}"))
+    factor_word_str = fmt_word(int(DamMnistDataAxis.weight_factor))
+    doubled_image_shape_math = fmt_math(rf"{double_width_str}{{\times}}{double_height_str}")
+    original_image_shape_math = fmt_math(rf"{MNISTInference.image_width_str}{{\times}}{MNISTInference.image_height_str}")
+    doubled_pixel_count_math = fmt_math(rf"{double_width_str} \times {double_height_str} = {double_pixels_str}")
+    first_layer_weights_math = fmt_math(rf"{double_pixels_str} \times {double_hidden_str} = {double_weights_str}")
+    minimum_normal_gradient_math = fmt_math(rf"{normal_mantissa_str} \times 10^{{{normal_exponent_str}}}")
+```
+
+::: {.quiz type="fill"}
+Scanning digits at `{python} SelfCheckDeepLearningAi.doubled_image_shape_math` instead of `{python} SelfCheckDeepLearningAi.original_image_shape_math`, with the first hidden layer still `{python} MNISTInference.h1_dim_str` units wide, gives that layer ____ weights.
+
+::: {.answer}
+`{python} DamMnistDataAxis.w1_doubled_str`\. The flattened input grows to `{python} SelfCheckDeepLearningAi.doubled_pixel_count_math` values, and `{python} SelfCheckDeepLearningAi.first_layer_weights_math`, `{python} SelfCheckDeepLearningAi.factor_word_str` times the original `{python} DamMnistDataAxis.w1_str`.
+
+*Learning Objective*: Calculate how input resolution sets the first layer's size.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+An FP16 gradient of $10^{-6}$ arrives on an accelerator mode that skips the subnormal range for speed. What happens under plain SGD?
+
+a. It rounds up to the smallest normal value, enlarging the step.
+b. It overflows to Inf and spreads NaN through training.
+c. It is kept, since it is far below the overflow limit.
+d. It becomes zero, so that weight stays unchanged.
+
+::: {.answer}
+FP16's smallest normal value is `{python} SelfCheckDeepLearningAi.minimum_normal_gradient_math`, so $10^{-6}$ is subnormal and this mode flushes it to zero, contributing no update. Overflow to Inf is the opposite failure, for values too large.
+
+*Learning Objective*: Predict how FP16's range affects a small gradient.
+:::
 :::
 
 ## Fallacies and Pitfalls {#sec-neural-computation-fallacies-pitfalls-3422}
@@ -5163,6 +5604,79 @@ Teams may extrapolate a 5-point gain from scaling 10K parameters to 100K into an
 
 These fallacies and pitfalls share a common root: treating statistical behavior as if code behavior alone determined it. Recognizing them early directs attention toward the appropriate measurements and diagnostics.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    model_ms = 40  # scenario assumption: quiz premise
+    budget_ms = 100  # scenario assumption: quiz premise
+    pre_ms = 45  # scenario assumption: quiz premise
+    post_ms = 20  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    swapped_share_pct = MatmulFlopShare.elementwise_ceiling * 100
+    total_ms = pre_ms + model_ms + post_ms
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(model_ms < budget_ms / 2 and total_ms > budget_ms, "Inference uses under half the budget but the pipeline exceeds it.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    intensity_str = fmt(MnistFlopsCalc.batch_arith_intensity, precision=1)
+    swapped_share_pct_str = fmt_int(swapped_share_pct)
+    model_ms_value_str = fmt_int(model_ms)
+    budget_ms_value_str = fmt_int(budget_ms)
+    pre_ms_value_str = fmt_int(pre_ms)
+    post_ms_value_str = fmt_int(post_ms)
+    total_ms_value_str = fmt_int(total_ms)
+    majority_str = fmt_int(FallacyQuantExamples.imbalance_majority_acc)
+    request_latency_math = fmt_math(rf"{pre_ms_value_str} + {model_ms_value_str} + {post_ms_value_str} = {total_ms_value_str}")
+```
+
+::: {.quiz type="mcq" answer="C"}
+The running network's batch-`{python} MNISTInference.batch_str` forward pass moves to an accelerator with $10\times$ the peak FLOP/s and similar memory bandwidth but barely speeds up. Why?
+
+a. It does enough arithmetic per byte to use the extra compute.
+b. Matrix products are under `{python} SelfCheckFallaciesPitfalls.swapped_share_pct_str`% of its operations.
+c. It does too little arithmetic per byte, so memory bandwidth limits it.
+d. The backward pass triples the arithmetic it must perform.
+
+::: {.answer}
+At `{python} SelfCheckFallaciesPitfalls.intensity_str` FLOP/byte the pass waits on memory bandwidth, so the extra peak FLOP/s sits idle. A workload doing far more arithmetic per byte would gain from the faster chip.
+
+*Learning Objective*: Diagnose why more peak compute fails to speed a memory-bound workload.
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: A model with `{python} SelfCheckFallaciesPitfalls.model_ms_value_str` ms inference meets a `{python} SelfCheckFallaciesPitfalls.budget_ms_value_str` ms end-to-end budget when preprocessing takes `{python} SelfCheckFallaciesPitfalls.pre_ms_value_str` ms and postprocessing `{python} SelfCheckFallaciesPitfalls.post_ms_value_str` ms.
+
+::: {.answer}
+False. The budget covers the whole pipeline: `{python} SelfCheckFallaciesPitfalls.request_latency_math` ms, which exceeds `{python} SelfCheckFallaciesPitfalls.budget_ms_value_str` ms even though inference alone uses under half of it.
+
+*Learning Objective*: Apply an end-to-end latency budget to a full pipeline.
+:::
+:::
+
+::: {.quiz type="short"}
+A fraud detector reports 99 percent accuracy on data with 99 legitimate transactions for every fraud. Evaluate whether this shows the model works.
+
+::: {.answer}
+It does not. Always predicting 'not fraud' also scores `{python} SelfCheckFallaciesPitfalls.majority_str`% while catching no fraud, because accuracy counts every transaction equally. Judge it by the share of fraud caught and the share of alerts that are false. Check that you compared against the trivial baseline.
+
+*Learning Objective*: Evaluate an accuracy claim on a heavily imbalanced dataset.
+:::
+:::
+
 ## Summary {#sec-neural-computation-summary-f263}
 
 Reading the code reveals what a network is asked to do; reading the math reveals what it will cost to execute. The layer equations show the operations each stage performs, the intermediate values it must keep, and the range of values its arithmetic produces, while a few tensor calls hide all three. @Tbl-nn-computation-stage-costs, from the chapter's opening, now reads as a summary of where each stage spends its operations, bytes, and overhead under the iron law of ML systems (principle \ref{pri-iron-law}), and every row has been derived for the running network.
@@ -5232,118 +5746,4 @@ The bitter lesson predicts that spending arithmetic and memory in place of human
 
 Real-world data is rarely structureless. Images have spatial locality, text contains sequential dependencies, and audio signals follow temporal patterns, yet a fully connected layer charges memory volume $\DataVolume$ and compute work $\Operations$ for every connection regardless. @Sec-network-architectures assembles the same weighted sums, activations, and gradients into architectures shaped like their data, from convolutional and recurrent networks to transformers and embedding-heavy recommenders, each encoding its structural assumption as an inductive bias. Tailoring network topology to data structure reduces redundant data movement and improves weight reuse, but introduces new trade-offs in activation storage, arithmetic intensity, and accelerator parallelization.
 
-:::
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SELF-CHECK VALUES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: nn_computation_quizzes.json (HTML self-checks).
-# │ Goal:    Compute the numerical self-check answers.
-# │ Show:    Gradient scale, layer costs, latency, and error costs.
-# │ How:     Combine chapter results with each question’s premises.
-# └─────────────────────────────────────────────────────────────────────────────
-import math
-from binder.tools.quizzes import emit_quiz
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_word
-
-class NnComputationQuiz:
-    """Compute the numerical self-check answers."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    depth = 10  # scenario assumption: quiz premise
-    inference_pct = 60  # scenario assumption: quiz premise
-    inference_gain = 10  # scenario assumption: quiz premise
-    review_cents = 10  # scenario assumption: quiz premise
-    error_dollars = 10  # scenario assumption: quiz premise
-    model_ms = 40  # scenario assumption: quiz premise
-    budget_ms = 100  # scenario assumption: quiz premise
-    pre_ms = 45  # scenario assumption: quiz premise
-    post_ms = 20  # scenario assumption: quiz premise
-    chain = Scenarios.TwentySigmoidLayers.variant(depth=depth)
-    widths = DepthWidthCost.sweep_widths
-    normal = FloatFormatLimits.fp16_min_normal
-    rejected = UspsLenetSpecs.usps_rejected
-    error = UspsLenetSpecs.usps_accepted_error
-    double_width, double_height = DamMnistDataAxis.doubled_shape
-    double_pixels, double_hidden = DamMnistDataAxis.doubled.layer_widths[:2]
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    survival = chain.surviving_fraction
-    rounded_exponent = round(math.log10(survival))
-    survival_exponent = math.floor(math.log10(survival))
-    survival_mantissa = survival / 10**survival_exponent
-    normal_exponent = math.floor(math.log10(normal))
-    normal_mantissa = normal / 10**normal_exponent
-    width_factor = widths[-1] / widths[-2]
-    matrix_factor = width_factor**2
-    wrong_loss = -math.log(SevenThreeTrace.p_three)
-    inference = inference_pct / 100
-    host = 1 - inference
-    duration = host + inference / inference_gain
-    speedup = 1 / duration
-    limit = 1 / host
-    accepted = 1 - rejected
-    wrong = accepted * error
-    error_cents = error_dollars * 100
-    cost = rejected * review_cents + wrong * error_cents
-    overestimate = rejected * review_cents + error * error_cents
-    total_ms = pre_ms + model_ms + post_ms
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(model_ms < budget_ms / 2 and total_ms > budget_ms, "Inference uses under half the budget but the pipeline exceeds it.")
-    check(1 < speedup < limit < inference_gain, "Host work caps the end-to-end gain.")
-    check(overestimate > cost, "Ignoring rejections must overstate the cost.")
-    check(width_factor == 2, "The question doubles the hidden width.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    slope_str = fmt(chain.peak_slope, precision=2)
-    depth_str = fmt_int(depth)
-    depth_word_str = fmt_word(depth)
-    rounded_exponent_str = fmt_int(rounded_exponent)
-    survival_mantissa_str = fmt(survival_mantissa, precision=1)
-    survival_exponent_str = fmt_int(survival_exponent)
-    normal_mantissa_str = fmt(normal_mantissa, precision=2)
-    normal_exponent_str = fmt_int(normal_exponent)
-    width_factor_str = fmt_int(width_factor)
-    matrix_factor_str = fmt_int(matrix_factor)
-    wrong_loss_str = fmt(wrong_loss, precision=2)
-    intensity_str = fmt(MnistFlopsCalc.batch_arith_intensity, precision=1)
-    host_pct_str = fmt_int(host * 100)
-    inference_pct_str = fmt_int(inference_pct)
-    inference_gain_str = fmt_int(inference_gain)
-    host_str = fmt(host, precision=1)
-    inference_str = fmt(inference, precision=1)
-    duration_str = fmt(duration, precision=2)
-    speedup_str = fmt(speedup, precision=1)
-    limit_str = fmt(limit, precision=1)
-    review_cents_str = fmt_int(review_cents)
-    error_dollars_str = fmt_int(error_dollars)
-    error_cents_str = fmt_int(error_cents, commas=False)
-    accepted_str = fmt(accepted, precision=3)
-    error_str = fmt(error, precision=2)
-    wrong_str = fmt(wrong, precision=5)
-    rejected_str = fmt(rejected, precision=3)
-    # Preserve the trailing decimal place even for a whole number of cents.
-    cost_str = MarkdownStr(f"{cost:.1f}")
-    overestimate_str = fmt(overestimate, precision=1)
-    double_width_str = fmt_int(double_width)
-    double_height_str = fmt_int(double_height)
-    double_pixels_str = MarkdownStr(fmt_int(double_pixels).replace(",", "{,}"))
-    double_hidden_str = fmt_int(double_hidden)
-    double_weights_str = MarkdownStr(DamMnistDataAxis.w1_doubled_str.replace(",", "{,}"))
-    factor_word_str = fmt_word(int(DamMnistDataAxis.weight_factor))
-    model_ms_str = fmt_int(model_ms)
-    budget_ms_str = fmt_int(budget_ms)
-    pre_ms_str = fmt_int(pre_ms)
-    post_ms_str = fmt_int(post_ms)
-    total_ms_str = fmt_int(total_ms)
-    majority_str = fmt_int(FallacyQuantExamples.imbalance_majority_acc)
-
-emit_quiz("vol1/05_nn_computation/nn_computation_quizzes.json", globals())
-```
-
-::: { .quiz-end }
 :::

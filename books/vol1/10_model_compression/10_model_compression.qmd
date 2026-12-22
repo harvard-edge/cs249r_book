@@ -1,6 +1,5 @@
 ---
 number-offset: [9]
-quiz: model_compression_quizzes.json
 concepts: model_compression_concepts.yml
 engine: jupyter
 notation-local: [\ApproximatingDistribution, \ArchitectureResourceCost, \ArchitectureSearchSpace, \BatchNormRunningMean, \BelowThresholdIndicator, \BinaryActivationVector, \BinaryWeightVector, \CalibrationDataset, \CandidateArchitecture, \ColumnModeComponentVector, \ColumnModeFactorMatrix, \ColumnModeFactorSlice, \CrossEntropyLoss, \DecomposedTensor, \DecomposedTensorEntry, \DepthModeComponentVector, \DepthModeFactorMatrix, \DepthModeFactorSlice, \DistillationClassProbability, \DistillationLoss, \DistillationLossWeight, \ExpertCount, \FactoredIntermediateActivation, \FactorizationRank, \FakeQuantizedOutput, \FusedConvolutionBias, \InputQuantizationScale, \LatencyRewardExponent, \LeftSingularVectorMatrix, \LowRankLeftFactor, \LowRankRightFactor, \NonzeroParameterBudget, \OutputQuantizationScale, \ParameterizedPredictor, \PrunedWeightMatrix, \PruningMask, \PruningMaskEntry, \PruningThreshold, \QuantizationGroupIndex, \QuantizationZeroPoint, \QuantizedInputMatrix, \QuantizedWeightEntry, \RankComponentIndex, \ReferenceDistribution, \RequantizationScale, \ResourceCostBudget, \RightSingularVectorMatrix, \RowModeComponentVector, \RowModeFactorMatrix, \RowModeFactorSlice, \SingularSpectrumMatrix, \SoftenedStudentProbabilityVector, \SoftenedTeacherProbabilityVector, \SparseProductInputComponent, \SparseWeightMatrix, \SparsityPenaltyWeight, \SparsityRatio, \StudentProbabilityVector, \SwitchingEnergy, \TargetInferenceLatency, \TensorColumnModeSize, \TensorDepthModeSize, \TensorModeIndex, \TensorRowModeSize, \ThresholdedSparsityRatio, \TrainingLoss, \TuckerCoreTensor, \ValidationLoss, \WeightMatrixColumnCount, \WeightMatrixRowCount, \WeightQuantizationScale, \ZeroEntryIndicator]
@@ -645,6 +644,83 @@ The chapter descends the optimization stack one tier at a time (@tbl-model-compr
 | **Measuring Compression Gains**       | The deployed system     | Nothing in the model; the claims are measured    | All terms, end to end                                                    | Measured on the target hardware against quality limits                      |
 
 : **Chapter Map**: Each section of the chapter works one tier of the optimization stack, from what the model computes down to how it executes, and names the iron law term that tier most affects and the condition under which its paper savings become measured ones. {#tbl-model-compression-chapter-spine tbl-colwidths="[22,16,20,21,21]"}
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FITTING THE DEPLOYMENT BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fitting the Deployment Budget".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckOptimizationFramework:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    phone = ModelDeviceComparison
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    stream_share = phone.mobilenet_stream_share
+    share_bound = math.floor(stream_share * 100) + 1
+    int8_stream = phone.gpt2_stream * BYTES_INT8 / BYTES_FP16
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(stream_share < 0.01, "Weight streaming takes under one percent of the frame.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    int8_stream_ms_str = fmt_time(round(int8_stream.to("ms").magnitude), "millisecond", precision=0, commas=False)
+    share_bound_str = fmt_int(share_bound, commas=False)
+    budget_ms_str = fmt_int(round(phone.frame_budget.to("ms").magnitude), commas=False)
+    int4_ms_str = fmt_int(round(phone.gpt2_int4_stream.to("ms").magnitude), commas=False)
+    mobile_ms_value_str = fmt(phone.mobilenet_stream.to("ms").magnitude, precision=2, commas=False)
+    stream_share_str = fmt(stream_share, precision=3, commas=False)
+    int4_gb_value_str = fmt(phone.gpt2_int4_read.weight_bytes.to("GB").magnitude, precision=2, commas=False)
+    bus_rate_str = fmt(phone.phone_bw.to("GB/s").magnitude, precision=1, commas=False)
+    frame_budget_share_math = fmt_math(rf"{mobile_ms_value_str}/{budget_ms_str} \approx {stream_share_str}")
+    quantized_transfer_time_math = fmt_math(rf"{int4_gb_value_str}\text{{ GB}} / {bus_rate_str}\text{{ GB/s}} \approx {int4_ms_str}\text{{ ms}}")
+```
+
+::: {.quiz type="mcq" answer="A"}
+Which compression change leaves a model's FLOPs per sample unchanged while lowering its seconds per FLOP?
+
+a. Quantizing weights and activations to 8-bit integers
+b. Pruning redundant channels from the trained network
+c. Distilling the model into a compact student
+d. Searching for layer shapes within a hardware bound
+
+::: {.answer}
+Quantization keeps every operation but shrinks the bytes each value moves and lets integer units run at a higher peak rate. Distilling a compact student lowers FLOPs per sample, because the student does less arithmetic.
+
+*Learning Objective*: Identify which compression tier leaves FLOPs per sample unchanged
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+MobileNetV2's FP32 weights stream across the phone's bus in `{python} ModelDeviceComparison.mobilenet_stream_ms_str` of its `{python} ModelDeviceComparison.frame_budget_ms_str` frame budget. What fills most of its frame time?
+
+a. Streaming its FP32 weights across the memory bus
+b. Arithmetic and activation traffic inside its layers
+c. Streaming a growing KV cache for every frame
+d. Loading the model file from flash storage
+
+::: {.answer}
+Weight streaming is under `{python} SelfCheckOptimizationFramework.share_bound_str`% of the budget (`{python} SelfCheckOptimizationFramework.frame_budget_share_math`), so the frame goes to `{python} ModelDeviceComparison.mobilenet_mflop_str` of arithmetic and to activation traffic. Shrinking weight bytes would trim only that small sliver.
+
+*Learning Objective*: Identify which cost dominates MobileNetV2's frame time on the phone
+:::
+:::
+
+::: {.quiz type="fill"}
+GPT-2 XL's `{python} ModelDeviceComparison.gpt2_gb_str` of FP16 weights take about `{python} ModelDeviceComparison.gpt2_stream_ms_str` per token to stream over the phone's `{python} ModelDeviceComparison.phone_bw_gb_per_s_str` bus. INT4 weights take about ____ ms per token.
+
+::: {.answer}
+`{python} SelfCheckOptimizationFramework.int4_ms_str`\. INT4 holds a quarter of FP16's bits, so `{python} SelfCheckOptimizationFramework.quantized_transfer_time_math`; INT8 would give `{python} SelfCheckOptimizationFramework.int8_stream_ms_str`.
+
+*Learning Objective*: Calculate per-token weight streaming time after INT4 quantization
+:::
+:::
 
 ## Structural Optimization: Changing What the Model Computes {#sec-model-compression-structural-optimization-ee93}
 
@@ -3264,6 +3340,79 @@ Structural methods relocate deployment cost in different ways.
 
 The structural techniques covered so far (pruning, low-rank factorization, distillation, efficient architecture design, NAS, and adaptive computation) all optimize *what* computations the model performs: which parameters exist, how layers are wired, and which paths a given input executes. Once those structural cuts have carved away redundant parameters and stages, every surviving weight and activation must still cross the memory hierarchy and execute at some numerical bit width. Optimizing that representation forms the second tier of the compression stack, and its clearest case is a workload whose time is set by bytes rather than by arithmetic.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: STRUCTURAL OPTIMIZATION: CHANGING WHAT THE MODEL COMPUTES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Structural Optimization: Changing What the Model Computes".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckStructuralOptimization:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    rank = 256  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    factors = LowRankFactorization.lowrank.model_copy(update={"rank": rank})
+    factor_count = factors.update_params / (factors.in_dim * rank)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(factors.in_dim == factors.out_dim, "The quiz factors a square matrix.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    factor_count_str = fmt_int(factor_count, commas=False)
+    rank_str = fmt_int(rank, commas=False)
+    compression_str = fmt_int(factors.compression, commas=False)
+    factor_word_str = fmt_word(int(factor_count))
+    dense_millions_str = fmt(factors.full_params / 1e6, precision=1, commas=False)
+    factor_millions_str = fmt(factors.update_params / 1e6, precision=1, commas=False)
+    dense_matrix_shape_math = fmt_math(rf"{LowRankFactorization.mat_dim_str} \times {LowRankFactorization.mat_dim_str}")
+    low_rank_parameters_math = fmt_math(
+        rf"{factor_count_str} \times {LowRankFactorization.mat_dim_str} \times {rank_str} \approx {factor_millions_str}"
+    )
+    dense_parameters_math = fmt_math(rf"{LowRankFactorization.mat_dim_str}^2 \approx {dense_millions_str}")
+    compression_ratio_math = fmt_math(rf"{dense_millions_str}/{factor_millions_str} = {compression_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+A team zeroes half of MobileNetV2's individual weights but exports ordinary dense tensors. What happens to its frame time on the phone?
+
+a. It halves, because half of the multiply-accumulates are now zero
+b. It stays about the same, because zeros are still multiplied
+c. It rises sharply, because dense kernels reject zeroed tensors
+d. It falls slightly, because the stored weight bytes shrink
+
+::: {.answer}
+A dense kernel fetches and multiplies every entry, zero or not; skipping work needs a sparse format and a kernel that reads it. Stored bytes do not shrink either, since a dense tensor with zeros keeps its size.
+
+*Learning Objective*: Predict the frame-time effect of unstructured zeros in dense tensors
+:::
+:::
+
+::: {.quiz type="fill"}
+A `{python} SelfCheckStructuralOptimization.dense_matrix_shape_math` weight matrix is replaced by `{python} SelfCheckStructuralOptimization.factor_word_str` rank-`{python} SelfCheckStructuralOptimization.rank_str` factors. The factors store ____ times fewer values than the original matrix.
+
+::: {.answer}
+`{python} SelfCheckStructuralOptimization.compression_str`\. The factors hold `{python} SelfCheckStructuralOptimization.low_rank_parameters_math` million values against `{python} SelfCheckStructuralOptimization.dense_parameters_math` million, and `{python} SelfCheckStructuralOptimization.compression_ratio_math`.
+
+*Learning Objective*: Calculate the storage reduction of a low-rank factorization
+:::
+:::
+
+::: {.quiz type="short"}
+Why does early exit cut less latency on a batched GPU than on the phone's one-frame-at-a-time camera pipeline?
+
+::: {.answer}
+At batch one, an exit ends execution, skipping later layers' arithmetic and weight loads. In a batch, unfinished samples run deeper layers, so the batch waits on its deepest sample. Check that you linked batching to fragmentation.
+
+*Learning Objective*: Explain why early exit helps at batch one but not batched
+:::
+:::
+
 ## Numerical Precision: Changing How Values Are Stored {#sec-model-compression-quantization-precision-cd46}
 
 GPT-2 XL decoding on the phone shows what structural changes leave untouched. Its FP16 weights fit in the phone's memory, yet every generated token streams all `{python} ModelDeviceComparison.gpt2_gb_str` of them across a `{python} ModelDeviceComparison.phone_bw_gb_per_s_str` bus, about `{python} ModelDeviceComparison.gpt2_stream_ms_str` per token before any arithmetic (@tbl-model-vs-device). Pruning or factorizing its layers would change which weights exist; the complementary optimization leaves the network topology unaltered and reduces the bit width of every surviving tensor. Quantization trades numerical precision for a smaller memory footprint, higher cache utilization, and higher arithmetic throughput on hardware with integer datapaths.
@@ -5457,6 +5606,92 @@ Quantization design review criteria:
 
 These speedups are bounds computed from bytes and peak rates. Whether a deployed model reaches them depends on how its compressed operations are lowered onto kernels, which is the third tier of the stack.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: NUMERICAL PRECISION: CHANGING HOW VALUES ARE STORED
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Numerical Precision: Changing How Values Are Stored".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckQuantizationPrecision:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    quant = QuantizationMathCalc
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    grid = quant.grid.model_copy(update={"alpha": -quant.beta, "beta": -quant.alpha})
+    span = grid.hi - grid.lo
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    zero_point_str = fmt_int(grid.zero_point, commas=False)
+    span_str = fmt_int(span, commas=False)
+    steps_str = fmt_int(grid.steps, commas=False)
+    offset_str = fmt_int(-grid.lo, commas=False)
+    low_str = fmt_int(grid.lo, commas=False)
+    high_str = fmt_int(grid.hi, commas=False)
+    bits_str = fmt_int(grid.bits, commas=False)
+    zero_exact_str = fmt(grid.zero_point_exact, precision=2, commas=False)
+    quantization_range_math = fmt_math(rf"[{low_str}, {high_str}]")
+    quantization_step_math = fmt_math(rf"{span_str}/{steps_str}")
+    quantization_zero_point_math = fmt_math(
+        rf"\text{{round}}({offset_str} \cdot {steps_str}/{span_str}) = \text{{round}}({zero_exact_str}) = {zero_point_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="D"}
+INT8 post-training quantization costs a model 0.4 points of top-1 but meets every latency, energy, and quality target. What should the team do next?
+
+a. Run QAT to recover the 0.4-point accuracy loss
+b. Drop to INT4 for further byte savings
+c. Switch every layer to dynamic quantization ranges
+d. Ship the PTQ model without any retraining
+
+::: {.answer}
+PTQ comes first because it needs only a calibration pass, and optimization stops once every target is met. QAT spends retraining compute to recover a 0.4-point loss that no target requires.
+
+*Learning Objective*: Apply the PTQ-first rule to a quantization decision
+:::
+:::
+
+::: {.quiz type="fill"}
+An activation range of `{python} SelfCheckQuantizationPrecision.quantization_range_math` is quantized to unsigned `{python} SelfCheckQuantizationPrecision.bits_str`-bit integers with an affine mapping. Its zero-point is ____.
+
+::: {.answer}
+`{python} SelfCheckQuantizationPrecision.zero_point_str`\. The scale is `{python} SelfCheckQuantizationPrecision.quantization_step_math`, so the zero-point is `{python} SelfCheckQuantizationPrecision.quantization_zero_point_math`, the code for real zero.
+
+*Learning Objective*: Calculate an affine zero-point from a clipping range
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+On the H100, converting a compute-bound layer from FP16 to INT8 gives about `{python} H100Int8Speedup.int8_speedup_mult_str` throughput. Where does that gain come from?
+
+a. Halving the weight bytes crossing the memory bus
+b. The INT8 matrix path's higher peak arithmetic rate
+c. Fewer multiply-accumulates needed per output element
+d. Lower kernel launch overhead for each layer
+
+::: {.answer}
+The H100 rates INT8 at `{python} H100Int8Speedup.int8_tops_str` against `{python} H100Int8Speedup.fp16_tflop_per_s_str` for dense FP16, about `{python} H100Int8Speedup.int8_speedup_mult_str`. Halving weight bytes helps a bandwidth-bound layer, but a compute-bound layer already waits on arithmetic, not bytes.
+
+*Learning Objective*: Distinguish the source of INT8 speedup on a compute-bound layer
+:::
+:::
+
+::: {.quiz type="short"}
+GPT-2 XL decoding on the phone streams `{python} GPT2DecodeQuantization.fp16_size_gb_str` of FP16 weights plus a `{python} GPT2DecodeQuantization.kv_cache_gb_str` FP16 KV cache per token. Why do INT4 weights give about `{python} GPT2DecodeQuantization.speedup_mult_str` rather than `{python} GPT2DecodeQuantization.weight_ratio_mult_str`?
+
+::: {.answer}
+Weights fall to `{python} GPT2DecodeQuantization.int4_size_gb_str`, but the FP16 KV cache still streams, so per-token traffic drops from `{python} GPT2DecodeQuantization.fp16_traffic_gb_str` to `{python} GPT2DecodeQuantization.int4_total_gb_str`, a `{python} GPT2DecodeQuantization.speedup_mult_str` cut. Check that you counted the unquantized KV cache in both totals.
+
+*Learning Objective*: Explain why INT4 decode speedup falls short of 4×
+:::
+:::
+
 ## Hardware Implementation: Changing How the Model Executes {#sec-model-compression-architectural-efficiency-8dd3}
 
 ```{python}
@@ -6484,6 +6719,89 @@ Across all platforms, sparse operations can reduce memory bandwidth requirements
 
 The dependence of every sparse speedup on a matching format and kernel explains why nominal sparsity often fails to deliver speedups in practice. The performance break-even point varies with tensor dimensions, sparse format, kernel implementation, and hardware architecture. When coordinate metadata and irregular activation gathers waste most of each memory transaction, an unstructured sparse kernel can run slower than an optimized dense baseline until sparsity exceeds 80 to 90 percent. Accuracy compounds the problem, because it falls nonlinearly. Models often tolerate moderate pruning before task quality degrades abruptly past a critical density threshold, so the sparsity a kernel needs to break even can lie beyond what the model tolerates. Even when both conditions hold, energy savings do not scale linearly with skipped operations, because irregular memory access and index decoding can consume more power on edge devices than the arithmetic they eliminate. Fusion and sparse kernels thus decide whether each technique's paper savings survive contact with the hardware. Most deployments apply several techniques at once, and choosing and ordering them is the next decision.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: HARDWARE IMPLEMENTATION: CHANGING HOW THE MODEL EXECUTES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Hardware Implementation: Changing How the Model Executes".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import BITS_PER_BYTE
+from mlsysim.fmt import fmt_math
+
+class SelfCheckArchitecturalEfficiency:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    index_bits = 16  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    value_bytes = BYTES_INT8.to("byte").magnitude
+    index_bytes = index_bits / BITS_PER_BYTE
+    entry_bytes = value_bytes + index_bytes
+    density_pct = 100 * value_bytes / entry_bytes
+    break_even_pct = 100 - density_pct
+    both_indices_pct = 100 * (1 - value_bytes / (value_bytes + 2 * index_bytes))
+    equal_index_pct = 100 * (1 - value_bytes / (value_bytes + value_bytes))
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(index_bytes > value_bytes, "The wider index raises the break-even sparsity.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    value_bytes_str = fmt_int(value_bytes, commas=False)
+    index_bits_str = fmt_int(index_bits, commas=False)
+    index_bytes_str = fmt_int(index_bytes, commas=False)
+    entry_bytes_str = fmt_int(entry_bytes, commas=False)
+    density_pct_str = fmt_int(round(density_pct), commas=False)
+    break_even_pct_str = fmt_int(round(break_even_pct), commas=False)
+    both_indices_pct_str = fmt_int(round(both_indices_pct), commas=False)
+    equal_index_pct_str = fmt_int(equal_index_pct, commas=False)
+    sparse_entry_bytes_math = fmt_math(rf"{value_bytes_str} + {index_bytes_str} = {entry_bytes_str}")
+    sparse_storage_condition_math = fmt_math(rf"{entry_bytes_str}(1 - \SparsityRatio) < {value_bytes_str}")
+    sparsity_break_even_math = fmt_math(rf"\SparsityRatio > {index_bytes_str}/{entry_bytes_str}")
+```
+
+::: {.quiz type="mcq" answer="A"}
+A weight-only INT4 runtime dequantizes weights in a separate kernel before the matrix multiplication. What happens to its weight memory traffic?
+
+a. It grows back, since full-precision weights are written and reread
+b. It stays near INT4 size, since only packed bytes reach memory
+c. It shrinks further, since dequantization runs inside registers
+d. It rises slightly, since only the scale factors are read extra
+
+::: {.answer}
+A separate dequantize kernel writes full-precision weights to memory and the matrix kernel reads them back, restoring the traffic quantization removed. Dequantizing inside registers describes the fused kernel, not this one.
+
+*Learning Objective*: Explain why dequantization must be fused into the matrix kernel
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A pruned layer stores INT8 values, each with a `{python} SelfCheckArchitecturalEfficiency.index_bits_str`-bit column index. Ignoring row pointers, above what sparsity does it use fewer bytes than dense INT8?
+
+a. About `{python} SelfCheckArchitecturalEfficiency.density_pct_str` percent
+b. About `{python} SelfCheckArchitecturalEfficiency.equal_index_pct_str` percent
+c. About `{python} SelfCheckArchitecturalEfficiency.break_even_pct_str` percent
+d. About `{python} SelfCheckArchitecturalEfficiency.both_indices_pct_str` percent
+
+::: {.answer}
+Each kept weight costs `{python} SelfCheckArchitecturalEfficiency.sparse_entry_bytes_math` bytes against `{python} SelfCheckArchitecturalEfficiency.value_bytes_str` byte dense, so saving needs `{python} SelfCheckArchitecturalEfficiency.sparse_storage_condition_math`, or `{python} SelfCheckArchitecturalEfficiency.sparsity_break_even_math`. The `{python} SelfCheckArchitecturalEfficiency.equal_index_pct_str` percent figure holds only when the index is as wide as the value.
+
+*Learning Objective*: Calculate the storage break-even sparsity for an indexed format
+:::
+:::
+
+::: {.quiz type="short"}
+Why must batch normalization be folded into MobileNetV2's convolutions before INT8 calibration rather than after it?
+
+::: {.answer}
+Folding multiplies each filter by its per-channel normalization scale, changing the weight values and their ranges. Calibrating first would fit integer ranges to weights that no longer exist. Check that you linked folding to changed weight ranges.
+
+*Learning Objective*: Explain why batch-normalization folding precedes INT8 calibration
+:::
+:::
+
 ## Choosing and Combining Techniques {#sec-model-compression-technique-selection-ba16}
 
 When the chapter's phone decodes GPT-2 XL, its FP16 weights and KV cache claim `{python} GPT2DecodeQuantization.fp16_total_gb_str` of the `{python} GPT2DecodeQuantization.phone_ram_gb_str` that the operating system and other applications also share. Reading the weights and the full KV cache once per generated token takes about `{python} GPT2DecodeQuantization.fp16_latency_ms_str` at the bus bandwidth of `{python} GPT2DecodeQuantization.phone_bw_gb_per_s_str`, and the handset sustains only `{python} CompressionDeploymentScale.phone_tdp_range_str` before thermal throttling. Choosing among compression techniques, and ordering them, starts from whichever of those physical limits is reached first, alongside the allowable task accuracy loss and the available training budget.
@@ -6671,7 +6989,6 @@ class CameraCompressionWaterfall:
     check(pruned_mem < fp32_mem, "Alt pruning reduces weight memory")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    flop_symbol_str = fmt_percent(round(flop_fraction * 100) / 100, precision=0, style="symbol")
     fp32_mem_str = fmt_memory(fp32_mem, unit=MB, precision=1, commas=False)
     pruned_mem_str = fmt_memory(pruned_mem, unit=MB, precision=1, commas=False)
     pruned_int8_mem_str = fmt_memory(pruned_int8_mem, unit=MB, precision=1, commas=False)
@@ -6914,6 +7231,72 @@ Low-precision kernels also require specialized tensor layouts, such as tiled or 
 
 A complete compression workflow matches levers to the limiting resource, sequences transformations so calibration ranges stay valid, and lowers the graph through a target-aware compiler. The compiled artifact is still only a candidate until execution on the target hardware confirms its latency, energy, and quality margins.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: CHOOSING AND COMBINING TECHNIQUES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Choosing and Combining Techniques".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_int
+
+class SelfCheckTechniqueSelection:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    flop_fraction = CameraCompressionWaterfall.flop_fraction
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    retained_pct = round(100 * flop_fraction)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(0 < retained_pct < 100, "Pruning retains part of the arithmetic.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    retained_pct_str = fmt_int(retained_pct, commas=False)
+```
+
+::: {.quiz type="mcq" answer="A"}
+Kernel fusion cuts a dominated model's latency 10 to 30 percent while leaving every layer and weight in place. Where does it move the model?
+
+a. Toward the frontier, lowering cost at matched accuracy
+b. Along the frontier, trading accuracy for lower cost
+c. Past the knee, where savings cost sharper accuracy
+d. Nowhere, since fusion changes execution rather than the model
+
+::: {.answer}
+Fusion removes only avoidable memory round-trips and kernel launches, so a dominated model gets cheaper with no accuracy loss and moves toward the frontier. Trading accuracy for cost along the frontier describes structure-altering changes such as pruning.
+
+*Learning Objective*: Classify kernel fusion's effect on the accuracy-efficiency frontier
+:::
+:::
+
+::: {.quiz type="short"}
+Why does the camera pipeline distill from the ResNet-50 teacher after channel pruning rather than before it?
+
+::: {.answer}
+Pruning first leaves a compact dense network that becomes the student itself, so distillation doubles as the recovery training after the cut. Check that you named distillation as the pruned network's recovery step.
+
+*Learning Objective*: Explain why distillation follows pruning in the camera pipeline
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Pruning MobileNetV2 to width `{python} MobileNetWidthMultiplier.width_str` keeps `{python} SelfCheckTechniqueSelection.retained_pct_str`% of its arithmetic, leaving the CPU frame near `{python} CameraCompressionWaterfall.pruned_cpu_frame_ms_str`. Which later step brings the frame under `{python} ModelDeviceComparison.frame_budget_ms_str`?
+
+a. Distillation, which recovers the accuracy that pruning cost
+b. Further pruning, until CPU arithmetic alone fits the budget
+c. Batch-norm folding, which removes the separate normalization kernels
+d. INT8 quantization, which moves it onto the integer accelerator
+
+::: {.answer}
+INT8 unlocks the phone's integer accelerator and brings the frame to about `{python} CameraCompressionWaterfall.pruned_int8_frame_ms_str`; most frame time comes off at the step that changes the processor. Distillation adjusts weights but keeps the pruned network's arithmetic.
+
+*Learning Objective*: Analyze which compression step drives the camera frame-time drop
+:::
+:::
+
 ## Measuring Compression Gains {#sec-model-compression-efficiency-measurement-2424}
 
 Shrinking a model's weights by `{python} CameraCompressionWaterfall.int8_byte_cut_mult_str` with INT8 quantization rarely cuts end-to-end latency by $4\times$, because cache residency, memory bus contention, and kernel launch overhead absorb much of the theoretical gain. Savings inferred from weight bytes alone are paper bounds, and only a measurement on the target device turns a bound into a result. Profiling on the deployment hardware identifies which resource limits each layer, fixes an honest baseline, and separates model execution time from runtime and pipeline overhead.
@@ -7072,7 +7455,6 @@ class ResNet50Int8Metrics:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     calibration_limit_pct_str = MarkdownStr(f"{calibration_error_limit:.1f}%")
-    top1_limit_pct_str = fmt_percent(top1_limit / 100, precision=1, style="symbol")
     top1_drop_str = fmt(top1_drop, precision=1, commas=False)
     fp32_top1_pct_str = fmt_percent(fp32_top1 / 100, precision=1, commas=False, style='symbol')
     fp32_top1_prose_pct_str = fmt_percent(fp32_top1 / 100, precision=1, commas=False, style='prose')
@@ -7725,6 +8107,88 @@ A compressed artifact must pass the same application requirements as its baselin
 
 Profiling, six-metric deployment scorecards, and layer-wise diagnostic plots turn compression from a paper-FLOP exercise into a verifiable engineering discipline, while the experimental design and statistical rigor that make benchmark comparisons reproducible across systems are developed in @sec-benchmarking.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MEASURING COMPRESSION GAINS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Measuring Compression Gains".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckEfficiencyMeasurement:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    model_pct = 40  # scenario assumption: quiz premise
+    metrics = ResNet50Int8Metrics
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    model_share = model_pct / 100
+    rest = 1 - model_share
+    ceiling = 1 / rest
+    doubled_inference_speed = 1 / (rest + model_share / 2)
+    additive_gain = 1 + model_share
+    inverse_share = 1 / model_share
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(rest > model_share, "Most request time remains outside inference.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    model_pct_str = fmt_int(model_pct, commas=False)
+    rest_pct_str = fmt_int(rest * 100, commas=False)
+    rest_str = fmt(rest, precision=1, commas=False)
+    ceiling_str = fmt(ceiling, precision=2, commas=False)
+    doubled_inference_mult_str = fmt_multiple(doubled_inference_speed, precision=2)
+    additive_gain_mult_str = fmt_multiple(additive_gain, precision=1)
+    ceiling_mult_str = fmt_multiple(ceiling, precision=2)
+    inverse_share_mult_str = fmt_multiple(inverse_share, precision=1)
+    top1_limit_value_str = fmt(metrics.top1_limit, precision=1, commas=False)
+    int8_top1_value_str = fmt(metrics.int8_top1, precision=1, commas=False)
+    amdahl_speedup_ceiling_math = fmt_math(rf"1/{rest_str} \approx {ceiling_str}")
+```
+
+::: {.quiz type="short"}
+INT8 shrinks ResNet-50's weights `{python} ResNet50Int8Metrics.size_reduction_mult_str`, yet its batch-one latency on the H100 improves only `{python} ResNet50Int8Metrics.latency_speedup_mult_str`. Why?
+
+::: {.answer}
+Narrower weights shorten only the weight read; kernel launch overhead and the minimum time per kernel stay fixed, so they dilute the gain for one image. Check that you named the fixed per-request costs.
+
+*Learning Objective*: Explain why batch-one latency gains trail the weight reduction
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A deployment requires at least `{python} SelfCheckEfficiencyMeasurement.top1_limit_value_str`% top-1 and at most `{python} ResNet50Int8Metrics.calibration_limit_pct_str` confidence-calibration error. INT8 ResNet-50 scores `{python} SelfCheckEfficiencyMeasurement.int8_top1_value_str`% and `{python} ResNet50Int8Metrics.calibration_error_int8_value_str`%. What follows?
+
+a. Accept it, since accuracy clears the `{python} SelfCheckEfficiencyMeasurement.top1_limit_value_str`% floor
+b. Accept it, since the `{python} ResNet50Int8Metrics.size_reduction_mult_str` size cut outweighs calibration
+c. Reject it, since top-1 accuracy fell by `{python} ResNet50Int8Metrics.top1_drop_str` points
+d. Reject it, since calibration error exceeds the `{python} ResNet50Int8Metrics.calibration_limit_pct_str` limit
+
+::: {.answer}
+Every quality limit must hold, and `{python} ResNet50Int8Metrics.calibration_error_int8_value_str`% calibration error exceeds the `{python} ResNet50Int8Metrics.calibration_limit_pct_str` limit, so the resource savings cannot justify acceptance. The `{python} ResNet50Int8Metrics.top1_drop_str`-point top-1 drop still clears the `{python} SelfCheckEfficiencyMeasurement.top1_limit_value_str`% floor, so it is not the reason.
+
+*Learning Objective*: Evaluate a compressed candidate against explicit quality limits
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Model inference is `{python} SelfCheckEfficiencyMeasurement.model_pct_str`% of a request's end-to-end latency. Even infinitely fast model execution caps the overall speedup at about what?
+
+a. About `{python} SelfCheckEfficiencyMeasurement.doubled_inference_mult_str`
+b. About `{python} SelfCheckEfficiencyMeasurement.additive_gain_mult_str`
+c. About `{python} SelfCheckEfficiencyMeasurement.ceiling_mult_str`
+d. About `{python} SelfCheckEfficiencyMeasurement.inverse_share_mult_str`
+
+::: {.answer}
+The other `{python} SelfCheckEfficiencyMeasurement.rest_pct_str`% of the time remains, so the ceiling is `{python} SelfCheckEfficiencyMeasurement.amdahl_speedup_ceiling_math`. The `{python} SelfCheckEfficiencyMeasurement.inverse_share_mult_str` figure inverts the shares, as if the `{python} SelfCheckEfficiencyMeasurement.model_pct_str`% model time were all that remained.
+
+*Learning Objective*: Calculate the end-to-end speedup ceiling from the model's share
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-model-compression-fallacies-pitfalls-1b5e}
 
 A team deploying GPT-2 XL on a phone might find that an uncalibrated `{python} GPT2DecodeQuantization.int4_bits_str`-bit quantization cuts weight memory by `{python} GPT2DecodeQuantization.weight_ratio_mult_str` while generation quality collapses. Conversely, a vision team might achieve 70 percent weight sparsity through unstructured pruning only to find inference latency increases because commodity GPU kernels cannot execute irregular sparse indexing. Across pruning, quantization, and hardware lowering, recurring failures trace to treating paper reductions in bits, parameters, or FLOPs as guaranteed deployment gains across the model-runtime interface.
@@ -7900,6 +8364,79 @@ Execution faces similar break-even constraints. Converting tensors to sparse sto
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    phone = ModelDeviceComparison
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    byte_ratio = BYTES_FP32 / BYTES_FP16
+    fp32_stream = phone.gpt2_stream * byte_ratio
+    inverted_ratio = phone.gpt2_stream / byte_ratio
+    doubled_twice = fp32_stream * byte_ratio
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(byte_ratio == 2, "FP32 doubles the bytes streamed per weight.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    inverted_ratio_ms_value_str = fmt_int(round(inverted_ratio.to("ms").magnitude), commas=False)
+    doubled_twice_ms_value_str = fmt_int(round(doubled_twice.to("ms").magnitude), commas=False)
+    fp32_ms_value_str = fmt_int(round(fp32_stream.to("ms").magnitude), commas=False)
+    fp16_ms_value_str = fmt(phone.gpt2_stream.to("ms").magnitude, precision=1, commas=False)
+    full_precision_time_math = fmt_math(rf"2 \times {fp16_ms_value_str}\text{{ ms}} \approx {fp32_ms_value_str}\text{{ ms}}")
+```
+
+::: {.quiz type="mcq" answer="C"}
+GPT-2 XL's 16-bit weights take about `{python} ModelDeviceComparison.gpt2_stream_ms_str` per token to stream on the phone. A team keeps them in FP32 to avoid quantization risk. About how long per token?
+
+a. About `{python} SelfCheckFallaciesPitfalls.inverted_ratio_ms_value_str` ms
+b. About `{python} ModelDeviceComparison.gpt2_stream_ms_str`
+c. About `{python} SelfCheckFallaciesPitfalls.fp32_ms_value_str` ms
+d. About `{python} SelfCheckFallaciesPitfalls.doubled_twice_ms_value_str` ms
+
+::: {.answer}
+FP32 carries twice a 16-bit format's bytes, so streaming doubles: `{python} SelfCheckFallaciesPitfalls.full_precision_time_math`. Answering `{python} ModelDeviceComparison.gpt2_stream_ms_str` treats FP32 as a free default, but its cost is paid on every token.
+
+*Learning Objective*: Calculate the per-token streaming cost of defaulting to FP32
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A pruned BERT-style model misses its INT8 PTQ accuracy target, even with a larger calibration set and per-channel scales. What should the team try next?
+
+a. Dropping to INT4, so the weights shrink further
+b. Quantization-aware training, so the weights adapt to rounding
+c. Shipping it, since the weight memory target is met
+d. More pruning, so fewer weights need quantizing
+
+::: {.answer}
+PTQ freezes the weights, so no training step compensates their rounding error; QAT lets the pruned weights adapt to the integer grid. Dropping to INT4 adds rounding error, which tends to widen the accuracy gap.
+
+*Learning Objective*: Evaluate when quantization-aware training is justified over PTQ
+:::
+:::
+
+::: {.quiz type="short"}
+Structured 50 percent pruning plus INT8 cuts an FP32 model's weight bytes `{python} TheoryPracticeSpeedup.theoretical_speedup_mult_str`, yet it runs only `{python} TheoryPracticeSpeedup.realized_speedup_mult_str` faster. Name one mechanism that absorbs the missing speedup.
+
+::: {.answer}
+Any one: pruned shapes leave matrix tiles partly empty; unfused type conversions add memory traffic; small layers spend time on kernel launches and intermediates. Check that you named a runtime cost rather than a byte count.
+
+*Learning Objective*: Diagnose why composed compression falls short of its paper speedup
+:::
+:::
+
 ## Summary {#sec-model-compression-summary-8229}
 
 The models that win benchmarks rarely run in production because their memory, latency, and energy demands were set by the server accelerators they trained on, while a deployment target grants each result a fixed budget of memory, time, and energy. Model compression fits a trained model inside that deployment budget by working three tiers of one stack. Structural optimization changes what the model computes, precision changes how each value is stored, and hardware implementation decides how efficiently the remaining operations execute. Compression acts where Algorithm meets Machine and lowers the cost of running the model by reshaping its structure and numerics for the target.
@@ -7926,92 +8463,4 @@ A production artifact is a model whose structure, representation, and execution 
 
 These optimization techniques compress the model's logic, reducing the work the algorithm asks the machine to perform. Whether less work becomes less time depends on the silicon that executes it, and this chapter repeatedly ran into the memory wall, the regime where fetching a weight costs more than computing with it. @Sec-hardware-acceleration starts from that wall and from the ResNet-50 INT8 profile that closed this chapter. It explains how GPUs, TPUs, and NPUs organize tensor units, systolic arrays, and tiered SRAM/HBM hierarchies to keep arithmetic fed, which is what decides whether a quantized or sparse representation actually runs faster.
 
-:::
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ MODEL COMPRESSION QUIZ
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: End-of-section self-checks.
-# │ Goal: Keep quiz answers consistent with the chapter examples.
-# │ Show: Streaming times, factor sizes, quantization codes and speedup limits.
-# │ How: Apply the quiz premises to the chapter's scenarios.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.quizzes import emit_quiz
-from mlsysim.core.units import BITS_PER_BYTE
-
-class ModelCompressionQuiz:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    rank = 256  # scenario assumption: quiz premise
-    index_bits = 16  # scenario assumption: quiz premise
-    model_pct = 40  # scenario assumption: quiz premise
-    phone = ModelDeviceComparison
-    quant = QuantizationMathCalc
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    stream_share = phone.mobilenet_stream_share
-    share_bound = math.floor(stream_share * 100) + 1
-    int8_stream = phone.gpt2_stream * BYTES_INT8 / BYTES_FP16
-    fp32_stream = phone.gpt2_stream * BYTES_FP32 / BYTES_FP16
-    factors = LowRankFactorization.lowrank.model_copy(update={"rank": rank})
-    factor_count = factors.update_params / (factors.in_dim * rank)
-    grid = quant.grid.model_copy(update={"alpha": -quant.beta, "beta": -quant.alpha})
-    span = grid.hi - grid.lo
-    value_bytes = BYTES_INT8.to("byte").magnitude
-    index_bytes = index_bits / BITS_PER_BYTE
-    entry_bytes = value_bytes + index_bytes
-    equal_index_pct = 100 * (1 - value_bytes / (value_bytes + value_bytes))
-    model_share = model_pct / 100
-    rest = 1 - model_share
-    ceiling = 1 / rest
-    inverse_share = 1 / model_share
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(stream_share < 0.01, "Weight streaming takes under one percent of the frame.")
-    check(factors.in_dim == factors.out_dim, "The quiz factors a square matrix.")
-    check(index_bytes > value_bytes, "The wider index raises the break-even sparsity.")
-    check(rest > model_share, "Most request time remains outside inference.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    int8_stream_ms_str = fmt_time(round(int8_stream.to("ms").magnitude), "millisecond", precision=0, commas=False)
-    share_bound_str = fmt_int(share_bound, commas=False)
-    budget_ms_str = fmt_int(round(phone.frame_budget.to("ms").magnitude), commas=False)
-    int4_ms_str = fmt_int(round(phone.gpt2_int4_stream.to("ms").magnitude), commas=False)
-    fp32_ms_str = fmt_int(round(fp32_stream.to("ms").magnitude), commas=False)
-    factor_count_str = fmt_int(factor_count, commas=False)
-    rank_str = fmt_int(rank, commas=False)
-    compression_str = fmt_int(factors.compression, commas=False)
-    zero_point_str = fmt_int(grid.zero_point, commas=False)
-    span_str = fmt_int(span, commas=False)
-    steps_str = fmt_int(grid.steps, commas=False)
-    offset_str = fmt_int(-grid.lo, commas=False)
-    low_str = fmt_int(grid.lo, commas=False)
-    high_str = fmt_int(grid.hi, commas=False)
-    bits_str = fmt_int(grid.bits, commas=False)
-    value_bytes_str = fmt_int(value_bytes, commas=False)
-    index_bits_str = fmt_int(index_bits, commas=False)
-    index_bytes_str = fmt_int(index_bytes, commas=False)
-    entry_bytes_str = fmt_int(entry_bytes, commas=False)
-    equal_index_pct_str = fmt_int(equal_index_pct, commas=False)
-    model_pct_str = fmt_int(model_pct, commas=False)
-    rest_pct_str = fmt_int(rest * 100, commas=False)
-    factor_word_str = fmt_word(int(factor_count))
-    mobile_ms_value_str = fmt(phone.mobilenet_stream.to("ms").magnitude, precision=2, commas=False)
-    stream_share_str = fmt(stream_share, precision=3, commas=False)
-    int4_gb_value_str = fmt(phone.gpt2_int4_read.weight_bytes.to("GB").magnitude, precision=2, commas=False)
-    fp16_ms_value_str = fmt(phone.gpt2_stream.to("ms").magnitude, precision=1, commas=False)
-    bus_rate_str = fmt(phone.phone_bw.to("GB/s").magnitude, precision=1, commas=False)
-    dense_millions_str = fmt(factors.full_params / 1e6, precision=1, commas=False)
-    factor_millions_str = fmt(factors.update_params / 1e6, precision=1, commas=False)
-    zero_exact_str = fmt(grid.zero_point_exact, precision=2, commas=False)
-    rest_str = fmt(rest, precision=1, commas=False)
-    ceiling_str = fmt(ceiling, precision=2, commas=False)
-    inverse_share_str = fmt(inverse_share, precision=1, commas=False)
-
-emit_quiz("vol1/10_model_compression/model_compression_quizzes.json", globals())
-```
-
-::: { .quiz-end }
 :::

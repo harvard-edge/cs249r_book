@@ -1,6 +1,5 @@
 ---
 number-offset: [12]
-quiz: model_serving_quizzes.json
 concepts: model_serving_concepts.yml
 engine: jupyter
 notation-local: [\BatchedRequestLatency, \BatchFormationDelay, \BatchingLatencyBudget, \BatchingQueueWait, \BatchingWindow, \BatchLatencyEnvelope, \ConversationTurnIndex, \DraftAcceptanceRate, \DraftTokenCount, \KernelActiveTime, \LatencyBoundedBatchSize, \LatencySlo, \MaxBatchSize, \NucleusProbabilityMass, \QueueWaitTime, \RecommenderItemCount, \RecommenderUserCount, \RequestResponseTime, \RequestSeenBatchSize, \RequiredServiceRate, \ResponseTimeDistributionFunction, \SharedPrefixLength, \SharedPrefixRequestCount, \TailRequestLatency, \TailRequestSeenBatchSize, \TopTokenSampleCount, \WindowArrivalCount, \WindowArrivalOffset]
@@ -520,6 +519,31 @@ Large language model (LLM) serving then follows a GPT-2 XL chat service, the ban
 
 Across @tbl-model-serving-chapter-spine, every serving decision trades hardware utilization, memory residency, or host overhead against the request's latency deadline. Meeting an online SLO therefore depends on the entire request path, from where the prediction runs to how each replica schedules, executes, and prices its work.
 
+::: {.quiz type="mcq" answer="B"}
+In the serving inversion, what operating target replaces maximum hardware utilization?
+
+a. Largest batch size, so weight reads are fully amortized
+b. Headroom, so spare capacity absorbs traffic spikes
+c. Peak arithmetic rate, so kernels reach the roofline ceiling
+d. Smallest memory footprint, so more models share a device
+
+::: {.answer}
+Stochastic arrivals make queues and waits grow nonlinearly as utilization nears 100 percent, so serving keeps spare capacity. Large batches suit training, where no single request has a deadline.
+
+*Learning Objective*: Identify headroom as the machine target in online serving.
+:::
+:::
+
+::: {.quiz type="short"}
+Why does serving a model at batch one lower hardware efficiency compared with large training batches?
+
+::: {.answer}
+At batch one, each input pays the full weight read and per-kernel launch overhead that a large batch shares across many inputs, and one input leaves the matrix units underused. Check that you named an unamortized fixed cost.
+
+*Learning Objective*: Explain why batch-one serving exposes fixed costs.
+:::
+:::
+
 ## Serving Modes and Placement {#sec-model-serving-modes-placement-7c41}
 
 Before a team designs an inference server or tunes a runtime, two placement decisions fix the operating regime: a temporal choice of whether predictions are computed ahead of time or on demand, and a spatial choice of where the model physically runs. Together they determine whether the model executes in large offline batches, behind a networked API under tail-latency SLOs, inside a mobile application process, or directly from microcontroller flash.
@@ -814,6 +838,21 @@ The deployment tiers differ first in their operating envelopes (latency targets,
 ```
 
 Reading @tbl-resnet-serving-spectrum as a single model deployed three ways would miss the engineering work behind each column: cloud and mobile share the ResNet-50 graph under different precisions and runtimes. On the TinyML device, the INT8 weights of ResNet-50 exceed the `{python} ResNetServingSpectrum.tiny_flash_mb_str` of flash. The INT8 weights of MobileNetV2 fit in flash, and its working memory fits in SRAM. Temporal and spatial placement therefore fix when predictions are computed and which form of the model fits the target hardware tier's memory and power envelope. On the networked tiers where this chapter's ResNet-50 and LLM services run, each model replica still has to accept live client traffic inside a server process.
+
+::: {.quiz type="mcq" answer="A"}
+A retailer precomputes nightly recommendations for every user and serves them by key-value lookup. What constraint replaces accelerator latency?
+
+a. Storage capacity and staleness until the next refresh
+b. Tail-latency deadlines under stochastic request arrivals
+c. Memory and power limits of each user's phone
+d. Launch overhead from serving each request at batch one
+
+::: {.answer}
+Static inference moves the model off the request path, so a query is a key-value lookup; the cost becomes storing predictions per user-item pair and serving stale ones until the next refresh. Stochastic arrivals and batch-one overhead burden dynamic inference.
+
+*Learning Objective*: Identify the binding constraints of static inference.
+:::
+:::
 
 ## Serving System Architecture {#sec-model-serving-serving-system-architecture-4879}
 
@@ -1234,6 +1273,16 @@ When traffic exceeds what a single machine can handle, adding model replicas doe
 :::
 
 On a single machine running several model instances, such as several Open Neural Network Exchange (ONNX) Runtime sessions, the serving framework and the operating system queue requests without a separate balancer. A dedicated balancer becomes necessary once replicas span machines, and its distribution algorithms belong to that distributed setting. This chapter therefore plans capacity one node at a time. The unit of capacity is the sustained model throughput of one node. The queueing analysis in @sec-model-serving-queuing-theory-tail-latency-29a6 determines the utilization at which that node can no longer meet its latency target and a second replica must be added behind the balancer. Protocol selection, process architecture, and the balancer in front of the replicas establish the structural skeleton of a serving deployment. Evaluating actual operational performance requires tracing how latency accumulates as one request traverses each stage of a replica's runtime pipeline.
+
+::: {.quiz type="fill"}
+Switching from JSON (50 μs parse) to Protobuf (5 μs parse) at `{python} SerializationEfficiency.requests_per_sec_str` requests/s frees ____ of CPU time every wall-clock second.
+
+::: {.answer}
+`{python} SerializationEfficiency.cpu_saving_s_str`\. Each request saves `{python} SerializationEfficiency.parse_saving_us_str`, so `{python} SerializationEfficiency.requests_per_sec_str` × `{python} SerializationEfficiency.parse_saving_us_str` = `{python} SerializationEfficiency.cpu_saving_s_str`, about `{python} SerializationEfficiency.core_fraction_pct_str` of one core.
+
+*Learning Objective*: Calculate CPU time reclaimed by binary serialization.
+:::
+:::
 
 ## Request Lifecycle {#sec-model-serving-request-lifecycle-d9c6}
 
@@ -1987,6 +2036,56 @@ A request's latency is spent across every stage of its path, not only in the mod
 
 Stage-by-stage timing, resolution scaling, postprocessing placement, and host-device pipelining set the service time and steady-state duty cycle of a replica when requests arrive in an orderly stream. Once unscheduled clients send requests faster than a worker can retire them, waiting time in the queue rather than work inside the stages begins to dominate the latency budget.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: REQUEST LIFECYCLE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Request Lifecycle".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import ms
+from mlsysim.fmt import fmt, fmt_int, fmt_time
+
+class SelfCheckRequestLifecycle:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    path = LatencyBudgetCalc
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    embedding_str = fmt_int(DlrmLatencyCalc.dlrm_embed_ms_value.to(ms).magnitude)
+    optimized_str = fmt_time(path.tensorrt_total_ms_value, ms, precision=1)
+    total_str = fmt(path.total_latency_ms_value.to(ms).magnitude, precision=1)
+    inference_str = fmt(path.resnet_inference_ms_value.to(ms).magnitude, precision=1)
+    optimized_inference_str = fmt(path.tensorrt_inference_ms_value.to(ms).magnitude, precision=2)
+```
+
+::: {.quiz type="mcq" answer="B"}
+For DLRM under a 10 ms p99 budget, why does adding accelerator compute barely shorten the request?
+
+a. The multilayer perceptron forward pass already runs at peak arithmetic rate
+b. Memory-bound embedding lookups take most of the request time
+c. Request parsing on the host CPU takes most of the budget
+d. Kernel launch overhead dominates every embedding table lookup
+
+::: {.answer}
+Fetching embedding vectors takes `{python} SelfCheckRequestLifecycle.embedding_str` of the `{python} DlrmLatencyCalc.dlrm_total_ms_str` and is bound by memory bandwidth, while the dense stage is only about `{python} DlrmLatencyCalc.dlrm_mlp_pct_str`. Request parsing takes just `{python} DlrmLatencyCalc.dlrm_input_ms_str`, so it is not the limit.
+
+*Learning Objective*: Diagnose a memory-bound stage that compute cannot shorten.
+:::
+:::
+
+::: {.quiz type="fill"}
+In the `{python} LatencyBudgetCalc.total_latency_ms_str` reference ResNet-50 request, a compiled engine cuts the `{python} LatencyBudgetCalc.resnet_inference_ms_str` forward pass to `{python} LatencyBudgetCalc.tensorrt_inference_ms_str`. The request now takes about ____ ms.
+
+::: {.answer}
+`{python} SelfCheckRequestLifecycle.optimized_str`\. Only inference shrinks: `{python} SelfCheckRequestLifecycle.total_str` − `{python} SelfCheckRequestLifecycle.inference_str` + `{python} SelfCheckRequestLifecycle.optimized_inference_str` ≈ `{python} SelfCheckRequestLifecycle.optimized_str`, and preprocessing becomes `{python} LatencyBudgetCalc.tensorrt_preprocess_pct_str` of it.
+
+*Learning Objective*: Calculate end-to-end latency after a model-only speedup.
+:::
+:::
+
 ## Queuing Theory {#sec-model-serving-queuing-theory-tail-latency-29a6}
 
 An inference service that responds in a few milliseconds at moderate load can suffer sudden, tenfold latency spikes when traffic climbs toward capacity, even though no hardware has failed and the model's execution time has not changed. Because requests arrive in irregular bursts and contend for shared accelerator queues, host-to-device PCIe links, and memory buses, queuing theory\index{Queuing theory!serving systems} governs how waiting times grow and why latency explodes nonlinearly as utilization approaches capacity.
@@ -2650,6 +2749,80 @@ Latency SLOs are not enforced by *fast inference* alone; they are enforced by *h
 :::
 
 Headroom keeps the queue stable by leaving capacity idle, and adding replicas creates headroom by adding accelerators. The other way to keep utilization below the knee is to raise each replica's service rate, and for an accelerator that executes one request at a time the largest lever is to execute several at once.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: QUEUING THEORY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Queuing Theory".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import ms, second
+from mlsysim.fmt import fmt, fmt_int, fmt_time
+
+class SelfCheckQueuingTheoryTail:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    arrivals = 4000  # scenario assumption: quiz premise
+    residence = 25 * ms  # scenario assumption: quiz premise
+    p95 = 0.95  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    residence_s = residence.to(second).magnitude
+    concurrency = arrivals * residence_s
+    spare = 1 - TailLatencyMultiples.rho
+    p95_multiple = -math.log(1 - p95) / spare
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(p95_multiple < TailLatencyMultiples.p99_multiple, "The p95 must fall below the p99.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    arrivals_str = fmt_int(arrivals)
+    residence_str = fmt_time(residence, ms, precision=0)
+    residence_s_str = fmt_time(residence, second, precision=3)
+    concurrency_str = fmt_int(concurrency)
+    spare_str = fmt(spare, precision=1)
+    mean_str = fmt(TailLatencyMultiples.mean_multiple, precision=1)
+    p99_str = fmt(TailLatencyMultiples.p99_multiple, precision=1)
+    p95_str = fmt_int(round(p95_multiple))
+```
+
+::: {.quiz type="fill"}
+A stable service receives `{python} SelfCheckQueuingTheoryTail.arrivals_str` requests/s with a `{python} SelfCheckQueuingTheoryTail.residence_str` mean time in system. By Little's law it holds about ____ requests on average.
+
+::: {.answer}
+`{python} SelfCheckQueuingTheoryTail.concurrency_str`\. $\RequestConcurrency = \ArrivalRate \RequestTimeInSystem$ = `{python} SelfCheckQueuingTheoryTail.arrivals_str`/s × `{python} SelfCheckQueuingTheoryTail.residence_s_str` = `{python} SelfCheckQueuingTheoryTail.concurrency_str` requests across queues and batches.
+
+*Learning Objective*: Apply Little's law to estimate in-flight requests.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+In an M/M/1 queue at `{python} TailLatencyMultiples.rho_pct_str` utilization, p99 time in system is about how many times the service time?
+
+a. `{python} SelfCheckQueuingTheoryTail.mean_str` times the service time
+b. `{python} ResponsePercentile.factor_str` times the service time
+c. `{python} SelfCheckQueuingTheoryTail.p95_str` times the service time
+d. `{python} SelfCheckQueuingTheoryTail.p99_str` times the service time
+
+::: {.answer}
+In units of the service time, p99 ≈ `{python} ResponsePercentile.factor_str` / (1 − ρ) = `{python} ResponsePercentile.factor_str` / `{python} SelfCheckQueuingTheoryTail.spare_str` ≈ `{python} SelfCheckQueuingTheoryTail.p99_str`. The `{python} SelfCheckQueuingTheoryTail.mean_str` multiple is the mean at `{python} TailLatencyMultiples.rho_pct_str`; the tail sits `{python} ResponsePercentile.factor_str` times above that mean.
+
+*Learning Objective*: Calculate M/M/1 p99 latency from utilization.
+:::
+:::
+
+::: {.quiz type="short"}
+Why can racing a duplicate request worsen tail latency when every worker is saturated?
+
+::: {.answer}
+Hedging helps only when spare capacity exists. Under overload, each duplicate adds work to a queue that already grows faster than it drains, so waits rise; admission control or degradation is needed. Check that you linked duplicates to queue growth.
+
+*Learning Objective*: Analyze why hedging fails when a node is overloaded.
+:::
+:::
 
 ## Throughput Optimization {#sec-model-serving-throughput-optimization-18d1}
 
@@ -3793,6 +3966,88 @@ Batching is the primary lever for serving economics, but the optimal strategy de
 
 The examples developed here (cloud API traffic under the Server scenario, grouped sensor inputs motivated by MultiStream\index{MLPerf Inference!MultiStream scenario}, and throughput-dominated pipelines under Offline inference\index{MLPerf Inference!offline scenario}) all decide how requests share the accelerator. Together with the latency budget and the queueing model, they decide how one replica of the ResNet-50 service schedules its requests. None of them decides how efficiently the accelerator executes each batch once it forms. The same batch of the same model can run several times faster or slower depending on the engine that compiles and schedules its kernels and on the number format it computes in, and those choices are the next lever.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THROUGHPUT OPTIMIZATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Throughput Optimization".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import ms, second
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_time, fmt_math
+
+class SelfCheckThroughputOptimization:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    batch = BatchThroughputCalc
+    tax = BatchingTax
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    followers = tax.batch_size - 1
+    first_wait = followers / tax.lambda_qps * second
+    mean_divisor = (first_wait / (tax.w_form_b32 * ms)).to("").magnitude
+    full_batch_wait = tax.batch_size / tax.lambda_qps * second
+    counted_first = full_batch_wait / mean_divisor
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(first_wait > tax.w_form_b32 * ms, "The first arrival waits longer than the average.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    gain_str = fmt_int(round(batch.throughput_ratio_value))
+    fixed_str = fmt_percent(round(batch.fixed_share_value[0], 2), precision=0, style="prose")
+    batch_str = fmt_int(batch.batch_sizes[-1])
+    trigger_str = fmt_int(tax.batch_size)
+    followers_str = fmt_int(followers)
+    divisor_str = fmt_int(round(mean_divisor))
+    rate_str = fmt_int(tax.lambda_qps)
+    first_wait_str = fmt_time(first_wait, ms, precision=0)
+    mean_batch_wait_math = fmt_math(rf"(\BatchSize-1)/({divisor_str}\ArrivalRate)")
+    counted_first_str = fmt_time(counted_first, ms, precision=0)
+    full_batch_wait_str = fmt_time(full_batch_wait, ms, precision=0)
+```
+
+::: {.quiz type="mcq" answer="D"}
+Why does batch `{python} SelfCheckThroughputOptimization.batch_str` deliver about `{python} SelfCheckThroughputOptimization.gain_str` times the throughput of batch one for the reference ResNet-50 profile?
+
+a. Each image's arithmetic runs `{python} SelfCheckThroughputOptimization.gain_str` times faster in a batch
+b. Batching removes the `{python} LatencyBudgetCalc.preprocess_ms_str` of host preprocessing per image
+c. Formation delay drops to zero as the batch grows
+d. One weight read and kernel sequence serve all `{python} SelfCheckThroughputOptimization.batch_str` images
+
+::: {.answer}
+At batch one `{python} SelfCheckThroughputOptimization.fixed_str` of each pass is fixed kernel overhead and weight-read cost; batching shares it across `{python} SelfCheckThroughputOptimization.batch_str` images. Per-image arithmetic is unchanged at about `{python} ResNetH100Profile.per_image_fp16_us_str`.
+
+*Learning Objective*: Explain how batching amortizes fixed per-pass costs.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Under Poisson arrivals at `{python} BatchingTax.lambda_qps_str`, what mean formation delay does a count-triggered batch of `{python} SelfCheckThroughputOptimization.trigger_str` add?
+
+a. `{python} BatchingTax.wait_time_b32_ms_str`
+b. `{python} SelfCheckThroughputOptimization.counted_first_str`
+c. `{python} SelfCheckThroughputOptimization.first_wait_str`
+d. `{python} SelfCheckThroughputOptimization.full_batch_wait_str`
+
+::: {.answer}
+Mean formation delay is `{python} SelfCheckThroughputOptimization.mean_batch_wait_math` = `{python} SelfCheckThroughputOptimization.followers_str` / (`{python} SelfCheckThroughputOptimization.divisor_str` × `{python} SelfCheckThroughputOptimization.rate_str`/s) = `{python} BatchingTax.wait_time_b32_ms_str`. The first arrival waits about `{python} SelfCheckThroughputOptimization.first_wait_str` on average and the last waits none; `{python} SelfCheckThroughputOptimization.first_wait_str` is that first wait, not the mean.
+
+*Learning Objective*: Calculate count-triggered batch formation delay.
+:::
+:::
+
+::: {.quiz type="short"}
+A single worker serves ResNet-50 at `{python} BatchingTax.b1_rate_rps_str` at batch one but receives `{python} BatchingTax.lambda_qps_str`. Why can batching lower its loaded latency despite adding formation delay?
+
+::: {.answer}
+At batch one arrivals exceed the service rate, so the backlog grows without bound. Batching raises service capacity above `{python} SelfCheckThroughputOptimization.rate_str` requests/s and makes the queue stable. Check that you compared arrival rate with service rate.
+
+*Learning Objective*: Analyze batching as a queue stability requirement.
+:::
+:::
+
 ## Inference Runtime Selection {#sec-model-serving-inference-runtime-selection-5eef}
 
 ```{python}
@@ -4015,8 +4270,8 @@ class PrecisionSelectionOpener:
     """Accuracy assumptions for ResNet-50 by precision, and the INT8 PTQ loss bound."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    fp32_acc_pct_value = 76.13  # scenario assumption: top-1 accuracy
-    fp16_acc_pct_value = 76.13  # scenario assumption: top-1 accuracy
+    fp32_acc_pct_value = float(Literature.Benchmarks.ResNet50ImageNetTop1) * 100
+    fp16_acc_pct_value = fp32_acc_pct_value  # scenario assumption: FP16 loses no accuracy
     int8_ptq_acc_pct_value = 75.80  # scenario assumption: top-1 accuracy after PTQ
     int8_qat_acc_pct_value = 76.05  # scenario assumption: top-1 accuracy after QAT
 
@@ -4199,6 +4454,33 @@ Production serving architectures can also turn precision\index{Precision!dynamic
 
 Precision selection carries direct infrastructure sizing consequences. Under the large-batch throughput gain of @tbl-model-serving-precision-tradeoffs, `{python} PrecisionTradeoffCalc.pt_gpus_int8_str` GPUs at INT8 offer the same aggregate saturated capacity as about `{python} PrecisionTradeoffCalc.pt_gpus_fp32_equiv_str` GPUs at FP32. Equal capacity does not establish equal queueing latency; service-time distributions, batching policy, and failure reserve must still satisfy the same SLO. Precision engineering is therefore an infrastructure sizing discipline, directly coupling numerical representation to cluster capital expense and energy consumption. Yet configuring the runtime and numerical bit width addresses only the model level; achieving low-latency serving in production requires optimizing the host-to-device boundaries within the physical server node itself.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: INFERENCE RUNTIME SELECTION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Inference Runtime Selection".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt
+
+class SelfCheckInferenceRuntimeSelection:
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    int8_gain_str = fmt(PrecisionTradeoffCalc.pt_int8_b1_speedup_value, precision=1)
+```
+
+::: {.quiz type="short"}
+On the reference H100, TensorRT INT8 is only `{python} SelfCheckInferenceRuntimeSelection.int8_gain_str` times faster than TensorRT FP32 at batch one, yet about 6 times faster at large batch. Why?
+
+::: {.answer}
+At batch one each kernel's fixed cost dominates a single image, so faster arithmetic barely helps. At large batch per-image work dominates, so INT8's higher Tensor Core rate shows. Check that you named the fixed per-kernel floor.
+
+*Learning Objective*: Explain where lower precision pays off in serving.
+:::
+:::
+
 ## Node-Level Optimization {#sec-model-serving-nodelevel-optimization-3d9d}
 
 In the reference ResNet-50 service, the forward pass accounts for `{python} LatencyTableCalc.l_inf_ms_str` out of `{python} LatencyTableCalc.l_total_ms_str` end to end, and once a compiled engine shrinks that forward pass to `{python} LatencyBudgetCalc.tensorrt_inference_ms_str`, host preprocessing alone consumes `{python} LatencyBudgetCalc.tensorrt_preprocess_pct_str` of the remaining time. An isolated model benchmark hides those host-side costs: JPEG decoding on CPU cores, copies across the PCIe bus, and the driver work that launches each kernel.
@@ -4330,6 +4612,21 @@ Optimizing inference follows the request path from the outside in across four st
 :::
 
 Graph compilation, host resource isolation, CPU vectorization, and timeline profiling bring a serving node close to its physical limit once the replica is warmed up and running. That steady-state speed still leaves open what happens at the edges of a replica's lifecycle, when a container first starts or a new model version replaces an active one.
+
+::: {.quiz type="mcq" answer="C"}
+A timeline trace shows the GPU sitting idle while each request's input crosses PCIe. Which fix targets this stall?
+
+a. Capturing the whole kernel sequence as one CUDA Graph
+b. Quantizing the model weights from FP16 to INT8 format
+c. Pinned host buffers with asynchronous copies on another stream
+d. Binding inference worker threads to dedicated CPU cores
+
+::: {.answer}
+Page-locked buffers and asynchronous copies on their own stream let bus transit overlap kernels for earlier requests. CUDA Graph capture reduces launch overhead, a different trace signature.
+
+*Learning Objective*: Select the fix for an interconnect transfer stall.
+:::
+:::
 
 ## Model Loading and Versioning {#sec-model-serving-model-lifecycle-management-ff2e}
 
@@ -4635,6 +4932,73 @@ The serving-specific manifestation of skew is **preprocessing divergence**\index
 :::
 
 A replica that loads quickly, isolates co-located models, and computes the same features training used completes the lifecycle of a fixed-output service. Every workload so far, however, has treated a request as a single forward pass that returns one completed prediction, and shifting to *variable-length, streaming-output* generation reopens each tool developed so far, from the latency budget to the runtime.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MODEL LOADING AND VERSIONING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Model Loading and Versioning".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import BITS_PER_BYTE, GB, ms, second
+from mlsysim.fmt import check, fmt, fmt_memory, fmt_time
+
+class SelfCheckModelLifecycleManagement:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    model_size = 4 * GB  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    transfer = model_size / ModelSwapCalc.pcie_bw
+    deadline_ratio = (transfer / ModelSwapCalc.slo_deadline).to("").magnitude
+    bit_transfer = transfer * BITS_PER_BYTE
+    inverted_ms = (ModelSwapCalc.pcie_bw / model_size).to(1 / second).magnitude * ms
+    decimal_slip = transfer / 10
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(deadline_ratio > 1, "Transfer alone must miss the deadline.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    model_str = fmt_memory(model_size, unit=GB, precision=0)
+    transfer_s_str = fmt_time(transfer, second, precision=3)
+    transfer_ms_str = fmt_time(transfer, ms, precision=0)
+    deadline_ratio_str = fmt(deadline_ratio, precision=1)
+    bit_transfer_str = fmt_time(bit_transfer, ms, precision=0, commas=True)
+    inverted_str = fmt_time(inverted_ms, ms, precision=0)
+    decimal_slip_str = fmt_time(decimal_slip, ms, precision=1)
+```
+
+::: {.quiz type="order"}
+Order the cold-start operations a new ResNet-50 replica performs before its first live request:
+
+1. Allocate device arenas for activations
+2. Run synthetic warmup inferences
+3. Load weights from storage into device memory
+4. Compile the graph into device kernels
+
+::: {.answer}
+The correct order is: 3, 4, 1, 2. Weights reach the device, compilation fuses and tunes kernels, allocation reserves buffers for the compiled graph, and warmup triggers lazy initialization before traffic arrives.
+
+*Learning Objective*: Sequence the operations of a replica cold start.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+On-demand swapping moves a `{python} SelfCheckModelLifecycleManagement.model_str` model over PCIe Gen4 x16 at `{python} ModelSwapCalc.pcie_bw_gb_per_s_str`. What is the minimum transfer time, before deserialization or warmup?
+
+a. `{python} SelfCheckModelLifecycleManagement.inverted_str`
+b. `{python} SelfCheckModelLifecycleManagement.decimal_slip_str`
+c. `{python} SelfCheckModelLifecycleManagement.transfer_ms_str`
+d. `{python} SelfCheckModelLifecycleManagement.bit_transfer_str`
+
+::: {.answer}
+Transfer time is bytes over bandwidth: `{python} SelfCheckModelLifecycleManagement.model_str` ÷ `{python} ModelSwapCalc.pcie_bw_gb_per_s_str` = `{python} SelfCheckModelLifecycleManagement.transfer_s_str` = `{python} SelfCheckModelLifecycleManagement.transfer_ms_str`, already `{python} SelfCheckModelLifecycleManagement.deadline_ratio_str` times a `{python} ModelSwapCalc.slo_deadline_ms_str` deadline. Reading `{python} ModelSwapCalc.pcie_bw_gb_per_s_str` as gigabits gives `{python} SelfCheckModelLifecycleManagement.bit_transfer_str`.
+
+*Learning Objective*: Calculate model swap time over PCIe.
+:::
+:::
 
 ## LLM Serving {#sec-model-serving-llm-serving-b8bf}
 
@@ -5472,6 +5836,102 @@ LLM serving introduces constraints absent from traditional model serving.
 
 These per-token bounds describe one accelerator or single-node tensor-parallel group. Deciding how many accelerators a service needs, and what each generated token costs at fleet scale, requires carrying them, together with the fixed-output results of the earlier sections, into capacity planning and unit economics.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: LLM SERVING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "LLM Serving".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import GB
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_word
+
+class SelfCheckLlmServing:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    context = 4096  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    cache = context * KvBudget.kv_per_token
+    conversations = int((KvBudget.free8 / cache).to("").magnitude)
+    long_context = 2 * context
+    keys_only = 2 * conversations
+    double_counted_gqa = conversations * KvBudget.mha_ratio
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(
+        conversations == 2 * KvBudget.n_seq and long_context == KvBudget.context_tokens,
+        "Halving the chapter context must double the resident conversation count.",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    draft_word_str = fmt_word(SpeculativeDecoding.draft_tokens)
+    context_str = fmt_int(context)
+    token_bytes_str = fmt_int(KvBudget.kv_per_token.to("byte").magnitude)
+    cache_str = fmt_memory(cache, unit=GB, precision=3)
+    conversations_str = fmt_int(conversations)
+    long_context_count_str = fmt_int(KvBudget.n_seq)
+    keys_only_str = fmt_int(keys_only)
+    double_counted_gqa_str = fmt_int(double_counted_gqa)
+```
+
+::: {.quiz type="mcq" answer="D"}
+A chat reply begins within 100 ms but then streams slowly. Which metric captures the slow part?
+
+a. Time to first token (TTFT)
+b. Aggregate tokens per second across replicas
+c. Median end-to-end request latency
+d. Time per output token (TPOT)
+
+::: {.answer}
+TPOT averages the gaps between output tokens during decode, the reading-flow budget. TTFT covers queueing, prefill, and delivery up to the first token, which is already fast here.
+
+*Learning Objective*: Distinguish TTFT from TPOT in a chat scenario.
+:::
+:::
+
+::: {.quiz type="short"}
+Why does continuous batching waste less accelerator capacity than a batch held fixed until every sequence finishes?
+
+::: {.answer}
+Output lengths vary, so a fixed batch leaves finished sequences' slots idle while the longest one runs. Rescheduling at every decode step reclaims each freed slot for a waiting request. Check that you linked variable length to idle slots.
+
+*Learning Objective*: Explain how iteration-level scheduling reclaims idle slots.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Why can GPT-2 XL verify `{python} SelfCheckLlmServing.draft_word_str` draft tokens at batch one for about the cost of one decode step?
+
+a. The draft model's weights replace the target's weight read
+b. The target computes only the draft tokens it will accept
+c. Bandwidth-bound decode leaves arithmetic units idle for verification
+d. Verification skips the KV cache reads for the draft positions
+
+::: {.answer}
+Batch-one decode sits two orders of magnitude below the ridge point, so checking five positions still costs about one weight stream. The draft model adds its own small read; it does not replace the target's.
+
+*Learning Objective*: Explain why speculative verification is nearly free at batch one.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Llama 3 8B stores about 131 KB of KV cache per token, and `{python} KvBudget.free8_gb_str` remains after weights. About how many `{python} SelfCheckLlmServing.context_str`-token conversations fit?
+
+a. `{python} SelfCheckLlmServing.long_context_count_str`
+b. `{python} SelfCheckLlmServing.conversations_str`
+c. `{python} SelfCheckLlmServing.keys_only_str`
+d. `{python} SelfCheckLlmServing.double_counted_gqa_str`
+
+::: {.answer}
+Each conversation holds `{python} SelfCheckLlmServing.context_str` × `{python} SelfCheckLlmServing.token_bytes_str` B ≈ `{python} SelfCheckLlmServing.cache_str`, and `{python} KvBudget.free8_gb_str` ÷ `{python} SelfCheckLlmServing.cache_str` ≈ `{python} SelfCheckLlmServing.conversations_str`. Sixty-five is the count for `{python} KvBudget.context_tokens_str`-token conversations, so halving context doubles concurrency.
+
+*Learning Objective*: Calculate concurrent conversations from a KV cache budget.
+:::
+:::
+
 ## Economics and Planning {#sec-model-serving-economics-capacity-planning-3e7e}
 
 A team that has raised an H100's ResNet-50 throughput several-fold through batching still faces a fleet-level question, namely whether serving a `{python} CapacityPlanningCalc.cp_peak_qps_str` target within the same p99 latency SLO costs less on a few H100s or on several times as many lower-cost T4s. Serving infrastructure cost grows continuously with request volume [@zhang2019mark], while training cost follows a one-time dataset, model, and optimization budget. The bitter lesson sharpens this asymmetry. The methods that win are the ones that scale, so successive models grow larger, and while training pays for that scale once, serving pays for it on every request.
@@ -6053,6 +6513,69 @@ KV-cache capacity sets a second ceiling on request throughput. Little's law conv
 
 For large language models, memory capacity\index{Memory!capacity, LLM throughput}\index{KV cache!memory capacity} (the size of the unallocated VRAM dedicated to the KV cache) determines maximum concurrent residency, while prefill compute and decode bandwidth determine realized token throughput and cost under a specific traffic mix. Memory bandwidth\index{Memory bandwidth!LLM latency}\index{HBM!memory bandwidth} bounds low-batch decode latency; larger batches amortize parameter movement and shift the limit toward compute or KV-cache traffic. Physical constraints govern serving economics across the entire stack. Latency budgets partition into prefill and decode phases, queueing theory dictates batch sizing and capacity headroom, and memory bandwidth bounds decode throughput. Misinterpreting these interactions leads directly to the operational fallacies and pitfalls that follow.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: ECONOMICS AND PLANNING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Economics and Planning".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from math import ceil
+from mlsysim.fmt import check, fmt_int, fmt_usd
+
+class SelfCheckEconomicsCapacityPlanning:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    demand = 1000  # scenario assumption: quiz premise
+    cost = CostAnalysisCalc
+    h100_count = 1  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    t4_rate = cost.ca_t4_throughput_value.magnitude
+    fleet = ceil(demand / t4_rate)
+    capacity = fleet * t4_rate
+    smaller_capacity = (fleet - 1) * t4_rate
+    hourly = fleet * cost.ca_t4_cost_value.magnitude
+    undersized_hourly = (fleet - 1) * cost.ca_t4_cost_value.magnitude
+    match_h100 = ceil(cost.ca_h100_throughput_value.magnitude / t4_rate)
+    h100_hourly = h100_count * cost.ca_h100_cost_value.magnitude
+    matched_hourly = match_h100 * cost.ca_t4_cost_value.magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(h100_hourly == round(h100_hourly), "The displayed H100 price assumes whole dollars.")
+    check(fleet == 3 and hourly < h100_hourly, "Three T4s must cover demand for less than one H100.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    capacity_str = fmt_int(capacity)
+    smaller_capacity_str = fmt_int(smaller_capacity)
+    hourly_str = fmt_usd(hourly, precision=2)
+    demand_str = fmt_int(demand)
+    undersized_str = fmt_usd(undersized_hourly, precision=2)
+    h100_str = fmt_usd(h100_hourly, suffix=".00")
+    smaller_count_str = fmt_word(fleet - 1, capitalize=True)
+    fleet_count_str = fmt_word(fleet, capitalize=True)
+    h100_count_str = fmt_word(h100_count, capitalize=True)
+    matched_count_str = fmt_word(match_h100, capitalize=True)
+    matched_str = fmt_usd(matched_hourly, precision=2)
+```
+
+::: {.quiz type="mcq" answer="B"}
+A service sustains `{python} SelfCheckEconomicsCapacityPlanning.demand_str` images/s. A T4 costs `{python} CostAnalysisCalc.ca_t4_cost_usd_str`/h for `{python} CostAnalysisCalc.ca_t4_throughput_img_per_s_str`; an H100 costs `{python} CostAnalysisCalc.ca_h100_cost_usd_str`/h for `{python} CostAnalysisCalc.ca_h100_throughput_img_per_s_str`. Which fleet costs less per hour?
+
+a. `{python} SelfCheckEconomicsCapacityPlanning.smaller_count_str` T4s, at about `{python} SelfCheckEconomicsCapacityPlanning.undersized_str` per hour
+b. `{python} SelfCheckEconomicsCapacityPlanning.fleet_count_str` T4s, at about `{python} SelfCheckEconomicsCapacityPlanning.hourly_str` per hour
+c. `{python} SelfCheckEconomicsCapacityPlanning.h100_count_str` H100, at about `{python} SelfCheckEconomicsCapacityPlanning.h100_str` per hour
+d. `{python} SelfCheckEconomicsCapacityPlanning.matched_count_str` T4s, at about `{python} SelfCheckEconomicsCapacityPlanning.matched_str` per hour
+
+::: {.answer}
+Three T4s supply `{python} SelfCheckEconomicsCapacityPlanning.capacity_str` img/s for 3 × `{python} CostAnalysisCalc.ca_t4_cost_usd_str` = `{python} SelfCheckEconomicsCapacityPlanning.hourly_str` per hour, versus `{python} CostAnalysisCalc.ca_h100_cost_usd_str` for a mostly idle H100. Two T4s cost less but carry only `{python} SelfCheckEconomicsCapacityPlanning.smaller_capacity_str` img/s, below the load.
+
+*Learning Objective*: Select serving hardware from cost at the sustained load.
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-model-serving-fallacies-pitfalls-336b}
 
 Serving inverts training priorities in ways that violate intuitions from batch processing. The nonlinear relationship between utilization and latency, the hidden costs of preprocessing, and the silent failure modes of training-serving skew cause violated SLOs, wasted optimization effort, and accuracy degradation invisible to standard monitoring.
@@ -6445,6 +6968,83 @@ Engineers optimize steady-state latency\index{Cold start!bursty traffic impact} 
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import ms
+from mlsysim.fmt import check, fmt, fmt_percent, fmt_time
+
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    utilization = 0.8  # scenario assumption: quiz premise
+    eager = ResNetH100Profile.eager_b1
+    compiled = ResNetH100Profile.torchscript_b1
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    baseline = eager / (1 - utilization)
+    new_utilization = utilization * (compiled / eager).to("").magnitude
+    improved = compiled / (1 - new_utilization)
+    half_baseline = baseline / 2
+    unchanged_queue = baseline - eager + compiled
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(new_utilization < utilization and improved < half_baseline, "Reduced queuing must more than halve response time.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    initial_pct_str = fmt_percent(utilization, precision=0, style="prose")
+    utilization_str = fmt(utilization, precision=1)
+    eager_str = fmt(eager.to(ms).magnitude, precision=3)
+    compiled_str = fmt(compiled.to(ms).magnitude, precision=3)
+    baseline_str = fmt_time(baseline, ms, precision=1)
+    new_utilization_str = fmt(new_utilization, precision=3)
+    new_pct_str = fmt_percent(new_utilization, precision=1, style="prose")
+    improved_str = fmt_time(improved, ms, precision=1)
+    half_baseline_str = fmt_time(half_baseline, ms, precision=1)
+    unchanged_queue_str = fmt_time(unchanged_queue, ms, precision=1)
+```
+
+::: {.quiz type="mcq" answer="A"}
+At `{python} SelfCheckFallaciesPitfalls.initial_pct_str` utilization, `{python} SelfCheckFallaciesPitfalls.eager_str` ms service gives `{python} SelfCheckFallaciesPitfalls.baseline_str` mean time in system. If service drops to `{python} SelfCheckFallaciesPitfalls.compiled_str` ms at the same arrival rate, about what is the mean?
+
+a. `{python} SelfCheckFallaciesPitfalls.improved_str`
+b. `{python} SelfCheckFallaciesPitfalls.half_baseline_str`
+c. `{python} SelfCheckFallaciesPitfalls.unchanged_queue_str`
+d. `{python} SelfCheckFallaciesPitfalls.baseline_str`
+
+::: {.answer}
+Utilization falls to `{python} SelfCheckFallaciesPitfalls.utilization_str` × `{python} SelfCheckFallaciesPitfalls.compiled_str` / `{python} SelfCheckFallaciesPitfalls.eager_str` ≈ `{python} SelfCheckFallaciesPitfalls.new_pct_str`, so W = `{python} SelfCheckFallaciesPitfalls.compiled_str` / (1 − `{python} SelfCheckFallaciesPitfalls.new_utilization_str`) ≈ `{python} SelfCheckFallaciesPitfalls.improved_str`. Halving to `{python} SelfCheckFallaciesPitfalls.half_baseline_str` ignores that the faster model also drains the queue.
+
+*Learning Objective*: Analyze how a faster model shortens queueing delay.
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: A served model that loads the exact weights training validated will match its validation accuracy.
+
+::: {.answer}
+False. Serving preprocessing can differ from training, such as resize method, channel order, or normalization, so inputs shift silently while latency and error checks stay green.
+
+*Learning Objective*: Evaluate whether identical weights guarantee serving accuracy.
+:::
+:::
+
+::: {.quiz type="short"}
+An autoscaler counts a new replica as capacity the moment it launches. Why does this underestimate what a traffic spike needs?
+
+::: {.answer}
+A new replica serves nothing until weight loading, compilation, and warmup finish, so existing replicas absorb the spike alone meanwhile; warm pools close the gap and precompiled engines shorten it. Check that you linked startup delay to missing capacity.
+
+*Learning Objective*: Analyze why cold start delays usable capacity.
+:::
+:::
+
 ## Summary {#sec-model-serving-summary-9635}
 
 Training is judged by useful work completed; an online service is judged by whether requests meet their latency objective. Requests arrive at times no scheduler chose, and the SLO specifies what fraction must finish before the deadline. That serving inversion moves the target of optimization from the model to the whole request path and from full utilization to reserved headroom. On the chapter's ResNet-50 service, host preprocessing alone takes longer than the batch-one forward pass, and that forward pass spends most of its time on kernel launches rather than arithmetic.
@@ -6474,121 +7074,3 @@ This chapter evaluates the request path under a specified workload: latency with
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SELF-CHECK VALUES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: model_serving_quizzes.json (HTML self-checks).
-# │ Goal:    Keep quiz choices consistent with the worked examples.
-# │ Show:    Request costs, batching delays, cache capacity, and response times.
-# │ How:     Use chapter scenarios and solve the quiz variants at fixed load.
-# └─────────────────────────────────────────────────────────────────────────────
-from math import ceil
-from binder.tools.quizzes import emit_quiz
-from mlsysim import BITS_PER_BYTE, GB, ms, second
-from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_percent, fmt_time, fmt_usd, fmt_word
-
-class ModelServingQuiz:
-    '''Additional formats and scenarios for the serving self-checks.'''
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    arrivals = 4000  # scenario assumption: quiz premise
-    residence = 25 * ms  # scenario assumption: quiz premise
-    model_size = 4 * GB  # scenario assumption: quiz premise
-    context = 4096  # scenario assumption: quiz premise
-    demand = 1000  # scenario assumption: quiz premise
-    utilization = 0.8  # scenario assumption: quiz premise
-    path = LatencyBudgetCalc
-    batch = BatchThroughputCalc
-    tax = BatchingTax
-    cost = CostAnalysisCalc
-    eager = ResNetH100Profile.eager_b1
-    compiled = ResNetH100Profile.torchscript_b1
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    residence_s = residence.to(second).magnitude
-    concurrency = arrivals * residence_s
-    spare = 1 - TailLatencyMultiples.rho
-    followers = tax.batch_size - 1
-    first_wait = followers / tax.lambda_qps * second
-    mean_divisor = (first_wait / (tax.w_form_b32 * ms)).to("").magnitude
-    transfer = model_size / ModelSwapCalc.pcie_bw
-    deadline_ratio = (transfer / ModelSwapCalc.slo_deadline).to("").magnitude
-    bit_transfer = transfer * BITS_PER_BYTE
-    cache = context * KvBudget.kv_per_token
-    conversations = int((KvBudget.free8 / cache).to("").magnitude)
-    long_context = 2 * context
-    t4_rate = cost.ca_t4_throughput_value.magnitude
-    fleet = ceil(demand / t4_rate)
-    capacity = fleet * t4_rate
-    smaller_capacity = (fleet - 1) * t4_rate
-    hourly = fleet * cost.ca_t4_cost_value.magnitude
-    baseline = eager / (1 - utilization)
-    new_utilization = utilization * (compiled / eager).to("").magnitude
-    improved = compiled / (1 - new_utilization)
-    half_baseline = baseline / 2
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(first_wait > tax.w_form_b32 * ms, "The first arrival waits longer than the average.")
-    check(deadline_ratio > 1, "Transfer alone must miss the deadline.")
-    check(fleet == 3 and hourly < cost.ca_h100_cost_value.magnitude, "Three T4s must cover demand for less than one H100.")
-    check(new_utilization < utilization and improved < half_baseline, "Reduced queuing must more than halve response time.")
-    check(
-        conversations == 2 * KvBudget.n_seq and long_context == KvBudget.context_tokens,
-        "Halving the chapter context must double the resident conversation count.",
-    )
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    embedding_str = fmt_int(DlrmLatencyCalc.dlrm_embed_ms_value.to(ms).magnitude)
-    optimized_str = fmt_time(path.tensorrt_total_ms_value, ms, precision=1)
-    total_str = fmt(path.total_latency_ms_value.to(ms).magnitude, precision=1)
-    inference_str = fmt(path.resnet_inference_ms_value.to(ms).magnitude, precision=1)
-    optimized_inference_str = fmt(path.tensorrt_inference_ms_value.to(ms).magnitude, precision=2)
-    arrivals_str = fmt_int(arrivals)
-    residence_str = fmt_time(residence, ms, precision=0)
-    residence_s_str = fmt_time(residence, second, precision=3)
-    concurrency_str = fmt_int(concurrency)
-    spare_str = fmt(spare, precision=1)
-    mean_str = fmt(TailLatencyMultiples.mean_multiple, precision=1)
-    p99_str = fmt(TailLatencyMultiples.p99_multiple, precision=1)
-    gain_str = fmt_int(round(batch.throughput_ratio_value))
-    fixed_str = fmt_percent(round(batch.fixed_share_value[0], 2), precision=0, style="prose")
-    batch_str = fmt_int(batch.batch_sizes[-1])
-    trigger_str = fmt_int(tax.batch_size)
-    followers_str = fmt_int(followers)
-    divisor_str = fmt_int(round(mean_divisor))
-    rate_str = fmt_int(tax.lambda_qps)
-    first_wait_str = fmt_time(first_wait, ms, precision=0)
-    int8_gain_str = fmt(PrecisionTradeoffCalc.pt_int8_b1_speedup_value, precision=1)
-    model_str = fmt_memory(model_size, unit=GB, precision=0)
-    transfer_s_str = fmt_time(transfer, second, precision=3)
-    transfer_ms_str = fmt_time(transfer, ms, precision=0)
-    deadline_ratio_str = fmt(deadline_ratio, precision=1)
-    bit_transfer_str = fmt_time(bit_transfer, ms, precision=0, commas=True)
-    draft_word_str = fmt_word(SpeculativeDecoding.draft_tokens)
-    context_str = fmt_int(context)
-    token_bytes_str = fmt_int(KvBudget.kv_per_token.to("byte").magnitude)
-    cache_str = fmt_memory(cache, unit=GB, precision=3)
-    conversations_str = fmt_int(conversations)
-    capacity_str = fmt_int(capacity)
-    smaller_capacity_str = fmt_int(smaller_capacity)
-    hourly_str = fmt_usd(hourly, precision=2)
-    demand_str = fmt_int(demand)
-    initial_pct_str = fmt_percent(utilization, precision=0, style="prose")
-    utilization_str = fmt(utilization, precision=1)
-    eager_str = fmt(eager.to(ms).magnitude, precision=3)
-    compiled_str = fmt(compiled.to(ms).magnitude, precision=3)
-    baseline_str = fmt_time(baseline, ms, precision=1)
-    new_utilization_str = fmt(new_utilization, precision=3)
-    new_pct_str = fmt_percent(new_utilization, precision=1, style="prose")
-    improved_str = fmt_time(improved, ms, precision=1)
-    half_baseline_str = fmt_time(half_baseline, ms, precision=1)
-
-emit_quiz("vol1/13_model_serving/model_serving_quizzes.json", globals())
-```
-
-::: { .quiz-end }
-:::

@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "binder" / "cli" / "checks"))
 from notation_strict import (  # noqa: E402
     Registry, RegistryEntry, apply_assignments, extract_fmt_math, extract_math,
-    extract_quiz_math, judge, verify_rendering,
+    judge, verify_rendering,
 )
 
 BUILTINS = {"frac", "sum", "prod", "log", "cdot", "times", "left", "right", "sqrt", "le", "approx",
@@ -159,12 +159,11 @@ def test_caption_attribute_backslashes_are_unescaped():
     spans = extract_math('::: {#fig-a fig-cap="Shift $\\\\Delta x$ here."}\n:::\n')
     assert [s.text for s in spans if s.source == "caption"] == ["\\Delta x"]
 
-def test_fmt_math_and_quiz():
+def test_fmt_math():
     cell = 'x = fmt_math(r"\\alpha + N")\ny = fmt_math(f"{a} \\\\cdot \\\\beta")\n'
     assert [s.text for s in extract_fmt_math(cell)] == ["\\alpha + N", "1 \\cdot \\beta"]
     nested = 'z = fmt_math(f"2^{{-{alpha:.3f}}} \\\\approx {x}")'
     assert [s.text for s in extract_fmt_math(nested)] == ["2^{-1} \\approx 1"]
-    assert [s.text for s in extract_quiz_math('{"q": "Find $p$ when $N=4$"}')] == ["p", "N=4"]
 
 
 # --- rendering check (needs node + katex) ------------------------------------

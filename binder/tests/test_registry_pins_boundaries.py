@@ -138,7 +138,7 @@ def test_quote_moved_to_another_record_fails():
 
 def test_track_pin_without_record_fails_and_other_json_is_exempt():
     assert "need record" in _problem(ROWS, record=None, field=None)
-    assert _problem(ROWS, record=None, field=None, file="books/vol1/x/x_quizzes.json") is None
+    assert _problem(ROWS, record=None, field=None, file="books/vol1/x/x.json") is None
 
 
 def test_non_canonical_track_path_is_rejected(monkeypatch):
@@ -1058,7 +1058,7 @@ def test_entity_padding_keeps_offsets():
 
 # 2026-12-18: pins live beside the content they check, never under binder/.
 @pytest.mark.parametrize("rel,home", [
-    ("books/vol1/13_model_serving/model_serving_quizzes.json", "books/vol1/13_model_serving/model_serving_pins.yml"),
+    ("books/vol1/13_model_serving/images/svg/x.svg", "books/vol1/13_model_serving/model_serving_pins.yml"),
     ("books/vol4/07_evaluation/images/svg/x.svg", "books/vol4/07_evaluation/evaluation_pins.yml"),
     ("books/vol2/backmatter/glossary/glossary.qmd", "books/vol2/backmatter/backmatter_pins.yml"),
     ("mlsysim/mlsysim/core/provenance_catalog.py", "mlsysim/mlsysim_pins.yml"),
@@ -1073,7 +1073,7 @@ def test_pins_live_beside_their_content():
     files = rp.pin_files()
     assert files and not any("binder" in f.relative_to(rp.REPO_ROOT).parts for f in files)
     assert rp.misplaced(rp.load_pins()) == []
-    stray = {"id": "X", "file": "books/vol1/13_model_serving/model_serving_quizzes.json",
+    stray = {"id": "X", "file": "books/vol1/13_model_serving/images/svg/x.svg",
              "_home": "books/vol1/01_introduction/introduction_pins.yml"}
     assert rp.misplaced([stray])
 

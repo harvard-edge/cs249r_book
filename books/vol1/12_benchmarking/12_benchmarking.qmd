@@ -1,6 +1,5 @@
 ---
 number-offset: [11]
-quiz: benchmarking_quizzes.json
 concepts: benchmarking_concepts.yml
 engine: jupyter
 notation-local: [\AchievedKernelBandwidth, \ActiveInferencePower, \BaselineOnlyCorrectCount, \CalibrationBinCount, \CalibrationBinIndex, \CalibrationTemperature, \CompressedOnlyCorrectCount, \EstimatedAccuracy, \EvaluationSampleCount, \InferenceDutyCycle, \InferenceEnergy, \KernelExecutionTime, \McnemarTestStatistic, \MeasurementWindowEnd, \MeasurementWindowStart, \ProcessedSampleCount, \RepeatedRunCount, \RepeatedRunMean, \RepeatedRunStandardDeviation, \StandbyPower]
@@ -310,6 +309,60 @@ The chapter builds the measurement before it applies it (@tbl-benchmarking-chapt
 Knowing *what* to measure is only half of the problem. Measuring incorrectly, with the wrong workload, a biased baseline, or an uncontrolled variable, produces numbers that look precise and mislead the decision they inform. The history of computing benchmarks[^fn-benchmark-etymology-surveying] is full of technically sound metrics applied with flawed methodology, from compiler-gamed Whetstone scores to throughput claims that predict nothing about sustained workloads (@sec-benchmarking-historical-context-7350). The defense is construction. A benchmark must be built so that it measures what its claim says, and that construction is where the chapter begins.
 
 [^fn-benchmark-etymology-surveying]: **Benchmark**\index{Benchmark!etymology}: From surveying, where a "bench mark" was a horizontal cut in stone serving as a fixed elevation reference. The term entered computing in the 1970s to describe standardized comparison points, and the surveying metaphor carries a systems lesson. Just as an elevation measurement is meaningless without a calibrated reference, an ML throughput number is meaningless without controlled workloads, thermal state, and precision settings.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE BENCHMARK–PRODUCTION GAP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Benchmark–Production Gap".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_int, fmt_math
+
+class SelfCheckMachineLearningBenchmarking:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    training = ResNet50H100Sustained
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    mfu_percent = training.mfu * 100
+    achieved = training.achieved.to("TFLOP/s").magnitude
+    peak = training.peak.to("TFLOP/s").magnitude
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    achieved_str = fmt_int(achieved)
+    peak_str = fmt_int(peak)
+    mfu_percent_str = fmt(mfu_percent, precision=1)
+    mfu_str = fmt(training.mfu, precision=3)
+    model_flop_utilization_math = fmt_math(rf"{achieved_str} / {peak_str} \approx {mfu_str}")
+```
+
+::: {.quiz type="mcq" answer="D"}
+A team tunes its model until it tops a leaderboard, then finds it performs poorly in production. Which principle names this failure?
+
+a. Amdahl's law
+b. The memory wall
+c. The iron law of ML systems
+d. Goodhart's Law
+
+::: {.answer}
+Goodhart's Law says a measure made a target stops measuring well, so tuning for a ranking degrades deployment properties the benchmark does not score. Amdahl's law explains diluted component speedups, not a metric win that fails in production.
+
+*Learning Objective*: Identify Goodhart's Law behind benchmark-tuned deployment failures.
+:::
+:::
+
+::: {.quiz type="fill"}
+An H100 peaks at `{python} ResNet50H100Sustained.peak_tflop_per_s_str` dense FP16, and ResNet-50 training sustains about `{python} ResNet50H100Sustained.achieved_tflop_per_s_str` of model arithmetic. Its model FLOPs utilization, to one decimal place, is ____ percent.
+
+::: {.answer}
+`{python} SelfCheckMachineLearningBenchmarking.mfu_percent_str`\. Model FLOPs utilization is achieved model FLOP/s over peak: `{python} SelfCheckMachineLearningBenchmarking.model_flop_utilization_math`. Slow kernels, memory traffic, and waits for input or synchronization absorb the rest.
+
+*Learning Objective*: Calculate model FLOPs utilization from sustained and peak rates.
+:::
+:::
 
 ## Benchmark Carpentry {#sec-benchmarking-benchmark-components-97cc}
 
@@ -674,7 +727,7 @@ class H100TdpClaim:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     vendor_claim_ips = 10_000
     spec_batch_size = 32
-    spec_top1_pct = 76
+    spec_top1_pct = round(float(Literature.Benchmarks.ResNet50ImageNetTop1) * 100)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # No derived values: the outputs format the scenario inputs and the
@@ -1061,6 +1114,31 @@ Three practices distinguish rigorous benchmarks from misleading ones:
 :::
 
 A benchmark that passes those checks has still made a second choice, often implicitly. It decides how much of the system it measures. A single kernel, the whole model, and the request path around the model each answer a different question, and each fails in a different way.
+
+::: {.quiz type="mcq" answer="D"}
+A harness times an inference call with a host timer but no device synchronization. What does the measured interval mostly capture?
+
+a. Full device execution plus host-to-device data transfers
+b. Warm-up cost from JIT compilation and memory allocation
+c. Queueing delay from other requests arriving during the call
+d. Host enqueue time before the accelerator finishes the work
+
+::: {.answer}
+The runtime enqueues work on a stream and returns to the CPU in microseconds, so an unsynchronized timer stops before the device finishes. Full device execution is what a synchronization barrier or device events would capture.
+
+*Learning Objective*: Explain why asynchronous dispatch requires synchronized timing.
+:::
+:::
+
+::: {.quiz type="short"}
+During a 500 ms server pause, a closed-loop client sends nothing. Explain why its p99 latency understates what independent users would experience.
+
+::: {.answer}
+A closed-loop client waits for each response, so it sends nothing during the stall. Independent users keep arriving and queue behind the pause, inflating many latencies. Check that you linked the missing arrivals to missing queue delay.
+
+*Learning Objective*: Explain how coordinated omission hides queueing delay.
+:::
+:::
 
 ## Benchmarking Granularity {#sec-benchmarking-benchmarking-granularity-3855}
 
@@ -1564,6 +1642,91 @@ This trade-off maps directly onto the D·A·M taxonomy. Micro-benchmarks assess 
 
 Carpentry and granularity let one team build a trustworthy measurement. Comparing that measurement with another team's, or with a vendor's, requires that both were built the same way, and that agreement is what standardized benchmark suites provide.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: BENCHMARKING GRANULARITY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Benchmarking Granularity".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckBenchmarkingGranularity:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    training = ResNet50H100Sustained
+    pipeline = AmdahlBenchmarkCalc
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    wrong_stage_speedup = pipeline.bench_total_ms / (pipeline.bench_inference_ms + pipeline.bench_preprocess_ms / pipeline.bench_inf_speedup)
+    measured = training.measured_rate.to("count/s").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(pipeline.amdahl_ceiling > pipeline.bench_e2e_improvement, "Finite acceleration must fall short of the ceiling.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    measured_str = fmt_int(measured)
+    gap_str = MarkdownStr(f"{ResNet50RooflineCheck.gap:.1f}")
+    pipeline_total_str = fmt_int(pipeline.bench_total_ms)
+    preprocess_str = fmt_int(pipeline.bench_preprocess_ms)
+    inference_str = fmt_int(pipeline.bench_inference_ms)
+    inference_speedup_str = fmt_int(pipeline.bench_inf_speedup)
+    optimized_total_str = fmt_int(pipeline.bench_opt_total_ms)
+    pipeline_speedup_str = fmt(pipeline.bench_e2e_improvement, precision=1)
+    ceiling_str = fmt(pipeline.amdahl_ceiling, precision=2)
+    wrong_stage_math = fmt_math(rf"{fmt(wrong_stage_speedup, precision=2)}\times")
+    end_to_end_math = fmt_math(rf"{pipeline_speedup_str}\times")
+    pipeline_speedup_math = fmt_math(
+        rf"{pipeline_total_str} / ({preprocess_str} + {inference_str}/{inference_speedup_str}) = {pipeline_total_str}/{optimized_total_str} = {pipeline_speedup_str}\times"
+    )
+    speedup_ceiling_math = fmt_math(rf"{ceiling_str}\times")
+    preprocessing_speedup_limit_math = fmt_math(rf"{pipeline_total_str}/{preprocess_str}")
+    inference_speedup_math = fmt_math(rf"{inference_speedup_str}\times")
+    roofline_performance_gap_math = fmt_math(rf"{gap_str}\times")
+```
+
+::: {.quiz type="mcq" answer="A"}
+A fused kernel runs $3\times$ faster in a micro-benchmark. Which benchmark shows whether users get faster responses?
+
+a. An end-to-end benchmark timing the full request path
+b. A micro-benchmark of the fused kernel with warm caches
+c. A macro-benchmark of the full model on a pre-staged tensor
+d. A roofline plot placing the kernel against the ridge point
+
+::: {.answer}
+Only the end-to-end boundary includes preprocessing, queueing, and transfers, the untouched stages that dilute a kernel speedup. A macro-benchmark starting from a pre-staged tensor never sees the host stages users wait on.
+
+*Learning Objective*: Select the benchmark granularity that answers a user-latency question.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A request spends 8 ms in preprocessing and 10 ms in model inference. If inference becomes $5\times$ faster, what end-to-end speedup results?
+
+a. About `{python} SelfCheckBenchmarkingGranularity.wrong_stage_math`
+b. About `{python} SelfCheckBenchmarkingGranularity.end_to_end_math`
+c. About `{python} SelfCheckBenchmarkingGranularity.speedup_ceiling_math`
+d. About `{python} SelfCheckBenchmarkingGranularity.inference_speedup_math`
+
+::: {.answer}
+Only inference shrinks: `{python} SelfCheckBenchmarkingGranularity.pipeline_speedup_math`. The `{python} SelfCheckBenchmarkingGranularity.speedup_ceiling_math` figure is the ceiling with infinitely fast inference, `{python} SelfCheckBenchmarkingGranularity.preprocessing_speedup_limit_math`, not the result of a `{python} SelfCheckBenchmarkingGranularity.inference_speedup_math` gain.
+
+*Learning Objective*: Calculate end-to-end speedup when only the model stage accelerates.
+:::
+:::
+
+::: {.quiz type="short"}
+The roofline caps ResNet-50 training near `{python} ResNet50RooflineCheck.predicted_ips_str` per H100, yet MLPerf measures about `{python} SelfCheckBenchmarkingGranularity.measured_str`. Why does this `{python} SelfCheckBenchmarkingGranularity.roofline_performance_gap_math` gap not yet justify a specific fix?
+
+::: {.answer}
+The gap shows time is lost, not where: slow kernels, memory-bound layers, input waits, or synchronization could each cause it. A step trace must attribute the loss first. Check that you separated detecting the gap from attributing it.
+
+*Learning Objective*: Analyze what a roofline-versus-measured gap does and does not show.
+:::
+:::
+
 ## Benchmark Suites {#sec-benchmarking-system-benchmarking-suites-e946}
 
 Without that shared measurement protocol, a team evaluating five candidate system-on-chip (SoC) designs for the camera trap's next board faces incompatible claims. Vendor A reports 8 TOPS (trillion operations per second) at INT8; Vendor B reports 15 TOPS at INT4; Vendor C reports inference latency on a proprietary model; Vendor D cites MLPerf scores from two generations ago; Vendor E provides only peak throughput at maximum batch size. None of these figures can be directly compared because each vendor isolates a favorable metric under idiosyncratic conditions, obscuring true operating trade-offs. Standardized benchmark suites resolve this fragmentation by enforcing uniform measurement harnesses and evaluation rules across every submission.
@@ -1955,6 +2118,31 @@ Offline\index{Offline scenario!maximum throughput mode} provides all inputs upfr
 ```
 
 Community standards fix the workload, the divisions, and the arrival pattern. The training and inference sections apply those rules to the chapter's lighthouse workloads, beginning with the one that consumes the most arithmetic per result: training ResNet-50 to its quality target.
+
+::: {.quiz type="mcq" answer="A"}
+Two MLPerf closed-division training submissions differ in time-to-train. What can that difference be attributed to?
+
+a. Differences in the hardware and software each team ran
+b. Differences in the model architecture each team designed
+c. Differences in the training data each team curated
+d. Differences in the quality target each team accepted
+
+::: {.answer}
+The closed division requires the reference model and the same quality target, so remaining differences belong to the system. Architecture changes belong to the open division, which compares whole solutions rather than machines.
+
+*Learning Objective*: Explain what MLPerf's closed division holds fixed and why.
+:::
+:::
+
+::: {.quiz type="short"}
+One accelerator reports far higher throughput in MLPerf Offline than queries per second in Server. Explain the difference.
+
+::: {.answer}
+Offline supplies all inputs up front, so batches fill completely. Server queries arrive randomly and must meet a tail-latency bound, so the system often dispatches batches before they fill. Check that you tied the gap to arrival pattern.
+
+*Learning Objective*: Explain why Offline and Server scenarios yield different throughput.
+:::
+:::
 
 ## Training Benchmarks {#sec-benchmarking-training-benchmarks-96da}
 
@@ -2538,6 +2726,57 @@ The first half of the chapter built the measurement and applied it to training. 
 - [ ] Explain what MLPerf's closed division holds fixed and what its open division compares instead.
 - [ ] Compute strong-scaling efficiency for a run that takes `{python} ScalingEfficiencyCalc.t1_hours_str` on one accelerator and `{python} ScalingEfficiencyCalc.tn_hours_str` on `{python} ScalingEfficiencyCalc.n_gpus_str`, and explain why the two elapsed times alone do not attribute the loss.
 
+:::
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: TRAINING BENCHMARKS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Training Benchmarks".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_int, fmt_math
+
+class SelfCheckTrainingBenchmarks:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    scaling = ScalingEfficiencyCalc
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    base_devices_str = fmt_int(scaling._scaling.base_devices)
+    scaled_hours_str = fmt_int(scaling.tn_hours)
+    efficiency_percent_str = fmt_int(scaling.efficiency_pct)
+    efficiency_str = fmt(scaling._scaling.efficiency, precision=2)
+    scaling_efficiency_math = fmt_math(
+        rf"\Time({base_devices_str})/(\AcceleratorCount \cdot \Time(\AcceleratorCount)) = {ScalingEfficiencyCalc.t1_raw_str}/({ScalingEfficiencyCalc.n_gpus_value_str} \cdot {scaled_hours_str}) = {efficiency_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="C"}
+A cluster doubles images per second by enlarging the batch, but now needs twice as many epochs to reach the target. What happens to time-to-accuracy?
+
+a. It halves, since each epoch runs twice as fast
+b. It doubles, since twice as many epochs are needed
+c. It stays the same, since the two changes cancel
+d. It quadruples, since the two changes compound
+
+::: {.answer}
+Each epoch takes half the time but twice as many are needed, so wall-clock time to the target is unchanged. Halving assumes throughput alone sets training time, which is why MLPerf scores time to quality.
+
+*Learning Objective*: Apply time-to-accuracy to judge a throughput gain.
+:::
+:::
+
+::: {.quiz type="fill"}
+A run takes 24 hours on one accelerator and 4 hours on 8 accelerators. Its strong-scaling efficiency is ____ percent.
+
+::: {.answer}
+`{python} SelfCheckTrainingBenchmarks.efficiency_percent_str`\. Efficiency is `{python} SelfCheckTrainingBenchmarks.scaling_efficiency_math`. Ideal scaling would finish in `{python} ScalingEfficiencyCalc.ideal_hours_str`; the timings alone do not say where the rest went.
+
+*Learning Objective*: Calculate strong-scaling efficiency from two run times.
+:::
 :::
 
 ## Inference Benchmarks {#sec-benchmarking-inference-benchmarks-2c1f}
@@ -3234,6 +3473,84 @@ Once a candidate passes the quality and capacity checks, varying offered load te
 
 The board now has a latency, a throughput, and a memory footprint, but its energy figure covers only the accelerator's active interval. Whether a battery-powered device lasts in the field depends on the energy it spends over its whole operating cycle, idle time included, and measuring that requires its own boundaries and windows.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: INFERENCE BENCHMARKS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Inference Benchmarks".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckInferenceBenchmarks:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    distractor_speedup = 8.3  # distractor: no calculation behind it
+    board = MobileNetLighthouseSetup._board
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    host_ms = board.host_int8_latency.to("ms").magnitude
+    accelerator_ms = board.accelerator_latency.to("ms").magnitude
+    unmatched_speedup = (board.host_fp32_latency / board.accelerator_latency).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(unmatched_speedup > board.isolated_speedup, "Using FP32 as the baseline must overstate acceleration.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    host_ms_str = fmt_int(host_ms)
+    accelerator_ms_str = fmt_int(accelerator_ms)
+    isolated_speedup_str = fmt(board.isolated_speedup, precision=1)
+    unmatched_speedup_str = fmt_int(unmatched_speedup)
+    quantization_str = fmt(board.int8_speedup, precision=1)
+    accelerator_gain_math = fmt_math(rf"{isolated_speedup_str}\times")
+    distractor_gain_math = fmt_math(rf"{fmt(distractor_speedup, precision=1)}\times")
+    isolated_accelerator_speedup_math = fmt_math(rf"{host_ms_str} / {accelerator_ms_str} = {isolated_speedup_str}\times")
+    unmatched_baseline_speedup_math = fmt_math(rf"{unmatched_speedup_str}\times")
+    quantization_speedup_math = fmt_math(rf"{quantization_str}\times")
+```
+
+::: {.quiz type="mcq" answer="B"}
+A service's SLO requires p99 latency of 100 ms. Its benchmark reports only a 40 ms mean. What must it also report to judge compliance?
+
+a. The p50 latency under the stated offered load
+b. The p99 latency under the stated offered load
+c. The p99 latency of one request on an idle system
+d. The peak throughput at the largest batch that fits
+
+::: {.answer}
+An SLO is judged on the statistic it names, under the load the service faces, and a 40 ms mean can hide a slow tail. One request on an idle system never meets the queueing that creates that tail.
+
+*Learning Objective*: Explain why a p99 SLO needs a percentile under stated load.
+:::
+:::
+
+::: {.quiz type="short"}
+A chat model streams text quickly once it starts, but users wait several seconds before any text appears. Explain which token-latency metric captures this delay.
+
+::: {.answer}
+Time to first token, the interval from arrival to the first output token. Prefill of the whole prompt dominates it, so fast decode does not shorten it. Check that you distinguished it from time per output token.
+
+*Learning Objective*: Identify which token-latency metric captures initial responsiveness.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+On the edge board, MobileNetV2 takes 50 ms at FP32 and 15 ms at INT8 on the host, and 2 ms on the INT8 accelerator. What speedup belongs to the accelerator?
+
+a. About `{python} SelfCheckInferenceBenchmarks.quantization_speedup_math`
+b. About `{python} SelfCheckInferenceBenchmarks.accelerator_gain_math`
+c. About `{python} SelfCheckInferenceBenchmarks.distractor_gain_math`
+d. About `{python} SelfCheckInferenceBenchmarks.unmatched_baseline_speedup_math`
+
+::: {.answer}
+The matched baseline is INT8 on the host, so `{python} SelfCheckInferenceBenchmarks.isolated_accelerator_speedup_math`. Dividing FP32 host time by accelerator time gives `{python} SelfCheckInferenceBenchmarks.unmatched_baseline_speedup_math`, crediting the silicon with the `{python} SelfCheckInferenceBenchmarks.quantization_speedup_math` that quantization already delivered.
+
+*Learning Objective*: Calculate an accelerator speedup against a matched-precision baseline.
+:::
+:::
+
 ## Power and Energy Measurement {#sec-benchmarking-power-measurement-techniques-bcc2}
 
 ```{python}
@@ -3891,6 +4208,67 @@ Mature vision workloads achieve the largest cumulative efficiency multiples over
 
 Timing protocols and power instrumentation provide the raw data for benchmarking. Raw data alone, however, does not guarantee sound conclusions. Converting measurements into meaningful comparisons requires understanding the systematic sources of error, bias, and misalignment that can make even carefully collected benchmark numbers misleading.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: POWER AND ENERGY MEASUREMENT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Power and Energy Measurement".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_int, fmt_math
+
+class SelfCheckPowerMeasurementTechniques:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    spotter = KwsDutyCycle
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    active_mw = spotter.active_power.to("mW").magnitude
+    idle_mw = spotter.idle_power.to("mW").magnitude
+    idle_fraction = 1 - spotter.duty
+    active_contribution = spotter.duty * active_mw
+    idle_contribution = idle_fraction * idle_mw
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    duty_str = fmt(spotter.duty, precision=4)
+    idle_fraction_str = fmt(idle_fraction, precision=4)
+    active_mw_value_str = fmt_int(active_mw)
+    idle_mw_str = fmt_int(idle_mw)
+    average_mw_value_str = fmt(spotter.p_avg.magnitude, precision=1)
+    active_contribution_str = fmt(active_contribution, precision=1)
+    idle_contribution_str = fmt(idle_contribution, precision=1)
+    average_power_math = fmt_math(
+        rf"{duty_str} \cdot {active_mw_value_str} + {idle_fraction_str} \cdot {idle_mw_str} \approx {active_contribution_str} + {idle_contribution_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="A"}
+Why can a datasheet TOPS/W figure overstate the efficiency a chip delivers under sustained inference?
+
+a. Operations and watts can be quoted at different operating points
+b. Power spans `{python} PowerRanges.orders_word_str` orders of magnitude across deployment tiers
+c. INT8 multiply-accumulates use far less energy than FP32 ones
+d. Energy per inference equals average power times inference latency
+
+::: {.answer}
+A vendor can quote operations at the throughput-maximizing batch and watts at a near-idle point, a state never held under load. INT8 savings are real but do not explain a ratio built from two different operating points.
+
+*Learning Objective*: Explain how TOPS/W can overstate sustained efficiency.
+:::
+:::
+
+::: {.quiz type="fill"}
+A keyword spotter runs inference `{python} KwsDutyCycle.duty_pct_str` of the time at `{python} SelfCheckPowerMeasurementTechniques.active_mw_value_str` mW and idles at `{python} KwsDutyCycle.idle_power_mw_str` otherwise. To one decimal place, its average power is ____ mW.
+
+::: {.answer}
+`{python} SelfCheckPowerMeasurementTechniques.average_mw_value_str`\. Average power is `{python} SelfCheckPowerMeasurementTechniques.average_power_math` mW. Idle draw is about `{python} KwsDutyCycle.idle_share_pct_str` of it, so per-inference energy misses most battery drain.
+
+*Learning Objective*: Calculate duty-cycle average power and identify the dominant term.
+:::
+:::
+
 ## Benchmarking Best Practices {#sec-benchmarking-benchmarking-limitations-best-practices-9d65}
 
 An inference stack that passes a steady-state MLPerf run in the lab can still miss its latency target when production traffic arrives in correlated bursts, and a two-point leaderboard gain can sit entirely inside test-set sampling noise. Each measurement protocol relies on simplifying assumptions that diverge from production reality.
@@ -4498,6 +4876,31 @@ Managing benchmark evolution introduces a direct trade-off between longitudinal 
 
 Even the most rigorous system benchmarks validate only one dimension of deployment readiness. Achieving record throughput and energy efficiency on an MLPerf workload confirms that the hardware and runtime stack can deliver high computational efficiency. It cannot determine whether the deployed model generalizes to real-world distributions or whether the underlying dataset represents the operational population. In the D·A·M taxonomy, hardware throughput (Machine) is a necessary foundation, but algorithmic fidelity (Algorithm) and dataset integrity (Data) must hold simultaneously. Validation therefore continues with the model and the data.
 
+::: {.quiz type="mcq" answer="C"}
+A candidate must cut mean latency by at least 0.5 ms to justify adoption. Which 95 percent interval for the reduction supports adopting it?
+
+a. −0.3 ms to +1.1 ms
+b. +0.2 ms to +0.4 ms
+c. +0.6 ms to +1.2 ms
+d. +0.4 ms to +1.2 ms
+
+::: {.answer}
+Adoption needs the whole interval above the 0.5 ms minimum useful reduction. The +0.4 to +1.2 ms interval supports some reduction, but its lower end falls below the threshold, so the gain may not justify adoption.
+
+*Learning Objective*: Apply a prespecified minimum effect to a confidence interval.
+:::
+:::
+
+::: {.quiz type="short"}
+A baseline scores 95 percent and a compressed model 94 percent on the same 1,000 images. Why can these two scores alone not settle whether accuracy regressed?
+
+::: {.answer}
+On a shared test set the evidence is the paired disagreements. The scores fix the net gap at `{python} McNemarThreshold.error_gap_str` images but not how many images exactly one model gets right, which McNemar's test needs. Check that you named the disagreement count.
+
+*Learning Objective*: Explain why paired per-image outcomes decide an accuracy comparison.
+:::
+:::
+
 ## Model and Data Evaluation {#sec-benchmarking-model-data-benchmarking-e0ca}
 
 A compressed model running on accelerated hardware, such as the camera trap's INT8 MobileNetV2, can still fail if it was trained on unrepresentative data. The optimization pipeline from Part III also included model compression and data selection, each requiring its own validation. The other two benchmarking dimensions named at the start of the chapter address this gap: model benchmarks verify that compression preserved accuracy and essential model properties, while data benchmarks verify that training data enables robust generalization.
@@ -4758,8 +5161,8 @@ class CompressionModelSpecs:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _mobilenet_m = Models.Vision.MobileNetV2.parameters.to(Mparam).magnitude
     _resnet50_m = Models.Vision.ResNet50.parameters.to(Mparam).magnitude
-    _mobilenet_top1 = 72
-    _resnet50_top1 = 76
+    _mobilenet_top1 = 72  # @sandler2018, Table 4
+    _resnet50_top1 = round(float(Literature.Benchmarks.ResNet50ImageNetTop1) * 100)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _param_ratio = _resnet50_m / _mobilenet_m
@@ -5296,6 +5699,81 @@ The second half of the chapter moved from timing to energy, statistical validity
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MODEL AND DATA EVALUATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Model and Data Evaluation".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_math
+
+class SelfCheckModelDataBenchmarking:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    accuracy = VerificationGapCalc.measured_accuracy
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    half_width = VerificationGapCalc.half_width_small * 100
+    lower_bound = VerificationGapCalc.lower_small * 100
+    point_estimate = accuracy * 100
+    subtract_full_width = point_estimate - 2 * half_width
+    upper_bound = point_estimate + half_width
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(subtract_full_width < lower_bound < point_estimate < upper_bound, "The interval must bracket the estimate.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    half_width_str = fmt(half_width, precision=1)
+    lower_bound_str = fmt(lower_bound, precision=1)
+    full_width_error_str = fmt(subtract_full_width, precision=1)
+    estimate_str = MarkdownStr(f"{point_estimate:.1f}")
+    upper_bound_str = fmt(upper_bound, precision=1)
+    accuracy_lower_bound_math = fmt_math(rf"{fmt_int(point_estimate)} - {half_width_str} = {lower_bound_str}")
+```
+
+::: {.quiz type="mcq" answer="C"}
+Why can INT8 quantization leave top-1 accuracy nearly unchanged while worsening calibration?
+
+a. Edge-case slices can lose accuracy while aggregate accuracy holds
+b. Temperature scaling can restore calibration without changing the top class
+c. Top-1 depends on the largest logit; confidence on logit gaps
+d. Calibration error depends on the binning scheme and sample size
+
+::: {.answer}
+Rounding and clipping can keep the winning class while stretching or shifting the gaps between logits, which set softmax confidence. Temperature scaling can improve calibration afterward; it does not explain why quantization moved confidence.
+
+*Learning Objective*: Explain how quantization can keep top-1 accuracy yet degrade calibration.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A release gate needs 95 percent accuracy. A model scores 96 percent on 1,000 i.i.d. examples, with a 95 percent interval half-width of `{python} SelfCheckModelDataBenchmarking.half_width_str` points. Which number should the gate compare with 95 percent?
+
+a. About `{python} SelfCheckModelDataBenchmarking.full_width_error_str` percent
+b. About `{python} SelfCheckModelDataBenchmarking.lower_bound_str` percent
+c. About `{python} SelfCheckModelDataBenchmarking.estimate_str` percent
+d. About `{python} SelfCheckModelDataBenchmarking.upper_bound_str` percent
+
+::: {.answer}
+The gate tests the lower bound, `{python} SelfCheckModelDataBenchmarking.accuracy_lower_bound_math` percent, which falls short, so the model does not clear yet. The 96 percent point estimate sits above the bar but ignores finite-sample resolution.
+
+*Learning Objective*: Apply a confidence bound to decide a release gate.
+:::
+:::
+
+::: {.quiz type="short"}
+A camera-trap model meets latency, energy, and test-accuracy targets but fails at unseen trap locations. Explain which benchmark dimension would expose this.
+
+::: {.answer}
+A data benchmark: it evaluates on a held-out deployment slice, such as unseen locations, where background and species mix shift. System and model benchmarks hold the dataset fixed, so they cannot see the gap. Check that you named distribution shift.
+
+*Learning Objective*: Analyze why data benchmarks expose shift across deployment locations.
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-benchmarking-fallacies-pitfalls-9781}
 
 Benchmarking creates false confidence when standardized measurement obscures deployment realities. Teams assume controlled evaluations predict production performance, but real systems face variability, resource constraints, and multi-objective trade-offs that benchmarks cannot capture. The result is engineering effort spent on systems optimized for evaluation rather than deployment.
@@ -5357,6 +5835,82 @@ Standard benchmark runs assume fault-free nodes, warm caches, and uninterrupted 
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    comparison = FallaciesPitfallsSetup
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    low_w = comparison.low_power.to("W").magnitude
+    high_w = comparison.high_power.to("W").magnitude
+    low_efficiency = comparison.low_throughput_qps / low_w
+    high_efficiency = comparison.high_throughput_qps / high_w
+    throughput_gain = (comparison.high_throughput_qps / comparison.low_throughput_qps - 1) * 100
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(low_efficiency > high_efficiency and throughput_gain > 0, "The slower configuration must serve more queries per watt.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    low_qps_value_str = fmt_int(comparison.low_throughput_qps)
+    high_qps_value_str = fmt_int(comparison.high_throughput_qps)
+    low_qps_str = fmt_int(comparison.low_throughput_qps, commas=False)
+    high_qps_str = fmt_int(comparison.high_throughput_qps, commas=False)
+    low_w_value_str = fmt(low_w, precision=1)
+    high_w_value_str = fmt(high_w, precision=1)
+    low_efficiency_str = fmt_int(low_efficiency)
+    high_efficiency_str = fmt_int(high_efficiency)
+    throughput_gain_str = fmt_int(throughput_gain)
+    power_ratio_str = fmt(comparison.power_ratio, precision=1)
+    low_power_efficiency_math = fmt_math(rf"{low_qps_str}/{low_w_value_str} \approx {low_efficiency_str}")
+    high_power_efficiency_math = fmt_math(rf"{high_qps_str}/{high_w_value_str} \approx {high_efficiency_str}")
+```
+
+::: {.quiz type="tf"}
+True or False: A 30-second benchmark run of an inference server reliably predicts its sustained throughput.
+
+::: {.answer}
+False. A short run captures boost clocks; under sustained load, heat triggers DVFS downclocking, so 800 QPS in bursts can fall to 400–500 QPS.
+
+*Learning Objective*: Explain why short runs overstate sustained throughput.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A battery-powered deployment can run 1,000 QPS at 1.8 W or 1,200 QPS at 4.2 W, both meeting quality and latency targets. Which is the better choice?
+
+a. `{python} SelfCheckFallaciesPitfalls.high_qps_value_str` QPS, since higher throughput lowers cost per query
+b. `{python} SelfCheckFallaciesPitfalls.high_qps_value_str` QPS, since it serves more queries per second
+c. Either, since both meet the quality and latency targets
+d. `{python} SelfCheckFallaciesPitfalls.low_qps_value_str` QPS, since it serves more queries per watt
+
+::: {.answer}
+On a battery, efficiency governs lifetime: `{python} SelfCheckFallaciesPitfalls.low_power_efficiency_math` versus `{python} SelfCheckFallaciesPitfalls.high_power_efficiency_math` QPS/W. The faster configuration gains `{python} SelfCheckFallaciesPitfalls.throughput_gain_str` percent throughput by drawing about `{python} SelfCheckFallaciesPitfalls.power_ratio_str` times the power.
+
+*Learning Objective*: Evaluate configurations by throughput per watt under a battery budget.
+:::
+:::
+
+::: {.quiz type="short"}
+A model-only benchmark reports a 15 ms mean, but production p99 reaches 150 to 200 ms. Evaluate the claim that the model slowed down in production.
+
+::: {.answer}
+The claim is unsupported: it sets a model-only mean against an end-to-end tail under bursty traffic. Queueing, deserialization, and network stages produce the gap. Check that you separated boundary and statistic from model speed.
+
+*Learning Objective*: Evaluate a latency gap by matching boundary and statistic.
+:::
+:::
+
 ## Summary {#sec-benchmarking-summary-5b23}
 
 A fair comparison of machine learning systems states what changes and holds the other relevant conditions constant. A benchmark intended to predict deployment performance must also reproduce the conditions the system will face. Benchmark carpentry fixes those conditions for one team's claim, and standardized suites hold them constant across organizations. MLPerf's closed division requires every submitter to run the same reference model to the same quality target, and its inference scenarios fix how queries arrive, so a difference in the result belongs to the system rather than to conditions each vendor chose.
@@ -5388,104 +5942,6 @@ Part III (*Optimization and Acceleration*) closes with benchmark evidence gather
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ BENCHMARKING QUIZ
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: End-of-chapter questions and worked answers.
-# │ Goal:    Use the chapter scenarios in the quiz calculations.
-# │ Show:    Numeric operands and results for the worked answers.
-# │ How:     Convert units and compare timing, power, and throughput.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.quizzes import emit_quiz
-from mlsysim.fmt import check, fmt, fmt_int
-
-class BenchmarkingQuiz:
-    """Use the chapter scenarios in the quiz calculations."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    training = ResNet50H100Sustained
-    pipeline = AmdahlBenchmarkCalc
-    scaling = ScalingEfficiencyCalc
-    board = MobileNetLighthouseSetup._board
-    spotter = KwsDutyCycle
-    comparison = FallaciesPitfallsSetup
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    mfu_percent = training.mfu * 100
-    achieved = training.achieved.to("TFLOP/s").magnitude
-    peak = training.peak.to("TFLOP/s").magnitude
-    measured = training.measured_rate.to("count/s").magnitude
-    host_ms = board.host_int8_latency.to("ms").magnitude
-    accelerator_ms = board.accelerator_latency.to("ms").magnitude
-    unmatched_speedup = (board.host_fp32_latency / board.accelerator_latency).to("").magnitude
-    active_mw = spotter.active_power.to("mW").magnitude
-    idle_mw = spotter.idle_power.to("mW").magnitude
-    idle_fraction = 1 - spotter.duty
-    active_contribution = spotter.duty * active_mw
-    idle_contribution = idle_fraction * idle_mw
-    half_width = VerificationGapCalc.half_width_small * 100
-    lower_bound = VerificationGapCalc.lower_small * 100
-    low_w = comparison.low_power.to("W").magnitude
-    high_w = comparison.high_power.to("W").magnitude
-    low_efficiency = comparison.low_throughput_qps / low_w
-    high_efficiency = comparison.high_throughput_qps / high_w
-    throughput_gain = (comparison.high_throughput_qps / comparison.low_throughput_qps - 1) * 100
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(low_efficiency > high_efficiency and throughput_gain > 0, "The slower configuration must serve more queries per watt.")
-    check(unmatched_speedup > board.isolated_speedup, "Using FP32 as the baseline must overstate acceleration.")
-    check(pipeline.amdahl_ceiling > pipeline.bench_e2e_improvement, "Finite acceleration must fall short of the ceiling.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    achieved_str = fmt_int(achieved)
-    peak_str = fmt_int(peak)
-    measured_str = fmt_int(measured)
-    mfu_percent_str = fmt(mfu_percent, precision=1)
-    mfu_str = fmt(training.mfu, precision=3)
-    gap_str = MarkdownStr(f"{ResNet50RooflineCheck.gap:.1f}")
-    pipeline_total_str = fmt_int(pipeline.bench_total_ms)
-    preprocess_str = fmt_int(pipeline.bench_preprocess_ms)
-    inference_str = fmt_int(pipeline.bench_inference_ms)
-    inference_speedup_str = fmt_int(pipeline.bench_inf_speedup)
-    optimized_total_str = fmt_int(pipeline.bench_opt_total_ms)
-    pipeline_speedup_str = fmt(pipeline.bench_e2e_improvement, precision=1)
-    ceiling_str = fmt(pipeline.amdahl_ceiling, precision=2)
-    base_devices_str = fmt_int(scaling._scaling.base_devices)
-    scaled_hours_str = fmt_int(scaling.tn_hours)
-    efficiency_percent_str = fmt_int(scaling.efficiency_pct)
-    efficiency_str = fmt(scaling._scaling.efficiency, precision=2)
-    host_ms_str = fmt_int(host_ms)
-    accelerator_ms_str = fmt_int(accelerator_ms)
-    isolated_speedup_str = fmt(board.isolated_speedup, precision=1)
-    unmatched_speedup_str = fmt_int(unmatched_speedup)
-    quantization_str = fmt(board.int8_speedup, precision=1)
-    duty_str = fmt(spotter.duty, precision=4)
-    idle_fraction_str = fmt(idle_fraction, precision=4)
-    active_mw_str = fmt_int(active_mw)
-    idle_mw_str = fmt_int(idle_mw)
-    average_mw_value_str = fmt(spotter.p_avg.magnitude, precision=1)
-    active_contribution_str = fmt(active_contribution, precision=1)
-    idle_contribution_str = fmt(idle_contribution, precision=1)
-    half_width_str = fmt(half_width, precision=1)
-    lower_bound_str = fmt(lower_bound, precision=1)
-    low_qps_str = fmt_int(comparison.low_throughput_qps, commas=False)
-    high_qps_str = fmt_int(comparison.high_throughput_qps, commas=False)
-    low_w_value_str = fmt(low_w, precision=1)
-    high_w_value_str = fmt(high_w, precision=1)
-    low_efficiency_str = fmt_int(low_efficiency)
-    high_efficiency_str = fmt_int(high_efficiency)
-    throughput_gain_str = fmt_int(throughput_gain)
-    power_ratio_str = fmt(comparison.power_ratio, precision=1)
-
-emit_quiz("vol1/12_benchmarking/benchmarking_quizzes.json", globals())
-```
-
-::: { .quiz-end }
-:::
 
 ```{=latex}
 \part{key:vol1_deploy}

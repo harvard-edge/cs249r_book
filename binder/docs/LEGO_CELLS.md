@@ -26,13 +26,44 @@ disconnected narratives hundreds of lines apart).
 | Where the number appears | How it gets there |
 |---|---|
 | Prose, captions, alt text, tables, equations | Inline `` `{python} Class.value_str` `` from a LEGO cell |
-| Quiz questions and answers | The same inline reference inside the quiz JSON. The chapter's last cell calls `emit_quiz(...)`, which fills in the values (`binder/tools/quizzes.py`) |
+| Quiz questions, choices and answers | The same inline reference inside a `.quiz` block, from a LEGO cell placed just before the section's questions |
 | Study sheets | `\val{key}`, computed by the sheet's `*_studysheet_numbers.py` |
-| SVG labels, plot data files, TikZ | Typed, and tied to the computation by a pin in the folder's `*_pins.yml` |
+| SVG labels, plot data files, TikZ | Typed, and tied to the computation by a `check(...)` in a LEGO cell (most SVGs) or a pin in the folder's `*_pins.yml` |
 | Headings, callout titles, numbers written as words | Typed, with a `check(...)` in the LEGO cell that fails when the value changes |
 
 MLSysIM holds the core facts, such as machine constants and model and hardware
 specifications. Anything derived from them is computed in the cell that prints it.
+
+## Self-check questions
+
+A section's questions are its last blocks. The website gathers them into one
+self-check box; PDF and EPUB drop them. `books/shared/filters/quizzes.lua` does
+both, and stops the build when a question is malformed or misplaced.
+
+```markdown
+::: {.quiz type="mcq" answer="B"}
+Question text with `{python} Class.value_str`.
+
+a. First choice
+b. Second choice
+
+::: {.answer}
+Why B is right. The page adds "The correct answer is B." itself.
+
+*Learning Objective*: What the question practices.
+:::
+:::
+```
+
+- `type` is `mcq`, `tf`, `fill`, `short` or `order`. Only `mcq` has choices (two
+  to four, no blank lines between them) and an `answer` letter.
+- An answer that opens with a number escapes the period, `16\. Scores grow...`,
+  so Markdown does not read it as a list.
+- When one numeric choice is computed, compute the others too, so a changed
+  input cannot leave a stale choice behind.
+- SocratiQ recognizes a question by its text and choices. Rewording one makes it
+  look unanswered to readers who had answered it, so leave questions alone
+  unless the change is meant for them.
 
 ## Cell contract
 

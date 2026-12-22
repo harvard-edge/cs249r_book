@@ -1,6 +1,5 @@
 ---
 number-offset: [0]
-quiz: introduction_quizzes.json
 concepts: introduction_concepts.yml
 engine: jupyter
 notation-local: [\CoolingEnergy, \DeviceEnergy]
@@ -1064,6 +1063,68 @@ Organizations answered these challenges with purpose-built fleets whose defining
 
 The scale moment establishes why exponential growth in compute demand forces some ML systems beyond any single machine, making the network fabric a potential bottleneck and component failure routine over long runs. The next question is how to organize the engineering response. Established distributed-systems techniques remain essential, but global barriers and large shared model state change their costs and determine which recovery and consistency mechanisms apply. Tracing those changes means following how the layers of one machine map onto a fleet, beginning with how sharply the links between servers fall below the bandwidth inside one.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE SCALE MOMENT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Scale Moment".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckScaleMoment:
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    snapshot_days_str = fmt_int(Llama3PretrainingRecord.snapshot_days)
+    hours_per_day_str = fmt_int(HOURS_PER_DAY)
+    interruption_hours_str = fmt(Llama3PretrainingRecord.hours_per_interruption, precision=1)
+    mean_interruption_interval_math = fmt_math(
+        rf"{snapshot_days_str} \times {hours_per_day_str} / {Llama3PretrainingRecord.unexpected_interruptions_str} \approx {interruption_hours_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="B"}
+Since 2012, higher delivered rate per accelerator supplied about `{python} TrainingComputeGrowth.rate_share_pct_str` of training-compute growth. What supplied the rest?
+
+a. Higher utilization of each accelerator's peak arithmetic rate
+b. More accelerators per run, each running for longer
+c. Lower-precision arithmetic raising each accelerator's peak rate
+d. Faster accelerator memory feeding each run's arithmetic units
+
+::: {.answer}
+A run's compute is accelerator count times duration times delivered rate per accelerator, so the remaining `{python} TrainingComputeGrowth.fleet_share_pct_str` came from the fleet. Higher utilization is tempting, but delivered rate already includes utilization.
+
+*Learning Objective*: Explain where most training-compute growth since 2012 came from.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A tightly coupled job's traffic must cross between the two halves of its fabric. Why does adding workers stop helping once that traffic saturates?
+
+a. More workers mean more failed links to route around
+b. Added workers push the facility past its power limit
+c. Each worker's arithmetic intensity falls below the ridge point
+d. Bisection bandwidth on a given fabric does not grow
+
+::: {.answer}
+Bisection bandwidth, the aggregate bandwidth across the narrowest cut splitting the fleet into halves, stays fixed as workers join, so saturated traffic cannot move faster. Link failures are routine at scale, but they do not explain the saturation.
+
+*Learning Objective*: Explain why bisection bandwidth caps a tightly coupled job's scaling.
+:::
+:::
+
+::: {.quiz type="short"}
+Llama 3 405B pretraining logged `{python} Llama3PretrainingRecord.unexpected_interruptions_str` unexpected interruptions over a `{python} Llama3PretrainingRecord.snapshot_days_str` snapshot. Estimate the interval between interruptions and explain what it implies for recovery.
+
+::: {.answer}
+About `{python} SelfCheckScaleMoment.mean_interruption_interval_math` hours. A job saving state only every few hours is then often interrupted before its next save, and manual restart cannot keep pace, so recovery must be automated. Check that you linked the interval to automation.
+
+*Learning Objective*: Estimate interruption cadence and infer the need for automated recovery.
+:::
+:::
+
 ## From Single Node to Fleet {#sec-vol2-introduction-engineering-crux}
 
 ```{python}
@@ -1509,6 +1570,91 @@ These questions check whether the communication-intensity boundary is clear:
 :::
 
 Communication costs, together with the recovery costs quantified at the scale moment, describe how a fleet executes work. Neither explains what drives the relentless growth in fleet size, or how much work a model should receive. Both answers lie in empirical relationships between model quality and resource investment, relationships that have made warehouse-scale infrastructure an economic necessity rather than an engineering luxury.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FROM SINGLE NODE TO FLEET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "From Single Node to Fleet".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckEngineeringCrux:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    ci = ReferenceJobCiRatio.large_ci
+    balance = ReferenceJobCiRatio.balance
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    ci_exp = math.floor(math.log10(ci))
+    balance_exp = math.floor(math.log10(balance))
+    ci_lead = round(ci / 10**ci_exp, 1)
+    balance_lead = round(balance / 10**balance_exp, 1)
+    transfer_ratio = ci_lead / balance_lead * 10 ** (ci_exp - balance_exp)
+    assumed_at_wall = 1  # distractor: assumes intensity equals fabric balance
+    inverse = 1 / transfer_ratio
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(transfer_ratio < 1 < inverse, "Only the inverted ratio crosses the network wall")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    ci_lead_str = fmt(ci_lead, precision=1)
+    balance_lead_str = fmt(balance_lead, precision=1)
+    ci_exp_str = fmt_int(ci_exp)
+    balance_exp_str = fmt_int(balance_exp)
+    transfer_ratio_str = fmt(transfer_ratio, precision=2)
+    transfer_pct_str = fmt_percent(round(transfer_ratio, 2), precision=0, style="prose")
+    at_wall_pct_str = fmt_percent(assumed_at_wall, precision=0, style="prose")
+    inverse_pct_str = fmt_int(inverse * 100, suffix=" percent")
+    communication_intensity_math = fmt_math(rf"{ci_lead_str} \times 10^{{{ci_exp_str}}}")
+    fabric_balance_math = fmt_math(rf"{balance_lead_str} \times 10^{{{balance_exp_str}}}")
+    transfer_compute_ratio_math = fmt_math(
+        rf"({ci_lead_str} \times 10^{{{ci_exp_str}}})/({balance_lead_str} \times 10^{{{balance_exp_str}}}) \approx {transfer_ratio_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="D"}
+One worker in a 1,000-worker synchronous training job runs 10 percent slower on the critical path. What happens to step time?
+
+a. It grows by about 0.01 percent, averaged across workers
+b. It stays the same, since the scheduler retries the slow task
+c. It grows by 10 percent, but only for that worker's shard
+d. It grows by nearly 10 percent, as peers wait at the barrier
+
+::: {.answer}
+Under synchronous tight coupling, every worker must finish the shared step before any begins the next, so all peers wait. Retrying one slow task alone suits independent MapReduce tasks, not a shared step.
+
+*Learning Objective*: Predict how a straggler affects a synchronously coupled training step.
+:::
+:::
+
+::: {.quiz type="fill"}
+In the warehouse-scale computer view, the network fabric serves as the ____, distributed storage as the local disk, and the orchestrator as the operating system.
+
+::: {.answer}
+system bus. The data center acts as one computer, and its fabric moves data among parts as a bus does inside a server.
+
+*Learning Objective*: Map the network fabric onto its single-machine counterpart.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+On `{python} ReferenceJobCiRatio.large_gpus_str` GPUs, the reference job's communication intensity is `{python} SelfCheckEngineeringCrux.communication_intensity_math` bytes/FLOP against a fabric balance of `{python} SelfCheckEngineeringCrux.fabric_balance_math`. At peak rates, the gradient exchange takes what share of compute time?
+
+a. About `{python} ReferenceJobCiRatio.small_to_balance_pct_str`
+b. About `{python} SelfCheckEngineeringCrux.transfer_pct_str`
+c. About `{python} SelfCheckEngineeringCrux.at_wall_pct_str`
+d. About `{python} SelfCheckEngineeringCrux.inverse_pct_str`
+
+::: {.answer}
+Intensity divided by balance equals transfer time over compute time: `{python} SelfCheckEngineeringCrux.transfer_compute_ratio_math`. Inverting the ratio gives `{python} SelfCheckEngineeringCrux.inverse_pct_str`, which would wrongly place the job past the network wall.
+
+*Learning Objective*: Calculate exchange time relative to compute from communication intensity.
+:::
+:::
 
 ## AI Scaling Laws {#sec-vol2-intro-ai-scaling-laws-a043}
 
@@ -2718,6 +2864,110 @@ Data saturation, infrastructure bottlenecks, and diminishing returns set hard li
 
 Algorithmic, data, and systems efficiency determine how much capability a fleet extracts from a fixed resource budget, yet even a well-balanced run still operates inside hard boundaries that the fleet itself imposes. Faster kernels and leaner token budgets reduce the work a run requires, but they do not remove the limits of running across thousands of separate machines; those boundaries cannot be optimized away and must instead be engineered around.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: AI SCALING LAWS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "AI Scaling Laws".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckIntroAiScaling:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    loss_ratio = 2  # scenario assumption: quiz premise (halve the loss)
+    exponent = 0.25  # scenario assumption: quiz premise
+    params_b = 10  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    reciprocal = 1 / exponent
+    resource_multiplier = loss_ratio**reciprocal
+    forgot_reciprocal = loss_ratio**exponent
+    division = loss_ratio / exponent
+    params = params_b * BILLION
+    tokens = ChinchillaFits.tokens_per_param_ref * params
+    compute = ChinchillaFits.flops_per_param_token * params * tokens
+    params_exp = math.log10(params)
+    tokens_exp = math.floor(math.log10(tokens))
+    tokens_lead = tokens / 10**tokens_exp
+    compute_exp = math.floor(math.log10(compute))
+    compute_lead = compute / 10**compute_exp
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(reciprocal.is_integer(), "The halving factor is shown with an integer exponent")
+    check(params_exp.is_integer(), "The parameter count is written as a power of ten")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    exponent_str = fmt(exponent, precision=2)
+    reciprocal_str = fmt_int(reciprocal)
+    forgot_reciprocal_mult_str = fmt_multiple(forgot_reciprocal, precision=2)
+    ignored_exponent_mult_str = fmt_multiple(loss_ratio, precision=0)
+    division_mult_str = fmt_multiple(division, precision=0)
+    resource_mult_str = fmt_multiple(resource_multiplier, precision=0)
+    resource_multiplier_str = fmt_int(resource_multiplier)
+    division_str = fmt_int(division)
+    params_b_str = fmt_count(params, scale="B", precision=0)
+    params_exp_str = fmt_int(params_exp)
+    tokens_lead_str = fmt_int(tokens_lead)
+    tokens_exp_str = fmt_int(tokens_exp)
+    compute_lead_str = fmt(compute_lead, precision=1)
+    compute_exp_str = fmt_int(compute_exp)
+    scaling_exponent_math = fmt_math(rf"\ScalingExponent = {exponent_str}")
+    resource_multiplier_math = fmt_math(rf"2^{{1/\ScalingExponent}} = 2^{{{reciprocal_str}}} = {resource_multiplier_str}")
+    incorrect_linear_multiplier_math = fmt_math(rf"2/\ScalingExponent = {division_str}")
+    training_compute_formula_math = fmt_math(rf"\TrainingCompute \approx {ReferenceJobCiRatio.train_factor_str}\Parameters\DatasetSize")
+    training_compute_budget_math = fmt_math(rf"{compute_lead_str} \times 10^{{{compute_exp_str}}}")
+    optimal_token_count_math = fmt_math(
+        rf"\DatasetSize = {ComputeAllocationAnchors.tokens_per_param_str} \times 10^{{{params_exp_str}}} = {tokens_lead_str} \times 10^{{{tokens_exp_str}}}"
+    )
+    required_training_flops_math = fmt_math(
+        rf"{ReferenceJobCiRatio.train_factor_str} \times 10^{{{params_exp_str}}} \times {tokens_lead_str} \times 10^{{{tokens_exp_str}}} = {compute_lead_str} \times 10^{{{compute_exp_str}}}"
+    )
+```
+
+::: {.quiz type="mcq" answer="C"}
+A team's accelerator budget could train much larger models, but larger models overfit its training set. Where should its next investment go?
+
+a. More accelerator-hours to train an even larger model
+b. Faster storage reads so each epoch finishes sooner
+c. Data pipelines that gather and clean new training tokens
+d. More epochs over the same tokens toward full convergence
+
+::: {.answer}
+Compute beyond what the dataset supports marks the data-limited regime, where new data, not hardware, restores balanced growth. Faster storage reads are tempting, but they only shorten epochs without adding data to learn from.
+
+*Learning Objective*: Diagnose a data-limited regime and choose the next investment.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A fitted scaling law has exponent `{python} SelfCheckIntroAiScaling.scaling_exponent_math`. By what factor must the resource grow to halve the reducible loss term?
+
+a. About `{python} SelfCheckIntroAiScaling.forgot_reciprocal_mult_str`
+b. About `{python} SelfCheckIntroAiScaling.ignored_exponent_mult_str`
+c. About `{python} SelfCheckIntroAiScaling.division_mult_str`
+d. About `{python} SelfCheckIntroAiScaling.resource_mult_str`
+
+::: {.answer}
+Halving the reducible term requires multiplying the resource by `{python} SelfCheckIntroAiScaling.resource_multiplier_math`. Computing `{python} SelfCheckIntroAiScaling.incorrect_linear_multiplier_math` treats the exponent as a divisor; smaller exponents make each quality step costlier.
+
+*Learning Objective*: Calculate the resource multiple needed to halve reducible loss.
+:::
+:::
+
+::: {.quiz type="fill"}
+With about `{python} ComputeAllocationAnchors.tokens_per_param_str` training tokens per parameter and `{python} SelfCheckIntroAiScaling.training_compute_formula_math`, compute-optimal training of a `{python} SelfCheckIntroAiScaling.params_b_str`-parameter dense model needs about ____ FLOPs of training compute.
+
+::: {.answer}
+`{python} SelfCheckIntroAiScaling.training_compute_budget_math`. Tokens: `{python} SelfCheckIntroAiScaling.optimal_token_count_math`; compute: `{python} SelfCheckIntroAiScaling.required_training_flops_math` FLOPs.
+
+*Learning Objective*: Calculate compute-optimal training FLOPs from parameter count.
+:::
+:::
+
 ## Constraints of Scale {#sec-vol2-introduction-constraints-scale}
 
 Scaling laws set how much work a frontier run must perform, but a cluster sized for that budget can still stall every few hours on a failed node, halt at a synchronization barrier during a network partition, or be blocked from release because its training pipeline lacks an audit trail. Those failure modes extend beyond the three walls of the scale moment into three broader categories of irreducible constraint: physical (the memory, network, and energy walls themselves, plus the reliability gap that opens as fleet size grows), logical (distributed systems face impossibility results like the CAP theorem), and societal (scale amplifies the impact of every technical decision). For an initial C$^3$ diagnosis, the distinctions matter because a slow step may reflect a communication limit or coordination loss, while an otherwise fast design may exceed its energy or governance budget.
@@ -2975,6 +3225,85 @@ These questions check whether the scale mindset has shifted from local execution
 :::
 
 Together, these physical, logical, and societal constraints define the operating envelope of the fleet. Turning them into actionable systems decisions requires a diagnostic taxonomy that can isolate whether execution time is lost to local arithmetic, wire transit, or orchestration overhead.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: CONSTRAINTS OF SCALE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Constraints of Scale".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckConstraintsScale:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    nodes = 500  # scenario assumption: quiz premise
+    availability = ReliabilityGap.a_node
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    all_up = availability**nodes
+    failure = 1 - availability
+    linear = 1 - nodes * failure
+    linear_percent = linear * 100
+    zero_nodes = 1 / failure
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(zero_nodes, ReliabilityGap.n_small), "The linear shortcut reaches zero at the smaller fleet size")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    nodes_str = fmt_int(nodes)
+    availability_str = fmt(availability, precision=3)
+    all_up_str = fmt(all_up, precision=3)
+    all_up_pct_str = fmt_percent(all_up, precision=1, style="prose")
+    failure_pct_str = fmt(failure * 100, precision=1)
+    linear_pct_str = fmt_percent(round(linear, 2), precision=0, style="prose")
+    linear_choice_str = MarkdownStr(f"{linear_percent:.1f} percent")
+    zero_nodes_str = fmt_int(zero_nodes)
+    cluster_availability_math = fmt_math(rf"{availability_str}^{{{nodes_str}}} \approx {all_up_str}")
+```
+
+::: {.quiz type="mcq" answer="A"}
+A required worker becomes unreachable in the middle of a training step. How do synchronous and asynchronous training respond?
+
+a. Synchronous halts; asynchronous continues on stale model versions
+b. Synchronous continues on stale versions; asynchronous halts the step
+c. Both halt the step until the worker is replaced
+d. Both continue the step without the worker's gradient contribution
+
+::: {.answer}
+Synchronous training keeps one current shared state, so the step halts; asynchronous training trades freshness for progress by applying updates computed on stale versions. Reversing the roles misplaces which design guards the shared state.
+
+*Learning Objective*: Contrast synchronous and asynchronous responses to an unreachable worker.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Each node has `{python} ReliabilityGap.node_availability_pct_str` availability, independent of the others. What is the all-up availability of an unreplicated synchronous job that needs `{python} SelfCheckConstraintsScale.nodes_str` nodes at once?
+
+a. About `{python} ReliabilityGap.availability_1k_pct_str`
+b. About `{python} SelfCheckConstraintsScale.linear_choice_str`
+c. About `{python} SelfCheckConstraintsScale.all_up_pct_str`
+d. About `{python} ReliabilityGap.node_availability_pct_str`
+
+::: {.answer}
+Independent availabilities multiply: `{python} SelfCheckConstraintsScale.cluster_availability_math`. Subtracting `{python} SelfCheckConstraintsScale.failure_pct_str` percent per node gives `{python} SelfCheckConstraintsScale.linear_pct_str`, a linear shortcut that reaches zero at `{python} SelfCheckConstraintsScale.zero_nodes_str` nodes, where the true value is `{python} ReliabilityGap.availability_1k_pct_str`.
+
+*Learning Objective*: Calculate all-up job availability from per-node availability.
+:::
+:::
+
+::: {.quiz type="short"}
+Why must data-lineage capture be built into a fleet's pipelines from the start, rather than assembled when an auditor asks about prohibited data?
+
+::: {.answer}
+Auditing needs a record of ingestion and every later transformation, captured as they happen. A lineage record cannot prove the absence of inputs never recorded, so a retrofit leaves gaps. Check that you tied auditability to capture at ingestion.
+
+*Learning Objective*: Explain why auditability requires lineage capture designed in from the start.
+:::
+:::
 
 ## The C$^3$ Taxonomy and Foundations of Scale {#sec-vol2-introduction-c-cube}
 
@@ -3428,6 +3757,93 @@ Both clusters perform the same optimizer update, so the useful FLOPs in @eq-ener
 
 The C$^3$ taxonomy, the Fleet Law, and the energy accounting boundary price every exposed transfer and idle interval in both seconds and joules. Isolating what a slowdown costs, however, does not by itself show how to remove it.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE C$^3$ TAXONOMY AND FOUNDATIONS OF SCALE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The C$^3$ Taxonomy and Foundations of Scale".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckCCube:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    large_compute = ReferenceStepAtScale.large_compute
+    large_step = ReferenceStepAtScale.large_step
+    small_step = ReferenceStepAtScale.small_step
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    compute_seconds = round(large_compute.to(second).magnitude, 3)
+    step_seconds = round(large_step.to(second).magnitude, 2)
+    compute_fraction = compute_seconds / step_seconds
+    inverted_fraction = step_seconds / compute_seconds
+    mixed = compute_seconds / round(small_step.to(second).magnitude, 2)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(mixed < compute_fraction, "Mixing configurations understates the compute fraction")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    compute_seconds_str = fmt(compute_seconds, precision=3)
+    step_seconds_str = fmt(step_seconds, precision=2)
+    compute_fraction_str = fmt(compute_fraction, precision=2)
+    inverted_pct_str = fmt_int(inverted_fraction * 100, suffix=" percent")
+    mixed_pct_str = fmt_percent(round(mixed, 2), precision=0, style="prose")
+    compute_time_fraction_math = fmt_math(rf"{compute_seconds_str} / {step_seconds_str} \approx {compute_fraction_str}")
+```
+
+::: {.quiz type="mcq" answer="C"}
+After a cluster doubles, step time grows by half. Link utilization and collective timing rose while per-kernel MFU and memory counters held steady. Which axis binds?
+
+a. Compute, the arithmetic and memory traffic inside each node
+b. Coordination, the barriers, scheduling, and recovery across workers
+c. Communication, the data transfers between workers over the fabric
+d. Storage, a fourth runtime axis alongside the other three
+
+::: {.answer}
+Each C$^3$ dimension leaves its own evidence, and rising link utilization and collective timing implicate transfers. Coordination would appear as growing barrier waits or recovery records, not busier links.
+
+*Learning Objective*: Diagnose the binding C$^3$ axis from runtime evidence.
+:::
+:::
+
+::: {.quiz type="short"}
+Using the Fleet Law, explain why doubling the device count leaves the distributed step well over half as long.
+
+::: {.answer}
+Only the compute term $\IronLawComputeTime/\DeviceCount$ halves. Communication and synchronization persist, and the shorter compute window can hide less transfer, so the overlap term can shrink too. Check that you named both the persistent terms and the shrinking overlap.
+
+*Learning Objective*: Explain why the Fleet Law predicts sublinear step-time reduction.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+On `{python} ReferenceJobCiRatio.large_gpus_str` GPUs, the modeled reference step takes `{python} ReferenceStepAtScale.large_step_str`, of which local computation takes `{python} ReferenceStepAtScale.large_compute_str`. What is the compute-time fraction?
+
+a. About `{python} SelfCheckCCube.mixed_pct_str`
+b. About `{python} ReferenceStepAtScale.large_fraction_pct_str`
+c. About `{python} ReferenceStepAtScale.small_fraction_pct_str`
+d. About `{python} SelfCheckCCube.inverted_pct_str`
+
+::: {.answer}
+The compute-time fraction divides the compute term by the step: `{python} SelfCheckCCube.compute_time_fraction_math`. Dividing by the `{python} ReferenceStepAtScale.small_step_str` step of the `{python} ReferenceStepAtScale.small_gpus_str`-GPU run gives `{python} SelfCheckCCube.mixed_pct_str`, mixing two configurations.
+
+*Learning Objective*: Calculate the compute-time fraction from a modeled step decomposition.
+:::
+:::
+
+::: {.quiz type="short"}
+Moving the reference job from `{python} ReferenceStepAtScale.small_gpus_str` to `{python} ReferenceJobCiRatio.large_gpus_str` GPUs cuts the step from `{python} ReferenceStepAtScale.small_step_str` to `{python} ReferenceStepAtScale.large_step_str`. Why does fleet energy productivity still fall?
+
+::: {.answer}
+Useful FLOPs per step are unchanged, but GPU-seconds per step rise from about `{python} ReferenceStepAtScale.small_gpu_seconds_str` to `{python} ReferenceStepAtScale.large_gpu_seconds_str`, and waiting or idle accelerators still draw power; fabric energy grows too. Check that you set fixed useful work against growing energy.
+
+*Learning Objective*: Analyze why scaling out lowers fleet energy productivity.
+:::
+:::
+
 ## The Fleet Stack and the Lighthouse Archetypes {#sec-vol2-introduction-foundational-concepts}
 
 When a distributed step stalls on exposed communication or synchronization, the Fleet Law and the C$^3$ dimensions tell us which cost dominates, but not which layer of the system caused it or which workloads will trigger it next. Three architectural maps work together to close that gap: the fleet stack locates system responsibility, C$^3$ and the Fleet Law diagnose execution cost, and the lighthouse archetypes test those costs across representative production workloads. The fleet stack, traced upward from the hardware of one node in @sec-vol2-introduction-engineering-crux, arranges the fleet into eight rows grouped into four ascending bands (@fig-fleet-stack). From the bottom, those rows are Facility and Accelerators, Fabric and Storage, Distributed Execution, Reliability and Control, Runtime and Serving, Operations, Assurance, and Governance and Sustainability. Capabilities fixed in the lower rows, from facility cooling and RDMA fabrics up through distributed execution, constrain the serving runtimes and governance mechanisms above them. Those four bands correspond to the book's four parts: the physical fleet, distributed ML, the fleet in production, and the responsible fleet. The chapter map at @sec-vol2-introduction-structure follows that dependency order.
@@ -3552,6 +3968,36 @@ The three archetypes are constraint probes, not a catalog of model families. The
 
 : **Lighthouse Archetypes at Scale**: The three canonical workloads in representative diagnostic regimes, with the fleet-scale challenge each raises. These are constraint probes, not invariant bottleneck assignments; workload, partitioning, topology, and overlap determine the limiting cost. The MobileNet row describes the local device envelope, not the bottleneck of a complete federated round. {#tbl-vol2-lighthouse-archetypes}
 
+::: {.quiz type="order"}
+Order the fleet stack's four bands from bottom to top:
+
+(1) Serving
+(2) Infrastructure
+(3) Governance
+(4) Distribution
+
+::: {.answer}
+The correct order is: (2) Infrastructure, (4) Distribution, (1) Serving, (3) Governance. Capabilities fixed lower, such as facility cooling and RDMA fabrics, constrain the distributed execution, serving runtimes, and governance mechanisms above.
+
+*Learning Objective*: Sequence the fleet stack's bands in dependency order.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Archetype B's AllToAll bytes count as Communication. Which C$^3$ dimension does the introduction name as this workload's main stress?
+
+a. Coordination, as routing and shard placement decide request timing
+b. Compute, as each device's power envelope limits its lookups
+c. Communication, as dense gradient exchanges dominate every step
+d. Communication, as link bandwidth caps the AllToAll byte volume
+
+::: {.answer}
+Sparse feature routing, shard placement, and request scheduling determine whether the AllToAll traffic is served within tail-latency limits. Link bandwidth explains the byte cost, which is Communication, not which requests wait on which shards.
+
+*Learning Objective*: Classify the C$^3$ dimension that sets Archetype B's tail latency.
+:::
+:::
+
 ## The Structure of This Textbook {#sec-vol2-introduction-structure}
 
 Meeting those three fleet challenges requires climbing the fleet stack\index{Fleet Stack!textbook structure} in dependency order, because choices fixed in the physical substrate constrain every algorithm, runtime, and governance control built above it. The chapter sequence is therefore a dependency map rather than a topic inventory. Silicon, cooling, and network limits constrain training partitioning; partitioned algorithms create fault-tolerance and orchestration obligations; and those mechanisms support production operation. Requirements also flow in the other direction: security, governance, and service targets constrain which lower-layer designs are acceptable. Part I builds the physical cluster substrate, Part II coordinates distributed execution and fault recovery, Part III runs the fleet in production, from efficiency and serving through edge deployment and operations, and Part IV enforces governance, security, and sustainability invariants (@fig-vol2-roadmap).
@@ -3639,6 +4085,7 @@ class FasterAcceleratorFallacy:
     )
     check(1.75 < step_speedup < 1.85, f"Prose states about a 1.8x speedup, got {step_speedup:.3f}")
 
+    check(bubble_after < t_bubble, "Self-check: the pipeline bubble falls after the upgrade")
     check(accel_speedup == 2, "Prose: twice as fast halves arithmetic time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -3766,6 +4213,87 @@ This pitfall, sometimes called the linear scaling fallacy\index{Linear scaling f
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckIntroFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    planned = LinearScalingFallacy.ideal_speedup
+    overhead = LinearScalingFallacy.coord_overhead_fraction
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    ideal_step = FasterAcceleratorFallacy.step_before / FasterAcceleratorFallacy.accel_speedup
+    useful = 1 - overhead
+    overhead_on_compute = planned / (1 + overhead)
+    subtraction = planned - overhead
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(ideal_step < FasterAcceleratorFallacy.step_after, "Halving the whole step overstates the speedup")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    ideal_step_str = fmt_time(ideal_step, second, precision=1)
+    communication_str = fmt_time(FasterAcceleratorFallacy.t_comm_after, second, precision=1)
+    planned_str = fmt_int(planned)
+    useful_pct_str = fmt_percent(round(useful, 2), precision=0, style="prose")
+    useful_str = fmt(useful, precision=1)
+    realized_str = fmt(LinearScalingFallacy.realized_speedup, precision=1)
+    overhead_str = fmt(overhead, precision=1)
+    overhead_on_compute_mult_str = fmt_multiple(overhead_on_compute, precision=1)
+    subtraction_mult_str = fmt_multiple(subtraction, precision=1)
+    # Preserve the saved choice’s decimal place for the integer plan.
+    ignored_overhead_mult_str = fmt_multiple(planned, precision=0).replace("×", ".0×")
+    subtraction_str = fmt(subtraction, precision=1)
+    speed_str = fmt_int(EdgeLatencyDistance.speed_kmh)
+    delay_str = fmt(EdgeLatencyDistance.delay_s, precision=1)
+    distance_str = fmt(EdgeLatencyDistance.distance_m, precision=1)
+    realized_speedup_math = fmt_math(rf"{planned_str} \times {useful_str} = {realized_str}")
+    distance_during_delay_math = fmt_math(rf"{speed_str}/3.6 \times {delay_str} \approx {distance_str}")
+```
+
+::: {.quiz type="tf"}
+True or False: On the `{python} ReferenceStepAtScale.small_gpus_str`-GPU reference job, accelerators twice as fast would cut the modeled `{python} FasterAcceleratorFallacy.step_before_str` step to about `{python} SelfCheckIntroFallaciesPitfalls.ideal_step_str`.
+
+::: {.answer}
+False. Arithmetic halves, but exposed communication stays near `{python} SelfCheckIntroFallaciesPitfalls.communication_str` and the bubble only falls to `{python} FasterAcceleratorFallacy.bubble_after_str`, so the step reaches about `{python} FasterAcceleratorFallacy.step_after_str`.
+
+*Learning Objective*: Evaluate a faster-accelerator upgrade against the step decomposition.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A team expects a `{python} LinearScalingFallacy.ideal_speedup_mult_str` speedup from distributing fixed work, but communication and coordination consume `{python} LinearScalingFallacy.coord_overhead_pct_str` of the scaled step. What speedup results?
+
+a. About `{python} LinearScalingFallacy.realized_speedup_mult_str`
+b. About `{python} SelfCheckIntroFallaciesPitfalls.overhead_on_compute_mult_str`
+c. About `{python} SelfCheckIntroFallaciesPitfalls.subtraction_mult_str`
+d. About `{python} SelfCheckIntroFallaciesPitfalls.ignored_overhead_mult_str`
+
+::: {.answer}
+Only `{python} SelfCheckIntroFallaciesPitfalls.useful_pct_str` of the scaled step is useful compute, so the speedup is `{python} SelfCheckIntroFallaciesPitfalls.realized_speedup_math`. Subtracting `{python} SelfCheckIntroFallaciesPitfalls.overhead_str` from `{python} SelfCheckIntroFallaciesPitfalls.planned_str` gives `{python} SelfCheckIntroFallaciesPitfalls.subtraction_str`, treating overhead as a fixed deduction rather than a share of step time.
+
+*Learning Objective*: Calculate realized speedup when overhead claims a share of the step.
+:::
+:::
+
+::: {.quiz type="short"}
+A car at `{python} EdgeLatencyDistance.speed_kmh_str` runs an edge model with `{python} EdgeLatencyDistance.delay_ms_str` of processing delay. How far does it travel before it can react?
+
+::: {.answer}
+About `{python} SelfCheckIntroFallaciesPitfalls.distance_during_delay_math` m, added to its reaction distance. On the edge, latency is a physical safety cost, so edge needs are not scaled-down cloud needs. Check that you converted km/h to m/s first.
+
+*Learning Objective*: Calculate the distance a vehicle travels during edge processing delay.
+:::
+:::
+
 ## Summary {#sec-vol2-intro-summary-66bb}
 
 Single-machine diagnostic skills remain necessary at fleet scale, but the engineering boundary expands, because a fleet can lose useful progress to network transfers, inconsistent shared state, or failed participants even when its local kernels are efficient. Scaling laws push training across that boundary. Organizations keep paying for further orders of magnitude of training compute because the return on them has become predictable, and the majority of that growth has come from more accelerators running for longer rather than from a higher delivered rate per accelerator.
@@ -3791,126 +4319,6 @@ A local speedup is evidence about one component, not yet evidence that the fleet
 
 The scaling laws set how much work a frontier model demands, the walls of the scale moment mark where that demand meets physical limits, and the Fleet Law prices each distributed step. Those instruments state what the fleet must sustain, not what physical substrate can supply it. Part I builds that substrate across the Infrastructure band of the fleet stack (@fig-fleet-stack)—its Facility and Accelerators and Fabric and Storage rows—moving from compute silicon, power, and cooling through network fabrics to the storage hierarchy. It opens with the physical principles that bound every layer of that hardware foundation before @sec-compute-infrastructure examines the accelerators, nodes, racks, and pods where those limits first take effect.
 
-:::
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ INTRODUCTION QUIZ
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: End-of-chapter questions and worked answers.
-# │ Goal: Keep the answers consistent with the chapter scenarios.
-# │ Show: Premises, intermediate calculations, and answer choices.
-# │ How: Use the rounded inputs shown in each question for its arithmetic.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.quizzes import emit_quiz
-
-class IntroductionQuiz:
-    """Worked answers and distractors for the introduction."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    exponent = 0.25  # scenario assumption: quiz premise
-    params_b = 10  # scenario assumption: quiz premise
-    nodes = 500  # scenario assumption: quiz premise
-    ci = ReferenceJobCiRatio.large_ci
-    balance = ReferenceJobCiRatio.balance
-    availability = ReliabilityGap.a_node
-    planned = LinearScalingFallacy.ideal_speedup
-    overhead = LinearScalingFallacy.coord_overhead_fraction
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    ci_exp = math.floor(math.log10(ci))
-    balance_exp = math.floor(math.log10(balance))
-    ci_lead = round(ci / 10**ci_exp, 1)
-    balance_lead = round(balance / 10**balance_exp, 1)
-    transfer_ratio = ci_lead / balance_lead * 10 ** (ci_exp - balance_exp)
-    inverse = 1 / transfer_ratio
-
-    reciprocal = 1 / exponent
-    resource_multiplier = 2**reciprocal
-    division = 2 / exponent
-    params = params_b * BILLION
-    tokens = ChinchillaFits.tokens_per_param_ref * params
-    compute = ChinchillaFits.flops_per_param_token * params * tokens
-    params_exp = math.log10(params)
-    tokens_exp = math.floor(math.log10(tokens))
-    tokens_lead = tokens / 10**tokens_exp
-    compute_exp = math.floor(math.log10(compute))
-    compute_lead = compute / 10**compute_exp
-
-    all_up = availability**nodes
-    failure = 1 - availability
-    linear = 1 - nodes * failure
-    linear_percent = linear * 100
-    zero_nodes = 1 / failure
-
-    compute_seconds = round(ReferenceStepAtScale.large_compute.to(second).magnitude, 3)
-    step_seconds = round(ReferenceStepAtScale.large_step.to(second).magnitude, 2)
-    compute_fraction = compute_seconds / step_seconds
-    mixed = compute_seconds / round(ReferenceStepAtScale.small_step.to(second).magnitude, 2)
-    ideal_step = FasterAcceleratorFallacy.step_before / FasterAcceleratorFallacy.accel_speedup
-    useful = 1 - overhead
-    subtraction = planned - overhead
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(reciprocal.is_integer(), "The halving factor is shown with an integer exponent")
-    check(transfer_ratio < 1 < inverse, "Only the inverted ratio crosses the network wall")
-    check(params_exp.is_integer(), "The parameter count is written as a power of ten")
-    check(math.isclose(zero_nodes, ReliabilityGap.n_small), "The linear shortcut reaches zero at the smaller fleet size")
-    check(mixed < compute_fraction, "Mixing configurations understates the compute fraction")
-    check(FasterAcceleratorFallacy.bubble_after < FasterAcceleratorFallacy.t_bubble, "The pipeline bubble falls after the upgrade")
-    check(ideal_step < FasterAcceleratorFallacy.step_after, "Halving the whole step overstates the speedup")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    snapshot_days_str = fmt_int(Llama3PretrainingRecord.snapshot_days)
-    hours_per_day_str = fmt_int(HOURS_PER_DAY)
-    interruption_hours_str = fmt(Llama3PretrainingRecord.hours_per_interruption, precision=1)
-    ci_lead_str = fmt(ci_lead, precision=1)
-    balance_lead_str = fmt(balance_lead, precision=1)
-    ci_exp_str = fmt_int(ci_exp)
-    balance_exp_str = fmt_int(balance_exp)
-    transfer_ratio_str = fmt(transfer_ratio, precision=2)
-    transfer_pct_str = fmt_percent(round(transfer_ratio, 2), precision=0, style="prose")
-    inverse_pct_str = fmt_int(inverse * 100, suffix=" percent")
-    exponent_str = fmt(exponent, precision=2)
-    reciprocal_str = fmt_int(reciprocal)
-    resource_multiplier_str = fmt_int(resource_multiplier)
-    division_str = fmt_int(division)
-    params_b_str = fmt_count(params, scale="B", precision=0)
-    params_exp_str = fmt_int(params_exp)
-    tokens_lead_str = fmt_int(tokens_lead)
-    tokens_exp_str = fmt_int(tokens_exp)
-    compute_lead_str = fmt(compute_lead, precision=1)
-    compute_exp_str = fmt_int(compute_exp)
-    nodes_str = fmt_int(nodes)
-    availability_str = fmt(availability, precision=3)
-    all_up_str = fmt(all_up, precision=3)
-    all_up_pct_str = fmt_percent(all_up, precision=1, style="prose")
-    failure_pct_str = fmt(failure * 100, precision=1)
-    linear_pct_str = fmt_percent(round(linear, 2), precision=0, style="prose")
-    linear_choice_str = MarkdownStr(f"{linear_percent:.1f} percent")
-    zero_nodes_str = fmt_int(zero_nodes)
-    compute_seconds_str = fmt(compute_seconds, precision=3)
-    step_seconds_str = fmt(step_seconds, precision=2)
-    compute_fraction_str = fmt(compute_fraction, precision=2)
-    mixed_pct_str = fmt_percent(round(mixed, 2), precision=0, style="prose")
-    ideal_step_str = fmt_time(ideal_step, second, precision=1)
-    communication_str = fmt_time(FasterAcceleratorFallacy.t_comm_after, second, precision=1)
-    planned_str = fmt_int(planned)
-    useful_pct_str = fmt_percent(round(useful, 2), precision=0, style="prose")
-    useful_str = fmt(useful, precision=1)
-    realized_str = fmt(LinearScalingFallacy.realized_speedup, precision=1)
-    overhead_str = fmt(overhead, precision=1)
-    subtraction_str = fmt(subtraction, precision=1)
-    speed_str = fmt_int(EdgeLatencyDistance.speed_kmh)
-    delay_str = fmt(EdgeLatencyDistance.delay_s, precision=1)
-    distance_str = fmt(EdgeLatencyDistance.distance_m, precision=1)
-
-emit_quiz("vol2/01_introduction/introduction_quizzes.json", globals())
-```
-
-::: { .quiz-end }
 :::
 
 ```{=latex}

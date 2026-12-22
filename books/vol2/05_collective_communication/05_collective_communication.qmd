@@ -1,6 +1,5 @@
 ---
 number-offset: [4]
-quiz: collective_communication_quizzes.json
 concepts: collective_communication_concepts.yml
 engine: jupyter
 notation-local: [\AllReduceMinimumBandwidthTime, \AllToAllExchangeTime, \BackwardPassTime, \BlockQuantizationScale, \ButterflyAllReduceTime, \CodecOverheadTime, \CollectiveCallStartupLatency, \CompressedGradientUpdate, \CompressedGradientUpdateElement, \CutCrossingDataVolume, \DestinationRankIndex, \DoubleTreeAllReduceTime, \ErrorFeedbackResidual, \ErrorFeedbackResidualElement, \ExpertIndex, \ExpertTokenCount, \FirstRingTraceElement, \FourthRingTraceElement, \GradientElementCount, \InjectionBandwidth, \LayerAllReduceTime, \LayerBackwardTime, \LayerExposedCommunicationTime, \LocalTokenCount, \MaxReceivedTokenCount, \OverlappedBackwardCommunicationTime, \OversubscriptionRatio, \ParameterServerCount, \PartnerBitIndex, \QuantizedGradient, \RandomRetainedElementCount, \RankContribution, \RankReductionResult, \ReceiveBandwidth, \ReconstructedGradient, \ReducedGradientSum, \RingAllReduceBandwidthTime, \RingAllReduceStartupTime, \RingStepIndex, \SecondRingTraceElement, \SequentialBackwardCommunicationTime, \SplitMessageCount, \ThirdRingTraceElement, \TokenDispatchTime, \TopMagnitudeIndicator, \TorusFirstAxisChipCount, \TorusSecondAxisChipCount, \TorusThirdAxisChipCount, \TrainingStepCount, \TreeLikeAllReduceTime]
@@ -244,6 +243,46 @@ At large scale (hundreds of billions of parameters across thousands of GPUs), gr
 ![](images/svg/collective_communication_comm_dominance.svg){width="100%" fig-alt="Two horizontal bars on a common scale under the header thousands of GPUs, illustrative, showing one large-scale training step. A short blue bar labeled compute is less than a third the length of a long amber bar labeled communication, so communication takes about three times as long as compute."}
 
 *Exposed gradient synchronization can dominate step time at scale.*
+:::
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FROM PARALLELISM TO COMMUNICATION PATTERNS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "From Parallelism to Communication Patterns".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The equations the answers below print.
+# │ How: Reuse the values this section already computed.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckFromParallelismTo:
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    gradient_payload_bytes_math = fmt_math(
+        rf"{GradSyncSignificance.param_coefficient_str} \times 10^{{10}} \times {GradSyncSignificance.bf16_bytes_str}"
+    )
+    ring_send_volume_math = fmt_math(rf"{GradSyncSignificance.ring_factor_str} \times {GradSyncSignificance.gradient_value_str}")
+```
+
+::: {.quiz type="tf"}
+True or False: In ring AllReduce, each worker sends data to every other worker, so per-worker bytes grow in proportion to cluster size.
+
+::: {.answer}
+False. Each worker exchanges chunks only with its ring neighbors and sends $2(\DeviceCount-1)/\DeviceCount$ times the gradient, approaching twice the gradient however many workers join.
+
+*Learning Objective*: Explain why per-worker ring AllReduce traffic stays nearly constant with scale.
+:::
+:::
+
+::: {.quiz type="fill"}
+A `{python} GradSyncSignificance.llama_70b_param_str`-parameter model communicates its full gradient in BF16 (`{python} GradSyncSignificance.bf16_bytes_str` bytes per parameter). A large ring over `{python} GradSyncSignificance.beta_gb_per_s_str` links needs about ____ seconds of transfer per step.
+
+::: {.answer}
+`{python} GradSyncSignificance.ring_seconds_str`\. Gradient: `{python} SelfCheckFromParallelismTo.gradient_payload_bytes_math` B = `{python} GradSyncSignificance.gradient_gb_str`; ring time ≈ `{python} SelfCheckFromParallelismTo.ring_send_volume_math` GB / `{python} GradSyncSignificance.beta_gb_per_s_str` = `{python} GradSyncSignificance.ring_time_s_str`.
+
+*Learning Objective*: Calculate the bandwidth-only ring AllReduce time for a full gradient.
+:::
 :::
 
 ## The Physics of Data Movement {#sec-communication-collective-operations-physics-data-movement}
@@ -610,6 +649,72 @@ class AllReduceCost:
 ```
 
 Propagation delay, link bandwidth, per-message software overhead, and energy per bit bound single transfers in isolation. Which collective operations a training step actually invokes, and how often they pay those limits, depends on how the workload partitions its parameters, activations, and tokens across devices.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE PHYSICS OF DATA MOVEMENT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Physics of Data Movement".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import GB, bit, byte
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckCommunicationCollectiveOperations:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    send = 2 * GB  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    per_rank = send * RingReductionEnergy.energy_per_bit
+    energy = RingReductionEnergy.n_ranks * per_rank
+    bits_per_byte = (1 * byte).to(bit).magnitude
+    skipped_conversion = energy / bits_per_byte
+    inverted_conversion = skipped_conversion / bits_per_byte
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(per_rank < inverted_conversion < skipped_conversion < energy, "Only the full bit count gives fleet energy")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    send_gb_value_str = fmt_int(send.to(GB).magnitude)
+    per_rank_str = fmt(per_rank.to("J").magnitude, precision=2)
+    inverted_conversion_str = fmt(inverted_conversion.to("J").magnitude, precision=1)
+    skipped_conversion_str = fmt_int(skipped_conversion.to("J").magnitude)
+    energy_j_str = fmt_int(energy.to("J").magnitude)
+    ring_send_bytes_math = fmt_math(rf"{send_gb_value_str} \times 10^{{9}}")
+```
+
+::: {.quiz type="mcq" answer="C"}
+A job already uses kernel-bypass RDMA. Which cost still sets a latency floor on every message, regardless of size?
+
+a. Copy overhead in the host kernel networking stack
+b. Link bandwidth once a transfer fills the pipe
+c. Speed-of-light propagation through the fiber
+d. Staging each transfer through host socket buffers
+
+::: {.answer}
+Propagation costs about `{python} FiberDelay.us_per_km_str` µs per kilometer of fiber, physics that no software path removes. Host-stack copy overhead is tempting, but kernel bypass already avoids those copies.
+
+*Learning Objective*: Identify the data-movement limit that kernel bypass cannot remove.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A `{python} RingReductionEnergy.n_ranks_str`-rank ring reduction makes each rank send about `{python} SelfCheckCommunicationCollectiveOperations.send_gb_value_str` GB per step. At `{python} RingReductionEnergy.energy_per_bit_str` along the fabric path, what energy do all ranks consume together per step?
+
+a. `{python} SelfCheckCommunicationCollectiveOperations.per_rank_str` J
+b. `{python} SelfCheckCommunicationCollectiveOperations.inverted_conversion_str` J
+c. `{python} SelfCheckCommunicationCollectiveOperations.skipped_conversion_str` J
+d. `{python} SelfCheckCommunicationCollectiveOperations.energy_j_str` J
+
+::: {.answer}
+Energy is bits moved times energy per bit: `{python} RingReductionEnergy.n_ranks_str` × `{python} SelfCheckCommunicationCollectiveOperations.ring_send_bytes_math` B × 8 bits/B × `{python} RingReductionEnergy.energy_per_bit_str` ≈ `{python} SelfCheckCommunicationCollectiveOperations.energy_j_str` J. The `{python} SelfCheckCommunicationCollectiveOperations.per_rank_str` J choice is one rank's share, not the sum over ranks.
+
+*Learning Objective*: Calculate collective energy from bits moved and energy per bit.
+:::
+:::
 
 ## Parallelism Strategies and Their Traffic {#sec-communication-parallelism-patterns}
 
@@ -993,6 +1098,31 @@ Reduction order introduces a second, numerical contract. Floating-point addition
 
 AllToAll scales differently from AllReduce with cluster size, and @sec-communication-alltoall develops the bound that governs it. With the six contracts defined, every row of @tbl-parallelism-communication-mapping now names a primitive whose output and traffic pattern are precise; how sharded data parallelism schedules those calls across layers is developed in @sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69. Choosing a collective schedule for each invocation first requires a price for every round of an exchange.
 
+::: {.quiz type="mcq" answer="B"}
+In sharded data parallelism, each rank's optimizer updates only one slice of the parameters. What should the gradient collective leave on each rank?
+
+a. The full summed gradient, copied to every rank
+b. The summed gradient for its own parameter slice
+c. The full summed gradient, held on one root rank
+d. Its local gradient for its own parameter slice
+
+::: {.answer}
+ReduceScatter sums contributions and leaves each rank only the slice its optimizer consumes. The full sum on every rank, AllReduce, is correct but moves twice the bytes; an unsummed local slice misses other ranks' contributions.
+
+*Learning Objective*: Select the narrowest collective whose output the next computation consumes.
+:::
+:::
+
+::: {.quiz type="short"}
+A team switches gradient AllReduce from a ring to a tree schedule, and results now differ in low-order bits. Is the collective broken? Explain.
+
+::: {.answer}
+No. Floating-point addition is not associative, so ring and tree sum the same contributions in different orders. AllReduce guarantees the reduction, not bitwise identity across algorithms. Check that you tied the difference to reduction order.
+
+*Learning Objective*: Explain why different AllReduce algorithms can differ in low-order bits.
+:::
+:::
+
 ## Pricing Collectives by Rounds and Chunks {#sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e}
 
 A gradient bucket, the group of gradient tensors reduced in one call, can reach tens of megabytes, large enough to saturate a single network link. Yet when a thousand-GPU ring divides that bucket into a thousand shards, each hop moves only tens of kilobytes and can spend more time starting the transfer than sending its bytes. Pricing a collective therefore requires separating the fixed time to initiate each message from the rate at which bytes move once in transit.
@@ -1326,6 +1456,31 @@ Verify your understanding of per-chunk pricing regimes:
 :::
 
 The pricing model charges a schedule per round and per chunk, but it does not choose the schedule. AllReduce, the most performance-critical primitive, admits several schedules whose round counts and byte volumes differ sharply, and for a large gradient the choice can decide whether gradient synchronization can be hidden at all.
+
+::: {.quiz type="mcq" answer="C"}
+A `{python} ChunkRegime.bucket_mb_str` gradient bucket is ring-reduced across `{python} ChunkRegime.n_large_str` ranks on links whose critical message size is `{python} CriticalMsgSize.n_star_kb_str`. Why are its steps latency-bound?
+
+a. Each rank sends about `{python} ChunkRegime.sent_mb_str` over the whole ring
+b. The full `{python} ChunkRegime.bucket_mb_str` bucket exceeds the `{python} CriticalMsgSize.n_star_kb_str` size
+c. Each step carries a chunk of about `{python} ChunkRegime.rounded_chunk_kb_str` KB
+d. Per-link bandwidth stays fixed as more ranks join
+
+::: {.answer}
+A ring sends $\CollectivePayloadSize/\DeviceCount$ per step: `{python} ChunkRegime.bucket_mb_str` / `{python} ChunkRegime.n_large_str` ≈ `{python} ChunkRegime.chunk_large_kb_str`, below the `{python} CriticalMsgSize.n_star_kb_str` knee, so startup dominates. Comparing the whole `{python} ChunkRegime.bucket_mb_str` bucket with the knee prices the wrong message.
+
+*Learning Objective*: Classify a ring step's regime from its per-step chunk size.
+:::
+:::
+
+::: {.quiz type="fill"}
+With $\MessageStartupLatency$ = `{python} MessageFusion.startup_value_str` µs and $\LinkBandwidth$ = `{python} MessageFusion.beta_gb_per_s_str`, `{python} MessageFusion.n_msgs_str` serial `{python} MessageFusion.small_msg_kb_str` messages cost about `{python} MessageFusion.separate_value_str` µs in startups. One fused `{python} MessageFusion.fused_msg_kb_str` message, transfer included, costs about ____ µs.
+
+::: {.answer}
+`{python} MessageFusion.fused_value_str` µs (accept `{python} MessageFusion.accepted_us_str`). One startup plus bytes: `{python} MessageFusion.startup_value_str` µs + `{python} MessageFusion.fused_msg_kb_str` / `{python} MessageFusion.beta_gb_per_s_str` = `{python} MessageFusion.startup_value_str` + `{python} MessageFusion.transfer_value_str` = `{python} MessageFusion.fused_value_str` µs.
+
+*Learning Objective*: Calculate the startup savings from fusing small messages.
+:::
+:::
 
 ## AllReduce Algorithms and Topologies {#sec-communication-collective-operations-collective-operations-allreduce-algorithms-7545}
 
@@ -2372,6 +2527,78 @@ Verify your understanding of Ring vs. Tree AllReduce trade-offs:
 
 The schedules in this section differ in the startup rounds they pay and the bytes they send, and a crossover estimate turns that difference into a choice for a given message size and group size. That choice holds only as far as the model's assumptions about the network hold.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: ALLREDUCE ALGORITHMS AND TOPOLOGIES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "AllReduce Algorithms and Topologies".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The equations the answers below print.
+# │ How: Reuse the values this section already computed.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.core.units import MB
+from mlsysim.fmt import check, fmt_math, fmt_memory
+
+class SelfCheckAllreduceAlgorithmsAnd:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    numerator = CrossoverReference.numerator
+    ranks = CrossoverReference.n_ranks
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    counted_both_phases = 2 * numerator / CrossoverReference.log2n
+    decimal_log = numerator / math.log10(ranks)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(CrossoverReference.crossover < counted_both_phases < decimal_log < numerator, "Check crossover choices")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    counted_both_phases_str = fmt_memory(counted_both_phases, unit=MB, precision=1)
+    decimal_log_str = fmt_memory(decimal_log, unit=MB, precision=1)
+    tree_rounds_math = fmt_math(rf"\log_2 {CrossoverReference.ranks_tex_str} = {CrossoverReference.log_ranks_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+Why does a central parameter server's transfer time grow with worker count while each ring rank's stays nearly flat?
+
+a. Total cluster traffic grows as more workers join
+b. One server link carries every worker's gradient
+c. Summing more gradients saturates the server's arithmetic units
+d. A star needs more startup rounds than a ring
+
+::: {.answer}
+The server receives and sends $\DeviceCount \CollectivePayloadSize$ bytes, so its time grows as $\DeviceCount \CollectivePayloadSize/\LinkBandwidth$, while each ring rank sends about $2\CollectivePayloadSize$. Total traffic grows under both schemes; concentration at one endpoint is the bottleneck.
+
+*Learning Objective*: Explain why concentrating reduction traffic at one endpoint limits scaling.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Using $\RingTreeCrossoverPayload \approx \DeviceCount\MessageStartupLatency\LinkBandwidth/\log_2 \DeviceCount$ with `{python} CrossoverReference.n_ranks_str` GPUs, $\MessageStartupLatency$ = `{python} CrossoverReference.alpha_value_str` µs, and $\LinkBandwidth$ = `{python} CrossoverReference.beta_gb_per_s_str`, what is the ring-tree crossover payload?
+
+a. `{python} CrossoverReference.crossover_mb_str`
+b. `{python} SelfCheckAllreduceAlgorithmsAnd.counted_both_phases_str`
+c. `{python} SelfCheckAllreduceAlgorithmsAnd.decimal_log_str`
+d. `{python} CrossoverReference.numerator_mb_str`
+
+::: {.answer}
+`{python} CrossoverReference.n_ranks_str` × `{python} CrossoverReference.alpha_value_str` µs × `{python} CrossoverReference.beta_gb_per_s_str` = `{python} CrossoverReference.numerator_mb_str`, and dividing by `{python} SelfCheckAllreduceAlgorithmsAnd.tree_rounds_math` gives `{python} CrossoverReference.crossover_mb_str`. The `{python} CrossoverReference.numerator_mb_str` choice omits the $\log_2 \DeviceCount$ divisor.
+
+*Learning Objective*: Calculate the ring-tree crossover payload for a given cluster.
+:::
+:::
+
+::: {.quiz type="short"}
+Recursive halving-doubling matches the ring's byte term in only $2\log_2 \DeviceCount$ rounds. Why might a runtime still choose a ring?
+
+::: {.answer}
+Halving-doubling needs a power-of-two group, and its XOR partners grow distant, so later rounds can cross slow node boundaries or contend on shared links. A ring works for any size, between neighbors. Check that you named topology.
+
+*Learning Objective*: Evaluate when a ring beats halving-doubling despite more rounds.
+:::
+:::
+
 ## Hierarchical Communication {#sec-communication-collective-operations-collective-operations-mapping-collectives-topology-3214}
 
 The AllReduce cost models in @sec-communication-collective-operations-collective-operations-allreduce-algorithms-7545 assume a flat network with uniform endpoint bandwidth, whereas real clusters expose the tiered bandwidth hierarchy of @sec-compute-bandwidth-hierarchy. Because intra-node links are abundant and fast while inter-node links are scarce and expensive, hierarchical communication shrinks payloads locally before they cross the scarce tier, decomposing AllReduce into a local ReduceScatter, a cross-node reduction, and a local AllGather. It also aligns traffic with the physical fabric, whether switches aggregate packets in the network, rail-optimized trees separate GPU lanes, or direct-connect pods wire accelerators into multidimensional tori.
@@ -3287,6 +3514,31 @@ NVIDIA designed the DGX node and rail layout together so that Phase 2 of hierarc
 
 Hierarchical execution and topology-aware routing connect the $\MessageStartupLatency$-$\LinkBandwidth$ cost model to physical placement. Hierarchy redistributes work across fabric tiers, in-network reduction trims upper-tier traffic, and rail alignment balances corresponding-shard flows across independent ports, although none removes shared-capacity limits. All three designs were also built for AllReduce's uniform payload and shared schedule, leaving open how fabrics handle destination-specific exchanges in which every rank sends distinct data to different peers.
 
+::: {.quiz type="mcq" answer="A"}
+In hierarchical AllReduce, which phase loads the slower inter-node links?
+
+a. The middle AllReduce of shards
+b. The first ReduceScatter phase
+c. The final AllGather phase
+d. All three phases equally
+
+::: {.answer}
+The local ReduceScatter leaves each of a node's eight GPUs one-eighth of the payload, and only those shards cross the fabric. The first and last phases run on abundant NVLink, which is the point of the decomposition.
+
+*Learning Objective*: Identify which hierarchical AllReduce phase crosses the inter-node fabric.
+:::
+:::
+
+::: {.quiz type="short"}
+An 8-node cluster gets about `{python} HierarchicalAllreduceCalc.speedup_mult_str` from hierarchical AllReduce because each GPU has its own inter-node port. Predict the gain if a node's eight GPUs share one uplink.
+
+::: {.answer}
+Most of the gain disappears. The eight shard streams serialize on one port, and aggregate cross-node bytes are unchanged; sharding splits the payload but creates no bandwidth. Check that you tied the speedup to independent ports.
+
+*Learning Objective*: Predict hierarchical AllReduce gains when GPUs share one uplink.
+:::
+:::
+
 ## AllToAll Exchanges at Scale {#sec-communication-alltoall}
 
 ```{python}
@@ -3537,6 +3789,31 @@ Together, small-chunk fragmentation and expert skew explain why a flat, fixed-si
 : **AllToAll Schedule Selection**: The right schedule minimizes the active bound rather than the logical peer count. Direct exchange preserves simplicity, hierarchy coalesces traffic before scarce links, and variable-size exchange removes padding without removing skew. {#tbl-alltoall-schedule-selection tbl-colwidths="[22,37,41]"}
 
 The selection test follows the four terms from perspective \ref{psp-collective-communication-alltoall-vs-allreduce-why-scale-differs} and @sec-collective-communication-moe-dynamic-routing. When per-peer chunks are already coarse and source injection or fabric bisection dominates, coalescing cannot shrink the byte term and only adds local copies. When each remote destination receives a small chunk so that the serialized startup cost $\DeviceCount\MessageStartupLatency$ dominates instead, a hierarchical schedule replaces those many inter-node startups with a single aggregated exchange per remote node. Under routing skew, a variable-size interface keeps padding from inflating $\CutCrossingDataVolume$, though the runtime must still provision memory and time for the hottest receiver's load. Because these bounds depend on live routing behavior, a runtime must benchmark candidate schedules under the observed token-count distribution, rank placement, and fabric topology rather than relying on a balanced, fixed-size microbenchmark. Even the best schedule, however, must still transmit the full activation or gradient payload unless the system reduces the bytes themselves.
+
+::: {.quiz type="mcq" answer="A"}
+An AllToAll spans thousands of GPUs with balanced routing, so each remote peer receives only a few kilobytes. Which schedule fits best?
+
+a. Hierarchical exchange that packs chunks by remote node
+b. Direct pairwise exchange, one message per remote peer
+c. Variable-size exchange with explicit per-destination counts
+d. Fixed-size exchange padded to the largest per-peer count
+
+::: {.answer}
+Tiny per-peer chunks make serialized startups dominate, so packing by remote node replaces many inter-node startups with one aggregated exchange. Variable-size exchange removes padding under skew, but this routing is balanced.
+
+*Learning Objective*: Select an AllToAll schedule from chunk size and routing balance.
+:::
+:::
+
+::: {.quiz type="fill"}
+Uniform routing sends each GPU 448 remote tokens of 4,096 bytes. Skew raises one rank's remote load 1.5 times. On a 50 GB/s port, its dispatch receive bound is about ____ µs.
+
+::: {.answer}
+`{python} MoeSkew.hot_time_value_str` µs (accept `{python} MoeSkew.accepted_us_str`). Hot rank, using unrounded bytes: `{python} MoeSkew.hot_tokens_str` tokens × `{python} MoeSkew.token_bytes_str` B ≈ `{python} MoeSkew.hot_rx_mb_str`; `{python} MoeSkew.hot_rx_mb_str` / `{python} MoeAllToAll.beta_gb_per_s_str` ≈ `{python} MoeSkew.hot_time_value_str` µs.
+
+*Learning Objective*: Calculate the dispatch receive bound for a hot expert rank.
+:::
+:::
 
 ## Gradient Compression Under Bandwidth Scarcity {#sec-communication-collective-operations-collective-operations-gradient-compression-7a5c}
 
@@ -4001,6 +4278,84 @@ Verify your understanding of when and how to apply gradient compression:
 
 Quantization, sparsification, and error feedback shrink communication time by putting fewer bits on the wire whenever the network saving outweighs encoding overhead and extra convergence steps. Every schedule and compressor priced so far has still treated communication as a block that delays the step by its full duration, leaving open how much of that transfer can run while accelerators are still computing.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: GRADIENT COMPRESSION UNDER BANDWIDTH SCARCITY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Gradient Compression Under Bandwidth Scarcity".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import ms, second
+from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple
+
+class SelfCheckCommunicationCollectiveOperations2:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    base_steps = 100_000  # scenario assumption: quiz premise
+    compute = 300 * ms  # scenario assumption: quiz premise
+    communication = 30 * ms  # scenario assumption: quiz premise
+    extra_pct = 10  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    ratio = CompressionPayload.full / CompressionPayload.quant
+    extra_steps = base_steps * extra_pct / 100
+    compressed_steps = base_steps + extra_steps
+    base_step = compute + communication
+    compressed_step = compute + communication / ratio
+    base_time = base_steps * base_step
+    compressed_time = compressed_steps * compressed_step
+    saved_ms = (base_step - compressed_step).to(ms).magnitude
+    ignored_extra_steps_pct = 100 * (1 - (compressed_step / base_step).to("").magnitude)
+    longer_pct = 100 * ((compressed_time / base_time).to("").magnitude - 1)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(compressed_step < base_step and longer_pct > 0, "Faster steps still take longer to reach the target")
+    check(round(ignored_extra_steps_pct) == 7, "The distractor prices only the step savings")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    compute_str = fmt_int(compute.to(ms).magnitude)
+    communication_str = fmt_int(communication.to(ms).magnitude)
+    compression_mult_str = fmt_multiple(ratio, precision=0)
+    saved_ms_as_pct_str = fmt_int(saved_ms)
+    ignored_extra_steps_pct_str = fmt_int(ignored_extra_steps_pct)
+    extra_pct_str = fmt_int(extra_pct)
+    base_steps_str = fmt_int(base_steps)
+    compressed_steps_str = fmt_int(compressed_steps)
+    extra_steps_str = fmt_int(extra_steps)
+    base_step_str = fmt_int(base_step.to(ms).magnitude)
+    compressed_step_str = fmt(compressed_step.to(ms).magnitude, precision=1)
+    base_time_str = fmt_int(base_time.to(second).magnitude)
+    compressed_time_str = fmt_int(compressed_time.to(second).magnitude)
+    longer_pct_str = fmt(longer_pct, precision=1)
+```
+
+::: {.quiz type="short"}
+Top-k with error feedback drops one coordinate whose gradient is 0.01 every step, below a fixed selection threshold. Predict what happens to it over many steps.
+
+::: {.answer}
+It is eventually transmitted. Each dropped 0.01 is saved in the residual and added to the next gradient, so the corrected value grows until it crosses the Top-k threshold. Check that you named the residual carrying it forward.
+
+*Learning Objective*: Predict how error feedback eventually transmits a persistent sub-threshold gradient.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A run needs `{python} SelfCheckCommunicationCollectiveOperations2.base_steps_str` steps of `{python} SelfCheckCommunicationCollectiveOperations2.compute_str` ms compute plus `{python} SelfCheckCommunicationCollectiveOperations2.communication_str` ms communication. INT8 compression of the FP32 gradient cuts communication `{python} SelfCheckCommunicationCollectiveOperations2.compression_mult_str` but adds `{python} SelfCheckCommunicationCollectiveOperations2.extra_pct_str` percent more steps. How does total time change?
+
+a. About `{python} SelfCheckCommunicationCollectiveOperations2.saved_ms_as_pct_str` percent shorter
+b. About `{python} SelfCheckCommunicationCollectiveOperations2.longer_pct_str` percent longer
+c. About `{python} SelfCheckCommunicationCollectiveOperations2.ignored_extra_steps_pct_str` percent shorter
+d. About `{python} SelfCheckCommunicationCollectiveOperations2.extra_pct_str` percent longer
+
+::: {.answer}
+Judge compression by time to target: `{python} SelfCheckCommunicationCollectiveOperations2.compressed_steps_str` × `{python} SelfCheckCommunicationCollectiveOperations2.compressed_step_str` ms = `{python} SelfCheckCommunicationCollectiveOperations2.compressed_time_str` s versus `{python} SelfCheckCommunicationCollectiveOperations2.base_steps_str` × `{python} SelfCheckCommunicationCollectiveOperations2.base_step_str` ms = `{python} SelfCheckCommunicationCollectiveOperations2.base_time_str` s. The `{python} SelfCheckCommunicationCollectiveOperations2.ignored_extra_steps_pct_str` percent figure prices one faster step and ignores the `{python} SelfCheckCommunicationCollectiveOperations2.extra_steps_str` extra steps.
+
+*Learning Objective*: Analyze compression's payoff in total time to target quality.
+:::
+:::
+
 ## Communication-Computation Overlap {#sec-communication-overlap}
 
 Waiting until the entire backward pass finishes before launching AllReduce leaves every GPU idle across the full transfer window before the optimizer can update the weights. **Communication-computation overlap**\index{Communication-computation overlap!definition} hides that stall by running transfers concurrently with independent backward-pass computation, attacking the communication time that algorithm selection and compression leave exposed. The time it hides is the overlap term $\OverlappedTime$ that the Fleet Law (@eq-fleet-law) subtracts from step time. How much of a transfer can be hidden depends on which parts of that transfer occupy the processor and which occupy only the network.
@@ -4428,6 +4783,68 @@ The verdict turns on the assumed per-bucket charge. The hierarchical model of na
 
 An overlap budget joins the collective's transfer cost to the model's dependency schedule. Realizing that budget requires a runtime whose asynchronous progress and device-memory path preserve the independent work available between gradient production and consumption.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: COMMUNICATION-COMPUTATION OVERLAP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Communication-Computation Overlap".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import ms
+from mlsysim.fmt import check, fmt_time
+
+class SelfCheckOverlap:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    backward = OverlapBudgetCalc.total_backward
+    reduction = OverlapBudgetCalc.allreduce_per_layer
+    layers = OverlapBudgetCalc.n_layers_overlap
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    only_last_exposed = backward + reduction
+    communication_only = layers * reduction
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(backward < only_last_exposed < communication_only < OverlapBudgetCalc.with_overlap, "Reductions build a backlog")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    backward_str = fmt_time(backward, ms, precision=0)
+    only_last_exposed_str = fmt_time(only_last_exposed, ms, precision=0)
+    communication_only_str = fmt_time(communication_only, ms, precision=0)
+```
+
+::: {.quiz type="mcq" answer="B"}
+In the LogP model, which part of a gradient transfer cannot be hidden behind independent backward computation?
+
+a. Per-byte transfer time with independent network progress
+b. Processor overhead to initiate and complete transfers
+c. Network latency while the data is in flight
+d. Propagation delay across the switches and cables
+
+::: {.answer}
+Overhead $\SymmetricMessageOverhead$ occupies the same execution resource that computes, so it stays exposed. Network latency is tempting, but data in flight needs no processor, so independent work can overlap it.
+
+*Learning Objective*: Distinguish hideable network latency from exposed processor overhead in LogP.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A 32-layer backward pass takes 15 ms per layer; each layer's AllReduce takes 27 ms, and reductions run back to back. With layer-by-layer overlap, what is backward-plus-communication time?
+
+a. `{python} SelfCheckOverlap.backward_str`
+b. `{python} SelfCheckOverlap.only_last_exposed_str`
+c. `{python} SelfCheckOverlap.communication_only_str`
+d. `{python} OverlapBudgetCalc.with_overlap_ms_str`
+
+::: {.answer}
+Each reduction overruns its 15 ms window by 12 ms, so a backlog builds: 480 + 27 + 31 × 12 = `{python} OverlapBudgetCalc.with_overlap_ms_str`. The `{python} SelfCheckOverlap.only_last_exposed_str` choice assumes every transfer but the last hides.
+
+*Learning Objective*: Calculate exposed communication when per-layer reduction outlasts backward compute.
+:::
+:::
+
 ## Communication Libraries and Runtimes {#sec-communication-collective-operations-collective-operations-communication-libraries-nccl-5307}
 
 Production libraries implement the ring, tree, and hierarchical schedules, so the engineering decision is which library preserves the chapter's cost, topology, and overlap assumptions on the target hardware.
@@ -4619,6 +5036,31 @@ Communication diagnosis begins by comparing the workload against a matched bare-
 
 The backend must satisfy both the collective contract and the measured execution budget. A fast isolated collective is insufficient when its placement, invocation order, or progress behavior leaves the training step waiting.
 
+::: {.quiz type="mcq" answer="C"}
+On `{python} MeasuredAllReduce.ranks_word_str` NVLink GPUs, nccl-tests measures tensor size over time as `{python} MeasuredAllReduce.algorithm_gbps_str` GB/s yet reports `{python} MeasuredAllReduce.normalized_gbps_str` GB/s bus bandwidth, above NVLink's `{python} MeasuredAllReduce.nvlink_h100_perdir_str` per direction. Why?
+
+a. The reported figure sums the send and receive directions
+b. NVLink bursts briefly above its rated per-direction capacity
+c. The reported figure multiplies throughput by a traffic factor
+d. Small-message timing outliers inflate the averaged figure
+
+::: {.answer}
+nccl-tests multiplies `{python} MeasuredAllReduce.algorithm_gbps_str` GB/s by the ring factor `{python} MeasuredAllReduce.bus_math` whatever schedule ran, giving about `{python} MeasuredAllReduce.normalized_gbps_str` GB/s, a normalization rather than a link measurement. Doubling the measured figure would give `{python} MeasuredAllReduce.summed_gbps_str` GB/s.
+
+*Learning Objective*: Interpret nccl-tests bus bandwidth as a ring-factor normalization.
+:::
+:::
+
+::: {.quiz type="short"}
+A team fits $\MessageStartupLatency$ and $\LinkBandwidth$ from an 8-GPU NVLink AllReduce sweep, then uses them to predict a 1,024-GPU AllToAll. What is wrong?
+
+::: {.answer}
+A fit holds only for the measured operation, rank count, algorithm, topology, and placement. A cross-node AllToAll changes all of them, so refit from a matched benchmark. Check that you named the mismatched operation and topology.
+
+*Learning Objective*: Analyze when fitted collective parameters must be recalibrated.
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-communication-collective-operations-collective-operations-fallacies-pitfalls-9cd0}
 
 Communication optimization attracts persistent misconceptions because the interaction between latency, bandwidth, topology, and compression creates nonobvious failure modes that simple mental models miss. Each of the following pitfalls traces a common rule of thumb to the physical or algorithmic boundary where it breaks down.
@@ -4695,6 +5137,41 @@ If the job scheduler assigns ranks to GPUs without considering the physical topo
 
 :::
 
+::: {.quiz type="tf"}
+True or False: Once an asynchronous AllReduce call returns control to the CPU, its transfer is hidden behind whatever computation follows.
+
+::: {.answer}
+False. The return only hands back control. The transfer hides only if independent work covers it and the runtime makes progress, while dependent consumers must still wait for the result.
+
+*Learning Objective*: Explain why an asynchronous collective call does not guarantee overlap.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+nccl-tests on the job's nodes and links, with the same chunk sizes and spine load, hits full bandwidth. The job's hierarchical AllReduce, without overlap or other traffic, reaches a fraction. Likely cause?
+
+a. One node's inter-node port running at half rate
+b. Per-step chunks falling below the critical message size
+c. An oversubscribed spine tier between the job's nodes
+d. Rank placement splitting corresponding shards across rails
+
+::: {.answer}
+Same nodes, links, chunk sizes, and spine load make the fabric and chunk regime unlikely, so placement is the likely cause: misbound ranks push shard traffic onto the wrong rails. A half-rate port would slow the benchmark too, and the matched spine load makes oversubscription an unlikely cause.
+
+*Learning Objective*: Diagnose a benchmark-versus-job bandwidth gap from rank placement.
+:::
+:::
+
+::: {.quiz type="short"}
+A `{python} ChunkRegime.bucket_mb_str` bucket is ring-reduced over `{python} ChunkRegime.n_large_str` ranks with $\MessageStartupLatency$ = `{python} ChunkRegime.alpha_value_str` µs and $\LinkBandwidth$ = `{python} ChunkRegime.beta_str`, taking about `{python} ChunkRegime.ring_large_ms_str`. A team proposes doubling $\LinkBandwidth$. Evaluate the proposal.
+
+::: {.answer}
+Weak fix. Chunks of about `{python} ChunkRegime.rounded_chunk_kb_str` KB sit below the `{python} CriticalMsgSize.n_star_kb_str` knee, so startup (`{python} ChunkRegime.startup_ms_str`) dominates; doubling $\LinkBandwidth$ trims only the `{python} ChunkRegime.bytes_large_ms_str` byte term, to about `{python} ChunkRegime.doubled_link_ms_str`. Fewer rounds or larger buckets help more.
+
+*Learning Objective*: Evaluate a bandwidth upgrade against a latency-bound ring collective.
+:::
+:::
+
 ## Summary {#sec-communication-collective-operations-summary}
 
 Communication constrains large-scale machine learning because computation is local and communication is global. Adding accelerators divides each step's arithmetic among more ranks, but synchronous training cannot take its next step until gradients, activations, or tokens have crossed links with finite latency and bandwidth. For a fixed model and global batch under pure data parallelism, Ring AllReduce sends nearly twice the gradient size per rank at large scale, so the byte volume approaches a constant floor while each rank's share of the computation continues to shrink. Every mechanism for managing that exchange works on the communication term $\CommunicationTime(\DeviceCount)$ of the Fleet Law (@eq-fleet-law), either shrinking it through better schedules, placement, and smaller payloads or enlarging $\OverlappedTime$ so that less of it is exposed. Each acts on the Communication axis of C³ so that added compute does not sit waiting.
@@ -4732,63 +5209,3 @@ The fleet now has its traffic patterns and a price for each of them: a startup l
 [^fn-zerocopy-rdma-bypass]: **Zero-copy communication**\index{Zero-copy communication!RDMA}: GPUDirect RDMA lets the NIC read gradients directly from accelerator memory, so a `{python} GradSyncSignificance.gradient_gb_str` gradient never passes through host DRAM, whereas a staged path writes and then rereads it there (`{python} GradSyncSignificance.gradient_2x_gb_str` of host-memory traffic per send).
 
 [^fn-speed-of-light]: **The speed-of-light constraint**\index{Speed of light!latency bound}: Light travels through optical fiber at approximately `{python} FiberDelay.v_fiber_km_s_str`, or `{python} FiberDelay.meters_per_us_str` meters per microsecond. For a rack-to-rack fiber path of `{python} FiberDelay.cable_m_str` meters, propagation alone contributes approximately `{python} FiberDelay.delay_ns_str` in one direction. Faster switches can reduce other latency components, but reducing this propagation delay requires a shorter path or a different propagation medium.
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ COLLECTIVE COMMUNICATION QUIZ
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Ring traffic and compressed training in the review questions.
-# │ Goal:    Price the stated per-rank traffic and compare time to target.
-# │ Show:    Fleet energy, step counts, step times and elapsed times.
-# │ How:     Scale bytes by ranks and compare step count times step cost.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.quizzes import emit_quiz
-from mlsysim.core.units import GB, ms, second
-from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple
-
-class CollectiveCommunicationQuiz:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    send = 2 * GB  # scenario assumption: quiz premise
-    base_steps = 100_000  # scenario assumption: quiz premise
-    compute = 300 * ms  # scenario assumption: quiz premise
-    communication = 30 * ms  # scenario assumption: quiz premise
-    extra_pct = 10  # scenario assumption: quiz premise
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    energy = RingReductionEnergy.n_ranks * send * RingReductionEnergy.energy_per_bit
-    ratio = CompressionPayload.full / CompressionPayload.quant
-    extra_steps = base_steps * extra_pct / 100
-    compressed_steps = base_steps + extra_steps
-    base_step = compute + communication
-    compressed_step = compute + communication / ratio
-    base_time = base_steps * base_step
-    compressed_time = compressed_steps * compressed_step
-    longer_pct = 100 * ((compressed_time / base_time).to("").magnitude - 1)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(compressed_step < base_step and longer_pct > 0, "Faster steps still take longer to reach the target")
-    check(round(100 * (1 - (compressed_step / base_step).to("").magnitude)) == 7, "The distractor prices only the step savings")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    send_gb_str = fmt_int(send.to(GB).magnitude)
-    energy_j_str = fmt_int(energy.to("J").magnitude)
-    compute_str = fmt_int(compute.to(ms).magnitude)
-    communication_str = fmt_int(communication.to(ms).magnitude)
-    compression_mult_str = fmt_multiple(ratio, precision=0)
-    extra_pct_str = fmt_int(extra_pct)
-    base_steps_str = fmt_int(base_steps)
-    compressed_steps_str = fmt_int(compressed_steps)
-    extra_steps_str = fmt_int(extra_steps)
-    base_step_str = fmt_int(base_step.to(ms).magnitude)
-    compressed_step_str = fmt(compressed_step.to(ms).magnitude, precision=1)
-    base_time_str = fmt_int(base_time.to(second).magnitude)
-    compressed_time_str = fmt_int(compressed_time.to(second).magnitude)
-    longer_pct_str = fmt(longer_pct, precision=1)
-
-emit_quiz("vol2/05_collective_communication/collective_communication_quizzes.json", globals())
-```
-
-::: { .quiz-end }
-:::

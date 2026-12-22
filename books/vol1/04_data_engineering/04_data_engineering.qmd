@@ -1,6 +1,5 @@
 ---
 number-offset: [3]
-quiz: data_engineering_quizzes.json
 concepts: data_engineering_concepts.yml
 engine: jupyter
 notation-local: [\BoxMaximumHorizontalCoordinate, \BoxMaximumVerticalCoordinate, \BoxMinimumHorizontalCoordinate, \BoxMinimumVerticalCoordinate, \ChanceAnnotatorAgreement, \ComputeLimitedSampleRate, \DataDebtGrowthRate, \DataSupplyRate, \ElapsedPlanningPeriods, \FeatureUpdateTimestamp, \FormatEfficiency, \LabelCategoryIndex, \LaggedModelInput, \ObservedAnnotatorAgreement, \ObservedSignificanceLevel, \PredictiveEntropy, \ReferenceBinIndex, \StateOperation, \StepIoTime, \StoredSystemState, \TrainingFeatureMean, \TrainingFeatureStandardDeviation, \TrainingSampleThroughput]
@@ -318,6 +317,31 @@ A dataset then needs the disciplines code already has. Its lineage, the record o
 Definition \ref{dfn-data-engineering-data-leakage} governs every boundary in the pipeline, from dataset splitting through feature normalization (@sec-data-engineering-ensuring-trainingserving-consistency-c683) and point-in-time feature joins (@sec-data-engineering-feature-stores-bridging-training-serving-55c8). The keyword spotter shows the split boundary at work before any model exists. Assigning each speaker's utterances to a single split keeps the acoustic model from memorizing speaker-specific vocal-tract resonances, so evaluation measures generalization to speakers the model has never heard. The general rule is to assign whole groups to a split rather than individual examples, keyed by whatever unit could carry information across the boundary: a speaker, a household, or the source record behind several modified copies of it.
 
 Like a build, the pipeline that produces a dataset runs in stages, and the chapter follows them in the order of the two bounds. The capability half, which works the Data–Algorithm overlap, comes first. After the ways data fails and the requirements of the keyword spotter, acquisition, ingestion and validation, labeling, and processing build the dataset and settle what the model can learn, and a release step records exactly what was built. The throughput half works the Data–Machine overlap. The physics of moving datasets sets the cost of every byte, and storage and delivery must move those bytes fast enough to keep the accelerator fed. An acceptance test then checks both halves against the targets they started with, and operation keeps both bounds true after deployment.
+
+::: {.quiz type="mcq" answer="B"}
+A team keeps training, validation, and test splits as trust boundaries. Which split may it use to choose between two feature pipelines?
+
+a. The test set, since it is not used to fit parameters
+b. The validation set, since it is not used to fit parameters
+c. The training set, since it holds the most examples
+d. All three splits pooled, since pooling reduces estimate noise
+
+::: {.answer}
+The validation set may shape modeling and pipeline choices; the test set is reserved for estimating generalization afterward. Neither fits parameters, but choosing with the test set lets its score reward what designers saw.
+
+*Learning Objective*: Identify which split may guide modeling and pipeline decisions.
+:::
+:::
+
+::: {.quiz type="short"}
+KWS clips are split randomly, so most speakers appear in both training and test. Explain why the test score overstates performance on new speakers.
+
+::: {.answer}
+A speaker on both sides lets the model be scored on a voice it already memorized, so the score rewards familiarity, not generalization. Assigning each speaker to one split fixes it. Check that you linked shared speakers to leakage.
+
+*Learning Objective*: Explain how speaker overlap across splits causes data leakage.
+:::
+:::
 
 ## How Data Fails {#sec-data-engineering-four-pillars-framework-4ef1}
 
@@ -739,6 +763,36 @@ The four pillars provide a systems lens for every pipeline choice.
 :::
 
 Some failures span multiple pillars. Features that differ between training and serving implicate both quality (the values are wrong) and reliability (the computation is inconsistent). A privacy-motivated deletion policy can also create quality gaps if the retained data no longer covers the deployment population. Diagnosing such cross-pillar failures requires checking consistency contracts, comparing feature distributions across environments, and tracing transformation lineage, so production diagnosis checks data infrastructure alongside model behavior. The pillars name what to check, but not how good is good enough. Those thresholds come from the requirements of a specific system, and the keyword spotter supplies them.
+
+::: {.quiz type="mcq" answer="A"}
+Why does a data cascade often go unnoticed until evaluation or deployment?
+
+a. Corrupted data passes schemas and tests while teaching the wrong signal.
+b. Remediation cost grows with each downstream artifact that consumed the data.
+c. Ingestion validation rejects malformed records before they reach training.
+d. Most cascades begin in problem framing and data collection.
+
+::: {.answer}
+Each stage treats its input as trustworthy and turns the defect into derived state, so nothing fails loudly. Rising remediation cost is real, but it explains why late discovery hurts, not why discovery comes late.
+
+*Learning Objective*: Explain why data cascades evade ordinary software tests.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A privacy policy deletes old recordings, and the retained data no longer covers rural accents. Which pillar tension explains the resulting accuracy loss?
+
+a. Governance against quality
+b. Governance against scalability
+c. Quality against reliability
+d. Scalability against reliability
+
+::: {.answer}
+The deletion rule is a governance boundary, and the coverage gap it leaves is a quality loss. Governance against scalability fits privacy costing throughput, but nothing here slowed; the data stopped representing deployment.
+
+*Learning Objective*: Analyze a cross-pillar failure caused by a governance constraint.
+:::
+:::
 
 ## Requirements and Data Budget {#sec-data-engineering-framework-application-keyword-spotting-case-study-c8e9}
 
@@ -1398,6 +1452,73 @@ class KWSAcquisitionScale:
     languages_count_str = fmt_count(languages, label="language", commas=False)
 ```
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: REQUIREMENTS AND DATA BUDGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Requirements and Data Budget".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import DAYS_PER_MONTH, SEC_PER_DAY
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_word, fmt_math
+
+class SelfCheckFrameworkApplicationKeyword:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    wake = FalsePositiveTarget
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    windows_per_second = 1 / wake.window_sec
+    exponent = math.floor(math.log10(wake.target_fpr))
+    mantissa = wake.target_fpr / 10**exponent
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(wake.days_month == DAYS_PER_MONTH, "The quiz uses a standard month.")
+    check(wake.windows_per_month == DAYS_PER_MONTH * SEC_PER_DAY * windows_per_second, "The detector scores windows around the clock.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    budget_word = fmt_word(wake.tolerance_per_month)
+    budget_cap_str = MarkdownStr(budget_word.capitalize())
+    wake_target_str = MarkdownStr(f"{budget_word} expected false wake")
+    window_rate_str = MarkdownStr(f"{fmt_word(windows_per_second)} window per second")
+    days_str = fmt_int(wake.days_month, commas=False)
+    seconds_str = MarkdownStr(fmt_int(SEC_PER_DAY).replace(",", "{,}"))
+    windows_str = MarkdownStr(fmt_int(wake.windows_per_month).replace(",", "{,}"))
+    exponent_str = fmt_int(exponent, commas=False)
+    mantissa_str = fmt(mantissa, precision=2)
+    false_positive_rate_math = fmt_math(rf"{mantissa_str} \times 10^{{{exponent_str}}}")
+    monthly_window_count_math = fmt_math(rf"{days_str} \times {seconds_str} = {windows_str}")
+    false_alarm_budget_math = fmt_math(rf"{FalsePositiveTarget.budget_str}/{windows_str}")
+```
+
+::: {.quiz type="mcq" answer="D"}
+A wake-word detector that never fires would still score nearly perfect overall accuracy. What explains that score?
+
+a. Accuracy omits the latency and power limits of the device.
+b. Accuracy is scored per window, while false wakes are budgeted monthly.
+c. Evaluation clips are cleaner than the noisy audio heard in deployment.
+d. Almost every second of audio contains no wake word.
+
+::: {.answer}
+When negatives fill nearly every window, always answering no is almost always right, so targets become detection rate and false accepts per hour. Cleaner clips could inflate a working detector's score, but silence scores high whenever targets are rare.
+
+*Learning Objective*: Explain why rare wake words make overall accuracy a misleading target.
+:::
+:::
+
+::: {.quiz type="fill"}
+A per-window false positive rate of about ____ allows `{python} SelfCheckFrameworkApplicationKeyword.wake_target_str` per month when an always-on detector scores `{python} SelfCheckFrameworkApplicationKeyword.window_rate_str` for `{python} SelfCheckFrameworkApplicationKeyword.days_str` days.
+
+::: {.answer}
+`{python} SelfCheckFrameworkApplicationKeyword.false_positive_rate_math`. `{python} SelfCheckFrameworkApplicationKeyword.budget_cap_str` false wake over `{python} SelfCheckFrameworkApplicationKeyword.monthly_window_count_math` windows gives `{python} SelfCheckFrameworkApplicationKeyword.false_alarm_budget_math`. The printed rate is rounded up, so the detector's false positive rate must sit slightly below it.
+
+*Learning Objective*: Calculate a per-window false positive budget from a monthly target.
+:::
+:::
+
 ## Data Acquisition {#sec-data-engineering-strategic-data-acquisition-418f}
 
 A huge corpus of studio audio does not help a wake-word detector that has to run on inexpensive microphones in noisy kitchens, because a model cannot learn a speaker, room, or microphone that no source supplied. Data acquisition\index{Data acquisition!strategies} therefore sets the outer limit of the capability bound, and it begins when the team names the coverage gap the model must close. For keyword spotting, public corpora are the first source. Speech Commands [@warden2018speech] established the small-vocabulary benchmark of `{python} KWSAcquisitionScale.clip_word_str`-second spoken words, and the Multilingual Spoken Words Corpus (MSWC) [@mazumder2021multilingual] provides a reusable reference source of `{python} KWSAcquisitionScale.dataset_size_million_samples_str` spanning `{python} KWSAcquisitionScale.languages_count_str`. That corpus supplies general keywords across many languages, but it may not contain the product's own wake word, and none of it was recorded on the product's microphones or in the rooms where the product will listen. That gap is what the labeling budget in the KWS design example pays to close.
@@ -1821,6 +1942,31 @@ Where human recording and labeling remain too slow or expensive, synthetic data 
 Starting from the reference corpus, the team closes the product's remaining coverage gaps by matching each source to what it does best per dollar. Public benchmarks seed the baseline model at low cost; web scraping supplies bulk acoustic variety; crowdsourcing collects targeted recordings for underrepresented dialects; and simulation fills in rare acoustic distortions. Together these sources form a candidate coverage plan. Held-out real recordings then test which gaps that plan actually closes, while measured generation, collection, labeling, and storage costs decide whether it fits the budget; the deployed pipeline still requires footprint validation.
 
 Multi-source acquisition ends with a corpus that covers the deployment on paper, but raw captures from independent sources arrive unstandardized and unchecked, not yet ready to label or train on.
+
+::: {.quiz type="mcq" answer="B"}
+Why can a held-out set of mined hard negatives not serve as the false-wake evaluation set?
+
+a. They contain no wake words, so they cannot measure detection rate.
+b. They oversample confusable audio, so they misstate deployment frequency.
+c. They hold too few clips to estimate an hourly false-wake rate.
+d. They were mined with an earlier detector, so they go stale.
+
+::: {.answer}
+Mining deliberately oversamples audio the detector confuses, which helps training but does not preserve how often such audio occurs in deployment. Lacking wake words matters for measuring detection, not for measuring false wakes.
+
+*Learning Objective*: Explain why mined hard negatives cannot measure the false-wake rate.
+:::
+:::
+
+::: {.quiz type="short"}
+A team adds text-to-speech wake-word clips with recorded room reverberation to cover rare accents. Explain how it should test whether the gap actually closed.
+
+::: {.answer}
+Measure the detector on held-out real recordings from the target accents and microphones, because synthesis cannot by itself guarantee fidelity to rare real-world speech. Gains measured on synthetic clips do not count. Check that you named held-out real data.
+
+*Learning Objective*: Apply held-out real validation to a synthetic data expansion.
+:::
+:::
 
 ## Ingestion and Validation {#sec-data-engineering-data-pipeline-architecture-b527}
 
@@ -2622,6 +2768,76 @@ Even a pipeline on a single machine needs an explicit policy for an unavailable 
 
 With ingestion, validation, and these error handlers in place, the boundary admits records that are well-formed and checked. They still say nothing about what they mean. A wake-word recording that passes every check does not yet state which word was spoken, or where in the clip it begins and ends.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: INGESTION AND VALIDATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Ingestion and Validation".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckDataPipelineArchitecture:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    observed_gap = 0.05  # scenario assumption: quiz premise
+    n = KSTest.n_train  # Both samples have the same size.
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    forgot_sqrt = KSTest.coeff * (2 / n)
+    single_sample = KSTest.coeff / n**0.5
+    forgot_sample_size = KSTest.coeff * 2**0.5
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(observed_gap < KSTest.d_crit, "The quiz gap must fall below the threshold.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    reference_str = fmt_int(KSTest.n_train)
+    current_str = fmt_int(KSTest.n_serving)
+    reference_plain_str = fmt_int(KSTest.n_train, commas=False)
+    current_plain_str = fmt_int(KSTest.n_serving, commas=False)
+    alpha_str = fmt(KSTest.alpha, precision=2)
+    gap_str = fmt(observed_gap, precision=2)
+    forgot_sqrt_str = fmt(forgot_sqrt, precision=3)
+    single_sample_str = fmt(single_sample, precision=3)
+    forgot_sample_size_str = fmt(forgot_sample_size, precision=1)
+    ks_critical_value_math = fmt_math(
+        rf"{KSTest.coeff_str}\sqrt{{({reference_plain_str}+{current_plain_str})/({reference_plain_str} \cdot {current_plain_str})}} \approx {KSTest.ks_dcrit_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="C"}
+A phone update halves microphone gain on 15 percent of crowdsourced clips. Which validation check flags the change?
+
+a. A per-record check of each clip's format and sampling rate
+b. A batch comparison of clip-length distribution with the baseline
+c. A batch comparison of loudness distribution with the baseline
+d. A per-record check that no clip is completely silent
+
+::: {.answer}
+The clips stay valid files of the right length, only quieter, so a batch comparison of loudness with the training baseline sees the shift. A silence check passes because the clips are quieter, not silent.
+
+*Learning Objective*: Distinguish semantic statistical checks from mechanical schema checks.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A K-S test compares `{python} SelfCheckDataPipelineArchitecture.reference_str` baseline clips with `{python} SelfCheckDataPipelineArchitecture.current_str` recent clips at significance `{python} SelfCheckDataPipelineArchitecture.alpha_str` and finds a maximum CDF gap of `{python} SelfCheckDataPipelineArchitecture.gap_str`. What should the monitor conclude?
+
+a. Flag drift: `{python} SelfCheckDataPipelineArchitecture.gap_str` exceeds a critical value near `{python} SelfCheckDataPipelineArchitecture.forgot_sqrt_str`.
+b. Flag drift: `{python} SelfCheckDataPipelineArchitecture.gap_str` exceeds a critical value near `{python} SelfCheckDataPipelineArchitecture.single_sample_str`.
+c. No flag: `{python} SelfCheckDataPipelineArchitecture.gap_str` falls below a critical value near `{python} KSTest.ks_dcrit_str`.
+d. No flag: `{python} SelfCheckDataPipelineArchitecture.gap_str` falls below a critical value near `{python} SelfCheckDataPipelineArchitecture.forgot_sample_size_str`.
+
+::: {.answer}
+The critical value is `{python} SelfCheckDataPipelineArchitecture.ks_critical_value_math`, and `{python} SelfCheckDataPipelineArchitecture.gap_str` falls below it. The `{python} SelfCheckDataPipelineArchitecture.single_sample_str` figure drops the factor of two under the square root, which falsely flags drift.
+
+*Learning Objective*: Apply the two-sample K-S critical value to a drift decision.
+:::
+:::
+
 ## Data Labeling {#sec-data-engineering-data-labeling-6836}
 
 A crowdsourced annotator mislabels a whispered "Alexa" as background noise, or two radiologists disagree over a borderline scan, and every training step and evaluation metric that follows treats the resulting label as the definition of a correct answer. In the KWS pipeline, each of the millions of validated recordings needs an explicit statement of what was spoken\index{Data labeling!systems engineering}, including a label for every clip that holds only background sound. This declaration is the **ground truth**\index{Ground truth!definition},[^fn-ground-truth-proxy] and producing it at scale is often the most human-dependent and error-prone stage of the pipeline.
@@ -3273,6 +3489,62 @@ At this scale, quality control becomes a sampling and provenance problem rather 
 
 Voice assistant engineering teams often build on this automated labeling foundation. While automated corpora may not contain the specific wake words a product requires, they provide starting points for KWS prototyping, particularly in underserved languages where commercial datasets do not exist. Production systems typically layer targeted human recording and verification for challenging cases (unusual accents, rare words, or difficult acoustic environments), coordinating between automated processing and human expertise. Each validated clip now carries a ground-truth label, yet raw waveforms are still not the numerical representations a model consumes.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: DATA LABELING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Data Labeling".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_percent, fmt_math
+
+class SelfCheckDataLabeling:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    observed_agreement = 0.90  # scenario assumption: quiz premise
+    chance = CohensKappaChance.chance_agreement
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    kappa = (observed_agreement - chance) / (1 - chance)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(0 < kappa < observed_agreement, "Chance correction lowers agreement.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    agreement_pct_str = fmt_percent(observed_agreement, precision=0, style="prose")
+    agreement_str = fmt(observed_agreement, precision=2)
+    chance_str = fmt(chance, precision=2)
+    kappa_str = fmt(kappa, precision=2)
+    cohen_kappa_math = fmt_math(rf"\InterAnnotatorAgreement = ({agreement_str} - {chance_str})/(1 - {chance_str}) \approx {kappa_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+Why does a labeling error not stay confined to the labeling stage?
+
+a. Labeling is often the most human-dependent and error-prone pipeline stage.
+b. Labels define correctness, so training and evaluation inherit the error.
+c. Annotator disagreement can reflect ambiguity in the input itself.
+d. Human labeling takes unpredictable time compared with automated transforms.
+
+::: {.answer}
+Ground truth is the system's specification, so every later check compares against it and an error redefines what counts as right. Labeling being error-prone explains how often errors occur, not why each one spreads.
+
+*Learning Objective*: Explain why ground-truth errors propagate as the specification.
+:::
+:::
+
+::: {.quiz type="fill"}
+Two annotators agree on `{python} SelfCheckDataLabeling.agreement_pct_str` of clips, but chance alone predicts `{python} CohensKappaChance.chance_agreement_pct_str` agreement, so their Cohen's kappa is about ____ despite the high raw agreement.
+
+::: {.answer}
+`{python} SelfCheckDataLabeling.kappa_str`\. `{python} SelfCheckDataLabeling.cohen_kappa_math`; skewed classes inflate chance agreement, so raw agreement overstates label reliability.
+
+*Learning Objective*: Calculate Cohen's kappa from observed and chance agreement.
+:::
+:::
+
 ## Data Processing {#sec-data-engineering-systematic-data-processing-aebc}
 
 The keyword spotter learns from audio features computed by a library on a training server, and it runs on a device whose feature code is written separately for a microcontroller. If the two compute the same features even slightly differently, the deployed model receives inputs unlike any it learned from, and nothing raises an error. Processing cannot add capability the data lacks, but it can silently remove capability the data has.
@@ -3545,6 +3817,31 @@ Training-serving skew is a common cause of silent production degradation.
 
 :::
 
+::: {.quiz type="mcq" answer="B"}
+Training and serving share identical normalization code, but serving recomputes the mean and variance on each incoming batch. What results?
+
+a. Data drift, as the serving population moves away from training
+b. Training-serving skew, as the fitted state differs between paths
+c. Data leakage, as serving statistics flow back into training
+d. No mismatch, as both paths run identical feature code
+
+::: {.answer}
+Consistency needs the fitted state, not just shared code, so statistics fitted once on the training split must be replayed at serving. Drift is a change in the world; here both paths see one world but compute differently.
+
+*Learning Objective*: Identify training-serving skew caused by refitted preprocessing state.
+:::
+:::
+
+::: {.quiz type="short"}
+A job appends records to a table. A worker crashes after writing but before acknowledging, and the job retries. Explain how keyed upserts prevent corruption.
+
+::: {.answer}
+Appending is not idempotent, so the retry writes duplicate records into the training set. A keyed upsert overwrites a record that already exists, so repeated runs converge to one table: $\StateOperation(\StateOperation(\StoredSystemState)) = \StateOperation(\StoredSystemState)$. Check that you named the duplicates.
+
+*Learning Objective*: Explain how idempotent writes make pipeline retries safe.
+:::
+:::
+
 ## Dataset Release {#sec-data-engineering-dataset-release-7c4e}
 
 Months after launch, the keyword spotter's detection rate drops on a new hardware revision. The first question the team must answer is what the shipped model learned from, down to the recordings, the labels and the guideline they followed, the splits, and the feature code. A **dataset release**\index{Dataset release!definition} answers that question in advance. It is an immutable, versioned record of everything that produced a training set: the source records, how they were split and labeled, and the code and parameters that turned them into features. It is the versioned dataset that Stage 2 of the lifecycle hands to model development, and it turns the pipeline built so far into something that can be reproduced, compared, and audited.
@@ -3624,6 +3921,31 @@ Two production components work with these versioning engines to complete end-to-
 Keeping those historical snapshots available for comparison requires long-term retention that balances auditability against storage cost and privacy rules. High-volume production pipelines use tiered retention\index{Tiered retention!hot/warm/cold}: hot SSD tiers for active training and debugging, warm object storage for periodic evaluation snapshots, and cold archive storage\index{Storage!cold, archival} for compliance records. Because keeping petabyte-scale data forever is too expensive and often violates privacy statutes, data lifecycle policies must set explicit retention windows and deletion schedules.
 
 A release fixes what the dataset is, yet it says nothing about how fast that dataset can reach the accelerator during training. That is the second bound from the opening of this chapter, the one the remaining stages of the pipeline must meet.
+
+::: {.quiz type="mcq" answer="D"}
+In a KWS dataset release, which later question does the rubric version answer?
+
+a. Are all of one speaker's clips in the same split?
+b. May the clip be retained, or must it be deleted?
+c. Can the features be recomputed exactly from the code?
+d. Did the data change, or only the labeling rules?
+
+::: {.answer}
+The rubric version records the labeling guideline, so comparing two releases shows whether the same clips carry different labels because the rules changed. Split stability comes from another field, the speaker-keyed split hash.
+
+*Learning Objective*: Explain how rubric versioning supports controlled comparison of releases.
+:::
+:::
+
+::: {.quiz type="short"}
+Two runs use the same processing-code commit yet produce slightly different features. Explain what else a release must record to recompute features exactly.
+
+::: {.answer}
+It must freeze the software environment and record the processor type, because library versions and instruction sets can change floating-point output. It must also store the input versions, the feature configuration, and fitted parameters such as normalization statistics. Check that you named environment, configuration, and fitted state.
+
+*Learning Objective*: Identify the lineage records needed to reproduce features exactly.
+:::
+:::
 
 ## Physics of Data {#sec-data-engineering-physics-data-cdcb}
 
@@ -3742,6 +4064,59 @@ Data delivery is governed by physical throughput limits. Check your intuition:
 :::
 
 For the released dataset, these physical costs come due in delivery: every training epoch moves it from storage, through the host, to the accelerator, and the feeding problem decides whether that movement keeps pace.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: PHYSICS OF DATA
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Physics of Data".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_math
+
+class SelfCheckPhysicsData:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    feed = FeedingProblem
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    retained_pct = 100 - feed.feeding_tax_pct
+    sample_kb = feed.compressed_image.to("KB").magnitude
+    demand_mb_s = feed.compressed_bw.to("MB/s").magnitude
+    supply_mb_s = feed.disk_bw.to("MB/s").magnitude
+    shortfall_over_supply_pct = 100 * (demand_mb_s - supply_mb_s) / supply_mb_s
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(supply_mb_s < demand_mb_s, "Storage limits the training rate.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    rate_tex_str = MarkdownStr(fmt_int(feed.sustained_img_per_sec).replace(",", "{,}"))
+    sample_kb_str = fmt_int(sample_kb)
+    demand_str = fmt_int(demand_mb_s)
+    supply_str = fmt_int(supply_mb_s)
+    retained_str = fmt_int(round(retained_pct))
+    shortfall_over_supply_str = fmt_int(round(shortfall_over_supply_pct))
+    input_bandwidth_product_math = fmt_math(rf"{rate_tex_str} \times {sample_kb_str}")
+    required_bandwidth_math = fmt_math(rf"= {demand_str}")
+    retained_training_rate_math = fmt_math(rf"{supply_str}/{demand_str} \approx {retained_str}")
+```
+
+::: {.quiz type="mcq" answer="A"}
+ResNet-50 sustains `{python} FeedingProblem.img_per_s_str` on `{python} FeedingProblem.compressed_image_kb_str` JPEGs, but storage supplies only `{python} FeedingProblem.disk_bw_mb_per_s_str`. What fraction of the sustained training rate is lost?
+
+a. About `{python} FeedingProblem.feeding_tax_pct_str`
+b. About `{python} SelfCheckPhysicsData.retained_str` percent
+c. About `{python} FeedingProblem.tensor_tax_pct_str`
+d. About `{python} SelfCheckPhysicsData.shortfall_over_supply_str` percent
+
+::: {.answer}
+Demand is `{python} SelfCheckPhysicsData.input_bandwidth_product_math` KB `{python} SelfCheckPhysicsData.required_bandwidth_math` MB/s, so the pipeline runs at `{python} SelfCheckPhysicsData.retained_training_rate_math` percent of the sustained rate and loses about `{python} FeedingProblem.feeding_tax_pct_str`. The `{python} SelfCheckPhysicsData.retained_str` percent figure is the retained share, not the loss.
+
+*Learning Objective*: Calculate feeding loss from storage supply and accelerator demand.
+:::
+:::
 
 ## Storage and Delivery {#sec-data-engineering-strategic-storage-architecture-1a6b}
 
@@ -4716,6 +5091,31 @@ In multi-accelerator training, partition skew creates stragglers. If seven worke
 
 Format, compression, and partitioning complete the delivery path by cutting the bytes each sample costs to move and keeping worker shards balanced. With a storage tier sized for the accelerator, the host matched to its rate, and bytes per sample reduced, both scenarios now have every stage of the pipeline in place, and each can be checked against the targets it started with.
 
+::: {.quiz type="mcq" answer="C"}
+A recommendation service fetches one user's feature vector per request under a tight latency target. Which storage system fits this access pattern?
+
+a. A columnar data warehouse
+b. A data lake on object storage
+c. A conventional transactional database
+d. An archival storage tier
+
+::: {.answer}
+Serving issues small random reads bounded by IOPS, and transactional databases use row-oriented blocks for sub-millisecond point lookups. A columnar warehouse suits sequential training scans over a few columns, not single-record fetches.
+
+*Learning Objective*: Match an online serving access pattern to a storage system.
+:::
+:::
+
+::: {.quiz type="short"}
+A SATA SSD reads about `{python} StorageBandwidth.sata_max_img_per_s_str` of JPEGs while the accelerator sustains `{python} FeedingProblem.img_per_s_str`. Explain whether upgrading to NVMe raises training throughput today.
+
+::: {.answer}
+No. With full overlap, throughput is the minimum of the compute rate and the data supply rate, and supply already exceeds the `{python} FeedingProblem.img_per_s_str` demand. NVMe helps only once faster kernels or a faster accelerator push demand past `{python} StorageBandwidth.sata_max_img_per_s_str`. Check that you identified the slower rate.
+
+*Learning Objective*: Analyze which rate bounds training throughput before buying storage.
+:::
+:::
+
 ## Accepting the Pipeline {#sec-data-engineering-accepting-the-kws-pipeline}
 
 A pipeline whose individual stages all run cleanly can still fail deployment if the trained keyword spotter misses its detection target, wakes too often on ordinary speech, or overruns the always-on island's memory when feature buffers and runtime state are added to the model weights. Evaluating the candidate design of @tbl-data-engineering-kws-configuration as a complete pipeline therefore begins with an explicit acceptance contract: the `{python} KWSDesignConstraints.kws_accuracy_target_pct_str` keyword detection target on the declared evaluation population, an expected rate of at most `{python} KWSDesignConstraints.kws_false_wake_month_str`, the `{python} KWSDesignConstraints.kws_memory_limit_design_kb_str` model limit, and the separate `{python} KWSScalabilityTargets.memory_limit_edge_kb_str` preprocessing-state budget, alongside the latency and power requirements of @sec-data-engineering-framework-application-keyword-spotting-case-study-c8e9. Model bytes alone cannot establish a device fit; peak feature buffers and runtime state must fit the device's total memory allocation.
@@ -5128,6 +5528,26 @@ A training loader delivers examples more slowly than the accelerator can consume
 
 :::
 
+::: {.quiz type="fill"}
+A new microphone alters the audio's frequency response, but the relationship between features and the wake-word label is unchanged. This is ____ shift, detectable without labels.
+
+::: {.answer}
+Covariate. The input distribution changed while the feature-to-label relationship held. Unlike training-serving skew, both pipelines still compute features correctly.
+
+*Learning Objective*: Classify a hardware-induced input change as covariate shift.
+:::
+:::
+
+::: {.quiz type="short"}
+A KWS regression has three suspected causes, including revised evaluation labeling rules. Explain how rescoring isolates the rubric's effect from the others.
+
+::: {.answer}
+Grade the same fixed predictions under the old and revised rubrics. A changed score then reflects the evaluation definition alone, because the detector and inputs are held fixed. Check that you held the predictions fixed.
+
+*Learning Objective*: Analyze a regression by holding all but one factor fixed.
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-data-engineering-fallacies-pitfalls-886b}
 
 Data engineering pipelines rarely fail with immediate runtime crashes; instead, they silently distort feature distributions, corrupt training state, or starve expensive accelerator clusters. The seven fallacies and pitfalls that follow collect the recurring assumptions behind those failures, pairing each with the pipeline measurement or contract that prevents it.
@@ -5190,6 +5610,67 @@ Treating training datasets as mutable object-storage directories destroys experi
 
 A deployed system decides much of what data comes back from it. The keyword spotter uploads audio only when it wakes, so its logs fill with correct detections and false wakes, while a wake word it misses leaves no recording at all (@sec-data-engineering-detecting-responding-data-drift-509a). A team that measures quality from those logs alone sees a false-rejection rate lower than the real one, and retraining on the same logs over-represents the cases the model already handles. Measuring failures requires collection designed for that purpose: consented recording studies, reports of failed activations, and evaluation streams kept independent of the deployed model's choices.
 
+:::
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_int
+
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    examples = KWSDesignSpaceTradeoffs.examples
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    gain_low = examples.gain_low * 100
+    gain_high = examples.gain_high * 100
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    gain_low_str = fmt_int(round(gain_low))
+    gain_high_str = fmt_int(round(gain_high))
+    labeling_ratio_str = fmt_int(examples.ratio)
+```
+
+::: {.quiz type="tf"}
+True or False: Because a keyword spotter uploads audio only when it wakes, its production logs reveal its false-rejection rate.
+
+::: {.answer}
+False. A missed wake word leaves no recording, so logs fill with correct detections and false wakes. Measuring misses needs separate consented collection.
+
+*Learning Objective*: Evaluate whether deployed-model logs can measure missed detections.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Months after launch, a fixed category vocabulary meets a rising share of unseen values. What is the sound response?
+
+a. Keep it fixed so serving matches the training vocabulary exactly
+b. Rebuild it at serving time from current live traffic
+c. Refit on new training data and update only serving
+d. Refit on new training data, then retrain and revalidate the model
+
+::: {.answer}
+Fitted preprocessing goes stale under drift, and any change must be validated with the model that consumes its features. Updating only the serving path makes the two paths compute features differently, which is training-serving skew.
+
+*Learning Objective*: Evaluate responses to stale fitted preprocessing under drift.
+:::
+:::
+
+::: {.quiz type="short"}
+Growing KWS training data from `{python} KWSDesignSpaceTradeoffs.baseline_examples_m_str` to `{python} KWSDesignSpaceTradeoffs.alternative_examples_m_str` examples adds `{python} SelfCheckFallaciesPitfalls.gain_low_str` to `{python} SelfCheckFallaciesPitfalls.gain_high_str` percentage points of detection rate at `{python} SelfCheckFallaciesPitfalls.labeling_ratio_str` times the labeling cost. Evaluate the belief that more data always pays off.
+
+::: {.answer}
+No. Here tenfold data and labeling cost buy only `{python} SelfCheckFallaciesPitfalls.gain_low_str` to `{python} SelfCheckFallaciesPitfalls.gain_high_str` points, so the expansion pays off only if those points are worth the bill. Check that you weighed gain against cost.
+
+*Learning Objective*: Evaluate data scaling as a lever under diminishing returns.
+:::
 :::
 
 ## Summary {#sec-data-engineering-summary-4ac6}
@@ -5303,87 +5784,6 @@ Acceptance rests on the same kind of evidence. A pipeline passes when measuremen
 
 With deployment envelopes, lifecycle constraints, and versioned, accelerator-fed data pipelines in place, Part I (*Foundations of ML Systems*) closes having treated the model at the end of the pipeline as a consumer of bytes and nothing more. Part II (*Development and Training*) opens that black box along the algorithm-machine boundary, beginning with the development principles that formalize the iron law and the silicon contract before tracing how neural networks compute, scale across architectures and frameworks, and train on a single machine.
 
-:::
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ DATA ENGINEERING QUIZ
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: data_engineering_quizzes.json (HTML self-checks).
-# │ Goal:    Supply the quiz with the values used in this chapter.
-# │ Show:    Quiz premises, calculated answers and intermediate steps.
-# │ How:     Reuse chapter scenarios and format bare values for quiz math.
-# └─────────────────────────────────────────────────────────────────────────────
-import math
-from binder.tools.quizzes import emit_quiz
-from mlsysim import DAYS_PER_MONTH, SEC_PER_DAY
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_percent, fmt_word
-
-class DataEngineeringQuiz:
-    """Monitoring, agreement, training and collection examples."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    observed_gap = 0.05  # scenario assumption: quiz premise
-    observed_agreement = 0.90  # scenario assumption: quiz premise
-    wake = FalsePositiveTarget
-    chance = CohensKappaChance.chance_agreement
-    feed = FeedingProblem
-    examples = KWSDesignSpaceTradeoffs.examples
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    windows_per_second = 1 / wake.window_sec
-    exponent = math.floor(math.log10(wake.target_fpr))
-    mantissa = wake.target_fpr / 10**exponent
-    kappa = (observed_agreement - chance) / (1 - chance)
-    retained_pct = 100 - feed.feeding_tax_pct
-    sample_kb = feed.compressed_image.to("KB").magnitude
-    demand_mb_s = feed.compressed_bw.to("MB/s").magnitude
-    supply_mb_s = feed.disk_bw.to("MB/s").magnitude
-    gain_low = examples.gain_low * 100
-    gain_high = examples.gain_high * 100
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(wake.days_month == DAYS_PER_MONTH, "The quiz uses a standard month.")
-    check(wake.windows_per_month == DAYS_PER_MONTH * SEC_PER_DAY * windows_per_second, "The detector scores windows around the clock.")
-    check(observed_gap < KSTest.d_crit, "The quiz gap must fall below the threshold.")
-    check(0 < kappa < observed_agreement, "Chance correction lowers agreement.")
-    check(supply_mb_s < demand_mb_s, "Storage limits the training rate.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    budget_word = fmt_word(wake.tolerance_per_month)
-    budget_cap_str = MarkdownStr(budget_word.capitalize())
-    wake_target_str = MarkdownStr(f"{budget_word} expected false wake")
-    window_rate_str = MarkdownStr(f"{fmt_word(windows_per_second)} window per second")
-    days_str = fmt_int(wake.days_month, commas=False)
-    seconds_str = MarkdownStr(fmt_int(SEC_PER_DAY).replace(",", "{,}"))
-    windows_str = MarkdownStr(fmt_int(wake.windows_per_month).replace(",", "{,}"))
-    exponent_str = fmt_int(exponent, commas=False)
-    mantissa_str = fmt(mantissa, precision=2)
-    reference_str = fmt_int(KSTest.n_train)
-    current_str = fmt_int(KSTest.n_serving)
-    reference_plain_str = fmt_int(KSTest.n_train, commas=False)
-    current_plain_str = fmt_int(KSTest.n_serving, commas=False)
-    alpha_str = fmt(KSTest.alpha, precision=2)
-    gap_str = fmt(observed_gap, precision=2)
-    agreement_pct_str = fmt_percent(observed_agreement, precision=0, style="prose")
-    agreement_str = fmt(observed_agreement, precision=2)
-    chance_str = fmt(chance, precision=2)
-    kappa_str = fmt(kappa, precision=2)
-    rate_tex_str = MarkdownStr(fmt_int(feed.sustained_img_per_sec).replace(",", "{,}"))
-    sample_kb_str = fmt_int(sample_kb)
-    demand_str = fmt_int(demand_mb_s)
-    supply_str = fmt_int(supply_mb_s)
-    retained_str = fmt_int(round(retained_pct))
-    gain_low_str = fmt_int(round(gain_low))
-    gain_high_str = fmt_int(round(gain_high))
-    labeling_ratio_str = fmt_int(examples.ratio)
-
-emit_quiz("vol1/04_data_engineering/data_engineering_quizzes.json", globals())
-```
-
-::: { .quiz-end }
 :::
 
 ```{=latex}

@@ -18,14 +18,14 @@ def test_currency_style_allows_single_notation_definition(tmp_path):
 def test_currency_style_flags_usd_in_content_sources(tmp_path):
     content = tmp_path / "books"
     chapter = content / "vol1/ml_ops/ml_ops.qmd"
-    quiz = content / "vol2/ops_scale/ops_scale_quizzes.json"
+    data = content / "vol2/ops_scale/ops_scale_data.json"
     svg = content / "vol2/sustainable_ai/images/svg/carbon-tco.svg"
     chapter.parent.mkdir(parents=True)
-    quiz.parent.mkdir(parents=True)
+    data.parent.mkdir(parents=True)
     svg.parent.mkdir(parents=True)
 
     chapter.write_text("Training cost: USD 30K/year\n", encoding="utf-8")
-    quiz.write_text('{"answer": "USD 10K"}\n', encoding="utf-8")
+    data.write_text('{"answer": "USD 10K"}\n', encoding="utf-8")
     svg.write_text("<text>Cumulative TCO (USD)</text>\n", encoding="utf-8")
 
     violations = audit([content])

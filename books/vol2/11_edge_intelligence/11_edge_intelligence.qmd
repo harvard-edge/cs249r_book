@@ -1,6 +1,5 @@
 ---
 number-offset: [10]
-quiz: edge_intelligence_quizzes.json
 concepts: edge_intelligence_concepts.yml
 engine: jupyter
 notation-local: [\AdaptationEnergyAllowance, \AdaptationLatencyIncrease, \AdaptationPeakMemory, \AdaptationPowerIncrement, \AdaptationWindowEnergy, \AdaptedHiddenActivation, \AdapterActivationFunction, \CandidateClientCount, \ClientLocalDataset, \ClientObjectiveWeight, \ClientSampleCount, \ClusterCount, \CompletedRoundIndex, \DictionaryCoefficientMatrix, \FederatedRoundIndex, \FewShotStepCount, \FewShotSupportSet, \FirstClientMaskedUpdate, \FirstClientModelParameters, \ForegroundLatency, \FrozenFeatureEncoder, \GlobalDeviationPenalty, \GlobalModelParameters, \LayerSelectionIndex, \LocalEpochCount, \OperatorWorkspaceMemory, \PersonalizationPenaltyWeight, \PredictionHeadFunction, \ReplayBuffer, \ReservedDeviceMemory, \ResidentWeightMemory, \ResidualAdapterFunction, \RoundCommunicationVolume, \RoundDownloadVolume, \RoundDuration, \RoundProtocolVolume, \RoundRetryVolume, \RoundSampleCount, \RoundUploadVolume, \SecondClientMaskedUpdate, \SecondClientModelParameters, \SelectedLayerSet, \SensorPatternDictionary, \SensorTraceMatrix, \StoredEmbedding, \SupportSetSize, \TargetUpdateCount, \ThermalPowerLimit, \TimeToTarget, \TrainableStateMemory, \UpdatedParameterSubset, \ZeroMatrix]
@@ -302,6 +301,21 @@ Keeping raw examples local reduces one source of exposure, but an update can sti
 
 Whether a deployment uses federated rounds or purely local updates, a smartphone predicting user text input, a smart home device responding to household routines, and an autonomous vehicle interpreting local driving conditions can all encounter variation that centralized training data underrepresents. The smartphone meets user-specific phrasing. The home device observes seasonal shifts in household routines. The vehicle faces local road conditions, weather patterns, and traffic habits that differ from its training environment. Such gaps make a case for on-device learning (definition \ref{dfn-edge-intelligence-device-learning}), moving machine learning from centralized training to distributed learning across heterogeneous devices that operate under tight power, memory, and thermal limits. Because local training spends those scarce device budgets, a distribution gap is a case for adaptation rather than a verdict; an engineering analysis must first establish when local learning is necessary and whether a given update measurably improves behavior.
 
+::: {.quiz type="mcq" answer="B"}
+Why is a federated round's Fleet Law compute term set by the slowest awaited device instead of being divided across devices?
+
+a. The uplink carries each update over a slow wide-area network
+b. Each selected device trains its own copy on its own data
+c. The round waits until enough selected participants have reported
+d. Downloading and local training can overlap on each device
+
+::: {.answer}
+A data center splits one job's work across devices, but each federated client runs its full local training, so nothing is divided. The slow uplink is real but belongs to the communication term.
+
+*Learning Objective*: Explain why the federated compute term is not divided across devices.
+:::
+:::
+
 ## Why Learn on the Device {#sec-edge-intelligence-motivations-benefits-37c3}
 
 A distribution gap justifies spending device resources only when centralized retraining cannot close it in time or within policy. A cloud-trained model that relies on a server round trip or a raw-data upload for every adjustment fails whenever a user has an unfamiliar accent, a remote sensor loses connectivity, a regulation forbids exporting personal traces, or millions of devices would overwhelm backend ingestion. Those four pressures (personalization, latency and availability, privacy, and infrastructure efficiency) motivate shifting learning to the edge [@li2020].
@@ -410,6 +424,31 @@ Because those local observations are often non-IID[^fn-noniid-federated-distribu
 :::
 
 Moving models and updates across that boundary also turns device variability into a protocol problem. Because hardware, software, power, and connectivity vary across the learning population, an operator must coordinate model versions and evaluate updates from intermittently participating clients [@bonawitz2019towards]. A returning device may hold an old model or fail to apply a release, so signed updates, functional checks, deployment telemetry, and rollback form part of the learning protocol [@bonawitz2019towards]. At the same time, the choice of shared and personal state must fit the devices that execute it. Managed data centers can provision capacity and schedule training across dedicated resources, whereas edge devices share limited power, memory, and cooling with foreground applications. Those local budgets determine which adaptation and coordination choices remain feasible.
+
+::: {.quiz type="mcq" answer="C"}
+A camera pipeline must finish each frame within `{python} EdgeDeadlines.camera_str`, while network round trips take 50 to 200 ms. What does that deadline establish?
+
+a. The model must also be trained on the device
+b. Raw camera frames must remain on the device
+c. Inference must run locally rather than in the cloud
+d. Federated rounds must finish within the frame deadline
+
+::: {.answer}
+A deadline shorter than the round trip makes cloud inference infeasible. A fixed model also runs offline, so the deadline settles where the model runs, not where it learns; local training still needs a measured gain.
+
+*Learning Objective*: Distinguish where a model must run from where it must learn.
+:::
+:::
+
+::: {.quiz type="short"}
+A news app wants per-user topic personalization. What simpler alternative should be tested before shipping on-device gradient training?
+
+::: {.answer}
+Feature-based personalization: keep topic preferences locally and feed them to a static model. It avoids training's memory, battery, and rollback costs, so local training must show a measured gain over it. Check that you named a static-model alternative.
+
+*Learning Objective*: Select a simpler alternative before adopting on-device training.
+:::
+:::
 
 ## Design Constraints {#sec-edge-intelligence-design-constraints-c776}
 
@@ -1578,6 +1617,77 @@ Memory, data, compute, and admission constraints act on the same update window a
 
 The three constraint categories set the operating envelope for every on-device update. Among the three pillars that answer them, model adaptation comes first because shrinking trainable state and saved activations determines whether an update can fit in memory at all, before data efficiency or federated coordination can act.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: DESIGN CONSTRAINTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Design Constraints".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_magnitude, fmt_time, fmt_math
+
+class SelfCheckDesignConstraints:
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    bandwidth = round(EdgeH100BwRecap.a17_mem_bw.to("GB/s").magnitude) * GB / second
+    rounded_step = EdgeUpdateTraffic.step_traffic / bandwidth
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(
+        bandwidth == round(EdgeUpdateTraffic.stack.bandwidth.to("GB/s").magnitude) * GB / second,
+        "Both step estimates use the same phone bandwidth before rounding.",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    rounded_step_str = fmt_time(rounded_step, millisecond, precision=1, commas=False)
+    traffic_str = fmt_magnitude(EdgeUpdateTraffic.step_traffic, unit=MB, precision=0)
+    traffic_ratio_str = fmt_int(EdgeUpdateTraffic.traffic_ratio, commas=False)
+    update_traffic_ratio_math = fmt_math(rf"{traffic_ratio_str}\times")
+    update_memory_traffic_math = fmt_math(rf"{EdgeTrainingMemoryStack.weights_value_str} \times {traffic_ratio_str} = {traffic_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+A 10M-parameter model's update needs a `{python} EdgeTrainingMemoryStack.total_mb_str` working set on a phone with `{python} EdgeAdaptationTierProfile.smartphone_ram_gb_str` of RAM. Which limit decides whether it fits?
+
+a. The `{python} EdgeAdaptationTierProfile.smartphone_ram_gb_str` of RAM installed in the phone
+b. The `{python} EdgeAdaptationTierProfile.keyboard_low_value_str` to `{python} EdgeAdaptationTierProfile.keyboard_background_budget_high_mb_str` background-task allowance
+c. The `{python} EdgeTrainingMemoryStack.weights_mb_str` occupied by the model's FP32 weights
+d. The flash storage holding the frozen model weights
+
+::: {.answer}
+The update must fit the memory the OS grants a background task after itself and foreground apps, and `{python} EdgeTrainingMemoryStack.total_mb_str` exceeds it. Installed RAM overstates what background learning can use.
+
+*Learning Objective*: Identify the memory ceiling that governs on-device background training.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A charging phone's predicted sustained power already exceeds its thermal limit. Which admission test does charging relax?
+
+a. Energy: predicted window energy against the allowance
+b. Thermal: sustained power against the thermal limit
+c. Latency: foreground latency against its deadline
+d. Memory: working set against the background allowance
+
+::: {.answer}
+Charging enlarges only the energy allowance. Sustained power still exceeds the thermal limit, so the phone fails the thermal test and the window is refused.
+
+*Learning Objective*: Apply the three-part admission test to a charging device.
+:::
+:::
+
+::: {.quiz type="fill"}
+An inference reads `{python} EdgeTrainingMemoryStack.weights_mb_str` of weights, and one update step moves `{python} SelfCheckDesignConstraints.update_traffic_ratio_math` those bytes. At `{python} EdgeH100BwRecap.a17_mem_bw_gb_per_s_str` peak bandwidth, the step's traffic alone takes about ____ ms.
+
+::: {.answer}
+`{python} EdgeUpdateTraffic.step_floor_ms_str` (`{python} SelfCheckDesignConstraints.rounded_step_str` also accepted). The step moves `{python} SelfCheckDesignConstraints.update_memory_traffic_math` MB, and `{python} EdgeUpdateTraffic.step_traffic_mb_str` / `{python} EdgeH100BwRecap.a17_mem_bw_gb_per_s_str` ≈ `{python} SelfCheckDesignConstraints.rounded_step_str`.
+
+*Learning Objective*: Calculate bandwidth-bound update time from bytes moved per step.
+:::
+:::
+
 ## Model Adaptation {#sec-edge-intelligence-model-adaptation-6a82}
 
 The 10M-parameter model of @fig-training-memory-amplifier is an inference candidate for a smartwatch with `{python} EdgeAdaptationTierProfile.wearable_system_memory_mb_str` of total system memory, because its FP32 weights occupy `{python} EdgeTrainingMemoryStack.weights_mb_str`. Training every parameter would need the full `{python} EdgeTrainingMemoryStack.total_mb_str` stack, consuming most of the watch's memory before its operating system and foreground application take their share. The weight footprint alone does not establish even inference fit, because activation buffers, runtime workspace, and foreground reserve must also fit, and full-model training leaves much less room for that remaining state. The system therefore trains only a compact, strategically placed parameter set and, where it can, also shrinks the activations that the backward pass must keep. Resource-efficient model adaptation\index{On-device adaptation!parameter-efficient strategies} then determines both the local work a device can complete and the shared update format the fleet can aggregate.
@@ -2036,6 +2146,74 @@ The design target is the smallest update space that captures the local change. W
 
 Once an adaptation mechanism fits the device's memory and execution budget, it must still learn from the available examples. Reducing trainable state does not create labels or ensure that a user's recent observations represent future use. The next constraint is therefore statistical: extracting reliable learning signal from sparse local data while retaining useful prior behavior.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MODEL ADAPTATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Model Adaptation".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_int, fmt_math
+
+class SelfCheckModelAdaptation:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    rank = 8  # scenario assumption: quiz premise
+    layer = EdgeLowRankParams.update
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    trainable = rank * (layer.in_dim + layer.out_dim)
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    dimension_str = fmt_int(layer.in_dim, commas=False)
+    rank_str = fmt_int(rank, commas=False)
+    trainable_str = fmt_int(trainable)
+    dense_parameter_count_math = fmt_math(rf"{dimension_str} \times {dimension_str}")
+    lora_parameter_count_math = fmt_math(rf"{rank_str} \times ({dimension_str} + {dimension_str})")
+```
+
+::: {.quiz type="mcq" answer="A"}
+Bias-only adaptation freezes every weight matrix. Why must the backward pass still keep some saved activation state?
+
+a. Gradients to earlier biases pass through later nonlinearities
+b. Frozen linear layers still need inputs for weight gradients
+c. Frozen weights still keep their optimizer moment arrays
+d. Each bias gradient needs its own layer's saved input
+
+::: {.answer}
+Reaching an earlier bias crosses every later layer, and each nonlinearity or normalization keeps its own state. Frozen linear layers drop their inputs, since only weight gradients needed them.
+
+*Learning Objective*: Explain why freezing weights does not remove all activation state.
+:::
+:::
+
+::: {.quiz type="fill"}
+A frozen `{python} SelfCheckModelAdaptation.dense_parameter_count_math` weight matrix receives a rank-`{python} SelfCheckModelAdaptation.rank_str` LoRA update. The update trains ____ parameters.
+
+::: {.answer}
+`{python} SelfCheckModelAdaptation.trainable_str`\. LoRA trains `{python} SelfCheckModelAdaptation.lora_parameter_count_math` parameters in its two factors, versus `{python} EdgeLowRankParams.full_params_str` for the full matrix.
+
+*Learning Objective*: Calculate LoRA trainable parameters from rank and matrix dimensions.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A flagship-phone app keeps one adaptation per user on a latency-sensitive path. Which mechanism fits that workload best?
+
+a. Residual adapters kept as separately switchable modules
+b. LoRA merged into the base weights before inference
+c. Bias-only updates held under a tight memory limit
+d. Full fine-tuning of every layer in the backbone
+
+::: {.answer}
+With no contexts to switch, folding the low-rank update into the base removes added inference arithmetic. Switchable residual adapters earn their place when one device moves among several contexts.
+
+*Learning Objective*: Choose an adaptation mechanism from workload shape and device tier.
+:::
+:::
+
 ## Data Efficiency {#sec-edge-intelligence-data-efficiency-c701}
 
 A user corrects smartphone keyboard autocorrect perhaps three times a day. The system cannot require 10,000 labeled sentences to train a local language model. Data efficiency at the edge means learning aggressively from a sparse, noisy, and uncurated trickle of implicit user feedback, maximizing the signal extracted from each interaction.
@@ -2219,6 +2397,31 @@ These methods are complementary rather than mutually exclusive, and production s
 
 Together, model adaptation and data efficiency establish how a single device can learn reliably from its user. Yet anything one device learns in isolation stays confined to that device; pooling improvements across a population within wide-area bandwidth and privacy constraints requires a distributed coordination protocol.
 
+::: {.quiz type="tf"}
+True or False: Storing replay entries as low-dimensional embeddings instead of raw audio removes the need for retention and deletion controls.
+
+::: {.answer}
+False. Lower dimension is not anonymization: an embedding can preserve identity, attributes, or structure enabling inversion, so it needs the same access, retention, and deletion analysis.
+
+*Learning Objective*: Explain why compressed embeddings still need raw-data privacy controls.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A device's small replay buffer keeps aggregate held-out accuracy steady during streaming updates. Which measurement would reveal forgetting the aggregate hides?
+
+a. Accuracy measured separately per class or cohort
+b. Accuracy on the newest streaming examples
+c. Training loss on the replayed buffer batches
+d. Aggregate accuracy on a larger held-out set
+
+::: {.answer}
+A small buffer can sample rare classes too seldom, so they erode while the aggregate holds; only per-class or per-cohort accuracy exposes that. A larger held-out set still averages the rare classes away.
+
+*Learning Objective*: Diagnose forgetting that aggregate accuracy hides under a small replay buffer.
+:::
+:::
+
 ## Federated Learning Algorithms {#sec-edge-intelligence-federated-learning-6e7e}
 
 The voice assistant of the chapter's opening, now deployed to millions of homes whose intermittently available devices contribute updates when local conditions permit, shows what local adaptation alone cannot do. One household pronounces "data" as "DAY-tuh" and another as "DA-tuh"; a third, a technical household, says "machine learning" every day, while a fourth never has. Local adaptation can specialize each model to its own household, but nothing it learns travels. If the fourth household starts using the phrase, its model must learn it from scratch, even though millions of other devices already handle it. Federation offers that transfer when the observations support a common objective. The system must decide which changes improve shared representations and which should remain personal, then evaluate whether aggregation helps the intended users.
@@ -2338,6 +2541,7 @@ class EdgeRoundUploadTime:
     upload_fast = (payload / uplink_high).to(second)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(payload == EdgeAdaptationTierProfile.federated_lora_update, "Self-check: the adapter payload")
     check(upload_slow > upload_fast, "The slow uplink must take longer.")
     check(abs(upload_fast.to(second).magnitude - 40) < 1e-6, f"Fast upload drifted: {upload_fast}")
 
@@ -2525,6 +2729,78 @@ Federated convergence results depend on the update rule, objective, sampling pol
 When a configuration misses that target, the measured failure guides the next experiment. Conflicting local updates motivate testing less local work, adding proximal regularization (FedProx), incorporating control variates (SCAFFOLD), or switching to personalization. Long waits motivate scheduling or asynchronous alternatives, subject to privacy-protocol compatibility. Sparse local evidence motivates bounded adaptation and stronger validation. None of these changes replaces observations from absent cohorts; each must be reevaluated for quality, resource cost, and population coverage.
 
 The aggregation rule specifies how compatible local models produce a shared model. The measured time to target establishes whether a configuration reaches its objective within budget. A controlled lab can hold participant availability and network conditions steady. A phone fleet cannot, so the implementation must define how selection, deadlines, and failures change the set of updates that actually enters each aggregate. These protocol decisions connect learning behavior to fleet orchestration.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FEDERATED LEARNING ALGORITHMS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Federated Learning Algorithms".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import BITS_PER_BYTE
+from mlsysim.fmt import check, fmt_int, fmt_magnitude, fmt_time
+
+class SelfCheckFederatedLearning:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    initial_rounds = 40  # scenario assumption: quiz premise
+    final_rounds = 20  # scenario assumption: quiz premise
+    upload = EdgeRoundUploadTime.upload_slow
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    removed = initial_rounds - final_rounds
+    saved = removed * upload
+    forgot_bits_per_byte = saved / BITS_PER_BYTE
+    baseline = initial_rounds * upload
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(removed > 0, "More local epochs must save rounds.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    initial_rounds_str = fmt_int(initial_rounds, commas=False)
+    final_rounds_str = fmt_int(final_rounds, commas=False)
+    removed_str = fmt_int(removed, commas=False)
+    bits_str = fmt_int(BITS_PER_BYTE, commas=False)
+    uplink_str = fmt_magnitude(EdgeRoundUploadTime.uplink_low, unit=megabit / second, precision=0)
+    upload_str = fmt_time(upload, second, precision=0, commas=False)
+    saved_seconds_str = fmt_time(saved, second, precision=0, commas=True)
+    single_round_str = fmt_time(upload, hour, precision=2, commas=False)
+    forgot_bits_per_byte_str = fmt_time(forgot_bits_per_byte, hour, precision=2, commas=False)
+    saved_hours_str = fmt_time(saved, hour, precision=1, commas=False)
+    baseline_str = fmt_time(baseline, hour, precision=1, commas=False)
+```
+
+::: {.quiz type="mcq" answer="C"}
+On non-IID clients, raising FedAvg's local epochs can increase the rounds needed to reach the quality target. Why?
+
+a. Each round's upload grows with the number of local epochs
+b. Example weighting gives clients with more data more influence
+c. Each client moves toward the optimum of its own shard
+d. Clients start each round from different shared model versions
+
+::: {.answer}
+Local steps pull each client toward its shard's optimum, so the weighted average can miss the population optimum (client drift). Upload size does not grow with epochs; each client sends one update per round.
+
+*Learning Objective*: Explain how client drift offsets the savings of more local epochs.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A `{python} EdgeAdaptationTierProfile.federated_lora_update_mb_str` adapter update crosses a `{python} SelfCheckFederatedLearning.uplink_str` Mb/s uplink each round. Raising local epochs cuts rounds to target from `{python} SelfCheckFederatedLearning.initial_rounds_str` to `{python} SelfCheckFederatedLearning.final_rounds_str`. How much cumulative upload time is removed?
+
+a. `{python} SelfCheckFederatedLearning.single_round_str`
+b. `{python} SelfCheckFederatedLearning.forgot_bits_per_byte_str`
+c. `{python} SelfCheckFederatedLearning.saved_hours_str`
+d. `{python} SelfCheckFederatedLearning.baseline_str`
+
+::: {.answer}
+Each upload takes `{python} EdgeAdaptationTierProfile.federated_lora_update_mb_str` × `{python} SelfCheckFederatedLearning.bits_str` / `{python} SelfCheckFederatedLearning.uplink_str` Mb/s = `{python} SelfCheckFederatedLearning.upload_str`, and `{python} SelfCheckFederatedLearning.removed_str` removed rounds save `{python} SelfCheckFederatedLearning.saved_seconds_str` ≈ `{python} SelfCheckFederatedLearning.saved_hours_str`. The `{python} SelfCheckFederatedLearning.baseline_str` choice counts all `{python} SelfCheckFederatedLearning.initial_rounds_str` rounds rather than the `{python} SelfCheckFederatedLearning.removed_str` removed.
+
+*Learning Objective*: Calculate cumulative upload time saved by fewer federated rounds.
+:::
+:::
 
 ## Federated Learning Systems at Scale {#sec-edge-intelligence-federated-systems}
 
@@ -3038,6 +3314,71 @@ Tiering interacts with the participation bias analyzed under client scheduling (
 
 Orchestration brings client scheduling, update compression, personalization, privacy, and tiering into a coherent policy for a single federated round. Deployed systems, however, do not stop after one round, and their devices keep applying local and federated updates week after week.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FEDERATED LEARNING SYSTEMS AT SCALE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Federated Learning Systems at Scale".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_percent
+
+class SelfCheckFederatedSystems:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    completed_share = 0.05  # scenario assumption: quiz premise
+    fleet_share = EdgeAdaptationTierProfile.budget_share
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    coverage = completed_share / fleet_share
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(coverage == 1 / 4, "Budget phones receive a quarter of their population weight.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    completed_pct_str = fmt_percent(completed_share, precision=0, commas=False, style="prose")
+    completed_str = fmt(completed_share, precision=2, commas=False)
+    fleet_str = fmt(fleet_share, precision=2, commas=False)
+    coverage_str = fmt(coverage, precision=2, commas=False)
+```
+
+::: {.quiz type="fill"}
+Budget phones are `{python} EdgeAdaptationTierProfile.budget_share_pct_str` of the deployed fleet but supply `{python} SelfCheckFederatedSystems.completed_pct_str` of completed updates. Their coverage ratio is ____.
+
+::: {.answer}
+`{python} SelfCheckFederatedSystems.coverage_str`\. Completed-update share over population share is `{python} SelfCheckFederatedSystems.completed_str` / `{python} SelfCheckFederatedSystems.fleet_str` = `{python} SelfCheckFederatedSystems.coverage_str`, a quarter of the cohort's population weight.
+
+*Learning Objective*: Calculate a cohort's participation coverage ratio.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+In secure aggregation, a client completes key agreement and then drops out before uploading. What must the round do?
+
+a. Average the masked uploads from the clients that arrived
+b. Restart key agreement among the clients that remain
+c. Ask the server to subtract that client's own update
+d. Rebuild its masks from survivors' shares of its seeds
+
+::: {.answer}
+The dropped client's pairwise masks no longer cancel. Survivors send shares of its seeds; if at least the threshold survive, the server regenerates and subtracts those masks, otherwise the round is abandoned.
+
+*Learning Objective*: Explain how secure aggregation recovers from a client dropout.
+:::
+:::
+
+::: {.quiz type="short"}
+A coordinator over-selects devices and keeps the first reports to arrive. How can this worsen participation bias?
+
+::: {.answer}
+The slowest selected devices are disproportionately constrained cohorts that admission already thinned. Discarding their late reports shifts completed updates further toward capable phones. Check that you linked report speed to device cohort.
+
+*Learning Objective*: Analyze how over-selection with deadlines concentrates participation bias.
+:::
+:::
+
 ## Continual Adaptation Under Edge Budgets {#sec-edge-intelligence-bioinspired-learning-efficiency-55ad}
 
 A keyboard model that adapts each night for a year passes through hundreds of admitted update windows, and each window moves it a little further from the version that was validated at release. Every update the chapter has built so far was judged one at a time, by whether it fit the memory budget, passed the admission test, and improved a local metric. Repeated across a deployment's lifetime, those individually acceptable updates compound. Earlier changes alter what later updates start from, the replay buffer decides which old observations still count, and participation decides which devices shape the next shared version.
@@ -3103,6 +3444,16 @@ Once the update footprint is bounded, the runtime must decide when the update ca
 
 Stability over months of operation then depends on lightweight local validation and recoverable baselines. Confidence scoring, drift detection heuristics [@gama2014], and shadow comparisons that score incoming inputs against a frozen reference checkpoint (@sec-edge-intelligence-validation-strategy-adaptation-ab3d) monitor adaptation dynamics and can hold an update for review before severe degradation accumulates. Rollback procedures in turn require a trusted baseline checkpoint that can be restored rapidly, while the local-state security, retention, and regulatory erasure controls developed at the end of @sec-edge-intelligence-production-deployment-risk-assessment-db49 govern the stored buffers and logs themselves. Because a fleet applies these rules across flagship phones, budget handsets, and microcontroller sensors simultaneously, the pillars and their stability controls must be assembled into one per-tier policy.
 
+::: {.quiz type="short"}
+A keyboard adapts nightly with head-only updates on a frozen backbone. Why must each window still check retained capability?
+
+::: {.answer}
+Even one small head update can alter predictions on earlier tasks, and a year of individually small updates can accumulate into significant drift from the validated release. Check that you described accumulation across windows.
+
+*Learning Objective*: Explain why bounded updates still require retained-capability checks.
+:::
+:::
+
 ## Integrating the Edge Intelligence Pillars {#sec-edge-intelligence-pillar-integration-7e21}
 
 Consider the voice assistant from the opening of this chapter, now deployed across `{python} EdgeAdaptationTierProfile.fleet_devices_million_str` that range from flagship phones to budget handsets. The chapter built model adaptation, data efficiency, and federated coordination as separate pillars, and treated separately, each solves its own constraint while leaving the others free to misbehave. An adapter rank chosen without regard to replay memory can crowd out the buffer that protects earlier behavior, and an update format chosen without regard to aggregation can produce arrays no coordinator can combine. The integration that works makes one per-tier policy decide how much a device may adapt, how much it may remember, and how it may participate in the fleet, because all three draw on the same memory, energy, and connectivity budget.
@@ -3149,6 +3500,16 @@ The chapter built three pillars for on-device learning: model adaptation (bias-o
 The hardest edge-learning failures appear when the pillars interact rather than when any one fails alone. An adapter can fit memory yet overfit sparse local data, a replay buffer can stabilize learning yet leak sensitive history, and a federated round can improve the global model while amplifying participation bias. These interactions decide when on-device learning is appropriate and when a simpler strategy is safer.
 
 Centralized training can standardize hardware, curate data, and validate a model before release; a tiered policy instead ships to millions of devices whose runtimes, update histories, and connectivity differ, and it keeps changing the model after release. Shipping it turns each tier assignment into a release artifact that must be versioned, validated without central labels, and rolled back when an adapted model degrades.
+
+::: {.quiz type="short"}
+Clients train equal-rank LoRA up-projections $\AdapterUpProjectionMatrix_{\ClientIndex}$ and down-projections $\AdapterDownProjectionMatrix_{\ClientIndex}$. Why does averaging each factor separately misstate the mean update?
+
+::: {.answer}
+Each client's update is its own product $\AdapterUpProjectionMatrix_{\ClientIndex} \AdapterDownProjectionMatrix_{\ClientIndex}$. Multiplying averaged factors creates cross-terms pairing one client's up-projection with another's down-projection, which no device trained. Check that you named these cross-terms.
+
+*Learning Objective*: Explain why separate LoRA factor averaging introduces untrained cross-terms.
+:::
+:::
 
 ## Production Integration {#sec-edge-intelligence-production-integration-beb5}
 
@@ -3292,6 +3653,31 @@ When devices coordinate through the federated protocols examined in @sec-edge-in
 
 A system that infers quickly but adapts slowly, or adapts efficiently but ends at poor accuracy, still fails its deployment, so these training metrics and operational controls extend inference benchmarks and established MLOps practice to distributed, heterogeneous learning. Together they detect, hold, and reverse observed regressions, though subtler cohort failures and coordinated attacks can still slip inside routine operational bounds.
 
+::: {.quiz type="mcq" answer="B"}
+On a device without labels, the adapted model disagrees with its frozen baseline above tolerance. What should the shadow gate do?
+
+a. Roll back to the frozen baseline at once
+b. Hold the candidate until outcome evidence arrives
+c. Keep serving the candidate while logging the disagreement
+d. Report the divergence to trigger cloud retraining
+
+::: {.answer}
+Without labels, disagreement shows change, not which model is right, so the comparator is a gate, not a judge. Immediate rollback is tempting but requires validated evidence of a regression or a violated safety invariant.
+
+*Learning Objective*: Apply the shadow-comparison gate when labels are unavailable.
+:::
+:::
+
+::: {.quiz type="short"}
+A staged edge rollout's health dashboard looks clean, but older, thermally constrained phones rarely report. Why should promotion wait?
+
+::: {.answer}
+Reporting requires passing admission and having connectivity, so the dashboard describes newer, well-charged devices while the phones most likely to fail report least. Check that you linked who reports to who fails.
+
+*Learning Objective*: Justify holding promotion when a cohort's reporting coverage is low.
+:::
+:::
+
 ## Engineering Challenges and Mitigations {#sec-edge-intelligence-systems-integration-production-deployment-c6bb}
 
 A billion-user predictive text model that learns from live keyboard inputs can be poisoned if a coordinated group of malicious users repeatedly types a specific slur and those local updates enter the global federated aggregate. The release gates and runtime monitors of @sec-edge-intelligence-production-integration-beb5 bound resource contention and flag gross regressions, and the tiered integration policy bounds where each pillar may act, yet neither erases the field conditions that let an adapting fleet degrade or conceal an attack. Those failure surfaces form a coupled chain across the deployment. Hardware and software fragmentation changes which devices can participate, skewed participation distorts the non-IID data distribution the fleet learns from, implicit feedback loops let local models drift silently between audits, and post-release weight changes strain regulatory traceability and safety fallbacks. Because each blind spot hides the next, engineering mitigations must progress from device and data heterogeneity through silent drift and compliance recovery to the combined control path that defends against coordinated poisoning (@sec-edge-intelligence-foundations-robust-ai-systems-3fde).
@@ -3377,6 +3763,21 @@ Traced through the slur attack, each control acts at a different point. Bounded 
 
 [^fn-byzantine-federated-resilience]: **Byzantine fault tolerance in federated learning (FL)**\index{Byzantine fault tolerance!federated aggregation}: Named after the Byzantine Generals Problem [@lamport1982byzantine], this property enables useful aggregation despite malicious or faulty participants; how many faulty participants a rule such as Krum or trimmed mean tolerates depends on that rule's own conditions, which @sec-fault-tolerance-reliability-reliability-byzantine-failures-8a24 states. These defenses can increase communication and compute overhead because they require extra validation, robust statistics, or redundant participation.
 
+::: {.quiz type="mcq" answer="D"}
+Coordinated users push poisoned updates through secure aggregation. Why can no per-client filter on the server remove them?
+
+a. Bounded local updates cap how far each device pushes
+b. Shadow comparison misses shifts below its disagreement tolerance
+c. Attestation proves code identity but not benign local data
+d. Masking hides each individual update from inspection
+
+::: {.answer}
+The server recovers only the sum of the masked updates, so it cannot single out attackers, and per-client checks must run before masking. Bounding updates limits each push, but many bounded pushes still add up.
+
+*Learning Objective*: Explain why secure aggregation blocks per-client poisoning filters.
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-edge-intelligence-fallacies-pitfalls-6c6d}
 
 Each stage of that control path exists because edge learning fails whenever a team treats on-device adaptation as a drop-in extension of cloud inference or centralized training. For example, a team that ports a cloud-trained recommendation model to a mobile app and assumes that successful inference also permits local fine-tuning quickly hits the training amplification wall. The first update can exceed the app's memory allowance as gradients and saved activations accumulate; a configuration that fits can still consume more energy than the background policy permits. These distinct failures motivate the following fallacies and pitfalls:
@@ -3429,6 +3830,80 @@ Many teams focus on individual device optimization and treat coordination as a s
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_magnitude, fmt_multiple, fmt_math
+
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    update = FederatedSavings.update
+    raw = FederatedSavings.raw_data
+    days_per_week = FederatedSavings.daily  # One round per day.
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    weekly = FederatedSavings.hourly * update
+    ratio = (weekly / raw).to("").magnitude
+    single_update = (update / raw).to("").magnitude
+    one_day = ratio / days_per_week
+    inverse = 1 / ratio
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(single_update < one_day < 1 < ratio, "One day of hourly uploads must fall below the raw volume and one week above it.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    update_str = fmt_magnitude(update, unit=MB, precision=1)
+    weekly_str = fmt_magnitude(weekly, unit=MB, precision=0)
+    raw_str = fmt_magnitude(raw, unit=MB, precision=0)
+    single_update_mult_str = fmt_multiple(single_update, precision=4, commas=False)
+    one_day_mult_str = fmt_multiple(one_day, precision=1, commas=False)
+    ratio_mult_str = fmt_multiple(ratio, precision=1, commas=False)
+    inverse_mult_str = fmt_multiple(inverse, precision=2, commas=False)
+    weekly_update_upload_math = fmt_math(rf"{FederatedSavings.fs_hourly_str} \times {update_str}")
+```
+
+::: {.quiz type="tf"}
+True or False: A flagship phone rated at `{python} EdgeFedNpuRecap.mobile_npu_tops_str` and a `{python} EdgeFedNpuRecap.iot_compute_tops_str` microcontroller differ in local training speed by about the same `{python} EdgeFedNpuRecap.compute_ratio_mult_str` ratio.
+
+::: {.answer}
+False. Peak ratings measure forward inference; precision support, backward operators, memory traffic, and sustained execution set update time, so schedulers need measured training timings per tier.
+
+*Learning Objective*: Evaluate whether peak inference ratings predict on-device training speed.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A federated camera update is `{python} FederatedSavings.fs_update_mb_str`, and the raw images it replaces total `{python} FederatedSavings.fs_raw_data_mb_str` per week. With hourly rounds, weekly uploads are what multiple of the raw upload?
+
+a. `{python} SelfCheckFallaciesPitfalls.single_update_mult_str`
+b. `{python} SelfCheckFallaciesPitfalls.one_day_mult_str`
+c. `{python} SelfCheckFallaciesPitfalls.inverse_mult_str`
+d. `{python} SelfCheckFallaciesPitfalls.ratio_mult_str`
+
+::: {.answer}
+Hourly rounds send `{python} SelfCheckFallaciesPitfalls.weekly_update_upload_math` MB = `{python} SelfCheckFallaciesPitfalls.weekly_str` MB, and `{python} SelfCheckFallaciesPitfalls.weekly_str` / `{python} SelfCheckFallaciesPitfalls.raw_str` = `{python} SelfCheckFallaciesPitfalls.ratio_mult_str`, before downloads, protocol traffic, and retries. The `{python} SelfCheckFallaciesPitfalls.inverse_mult_str` choice inverts the ratio.
+
+*Learning Objective*: Analyze when cumulative federated uploads exceed raw-data uploads.
+:::
+:::
+
+::: {.quiz type="short"}
+A wearable adapts from a few noisy local labels and ends up less accurate than the generic model. What safeguard was missing?
+
+::: {.answer}
+A check that local adaptation beats the generic model, with fallback to it when local data is too sparse or noisy, since adapting to noise harms generalization. Check that you included the fallback.
+
+*Learning Objective*: Evaluate when local adaptation should fall back to a generic model.
+:::
+:::
+
 ## Summary {#sec-edge-intelligence-summary-0af9}
 
 Learning needs to move onto the device only when a measured adaptation gain justifies its added resource and operational costs. Local execution can meet latency, data-locality, and offline requirements, but those requirements alone do not justify local training. A fixed model also executes offline. Pairing a static model with local features or a lookup table often meets a personalization requirement with far lower operational overhead, as does central fine-tuning on data authorized for transfer. Adaptation must improve a validated outcome within its resource budget.
@@ -3459,84 +3934,4 @@ Once a model continues learning after release, what the fleet ships is no longer
 
 ::: {.column-margin .margin-pointer}
 ↪ The control plane that versions, releases, monitors, and rolls back a portfolio of models is developed in @sec-ops-scale.
-:::
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ EDGE INTELLIGENCE QUIZ
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Chapter self-checks.
-# │
-# │ Goal: Compute the answers from the chapter scenarios.
-# │ Show: Traffic, adapter sizes, round times and participation.
-# │ How: Reuse chapter quantities and apply the quiz premises.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.quizzes import emit_quiz
-from mlsysim.core.units import BITS_PER_BYTE
-from mlsysim.fmt import check, fmt, fmt_int, fmt_magnitude, fmt_multiple, fmt_percent, fmt_time
-
-class EdgeIntelligenceQuiz:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    rank = 8  # scenario assumption: quiz premise
-    initial_rounds = 40  # scenario assumption: quiz premise
-    final_rounds = 20  # scenario assumption: quiz premise
-    completed_share = 0.05  # scenario assumption: quiz premise
-    layer = EdgeLowRankParams.update
-    fleet_share = EdgeAdaptationTierProfile.budget_share
-    upload = EdgeRoundUploadTime.upload_slow
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    bandwidth = round(EdgeH100BwRecap.a17_mem_bw.to("GB/s").magnitude) * GB / second
-    rounded_step = EdgeUpdateTraffic.step_traffic / bandwidth
-    trainable = rank * (layer.in_dim + layer.out_dim)
-    removed = initial_rounds - final_rounds
-    saved = removed * upload
-    baseline = initial_rounds * upload
-    coverage = completed_share / fleet_share
-    weekly = FederatedSavings.hourly * FederatedSavings.update
-    ratio = (weekly / FederatedSavings.raw_data).to("").magnitude
-    inverse = 1 / ratio
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(removed > 0, "More local epochs must save rounds.")
-    check(coverage == 1 / 4, "Budget phones receive a quarter of their population weight.")
-    check(EdgeRoundUploadTime.payload == EdgeAdaptationTierProfile.federated_lora_update, "The adapter payload must match the quiz premise.")
-    check(
-        bandwidth == round(EdgeUpdateTraffic.stack.bandwidth.to("GB/s").magnitude) * GB / second,
-        "Both step estimates use the same phone bandwidth before rounding.",
-    )
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    rounded_step_str = fmt_time(rounded_step, millisecond, precision=1, commas=False)
-    traffic_str = fmt_magnitude(EdgeUpdateTraffic.step_traffic, unit=MB, precision=0)
-    traffic_ratio_str = fmt_int(EdgeUpdateTraffic.traffic_ratio, commas=False)
-    dimension_str = fmt_int(layer.in_dim, commas=False)
-    rank_str = fmt_int(rank, commas=False)
-    trainable_str = fmt_int(trainable)
-    initial_rounds_str = fmt_int(initial_rounds, commas=False)
-    final_rounds_str = fmt_int(final_rounds, commas=False)
-    removed_str = fmt_int(removed, commas=False)
-    bits_str = fmt_int(BITS_PER_BYTE, commas=False)
-    uplink_str = fmt_magnitude(EdgeRoundUploadTime.uplink_low, unit=megabit / second, precision=0)
-    upload_str = fmt_time(upload, second, precision=0, commas=False)
-    saved_seconds_str = fmt_time(saved, second, precision=0, commas=True)
-    saved_hours_str = fmt_time(saved, hour, precision=1, commas=False)
-    baseline_str = fmt_time(baseline, hour, precision=1, commas=False)
-    completed_pct_str = fmt_percent(completed_share, precision=0, commas=False, style="prose")
-    completed_str = fmt(completed_share, precision=2, commas=False)
-    fleet_str = fmt(fleet_share, precision=2, commas=False)
-    coverage_str = fmt(coverage, precision=2, commas=False)
-    update_str = fmt_magnitude(FederatedSavings.update, unit=MB, precision=1)
-    weekly_str = fmt_magnitude(weekly, unit=MB, precision=0)
-    raw_str = fmt_magnitude(FederatedSavings.raw_data, unit=MB, precision=0)
-    ratio_mult_str = fmt_multiple(ratio, precision=1, commas=False)
-    inverse_mult_str = fmt_multiple(inverse, precision=2, commas=False)
-
-emit_quiz("vol2/11_edge_intelligence/edge_intelligence_quizzes.json", globals())
-```
-
-::: { .quiz-end }
 :::

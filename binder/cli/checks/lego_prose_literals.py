@@ -24,6 +24,11 @@ Three tiers:
    is flagged.  This is the broadest tier: if a number participates in or
    feeds a computation anywhere in the callout, it must come from the cell.
 
+Self-check questions have one more rule: when a multiple-choice question uses a
+``{python}`` value, no choice may type a number, because the typed one goes stale
+when the computed one changes. Its choices must also be lettered in order, since
+Markdown silently renumbers a skipped letter.
+
 Do *not* flag:
 - Narrative teaching ranges with no nearby LEGO export (``100--1,000×``)
 - Significance / Distinction / Common pitfall bullets (conventions, not math)
@@ -383,6 +388,31 @@ def _iter_callout_blocks(lines: list[str]):
             block = []
 
 
+QUIZ_QUESTION = re.compile(r"^::: \{\.quiz [^\n]*type=\"mcq\"[^\n]*\}\n(.*?)^:::\n:::$", re.M | re.S)
+QUIZ_CHOICE = re.compile(r"^([a-z])\. (.*)$", re.M)
+# A digit that opens a word is a quantity (12, $10^{-3}$, 1.6x); one inside a word is a name (FP16, GPT-2).
+QUIZ_QUANTITY = re.compile(r"(?<![\w.,{-])\d[\d,.]*")
+
+
+def quiz_choice_issues(text: str) -> list[tuple[int, str, list[str]]]:
+    """Return ``(lineno, snippet, labels)`` for each bad choice of the self-check questions."""
+    issues = []
+    for question in QUIZ_QUESTION.finditer(text):
+        prompt = question[1].split("\n::: {.answer}", 1)[0]
+        choices = list(QUIZ_CHOICE.finditer(prompt))
+        first = text.count("\n", 0, question.start(1)) + 1
+        letters = "".join(choice[1] for choice in choices)
+        if letters != "abcdefghijklmnopqrstuvwxyz"[: len(letters)]:
+            issues.append((first, prompt[:120], [f"self-check choices lettered {', '.join(letters)}"]))
+        if not PY_REF.search(question[1]):
+            continue
+        for choice in choices:
+            if QUIZ_QUANTITY.search(re.sub(r"`\{python\}[^`]*`", "", choice[2])):
+                line = first + prompt.count("\n", 0, choice.start())
+                issues.append((line, choice[0][:120], ["typed number in a computed question's choices"]))
+    return issues
+
+
 def check_file(path: Path, *, strict: bool = False) -> list[tuple[int, str, list[str]]]:
     """Return ``(lineno, snippet, labels)`` violations for one QMD file, sorted by line.
 
@@ -392,8 +422,9 @@ def check_file(path: Path, *, strict: bool = False) -> list[tuple[int, str, list
     callout context, honoring ``lego-ok-block`` regions for Tier 3. A line
     can therefore appear once per pass.
     """
-    issues: list[tuple[int, str, list[str]]] = []
-    lines = path.read_text(encoding="utf-8").splitlines()
+    text = path.read_text(encoding="utf-8")
+    issues = quiz_choice_issues(text)
+    lines = text.splitlines()
 
     in_python = False
     in_fence = False

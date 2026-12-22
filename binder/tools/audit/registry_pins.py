@@ -4,23 +4,21 @@
 SVG labels, plot data files, TikZ and app code cannot run inline ``{python}``, so
 a number there is typed by hand even when MLSysIM or a chapter's LEGO cell
 computes it. Prose, captions, alt text, equations, quizzes and study sheets print
-computed values instead and need no pin (binder/docs/LEGO_CELLS.md). Each pin records where such a number appears and how to
-recompute it. Pins live beside the content they check, one ``<unit>_pins.yml``
+computed values instead and need no pin (binder/docs/LEGO_CELLS.md). Each pin
+records where such a number appears and how to recompute it. Pins live beside the content they check, one ``<unit>_pins.yml``
 per chapter folder (``books/vol1/13_model_serving/model_serving_pins.yml``), per
 volume ``frontmatter``, ``backmatter`` or ``parts`` folder, per TinyTorch module
 or StaffML page folder, and ``mlsysim/mlsysim_pins.yml`` for MLSysIM sources
 (``pins_home``). Binder holds the check, not the data (2026-12-18):
 
     - id: L5-Q0123                 # SSOT audit errata id, or a new slug
-      file: books/vol1/.../x_quizzes.json
+      file: books/vol1/.../x.svg
       quote: "51.2\\\\text{ GB/s}"   # exact text that must occur in the file
       expr: Hardware.Mobile.iPhone15Pro.memory.bandwidth.m_as("GB/s")
       value: "51.2"                # the number as displayed (string keeps its digits)
       tol: 0.05                    # optional absolute tolerance; default: half a unit
                                    # in the last displayed digit
       chapter: books/vol1/.../x.qmd  # optional: also evaluate in the chapter's cells
-      anchor: answer               # optional (quiz JSON): the quote must open the answer
-      question_sha1: "4f1c..."     # ...of this question (question_fingerprint of its full text)
       spelled: "eight times"       # optional: the number is written in words
       record: edge-roofline-...    # JSON record files: the "id" of the record that owns
       field: details.napkin_math   # ...the quote, and the dotted field it sits in
@@ -43,15 +41,11 @@ number written out), and a non-finite expression result fails. A pin's value
 therefore cannot drift from the text it guards.
 
 Tightened again 2026-12-18 (Codex re-audit): a quote that is part of a longer
-number in the file fails ("116 ms" no longer hides "16 ms"); an
-``anchor: answer`` pin fails unless its quote opens a quiz answer, so a wrong
-answer cannot be put in front of it; spelled words must name the pin's value;
-displayed values and tolerances must be finite.
+number in the file fails ("116 ms" no longer hides "16 ms"); spelled words must
+name the pin's value; displayed values and tolerances must be finite.
 
-Third pass 2026-12-18 (Codex second re-audit): answer anchoring parses the quiz
-JSON and finds the question by the SHA-1 of its full text, so swapping answers
-between questions, or editing a premise in the question, fails; digit grouping ("1,800", "1{,}800") and number words
-("Twenty-Two") before a quote count as a longer number. A guarded verdict
+Third pass 2026-12-18 (Codex second re-audit): digit grouping ("1,800",
+"1{,}800") and number words ("Twenty-Two") before a quote count as a longer number. A guarded verdict
 (memory-bound vs compute-bound) is put inside the quote, and its expression
 returns NaN when the registry no longer supports the inequality. Still unseen:
 a wrong number added to a sentence that no pin quotes.
@@ -605,51 +599,6 @@ def _svg_owner_problem(svg: str, pin: dict) -> str | None:
     below = sorted((y - oy, text) for text, _, (x, y) in labels if abs(x - ox) < 0.5 and y > oy)
     if not below or below[0][1] != label:
         return f"label {label!r} is not the nearest label below {pin['svg_owner']!r}"
-    return None
-
-
-def _quiz_items(node):
-    """Yield every dict in a quiz JSON tree that has both a question and an answer."""
-    if isinstance(node, dict):
-        if isinstance(node.get("question"), str) and isinstance(node.get("answer"), str):
-            yield node
-        for value in node.values():
-            yield from _quiz_items(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from _quiz_items(value)
-
-
-def question_fingerprint(question: str) -> str:
-    """SHA-1 of a question with whitespace collapsed: any change to its premises changes it."""
-    import hashlib
-
-    return hashlib.sha1(" ".join(question.split()).encode("utf-8")).hexdigest()
-
-
-def _answer_owner_problem(text: str, pin: dict) -> str | None:
-    """Check that the pinned answer still opens the answer of its own, unchanged question.
-
-    The quiz file is parsed and the question found by the SHA-1 of its whole
-    text, so moving the answer to another question, putting a different
-    answer in front of it (Codex second re-audit F1), or changing a number in
-    the question while keeping the old answer (third re-audit N2) all fail.
-    """
-    import json
-
-    fingerprint = pin.get("question_sha1")
-    if not fingerprint:
-        return "anchor: answer needs question_sha1 (question_fingerprint of its question)"
-    try:
-        items = list(_quiz_items(json.loads(text)))
-    except ValueError as err:
-        return f"quiz file does not parse: {err}"
-    owners = [item for item in items if question_fingerprint(item["question"]) == fingerprint]
-    if len(owners) != 1:
-        return ("its question changed or is gone; check the answer against the new premises, "
-                "then re-pin question_sha1")
-    if not owners[0]["answer"].startswith(_json_unescape(pin["quote"])):
-        return "quote no longer opens the answer of its own question"
     return None
 
 
@@ -1321,9 +1270,7 @@ def check(pins: list[dict]) -> list[str]:
             failures.append(f"{rel}: [{pid}] quote occurs {occurrences} times; lengthen it until it is unique")
             continue
         # The quote must not be the tail or head of a longer number in the
-        # file ("116 ms" contains "16 ms"), and an answer-anchored pin must
-        # still open its answer, so a wrong answer cannot be put in front of
-        # the pinned one (2026-12-18, Codex re-audit N1).
+        # file ("116 ms" contains "16 ms") (2026-12-18, Codex re-audit N1).
         start = texts[rel].index(pin["quote"])
         before, after = texts[rel][:start], texts[rel][start + len(pin["quote"]):]
         if rel.endswith(".json"):
@@ -1331,11 +1278,6 @@ def check(pins: list[dict]) -> list[str]:
         if _extends_a_number(pin["quote"], before, after):
             failures.append(f"{rel}: [{pid}] quote is part of a longer number in the text")
             continue
-        if pin.get("anchor") == "answer":
-            problem = _answer_owner_problem(texts[rel], pin)
-            if problem:
-                failures.append(f"{rel}: [{pid}] {problem}")
-                continue
         problem = _record_owner_problem(texts[rel], pin) if rel.endswith(".json") else None
         if problem:
             failures.append(f"{rel}: [{pid}] {problem}")

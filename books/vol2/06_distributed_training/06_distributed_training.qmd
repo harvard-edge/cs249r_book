@@ -1,6 +1,5 @@
 ---
 number-offset: [5]
-quiz: distributed_training_quizzes.json
 concepts: distributed_training_concepts.yml
 engine: jupyter
 notation-local: [\ActivationPayloadSize, \BatchScalingFactor, \BspLearningRate, \ColumnParallelWeightMatrix, \CombinedBatch, \ContextChunkTokenCount, \ContextParallelDegree, \ContextParallelRankIndex, \CriticModel, \CriticalBatchSize, \EmbeddingShardCount, \EntityEmbedding, \ExposedCommunicationTime, \GlobalBatchGradient, \GradientCovarianceMatrix, \GradientPayload, \InterNodeContextParallelDegree, \IntraNodeContextParallelDegree, \KlPenaltyCoefficient, \LarsGlobalLearningRate, \LayerParameterPayload, \LayerWeights, \LocalBatchSize, \LocalUpdateCount, \LossLowerBound, \MiniBatchSet, \MinibatchGradient, \OptimizerUpdateCount, \ParameterPayload, \PerDeviceComputeTime, \PipelineTimeSlot, \RankContribution, \ResponseReward, \RowParallelOutputMatrix, \RowParallelWeightMatrix, \SampleGradientStandardDeviation, \ShardIndex, \SingleDeviceContextLength, \SmoothnessConstant, \StalenessAdjustedLearningRate, \StalenessBound, \TotalOptimizerStateBytes, \TrainingDataset, \TrainingStepOperations, \WarmupStepCount, \WorkerIndex, \ZeroFullShardStateBytes]
@@ -585,6 +584,74 @@ Workload examples such as ResNet, LLMs, and DLRM mark typical operating points r
 ↪ The optimizations that help, and the ones that are wasted, for a compute-bound, communication-bound, or coordination-bound fleet are collected for reference in @sec-appdx-c3-taxonomy-bottleneck-table.
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: WHY DISTRIBUTION IS NECESSARY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Why Distribution Is Necessary".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_magnitude, fmt_memory, fmt_math
+
+class SelfCheckSystemsMultimachineScaling:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    reference = DenseLLMReferenceFacts
+    budget_gb = reference.h100_mem_budget.to(GB).magnitude
+    master_bytes = BYTES_FP32.to(byte).magnitude
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    weights_and_gradients = 2 * reference.fp16_bytes
+    forgot_moments = budget_gb / (weights_and_gradients + master_bytes)
+    forgot_fp32_state = budget_gb / weights_and_gradients
+    weights_only = budget_gb / reference.fp16_bytes
+    layer = Scenarios.Gpt3TensorParallelLayerTp8.result
+    nvlink_share = (layer.transfer_times["NVLink"] / layer.compute_time).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(abs(nvlink_share - 1 / 5) < 0.03, "NVLink takes about a fifth of layer compute time")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    capacity_budget_str = fmt_memory(reference.h100_mem_budget, unit=GB, precision=0)
+    crossover_str = fmt_magnitude(reference.crossover_params, Bparam, precision=0)
+    forgot_moments_str = fmt_int(forgot_moments)
+    forgot_fp32_state_str = fmt_int(forgot_fp32_state)
+    weights_only_str = fmt_int(weights_only)
+    parameter_capacity_math = fmt_math(rf"{crossover_str} \times 10^{{9}}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+A job keeps its workload and links but moves to accelerators with twice the sustained throughput. How does its communication-computation ratio change?
+
+a. It roughly halves, since each device finishes its compute sooner
+b. It roughly doubles, since compute time halves but bytes do not
+c. It stays the same, since bytes per operation are unchanged
+d. It roughly halves, since compute now hides more of each exchange
+
+::: {.answer}
+The ratio scales as communication intensity times sustained compute rate over link bandwidth. Bytes per operation stay fixed, but the compute window they must fit inside halves, so the same workload becomes more communication-bound.
+
+*Learning Objective*: Predict how faster accelerators shift the communication-computation ratio.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Mixed-precision Adam keeps `{python} DenseLLMReferenceFacts.bytes_per_param_str` bytes of state per parameter. Roughly how many parameters fill an `{python} DenseLLMReferenceFacts.h100_mem_gb_str` accelerator before activations?
+
+a. `{python} DenseLLMReferenceFacts.crossover_params_str` parameters
+b. `{python} SelfCheckSystemsMultimachineScaling.forgot_moments_str` billion parameters
+c. `{python} SelfCheckSystemsMultimachineScaling.forgot_fp32_state_str` billion parameters
+d. `{python} SelfCheckSystemsMultimachineScaling.weights_only_str` billion parameters
+
+::: {.answer}
+Capacity divided by state per parameter: `{python} SelfCheckSystemsMultimachineScaling.capacity_budget_str` ÷ `{python} DenseLLMReferenceFacts.bytes_per_param_str` B = `{python} SelfCheckSystemsMultimachineScaling.parameter_capacity_math` parameters. The `{python} SelfCheckSystemsMultimachineScaling.weights_only_str` billion figure counts only `{python} DenseLLMReferenceFacts.fp16_bytes_str`-byte FP16 weights and ignores gradients, the FP32 master copy, and both Adam moments.
+
+*Learning Objective*: Calculate the parameter count at which training state fills one accelerator.
+:::
+:::
+
 ## The Parallelism Design Space {#sec-distributed-training-systems-systems-singlemachine-distributed-transition-1ee4}
 
 Once a model or its training time outgrows a single GPU, the training loop offers three nested axes to split across devices: the examples in a batch, the layers of the model, and the matrix operations inside each layer. Data parallelism assigns different examples to model replicas; pipeline parallelism assigns successive layer groups to different devices; tensor parallelism splits the operations inside a layer. Because every split adds inter-device communication and synchronization overhead on top of single-machine compute and memory limits (@sec-appdx-dam-taxonomy)\index{Arithmetic intensity!single-device vs fleet}, profiling and design must treat these three strategies as *loop transformations*.
@@ -902,6 +969,68 @@ On NVLink the exchange is a fraction of the layer's compute; across InfiniBand i
 :::
 
 The communication costs in @tbl-parallelism-tradeoffs already narrow the choice before any mechanism has been developed, because a strategy is viable only when its traffic fits the tier that must carry it. What each formula implies in practice depends on the mechanics of data, tensor, and pipeline parallelism developed over the rest of the chapter, and @sec-distributed-training-systems-systems-parallelism-strategy-comparison-d92a turns the same constraints into a decision procedure once those mechanics are in place.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE PARALLELISM DESIGN SPACE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Parallelism Design Space".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class SelfCheckSystemsSinglemachineDistributed:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    job = Scenarios.DenseLLMPretrainingStep
+    n_gpus = job.fleet.total_accelerators
+    tp, pp, dp = job.tensor_parallel, job.pipeline_depth, job.data_parallel
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    model_group = tp * pp
+    dp_without_pipeline = n_gpus // tp
+    subtracted_degrees = n_gpus - tp - pp
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(model_group == Scenarios.Gpt3Zero3On64.n_devices, "The model partition must match the memory example")
+    check(model_group * dp == n_gpus, "The parallel degrees must fill the cluster")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    n_gpus_str = fmt_int(n_gpus)
+    tp_str = fmt_int(tp)
+    pp_str = fmt_int(pp)
+    dp_str = fmt_int(dp)
+    dp_without_pipeline_str = fmt_int(dp_without_pipeline)
+    subtracted_degrees_str = fmt_int(subtracted_degrees)
+    model_group_str = fmt_int(model_group)
+```
+
+::: {.quiz type="mcq" answer="A"}
+A `{python} SelfCheckSystemsSinglemachineDistributed.n_gpus_str`-GPU cluster runs tensor parallelism of degree `{python} SelfCheckSystemsSinglemachineDistributed.tp_str` and pipeline parallelism of degree `{python} SelfCheckSystemsSinglemachineDistributed.pp_str`. What data-parallel degree fills the cluster?
+
+a. `{python} SelfCheckSystemsSinglemachineDistributed.dp_str`
+b. `{python} SelfCheckSystemsSinglemachineDistributed.model_group_str`
+c. `{python} SelfCheckSystemsSinglemachineDistributed.dp_without_pipeline_str`
+d. `{python} SelfCheckSystemsSinglemachineDistributed.subtracted_degrees_str`
+
+::: {.answer}
+The degrees multiply, $\DeviceCount = \DataParallelDegree \times \PipelineParallelDegree \times \TensorParallelDegree$, so $\DataParallelDegree$ = `{python} SelfCheckSystemsSinglemachineDistributed.n_gpus_str` / (`{python} SelfCheckSystemsSinglemachineDistributed.pp_str` × `{python} SelfCheckSystemsSinglemachineDistributed.tp_str`) = `{python} SelfCheckSystemsSinglemachineDistributed.dp_str`. The value `{python} SelfCheckSystemsSinglemachineDistributed.dp_without_pipeline_str` divides by the tensor degree alone and forgets the pipeline axis.
+
+*Learning Objective*: Apply the multiplicative 3D parallelism identity to size one axis.
+:::
+:::
+
+::: {.quiz type="short"}
+One GPT-3 layer split `{python} BandwidthFeasibilityNapkin.tp_str` ways computes in about `{python} BandwidthFeasibilityNapkin.compute_ms_str`. Its tensor-parallel exchange takes about `{python} BandwidthFeasibilityNapkin.nvlink_ms_str` on NVLink and `{python} BandwidthFeasibilityNapkin.ib_ms_str` on one NDR port. Where should that group sit?
+
+::: {.answer}
+Inside the NVLink domain. There the exchange is about a fifth of the layer's compute and can hide where independent work exists; over NDR it would outlast the compute it serves. Check that you compared transfer time with layer compute time.
+
+*Learning Objective*: Apply the bandwidth feasibility check to place a tensor-parallel group.
+:::
+:::
 
 ## Data Parallelism {#sec-distributed-training-systems-systems-data-parallelism-6132}
 
@@ -2582,6 +2711,77 @@ The choice between FSDP and DDP\index{FSDP!trade-offs with DDP}\index{DDP!compar
 
 Memory-efficient data parallelism requires careful tuning of sharding strategy\index{Sharded data parallelism!sharding granularity} (by layer, by transformer block, or flat) and mixed precision settings. Finer sharding reduces per-GPU memory but increases communication frequency, because more AllGather and ReduceScatter operations must execute per training step. Replicated or sharded, a data-parallel design earns its added workers only when they turn into faster progress toward target quality, and scaling efficiency measures that conversion.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: DATA PARALLELISM
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Data Parallelism".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_int, fmt_math
+
+class SelfCheckSystemsDataParallelism:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    odds = StragglerOdds
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    clean_pct = 100 * odds.p_clean
+    exponent = math.floor(math.log10(odds.p_clean))
+    mantissa = odds.p_clean / 10**exponent
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    clean_pct_str = fmt(clean_pct, precision=4)
+    clean_rounded_str = fmt(clean_pct, precision=3)
+    availability_str = fmt(odds.scenario.availability, precision=2)
+    workers_str = fmt_int(odds.workers, commas=False)
+    mantissa_str = fmt(mantissa, precision=1)
+    exponent_str = fmt_int(exponent, commas=False)
+    worker_group_availability_math = fmt_math(rf"{availability_str}^{{{workers_str}}} \approx {mantissa_str} \times 10^{{{exponent_str}}}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+Data-parallel workers hold different numbers of valid tokens in a step. Which reduction reproduces the global-batch gradient?
+
+a. Average the workers' local mean gradients with equal weight
+b. Sum local gradient sums, then divide by total valid tokens
+c. Average local means after padding every worker to equal token count
+d. Sum local mean gradients, then divide by total valid tokens
+
+::: {.answer}
+The global estimator divides summed per-token gradients by the aggregate valid-token count, so the AllReduce carries sums and counts. Summing local means instead scales each worker's tokens wrongly before that division.
+
+*Learning Objective*: Identify the reduction that preserves the global-batch gradient estimator.
+:::
+:::
+
+::: {.quiz type="fill"}
+Under BSP, each of `{python} StragglerOdds.workers_str` GPUs independently straggles with probability `{python} StragglerOdds.p_straggle_pct_str` per step. The chance that a step has no straggler is about ____ percent.
+
+::: {.answer}
+`{python} SelfCheckSystemsDataParallelism.clean_rounded_str` (about `{python} SelfCheckSystemsDataParallelism.clean_pct_str`). `{python} SelfCheckSystemsDataParallelism.worker_group_availability_math`, which is `{python} SelfCheckSystemsDataParallelism.clean_pct_str` percent, so nearly every step waits on a slow worker.
+
+*Learning Objective*: Calculate the chance of a straggler-free synchronous step.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A `{python} DistTrainA100Memory.params_b_str`-parameter model needs `{python} DistTrainA100Memory.bytes_per_param_value_str` bytes per parameter of training state. Under ZeRO-3 across `{python} DistTrainA100Memory.n_gpus_zero_str`, how much persistent state does each GPU hold?
+
+a. `{python} DistTrainA100Memory.zero3_per_gpu_gb_str`
+b. `{python} DistTrainA100Memory.zero2_gb_str`
+c. `{python} DistTrainA100Memory.zero1_gb_str`
+d. `{python} DistTrainA100Memory.total_state_gb_str`
+
+::: {.answer}
+ZeRO-3 shards weights, gradients, and optimizer state: `{python} DistTrainA100Memory.params_b_str` × `{python} DistTrainA100Memory.bytes_per_param_value_str` B ÷ `{python} DistTrainA100Memory.n_gpus_zero_count_str` = `{python} DistTrainA100Memory.zero3_per_gpu_gb_str`. The `{python} DistTrainA100Memory.zero1_gb_str` value shards only optimizer state, as ZeRO-1 does, leaving full weights and gradients on every GPU.
+
+*Learning Objective*: Calculate per-device training state under full ZeRO-3 sharding.
+:::
+:::
+
 ## Scaling Efficiency and Convergence {#sec-distributed-training-systems-systems-distributed-training-efficiency-metrics-9488}
 
 Data parallelism and ZeRO sharding show how communication and synchronization enter every training step, yet raw step throughput alone cannot judge a distributed run. When doubling the number of GPUs yields only 1.5$\times$ speedup for the same work, scaling efficiency is 75 percent, and if the larger global batch also requires more optimizer updates to reach the same loss, wall-clock time to quality degrades further. Evaluating a distributed configuration therefore requires separating two questions: how efficiently added devices execute each step, and how batch growth or stale updates affect the number of steps to convergence. The hardware scaling metrics below apply to every parallelism strategy; the convergence analysis that follows concerns data-parallel batch growth and synchronization slack, establishing a batch-size constraint that tensor and pipeline configurations must also respect when combined with data parallelism.
@@ -3705,6 +3905,91 @@ The two FP8 formats trade precision against range. E4M3 keeps an extra mantissa 
 :::
 
 An FP8 training contract\index{FP8!mixed-precision training} pairs FP32 master or optimizer state and FP8 GEMM operands with higher-precision accumulation, and it can approach FP16 training quality on suitable workloads [@micikevicius2022fp8]. FP8 halves bytes only for tensors actually stored or transmitted in FP8, so a collective that reduces FP16 gradients still moves FP16 bytes even when every preceding GEMM ran in FP8. FP8 therefore earns its place in distributed training when lower-precision compute shortens the local critical path, or when an explicit communication cast shrinks payloads while the accumulation and scaling policy protects convergence. It changes representation, not the parallelization axis. Compression, local updates, and narrower formats all make each data-parallel step cheaper, yet none of them partitions an individual layer or its activations; that remaining capacity constraint motivates model parallelism.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: SCALING EFFICIENCY AND CONVERGENCE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Scaling Efficiency and Convergence".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_percent
+
+class SelfCheckSystemsDistributedTraining:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    speedup = MLPerfScaling.eos_t_mult
+    growth = MLPerfScaling.eos_n_mult
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    efficiency = speedup / growth
+    inverse = 1 / efficiency
+    time_remaining = 1 / speedup
+    efficiency_loss = 1 - efficiency
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(0 < time_remaining < efficiency_loss < efficiency < 1, "Scaling choices must stay distinct and ordered")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    speedup_str = fmt(speedup, precision=1)
+    growth_str = fmt_int(growth)
+    time_remaining_value_str = fmt_percent(time_remaining, precision=1)
+    efficiency_loss_value_str = fmt_percent(round(efficiency_loss, 2), precision=0)
+    efficiency_value_str = fmt_percent(round(efficiency, 2), precision=0)
+    inverse_value_str = fmt_percent(round(inverse, 2), precision=0)
+```
+
+::: {.quiz type="mcq" answer="C"}
+GPT-3 trained in `{python} MLPerfScaling.eos_t0_str` minutes on `{python} MLPerfScaling.eos_start_count_str` GPUs and in `{python} MLPerfScaling.eos_t1_str` minutes on `{python} MLPerfScaling.eos_n1_str` GPUs. What scaling efficiency does the larger run reach relative to the smaller?
+
+a. `{python} SelfCheckSystemsDistributedTraining.time_remaining_value_str`%
+b. `{python} SelfCheckSystemsDistributedTraining.efficiency_loss_value_str`%
+c. `{python} SelfCheckSystemsDistributedTraining.efficiency_value_str`%
+d. `{python} SelfCheckSystemsDistributedTraining.inverse_value_str`%
+
+::: {.answer}
+Efficiency is speedup over device growth: (`{python} MLPerfScaling.eos_t0_str` / `{python} MLPerfScaling.eos_t1_str`) / (`{python} MLPerfScaling.eos_n1_str` / `{python} MLPerfScaling.eos_start_count_str`) = `{python} SelfCheckSystemsDistributedTraining.speedup_str` / `{python} SelfCheckSystemsDistributedTraining.growth_str` $\approx$ `{python} SelfCheckSystemsDistributedTraining.efficiency_value_str`%. The `{python} SelfCheckSystemsDistributedTraining.inverse_value_str`% value inverts the ratio, dividing device growth by speedup.
+
+*Learning Objective*: Calculate scaling efficiency from measured times at two cluster sizes.
+:::
+:::
+
+::: {.quiz type="short"}
+Why does strong scaling reach the data-parallel scaling wall sooner than weak scaling?
+
+::: {.answer}
+Strong scaling fixes the global batch, so per-worker compute shrinks as 1/N while the ring AllReduce term stays near twice the gradient bytes over link bandwidth. Weak scaling holds per-worker compute level. Check that you named both terms.
+
+*Learning Objective*: Explain why strong scaling exposes communication sooner than weak scaling.
+:::
+:::
+
+::: {.quiz type="fill"}
+With a critical batch near `{python} ScalingWorkers.critical_batch_str` and a local batch of `{python} ScalingWorkers.base_batch_str`, the global batch reaches the critical batch at about ____ workers.
+
+::: {.answer}
+`{python} ScalingWorkers.useful_workers_str`\. The crossover width is the critical batch over the local batch: `{python} ScalingWorkers.critical_batch_str` / `{python} ScalingWorkers.base_batch_str` = `{python} ScalingWorkers.useful_workers_str`.
+
+*Learning Objective*: Calculate the crossover data-parallel width from the critical batch.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A data-parallel job moves its GEMMs to FP8 but still AllReduces FP16 gradients. What happens to its communication-computation ratio?
+
+a. It falls, because FP8 halves the gradient bytes on the wire
+b. It rises, because compute shrinks while wire bytes stay the same
+c. It stays flat, because compute and wire bytes both halve
+d. It falls, because faster GEMMs leave more time for overlap
+
+::: {.answer}
+Compute precision and wire precision are separate choices. FP8 shortens local compute, but an FP16 collective still moves FP16 bytes; payloads halve only when the collective itself transmits FP8.
+
+*Learning Objective*: Predict how FP8 compute alone shifts a job's communication balance.
+:::
+:::
 
 ## Model Parallelism {#sec-distributed-training-systems-systems-model-parallelism-7437}
 
@@ -5556,6 +5841,90 @@ Each workload scales through a distinct mechanism and is limited by a different 
 
 Each model-parallel axis relieves a different memory or execution limit: pipeline stages divide deep layer stacks, tensor shards split wide weight matrices across fast local links, sequence and context partitioning distribute long-context activations, and expert or embedding sharding places sparse parameters across devices. Every split buys capacity at the price of its own collective or bubble cost, however, and no single axis resolves memory capacity, link bandwidth, and training throughput at once.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MODEL PARALLELISM
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Model Parallelism".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_percent
+
+class SelfCheckSystemsModelParallelism:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    context_k = 32  # scenario assumption: quiz premise
+    ring_gpus = 8  # scenario assumption: quiz premise
+    pipeline = PipelineBubble
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    context = context_k * 1024
+    chunk = context // ring_gpus
+    pipeline_slots = pipeline.p_minus_1 + pipeline.m_microbatches
+    extra_slot = pipeline.p_stages / (pipeline.m_microbatches + pipeline.p_stages)
+    stages_to_work = pipeline.p_stages / pipeline.m_microbatches
+    idle_to_work = pipeline.p_minus_1 / pipeline.m_microbatches
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(
+        context % ring_gpus == 0 and RingAttentionThreshold.n_nvlink < chunk < RingAttentionThreshold.n_ib,
+        "Only NVLink hides the transfer for equal chunks",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    context_k_str = fmt_int(context_k)
+    ring_gpus_str = fmt_int(ring_gpus)
+    context_str = fmt_int(context)
+    chunk_str = fmt_int(chunk)
+    extra_slot_value_str = fmt(extra_slot * 100, precision=0, suffix=".0")
+    stages_to_work_value_str = fmt(stages_to_work * 100, precision=0, suffix=".0")
+    bubble_value_str = fmt_percent(pipeline.bubble_fraction, precision=1)
+    idle_to_work_value_str = fmt_percent(idle_to_work, precision=1)
+    pipeline_slots_str = fmt_int(pipeline_slots)
+```
+
+::: {.quiz type="mcq" answer="A"}
+A balanced, noninterleaved pipeline has `{python} PipelineBubble.pb_stages_str` and `{python} PipelineBubble.pb_microbatches_str` microbatches. What fraction of each GPU's time does the bubble leave idle?
+
+a. `{python} SelfCheckSystemsModelParallelism.bubble_value_str`%
+b. `{python} SelfCheckSystemsModelParallelism.extra_slot_value_str`%
+c. `{python} SelfCheckSystemsModelParallelism.idle_to_work_value_str`%
+d. `{python} SelfCheckSystemsModelParallelism.stages_to_work_value_str`%
+
+::: {.answer}
+The bubble fraction is $(\PipelineParallelDegree-1)/(\MicrobatchCount+\PipelineParallelDegree-1)$ = `{python} PipelineBubble.pb_p_minus_1_str`/`{python} SelfCheckSystemsModelParallelism.pipeline_slots_str` $\approx$ `{python} SelfCheckSystemsModelParallelism.bubble_value_str`%. The `{python} SelfCheckSystemsModelParallelism.idle_to_work_value_str`% value divides by the microbatch count alone, leaving the fill and drain slots out of the step length.
+
+*Learning Objective*: Calculate the pipeline bubble fraction for a given schedule.
+:::
+:::
+
+::: {.quiz type="short"}
+In Megatron's column-then-row split, why does each layer pair need only one AllReduce in the forward pass?
+
+::: {.answer}
+Each GPU's column-parallel output slice feeds its matching row-parallel shard locally, so the intermediate never moves. Only the row layer's partial sums need one AllReduce; backward adds a symmetric one. Check that you explained why the intermediate stays local.
+
+*Learning Objective*: Explain how paired column and row splits confine tensor-parallel communication.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Ring attention splits a `{python} SelfCheckSystemsModelParallelism.context_k_str`K-token context across `{python} SelfCheckSystemsModelParallelism.ring_gpus_str` GPUs. Transfers hide only if each chunk exceeds about `{python} RingAttentionThreshold.n_nvlink_str` tokens on NVLink or `{python} RingAttentionThreshold.n_ib_str` on NDR. Which placement can hide them?
+
+a. Eight nodes, each linked by one NDR port
+b. Either placement, since tile compute grows quadratically
+c. Neither placement, since both thresholds exceed the chunk
+d. Eight GPUs inside one NVLink domain
+
+::: {.answer}
+Each chunk holds `{python} SelfCheckSystemsModelParallelism.context_str` / `{python} SelfCheckSystemsModelParallelism.ring_gpus_str` = `{python} SelfCheckSystemsModelParallelism.chunk_str` tokens, above NVLink's `{python} RingAttentionThreshold.n_nvlink_str` but below NDR's `{python} RingAttentionThreshold.n_ib_str`. Tile compute grows quadratically and transfer linearly, yet NDR's slower link still needs longer chunks before compute covers each transfer.
+
+*Learning Objective*: Apply the ring-attention overlap condition to choose a placement.
+:::
+:::
+
 ## Hybrid Parallelism {#sec-distributed-training-systems-systems-hybrid-parallelism-12a0}
 
 The `{python} FrontierTrainingContext.frontier_params_b_str`-parameter running example has now exhausted each parallelism family on its own. Data parallelism with ZeRO-3 makes the state fit, but the two parameter gathers and gradient ReduceScatter in @sec-distributed-training-systems-systems-model-parallelism-7437 take about `{python} Zero3GatherCost.ratio_mult_str` as long on a flat single-port ring as one GPU takes to compute a step on the reference fleet (`{python} Zero3GatherCost.hier_time_s_str` per hierarchical pass, plus any regathers between microbatches), while tensor parallelism confined to one `{python} DenseLLMReferenceFacts.node_size_str`-GPU node still leaves several hundred gigabytes of training state per device. Because replication and state sharding (@sec-distributed-training-systems-systems-data-parallelism-6132) distribute examples and storage whereas tensor and pipeline partitioning (@sec-distributed-training-systems-systems-model-parallelism-7437) distribute layer computation, **hybrid parallelism**\index{Hybrid parallelism!definition} composes both families orthogonally. Model parallelism splits the architecture so each replica fits available HBM and stays on fast links, while data parallelism scales throughput across multiple model replicas to process `{python} FrontierTrainingContext.training_tokens_str` tokens within calendar limits. This orthogonal composition defines Archetype A training at frontier scale.
@@ -6163,6 +6532,63 @@ Verify your understanding of how parallelism strategies combine:
 
 The four configurations and the worked layout tell one story. Pure data parallelism would replicate `{python} HybridConfigFeasibility.state_gb_str` of training state on every GPU, which no fabric can repair. Keeping tensor parallelism inside the NVLink domain cuts each rank's state and gradient shard by the tensor-parallel degree at the price of tensor-parallel exchanges, and pipeline stages cut them again at the price of a bubble. Communication alone does not make a layout feasible, however. Each layout must also hold the full training state, which is why configuration B would need gradient and optimizer sharding across its data-parallel group, why configuration C needs ZeRO-1, and why the reference job's TP-`{python} HybridConfigFeasibility.tp_value_str`, PP-`{python} HybridConfigFeasibility.pp_d_value_str`, DP-`{python} HybridConfigFeasibility.dp_d_value_str` layout deepens the pipeline until unsharded state fits, at a modeled `{python} HybridConfigFeasibility.config_d_efficiency_pct_str` scaling efficiency. The worked layout at `{python} TensorParallel3DTraffic.fleet_ratio_mult_str` that scale goes deeper still, until the persistent state falls to about `{python} HybridMemoryAccounting.full_adam_hybrid_static_gb_str` per device. Hybrid parallelism is therefore the joint solution of a memory constraint, a bandwidth hierarchy, and a batch-size limit, and every axis added to satisfy one of them tightens another. Alignment training tests that joint solution hardest, because it asks one fleet to host several models with different memory and compute profiles at the same time.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: HYBRID PARALLELISM
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Hybrid Parallelism".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_magnitude, fmt_time
+
+class SelfCheckSystemsHybridParallelism:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    hybrid = HybridConfigFeasibility
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    model_group = hybrid.tp * hybrid.pp_d
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(model_group == ModelParallelMemoryFacts.n_gpus, "The model partition must match the memory example")
+    check(model_group * hybrid.dp_d == hybrid.n_gpus, "The parallel degrees must fill the cluster")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    model_group_str = fmt_int(model_group)
+    state_total_str = fmt_magnitude(ModelParallelMemoryFacts.full_state_mem, GB, precision=0, commas=True)
+    transfer_c_str = fmt_magnitude(hybrid.config_c_comm, second, precision=2)
+    transfer_d_str = fmt_time(hybrid.config_d_comm, second, precision=2)
+    bubble_c_str = fmt_magnitude(hybrid.bubble_c_time, second, precision=2)
+    bubble_d_str = fmt_time(hybrid.bubble_d_time, second, precision=2)
+```
+
+::: {.quiz type="mcq" answer="C"}
+A `{python} DenseLLMReferenceFacts.params_b_str` model needs `{python} HybridConfigFeasibility.bytes_per_param_str` bytes per parameter of training state. Under TP-`{python} HybridConfigFeasibility.tp_value_str` and PP-`{python} HybridConfigFeasibility.pp_d_value_str` with no sharding, how much state does each GPU hold?
+
+a. `{python} ModelParallelMemoryFacts.weight_per_gpu_gb_str`
+b. `{python} HybridMemoryAccounting.full_adam_hybrid_static_gb_str`
+c. `{python} ModelParallelMemoryFacts.full_state_per_gpu_gb_str`
+d. `{python} ModelParallelMemoryFacts.weight_gb_str`
+
+::: {.answer}
+Tensor and pipeline degrees divide the state: `{python} DenseLLMReferenceFacts.params_b_str` × `{python} HybridConfigFeasibility.bytes_per_param_str` B = `{python} ModelParallelMemoryFacts.full_state_gb_str`, and `{python} SelfCheckSystemsHybridParallelism.state_total_str` / `{python} SelfCheckSystemsHybridParallelism.model_group_str` $\approx$ `{python} ModelParallelMemoryFacts.full_state_per_gpu_gb_str`. The `{python} ModelParallelMemoryFacts.weight_per_gpu_gb_str` value divides only the `{python} ModelParallelMemoryFacts.weight_gb_str` of FP16 weights.
+
+*Learning Objective*: Calculate per-GPU training state for a tensor-and-pipeline layout.
+:::
+:::
+
+::: {.quiz type="short"}
+Configuration D (TP-8, PP-8, DP-16) has a larger bubble than C (TP-8, PP-4, DP-32), with ZeRO-1, yet a shorter modeled step. What cost offsets its bigger bubble?
+
+::: {.answer}
+Exposed data-parallel transfer. Doubling pipeline depth halves each gradient shard, so its transfer falls from `{python} SelfCheckSystemsHybridParallelism.transfer_c_str` to `{python} SelfCheckSystemsHybridParallelism.transfer_d_str`, and the exposed part shrinks more than the bubble grows (`{python} SelfCheckSystemsHybridParallelism.bubble_c_str` to `{python} SelfCheckSystemsHybridParallelism.bubble_d_str`). Check both changes.
+
+*Learning Objective*: Analyze why a deeper pipeline can shorten the hybrid step.
+:::
+:::
+
 ## Multi-Model Training for Alignment and RLHF {#sec-distributed-training-rlhf}
 
 A cluster partitioned to train a single model cannot run post-training alignment in place, because reinforcement learning from human feedback (RLHF)\index{Reinforcement learning from human feedback!multi-model coordination}\index{RLHF|see{Reinforcement learning from human feedback}} coordinates up to four distinct models inside a single training step. In proximal policy optimization (PPO), an active policy generates responses token by token, a preference-trained reward model scores them, a frozen reference copy constrains policy drift, and a learned value model estimates expected returns to guide the gradient update. Those roles carry sharply different memory footprints and alternate between memory-bandwidth-bound autoregressive generation and compute-bound backward passes. Direct preference optimization (DPO) sidesteps online generation and drops the separate reward and value models, trading live exploration for a simpler two-model loop. Designing an alignment cluster therefore starts by tallying which models, states, and execution phases must coexist on the fleet.
@@ -6671,6 +7097,76 @@ class CriticFreeRLBudget:
 
 RLHF shows why no single parallelism strategy is sufficient by itself. The policy model may need tensor and pipeline parallelism, the reference and reward models behave like inference services, the value model may require training state, critic-free methods trade that state for a longer rollout tail, and the rollout data pipeline changes shape from step to step. The procedure that handles this case is the general one, which identifies the limiting constraint first and then chooses the parallelism pattern that moves the least data while fitting the required state.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MULTI-MODEL TRAINING FOR ALIGNMENT AND RLHF
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Multi-Model Training for Alignment and RLHF".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_memory
+
+class SelfCheckRlhf:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    rl = CriticFreeRLBudget
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    # The question scales the rounded base footprint supplied to the reader.
+    kv_scaled = round(rl.kv_base.to(GB).magnitude, 1) * GB * rl.max_tokens / rl.base_tokens
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(rl.sync_share < 0.01, "Weight sync takes under one percent of the step")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    base_length_str = fmt_int(rl.base_tokens)
+    max_length_str = fmt_int(rl.max_tokens)
+    kv_scaled_str = fmt_memory(kv_scaled, unit=GB, precision=1)
+    kv_rounded_str = fmt_int(kv_scaled.to(GB).magnitude)
+```
+
+::: {.quiz type="mcq" answer="C"}
+Relative to PPO-style RLHF, what does offline DPO eliminate from its training updates?
+
+a. Log-probability ratios against the frozen reference
+b. Gradient updates to the trainable policy
+c. Online generation and scoring of new responses
+d. Length-aware batching of variable-length responses
+
+::: {.answer}
+DPO learns from fixed preference pairs, so updates need no rollouts, reward or value models, or advantage estimation. Its loss still uses log-probability ratios against the reference, even when the reference log-probabilities are precomputed.
+
+*Learning Objective*: Identify which phase DPO removes from PPO-style training.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+In synchronous GRPO with a verifier, the update waits for every rollout in the batch, and generation dominates the step. Which change most directly shortens it?
+
+a. Doubling the link bandwidth used for weight sync
+b. Sharding the value model across more GPUs
+c. Precomputing reference log-probabilities before training
+d. Capping the maximum response length per prompt
+
+::: {.answer}
+Generation lasts as long as the longest response; in the `{python} DistTrainH100Capacity.policy_params_b_str` example decoding takes at least `{python} CriticFreeRLBudget.gen_phase_s_str` while weight sync takes `{python} CriticFreeRLBudget.sync_time_s_str`. Faster sync trims under 1 percent of the step.
+
+*Learning Objective*: Diagnose which phase bounds a synchronous critic-free RL step.
+:::
+:::
+
+::: {.quiz type="fill"}
+Generated-token KV for `{python} CriticFreeRLBudget.rollout_seqs_str` of `{python} CriticFreeRLBudget.base_tokens_str` is `{python} CriticFreeRLBudget.kv_base_gb_str`. Reserving every sequence at an `{python} SelfCheckRlhf.max_length_str`-token cap needs about ____ GB.
+
+::: {.answer}
+`{python} SelfCheckRlhf.kv_rounded_str`\. KV grows linearly with response length: `{python} CriticFreeRLBudget.kv_base_gb_str` × (`{python} SelfCheckRlhf.max_length_str` / `{python} SelfCheckRlhf.base_length_str`) = `{python} SelfCheckRlhf.kv_scaled_str`.
+
+*Learning Objective*: Calculate rollout KV reservation at a response-length cap.
+:::
+:::
+
 ## Parallelism Strategy Comparison {#sec-distributed-training-systems-systems-parallelism-strategy-comparison-d92a}
 
 A parallelism strategy is useful only if it moves the limiting constraint without creating a larger one. Assembling data, tensor, pipeline, and hybrid partitioning into a coherent decision procedure requires evaluating where each strategy relocates overhead across the cluster's memory and interconnect hierarchy. For a new model, the decisive questions are which memory state fits, how often communication occurs, where the pipeline bubble appears, and which abstraction cost the engineering team can tolerate. Sequence, context, and expert parallelism sit beside the 3D core in @tbl-parallelism-compare, and they remain subject to the same batch, memory, and topology constraints.
@@ -6954,6 +7450,63 @@ Partitioning and coordination choices differ with the system's primary bottlenec
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: PARALLELISM STRATEGY COMPARISON
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Parallelism Strategy Comparison".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class SelfCheckSystemsParallelismStrategy:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    plan = DecisionPathReference
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    fit_idle = plan.pp_fit - 1
+    ref_idle = plan._step.pipeline_depth - 1
+    fit_slots = fit_idle + plan.m_ref
+    ref_slots = ref_idle + plan.m_ref
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(plan.bubble_fit > plan.bubble_ref, "The deeper pipeline must increase idle time")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    fit_idle_str = fmt_int(fit_idle)
+    fit_slots_str = fmt_int(fit_slots)
+    ref_idle_str = fmt_int(ref_idle)
+    ref_slots_str = fmt_int(ref_slots)
+```
+
+::: {.quiz type="mcq" answer="D"}
+Training state exceeds one accelerator, yet each layer fits and runs fast enough in a shallow stack. Which strategy does the decision path pick?
+
+a. Tensor parallelism within one node
+b. Pipeline parallelism across nodes
+c. Replicated data parallelism (DDP)
+d. Sharded data parallelism (ZeRO)
+
+::: {.answer}
+No layer is too large or slow and depth does not call for stages, so sharding state across data-parallel workers restores fit without splitting layers. DDP fails because it replicates the overflowing state.
+
+*Learning Objective*: Apply the parallelism decision path to a memory-bound model.
+:::
+:::
+
+::: {.quiz type="short"}
+A `{python} DecisionPathReference.pp_fit_str`-stage pipeline fits the `{python} DenseLLMReferenceFacts.params_b_str` model's static state. Judged by pipeline bubble at `{python} DecisionPathReference.m_ref_str` microbatches, why does the plan prefer TP-`{python} HybridConfigFeasibility.tp_value_str` with `{python} DecisionPathReference.pp_ref_str` stages?
+
+::: {.answer}
+The bubble grows with stage count: `{python} SelfCheckSystemsParallelismStrategy.fit_idle_str`/`{python} SelfCheckSystemsParallelismStrategy.fit_slots_str` $\approx$ `{python} DecisionPathReference.bubble_fit_pct_str` idle at `{python} DecisionPathReference.pp_fit_str` stages versus `{python} SelfCheckSystemsParallelismStrategy.ref_idle_str`/`{python} SelfCheckSystemsParallelismStrategy.ref_slots_str` $\approx$ `{python} DecisionPathReference.bubble_ref_pct_str` at `{python} DecisionPathReference.pp_ref_str`. TP-`{python} HybridConfigFeasibility.tp_value_str` splits layers inside a node without adding stages. Check that you compared both bubbles.
+
+*Learning Objective*: Analyze why tensor parallelism beats a deeper pipeline here.
+:::
+:::
+
 ## Frameworks and Runtime Contracts {#sec-distributed-training-systems-systems-framework-integration-cf71}
 
 A TP-8, PP-16, DP-128 layout that passes every feasibility check on paper can still hang at its first collective if two ranks disagree on the membership of their communication group, or run slowly if gradient buckets become ready in an order the collective runtime cannot overlap. Choosing DDP, FSDP/ZeRO-style sharding, tensor parallelism, or pipeline parallelism is therefore also a decision about which constraints the runtime owns and which constraints the engineer must manage directly. Sparse workloads add another contract, the parameter-server push/pull interface\index{Parameter server!push-pull model} [@li2014] developed for Archetype B in @sec-distributed-training-systems-systems-parameter-servers-embedding-sharding-8821.
@@ -7136,6 +7689,71 @@ Gradient accumulation can reduce synchronization from every microstep to once pe
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_percent
+
+class SelfCheckSystemsFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    mfu = MfuScalingPitfall
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    fleet_rounded = round(mfu.fleet_mfu, 2)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(mfu.double_counted < fleet_rounded < mfu.local_mfu, "Scaling twice understates fleet MFU")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    local_mfu_value_str = fmt_percent(mfu.local_mfu, precision=0)
+    eta_value_str = fmt_percent(mfu.eta, precision=1)
+    fleet_mfu_value_str = fmt_percent(mfu.fleet_mfu, precision=1)
+    fleet_rounded_value_str = fmt_percent(fleet_rounded, precision=0)
+    double_counted_value_str = fmt_percent(mfu.double_counted, precision=1)
+```
+
+::: {.quiz type="mcq" answer="B"}
+A team measures `{python} MfuScalingPitfall.fleet_mfu_pct_str` MFU on the full `{python} HybridConfigFeasibility.n_gpus_str`-GPU cluster, then multiplies by the job's `{python} MfuScalingPitfall.eta_pct_str` scaling efficiency to budget capacity. What is wrong?
+
+a. It should divide by scaling efficiency to undo communication losses
+b. It counts communication and synchronization losses twice
+c. It omits the pipeline bubble from the measured MFU
+d. It should use hardware FLOPs utilization instead of MFU
+
+::: {.answer}
+A fleet-wide MFU already includes scaling losses, since the single-node `{python} SelfCheckSystemsFallaciesPitfalls.local_mfu_value_str`% × `{python} SelfCheckSystemsFallaciesPitfalls.eta_value_str`% $\approx$ `{python} SelfCheckSystemsFallaciesPitfalls.fleet_mfu_value_str`%, about `{python} SelfCheckSystemsFallaciesPitfalls.fleet_rounded_value_str`%. Scaling again gives `{python} SelfCheckSystemsFallaciesPitfalls.fleet_mfu_value_str`% × `{python} SelfCheckSystemsFallaciesPitfalls.eta_value_str`% $\approx$ `{python} SelfCheckSystemsFallaciesPitfalls.double_counted_value_str`% and overbuys capacity.
+
+*Learning Objective*: Diagnose double-counting when combining MFU with scaling efficiency.
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: At fixed tokens per update, a larger dense transformer scales better under data parallelism because each step carries more computation.
+
+::: {.answer}
+False. Computation and gradient bytes both grow roughly in proportion to parameter count, so model size alone does not improve the computation-to-communication ratio.
+
+*Learning Objective*: Explain why model size alone does not improve scaling.
+:::
+:::
+
+::: {.quiz type="short"}
+A vendor reports 85 percent scaling efficiency at 1,024 GPUs on a dense LLM. A team plans DLRM capacity with that figure. Evaluate the plan.
+
+::: {.answer}
+Unsound. Scaling efficiency depends jointly on workload, strategy, topology, and software. DLRM's AllToAll embedding exchanges and small random lookups load the fabric unlike dense AllReduce, so measure the target workload. Check that you named workload dependence.
+
+*Learning Objective*: Evaluate reuse of a benchmark scaling efficiency across workloads.
+:::
+:::
+
 ## Summary {#sec-distributed-training-systems-summary}
 
 Adding accelerators can make training slower. For a fixed global batch, the compute term of the Fleet Law shrinks as the number of workers increases, while the communication and synchronization terms can remain constant or grow. Distributed training therefore confronts the scaling wall\index{Scaling wall!hardware ceiling}, the workload-dependent operating point beyond which communication and coordination can consume the compute time saved by adding accelerators. Strong scaling, which holds the global batch fixed, reaches that wall sooner because each worker has less computation available to hide its exchanges. Weak scaling delays the wall but expands the global batch toward the critical batch size, past which larger batches yield diminishing reductions in optimizer steps. In the GPT-2 example, moving from one NVLink node to four Ethernet-connected nodes quadrupled the GPU count but cut parallel efficiency from `{python} Scaling8GPU.efficiency_8gpu_pct_str` to `{python} Scaling32GPU.efficiency_32gpu_pct_str`.
@@ -7162,108 +7780,4 @@ The displacement of overhead\index{Displacement of overhead!parallelism trade-of
 
 The fleet now has its traffic patterns (communication) and its logic (parallelism). Every configuration in this chapter, however, assumed that every rank delivers its contribution on time and with correct data. A collective is not a barrier, but no dependent consumer can proceed until every contribution arrives, so one crashed node, failed link, or GPU that slows down without failing stalls the whole synchronous group. A contribution corrupted in transit is reduced into every replica's update. Across thousands of accelerators such events stop being rare. @Sec-fault-tolerance-reliability begins by computing how often they arrive, then builds the checkpointing, recovery, and elastic training that keep the computation making progress on imperfect hardware.
 
-:::
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ DISTRIBUTED TRAINING QUIZ
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: End-of-chapter questions and explanations.
-# │ Goal: Keep answers and distractors consistent with the worked examples.
-# │ Show: Memory, scaling, pipeline, and communication calculations.
-# │ How: Reuse chapter scenarios and apply the rounding stated in each question.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.quizzes import emit_quiz
-from mlsysim.fmt import check, fmt, fmt_int, fmt_magnitude, fmt_memory, fmt_percent, fmt_time
-
-class DistributedTrainingQuiz:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    context_k = 32  # scenario assumption: quiz premise
-    ring_gpus = 8  # scenario assumption: quiz premise
-    reference = DenseLLMReferenceFacts
-    hybrid = HybridConfigFeasibility
-    pipeline = PipelineBubble
-    plan = DecisionPathReference
-    odds = StragglerOdds
-    rl = CriticFreeRLBudget
-    mfu = MfuScalingPitfall
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    context = context_k * 1024
-    chunk = context // ring_gpus
-    weights_only = reference.h100_mem_budget.to(GB).magnitude / reference.fp16_bytes
-    model_group = hybrid.tp * hybrid.pp_d
-    nvlink_share = (BandwidthFeasibilityNapkin.nvlink_time / BandwidthFeasibilityNapkin.compute_time).to("").magnitude
-    clean_pct = 100 * odds.p_clean
-    exponent = math.floor(math.log10(odds.p_clean))
-    mantissa = odds.p_clean / 10**exponent
-    efficiency = MLPerfScaling.effs[0]
-    inverse = 1 / efficiency
-    pipeline_slots = pipeline.p_minus_1 + pipeline.m_microbatches
-    idle_to_work = pipeline.p_minus_1 / pipeline.m_microbatches
-    fit_idle = plan.pp_fit - 1
-    ref_idle = plan._step.pipeline_depth - 1
-    fit_slots = fit_idle + plan.m_ref
-    ref_slots = ref_idle + plan.m_ref
-    # The question scales the rounded base footprint supplied to the reader.
-    kv_scaled = round(rl.kv_base.to(GB).magnitude, 1) * GB * rl.max_tokens / rl.base_tokens
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(
-        context % ring_gpus == 0 and RingAttentionThreshold.n_nvlink < chunk < RingAttentionThreshold.n_ib,
-        "Only NVLink hides the transfer for equal chunks",
-    )
-    check(model_group == ModelParallelMemoryFacts.n_gpus, "The model partition must match the memory example")
-    check(model_group * hybrid.dp_d == hybrid.n_gpus, "The parallel degrees must fill the cluster")
-    check(abs(nvlink_share - 1 / 5) < 0.03, "NVLink takes about a fifth of layer compute time")
-    check(rl.sync_share < 0.01, "Weight sync takes under one percent of the step")
-    check(plan.bubble_fit > plan.bubble_ref, "The deeper pipeline must increase idle time")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    context_k_str = fmt_int(context_k)
-    ring_gpus_str = fmt_int(ring_gpus)
-    context_str = fmt_int(context)
-    chunk_str = fmt_int(chunk)
-    capacity_budget_str = fmt_memory(reference.h100_mem_budget, unit=GB, precision=0)
-    crossover_str = fmt_magnitude(reference.crossover_params, Bparam, precision=0)
-    weights_only_str = fmt_int(weights_only)
-    model_group_str = fmt_int(model_group)
-    state_total_str = fmt_magnitude(ModelParallelMemoryFacts.full_state_mem, GB, precision=0, commas=True)
-    clean_pct_str = fmt(clean_pct, precision=4)
-    clean_rounded_str = fmt(clean_pct, precision=3)
-    availability_str = fmt(odds.scenario.availability, precision=2)
-    workers_str = fmt_int(odds.workers, commas=False)
-    mantissa_str = fmt(mantissa, precision=1)
-    exponent_str = fmt_int(exponent, commas=False)
-    speedup_str = fmt(MLPerfScaling.eos_t_mult, precision=1)
-    growth_str = fmt_int(MLPerfScaling.eos_n_mult)
-    efficiency_str = fmt_percent(round(efficiency, 2), precision=0, style="symbol")
-    inverse_str = fmt_percent(round(inverse, 2), precision=0, style="symbol")
-    bubble_str = fmt_percent(pipeline.bubble_fraction, precision=1, style="symbol")
-    idle_to_work_str = fmt_percent(idle_to_work, precision=1, style="symbol")
-    pipeline_slots_str = fmt_int(pipeline_slots)
-    fit_idle_str = fmt_int(fit_idle)
-    fit_slots_str = fmt_int(fit_slots)
-    ref_idle_str = fmt_int(ref_idle)
-    ref_slots_str = fmt_int(ref_slots)
-    transfer_c_str = fmt_magnitude(hybrid.config_c_comm, second, precision=2)
-    transfer_d_str = fmt_time(hybrid.config_d_comm, second, precision=2)
-    bubble_c_str = fmt_magnitude(hybrid.bubble_c_time, second, precision=2)
-    bubble_d_str = fmt_time(hybrid.bubble_d_time, second, precision=2)
-    base_length_str = fmt_int(rl.base_tokens)
-    max_length_str = fmt_int(rl.max_tokens)
-    kv_scaled_str = fmt_memory(kv_scaled, unit=GB, precision=1)
-    kv_rounded_str = fmt_int(kv_scaled.to(GB).magnitude)
-    local_mfu_str = fmt_percent(mfu.local_mfu, precision=0, style="symbol")
-    eta_str = fmt_percent(mfu.eta, precision=1, style="symbol")
-    fleet_mfu_str = fmt_percent(mfu.fleet_mfu, precision=1, style="symbol")
-    fleet_rounded_str = fmt_percent(round(mfu.fleet_mfu, 2), precision=0, style="symbol")
-    double_counted_str = fmt_percent(mfu.double_counted, precision=1, style="symbol")
-
-emit_quiz("vol2/06_distributed_training/distributed_training_quizzes.json", globals())
-```
-
-::: { .quiz-end }
 :::

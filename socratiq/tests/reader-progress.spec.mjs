@@ -44,7 +44,7 @@ test('a learner can resume from the volume home page', async ({page}) => {
 
 test('a correct self-check survives navigation without marking the section read', async ({page}) => {
   await page.goto(chapter);
-  const open = page.getByText('Self-Check: Question', {exact: true});
+  const open = page.getByText('Self-Check', {exact: true});
   await open.click();
   await page.getByRole('radio', {name: /Headroom/}).check();
   await page.getByRole('button', {name: 'Check answer', exact: true}).click();
@@ -102,7 +102,7 @@ test('on consecutive local days a returning learner earns the streak badge', asy
 
 test('a review opens the missed check after reload and a second tab sees the recovery', async ({page, context}) => {
   await page.goto(chapter);
-  await page.getByText('Self-Check: Question', {exact:true}).click();
+  await page.getByText('Self-Check', {exact:true}).click();
   await page.getByRole('radio', {name:'Largest batch size'}).check();
   await page.getByRole('button', {name:'Check answer', exact:true}).click();
   await expect(page.locator('.sq-check-progress')).toHaveText('1 to review');
@@ -145,7 +145,7 @@ test('a section without a quiz supports voluntary recall, review and reset', asy
 test('the volume home page brings a returning learner back to practice and a shareable recovery', async ({page}) => {
   await page.clock.setFixedTime(new Date(2026, 11, 14, 12));
   await page.goto(chapter);
-  await page.getByText('Self-Check: Question', {exact:true}).click();
+  await page.getByText('Self-Check', {exact:true}).click();
   await page.getByRole('radio', {name:'Largest batch size'}).check();
   await page.getByRole('button', {name:'Check answer', exact:true}).click();
   await expect(page.locator('.sq-check-progress')).toHaveText('1 to review');
@@ -369,7 +369,7 @@ test('a part boundary resumes the next readable chapter and skips shared guides'
 test('a first-try success earns the same optional return as an immediate correction', async ({page}) => {
   await page.clock.setFixedTime(new Date(2026, 11, 14, 12));
   await page.goto(chapter);
-  await page.getByText('Self-Check: Question', {exact: true}).click();
+  await page.getByText('Self-Check', {exact: true}).click();
   const answer = page.getByRole('radio', {name: 'Headroom'});
   const check = page.getByRole('button', {name: 'Check answer', exact: true});
   await answer.check();

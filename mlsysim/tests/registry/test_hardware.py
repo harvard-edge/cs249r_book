@@ -336,3 +336,18 @@ def test_substituted_rate_rejects_a_rate_other_than_the_fallback():
 def test_substituted_rate_none_declares_nothing():
     with Hardware.Cloud.H100.substituted_rate("int4", uses=None) as rate:
         assert rate is None
+
+
+def test_facts_added_for_the_book():
+    from mlsysim import Literature, Systems
+    from mlsysim.physics import calc_interface_bandwidth
+
+    memory = Hardware.Tech.Memory
+    stack = lambda tier: calc_interface_bandwidth(tier.interface_width, tier.pin_data_rate).m_as("GB/s")
+    assert stack(memory.HBM1_Stack) == pytest.approx(128)
+    assert stack(memory.HBM3E_Stack) == pytest.approx(1177.6)
+    assert memory.HBM4_Stack.interface_width == 2 * memory.HBM3E_Stack.interface_width
+    assert Hardware.Cloud.A100_PCIe.tdp.m_as("W") == 300
+    assert Hardware.Cloud.TPUv4.compute.core_count == Hardware.Cloud.B200.compute_die_count == 2
+    assert Systems.Nodes.DGX_H100.rack_units == 8
+    assert float(Literature.Benchmarks.ResNet50ImageNetTop1) == 0.7613
