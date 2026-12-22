@@ -51,3 +51,12 @@ def test_quiz_lands_before_quiz_end_marker(tmp_path):
     result = render(tmp_path, [question], body)
     assert "quiz-end" not in result
     assert result.index("quiz-question-sec-example") < result.index("After the marker.")
+
+
+@pytest.mark.skipif(not shutil.which("quarto"), reason="requires Quarto's Pandoc")
+def test_answer_that_opens_with_its_value_is_not_a_list(tmp_path):
+    question = {"question": "Memory grows by a factor of ____.", "question_type": "FILL",
+                "answer": "16. Scores grow with length squared.", "learning_objective": "Scale."}
+    result = render(tmp_path, [question])
+    assert "<p>16. Scores grow with length squared.</p>" in result
+    assert '<ol start="16"' not in result

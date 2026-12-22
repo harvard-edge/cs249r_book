@@ -95,7 +95,9 @@ local function quiz_item(q)
   local blocks = question_blocks(q)
   blocks:insert(pandoc.RawBlock("html",
     '<details class="quiz-reveal"><summary>Answer</summary><div class="quiz-reveal-body">'))
-  blocks:extend(markdown(q.answer))
+  -- An answer such as "16. Scores grow ..." opens with its value, not a list marker.
+  local answer = (q.answer or ""):gsub("^(%d+)([.)])(%s)", "%1\\%2%3")
+  blocks:extend(markdown(answer))
   if q.learning_objective then
     blocks:extend(markdown("*Learning Objective*: " .. q.learning_objective))
   end
