@@ -20,6 +20,9 @@ fixed cost. Each point is weighted by 1/T². Batch 1, in ms, one value per run:
 | Llama-3.1-8B | H100 | 0.35.0 | 1.65, 1.66 | 0.04, 0.04 | 1.61, 1.62 | 50, 51 µs |
 | Llama-3.1-70B | H100 | 0.35.0 | 4.35, 4.21 | 0.03, 0.04 | 4.31, 4.17 | 54, 52 µs |
 
+- The runs in this table are from the second test and used CUDA graphs. Before an engine was measured, a
+  check confirmed that each added decode step replays exactly one graph on every rank
+  (`gpu-tp-followup/RULES.md` in the archive).
 - In the first test, on vLLM 0.6.4.post1, a fixed cost fits 24 of 27 combinations of GPU, model and batch
   size. A constant fraction of peak bandwidth fits none (`tp_scaling.csv` in the archive).
 - The newer engine removes the wait for the host and leaves the GPU time.
