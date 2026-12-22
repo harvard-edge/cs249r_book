@@ -24,6 +24,7 @@ wide graphs run in parallel, but they need more memory.
 | `check prose --scope acknowledgements` | `acknowledgements.py` | "Acknowledgments," the American spelling |
 | `check prose --scope compound-prefix` | `compound_prefix.py` | "pretraining," not "pre-training" |
 | `check prose --scope concept-caps` | `concept_caps.py` | "memory wall," not "Memory Wall" |
+| `check figures --scope alt-text-style` | `alt_text_style.py` | The same rule in alt text |
 | `check prose --scope abbreviation-first-use` | `abbreviation_first_use.py` | Each chapter explains an abbreviation once, at first use |
 | `check prose --scope latin-abbrevs` | `latin_abbrevs.py` | "e.g." only in parentheses |
 | `check punctuation --scope emdash` | `emdash.py` | No spaces around an em dash (opt-in) |
@@ -45,7 +46,7 @@ The word lists are in `books/config/binder/rules/`:
 | File | Read by |
 |---|---|
 | `abbreviations.yaml` | `abbreviation-first-use` |
-| `concept_terms.yaml` | `concept-caps` |
+| `concept_terms.yaml` | `concept-caps`, `alt-text-style` |
 | `index_allowlist.yaml` | `sentence-start` |
 | `mitpress_terms.yaml` | `spelling-dict` and `format mitpress-terms` |
 | `spelling_prose_allowlist.txt`, `spelling_tikz_allowlist.txt` | `spelling` |

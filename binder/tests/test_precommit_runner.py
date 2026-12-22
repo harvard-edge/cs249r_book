@@ -12,7 +12,6 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from binder.cli.checks.external_images import ImageDownloader
 from binder.cli.checks import _registry_checks
 from binder.cli.commands._precommit_runner import (
     Locality,
@@ -821,7 +820,7 @@ def test_fault_injection_registry_sources_absorbs_legacy_import_and_bad_path(
     assert "unresolved_registry_path" in codes
 
 
-def test_iter_qmd_files_skips_build_dir_in_index_registry_and_external_images(tmp_path: Path) -> None:
+def test_iter_qmd_files_skips_build_dir_in_index_and_registry(tmp_path: Path) -> None:
     books = tmp_path / "books"
     good = books / "vol1" / "01_intro" / "01_intro.qmd"
     bad_build = books / "_build" / "vol1" / "01_intro" / "01_intro.qmd"
@@ -830,7 +829,6 @@ def test_iter_qmd_files_skips_build_dir_in_index_registry_and_external_images(tm
     good.write_text("# Clean\n\nNormal prose.\n", encoding="utf-8")
     bad_build.write_text(
         "# Built Copy \\index{Heading}\n\n"
-        "![External](https://example.org/pic.png){#fig-ext}\n\n"
         "```{python}\n"
         "from mlsysim.core.constants import H100_TDP\n"
         "```\n",
@@ -841,9 +839,6 @@ def test_iter_qmd_files_skips_build_dir_in_index_registry_and_external_images(tm
         "index", "tag-placement", books, SimpleNamespace()
     )
     assert (index_run.files_checked, index_run.issues) == (1, [])
-    count, ext_imgs = ImageDownloader(str(books)).validate_external_images()
-    assert count == 1
-    assert ext_imgs == []
     reg_issues = _registry_checks.check_registry_sources(tmp_path)
     assert reg_issues == []
 

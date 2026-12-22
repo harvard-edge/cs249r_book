@@ -44,7 +44,6 @@ from audit.topic_checks import TOPIC_CATEGORIES
 # The category name is used for the ledger category field, --categories
 # filter, and the fix-script routing.
 CHECK_REGISTRY: list[tuple[str, str]] = [
-    ("audit.checks.alt_text_style", "alt-text-style"),
     ("audit.checks.notation_consistency", "notation-consistency"),
 ]
 

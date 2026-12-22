@@ -6,6 +6,7 @@ One folder per subject. Everything Binder knows about tables is in `tables/`, an
 topics/
 ├── check.py       what a check is, and the one loop that runs any check
 ├── registry.py    the list of topics
+├── figures/
 ├── footnotes/
 ├── index/
 ├── markup/
@@ -46,5 +47,5 @@ topics/
 pytest binder/tests/topics
 ```
 
-`footnotes/`, `index/`, `markup/`, `math/`, `notation/`, `prose/`, and `tables/` have moved
-here so far. Most other checks are still in `binder/cli/checks/`.
+`figures/`, `footnotes/`, `index/`, `markup/`, `math/`, `notation/`, `prose/`, and `tables/`
+have moved here so far. Most other checks are still in `binder/cli/checks/`.

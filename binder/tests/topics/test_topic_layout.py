@@ -28,7 +28,7 @@ def test_topic_files_never_write_and_import_only_what_they_may(path):
     called = {
         getattr(node.func, "attr", getattr(node.func, "id", ""))
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) != "Image.open"  # only reads
     }
     assert not called & WRITERS, "topics return findings or text; the CLI writes files"
 

@@ -188,7 +188,7 @@ def test_purpose_stack_validation_and_guidance():
         assert len(res.issues) == 0
 
         # Also verify margin_caption_required does not require a caption for margin_stack.svg
-        margin_res = cmd._run_margin_caption_required(d)
+        [margin_res] = cmd._run_group("figures", "margin-caption-required", d, SimpleNamespace())
         assert margin_res.passed is True
         assert len(margin_res.issues) == 0
 

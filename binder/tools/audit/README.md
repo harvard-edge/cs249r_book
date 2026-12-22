@@ -57,7 +57,6 @@ binder/tools/audit/
 ├── fmt/                           — inline {python} fmt / precision audit suite (see fmt/README.md)
 ├── math_render/                   — rendered HTML/PDF math-leak audits (see math_render/README.md)
 └── checks/                        — editorial, notation, and citation check modules
-    ├── alt_text_style.py          — figure alt-text editorial conventions
     ├── notation_consistency.py    — canonical notation consistency
     └── source_citations.py        — source citation patterns
 ```
@@ -116,7 +115,7 @@ Checks registered in `scan.py` (duplicate checks that moved natively into
 | `concept-term-capitalization` | `topics/prose/concept_caps.py` | Concept-term capitalization (§10.3) |
 | `abbreviation-first-use` | `topics/prose/abbreviation_first_use.py` | First-use abbreviation expansion (§10.6) |
 | `latin-running-text` | `topics/prose/latin_abbrevs.py` | Latin abbreviations in running prose |
-| `alt-text-style` | `alt_text_style.py` | Figure alt-text style |
+| `alt-text-style` | `topics/prose/alt_text_style.py` | Figure alt-text style |
 | `notation-consistency` | `notation_consistency.py` | Canonical notation conventions |
 | `index-placement` | `topics/index/forbidden_contexts.py` | Index marker placement |
 

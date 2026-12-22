@@ -17,10 +17,14 @@ from binder.cli.core.validation_types import ValidationIssue, ValidationRunResul
 
 @dataclass(frozen=True)
 class Page:
-    """One source file as a check sees it: a book-relative path and its text."""
+    """One source file as a check sees it: a book-relative path and its text.
+
+    ``file`` is where it is on disk. Tests that give only text leave it out.
+    """
 
     path: str
     text: str
+    file: Optional[Path] = None
 
     @cached_property
     def lines(self) -> list[str]:
@@ -55,7 +59,8 @@ class Check:
     older violations. ``rule_file`` names the configuration file the check reads,
     usually in ``books/config/binder/rules``; when that file changes, the commit
     hook rechecks every page. ``suffix`` is the type of file the check reads, or a tuple
-    of types; ``.html`` means the built site.
+    of types; ``.html`` means the built site. A ``binary`` check opens ``page.file``
+    itself, and its pages have no text.
     ``needs`` names a program the check runs; without it, the check fails and says so.
     ``guide`` is the path of a document that explains the rule.
     ``report_name`` and ``description`` appear in results and ``--json``.
@@ -76,6 +81,7 @@ class Check:
     baseline: str = ""
     rule_file: str = ""
     suffix: str | tuple[str, ...] = ".qmd"
+    binary: bool = False
     needs: str = ""
     default: bool = True
 
@@ -107,8 +113,11 @@ def run_check(
     if missing:
         files = []
 
+    def open_page(file: Path) -> Page:
+        return Page(display_path(file), "" if check.binary else read_text(file), file)
+
     def load(some: Iterable[Path]) -> list[Page]:
-        return [Page(display_path(file), read_text(file)) for file in some]
+        return [open_page(file) for file in some]
 
     if missing:
         issues = [_issue("(environment)", _not_installed(check.needs))]
@@ -116,7 +125,7 @@ def run_check(
         issues = [
             issue
             for file in files
-            for issue in _issues_on(check, display_path(file), lambda: read_text(file))
+            for issue in _issues_on(check, display_path(file), lambda: open_page(file))
         ]
     elif check.find_across is not None:
         issues = list(_issues_across(check, lambda: check.find_across(load(files))))
@@ -139,10 +148,12 @@ def run_check(
     )
 
 
-def _issues_on(check: Check, path: str, read: Callable[[], str]) -> Iterator[ValidationIssue]:
+def _issues_on(
+    check: Check, path: str, open_page: Callable[[], Page]
+) -> Iterator[ValidationIssue]:
     """Yield the check's findings on one page."""
     try:
-        for found in check.find(Page(path, read())):
+        for found in check.find(open_page()):
             yield _issue(path, found, check.guide)
     except Exception as exc:  # a crash or unreadable file must fail the run, not pass
         yield _issue(path, _crash(check, exc, f"--path {path}"))

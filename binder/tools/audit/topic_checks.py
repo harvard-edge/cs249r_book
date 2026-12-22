@@ -11,6 +11,7 @@ from binder.topics.check import Check, Page
 from binder.topics.index import forbidden_contexts
 from binder.topics.prose import (
     abbreviation_first_use,
+    alt_text_style,
     compound_prefix,
     concept_caps,
     latin_abbrevs,
@@ -51,6 +52,7 @@ class TopicCategory:
 
 
 TOPIC_CATEGORIES = {
+    "alt-text-style": TopicCategory(alt_text_style.CHECK),
     "compound-prefix-closeup": TopicCategory(compound_prefix.CHECK),
     "concept-term-capitalization": TopicCategory(concept_caps.CHECK),
     "abbreviation-first-use": TopicCategory(abbreviation_first_use.CHECK),

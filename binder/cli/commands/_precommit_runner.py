@@ -677,8 +677,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("bib", "integrity", Locality.SPECIALIZED_HOOK, "none"),
         _spec("bib", "key-year", Locality.SPECIALIZED_HOOK, "none"),
         _spec("bib", "duplicate-keys", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("images", "formats", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("images", "svg-xml", Locality.SPECIALIZED_HOOK, "none"),
         _spec("units", "physics", Locality.SPECIALIZED_HOOK, "none"),
         _spec("epub", "hygiene", Locality.SPECIALIZED_HOOK, "none"),
         _spec("pdf", "verify", Locality.SPECIALIZED_HOOK, "none"),
@@ -755,8 +753,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("refs", "unlinked-prose-refs", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("refs", "cross-volume-epub-refs", Locality.CORPUS_GLOBAL, "chapter_qmds"),
 
-        # ---- figures (11 scopes: 9 default + 2 opt-in pre-commit) ----
-        _spec("figures", "captions", Locality.FILE_LOCAL, "chapter_qmds"),
+        # ---- figures (the rest are topic checks) ----
         _spec(
             "figures",
             "explore-bindings",
@@ -765,30 +762,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             escalate_on="explore_runtime_changed",
             opt_in_precommit=True,
         ),
-        _spec("figures", "caption-heads", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("figures", "div-syntax", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec(
-            "figures",
-            "label-required",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="captions_baseline_changed",
-        ),
-        _spec(
-            "figures",
-            "margin-caption-required",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="captions_baseline_changed",
-        ),
-        _spec(
-            "figures",
-            "files",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="deleted_image_files",
-        ),
-        _spec("figures", "alt-text-style", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec(
             "figures",
             "print-scale",
@@ -809,16 +782,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             Locality.FILE_LOCAL,
             "raw_book_qmds_ns_files",
             escalate_on="figure_data_provenance_checker_changed",
-        ),
-
-        # ---- images (2 consolidated QMD scopes; formats + svg-xml in book-check-images) ----
-        _spec("images", "external", Locality.FILE_LOCAL, "raw_book_qmds"),
-        _spec(
-            "images",
-            "missing",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="deleted_image_files",
         ),
 
         # ---- checks from binder/topics ----
@@ -881,6 +844,21 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             Locality.FILE_LOCAL,
             "currency_files",
             escalate_on="currency_checker_changed",
+        ),
+        _spec(
+            "figures",
+            "files",
+            Locality.FILE_LOCAL,
+            "chapter_qmds",
+            escalate_on="deleted_image_files",
+        ),
+        _spec("images", "external", Locality.FILE_LOCAL, "raw_book_qmds"),
+        _spec(
+            "images",
+            "missing",
+            Locality.FILE_LOCAL,
+            "chapter_qmds",
+            escalate_on="deleted_image_files",
         ),
         _spec("notation", "registry", Locality.CORPUS_GLOBAL, "notation_qmds"),
         _spec("notation", "strict", Locality.VOLUME_LOCAL, "chapters_and_quizzes"),

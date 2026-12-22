@@ -364,24 +364,9 @@ class ValidateCommand:
         ],
         "footnotes": _topic_scopes("footnotes"),
         "figures": [
-            Scope("captions", "_run_figures"),
+            *_topic_scopes("figures"),
             Scope("explore-bindings", "_run_explore_bindings", default=False,
                   note="check Explore enrollments and player digests before rendering"),
-            Scope("caption-heads", "_run_mitpress_caption_head_style",
-                  note="fig-cap/tbl-cap/lst-cap use **Bold Title**: Explanation"),
-            Scope("div-syntax", "_run_figure_div_syntax"),
-            Scope("label-required", "_run_figure_label_required",
-                  note="![](...) markdown images in body prose need {#fig-X}"),
-            Scope("margin-caption-required", "_run_margin_caption_required",
-                  note=".column-margin figures need a one-line italic *caption*"),
-            # flow: deferred to copyeditor's PDF layout pass (2026-05-03).
-            # The "near first reference" heuristic conflicts with the
-            # repositioning the copyeditor does to balance pages in print.
-            # Re-enable when we own figure placement again.
-            Scope("flow", "_run_float_flow", default=False),
-            Scope("files", "_run_images"),
-            Scope("alt-text-style", "_run_mitpress_alt_text_style",
-                  note="alt-text follows body-prose rules (§10.12)"),
             # Added 2026-10-13: matplotlib figures are scaled to the text block,
             # so printed text = font size x (text width / cropped image width).
             # vol2 canvases drifted from 0.62x to 1.04x with no check failing.
@@ -499,13 +484,7 @@ class ValidateCommand:
         "tables": _topic_scopes("tables"),
         "listings": _topic_scopes("listings"),
         "index": _topic_scopes("index"),
-        "images": [
-            Scope("formats", "_run_image_formats"),
-            Scope("external", "_run_external_images"),
-            Scope("svg-xml", "_run_svg_wellformedness"),
-            Scope("missing", "_run_missing_image_files",
-                  note="every local image referenced in QMD must exist on disk"),
-        ],
+        "images": _topic_scopes("images"),
         "json": _topic_scopes("json"),
         "units": [
             # Physics-engine unit tests. Heavyweight for pre-commit; runs in
@@ -1789,40 +1768,12 @@ class ValidateCommand:
             elapsed_ms=int((time.time() - start) * 1000),
         )
 
-    def _run_mitpress_caption_head_style(self, root: Path) -> ValidationRunResult:
-        """figures --scope caption-heads: check captions use ``**Bold Title**: Explanation``."""
-        return _import_check_module("figures_checks").run_mitpress_caption_head_style(self, root)
-
     def _run_explore_bindings(self, root: Path) -> ValidationRunResult:
         """Report outdated Explore inputs before the book falls back to static figures."""
         return _import_check_module("figures_checks").run_explore_bindings(self, root)
 
-    def _run_figures(self, root: Path) -> ValidationRunResult:
-        """figures --scope captions: flag figures missing a caption or alt text."""
-        return _import_check_module("figures_checks").run_figures(self, root)
-
     # The baseline generator sets this to False to count every violation.
     use_captions_baseline = True
-
-    def _run_margin_caption_required(self, root: Path) -> ValidationRunResult:
-        """Every `.column-margin` figure carries a one-line italic caption."""
-        return _import_check_module("figures_checks").run_margin_caption_required(self, root)
-
-    def _run_figure_label_required(self, root: Path) -> ValidationRunResult:
-        """Flag `![](...)` markdown image figures with no `{#fig-X}` label."""
-        return _import_check_module("figures_checks").run_figure_label_required(self, root)
-
-    # ------------------------------------------------------------------
-    # Figure div syntax  (ported from check_figure_div_syntax.py)
-    # ------------------------------------------------------------------
-
-    def _run_figure_div_syntax(self, root: Path) -> ValidationRunResult:
-        """Enforce div syntax for figures (no markdown-image figs or chunk options)."""
-        return _import_check_module("figures_checks").run_figure_div_syntax(self, root)
-
-    def _run_float_flow(self, root: Path) -> ValidationRunResult:
-        """figures --scope flow: flag figures and tables placed far from their first reference."""
-        return _import_check_module("figures_checks").run_float_flow(self, root)
 
     # ------------------------------------------------------------------
     # Python Code Block Live Execution Verification
@@ -1982,19 +1933,6 @@ class ValidateCommand:
     def _run_h2_landings(self, root: Path) -> ValidationRunResult:
         """Require H2 sections to orient readers before H3 subsections."""
         return _import_check_module("structure_checks").run_h2_landings(self, root)
-
-    # ------------------------------------------------------------------
-    # Images  (ported from validate_image_references.py)
-    # ------------------------------------------------------------------
-
-    def _run_images(self, root: Path) -> ValidationRunResult:
-        """figures --scope files: flag local image references that are missing or miscased."""
-        return _import_check_module("figures_checks").run_images(self, root)
-
-    @staticmethod
-    def _realcase(path: str) -> str:
-        """Resolve actual case of a path on disk."""
-        return _import_check_module("figures_checks").realcase(path)
 
     def _run_self_referential(self, root: Path) -> ValidationRunResult:
         """Detect sections that reference themselves or their parent."""
@@ -2300,85 +2238,6 @@ class ValidateCommand:
     def _run_cross_volume_epub_refs(self, root: Path) -> ValidationRunResult:
         """Flag cross-volume reference targets that will break single-volume EPUB/HTML builds."""
         return _import_check_module("refs_checks").run_cross_volume_epub_refs(self, root)
-
-    def _run_missing_image_files(self, root: Path) -> ValidationRunResult:
-        """Flag local image file references in QMD files that do not exist on disk."""
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-
-        md_img_re = re.compile(r"!\[.*?\]\(([^)]+)\)")
-        html_img_re = re.compile(r'<img\s+[^>]*src=["\']([^"\']+)["\']')
-
-        repo_root = self.config_manager.root_dir
-
-        for file in files:
-            text = self._read_text(file)
-            lines = text.splitlines()
-            in_code = False
-            for idx, line in enumerate(lines, 1):
-                stripped = line.strip()
-                if stripped.startswith("```"):
-                    in_code = not in_code
-                    continue
-                if in_code or stripped.startswith("#|") or stripped.startswith("<!--"):
-                    continue
-
-                for m in md_img_re.finditer(line):
-                    src = m.group(1).strip()
-                    if src.startswith(("http://", "https://", "data:", "#")):
-                        continue
-                    src_clean = src.split()[0].strip('"\'')
-                    if src_clean.startswith("/"):
-                        img_path = (repo_root / "books" / src_clean.lstrip("/")).resolve()
-                        if not img_path.exists():
-                            img_path = (repo_root / src_clean.lstrip("/")).resolve()
-                    else:
-                        img_path = (file.parent / src_clean).resolve()
-                    if not img_path.exists():
-                        context = stripped[:100]
-                        issues.append(
-                            ValidationIssue(
-                                file=self._relative_file(file),
-                                line=idx,
-                                code="missing_image_file",
-                                message=f"Image file '{src_clean}' referenced in QMD does not exist on disk at '{self._relative_file(img_path)}'",
-                                severity="error",
-                                context=context,
-                            )
-                        )
-
-                for m in html_img_re.finditer(line):
-                    src = m.group(1).strip()
-                    if src.startswith(("http://", "https://", "data:", "#")):
-                        continue
-                    src_clean = src.split()[0].strip('"\'')
-                    if src_clean.startswith("/"):
-                        img_path = (repo_root / "books" / src_clean.lstrip("/")).resolve()
-                        if not img_path.exists():
-                            img_path = (repo_root / src_clean.lstrip("/")).resolve()
-                    else:
-                        img_path = (file.parent / src_clean).resolve()
-                    if not img_path.exists():
-                        context = stripped[:100]
-                        issues.append(
-                            ValidationIssue(
-                                file=self._relative_file(file),
-                                line=idx,
-                                code="missing_image_file",
-                                message=f"HTML img src '{src_clean}' referenced in QMD does not exist on disk at '{self._relative_file(img_path)}'",
-                                severity="error",
-                                context=context,
-                            )
-                        )
-
-        return ValidationRunResult(
-            name="missing-image-files",
-            description="Flag local image file references that do not exist on disk",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
 
     # Prefixes for the book's custom numbered callouts are declared once, in
     # config/shared/base/custom-numbered-blocks.yml (`classes: <name>: prefix:`).
@@ -3950,10 +3809,6 @@ class ValidateCommand:
         """Margin navigation pointers follow the house form."""
         return _import_check_module("refs_checks").run_margin_pointers(self, root)
 
-    def _run_mitpress_alt_text_style(self, root: Path) -> ValidationRunResult:
-        """Alt-text inside `fig-alt="..."` follows body-prose rules (§10.12)."""
-        return _import_check_module("figures_checks").run_mitpress_alt_text_style(self, root)
-
     def _run_figure_print_scale(
         self, root: Path, ns: Optional[argparse.Namespace] = None
     ) -> ValidationRunResult:
@@ -3975,165 +3830,6 @@ class ValidateCommand:
     ) -> ValidationRunResult:
         """figures --scope cell-provenance: #fig-* Python cell header Provenance: block."""
         return _import_check_module("figures_checks").run_figure_cell_provenance(self, root, ns=ns)
-
-    def _run_image_formats(self, root: Path) -> ValidationRunResult:
-        """Validate image file formats using Pillow."""
-        from binder.cli.checks.image_formats import check_file
-        from binder.cli.checks.generated_paths import is_generated
-
-        t0 = time.time()
-        explicit_targets = getattr(self, "_target_files", None)
-        if explicit_targets is not None:
-            valid_exts = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
-            image_files: List[Path] = sorted(
-                f for f in explicit_targets
-                if f.is_file() and f.suffix.lower() in valid_exts and not is_generated(f, root)
-            )
-        else:
-            image_files = []
-            for ext in ("*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp"):
-                # 2026-09-12: stale _build copies of covers failed the push hook;
-                # only tracked-content trees are checked.
-                image_files.extend([
-                    f for f in sorted(root.rglob(ext))
-                    if not is_generated(f, root)
-                ])
-
-        issues: List[ValidationIssue] = []
-        for img in image_files:
-            try:
-                bad = check_file(img, strict=False, verbose=False, fix=False, show_progress=False)
-            except Exception as exc:  # an image Pillow cannot open is itself a finding
-                issues.append(self._checker_error(self._relative_file(img), 0, "formats", exc))
-                continue
-            for tup in bad:
-                fp, msg = tup[0], tup[1]
-                actual = tup[2] if len(tup) > 2 else None
-                expected = tup[3] if len(tup) > 3 else None
-                detail = msg
-                if actual and expected:
-                    detail = f"{msg}: actual={actual}, expected={expected}"
-                p = Path(fp)
-                rel = (str(p.relative_to(root)) if p.is_absolute()
-                       and p.is_relative_to(root) else fp)
-                issues.append(ValidationIssue(
-                    file=rel, line=0, code="image-format",
-                    message=detail, severity="error", context="",
-                ))
-
-        return ValidationRunResult(
-            name="image-formats",
-            description="Image file format validation (Pillow)",
-            files_checked=len(image_files), issues=issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
-
-    def _run_external_images(self, root: Path) -> ValidationRunResult:
-        """Check for external image URLs in QMD files."""
-        from binder.cli.checks.external_images import ImageDownloader
-
-        t0 = time.time()
-        downloader = ImageDownloader(str(root))
-        explicit_targets = getattr(self, "_target_files", None)
-        files_arg = (
-            [f for f in explicit_targets if f.is_file() and f.suffix == ".qmd"]
-            if explicit_targets is not None
-            else None
-        )
-        try:
-            files_processed, external_images = downloader.validate_external_images(
-                False, files=files_arg, text_cache=self._text_cache
-            )
-        except Exception as e:
-            elapsed = int((time.time() - t0) * 1000)
-            return ValidationRunResult(
-                name="external-images", description="External image URL detection",
-                files_checked=0, elapsed_ms=elapsed,
-                issues=[ValidationIssue(
-                    file=str(root), line=0, code="external-images-runtime",
-                    message=f"validate_external_images failed: {type(e).__name__}: {e}",
-                    severity="error",
-                )],
-            )
-
-        issues: List[ValidationIssue] = []
-        for tup in external_images:
-            # tuple shape: (file_path, fig_id, url)
-            file_path, fig_id, url = tup[0], tup[1], tup[2]
-            p = Path(file_path)
-            if p.is_absolute():
-                try:
-                    rel = str(p.relative_to(root))
-                except ValueError:
-                    rel = file_path
-            else:
-                rel = file_path
-            issues.append(ValidationIssue(
-                file=rel, line=0, code="external-image",
-                message=f"{fig_id} → {url}",
-                severity="error", context="",
-            ))
-
-        return ValidationRunResult(
-            name="external-images",
-            description="External image URL detection",
-            files_checked=files_processed, issues=issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
-
-    def _run_svg_wellformedness(self, root: Path) -> ValidationRunResult:
-        """Validate SVG files are well-formed XML."""
-        start = time.time()
-        explicit_targets = getattr(self, "_target_files", None)
-        if explicit_targets is not None:
-            svg_files = sorted(
-                f for f in explicit_targets
-                if f.is_file() and f.suffix.lower() == ".svg" and "_files/mediabag/" not in str(f)
-            )
-        else:
-            svg_files = [
-                f for f in sorted(root.rglob("*.svg"))
-                if "_files/mediabag/" not in str(f)
-            ]
-        issues: List[ValidationIssue] = []
-
-        try:
-            from lxml import etree
-        except ImportError:
-            return ValidationRunResult(
-                name="svg-xml",
-                description="Validate SVG XML well-formedness",
-                files_checked=0,
-                issues=[ValidationIssue(
-                    file="(system)", line=0, code="svg_xml",
-                    message="lxml not installed — skipping SVG validation",
-                    severity="warning",
-                )],
-                elapsed_ms=int((time.time() - start) * 1000),
-            )
-
-        for svg_file in svg_files:
-            try:
-                etree.parse(str(svg_file))
-            except etree.XMLSyntaxError as e:
-                issues.append(
-                    ValidationIssue(
-                        file=self._relative_file(svg_file),
-                        line=getattr(e, "lineno", 0) or 0,
-                        code="svg_xml_error",
-                        message=f"Malformed SVG XML: {e}",
-                        severity="error",
-                        context=str(e)[:120],
-                    )
-                )
-
-        return ValidationRunResult(
-            name="svg-xml",
-            description="Validate SVG XML well-formedness",
-            files_checked=len(svg_files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
 
     def _run_unit_tests(self, root: Path) -> ValidationRunResult:
         """Run physics engine unit conversion tests.

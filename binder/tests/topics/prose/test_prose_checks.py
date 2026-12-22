@@ -220,7 +220,12 @@ def test_every_check_has_a_failing_and_a_passing_case():
     outcomes = {name: {bool(bad), not good} for name, (_, bad, good) in LINES.items()}
     for name, _, expected in PAGES.values():
         outcomes.setdefault(name, set()).add(bool(expected))
-    tested_elsewhere = {"prose:abbreviation-first-use", "spelling:prose", "spelling:tikz"}
+    tested_elsewhere = {
+        "figures:alt-text-style",
+        "prose:abbreviation-first-use",
+        "spelling:prose",
+        "spelling:tikz",
+    }
     assert set(outcomes) == set(CHECK_BY_NAME) - tested_elsewhere
     assert all(outcome == {True, False} for outcome in outcomes.values())
 
