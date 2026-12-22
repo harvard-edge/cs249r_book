@@ -110,22 +110,20 @@ def test_maintain_volume_bib_resolves_script_independently_of_cwd(monkeypatch):
 
 def test_dedicated_check_help_panels():
     """Ensure dedicated help panels for structure, numbers, figures, prose, and refs render cleanly."""
-    import binder.cli.commands.validate as vmod
+    from binder.cli.commands import _check_report as report
 
-    cmd = object.__new__(ValidateCommand)
-    cmd.GROUPS = ValidateCommand.GROUPS
 
     out = io.StringIO()
     test_console = Console(file=out, color_system=None, width=120)
-    orig_console = vmod.console
+    orig_console = report.console
     try:
-        vmod.console = test_console
+        report.console = test_console
 
         # Test group help panels
         for grp in ["structure", "numbers", "figures", "prose", "refs", "epub"]:
             out.seek(0)
             out.truncate(0)
-            cmd._print_group_help(grp)
+            report.print_group_help(grp, ValidateCommand.GROUPS)
             rendered = out.getvalue()
             assert f"binder check {grp} — scopes" in rendered
             assert "Error codes" in rendered
@@ -134,13 +132,13 @@ def test_dedicated_check_help_panels():
         # Test general check help
         out.seek(0)
         out.truncate(0)
-        cmd._print_check_help()
+        report.print_check_help(ValidateCommand.GROUPS)
         check_help = out.getvalue()
         assert "--json" in check_help
         assert "--plain" in check_help
         assert "machine-readable" in check_help
     finally:
-        vmod.console = orig_console
+        report.console = orig_console
 
 
 def test_check_catalog_loading_and_integrity():

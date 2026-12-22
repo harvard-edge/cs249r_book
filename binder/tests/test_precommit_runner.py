@@ -22,7 +22,8 @@ from binder.cli.commands._precommit_runner import (
     validate_scope_specs,
 )
 from binder.cli.commands.formatting import FormatCommand
-from binder.cli.commands.validate import Scope, ValidateCommand
+from binder.cli.commands._check_groups import Scope
+from binder.cli.commands.validate import ValidateCommand
 from taxonomy.src.book import commands as taxonomy_commands
 
 ROOT = Path(__file__).resolve().parents[2]

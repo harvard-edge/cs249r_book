@@ -7,7 +7,7 @@ from pathlib import Path
 
 from rich.console import Console
 
-import binder.cli.commands.validate as vmod
+from binder.cli.commands import _check_report as report
 from binder.cli.commands.validate import ValidateCommand
 from binder.cli.core.catalog import get_check_catalog
 
@@ -70,19 +70,17 @@ def test_epub_catalog_deep_dive_exists() -> None:
 
 def test_every_catalog_group_renders_help_panel() -> None:
     """Every registered check group renders its catalog help panel cleanly."""
-    cmd = object.__new__(ValidateCommand)
-    cmd.GROUPS = ValidateCommand.GROUPS
 
     buf = io.StringIO()
     test_console = Console(file=buf, color_system=None, width=120)
-    orig_console = vmod.console
+    orig_console = report.console
     try:
-        vmod.console = test_console
+        report.console = test_console
         for group_name in ValidateCommand.GROUPS:
             buf.seek(0)
             buf.truncate(0)
-            cmd._print_group_help(group_name)
+            report.print_group_help(group_name, ValidateCommand.GROUPS)
             rendered = buf.getvalue()
             assert f"binder check {group_name} — scopes" in rendered
     finally:
-        vmod.console = orig_console
+        report.console = orig_console

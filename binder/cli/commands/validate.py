@@ -9,15 +9,20 @@ from __future__ import annotations
 import argparse
 import json
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
-from rich.console import Console
-from rich.markup import escape as _rich_escape
-from rich.panel import Panel
-from rich.table import Table
-
+from binder.cli.commands._check_args import check_parser
+from binder.cli.commands._check_groups import GROUPS
+from binder.cli.commands._check_report import (
+    console,
+    fill_suggestions,
+    print_check_help,
+    print_group_help,
+    print_rerun_hints,
+    print_status,
+    print_summary,
+)
 from binder.cli.commands._epub import check_built, check_sources
 from binder.cli.commands._references import check_references
 from binder.cli.commands._validation_targets import (
@@ -27,156 +32,27 @@ from binder.cli.commands._validation_targets import (
     expand_qmd_roots,
     is_chapter_qmd,
 )
-from binder.cli.core.catalog import get_check_catalog
 from binder.cli.core.discovery import discover_volumes
 from binder.cli.core.epub import newest_epubs
 from binder.cli.core.pdf import default_pdf_path
 from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
 from binder.topics.check import Check, run_check, run_repo_check
 from binder.topics.epub import source as epub_source
-from binder.topics.registry import checks_in_group
-
-console = Console()
-
-
-@dataclass(frozen=True)
-class Scope:
-    """One scope inside a binder check group.
-
-    A "scope" is a single check that lives inside a group (e.g.
-    `refs.citations`, `prose.contractions`). Scopes are the unit of dispatch:
-    `./binder/binder check refs --scope citations` runs one. `./binder/binder check refs`
-    runs every scope flagged `default=True`. Pre-commit consumes the
-    `default=True` set; ad-hoc audits opt into everything via
-    `./binder/binder check refs --all-scopes`.
-
-    Why this matters: as the corpus matures, new scopes get added in a
-    "warning-only / not-yet-clean" state. Marking them `default=False`
-    lets them ship without blocking commits, while still being runnable
-    on demand. Flip to `default=True` once dev is clean for that scope.
-    """
-
-    name: str
-    default: bool = True
-    note: str = ""
-    check: Optional[Check] = None  # None only for ``references``, which asks online databases
-
-
-def _topic_scopes(group: str) -> List[Scope]:
-    """Return a scope for each check that ``binder/topics`` files under *group*."""
-    return [
-        Scope(check.name, default=check.default, note=check.note, check=check)
-        for check in checks_in_group(group)
-    ]
 
 
 class ValidateCommand:
-    """Native `binder check` command group (also available as `binder validate`).
+    """The ``binder check`` command, also called ``binder validate``.
 
-    The hierarchy is:
-        binder check <group>                  # all default=True scopes
-        binder check <group> --scope <name>   # one specific scope
-        binder check <group> --all-scopes     # every scope (incl. default=False)
+        binder check <group>                  # the group's default checks
+        binder check <group> --scope <name>   # one check
+        binder check <group> --all-scopes     # every check, also the opt-in ones
 
-    `default` says whether a check runs with its group, and so in the commit hook. A check
-    that is slow, or that the book does not pass yet, has `default=False`.
-
-    A flag that changes how a check works goes in the argparse block in `run()`. The check
-    reads it in its `with_options` function.
-
-    Structured fix output (REQUIRED for every ValidationIssue). The check
-    output is consumed by automated fixers via `binder check <group> --json`,
-    so each issue must be machine-fixable on its own:
-        - `file` + `line`  — exact location.
-        - `code`           — a stable snake_case identifier (never reword it;
-                             tools key on it).
-        - `suggestion`     — the EXACT fix as `"<wrong> → <right>"`. Always set
-                             it when the fix is deterministic. When it needs
-                             human judgment (e.g. a prose range), still give the
-                             best concrete form and say so in `message`; never
-                             leave callers with only "fix this".
-        - `context`        — the surrounding text so a fixer can locate the
-                             span within the line.
-    The human-readable text and `--json` both render from the same
-    ValidationIssue, so populating `suggestion` serves both.
-
-    Group catalogue:
-        cli        — public Binder command contract (help/error shape)
-        refs       — refs / citations / cross-refs hygiene
-        labels     — duplicate labels, orphaned/unreferenced labels
-        headers    — section header IDs and headline-case policy
-        bib        — bibliography (.bib) hygiene + canonical forms
-        footnotes  — definition-shape, placement, integrity, cross-chapter, capitalization
-        figures    — captions/alt-text, float flow, image files
-        markup     — low-level markup (patterns, div fences, dropcaps)
-        prose      — prose style (contractions, dup words, ASCII, ...)
-        punctuation — em-dash, slash, vs., e.g./i.e., en-dash ranges
-        numbers    — units / percent / binary units / currency notation
-        math       — \\times spacing, attr-leaks, render-audit (manual)
-        structure  — heading levels, H2 landings, parts, Purpose-unnumbered
-        code       — python-echo, _str/_math LaTeX leak, LEGO dead code
-        tables     — grid → pipe, table content
-        listings   — code listings carry lst-cap when labeled
-        index      — \\index{} placement, anti-patterns, tag-placement, xrefs
-        images     — file formats, externals, SVG well-formedness
-        json       — JSON syntax
-        units      — physics-engine unit conversion tests
-        notation   — symbols in math: registered macros, notation pages, forms
-        spelling   — prose + TikZ spell checks (requires aspell)
-        epub       — source hygiene, smoke checks, epubcheck (built)
-        pdf        — post-build PDF cross-ref / leak scan (built artifact)
-        registry   — constants → registry migration gates
-        sources    — source citation patterns
-        references — bibliography vs. academic DBs (hallucinator; slow)
-        content    — content tree (shared/, frontmatter/ required)
-        all        — every group above
+    Programs read the results with ``--json`` and fix the book from them, so every issue has
+    the file, the line, a code that never changes, and the text to look for. ``suggestion``
+    is the exact fix, as ``wrong → right``, when there is only one.
     """
 
-    # Single source of truth for the group → scopes hierarchy.
-    # Order within each group: cheaper / earlier checks first, since later
-    # scopes typically build on earlier ones (e.g. labels.duplicates before
-    # labels.orphans). default=False scopes are listed alongside their kin
-    # so the file reads as a complete map of what *could* run.
-    GROUPS: Dict[str, List[Scope]] = {
-        "cli": _topic_scopes("cli"),
-        "refs": _topic_scopes("refs"),
-        "labels": _topic_scopes("labels"),
-        "headers": _topic_scopes("headers"),
-        "bib": _topic_scopes("bib"),
-        "footnotes": _topic_scopes("footnotes"),
-        "figures": _topic_scopes("figures"),
-        # ------------------------------------------------------------------
-        # Semantic check groups: classify checks by WHAT is validated
-        # (markup patterns, prose style, punctuation, numbers, math, etc.),
-        # not by where-the-rule-came-from. A rule's provenance belongs in
-        # a comment, not a command name — hence no `mitpress-` prefix on
-        # scopes. See the project prose style guide for style provenance.
-        # ------------------------------------------------------------------
-        "markup": _topic_scopes("markup"),
-        "prose": _topic_scopes("prose"),
-        "punctuation": _topic_scopes("punctuation"),
-        "numbers": _topic_scopes("numbers"),
-        "math": _topic_scopes("math"),
-        "structure": _topic_scopes("structure"),
-        "code": _topic_scopes("code"),
-        "tables": _topic_scopes("tables"),
-        "listings": _topic_scopes("listings"),
-        "index": _topic_scopes("index"),
-        "images": _topic_scopes("images"),
-        "json": _topic_scopes("json"),
-        "units": _topic_scopes("units"),
-        "notation": _topic_scopes("notation"),
-        "spelling": _topic_scopes("spelling"),
-        "epub": _topic_scopes("epub"),
-        "pdf": _topic_scopes("pdf"),
-        "registry": _topic_scopes("registry"),
-        "sources": _topic_scopes("sources"),
-        "references": [
-            # Asks online databases, so it is slow and runs only on request.
-            Scope("hallucinator", default=False, note="every entry is in an online database"),
-        ],
-        "content": _topic_scopes("content"),
-    }
+    GROUPS = GROUPS
 
     def __init__(self, config_manager, chapter_discovery):
         """Store the config manager and chapter discovery helper used by the scopes."""
@@ -215,7 +91,7 @@ class ValidateCommand:
         a missing path, or an argument error.
         """
         if args == ["help"]:
-            self._print_check_help()
+            print_check_help(self.GROUPS)
             return True
 
         # Per-group help: `./binder/binder check <group> help` prints a
@@ -227,108 +103,23 @@ class ValidateCommand:
         if len(args) == 2 and args[1] == "help":
             group = args[0]
             if group in self.GROUPS:
-                self._print_group_help(group)
+                print_group_help(group, self.GROUPS)
                 return True
 
-        all_group_names = list(self.GROUPS.keys()) + ["all", "pre-commit"]
-        parser = argparse.ArgumentParser(
-            prog="binder check",
-            description="Run quality checks on book content",
-            add_help=True,
-        )
-        parser.add_argument(
-            "subcommand",
-            nargs="?",
-            choices=all_group_names,
-            help="Check group to run; use `binder check` to see the live catalogue",
-        )
-        parser.add_argument(
-            "files",
-            nargs="*",
-            help="Optional file(s) or directories to check; used by pre-commit",
-        )
-        parser.add_argument("--scope", action="append", default=None, help="Narrow to specific check(s) within a group (repeatable)")
-        parser.add_argument(
-            "--group",
-            action="append",
-            default=None,
-            help="pre-commit: restrict execution to specific check group(s) (repeatable)",
-        )
-        parser.add_argument(
-            "--all-files",
-            action="store_true",
-            default=False,
-            help="pre-commit: force full-corpus scan across all consolidated scopes",
-        )
-        parser.add_argument(
-            "--all-scopes", action="store_true", default=False,
-            help="Include scopes marked default=False (heavy / not-yet-clean / opt-in). "
-                 "Without this flag, `binder check <group>` runs only the curated set.",
-        )
-        parser.add_argument(
-            "--timing", action="store_true", default=False,
-            help="Print a per-scope timing table sorted slowest-first even when all checks pass",
-        )
-        parser.add_argument("--path", default=None, help="File or directory path to check")
-        parser.add_argument("--vol1", action="store_true", help="Scope to Volume I")
-        parser.add_argument("--vol2", action="store_true", help="Scope to Volume II")
-        parser.add_argument("--vol3", action="store_true", help="Scope to Volume III")
-        parser.add_argument("--vol4", action="store_true", help="Scope to Volume IV")
-        parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output")
-        parser.add_argument("--plain", action="store_true", help="Emit unstyled, machine-parseable single-line diagnostics")
-        parser.add_argument("--verbose", "-v", action="store_true", default=True, help="Show context for each issue (default)")
-        parser.add_argument("--quiet", "-q", action="store_true", dest="quiet", help="Suppress verbose output")
-        parser.add_argument("--citations-in-code", action="store_true", help="refs: check citations in code fences")
-        parser.add_argument("--citations-in-raw", action="store_true", help="refs: check citations in raw blocks")
-        # Default OFF: the inline scope ships in the curated set without
-        # pattern checks (matches pre-2026-05 hook behavior; the pattern
-        # corpus has known noise that needs cleanup before flipping default).
-        parser.add_argument("--check-patterns", action="store_true", default=False, help="refs --scope inline: include pattern hazard checks (opt-in; noisy on dev)")
-        parser.add_argument("--no-check-patterns", action="store_false", dest="check_patterns", help="refs --scope inline: skip pattern hazard checks (default)")
-        parser.add_argument("--strict", action="store_true", default=False, help="code --scope lego-prose-literals: also flag every quantity in a callout that displays a computed value")
-        parser.add_argument("--include-lightbox", action="store_true", default=False, help="math --scope attr-leaks: also surface fig-cap/tbl-cap math that leaks into HTML lightbox tooltips (warning, opt-in; ~70 pre-existing instances on dev)")
-        parser.add_argument("--figures", action="store_true", help="labels: filter to figures")
-        parser.add_argument("--tables", action="store_true", help="labels: filter to tables")
-        parser.add_argument("--sections", action="store_true", help="labels: filter to sections")
-        parser.add_argument("--equations", action="store_true", help="labels: filter to equations")
-        parser.add_argument("--listings", action="store_true", help="labels: filter to listings")
-        parser.add_argument("--all-types", action="store_true", help="labels: all label types")
-        parser.add_argument("-f", "--file", dest="refs_file", action="append", metavar="BIB", help="references: .bib file(s) to check")
-        parser.add_argument("-o", "--output", dest="refs_output", metavar="FILE", help="references: write report to FILE")
-        parser.add_argument("--limit", type=int, dest="refs_limit", metavar="N", help="references: check only first N refs (quick test)")
-        parser.add_argument("--skip-verified", dest="refs_skip_verified", action="store_true", help="references: skip refs already verified in cache")
-        parser.add_argument("--thorough", dest="refs_thorough", action="store_true", help="references: revalidate all refs (ignore cache)")
-        parser.add_argument("--refs-cache", dest="refs_cache", metavar="FILE", help="references: cache file (default: .references_verified.json in repo root)")
-        parser.add_argument("--only-from-report", dest="refs_only_from_report", metavar="FILE", help="references: validate only keys that had issues in this report file")
-        parser.add_argument("--only-keys", dest="refs_only_keys_file", metavar="FILE", help="references: validate only keys listed in FILE (one key per line)")
-        # epub --scope hygiene: auto-repair source files in-place.
-        parser.add_argument(
-            "--fix", action="store_true",
-            help="epub --scope hygiene: auto-repair SVG / BibTeX source invariants in place",
-        )
-        parser.add_argument(
-            "--log", dest="pdf_log", type=str, default=None,
-            help="pdf --scope verify: optional Quarto render log to scan for crossref warnings",
-        )
-        parser.add_argument(
-            "--offline", action="store_true", default=False,
-            help="bib --scope verify: skip live network calls (ledger-only check)",
-        )
-
         try:
-            ns = parser.parse_intermixed_args(args)
+            ns = check_parser(self.GROUPS).parse_intermixed_args(args)
         except SystemExit:
             # argparse uses SystemExit(0) for --help and non-zero for parse errors.
             return ("-h" in args) or ("--help" in args)
 
         if not ns.subcommand:
-            self._print_check_help()
+            print_check_help(self.GROUPS)
             return True
 
         try:
             roots = self._check_roots(ns)
         except ValueError as exc:
-            self._emit(ns.json, {"status": "error", "message": str(exc)}, failed=True)
+            print_status(ns.json, {"status": "error", "message": str(exc)}, failed=True)
             return False
 
         runs: List[ValidationRunResult] = []
@@ -361,7 +152,7 @@ class ValidateCommand:
                     selected_scopes=ns.scope,
                 )
             except ValueError as exc:
-                self._emit(ns.json, {"status": "error", "message": str(exc)}, failed=True)
+                print_status(ns.json, {"status": "error", "message": str(exc)}, failed=True)
                 return False
         else:
             groups = self.GROUPS if ns.subcommand == "all" else (ns.subcommand,)
@@ -383,12 +174,14 @@ class ValidateCommand:
                 self._reset_run_caches(active=False)
         if not runs and ns.subcommand != "pre-commit":
             options = ", ".join(sc.name for sc in self.GROUPS.get(ns.subcommand, []))
-            message = (f"Nothing ran. Group '{ns.subcommand}' has no default scopes. "
-                       f"Use --all-scopes or --scope <name> (scopes: {options}).")
-            self._emit(ns.json, {"status": "error", "message": message, "runs": []}, failed=True)
+            message = (
+                f"Nothing ran. Group '{ns.subcommand}' has no default scopes. "
+                f"Use --all-scopes or --scope <name> (scopes: {options})."
+            )
+            print_status(ns.json, {"status": "error", "message": message, "runs": []}, failed=True)
             return False
 
-        self._fill_catalog_suggestions(runs)
+        fill_suggestions(runs)
         any_failed = any(not run.passed for run in runs)
         total_elapsed_ms = sum(run.elapsed_ms for run in runs)
         summary = {
@@ -408,43 +201,11 @@ class ValidateCommand:
             verbose = not getattr(ns, "quiet", False)
             plain = getattr(ns, "plain", False)
             timing = getattr(ns, "timing", False)
-            self._print_human_summary(summary, verbose=verbose, plain=plain, timing=timing)
+            print_summary(summary, verbose=verbose, plain=plain, timing=timing)
             if any_failed and not plain:
-                self._print_rerun_hints(runs, ns)
+                print_rerun_hints(runs, ns)
 
         return not any_failed
-
-    @staticmethod
-    def _fill_catalog_suggestions(runs: List[ValidationRunResult]) -> None:
-        """Give issues that carry no suggestion the catalog's fix for their code."""
-        if not any(not i.suggestion for run in runs for i in run.issues):
-            return
-        fixes = {
-            err.code: err.fix
-            for group in get_check_catalog().groups.values()
-            for err in group.error_codes
-            if err.fix
-        }
-        for run in runs:
-            for issue in run.issues:
-                if not issue.suggestion and issue.code in fixes:
-                    issue.suggestion = fixes[issue.code]
-
-    @staticmethod
-    def _print_rerun_hints(runs: List[ValidationRunResult], ns: argparse.Namespace) -> None:
-        """Print the command that reruns each failing scope on its own."""
-        target = ""
-        if ns.path:
-            target = f" --path {ns.path}"
-        else:
-            target = "".join(f" --{flag}" for flag in VOLUME_FLAGS
-                             if getattr(ns, flag, False))
-        failing = [run for run in runs if not run.passed and run.group and run.scope]
-        if not failing:
-            return
-        console.print("[dim]Rerun one check (add --json for every issue with its suggested fix):[/dim]")
-        for run in failing:
-            console.print(f"  [cyan]./binder/binder check {run.group} --scope {run.scope}{target}[/cyan]")
 
     # ------------------------------------------------------------------
     # Group dispatch
@@ -517,7 +278,8 @@ class ValidateCommand:
                 if not root.exists():
                     issue = self._missing_html_audit(root, repo_root)
                     return self._result(
-                        check.report_name, check.description, 0, [issue], time.time())
+                        check.report_name, check.description, 0, [issue], time.time()
+                    )
             files = self._files_with_suffix(root, ".html")
             read_text = self._read_text
 
@@ -560,15 +322,17 @@ class ValidateCommand:
         for pdf, flag in built.items():
             if not pdf.is_file():
                 path = self._built_path(pdf, repo_root)
-                result.issues.append(ValidationIssue(
-                    file=path,
-                    line=0,
-                    code="missing-pdf",
-                    message=f"PDF not found: {path}; nothing was checked.",
-                    severity="error",
-                    suggestion="This scope reads the rendered PDF; build it first: "
-                               f"./binder/binder build pdf{flag}",
-                ))
+                result.issues.append(
+                    ValidationIssue(
+                        file=path,
+                        line=0,
+                        code="missing-pdf",
+                        message=f"PDF not found: {path}; nothing was checked.",
+                        severity="error",
+                        suggestion="This scope reads the rendered PDF; build it first: "
+                        f"./binder/binder build pdf{flag}",
+                    )
+                )
         return result
 
     def _run_epub_check(
@@ -589,15 +353,17 @@ class ValidateCommand:
         if root.suffix != ".epub" and (missing or not epubs):
             for volume in missing or ["vol*"]:
                 folder = f"books/_build/epub-{volume}/"
-                result.issues.append(ValidationIssue(
-                    file=folder,
-                    line=0,
-                    code="epub_missing",
-                    message=f"No built EPUB found under {folder}; nothing was checked.",
-                    severity="error",
-                    suggestion="Build it first: ./binder/binder build epub "
-                               f"--{volume.replace('*', '1')}",
-                ))
+                result.issues.append(
+                    ValidationIssue(
+                        file=folder,
+                        line=0,
+                        code="epub_missing",
+                        message=f"No built EPUB found under {folder}; nothing was checked.",
+                        severity="error",
+                        suggestion="Build it first: ./binder/binder build epub "
+                        f"--{volume.replace('*', '1')}",
+                    )
+                )
         return result
 
     def _pdf_volumes(self, root: Path, ns: argparse.Namespace) -> List[str]:
@@ -617,170 +383,6 @@ class ValidateCommand:
         except ValueError:
             return str(path)
 
-    def _print_check_help(self) -> None:
-        """Print a nicely formatted help for the check command."""
-        table = Table(show_header=True, header_style="bold cyan", box=None)
-        table.add_column("Group", style="cyan", width=14)
-        table.add_column("Scopes", style="yellow", width=38)
-        table.add_column("Description", style="white", width=32)
-
-        descriptions = {
-            "refs": "References, citations, inline Python, self-ref",
-            "cli": "Public Binder command contract (help, reset, removed aliases)",
-            "labels": "Duplicate labels, orphans, fig-label underscores",
-            "headers": "Section header IDs ({#sec-...}), H1-H5 case policy (MIT Press §10.3.1)",
-            "bib": "Bibliography hygiene — schema + canonical forms (§5)",
-            "footnotes": "Placement, integrity, cross-chapter duplicates, sentence-case first letter",
-            "figures": "Captions, float flow, image files",
-            "markup": "Low-level markup (patterns, div-fences, dropcaps)",
-            "prose": "Prose style (contractions, dup words, ASCII, above/below, Acknowledgments)",
-            "punctuation": "Em-dash, slash, vs. period, e.g./i.e. comma, en-dash ranges",
-            "numbers": "Units + percent spacing, binary units, percent-in-captions, currency",
-            "math": "\\times spacing, attr-leaks, fmt/suffix discipline (LEGO), multiplier prose, optional render audit",
-            "structure": "Heading levels, H2 landings, parts, Purpose-unnumbered",
-            "code": "Python code blocks (echo: false, _str/_math export hygiene)",
-            "tables": "Grid tables → pipe, table content hygiene, caption-required",
-            "listings": "Code listings carry lst-cap when labeled",
-            "index": "Index placement (\\index{} outside headings/callouts)",
-            "images": "Image file formats, external URLs",
-            "json": "JSON file syntax validation",
-            "units": "Physics engine unit conversion tests",
-            "notation": "Iron-law symbol consistency, registry, coverage, macros, collisions",
-            "spelling": "Prose and TikZ spell checking (requires aspell)",
-            "epub": "EPUB hygiene (source), smoke (built reader compat), epubcheck (built)",
-            "pdf": "Built PDF cross-ref / LaTeX undefined-ref / traceback scan",
-            "registry": "Constants → registry migration gates (sources, tests, appendix)",
-            "sources": "Source notes in captions, and the sources of war stories",
-            "references": "Bibliography vs academic DBs (hallucinator)",
-            "content": "Content tree (shared/, frontmatter/ required)",
-        }
-        for group_name, checks in self.GROUPS.items():
-            # Show curated scopes plain; mark default=False ones with a dim asterisk
-            # so the user knows they exist but require --all-scopes / --scope opt-in.
-            parts = []
-            for sc in checks:
-                parts.append(sc.name if sc.default else f"{sc.name}*")
-            table.add_row(group_name, ", ".join(parts), descriptions.get(group_name, ""))
-        table.add_row("all", "(every group)", "Run every group's curated set; add --all-scopes for opt-in too")
-        table.add_row("pre-commit", "(batched hooks)", "Single-process pre-commit runner with file-local scoping")
-
-        console.print(Panel(table, title="binder check <group> [--scope <name>]", border_style="cyan"))
-        console.print("[dim]Examples:[/dim]")
-        console.print("  [cyan]./binder/binder check refs[/cyan]                [dim]# curated default scopes for refs[/dim]")
-        console.print("  [cyan]./binder/binder check refs --scope citations[/cyan]  [dim]# one specific scope[/dim]")
-        console.print("  [cyan]./binder/binder check refs --all-scopes[/cyan]   [dim]# every scope including opt-in (* in table)[/dim]")
-        console.print("  [cyan]./binder/binder check figures --vol1[/cyan]      [dim]# default figure scopes, Vol I only[/dim]")
-        console.print("  [cyan]./binder/binder check all[/cyan]                 [dim]# every group, default scopes[/dim]")
-        console.print("  [cyan]./binder/binder check all --path <file> --json[/cyan] [dim]# machine-readable one-shot audit for LLMs[/dim]")
-        console.print("  [cyan]./binder/binder check all --path <file> --plain[/cyan] [dim]# single-line compiler diagnostics (file:line:code)[/dim]")
-        console.print("  [cyan]./binder/binder check <group> help[/cyan]        [dim]# per-group error codes + guidance[/dim]")
-        console.print("[dim]An asterisk (*) marks a scope that is default=False — runnable via --scope or --all-scopes.[/dim]")
-        console.print()
-
-    # ------------------------------------------------------------------
-
-    def _print_group_help(self, group: str) -> None:
-        """Dispatch to per-group help using the central CheckCatalog."""
-        catalog = get_check_catalog()
-        group_doc = catalog.get_group(group)
-        if group_doc:
-            self._print_catalog_group_help(group_doc)
-            return
-
-        # Generic fallback: list scopes, default flag, and the short note. The Default column is the contract pre-commit /
-        # CI rely on.
-        scopes = self.GROUPS.get(group, [])
-        table = Table(show_header=True, header_style="bold cyan", box=None)
-        table.add_column("Scope", style="yellow")
-        table.add_column("Default", style="green", width=8)
-        table.add_column("Note", style="white")
-        for sc in scopes:
-            table.add_row(
-                sc.name,
-                "yes" if sc.default else "opt-in",
-                _rich_escape(sc.note) if sc.note else "",
-            )
-        console.print(Panel(table, title=f"binder check {group}", border_style="cyan"))
-        console.print(f"[dim]Run [cyan]./binder/binder check {group}[/cyan] for the curated set "
-                      f"(Default = yes), [cyan]--scope <name>[/cyan] for one specific scope, "
-                      f"or [cyan]--all-scopes[/cyan] to include opt-in scopes.[/dim]")
-        console.print()
-
-    def _print_catalog_group_help(self, group_doc: Any) -> None:
-        """Render a standardized, rich-formatted help panel from a CheckGroupDoc catalog entry.
-
-        Merges live Scope entries from ``self.GROUPS[group_doc.group]`` so scopes
-        not yet added to ``check_catalog.yaml`` are still listed with their
-        ``default`` vs ``opt-in`` status.
-        """
-        live_scopes = self.GROUPS.get(group_doc.group, [])
-        catalog_by_name = {sc.name: sc for sc in group_doc.scopes}
-        live_names = {sc.name for sc in live_scopes}
-
-        if live_scopes or group_doc.scopes:
-            scope_table = Table(show_header=True, header_style="bold cyan", box=None)
-            scope_table.add_column("Scope", style="yellow", no_wrap=True)
-            scope_table.add_column("Default", style="green", no_wrap=True)
-            scope_table.add_column("When to run", style="white")
-            scope_table.add_column("Cost", style="dim", no_wrap=True)
-            scope_table.add_column("Key Invariant", style="dim")
-            for live_sc in live_scopes:
-                cat_sc = catalog_by_name.get(live_sc.name)
-                default_label = "default" if live_sc.default else "opt-in"
-                if cat_sc is not None:
-                    when = cat_sc.when
-                    cost = cat_sc.cost
-                    invariant = cat_sc.invariant
-                else:
-                    when = "Every commit (pre-commit)" if live_sc.default else "Opt-in (--scope / --all-scopes)"
-                    cost = "—"
-                    invariant = live_sc.note
-                scope_table.add_row(
-                    _rich_escape(live_sc.name),
-                    default_label,
-                    _rich_escape(when),
-                    _rich_escape(cost),
-                    _rich_escape(invariant),
-                )
-            for cat_sc in group_doc.scopes:
-                if cat_sc.name not in live_names:
-                    scope_table.add_row(
-                        _rich_escape(cat_sc.name),
-                        "—",
-                        _rich_escape(cat_sc.when),
-                        _rich_escape(cat_sc.cost),
-                        _rich_escape(cat_sc.invariant),
-                    )
-            console.print(Panel(scope_table, title=f"./binder/binder check {group_doc.group} — scopes", border_style="cyan"))
-
-        if group_doc.error_codes:
-            code_table = Table(show_header=True, header_style="bold cyan", box=None)
-            code_table.add_column("Code", style="red", width=30)
-            code_table.add_column("Trigger", style="white", width=30)
-            code_table.add_column("Fix at source", style="green", width=34)
-            for err in group_doc.error_codes:
-                code_table.add_row(
-                    _rich_escape(err.code),
-                    _rich_escape(err.trigger),
-                    _rich_escape(err.fix),
-                )
-            console.print(Panel(code_table, title="Error codes", border_style="red"))
-
-        if group_doc.common_invocations:
-            console.print("[bold]Common invocations:[/bold]")
-            for cmd_str, desc in group_doc.common_invocations:
-                if desc:
-                    console.print(f"  [cyan]{cmd_str:<50}[/cyan] [dim]{desc}[/dim]")
-                else:
-                    console.print(f"  [cyan]{cmd_str}[/cyan]")
-
-        if group_doc.deep_dive:
-            console.print()
-            console.print(f"[dim]Deep dive: {group_doc.deep_dive}[/dim]")
-        console.print()
-
-    # ------------------------------------------------------------------
-
     def _check_roots(self, ns: argparse.Namespace) -> List[Path]:
         """Reject unknown check scopes before resolving the manuscript selection."""
         if ns.scope:
@@ -789,9 +391,7 @@ class ValidateCommand:
             if ns.subcommand == "pre-commit":
                 selected_groups = getattr(ns, "group", None) or list(self.GROUPS.keys())
                 valid_set = {
-                    entry.name
-                    for g in selected_groups
-                    for entry in self.GROUPS.get(g, [])
+                    entry.name for g in selected_groups for entry in self.GROUPS.get(g, [])
                 }
                 requested = [ns.scope] if isinstance(ns.scope, str) else list(ns.scope)
                 for scope_name in requested:
@@ -802,7 +402,9 @@ class ValidateCommand:
                 requested = [ns.scope] if isinstance(ns.scope, str) else list(ns.scope)
                 for scope_name in requested:
                     if scope_name not in valid:
-                        raise ValueError(f"Unknown scope '{scope_name}' for '{ns.subcommand}'. Valid scopes: {', '.join(valid)}")
+                        raise ValueError(
+                            f"Unknown scope '{scope_name}' for '{ns.subcommand}'. Valid scopes: {', '.join(valid)}"
+                        )
 
         return check_roots(self.config_manager.book_dir, ns)
 
@@ -827,9 +429,7 @@ class ValidateCommand:
         if root.is_file():
             result = [root] if root.suffix == ".qmd" else []
         else:
-            result = sorted(
-                p for p in root.rglob("*.qmd") if is_chapter_qmd(p)
-            )
+            result = sorted(p for p in root.rglob("*.qmd") if is_chapter_qmd(p))
         if cache is not None:
             cache[key] = list(result)
         return result
@@ -901,8 +501,13 @@ class ValidateCommand:
                 return str(path)
 
     @staticmethod
-    def _result(name: str, description: str, files_checked: int,
-                issues: List[ValidationIssue], started: float) -> ValidationRunResult:
+    def _result(
+        name: str,
+        description: str,
+        files_checked: int,
+        issues: List[ValidationIssue],
+        started: float,
+    ) -> ValidationRunResult:
         """Build a ValidationRunResult, timing it from ``started`` (a ``time.time()`` value)."""
         return ValidationRunResult(
             name=name,
@@ -915,177 +520,6 @@ class ValidateCommand:
     # The baseline generator sets this to False to count every violation.
     use_captions_baseline = True
 
-    # ------------------------------------------------------------------
-    # Shared helpers
-    # ------------------------------------------------------------------
-
-    def _print_human_summary(
-        self,
-        summary: Dict[str, Any],
-        verbose: bool = True,
-        plain: bool = False,
-        timing: bool = False,
-    ) -> None:
-        """Print check results as plain diagnostics or a rich summary.
-
-        ``plain`` prints one ``file:line: SEVERITY: [code] message`` line per issue, adding context
-        and suggestion lines when ``verbose``. When ``timing`` is True, prints a sorted
-        (slowest-first) per-scope timing table even when all scopes pass. Otherwise prints a
-        one-line summary on clean pass, or a summary table and up to 30 issues per failing run.
-        """
-        runs = summary["runs"]
-        total = summary["total_issues"]
-
-        if plain:
-            for run in runs:
-                for issue in run["issues"]:
-                    line = issue["line"]
-                    file = issue["file"]
-                    msg = issue["message"]
-                    code = issue.get("code", "")
-                    sev = issue["severity"]
-                    code_str = f" [{code}]" if code else ""
-                    print(f"{file}:{line}: {sev.upper()}:{code_str} {msg}")
-                    if verbose:
-                        if issue.get("context"):
-                            print(f"    source: {issue['context']}")
-                        if issue.get("suggestion"):
-                            print(f"    fix: {issue['suggestion']}")
-            return
-
-        if timing:
-            timing_table = Table(show_header=True, header_style="bold cyan", box=None)
-            timing_table.add_column("Scope", style="cyan")
-            timing_table.add_column("Files", style="dim", justify="right")
-            timing_table.add_column("Status", style="white")
-            timing_table.add_column("Time (s)", style="yellow", justify="right")
-            sorted_runs = sorted(runs, key=lambda r: r["elapsed_ms"], reverse=True)
-            for run in sorted_runs:
-                status_str = (
-                    "[yellow]NO-OP[/yellow]"
-                    if run["passed"] and run["files_checked"] == 0
-                    else "[green]PASS[/green]" if run["passed"] else "[red]FAIL[/red]"
-                )
-                timing_table.add_row(
-                    _rich_escape(run["name"]),
-                    str(run["files_checked"]),
-                    status_str,
-                    f'{run["elapsed_ms"] / 1000:.3f}',
-                )
-            total_ms = summary.get("total_elapsed_ms", sum(r["elapsed_ms"] for r in runs))
-            total_files = sum(r["files_checked"] for r in runs)
-            timing_table.add_row(
-                "[bold]Total[/bold]",
-                f"[bold]{total_files}[/bold]",
-                "[green]PASS[/green]" if total == 0 else "[red]FAIL[/red]",
-                f"[bold]{total_ms / 1000:.3f}[/bold]",
-            )
-            console.print(Panel(timing_table, title="Binder Check Timing (slowest first)", border_style="cyan"))
-            if total == 0:
-                return
-
-        # On success with no empty scans, print one line so a caller can tell
-        # "passed" from "ran nothing" (pre-commit hides it for passing hooks).
-        # If any check scanned 0 files, show the table so NO-OPs are never hidden.
-        has_noop = any(run["passed"] and run["files_checked"] == 0 for run in runs)
-        if total == 0 and not has_noop:
-            if verbose:
-                files = sum(run["files_checked"] for run in runs)
-                seconds = sum(run["elapsed_ms"] for run in runs) / 1000
-                names = ", ".join(run["name"] for run in runs)
-                console.print(f"[green]✓ {len(runs)} check(s) passed, {files} file-scan(s), "
-                              f"0 issues ({seconds:.1f}s): {_rich_escape(names)}[/green]")
-            return
-
-        # Show the summary table when there are issues
-        table = Table(show_header=True, header_style="bold cyan", box=None)
-        table.add_column("Check", style="cyan")
-        table.add_column("Files", style="dim")
-        table.add_column("Issues", style="yellow")
-        table.add_column("Elapsed", style="dim")
-        table.add_column("Status", style="white")
-        for run in runs:
-            table.add_row(
-                run["name"],
-                str(run["files_checked"]),
-                str(run["issue_count"]),
-                f'{run["elapsed_ms"]}ms',
-                # A check that scanned nothing is not a passing check. The
-                # cross-volume-epub-refs scope reported PASS for weeks while
-                # examining 0 files because its directory never resolved, and
-                # two cross-volume refs reached the EPUB build behind it.
-                # Surface that state distinctly instead of dressing it as PASS.
-                (
-                    "[yellow]NO-OP[/yellow]"
-                    if run["passed"] and run["files_checked"] == 0
-                    else "[green]PASS[/green]" if run["passed"] else "[red]FAIL[/red]"
-                ),
-            )
-        console.print(Panel(table, title="Binder Check Summary", border_style="cyan"))
-
-        # Count errors vs warnings across all runs
-        total_errors = 0
-        total_warnings = 0
-        for run in runs:
-            for issue in run["issues"]:
-                if issue["severity"] == "error":
-                    total_errors += 1
-                else:
-                    total_warnings += 1
-
-        for run in runs:
-            if run["issue_count"] == 0:
-                continue
-            run_errors = sum(1 for i in run["issues"] if i["severity"] == "error")
-            run_warnings = run["issue_count"] - run_errors
-            parts = []
-            if run_errors:
-                parts.append(f"{run_errors} error(s)")
-            if run_warnings:
-                parts.append(f"{run_warnings} warning(s)")
-            label = ", ".join(parts)
-            color = "bold red" if run_errors else "bold yellow"
-            console.print(f"[{color}]{run['name']}[/{color}] ({label})")
-            for issue in run["issues"][:30]:
-                line = issue["line"]
-                file = issue["file"]
-                msg = issue["message"]
-                code = issue.get("code", "")
-                sev = issue["severity"]
-                sev_label = "ERROR" if sev == "error" else "WARN"
-                sev_style = "red" if sev == "error" else "yellow"
-                safe_file = _rich_escape(str(file))
-                safe_msg = _rich_escape(str(msg))
-                code_label = f" {_rich_escape(f'[{code}]')}" if code else ""
-                console.print(f"  [{sev_style}]{sev_label}[/{sev_style}] {safe_file}:{line}{code_label} {safe_msg}")
-                if issue.get("context"):
-                    console.print(f"     [dim]source: {_rich_escape(str(issue['context']))}[/dim]")
-                if issue.get("suggestion"):
-                    console.print(f"     [dim cyan]fix: {_rich_escape(str(issue['suggestion']))}[/dim cyan]")
-            if run["issue_count"] > 30:
-                console.print(f"  [dim]... {run['issue_count'] - 30} more "
-                              f"(--plain or --json lists them all)[/dim]")
-            console.print()
-
-        parts = []
-        if total_errors:
-            parts.append(f"{total_errors} error(s)")
-        if total_warnings:
-            parts.append(f"{total_warnings} warning(s)")
-        if parts:
-            label = " and ".join(parts)
-            console.print(f"[red]Validation failed with {label}.[/red]")
-
-    def _emit(self, as_json: bool, payload: Dict[str, Any], failed: bool) -> None:
-        """Print a status payload as JSON, or print its message in red or green."""
-        if as_json:
-            print(json.dumps(payload, indent=2, ensure_ascii=False))
-            return
-        if failed:
-            console.print(f"[red]{payload.get('message', 'Operation failed')}[/red]")
-        else:
-            console.print(f"[green]{payload.get('message', 'Operation succeeded')}[/green]")
-
     def _missing_html_audit(self, html_root: Path, repo_root: Path) -> ValidationIssue:
         """Issue for a rendered-HTML scope whose cached html-audit build is absent."""
         rel = self._built_path(html_root, repo_root)
@@ -1097,4 +531,3 @@ class ValidateCommand:
             severity="error",
             suggestion="Populate the cache first: binder/tools/audit/fmt/render_html.sh",
         )
-

@@ -16,7 +16,9 @@ from rich.console import Console
 
 import binder.cli.commands.validate as vmod
 import binder.cli.main as main_mod
-from binder.cli.commands.validate import Scope, ValidateCommand
+from binder.cli.commands._check_groups import Scope
+from binder.cli.commands import _check_report as report
+from binder.cli.commands.validate import ValidateCommand
 
 ROOT = Path(__file__).resolve().parents[2]
 BINDER = ROOT / "binder" / "binder"
@@ -143,23 +145,21 @@ def test_check_json_includes_total_elapsed_ms():
 
 
 def test_print_group_help_includes_live_scopes_missing_from_catalog():
-    cmd = object.__new__(ValidateCommand)
     augmented = dict(ValidateCommand.GROUPS)
     augmented["prose"] = [
         *ValidateCommand.GROUPS["prose"],
         Scope("live-uncataloged-default", default=True, note="uncataloged default check"),
         Scope("live-uncataloged-optin", default=False, note="uncataloged opt-in check"),
     ]
-    cmd.GROUPS = augmented
 
     buf = io.StringIO()
     test_console = Console(file=buf, color_system=None, width=140)
-    orig_console = vmod.console
+    orig_console = report.console
     try:
-        vmod.console = test_console
-        cmd._print_group_help("prose")
+        report.console = test_console
+        report.print_group_help("prose", augmented)
     finally:
-        vmod.console = orig_console
+        report.console = orig_console
 
     rendered = buf.getvalue()
     assert "live-uncataloged-default" in rendered

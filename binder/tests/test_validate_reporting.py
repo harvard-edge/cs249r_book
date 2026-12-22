@@ -88,6 +88,7 @@ def test_a_check_reads_the_pdf_named_by_path(tmp_path):
 
 
 def test_catalog_fills_missing_suggestions():
+    from binder.cli.commands._check_report import fill_suggestions
     from binder.cli.commands.validate import ValidationIssue
 
     run = ValidationRunResult(
@@ -95,7 +96,7 @@ def test_catalog_fills_missing_suggestions():
         issues=[ValidationIssue(file="f", line=1, code="duplicate_word", message="m")],
     )
 
-    ValidateCommand._fill_catalog_suggestions([run])
+    fill_suggestions([run])
 
     assert run.issues[0].suggestion
     assert "group" not in run.to_dict() and "scope" not in run.to_dict()
