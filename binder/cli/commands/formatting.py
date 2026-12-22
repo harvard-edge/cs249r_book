@@ -149,7 +149,7 @@ class FormatCommand:
         table.add_row("mitpress-terms", "Apply §10.7 canonical spellings (trade-off, Wi-Fi, etc.)")
         table.add_row("tables", "Prettify grid tables (align columns, bold headers)")
         table.add_row("prettify", "Prettify pipe tables (align columns)")
-        table.add_row("pre-commit", "Run all 6 pre-commit QMD formatters in one pass")
+        table.add_row("pre-commit", "Tidy layout only: python, blanks, lists, prettify")
         table.add_row("all", "Run all formatters")
 
         console.print(Panel(
@@ -205,7 +205,7 @@ class FormatCommand:
         return all(ok for _, ok in results)
 
     # ------------------------------------------------------------------
-    # Pre-commit batched pipeline (6 formatters in one Python process)
+    # Pre-commit batched pipeline (4 formatters in one Python process)
     # ------------------------------------------------------------------
 
     @staticmethod
@@ -223,15 +223,16 @@ class FormatCommand:
         return mod
 
     def _run_pre_commit(self, file_args: List[str], check_only: bool) -> bool:
-        """Run all 6 pre-commit QMD formatters in exact sequence within one process.
+        """Tidy the layout of chapters: code cells, empty lines, lists, and table columns.
+
+        This runs at each commit, so it never changes a word. ``check pre-commit`` reports
+        wording; ``format mitpress-terms`` and ``format percent-tables`` correct it on request.
 
         Pipeline order:
           1. python (hidden executable cells, include_display=False)
           2. blanks (collapse consecutive blank lines)
           3. lists (blank before lists, tight consecutive items)
-          4. percent-tables ('percent' -> % inside pipe tables)
-          5. mitpress-terms (§10.7 canonical spellings; skips glossary files)
-          6. prettify (align pipe-table columns)
+          4. prettify (align pipe-table columns)
 
         Reads each file once and writes at most once. Returns True (exit 0) when
         no files changed, or False (exit 1) when any file was modified (or would
@@ -249,8 +250,6 @@ class FormatCommand:
 
         python_mod = self._load_script_module("_binder_format_python_in_qmd", python_script)
         format_python_blocks = python_mod.format_python_blocks
-
-        from binder.topics.math.format import percent_symbols
 
         modified: List[Tuple[Path, List[str]]] = []
         for path in files:
@@ -272,17 +271,6 @@ class FormatCommand:
             if nxt != text:
                 text = nxt
                 stages_changed.append("lists")
-
-            nxt = percent_symbols(text)
-            if nxt != text:
-                text = nxt
-                stages_changed.append("percent-tables")
-
-            if spelling_dict.CHECK.applies_to(str(path)):
-                nxt = fix_terms(text)
-                if nxt != text:
-                    text = nxt
-                    stages_changed.append("mitpress-terms")
 
             prettified, table_count = align_tables(text)
             if table_count > 0 and prettified != text:

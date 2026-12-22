@@ -103,7 +103,7 @@ def test_precommit_config_consolidated_hooks_and_wave_a_paths() -> None:
         for hook in repo["hooks"]:
             hooks_by_id.setdefault(hook["id"], hook)
 
-    # Consolidated format hook replaces 6 individual book-format-* hooks
+    # Consolidated format hook replaces the individual book-format-* hooks
     assert "book-format-all" in hooks_by_id
     fmt = hooks_by_id["book-format-all"]
     assert fmt["entry"] == "./binder/binder format pre-commit"
@@ -194,9 +194,13 @@ def test_precommit_config_consolidated_hooks_and_wave_a_paths() -> None:
     assert reg_re.search("books/vol1/01_introduction/data/series.csv")
     assert reg_re.search("books/datapackage.json")
 
-    # 9 specialized hooks remain distinct
+    # The hooks never change the content of a bibliography
+    assert "bib-apply-mechanical" not in hooks_by_id
+    for hook in (h for repo in cfg["repos"] for h in repo["hooks"] if h["id"] == "bibtex-tidy"):
+        assert "--no-escape" in hook["args"] and "--remove-empty-fields" not in hook["args"]
+
+    # 8 specialized hooks remain distinct
     for keep_id in (
-        "bib-apply-mechanical",
         "book-check-bib",
         "book-check-bib-verify",
         "book-check-case-studies",
@@ -351,7 +355,7 @@ def test_non_qmd_svg_edit_skips_qmd_scopes_lazily(tmp_path: Path, capsys) -> Non
 # ---------------------------------------------------------------------------
 
 
-def test_format_pre_commit_six_stages_single_write_and_fixed_point(tmp_path: Path) -> None:
+def test_format_pre_commit_changes_layout_but_no_words(tmp_path: Path) -> None:
     qmd = tmp_path / "books" / "vol1" / "01_intro" / "01_intro.qmd"
     qmd.parent.mkdir(parents=True)
     dirty = (
@@ -375,30 +379,18 @@ def test_format_pre_commit_six_stages_single_write_and_fixed_point(tmp_path: Pat
     assert fmt.run(["pre-commit", str(qmd), "--check"]) is False
     assert qmd.read_text(encoding="utf-8") == dirty
 
-    # Apply mode returns False (pre-commit mutator exit 1) and fixes all 6 stages
+    # Apply mode returns False (pre-commit mutator exit 1) and fixes the layout
     assert fmt.run(["pre-commit", str(qmd)]) is False
     fixed = qmd.read_text(encoding="utf-8")
     assert "\n\n\n" not in fixed
-    assert "trade-off" in fixed
+    assert "A tradeoff is" in fixed
     assert "unavoidable:\n\n- First item\n- Second item" in fixed
-    assert "50%" in fixed
+    assert "| Latency | 50 percent |" in fixed
     assert "x = 1 + 2" in fixed
 
     # Second run is a clean fixed point (returns True / exit 0)
     assert fmt.run(["pre-commit", str(qmd)]) is True
     assert qmd.read_text(encoding="utf-8") == fixed
-
-
-def test_format_pre_commit_skips_mitpress_terms_on_glossary(tmp_path: Path) -> None:
-    gloss = tmp_path / "books" / "vol1" / "glossary" / "glossary.qmd"
-    gloss.parent.mkdir(parents=True)
-    gloss.write_text("# Glossary\n\n\n\nA tradeoff entry.\n", encoding="utf-8")
-
-    fmt = FormatCommand(SimpleNamespace(book_dir=tmp_path / "books"), None)
-    assert fmt.run(["pre-commit", str(gloss)]) is False
-    after = gloss.read_text(encoding="utf-8")
-    assert "\n\n\n" not in after
-    assert "tradeoff" in after  # glossary skips mitpress-terms
 
 
 # ---------------------------------------------------------------------------
@@ -1030,7 +1022,7 @@ def test_format_pre_commit_prints_escaped_stage_names(tmp_path: Path, monkeypatc
 
     qmd = tmp_path / "books" / "vol1" / "01_intro" / "01_intro.qmd"
     qmd.parent.mkdir(parents=True)
-    qmd.write_text("# Intro\n\n\n\nA tradeoff.\n", encoding="utf-8")
+    qmd.write_text("# Intro\n\n\n\nA list:\n- one\n", encoding="utf-8")
 
     rec_console = Console(record=True, width=200)
     monkeypatch.setattr(fmt_mod, "console", rec_console)
@@ -1038,7 +1030,7 @@ def test_format_pre_commit_prints_escaped_stage_names(tmp_path: Path, monkeypatc
     fmt = FormatCommand(SimpleNamespace(book_dir=tmp_path / "books"), None)
     assert fmt.run(["pre-commit", str(qmd), "--check"]) is False
     rendered = rec_console.export_text()
-    assert "[blanks, mitpress-terms]" in rendered
+    assert "[blanks, lists]" in rendered
 
 
 def test_registry_sources_checks_non_chapter_qmds(tmp_path: Path, capsys) -> None:

@@ -22,7 +22,6 @@ const FIXER_HOOK_IDS = new Set([
   'end-of-file-fixer',
   'mdformat',
   'bibtex-tidy',
-  'bib-apply-mechanical',
   'book-cleanup-artifacts',
 ]);
 

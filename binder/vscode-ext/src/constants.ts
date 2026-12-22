@@ -30,16 +30,15 @@ export const PRECOMMIT_CHECK_HOOKS: PrecommitHook[] = [
 export const PRECOMMIT_FIXER_HOOKS: PrecommitHook[] = [
   { id: 'trailing-whitespace', label: 'Generic: Trim trailing whitespace', command: 'pre-commit run trailing-whitespace --all-files' },
   { id: 'end-of-file-fixer', label: 'Generic: Fix end-of-file newlines', command: 'pre-commit run end-of-file-fixer --all-files' },
-  { id: 'bib-apply-mechanical', label: 'Bib: Apply safe §5 mechanical fixes', command: 'pre-commit run bib-apply-mechanical --all-files' },
   { id: 'bibtex-tidy', label: 'Bib: Tidy bibtex files (format)', command: 'pre-commit run bibtex-tidy --all-files' },
   { id: 'mdformat', label: 'Book: Format quarto markdown', command: 'pre-commit run mdformat --all-files' },
-  { id: 'book-format-all', label: 'Book: format QMD (python, blanks, lists, percent-tables, mitpress-terms, prettify)', command: 'pre-commit run book-format-all --all-files' },
+  { id: 'book-format-all', label: 'Book: format QMD (python, blanks, lists, prettify)', command: 'pre-commit run book-format-all --all-files' },
   { id: 'book-cleanup-artifacts', label: 'Book: Clean build artifacts (manual)', command: 'pre-commit run --hook-stage manual book-cleanup-artifacts --all-files' },
 ];
 
 export const PRECOMMIT_QMD_FILE_FIXERS: PrecommitFileFixer[] = [
   { id: 'mdformat-current-file', label: 'Format Quarto Markdown', hookId: 'mdformat' },
-  { id: 'book-format-all-current-file', label: 'Format QMD (Python, Blanks, Lists, Tables, Terms)', hookId: 'book-format-all' },
+  { id: 'book-format-all-current-file', label: 'Format QMD (Python, Blanks, Lists, Tables)', hookId: 'book-format-all' },
 ];
 
 // =============================================================================

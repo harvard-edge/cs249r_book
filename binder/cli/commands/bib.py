@@ -3,11 +3,11 @@
 
 Subcommands:
     list     — Show all .bib files with entry counts
-    mechanical — Apply safe §5 field-level fixes (pre-commit first step)
+    mechanical — Apply safe §5 field-level fixes
     clean    — Remove unused entries from .bib files
     update   — Run betterbib sync-preserve on .bib files (fetch metadata, keep citekeys stable)
     sync     — Clean then update (full pipeline)
-    normalize — Full-tree: same 3 steps as pre-commit (mechanical → tidy → binder bib check)
+    normalize — Full-tree: mechanical → tidy → binder check bib
     add      — Authenticate, format, and seal a new entry (the reference gateway)
     ingest   — Verify and promote candidate entries from bibs/inbox.bib
     reseal   — Re-verify a house-style-edited entry against its source and re-record it
@@ -93,11 +93,6 @@ class BibCommand:
             action="store_true",
             help="Show what would change without modifying files",
         )
-        parser.add_argument(
-            "--pre-commit",
-            action="store_true",
-            help="Mechanical fixes: exit 1 if a file was modified",
-        )
         parser.add_argument("--doi", default=None, help="Add reference by DOI (Crossref/DataCite)")
         parser.add_argument("--arxiv", default=None, help="Add reference by arXiv ID")
         parser.add_argument("--isbn", default=None, help="Add reference by ISBN (OpenLibrary)")
@@ -115,10 +110,8 @@ class BibCommand:
         )
 
         try:
-            # Pre-commit appends filenames after the hook entry, so the public
-            # shape is `bib mechanical --pre-commit refs.bib`. Python 3.11's
-            # regular argparse parser rejects that optional-between-positionals
-            # form when a `nargs="*"` positional follows the subcommand.
+            # So that `bib mechanical --dry-run refs.bib` works: Python 3.11's
+            # parse_args rejects an option between the subcommand and the files.
             parse = getattr(parser, "parse_intermixed_args", parser.parse_args)
             ns = parse(args)
         except SystemExit as exc:
@@ -132,7 +125,6 @@ class BibCommand:
             return self._run_mechanical(
                 ns.files,
                 dry_run=ns.dry_run,
-                pre_commit=ns.pre_commit,
             )
 
         if ns.subcommand == "add":
@@ -314,7 +306,6 @@ class BibCommand:
         files: List[str],
         *,
         dry_run: bool = False,
-        pre_commit: bool = False,
     ) -> bool:
         """Apply safe section 5 mechanical fixes through Binder-native code."""
         repo = self.config_manager.root_dir
@@ -323,7 +314,6 @@ class BibCommand:
                 repo,
                 files,
                 dry_run=dry_run,
-                pre_commit=pre_commit,
             )
             == 0
         )

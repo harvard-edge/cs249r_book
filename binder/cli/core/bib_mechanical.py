@@ -163,9 +163,8 @@ def apply_mechanical_fixes_to_text(text: str) -> str:
     out: list[str] = []
     if preamble and preamble[0].strip():
         # One newline, not two: bibtex-tidy strips a blank line between a
-        # leading comment block and the first entry, so emitting one here made
-        # the two bib hooks undo each other on every run and no commit touching
-        # a bibliography with a header could ever pass.
+        # leading comment block and the first entry, so emitting one here
+        # would make `bib normalize` and that hook undo each other.
         out.append(preamble[0].rstrip() + "\n")
     for entry in entries:
         out.append(format_entry(entry, align_col=0))
@@ -234,14 +233,10 @@ def run_mechanical_fixes(
     files: Sequence[str | Path] | None = None,
     *,
     dry_run: bool = False,
-    pre_commit: bool = False,
     stdout: TextIO = sys.stdout,
     stderr: TextIO = sys.stderr,
 ) -> int:
     """Run the Binder bibliography mechanical-fix workflow."""
-    if pre_commit and not files:
-        return 0
-
     repo = _project_root(repo)
     targets = find_bib_files(repo, files)
     if not targets:
@@ -266,6 +261,4 @@ def run_mechanical_fixes(
             print(f"{label}  (no changes)", file=stdout)
 
     print(f"Done: {changed} / {len(targets)} files with edits", file=stdout)
-    if pre_commit and changed:
-        return 1
     return 0

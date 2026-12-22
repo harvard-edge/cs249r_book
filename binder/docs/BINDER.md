@@ -314,7 +314,7 @@ All Binder hooks in `.pre-commit-config.yaml` dispatch through `./binder/binder`
 
 | Pre-commit hook | Binder command |
 |-----------------|----------------|
-| `book-format-all` | `format pre-commit` (6-stage QMD pipeline: `python`, `blanks`, `lists`, `percent-tables`, `mitpress-terms`, `prettify`) |
+| `book-format-all` | `format pre-commit` (layout only: `python`, `blanks`, `lists`, `prettify`) |
 | `book-check-all` | `check pre-commit` (consolidated runner across `headers`, `structure`, `labels`, `refs`, `footnotes`, `figures`, `images` refs, `tables`, `listings`, `markup`, `code`, `prose`, `punctuation`, `numbers`, `math`, `notation`, `index`, `sources`, `units`, and `registry` sources) |
 | `book-check-cli-contract` | `check cli` |
 | `book-check-images` | `check images --scope formats --scope svg-xml` (specialized hook for raster and SVG image files) |
@@ -322,7 +322,6 @@ All Binder hooks in `.pre-commit-config.yaml` dispatch through `./binder/binder`
 | `book-check-case-studies` | `check sources --scope case-studies` (bib edits) |
 | `book-check-units-physics` | `check units --scope physics` |
 | `book-check-epub` | `check epub` (scope `hygiene`) |
-| `bib-apply-mechanical` | `bib mechanical --pre-commit` |
 | `book-check-bib` | `check bib` |
 | `book-check-bib-verify` | `check bib --scope verify --offline` |
 | `mlsysim-check-registry-gates` | `check registry --scope tests` |
@@ -346,16 +345,15 @@ pre-commit run book-check-all --files books/vol1/01_introduction/01_introduction
 
 Committed `.bib` files go through pre-commit in this order:
 
-1. **`bib-apply-mechanical`** — `./binder/binder bib mechanical --pre-commit` on staged `.bib` only
-2. **`bibtex-tidy`** — layout
-3. **`./binder/binder check bib`** — curated bibliography gate:
+1. **`bibtex-tidy`** — layout and order
+2. **`./binder/binder check bib`** — curated bibliography gate:
    `hygiene` for missing fields, `style` for how fields are written,
    `key-year` and `duplicate-keys` for keys, and `integrity` for citations
    without an entry.
    Baselines: `books/config/binder/baselines/bib_lint_baseline.json` and
    `books/config/binder/baselines/bib_lint_style_baseline.json`.
 
-Normalize the whole tree by hand:
+The hooks report mistakes and leave the correction to you. To make the safe ones for a whole file:
 
 ```bash
 ./binder/binder bib mechanical refs.bib    # safe field-level fixes for selected files

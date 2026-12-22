@@ -164,8 +164,8 @@ CASES = (
         ("binder bib", "mechanical", "normalize", "sync"),
     ),
     Case(
-        "bib mechanical accepts pre-commit option before filenames",
-        "bib mechanical --dry-run --pre-commit CITATION.bib",
+        "bib mechanical accepts an option before filenames",
+        "bib mechanical --dry-run CITATION.bib",
         0,
         ("CITATION.bib", "Done:"),
     ),
