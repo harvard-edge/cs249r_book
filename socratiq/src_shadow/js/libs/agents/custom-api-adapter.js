@@ -1,5 +1,6 @@
 import { TokenCounter } from '../utils/tokenCounter.js';
-import { BYOK_SESSION_KEY, redactSecrets } from '../../../../src_shared/byok-provider.js';
+import { BYOK_PROVIDERS, BYOK_SESSION_KEY, byokOutputFields, currentModelName, normalizeProviderId, redactSecrets } from '../../../../src_shared/byok-provider.js';
+import { MAX_OUTPUT_TOKENS } from '../../../../src_shared/provider-config.js';
 
 /**
  * Custom API Adapter for handling user-provided API endpoints
@@ -97,7 +98,7 @@ export class CustomAPIAdapter {
     return {
       endpoint: settings.customAPI.endpoint,
       provider: settings.customAPI.provider,
-      model: settings.customAPI.model || this._getDefaultModel(settings.customAPI.provider),
+      model: currentModelName(settings.customAPI.model) || this._getDefaultModel(settings.customAPI.provider),
       apiKey: settings.customAPI.apiKey || null
     };
   }
@@ -108,15 +109,7 @@ export class CustomAPIAdapter {
    * @returns {string} - Default model name
    */
   static _getDefaultModel(provider) {
-    const defaultModels = {
-      'ollama': 'gemma3:270m',
-      'openai': 'gpt-4.1-mini',
-      'open-router': 'google/gemini-2.5-flash',
-      'groq': 'openai/gpt-oss-120b',
-      'google-gemini': 'gemini-2.5-flash',
-      'anthropic': 'claude-sonnet-4-20250514'
-    };
-    return defaultModels[provider] || 'default';
+    return BYOK_PROVIDERS[normalizeProviderId(provider)]?.defaultModel || 'default';
   }
   
   /**
@@ -156,6 +149,7 @@ export class CustomAPIAdapter {
     
     const response = await this._sendRequest(messages, config, false);
     const data = await response.json();
+    this._assertComplete(data);
     
     // Handle different response formats
     const content = this._extractContentFromNonStreamingResponse(data, config.provider);
@@ -219,54 +213,33 @@ export class CustomAPIAdapter {
           }
         };
         
-      case 'openai':
-      case 'open-router':
-      case 'groq':
-        return {
-          messages: messages,
-          model: config.model,
-          temperature: 0.7,
-          stream: streaming
-        };
-        
       case 'google-gemini':
-        if (String(config.endpoint || '').includes('/openai/')) {
-          return {
-            messages: messages,
-            model: config.model,
-            temperature: 0.7,
-            stream: streaming
-          };
-        }
+        if (String(config.endpoint || '').includes('/openai/')) break;
         return {
           contents: conversation.map(message => ({
             role: message.role === 'assistant' ? 'model' : 'user',
             parts: [{ text: message.content }],
           })),
-          ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-          generationConfig: {
-            temperature: 0.7
-          }
+          ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {})
         };
         
       case 'anthropic':
         return {
           model: config.model,
-          max_tokens: 1000,
+          ...byokOutputFields(config.provider, config.model, MAX_OUTPUT_TOKENS),
           messages: conversation,
           ...(system ? { system } : {}),
           stream: streaming
         };
-        
-      default:
-        // Default to OpenAI format
-        return {
-          messages: messages,
-          model: config.model,
-          temperature: 0.7,
-          stream: streaming
-        };
     }
+    // Every other service takes the OpenAI format. Current models reject or
+    // ignore a custom temperature, so none is sent.
+    return {
+      messages: messages,
+      model: config.model,
+      ...byokOutputFields(config.provider, config.model),
+      stream: streaming
+    };
   }
   
   /**
@@ -297,7 +270,7 @@ export class CustomAPIAdapter {
 
     if (config.provider === 'google-gemini' && !cleanEndpoint.includes('/openai/')) {
       // Native Gemini endpoint: never put API key in the URL query string; use x-goog-api-key header instead.
-      const model = config.model || 'gemini-2.5-flash';
+      const model = config.model || BYOK_PROVIDERS['google-gemini'].defaultModel;
       const baseUrl = cleanEndpoint.replace(/\/$/, '');
       return `${baseUrl}/models/${model}:${streaming ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
     }
@@ -361,30 +334,36 @@ export class CustomAPIAdapter {
       buffer = lines.pop() || '';
       
       for (const line of lines) {
-        if (line.startsWith('data: ')) {
-          const data = line.slice(6);
-          if (data === '[DONE]') return;
-          
-          try {
-            const parsed = JSON.parse(data);
-            const content = this._extractContentFromStreamingResponse(parsed, provider);
-            if (content) yield content;
-          } catch (e) {
-            console.error('[CUSTOM_API] Failed to parse streaming JSON:', e);
-          }
-        } else if (provider === 'ollama' && line.trim()) {
-          // Ollama sends JSON objects directly without 'data: ' prefix
-          try {
-            const parsed = JSON.parse(line);
-            const content = this._extractContentFromStreamingResponse(parsed, provider);
-            if (content) yield content;
-            if (parsed.done) return;
-          } catch (e) {
-            console.error('[CUSTOM_API] Failed to parse Ollama JSON:', e);
-          }
+        const isEvent = line.startsWith('data: ');
+        // Ollama sends JSON objects directly without 'data: ' prefix
+        if (!isEvent && !(provider === 'ollama' && line.trim())) continue;
+        const data = isEvent ? line.slice(6) : line;
+        if (data === '[DONE]') return;
+
+        let parsed;
+        try {
+          parsed = JSON.parse(data);
+        } catch (e) {
+          console.error('[CUSTOM_API] Failed to parse streaming JSON:', e);
+          continue;
         }
+        if (!parsed) continue;
+        const content = this._extractContentFromStreamingResponse(parsed, provider);
+        if (content) yield content;
+        this._assertComplete(parsed);
+        if (!isEvent && parsed.done) return;
       }
     }
+  }
+  
+  // A cut-off or declined answer is not a finished one, as on the shared service.
+  static _assertComplete(parsed) {
+    const reason = parsed.choices?.[0]?.finish_reason ?? parsed.candidates?.[0]?.finishReason
+      ?? parsed.delta?.stop_reason ?? parsed.stop_reason ?? parsed.done_reason;
+    if (!['length', 'MAX_TOKENS', 'max_tokens', 'content_filter', 'refusal'].includes(reason)) return;
+    const error = new Error('Your AI provider stopped before the answer was complete. Please try again.');
+    error.incomplete = true;
+    throw error;
   }
   
   /**
@@ -437,7 +416,8 @@ export class CustomAPIAdapter {
         return data.choices?.[0]?.message?.content ?? data.candidates?.[0]?.content?.parts?.[0]?.text;
         
       case 'anthropic':
-        return data.content?.[0]?.text;
+        // A thinking block can come before the text.
+        return data.content?.find(block => block.type === 'text')?.text;
         
       default:
         return data.choices?.[0]?.message?.content || 

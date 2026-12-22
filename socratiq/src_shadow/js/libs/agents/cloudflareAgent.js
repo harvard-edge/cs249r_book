@@ -200,6 +200,7 @@ async function tryMultipleProvidersSingle(
         return fullResponse;
       }
     } catch (error) {
+      if (error.incomplete) throw error;
       throw new Error('Your custom API request failed. Check its endpoint, model, and credentials, or disable the custom API to use the shared service.');
     }
     throw new Error('Your custom API returned no answer. Check its settings, or disable the custom API to use the shared service.');
@@ -253,6 +254,7 @@ async function* tryMultipleProvidersStream(
         return; // Success with custom API
       }
     } catch (error) {
+      if (error.incomplete) throw error;
       throw new Error('Your custom API request failed. Check its endpoint, model, and credentials, or disable the custom API to use the shared service.');
     }
     throw new Error('Your custom API returned no answer. Check its settings, or disable the custom API to use the shared service.');

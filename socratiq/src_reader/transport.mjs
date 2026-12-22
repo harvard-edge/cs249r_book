@@ -538,7 +538,8 @@ export function createExplanationRequest({
       if (gapAfterText) throw gapError();
 
       if (controller.signal.aborted) throw abortError(controller.signal, timedOut, cancelledByCaller);
-      if (!sawContent) {
+      // Thinking can use up a personal model's output limit before any text arrives.
+      if (!sawContent && !(usingByok && finishReason === 'length')) {
         throw new Error(malformedEvents
           ? (usingByok ? 'The custom AI provider returned an unreadable stream.' : 'The explanation service returned an unreadable stream.')
           : 'The explanation service returned no answer. Please try again.');

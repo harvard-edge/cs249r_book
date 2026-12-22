@@ -1,7 +1,7 @@
 import {bookVolume} from '../../../../src_shared/volume.mjs';
 import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../src_shared/preferences.js';
 import { formatChapterTaxonomyPrompt } from '../../../../src_shared/taxonomy-map.js';
-import { BYOK_PROVIDERS, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, completeOpenRouterPKCE, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
+import { BYOK_PROVIDERS, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, completeOpenRouterPKCE, currentModelName, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
 import {  showPopover } from "../../libs/utils/utils";
 import { DropdownHandler } from './dropdown-handler.js';
 import { enableTooltip } from '../tooltip/tooltip.js';
@@ -335,6 +335,7 @@ export class SettingsManager {
               this.settings.customAPI[key] = value;
             }
           }
+          this.settings.customAPI.model = currentModelName(this.settings.customAPI.model);
         }
       }
     } catch (error) {
@@ -708,41 +709,11 @@ export class SettingsManager {
 
   // Handle provider change and auto-fill endpoint and model
   handleProviderChange(provider, modelInput, endpointInput) {
-    const providerDefaults = {
-      'google-gemini': {
-        endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-        model: 'gemini-2.5-flash'
-      },
-      'ollama': {
-        endpoint: 'http://localhost:11434/api/generate',
-        model: 'gemma3:270m'
-      },
-      'openai': {
-        endpoint: 'https://api.openai.com/v1/chat/completions',
-        model: 'gpt-4.1-mini'
-      },
-      'open-router': {
-        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-        model: 'google/gemini-2.5-flash'
-      },
-      'groq': {
-        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-        model: 'openai/gpt-oss-120b'
-      },
-      'anthropic': {
-        endpoint: 'https://api.anthropic.com/v1/messages',
-        model: 'claude-sonnet-4-20250514'
-      }
-    };
-
-    if (provider && providerDefaults[provider]) {
-      const defaults = providerDefaults[provider];
-      
-      // Always auto-fill when provider changes
-      endpointInput.value = defaults.endpoint;
-      modelInput.value = defaults.model;
-      
-      console.log(`[AUTO_FILL] Provider changed to ${provider}:`, defaults);
+    const defaults = BYOK_PROVIDERS[normalizeProviderId(provider)];
+    if (defaults) {
+      // Always auto-fill when provider changes. Study Tools speaks Ollama's native API.
+      endpointInput.value = provider === 'ollama' ? 'http://localhost:11434/api/generate' : defaults.endpoint;
+      modelInput.value = defaults.defaultModel;
     } else if (provider === '') {
       // Clear fields when no provider is selected
       endpointInput.value = '';

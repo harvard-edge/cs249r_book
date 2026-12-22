@@ -48,6 +48,39 @@ test('constructed legacy settings and import corruption preserve stored data', {
     assert.equal(settings.at(-1).slider, 3);
     assert.equal(settings.at(-1).checkboxes['show-answers'], true);
     assert.equal(settings.at(-1).legacyField, 'keep');
+    const personalModel = await page.evaluate(async () => {
+      const { SettingsManager } = await import('/js/components/settings/settings.js');
+      const { htmlContent } = await import('/indexHtml.js');
+      localStorage.setItem('userSettings', JSON.stringify({ customAPI: { enabled: true, provider: 'anthropic', endpoint: 'https://api.anthropic.com/v1/messages', model: 'claude-sonnet-4-20250514', apiKey: '', saveLocally: false } }));
+      const host = document.createElement('div');
+      const root = host.attachShadow({ mode: 'open' });
+      root.innerHTML = htmlContent;
+      document.body.append(host);
+      const manager = new SettingsManager(root);
+      manager.init();
+      const model = root.querySelector('#api-model');
+      const endpoint = root.querySelector('#api-endpoint');
+      const result = { saved: model.value, placeholder: model.placeholder, defaults: {} };
+      for (const { value } of root.querySelector('#ai-provider').options) {
+        manager.handleProviderChange(value, model, endpoint);
+        result.defaults[value] = [model.value, endpoint.value];
+      }
+      host.remove();
+      return result;
+    });
+    assert.deepEqual(personalModel, {
+      saved: 'claude-sonnet-5-6',
+      placeholder: 'Model name (e.g., gemini-3.5-flash-lite, claude-sonnet-5-6)',
+      defaults: {
+        '': ['', ''],
+        'google-gemini': ['gemini-3.5-flash-lite', 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'],
+        anthropic: ['claude-sonnet-5-6', 'https://api.anthropic.com/v1/messages'],
+        'open-router': ['google/gemini-3.5-flash-lite', 'https://openrouter.ai/api/v1/chat/completions'],
+        openai: ['gpt-6-luna', 'https://api.openai.com/v1/chat/completions'],
+        groq: ['openai/gpt-oss-120b', 'https://api.groq.com/openai/v1/chat/completions'],
+        ollama: ['gemma3:270m', 'http://localhost:11434/api/generate'],
+      },
+    });
     const imports = await page.evaluate(async () => {
       const { SpacedRepetitionIndexDBHandler } = await import('/js/components/spaced_repetition/handlers/spaced-repetition-indexdb.js');
       const { getDBInstance } = await import('/js/libs/utils/indexDb.js');

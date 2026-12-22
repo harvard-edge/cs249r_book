@@ -18,6 +18,12 @@ The preview notes below run from newest to oldest. Where they differ, the newer
 note describes 0.4.0. Reports, plans and profiles now cover one volume at a
 time, which replaces the all-books report and shared plan of preview build 1.4.0.
 
+### Personal AI models
+
+- Offer current models for personal keys: Gemini 3.5 Flash-Lite and 3.8 Flash, Claude Sonnet 5.6 and Haiku 5.5, GPT-6 Luna, and gpt-oss on Groq. The earlier built-in names have been retired or will be soon.
+- Move a saved setting that names a retired built-in model to its replacement. Any other model name you typed stays as it is, and your key stays where you saved it.
+- Ask the built-in Gemini, Claude and GPT models for little or no thinking and allow extra output for it, so answers are less likely to be cut short. Study Tools now reports a cut-off answer from a personal provider instead of treating it as complete.
+
 ### Preview build 1.5.0
 
 - Track one volume at a time. See a chapter checklist, first recorded completion dates, practice counts and the next assignment.

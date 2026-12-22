@@ -11,11 +11,13 @@ export const BYOK_PROVIDERS = Object.freeze({
     label: 'OpenRouter (1-Click SSO — Gemini, Claude, GPT)',
     shortLabel: 'OpenRouter',
     endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-    defaultModel: 'google/gemini-2.5-flash',
+    defaultModel: 'google/gemini-3.5-flash-lite',
     presetModels: Object.freeze([
-      'google/gemini-2.5-flash',
-      'anthropic/claude-sonnet-4',
-      'openai/gpt-4.1-mini',
+      'google/gemini-3.5-flash-lite',
+      'google/gemini-3.8-flash',
+      'anthropic/claude-sonnet-5.6',
+      'anthropic/claude-haiku-5.5',
+      'openai/gpt-6-luna',
     ]),
     authUrl: 'https://openrouter.ai/auth',
     tokenUrl: 'https://openrouter.ai/api/v1/auth/keys',
@@ -27,8 +29,8 @@ export const BYOK_PROVIDERS = Object.freeze({
     label: 'Google Gemini (Direct API Key)',
     shortLabel: 'Google Gemini',
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-    defaultModel: 'gemini-2.5-flash',
-    presetModels: Object.freeze(['gemini-2.5-flash', 'gemini-2.5-pro']),
+    defaultModel: 'gemini-3.5-flash-lite',
+    presetModels: Object.freeze(['gemini-3.5-flash-lite', 'gemini-3.8-flash']),
     portalUrl: 'https://aistudio.google.com/app/apikey',
     portalLabel: 'Get free Gemini key ↗',
   }),
@@ -37,8 +39,8 @@ export const BYOK_PROVIDERS = Object.freeze({
     label: 'Anthropic Claude (Direct API Key)',
     shortLabel: 'Anthropic Claude',
     endpoint: 'https://api.anthropic.com/v1/messages',
-    defaultModel: 'claude-sonnet-4-20250514',
-    presetModels: Object.freeze(['claude-sonnet-4-20250514', 'claude-3-5-haiku-latest']),
+    defaultModel: 'claude-sonnet-5-6',
+    presetModels: Object.freeze(['claude-sonnet-5-6', 'claude-haiku-5-5']),
     portalUrl: 'https://console.anthropic.com/settings/keys',
     portalLabel: 'Get Claude key ↗',
   }),
@@ -47,8 +49,8 @@ export const BYOK_PROVIDERS = Object.freeze({
     label: 'OpenAI (Direct API Key)',
     shortLabel: 'OpenAI',
     endpoint: 'https://api.openai.com/v1/chat/completions',
-    defaultModel: 'gpt-4.1-mini',
-    presetModels: Object.freeze(['gpt-4.1-mini', 'gpt-4.1']),
+    defaultModel: 'gpt-6-luna',
+    presetModels: Object.freeze(['gpt-6-luna']),
     portalUrl: 'https://platform.openai.com/api-keys',
     portalLabel: 'Get OpenAI key ↗',
   }),
@@ -58,7 +60,7 @@ export const BYOK_PROVIDERS = Object.freeze({
     shortLabel: 'Groq',
     endpoint: 'https://api.groq.com/openai/v1/chat/completions',
     defaultModel: 'openai/gpt-oss-120b',
-    presetModels: Object.freeze(['openai/gpt-oss-120b', 'llama-3.3-70b-versatile']),
+    presetModels: Object.freeze(['openai/gpt-oss-120b', 'openai/gpt-oss-20b']),
     portalUrl: 'https://console.groq.com/keys',
     portalLabel: 'Get Groq key ↗',
   }),
@@ -73,6 +75,68 @@ export const BYOK_PROVIDERS = Object.freeze({
     portalLabel: '',
   }),
 });
+
+// Names that earlier SocratiQ builds filled in and that providers have retired
+// or scheduled for shutdown. Any other saved name is the reader's own choice.
+const RETIRED_MODELS = new Map([
+  ['gemini-2.5-flash', 'gemini-3.5-flash-lite'],
+  ['gemini-2.5-pro', 'gemini-3.8-flash'],
+  ['claude-sonnet-4-20250514', 'claude-sonnet-5-6'],
+  ['claude-3-sonnet-20240229', 'claude-sonnet-5-6'],
+  ['claude-3-5-haiku-latest', 'claude-haiku-5-5'],
+  ['gpt-4.1', 'gpt-6-luna'],
+  ['gpt-4.1-mini', 'gpt-6-luna'],
+  ['gpt-3.5-turbo', 'gpt-6-luna'],
+  ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
+  ['llama-3.1-8b-instant', 'openai/gpt-oss-20b'],
+  ['google/gemini-2.5-flash', 'google/gemini-3.5-flash-lite'],
+  ['anthropic/claude-sonnet-4', 'anthropic/claude-sonnet-5.6'],
+  ['openai/gpt-4.1-mini', 'openai/gpt-6-luna'],
+  ['meta-llama/llama-4-scout:free', 'google/gemini-3.5-flash-lite'],
+]);
+
+export function currentModelName(model) {
+  return RETIRED_MODELS.get(model) ?? model;
+}
+
+// The lowest effort level each built-in model accepts. Models a reader types are not
+// listed because a provider rejects an effort level its model does not support.
+const LEAST_EFFORT = new Map([
+  ['gemini-3.5-flash-lite', 'minimal'],
+  ['gemini-3.8-flash', 'low'],
+  ['claude-sonnet-5-6', 'low'],
+  ['claude-haiku-5-5', 'low'],
+  ['gpt-6-luna', 'none'],
+  ['google/gemini-3.5-flash-lite', 'minimal'],
+  ['google/gemini-3.8-flash', 'low'],
+  ['anthropic/claude-sonnet-5.6', 'low'],
+  ['anthropic/claude-haiku-5.5', 'low'],
+  ['openai/gpt-6-luna', 'none'],
+]);
+
+// Thinking counts toward the output limit, so it gets its own room on top of the answer's.
+const THINKING_TOKENS = 4096;
+
+/**
+ * Output limit and effort fields for a chat request. Omit maxTokens to leave the
+ * provider's own limit in place. Anthropic has none, so it always needs a value.
+ */
+export function byokOutputFields(provider, model, maxTokens) {
+  const id = normalizeProviderId(provider);
+  const effort = LEAST_EFFORT.get(model);
+  if (id === 'anthropic') {
+    return {
+      max_tokens: maxTokens + THINKING_TOKENS,
+      ...(effort ? { output_config: { effort } } : {}),
+    };
+  }
+  // OpenAI's reasoning models reject the older max_tokens name.
+  const limitField = id === 'openai' ? 'max_completion_tokens' : 'max_tokens';
+  return {
+    ...(maxTokens ? { [limitField]: maxTokens + (effort ? THINKING_TOKENS : 0) } : {}),
+    ...(effort ? { reasoning_effort: effort } : {}),
+  };
+}
 
 const ALLOWED_HTTPS_KEY_HOSTS = new Set([
   'openrouter.ai',
@@ -226,7 +290,7 @@ export function normalizeByokConfig(raw = {}) {
   const provider = normalizeProviderId(raw.provider) || 'google-gemini';
   const spec = BYOK_PROVIDERS[provider] || BYOK_PROVIDERS['google-gemini'];
   const model = typeof raw.model === 'string' && raw.model.trim()
-    ? raw.model.trim().slice(0, 160)
+    ? currentModelName(raw.model.trim().slice(0, 160))
     : spec.defaultModel;
   let endpoint = typeof raw.endpoint === 'string' && raw.endpoint.trim()
     ? raw.endpoint.trim().slice(0, 500)
@@ -593,7 +657,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
       headers,
       body: JSON.stringify({
         model: normalized.model || BYOK_PROVIDERS.anthropic.defaultModel,
-        max_tokens: maxTokens,
+        ...byokOutputFields(provider, normalized.model, maxTokens),
         ...(systemText ? { system: systemText } : {}),
         messages: conversation.map(m => ({
           role: m.role === 'assistant' ? 'assistant' : 'user',
@@ -639,7 +703,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
     body: JSON.stringify({
       model: normalized.model,
       messages,
-      max_tokens: maxTokens,
+      ...byokOutputFields(provider, normalized.model, maxTokens),
       stream,
     }),
   };
@@ -663,12 +727,12 @@ export function parseByokEvent(rawData, format = 'openai') {
   }
 
   if (format === 'anthropic') {
-    if (payload.type === 'message_stop') return { done: true, finishReason: 'stop' };
+    if (payload.type === 'message_stop') return { done: true };
     if (payload.type === 'message_delta') {
       const stopReason = payload.delta?.stop_reason;
       return {
         content: '',
-        finishReason: stopReason === 'max_tokens' ? 'length' : (stopReason ? 'stop' : null),
+        finishReason: { max_tokens: 'length', refusal: 'refusal' }[stopReason] ?? (stopReason ? 'stop' : null),
       };
     }
     if (payload.type === 'content_block_delta' && typeof payload.delta?.text === 'string') {
@@ -690,11 +754,11 @@ export function parseByokEvent(rawData, format = 'openai') {
 
   const choice = payload?.choices?.[0];
   if (!choice) return { content: '', finishReason: null };
-  const content = choice.delta?.content;
-  if (content !== undefined && typeof content !== 'string') {
+  const content = choice.delta?.content ?? '';
+  if (typeof content !== 'string') {
     throw new Error('The custom AI provider returned an unexpected response.');
   }
   const rawFinish = choice.finish_reason ?? null;
   const finishReason = rawFinish === 'end_turn' || rawFinish === 'STOP' ? 'stop' : rawFinish;
-  return { content: content ?? '', finishReason };
+  return { content, finishReason };
 }

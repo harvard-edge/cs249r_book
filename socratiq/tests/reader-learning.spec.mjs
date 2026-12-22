@@ -223,8 +223,17 @@ test('Focused Reader footer displays Free shared model status and connects/disco
   await expect(byokBox).toBeVisible();
   await expect(byokBox.locator('.reader-byok-sso')).toContainText('Sign in with OpenRouter');
 
+  await expect(byokBox.locator('.reader-byok-model')).toHaveValue('gemini-3.5-flash-lite');
+  await expect(byokBox.locator('.reader-byok-provider option')).toHaveText([
+    'Google Gemini (gemini-3.5-flash-lite)',
+    'Anthropic Claude (claude-sonnet-5-6)',
+    'OpenRouter (Gemini / Claude / GPT)',
+    'OpenAI (gpt-6-luna)',
+    'Groq (openai/gpt-oss-120b)',
+    'Local Ollama (gemma3:270m)',
+  ]);
   await byokBox.locator('.reader-byok-provider').selectOption('anthropic');
-  await expect(byokBox.locator('.reader-byok-model')).toHaveValue('claude-sonnet-4-20250514');
+  await expect(byokBox.locator('.reader-byok-model')).toHaveValue('claude-sonnet-5-6');
   await byokBox.locator('.reader-byok-key').fill('sk-ant-constructed-session-only-key');
   await byokBox.getByRole('button', {name: 'Connect model', exact: true}).click();
 
