@@ -350,8 +350,9 @@ Committed `.bib` files go through pre-commit in this order:
 1. **`bib-apply-mechanical`** — `./binder/binder bib mechanical --pre-commit` on staged `.bib` only
 2. **`bibtex-tidy`** — layout
 3. **`./binder/binder check bib`** — curated bibliography gate:
-   `hygiene` for new hard BibTeX errors, `style` for new warning/info
-   metadata debt, and `integrity` for volume-scoped citation resolution.
+   `hygiene` for missing fields, `style` for how fields are written,
+   `key-year` and `duplicate-keys` for keys, and `integrity` for citations
+   without an entry.
    Baselines: `books/config/binder/baselines/bib_lint_baseline.json` and
    `books/config/binder/baselines/bib_lint_style_baseline.json`.
 

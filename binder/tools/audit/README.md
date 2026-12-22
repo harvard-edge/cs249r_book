@@ -56,9 +56,8 @@ binder/tools/audit/
 ├── topic_checks.py                — runs checks from `binder/topics/` as scan categories
 ├── fmt/                           — inline {python} fmt / precision audit suite (see fmt/README.md)
 ├── math_render/                   — rendered HTML/PDF math-leak audits (see math_render/README.md)
-└── checks/                        — editorial, notation, and citation check modules
-    ├── notation_consistency.py    — canonical notation consistency
-    └── source_citations.py        — source citation patterns
+└── checks/                        — notation check module
+    └── notation_consistency.py    — canonical notation consistency
 ```
 
 Book-owned editorial rules (`abbreviations.yaml`, `concept_terms.yaml`, `heading_rules.yaml`) and accept-lists (`accepted_fps.json`, `accepted_fps_notation.json`) live under [`books/config/binder/`](../../../books/config/binder/README.md).

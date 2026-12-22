@@ -16,7 +16,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 |-------|----------|--------|
 | **Router + inline checks** | `binder/cli/commands/validate.py` | Registers all check groups and scopes (`default=True` curated gates + `default=False` opt-in scopes; run `./binder/binder check` for the live inventory) |
 | **Batched pre-commit runner** | `binder/cli/commands/_precommit_runner.py` | `SCOPE_SPECS`, `Locality` tiers, `CorpusCache`, and `StagedPartition` escalation powering `book-check-all` |
-| **Extracted check modules** | `binder/cli/checks/*.py` | Standalone native modules, including `_epub_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, and `reference_check.py`, plus the four extracted `*_checks.py` domain suites (which currently still take `vc` (`ValidateCommand`), with migration to a narrow `CheckContext` tracked in [`ARCHITECTURE.md`](../docs/ARCHITECTURE.md#next-architectural-milestone)) |
+| **Extracted check modules** | `binder/cli/checks/*.py` | Standalone native modules, including `_epub_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, and `reference_check.py`, plus the three `*_checks.py` domain suites (which currently still take `vc` (`ValidateCommand`), with migration to a narrow `CheckContext` tracked in [`ARCHITECTURE.md`](../docs/ARCHITECTURE.md#next-architectural-milestone)) |
 | **PDF layout helpers** | `binder/cli/layout/*.py` | Extracted PDF source mapping (`source_map.py`) and table-audit/contact-sheet helpers (`table_audit.py`) |
 | **Compiler check catalog** | `binder/cli/data/` | `check_catalog.yaml` (covers all 28 Binder check groups and error codes; book-owned editorial rules and baselines live in [`books/config/binder/`](../../books/config/binder/README.md)) |
 | **Core primitives** | `binder/cli/core/*.py` | Native CLI primitives (`config.py`, `project_config.py`, `discovery.py`, `errors.py`, `bib_gateway.py`, `bib_mechanical.py`, `bib_parser.py`, `bib_sync_preserve.py`, `artifacts.py`, `parallel.py`, `workspace.py`, etc.) |
@@ -30,7 +30,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 - `cli --scope binder-canonical` → `binder/cli/checks/binder_canonical.py`
 - `cli --scope boundary` → `binder/cli/checks/binder_boundary.py`
 - `code --scope lego-dead-code` → `binder/cli/checks/lego_dead_code.py`
-- `bib --scope hygiene|style` → `binder/cli/checks/bib_lint.py`
+- `bib` and `sources` (all scopes) → `binder/topics/bib/`, one file per check
 - `prose`, `punctuation`, and `spelling` (all scopes) → `binder/topics/prose/`, one file per check
 - `tables` and `listings` (all scopes) → `binder/topics/tables/`, one file per check
 - `numbers`, `math`, and `units` (except `render-audit` and `physics`) → `binder/topics/math/`, one file per check
@@ -80,12 +80,13 @@ BINDER_NO_CACHE=1 ./binder/binder check code   # bypass per-file cache in code:e
 
 ### Bibliography Checks
 
-Bibliography publication gates live under `./binder/binder check bib`:
+`./binder/binder check bib` checks the bibliography (`binder/topics/bib/README.md` lists every rule):
 
-- `hygiene`: §5 BibTeX schema and MIT Press field hygiene.
-- `style`: baseline-ratcheted metadata warnings/info (title case, initials-only authors, missing journal volumes, acronym-only venues, non-canonical publishers).
-- `integrity`: every book citation resolves in the bibliography used for that volume; cross-volume leaks fail even if the key exists elsewhere.
-- Opt-in cleanup scopes: `orphans` (unused entries), `key-content` (citekey author/year drift), `links`, and `verify`.
+- `hygiene`: required fields and full author lists.
+- `style`: titles, author names, venues, and publishers.
+- `integrity`: every citation has an entry in `books/references.bib`, which all four volumes share.
+- `key-year` and `duplicate-keys`: the year in a key is right, and no key is used twice.
+- Opt-in: `orphans` (uncited entries), `key-content` (the name in a key), `links`, and `verify`.
 
 `hygiene` and `style` use reviewed baselines (`books/config/binder/baselines/bib_lint_baseline.json` and `books/config/binder/baselines/bib_lint_style_baseline.json`) so documented legacy debt does not block commits while new regressions fail.
 

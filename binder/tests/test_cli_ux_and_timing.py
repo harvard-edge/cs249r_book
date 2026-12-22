@@ -249,67 +249,14 @@ def test_bib_hygiene_and_style_share_parse_bib_within_one_run(tmp_path, capsys):
     config = SimpleNamespace(root_dir=tmp_path, book_dir=tmp_path)
     cmd = ValidateCommand(config, None)
 
-    from binder.cli.checks import bib_lint
+    from binder.topics.bib import entries
 
-    with patch.object(bib_lint, "parse_bib", wraps=bib_lint.parse_bib) as spy_parse:
+    entries._parsed.cache_clear()
+
+    with patch.object(entries, "parse_bib", wraps=entries.parse_bib) as spy_parse:
         ok = cmd.run(["bib", "--scope", "hygiene", "--scope", "style", "--path", str(bib), "--json"])
         assert ok is True
         assert spy_parse.call_count == 1
-
-    # Next run starts with a cleared cache and parses fresh content.
-    capsys.readouterr()
-    with patch.object(bib_lint, "parse_bib", wraps=bib_lint.parse_bib) as spy_parse_2:
-        ok2 = cmd.run(["bib", "--scope", "hygiene", "--path", str(bib), "--json"])
-        assert ok2 is True
-        assert spy_parse_2.call_count == 1
-
-
-def test_case_study_sources_skips_vol1_edits_when_files_passed(tmp_path):
-    (tmp_path / "books" / "vol1" / "01_intro").mkdir(parents=True)
-    (tmp_path / "books" / "vol4" / "01_phys").mkdir(parents=True)
-    (tmp_path / "books" / "references.bib").write_text(
-        "@article{known2024,\n  title = {Known},\n}\n", encoding="utf-8"
-    )
-    vol1_qmd = tmp_path / "books" / "vol1" / "01_intro" / "01_intro.qmd"
-    vol1_qmd.write_text("# Vol 1\n", encoding="utf-8")
-    vol4_qmd = tmp_path / "books" / "vol4" / "01_phys" / "01_phys.qmd"
-    vol4_qmd.write_text(
-        '::: {.callout-case-study title="Uncited"}\nNo citation here.\n:::\n',
-        encoding="utf-8",
-    )
-
-    config = SimpleNamespace(root_dir=tmp_path, book_dir=tmp_path / "books")
-    cmd = ValidateCommand(config, None)
-
-    # Editing only a Vol 1 file skips Vol 4 case-study scanning.
-    ns_vol1 = SimpleNamespace(files=[str(vol1_qmd)])
-    res_vol1 = cmd._run_case_study_sources(tmp_path / "books", ns_vol1)
-    assert res_vol1.passed is True
-    assert res_vol1.files_checked == 0
-
-    # Passing the Vol 4 file directly catches the uncited case study.
-    ns_vol4 = SimpleNamespace(files=[str(vol4_qmd)])
-    res_vol4 = cmd._run_case_study_sources(tmp_path / "books", ns_vol4)
-    assert res_vol4.passed is False
-    assert any(i.code == "no-citation" for i in res_vol4.issues)
-
-
-def test_the_case_study_check_covers_every_war_story_in_the_book():
-    """The boxes were renamed once and the check went on passing without reading any."""
-    from binder.cli.checks.case_study_provenance import REPO, collect
-
-    chapters = (REPO / "books").glob("vol[1-4]/**/*.qmd")
-    boxes = sum(page.read_text(encoding="utf-8").count(".callout-war-story") for page in chapters)
-    checked, _ = collect()
-    assert checked == boxes > 0
-
-
-def test_web_requests_for_the_bibliography_name_no_person():
-    from binder.cli.checks import bib_checks
-
-    source = Path(bib_checks.__file__).read_text(encoding="utf-8")
-    assert "@" not in bib_checks._USER_AGENT
-    assert "mailto:" not in source
 
 
 def test_figure_print_scale_filters_out_chapters_without_fig_divs(tmp_path):

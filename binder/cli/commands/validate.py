@@ -69,6 +69,7 @@ from binder.cli.core.validation_types import (
     _is_escaped as _is_escaped,
 )
 from binder.topics.check import Check, run_check
+from binder.topics.bib import verify
 from binder.topics.math import attr_leaks
 from binder.topics.refs import cross_refs, duplicates, labels, orphans
 from binder.topics.registry import checks_in_group
@@ -247,34 +248,7 @@ class ValidateCommand:
             Scope("unnumbered-target", "_run_unnumbered_sec_targets",
                   note="@sec- refs to a section of an .unnumbered page render as ?@sec in the PDF; name the page in words instead"),
         ],
-        "bib": [
-            Scope("hygiene", "_run_bib_hygiene"),
-            Scope("style", "_run_bib_style",
-                  note="baseline-ratcheted metadata style: title case, author initials, venues, publishers"),
-            Scope("integrity", "_run_bib_integrity",
-                  note="volume-scoped citation resolution: no missing keys or cross-volume leaks"),
-            Scope("orphans", "_run_bib_orphans", default=False,
-                  note="unused entries in volume BibTeX files; opt-in because current bibs retain legacy/canonical background"),
-            # key-content fails on dev (legacy keys grandfathered).
-            # Was never wired to pre-commit; default=False preserves status quo.
-            Scope("key-content", "_run_bib_key_content", default=False),
-            # key-year: ERRORS-ONLY subset of key-content (key year vs entry year,
-            # >1yr gap = silent citation corruption). Gated at pre-commit; the
-            # surname WARNINGS (intentional project-name keys) stay opt-in above.
-            Scope("key-year", "_run_bib_key_year",
-                  note="key year must match entry year (errors-only; pre-commit gate)"),
-            # duplicate-keys: two entries sharing a citekey -> ambiguous citation.
-            Scope("duplicate-keys", "_run_bib_duplicate_keys",
-                  note="every citekey must be unique across the bibliography"),
-            # links: every doi/url field must resolve (MIT Press "confirm all
-            # URLs"). Network-bound -> opt-in, not a pre-commit gate.
-            Scope("links", "_run_bib_links", default=False,
-                  note="DOI/URL liveness: every locator resolves (network; opt-in)"),
-            # verify: cryptographic ledger & primary database verification.
-            # Network-bound and opt-in.
-            Scope("verify", "_run_bib_verify", default=False,
-                  note="cryptographic ledger & primary database verification (opt-in)"),
-        ],
+        "bib": _topic_scopes("bib"),
         "footnotes": _topic_scopes("footnotes"),
         "figures": [
             *_topic_scopes("figures"),
@@ -464,16 +438,7 @@ class ValidateCommand:
             Scope("pins", "_run_registry_pins",
                   note="hand-typed numbers in quizzes/alt text/tex still match their source (2026-12-17)"),
         ],
-        "sources": [
-            Scope("citations", "_run_sources"),
-            # Case studies must cite a source that resolves in their volume
-            # bibliography. Errors block; the missing-Provenance warning is
-            # opt-in so it never blocks, matching the original script.
-            Scope("case-studies", "_run_case_study_sources",
-                  note="case studies cite a source that resolves"),
-            Scope("case-study-provenance", "_run_case_study_provenance_lines", default=False,
-                  note="warning: a case study has no Provenance line"),
-        ],
+        "sources": _topic_scopes("sources"),
         "references": [
             # Hits external academic DBs (slow, network-dependent).
             # Manual / CI-only by design.
@@ -491,8 +456,6 @@ class ValidateCommand:
         self.chapter_discovery = chapter_discovery
         self._qmd_files_cache: Optional[Dict[Path, List[Path]]] = None
         self._text_cache: Optional[Dict[Path, str]] = None
-        self._bib_lint_cache: Optional[Dict[Path, Tuple[Optional[List[Tuple[Any, List[Any]]]], Optional[str]]]] = None
-        self._bib_scopes_cache: Optional[List[ValidateCommand._BibScope]] = None
         self._batch_qmd_files: Optional[List[Path]] = None
         self._target_files: Optional[List[Path]] = None
         self._corpus_cache: Optional[Any] = None
@@ -503,16 +466,12 @@ class ValidateCommand:
         if active:
             self._qmd_files_cache = {}
             self._text_cache = {}
-            self._bib_lint_cache = {}
-            self._bib_scopes_cache = None
             self._batch_qmd_files = None
             self._target_files = None
             self._concept_maps_validate_taxonomy = True
         else:
             self._qmd_files_cache = None
             self._text_cache = None
-            self._bib_lint_cache = None
-            self._bib_scopes_cache = None
             self._batch_qmd_files = None
             self._target_files = None
             self._corpus_cache = None
@@ -661,8 +620,6 @@ class ValidateCommand:
         except SystemExit:
             # argparse uses SystemExit(0) for --help and non-zero for parse errors.
             return ("-h" in args) or ("--help" in args)
-
-        self._offline = getattr(ns, "offline", False)
 
         if not ns.subcommand:
             self._print_check_help()
@@ -837,12 +794,6 @@ class ValidateCommand:
             elif method_name == "_run_check_references":
                 results.append(method(root, ns))
             elif method_name in (
-                "_run_sources",
-                "_run_case_study_sources",
-                "_run_case_study_provenance_lines",
-            ):
-                results.append(method(root, ns))
-            elif method_name in (
                 "_run_figure_print_scale",
                 "_run_figure_data_provenance",
                 "_run_figure_cell_provenance",
@@ -882,6 +833,8 @@ class ValidateCommand:
             return attr_leaks.WITH_LIGHTBOX
         if check is cross_refs.CHECK and is_set("citations_in_code") != is_set("citations_in_raw"):
             return cross_refs.IN_CODE if is_set("citations_in_code") else cross_refs.IN_RAW
+        if check is verify.CHECK and is_set("offline"):
+            return verify.OFFLINE
         if check in (duplicates.CHECK, orphans.CHECK):
             kinds = [k for k in labels.KINDS.values() if is_set(f"{k.lower()}s")]
             if is_set("all_types"):
@@ -898,7 +851,11 @@ class ValidateCommand:
         # Only chapters are read leniently; bad bytes in data files are errors.
         read_text, display_path = self._read_text_cached, self._relative_file
         if check.suffix == ".qmd":
+            if root.suffix == ".bib" and root.resolve() == self._shared_bibliography().resolve():
+                root = self.config_manager.book_dir  # a bibliography stands for what cites it
             files, read_text = self._qmd_files(root), self._read_text
+        elif check.suffix == ".bib":
+            files = self._bib_files(root)
         elif check.suffix == ".html":
             repo_root = self.config_manager.root_dir
             files = self._files_with_suffix(root, ".html")
@@ -957,7 +914,7 @@ class ValidateCommand:
             "epub": "EPUB hygiene (source), smoke (built reader compat), epubcheck (built)",
             "pdf": "Built PDF cross-ref / LaTeX undefined-ref / traceback scan",
             "registry": "Constants → registry migration gates (sources, tests, appendix)",
-            "sources": "Source citation analysis and validation",
+            "sources": "Source notes in captions, and the sources of war stories",
             "references": "Bibliography vs academic DBs (hallucinator)",
             "content": "Content tree (shared/, frontmatter/ required)",
         }
@@ -1150,31 +1107,24 @@ class ValidateCommand:
         files = [root] if root.is_file() else sorted(root.rglob("*.*"))
         return [file for file in files if file.name.endswith(suffix) and file.is_file()]
 
-    def _bib_files(self, root: Path) -> List[Path]:
-        """Return the ``.bib`` file itself, those under a directory, or its scoped bibliographies.
+    def _shared_bibliography(self) -> Path:
+        """Return the bibliography that every volume cites."""
+        return Path(self.config_manager.book_dir) / "references.bib"
 
-        The scoped bibliographies are used only when a directory holds no ``.bib`` files.
+    def _bib_files(self, root: Path) -> List[Path]:
+        """Return the ``.bib`` file itself, or those under a directory.
+
+        A volume has none of its own, so it stands for the bibliography that all of them share.
         """
-        if root.is_file():
-            return [root] if root.suffix == ".bib" else []
-        bibs = sorted(root.rglob("*.bib"))
-        if bibs:
-            unique_bibs = []
-            seen_targets = set()
-            for b in bibs:
-                if "_build" in b.parts or b.name.endswith("inbox.bib") or "inbox" in b.stem:
-                    continue
-                try:
-                    resolved = b.resolve()
-                except OSError:
-                    resolved = b
-                if resolved in seen_targets:
-                    continue
-                seen_targets.add(resolved)
-                unique_bibs.append(b)
-            if unique_bibs:
-                return unique_bibs
-        return self._book_bib_files_for_root(root)
+        shared = self._shared_bibliography()
+        found = {
+            file.resolve(): file
+            for file in reversed(self._files_with_suffix(root, ".bib"))  # the first link wins
+            if "_build" not in file.parts and "inbox" not in file.stem
+        }
+        if not found and root.is_dir() and shared.is_file():
+            return [shared]
+        return sorted(found.values())
 
     def _read_text_cached(self, path: Path) -> str:
         """Read UTF-8 text from *path*, memoized for the duration of one ``run()``."""
@@ -2661,159 +2611,6 @@ class ValidateCommand:
             elapsed_ms=elapsed,
         )
 
-    # ------------------------------------------------------------------
-    # Source citation validation (native audit.checks.source_citations)
-    # ------------------------------------------------------------------
-
-    def _run_sources(self, root: Path, ns: Optional[argparse.Namespace] = None) -> ValidationRunResult:
-        """Validate source citation patterns via `audit.checks.source_citations`."""
-        if ns is not None and getattr(ns, "files", None):
-            file_paths: list[Path] = []
-            for raw in ns.files:
-                p = Path(raw)
-                if not p.is_absolute():
-                    p = self.config_manager.root_dir / p
-                if p.is_file():
-                    file_paths.append(p)
-            if file_paths:
-                return self._run_audit_check(
-                    root,
-                    "audit.checks.source_citations",
-                    "sources",
-                    "Source citation validation",
-                    files=file_paths,
-                )
-        return self._run_audit_check(
-            root,
-            "audit.checks.source_citations",
-            "sources",
-            "Source citation validation",
-        )
-
-    def _case_study_findings(
-        self, severity: str, ns: Optional[argparse.Namespace] = None
-    ) -> tuple:
-        """Collect case-study provenance findings of one severity as issues.
-
-        When ``ns.files`` is provided (for example from pre-commit with
-        ``pass_filenames: true``), only Vol 4 ``.qmd`` files in ``ns.files``
-        are scanned; edits limited to Vol 1–3 return immediately with zero
-        file reads.
-
-        Returns ``(files_checked, issues)``.
-        """
-        from binder.cli.checks import case_study_provenance
-
-        repo = self.config_manager.root_dir
-        raw_files = getattr(ns, "files", None) if ns is not None else None
-        if raw_files:
-            books_dir = repo / "books" if (repo / "books").is_dir() else repo
-            vol4_root = (books_dir / "vol4").resolve()
-            vol4_qmds: List[Path] = []
-            for raw in raw_files:
-                p = Path(raw)
-                if not p.is_absolute():
-                    p = repo / p
-                p = p.resolve()
-                if p.is_file() and p.suffix == ".qmd" and vol4_root in p.parents:
-                    vol4_qmds.append(p)
-            if not vol4_qmds:
-                return 0, []
-
-            vol4_bib = books_dir / "references-vol4.bib"
-            bib = vol4_bib if vol4_bib.exists() else books_dir / "references.bib"
-            keys = case_study_provenance.bib_keys(bib)
-            findings = []
-            checked = 0
-            if not keys:
-                findings.append(case_study_provenance.Finding(
-                    case_study_provenance._rel(bib, repo),
-                    0,
-                    "missing-bibliography",
-                    "bibliography missing or empty",
-                    "error",
-                ))
-            else:
-                for qmd in vol4_qmds:
-                    rel = case_study_provenance._rel(qmd, repo)
-                    text = self._read_text(qmd)
-                    for line_no, body in case_study_provenance.blocks(text.split("\n")):
-                        checked += 1
-                        title = case_study_provenance.title_of(body)
-                        used = case_study_provenance.cites(body)
-                        if not used:
-                            findings.append(case_study_provenance.Finding(
-                                rel, line_no, "no-citation",
-                                f"case study {title!r} names no source. Every case study must cite "
-                                "a primary source: an investigation report, a regulatory filing, a "
-                                "peer-reviewed paper, or a first-party postmortem.",
-                                "error",
-                            ))
-                        else:
-                            for c in sorted(set(used)):
-                                if c not in keys:
-                                    findings.append(case_study_provenance.Finding(
-                                        rel, line_no, "unresolved-key",
-                                        f"case study {title!r} cites @{c}, which is not in {bib.name}.",
-                                        "error",
-                                    ))
-                        hit = case_study_provenance.AUTHORITY.search(body)
-                        if hit and not used:
-                            findings.append(case_study_provenance.Finding(
-                                rel, line_no, "unverifiable-body",
-                                f"case study {title!r} names {hit.group(0)!r} as its authority but "
-                                "cites nothing. Name the document, not the genre of document.",
-                                "error",
-                            ))
-                        if not re.search(r"\*\*Provenance:?\*\*|^Provenance:", body, re.M):
-                            findings.append(case_study_provenance.Finding(
-                                rel, line_no, "no-provenance",
-                                f"{title!r} has no Provenance line.", "warning",
-                            ))
-        else:
-            checked, findings = case_study_provenance.collect(repo=repo)
-
-        issues = [
-            ValidationIssue(
-                file=f.file,
-                line=f.line,
-                code=f.code,
-                message=f.message,
-                severity=f.severity,
-            )
-            for f in findings
-            if f.severity == severity
-        ]
-        return checked, issues
-
-    def _run_case_study_sources(
-        self, root: Path, ns: Optional[argparse.Namespace] = None
-    ) -> ValidationRunResult:
-        """sources --scope case-studies: every case study cites a source that resolves."""
-        start = time.time()
-        checked, issues = self._case_study_findings("error", ns=ns)
-        return ValidationRunResult(
-            name="case-studies",
-            description="Case studies cite a source in the volume bibliography",
-            files_checked=checked,
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
-    def _run_case_study_provenance_lines(
-        self, root: Path, ns: Optional[argparse.Namespace] = None
-    ) -> ValidationRunResult:
-        """sources --scope case-study-provenance: case studies carry a Provenance line."""
-        start = time.time()
-        checked, issues = self._case_study_findings("warning", ns=ns)
-        return ValidationRunResult(
-            name="case-study-provenance",
-            description="Case studies carry a Provenance line",
-            files_checked=checked,
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
     def _run_check_references(self, root: Path, ns: Optional[argparse.Namespace] = None) -> ValidationRunResult:
         """Validate .bib references against academic DBs (native implementation)."""
         repo_root = self.config_manager.root_dir
@@ -3083,137 +2880,6 @@ class ValidateCommand:
             files_checked=len(qmd_files), issues=issues,
             elapsed_ms=int((time.time() - t0) * 1000),
         )
-
-    @dataclass(frozen=True)
-    class _BibScope:
-        """A bibliography scope: QMD path prefixes and the ``.bib`` files serving them."""
-        name: str
-        qmd_prefixes: Tuple[str, ...]
-        bib_paths: Tuple[Path, ...]
-
-    _BIB_FENCE_RE = re.compile(r"^\s*(```|~~~)")
-    _BIB_TERMS_CACHE: Optional[Tuple[frozenset[str], frozenset[str]]] = None
-
-    def _book_bib_scope_for_qmd(self, qmd_path: Path) -> Optional[_BibScope]:
-        """Return the bibliography scope covering a QMD file in the book, or None."""
-        return _import_check_module("bib_checks").book_bib_scope_for_qmd(self, qmd_path)
-
-    def _book_bib_files_for_root(self, root: Path) -> List[Path]:
-        """Return the existing ``.bib`` files serving the QMD files under *root*."""
-        return _import_check_module("bib_checks").book_bib_files_for_root(self, root)
-
-    def _citation_occurrences_for_qmd(self, path: Path):
-        """Return citation-key occurrences in a QMD file that has a bibliography scope."""
-        return _import_check_module("bib_checks").citation_occurrences_for_qmd(self, path)
-
-    def _run_bib_integrity(self, root: Path) -> ValidationRunResult:
-        """Validate citation keys against the shared book bibliography."""
-        return _import_check_module("bib_checks").run_bib_integrity(self, root)
-
-    def _run_bib_orphans(self, root: Path) -> ValidationRunResult:
-        """Report shared BibTeX entries that no book QMD cites."""
-        return _import_check_module("bib_checks").run_bib_orphans(self, root)
-
-    def _run_bib_hygiene(self, root: Path) -> ValidationRunResult:
-        """Validate .bib files against §5 Bibliography Hygiene schema."""
-        return _import_check_module("bib_checks").run_bib_hygiene(self, root)
-
-    def _run_bib_style(self, root: Path) -> ValidationRunResult:
-        """Fail on new warning/info BibTeX metadata debt."""
-        return _import_check_module("bib_checks").run_bib_style(self, root)
-
-    @classmethod
-    def _load_bib_terms(
-        cls,
-        repo_root: Optional[Path] = None,
-        *,
-        allow_repo_fallback: bool = True,
-    ) -> Tuple[frozenset[str], frozenset[str]]:
-        """Load corporate author tokens and standards key prefixes from ``bib_terms.yaml``."""
-        return _import_check_module("bib_checks").load_bib_terms(
-            repo_root, allow_repo_fallback=allow_repo_fallback
-        )
-
-    def _bib_terms(self) -> Tuple[frozenset[str], frozenset[str]]:
-        """Return ``(corporate_author_tokens, standards_key_prefixes)`` for this project."""
-        return _import_check_module("bib_checks").bib_terms(self)
-
-    def _run_bib_key_content(self, root: Path, errors_only: bool = False) -> ValidationRunResult:
-        """Verify bib key surname/year tokens match author and year fields."""
-        return _import_check_module("bib_checks").run_bib_key_content(
-            self, root, errors_only=errors_only
-        )
-
-    def _run_bib_key_year(self, root: Path) -> ValidationRunResult:
-        """Errors-only subset of key-content: key year vs entry year (>1yr gap)."""
-        return _import_check_module("bib_checks").run_bib_key_year(self, root)
-
-    def _run_bib_duplicate_keys(self, root: Path) -> ValidationRunResult:
-        """Every citekey must be unique across the bibliography."""
-        return _import_check_module("bib_checks").run_bib_duplicate_keys(self, root)
-
-    def _run_bib_links(self, root: Path) -> ValidationRunResult:
-        """DOI/URL liveness for the shared bibliography."""
-        return _import_check_module("bib_checks").run_bib_links(self, root)
-
-    def _run_bib_verify(self, root: Path) -> ValidationRunResult:
-        """Verify BibTeX entries against the cryptographic ledger and primary databases."""
-        return _import_check_module("bib_checks").run_bib_verify(self, root)
-
-
-    # ──────────────────────────────────────────────────────────────────────
-    # Native audit-check adapters (binder/tools/audit/checks/*).
-    #
-    # Imports a check module from the audit package and calls its
-    # `check(path, text, scope, counter)` once per file. In use for
-    # figures.alt-text-style and the source checks.
-    # ──────────────────────────────────────────────────────────────────────
-
-    def _run_audit_check(
-        self,
-        root: Path,
-        module_path: str,
-        name: str,
-        description: str,
-        files: Optional[List[Path]] = None,
-    ) -> ValidationRunResult:
-        """Import an ``audit.checks.*`` module and run its ``check()`` per QMD file.
-
-        Scans ``files`` when given (pre-commit passes the changed files), else the
-        chapter QMDs under ``root``. The audit package lives at
-        ``binder/tools/audit/`` and imports itself as top-level ``audit``, so
-        ``binder/tools`` must be on sys.path.
-        """
-        mod = _import_audit_module(module_path)
-
-        t0 = time.time()
-        if files is None:
-            qmd_files = self._qmd_files(root)
-        else:
-            qmd_files = [f for f in files if f.suffix == ".qmd" and f.exists()]
-        issues: List[ValidationIssue] = []
-        counter = 0
-        for qmd in qmd_files:
-            rel = self._relative_file(qmd)
-            try:
-                text = self._read_text_cached(qmd)
-            except (OSError, UnicodeDecodeError) as exc:
-                issues.append(self._checker_error(rel, 0, name, exc))
-                continue
-            audit_issues, counter = mod.check(qmd, text, "both", counter)
-            for issue in audit_issues:
-                # needs_review → warning (a human decides); auto-fixable and
-                # protected issues → error (scripted fix).
-                issues.append(ValidationIssue(
-                    file=rel,
-                    line=issue.line,
-                    code=issue.category,
-                    message=issue.reason or issue.rule_text or issue.category,
-                    severity="warning" if getattr(issue, "needs_review", False) else "error",
-                    context=(issue.before or "")[:160],
-                    suggestion=getattr(issue, "suggested_after", "") or "",
-                ))
-        return self._result(name, description, len(qmd_files), issues, t0)
 
     def _run_notation_consistency(self, root: Path) -> ValidationRunResult:
         """Notation conventions vs the Notations chapter (BW, R_peak, L_lat, D_vol).

@@ -232,7 +232,6 @@ class StagedPartition:
     raw_book_qmds: tuple[Path, ...]
     vol14_qmds: tuple[Path, ...]
     vol12_qmds: tuple[Path, ...]
-    vol4_qmds: tuple[Path, ...]
     notation_qmds: tuple[Path, ...]
     concept_ymls: tuple[Path, ...]
     quiz_jsons: tuple[Path, ...]
@@ -304,7 +303,6 @@ class StagedPartition:
         raw_book_qmds: list[Path] = []
         vol14_qmds: list[Path] = []
         vol12_qmds: list[Path] = []
-        vol4_qmds: list[Path] = []
         notation_qmds: list[Path] = []
         concept_ymls: list[Path] = []
         quiz_jsons: list[Path] = []
@@ -489,8 +487,6 @@ class StagedPartition:
                     vol14_qmds.append(path)
                 if vol in _VOL12_SET:
                     vol12_qmds.append(path)
-                if vol == "vol4":
-                    vol4_qmds.append(path)
                 if rel_book.endswith("frontmatter/notation.qmd"):
                     notation_qmds.append(path)
             elif path.name.endswith("_concepts.yml") or path.name.endswith("_concepts.yaml"):
@@ -523,7 +519,6 @@ class StagedPartition:
             raw_book_qmds=tuple(raw_book_qmds),
             vol14_qmds=tuple(vol14_qmds),
             vol12_qmds=tuple(vol12_qmds),
-            vol4_qmds=tuple(vol4_qmds),
             notation_qmds=tuple(notation_qmds),
             concept_ymls=tuple(concept_ymls),
             quiz_jsons=tuple(quiz_jsons),
@@ -649,6 +644,8 @@ def _topic_locality(check: TopicCheck) -> Locality:
 
 def _topic_escalation(check: TopicCheck) -> str | None:
     """Return the flag that makes a topic check read every page, if it has one."""
+    if check.suffix != ".qmd":
+        return None
     if check.baseline:
         return "captions_baseline_changed"
     return _RULE_FILE_FLAGS[check.rule_file] if check.rule_file else None
@@ -664,11 +661,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("cli", "volume-entrypoints", Locality.SPECIALIZED_HOOK, "none"),
         _spec("cli", "binder-canonical", Locality.SPECIALIZED_HOOK, "none"),
         _spec("cli", "boundary", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("bib", "hygiene", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("bib", "style", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("bib", "integrity", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("bib", "key-year", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("bib", "duplicate-keys", Locality.SPECIALIZED_HOOK, "none"),
         _spec("units", "physics", Locality.SPECIALIZED_HOOK, "none"),
         _spec("epub", "hygiene", Locality.SPECIALIZED_HOOK, "none"),
         _spec("pdf", "verify", Locality.SPECIALIZED_HOOK, "none"),
@@ -783,8 +775,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         ),
 
         # ---- sources (2 scopes) ----
-        _spec("sources", "citations", Locality.FILE_LOCAL, "raw_book_qmds_ns_files"),
-        _spec("sources", "case-studies", Locality.FILE_LOCAL, "vol4_qmds_ns_files"),
 
         # ---- registry (1 consolidated scope) ----
         _spec(
@@ -826,6 +816,8 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             "chapter_qmds",
             notes="Reads the changed pages and the bibliography",
         ),
+        _spec("bib", "integrity", Locality.SPECIALIZED_HOOK, "none"),  # refs:citations covers edits
+        _spec("sources", "case-studies", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("refs", "margin-pointers", Locality.VOLUME_LOCAL, "raw_book_qmds"),
         _spec("notation", "registry", Locality.CORPUS_GLOBAL, "notation_qmds"),
         _spec("notation", "strict", Locality.VOLUME_LOCAL, "chapters_and_quizzes"),
@@ -1165,17 +1157,6 @@ class PreCommitRunner:
                 spec,
                 self.book_dir,
                 self._clone_ns(ns, files=[str(p) for p in partition.raw_book_qmds]),
-            )
-
-        if kind == "vol4_qmds_ns_files":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            if not partition.vol4_qmds:
-                return []
-            return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[str(p) for p in partition.vol4_qmds]),
             )
 
         if kind == "data_provenance_ns_files":

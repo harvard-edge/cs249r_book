@@ -556,8 +556,8 @@ class BibCommand:
 
     def _run_update(self, root: Path, dry_run: bool = False) -> bool:
         """Run betterbib sync-preserve on .bib files."""
-        from binder.cli.checks.bib_lint import validate_entry
         from binder.cli.core import bib_sync_preserve
+        from binder.topics.bib.schema import validate_entry
 
         # Check if betterbib is available
         try:

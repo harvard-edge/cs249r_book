@@ -10,7 +10,7 @@ This powers::
 
 Why this exists:
   Tier-1 constants in ``mlsysim/`` are gated by ``audit_provenance.py`` and
-  case-study callouts are gated by ``case_study_provenance.py``. Tier-2
+  war stories are gated by ``binder check sources``. Tier-2
   empirical plot and table series (``books/volN/<chapter>/data/*.csv`` loaded via
   ``load_series(...)``) follow the Tier-2 Data Provenance Standard v1: an inline
   ``# Key: Value`` header with typed per-column units, mandatory cross-sealing to

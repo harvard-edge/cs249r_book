@@ -60,8 +60,7 @@ EXCLUDE_PARTS = {
     "venv",
 }
 
-# Kept in sync with binder.cli.checks.bib_checks (_BIB_NON_CITE_PREFIXES and
-# _BIB_FALSE_POSITIVE_KEYS) while preserving stdlib-only standalone execution.
+# Mirrors what binder/topics/bib/markdown.py skips, while preserving stdlib-only standalone execution.
 NON_CITE_PREFIXES = (
     "sec-",
     "fig-",

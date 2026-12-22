@@ -135,44 +135,12 @@ def test_index_and_prose_checks_share_index_allowlist_yaml() -> None:
     assert {"vllm", "bfloat16"} <= set(lowercase_ok)
 
 
-def test_bib_terms_loaded_from_external_yaml_and_used_in_key_content(tmp_path: Path) -> None:
-    corp, std = ValidateCommand._load_bib_terms(REPO_ROOT)
-    assert len(corp) == 88
-    assert len(std) == 19
-    assert "google" in corp
-    assert "isoiec" in std
-    assert "itut" in std
-
-    assert ValidateCommand._load_bib_terms(tmp_path, allow_repo_fallback=False) == (
-        frozenset(),
-        frozenset(),
-    )
-
-    # Custom bib_terms.yaml overrides tokens for an isolated ValidateCommand
-    custom_bib_terms = tmp_path / DEFAULT_RULES_DIR / "bib_terms.yaml"
-    custom_bib_terms.parent.mkdir(parents=True)
-    custom_bib_terms.write_text(
-        "corporate_author_tokens:\n  - acme\nstandards_key_prefixes:\n  - xspec\n",
-        encoding="utf-8",
-    )
-    bib_file = tmp_path / "bibs" / "references.bib"
-    bib_file.parent.mkdir(parents=True)
-    bib_file.write_text(
-        "@misc{project2024report,\n"
-        "  author = {Acme},\n"
-        "  year = {2024},\n"
-        "  title = {Report},\n"
-        "}\n"
-        "@misc{xspec90012024std,\n"
-        "  author = {Jane Doe},\n"
-        "  year = {2024},\n"
-        "  title = {Standard},\n"
-        "}\n",
-        encoding="utf-8",
-    )
-    cmd = _make_validate_cmd(tmp_path)
-    res = cmd._run_bib_key_content(bib_file)
-    assert res.issues == []
+def test_bib_terms_are_read_from_the_book_config() -> None:
+    terms = rule_data("bib_terms.yaml")
+    assert "google" in terms["corporate_author_tokens"]
+    assert {"isoiec", "itut"} <= set(terms["standards_key_prefixes"])
+    # Keys and names are lowercased before they are compared with these lists.
+    assert all(term == term.lower() for terms_ in terms.values() for term in terms_)
 
 
 # ---------------------------------------------------------------------------

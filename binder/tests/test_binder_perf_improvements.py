@@ -16,12 +16,12 @@ if str(ROOT / "binder" / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "binder" / "tools"))
 
 from binder.cli.checks import (
-    bib_lint,
     code_exec,
     concept_maps,
     figure_data_provenance as fdp,
     figure_print_scale as fps,
 )
+from binder.cli.core.bib_parser import parse_bib
 from binder.tools.scripts.content import format_python_in_qmd as fpiq
 from taxonomy.src import field_graph
 from taxonomy.src.common import ConceptGraphError
@@ -219,11 +219,11 @@ def test_code_exec_cache_invalidation_and_plt_close(tmp_path: Path, monkeypatch)
 
 
 # ---------------------------------------------------------------------------
-# 4. bib_lint.parse_bib exact line numbers and entry parsing
+# 4. parse_bib: exact line numbers and entry parsing
 # ---------------------------------------------------------------------------
 
 
-def test_bib_lint_parse_bib_exact_lines_and_entries() -> None:
+def test_parse_bib_exact_lines_and_entries() -> None:
     text = (
         "% header comment\n"
         "% email note: user@example.org should be treated as preamble text\n"
@@ -242,7 +242,7 @@ def test_bib_lint_parse_bib_exact_lines_and_entries() -> None:
         "  year      = {2025},\n"
         "}\n"
     )
-    entries, preambles = bib_lint.parse_bib(text)
+    entries, preambles = parse_bib(text)
     assert [e.key for e in entries] == ["smith2024", "doe2025"]
     assert [e.entry_type for e in entries] == ["article", "inproceedings"]
     assert [e.start_line for e in entries] == [5, 12]
@@ -252,10 +252,10 @@ def test_bib_lint_parse_bib_exact_lines_and_entries() -> None:
     assert any("@string{acm = {ACM}}" in chunk for chunk in preambles)
 
 
-def test_bib_lint_parse_bib_unbalanced_braces_reports_exact_line() -> None:
+def test_parse_bib_unbalanced_braces_reports_exact_line() -> None:
     text = "\n\n@article{broken2025,\n  title = {Unclosed\n"
     with pytest.raises(ValueError, match="line 3"):
-        bib_lint.parse_bib(text)
+        parse_bib(text)
 
 
 # ---------------------------------------------------------------------------

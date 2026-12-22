@@ -256,7 +256,6 @@ def test_staged_partition_distinguishes_chapter_entry_and_volume_buckets(tmp_pat
     assert entry_qmd.resolve() not in part.chapter_qmds
     assert vol1_ch.resolve() in part.chapter_qmds
     assert vol1_ch.resolve() in part.vol12_qmds
-    assert vol4_ch.resolve() in part.vol4_qmds
     assert vol4_ch.resolve() not in part.vol12_qmds
     assert part.notation_qmds == (vol1_not.resolve(),)
     assert part.touched_volumes == ("vol1", "vol4")
@@ -695,6 +694,23 @@ def test_fault_injection_corpus_global_labels_duplicates(tmp_path: Path, capsys)
         "fig-dup-id" in i["message"] or i["code"] == "duplicate_label"
         for i in by_name["duplicate-labels"]["issues"]
     )
+
+
+def test_a_chapter_edit_checks_only_the_sources_of_that_chapter(tmp_path: Path, capsys) -> None:
+    books = tmp_path / "books"
+    edited = books / "vol1" / "01_intro" / "01_intro.qmd"
+    other = books / "vol4" / "01_case" / "01_case.qmd"
+    for page in (edited, other):
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text("::: {.callout-war-story}\nIt fell.\n:::\n\nsource: x.\n", encoding="utf-8")
+    (books / "references.bib").write_text("@misc{a2020,\n  title = {A},\n}\n", encoding="utf-8")
+
+    ok, summary = _run_precommit_json(tmp_path, capsys, "--group", "sources", str(edited))
+    assert ok is False
+    by_name = _run_by_name(summary)
+    for name, code in (("sources", "lowercase_sources"), ("case-studies", "no-citation")):
+        assert by_name[name]["files_checked"] == 1
+        assert [issue["code"] for issue in by_name[name]["issues"]] == [code]
 
 
 def test_fault_injection_volume_local_margin_pointers_and_index_checks(

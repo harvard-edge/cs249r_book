@@ -1,65 +1,20 @@
 #!/usr/bin/env python3
-"""BibTeX linter, validator, and formatter for the MLSysBook project.
+"""Report on ``.bib`` files, tidy them, and rebuild the baselines of the ``bib`` checks.
 
-Enforces the canonical schema and formatting rules documented in
-the project prose style guide §5 Bibliography Hygiene.
+The rules are in ``binder/topics/bib/schema.py``. Use ``./binder/binder check bib`` to
+check a file. This tool does what a check must not do, which is write:
 
-Usage:
-    python3 binder/cli/checks/bib_lint.py <file.bib> [--check|--fix|--report]
-    python3 binder/cli/checks/bib_lint.py --all [--check|--fix|--report]
-    ./binder/binder check bib --scope hygiene
-
-Modes:
-    --check   Exit 1 if any violations found; no output rewrites.
-              Default when called from pre-commit.
-    --fix     Rewrite the file(s) to canonical form: fix field order,
-              indentation, quoting, spacing, trailing commas.
-    --report  Print a detailed violation report without rewriting.
-              Default when called directly.
-
-What it does:
-    1. Parses .bib files with a proper state machine (brace counting +
-       quote tracking). Handles nested braces in titles correctly.
-    2. Validates each entry against §5 schema: required fields per
-       entry type, author list rules, journal spell-out, publisher
-       canonical forms, title trailing period / all-caps paste, title
-       Title-Case heuristics, short `booktitle` without `(ACRONYM)`,
-       @article + volume (non-preprint), pages `p.`/`pp.` prefix, etc.
-    3. Auto-fixes safely-fixable violations: field reordering,
-       indentation, quote style, trailing commas, en-dash in pages.
-    4. Reports unfixable violations (missing required fields,
-       abbreviated journal names, initial-only authors) as warnings
-       so the Pass 16+ sweep can address them through source verification.
-
-What it does NOT do:
-    - Invent missing field values. If `publisher` is absent, it is
-      reported, not filled.
-    - Verify metadata against external sources. That's the job of the
-      batch review sweep + (future) Crossref refresh tool.
-    - Rewrite or paraphrase content. All field VALUES are preserved
-      byte-exact across --fix runs; only FORMATTING changes.
-
-Integration points:
-    - Binder: imported by `./binder/binder check bib`, which owns the
-      publication gate and emits structured JSON.
-    - Standalone CLI: run `python3 binder/cli/checks/bib_lint.py` for
-      ad-hoc reports, formatting, and baseline regeneration.
-    - Apply pipeline: the batch review sweep calls `apply_fields()` on
-      each .bib file after verified metadata is returned. This
-      function is the SAFE way to insert new fields into an entry —
-      no regex, no brace-counting bugs.
-
-Canonical rule source:
-    the project prose style guide §5 "Bibliography Hygiene".
+    python3 binder/cli/checks/bib_lint.py --all --report          print every problem
+    python3 binder/cli/checks/bib_lint.py --all --baseline        accept today's errors
+    python3 binder/cli/checks/bib_lint.py --all --style-baseline  accept today's warnings
+    python3 binder/cli/checks/bib_lint.py <file.bib> --fix        rewrite field layout
 """
+
 from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
-import unicodedata
-from dataclasses import dataclass
 from pathlib import Path
 
 if __package__ in (None, ""):
@@ -67,21 +22,9 @@ if __package__ in (None, ""):
     if _repo_root not in sys.path:
         sys.path.insert(0, _repo_root)
 
-# Canonical BibTeX parser, formatter, and constants live in binder.cli.core.bib_parser
-# so core modules never invert layer boundaries by importing binder.cli.checks.bib_lint.
-from binder.cli.core.bib_parser import (
-    FORBIDDEN_FIELDS,
-    JOURNAL_ABBREV_PATTERNS,
-    Entry,
-    Field,
-    _parse_entry_body,  # noqa: F401 - compatibility re-export
-    _split_at_top_level_commas,  # noqa: F401 - compatibility re-export
-    compute_entry_hash,  # noqa: F401 - compatibility re-export
-    format_entry,
-    parse_bib,
-)
+from binder.cli.core.bib_parser import format_entry, parse_bib
 from binder.cli.core.project_config import resolve_baseline_path, resolve_bib_path
-
+from binder.topics.bib.schema import Violation, validate_entry
 
 # ─── Allow-list for pre-existing issues ──────────────────────────────────────
 
@@ -149,7 +92,7 @@ def load_style_baseline() -> set[tuple[str, str, str]]:
     return base
 
 
-def save_baseline(violations: list[tuple[str, "Violation"]]) -> None:
+def save_baseline(violations: list[tuple[str, Violation]]) -> None:
     """Write the baseline allow-list from a list of (file, violation) pairs."""
     entries = sorted(
         [
@@ -179,7 +122,7 @@ def save_baseline(violations: list[tuple[str, "Violation"]]) -> None:
     )
 
 
-def save_style_baseline(violations: list[tuple[str, "Violation"]]) -> None:
+def save_style_baseline(violations: list[tuple[str, Violation]]) -> None:
     """Write the baseline allow-list for known warning/info metadata debt."""
     entries = sorted(
         [
@@ -217,422 +160,6 @@ def save_style_baseline(violations: list[tuple[str, "Violation"]]) -> None:
     )
 
 
-# ─── Canonical schema (from §5) ──────────────────────────────────────────────
-
-REQUIRED_FIELDS: dict[str, list[str]] = {
-    "inproceedings": ["author", "title", "booktitle", "publisher", "year"],
-    "article": ["author", "title", "journal", "year"],
-    "book": ["title", "publisher", "year"],  # author OR editor
-    "incollection": ["author", "title", "booktitle", "publisher", "year"],
-    "techreport": ["author", "title", "institution", "year"],
-    "phdthesis": ["author", "title", "school", "year"],
-    "mastersthesis": ["author", "title", "school", "year"],
-    "misc": ["title"],
-}
-
-# Canonical field order per entry type (from §5 template)
-CANONICAL_ORDER: dict[str, list[str]] = {
-    "inproceedings": [
-        "author", "editor", "title", "booktitle", "publisher",
-        "year", "pages", "volume", "series", "address", "doi", "url",
-    ],
-    "article": [
-        "author", "title", "journal", "volume", "number", "pages",
-        "year", "month", "doi", "url",
-    ],
-    "book": [
-        "author", "editor", "title", "publisher", "year", "edition",
-        "address", "isbn", "doi", "url",
-    ],
-    "incollection": [
-        "author", "title", "booktitle", "editor", "publisher",
-        "year", "pages", "doi", "url",
-    ],
-    "techreport": [
-        "author", "title", "institution", "year", "number", "type",
-        "url", "doi",
-    ],
-    "phdthesis": [
-        "author", "title", "school", "year", "type", "url", "doi",
-    ],
-    "mastersthesis": [
-        "author", "title", "school", "year", "type", "url", "doi",
-    ],
-    "misc": [
-        "author", "title", "year", "howpublished", "publisher",
-        "institution", "note", "url", "doi",
-    ],
-}
-
-# Canonical publishers (warn if not in this set — may be OK but flag for review)
-CANONICAL_PUBLISHERS: set[str] = {
-    "IEEE", "ACM", "ACM/IEEE", "PMLR", "OpenReview.net",
-    "Curran Associates Inc.", "Curran Associates, Inc.", "Curran Associates",
-    "Neural Information Processing Systems Foundation",
-    "Neural Information Processing Systems Foundation, Inc.",
-    "Neural Information Processing Systems Foundation, Inc. (NeurIPS)",
-    "Association for Computational Linguistics", "USENIX Association", "USENIX",
-    "Association for Computing Machinery", "Association for Computing Machinery (ACM)",
-    "mlsys.org", "CIDR", "AAAI Press", "Springer", "Elsevier",
-    "Nature Publishing Group", "AAAS", "arXiv", "Schloss Dagstuhl",
-    "American Association for the Advancement of Science (AAAS)",
-    "MIT Press", "The MIT Press", "Cambridge University Press", "Oxford University Press",
-    "Harvard University Press", "Princeton University Press",
-    "Morgan Kaufmann", "Morgan Kaufmann Publishers",
-    "Morgan & Claypool", "Morgan & Claypool Publishers",
-    "Wiley", "John Wiley & Sons", "Wiley-IEEE Press", "Wiley-Interscience",
-    "O'Reilly Media", "Addison-Wesley", "Addison-Wesley Press",
-    "Manning", "Manning Publications", "Academic Press",
-    "Chapman & Hall", "Chapman & Hall/CRC", "Chapman and Hall/CRC", "CRC Press",
-    "No Starch Press", "Apress", "Basic Books", "Pragmatic Bookshelf",
-    "University of Chicago Press", "Public Library of Science", "PLOS", "PLOS ONE",
-    "Robotics: Science and Systems Foundation", "VLDB Endowment",
-    "SIAM", "Society for Industrial and Applied Mathematics (SIAM)",
-    "Society for Industrial & Applied Mathematics (SIAM)",
-    "Viking Penguin", "Science Research Council",
-    "Dartmouth College", "Microsoft Research",
-    "Carnegie Mellon University", "University of Toronto", "Stanford University",
-    "Google Research", "Uber Engineering Blog", "VentureBeat",
-    "IEEE Computer Society", "ISCA", "Sage Publications", "SAGE Publications", "Routledge",
-    "Frontiers Media S.A.", "American Statistical Association", "Pearson", "Prentice Hall",
-    "Internet Society", "Farrar, Straus and Giroux", "NATO Science Committee",
-    # 2026-10-13: Nissenbaum, Privacy in Context (DOI 10.1515/9780804772891),
-    # cited by Vol IV's responsibility chapter, is a Stanford University Press book.
-    "Stanford University Press",
-    # 2026-09-29: RSS proceedings (DOI prefix 10.15607) are published by the
-    # RSS Foundation per Crossref; Vol IV cites them heavily.
-    "Robotics: Science and Systems Foundation",
-}
-
-
-# ─── Data model ──────────────────────────────────────────────────────────────
-
-@dataclass
-class Violation:
-    """A lint violation against the §5 rules."""
-    entry_key: str
-    entry_line: int
-    severity: str  # "error", "warning", "info"
-    rule: str
-    message: str
-    fixable: bool = False
-
-
-# ─── §5 heuristics (see the project prose style guide Bibliography Hygiene) ──
-
-
-def _arxiv_or_preprint_journal(value: str) -> bool:
-    """True if `journal` clearly denotes a preprint / non-volume venue."""
-    v = value.lower()
-    if "arxiv" in v:
-        return True
-    if "biorxiv" in v or "medrxiv" in v:
-        return True
-    if "ssrn" in v:
-        return True
-    if "preprint" in v and "arxiv" in v:
-        return True
-    return False
-
-
-def _bib_field_appears_all_caps(value: str, min_letters: int = 18) -> bool:
-    """Heuristic: pasted / publisher metadata in ALL CAPS (§5 sentence / mixed case)."""
-    if not value or "$" in value:
-        return False
-    upper = sum(1 for c in value if c.isalpha() and c.isupper())
-    lower = sum(1 for c in value if c.isalpha() and c.islower())
-    total = upper + lower
-    if total < min_letters:
-        return False
-    return (upper / total) >= 0.88 and lower == 0
-
-
-# Title case function words: when capitalized after a word ending in a lowercase
-# letter, §5 sentence case usually lowercases them ("learning and X" not
-# "learning And X") — nudge only, not a hard error (proper-noun lines exist).
-_MID_TITLE_FUNC_WORDS = re.compile(
-    r"(?<=[a-z0-9)\]\'\"\}])\s+"
-    r"(The|And|Or|For|Of|In|On|At|To|As|By|From|Into|Over|With|"
-    r"About|An|But|Nor|So|Yet|Vs\.?|Via)\b",
-)
-
-
-def _split_bibtex_names(value: str) -> list[str]:
-    """Split a BibTeX name list on top-level `and` separators."""
-    names: list[str] = []
-    current: list[str] = []
-    depth = 0
-    i = 0
-    while i < len(value):
-        c = value[i]
-        if c == "{":
-            depth += 1
-            current.append(c)
-            i += 1
-            continue
-        if c == "}":
-            depth = max(depth - 1, 0)
-            current.append(c)
-            i += 1
-            continue
-        if (
-            depth == 0
-            and value[i : i + 5].lower() == " and "
-        ):
-            names.append("".join(current))
-            current = []
-            i += 5
-            continue
-        current.append(c)
-        i += 1
-    names.append("".join(current))
-    return names
-
-
-def _is_empty_bibtex_name(value: str) -> bool:
-    """True when a BibTeX name segment is empty after wrappers are removed."""
-    cleaned = value.strip().strip("{}").strip()
-    return not cleaned
-
-
-def _unsupported_bib_field_chars(value: str) -> list[str]:
-    """Return field characters that are fragile in production PDF bibliography builds."""
-    bad: list[str] = []
-    for ch in value:
-        if ch in "\n\r\t":
-            continue
-        category = unicodedata.category(ch)
-        # Hard fail control/private/surrogate codepoints and emoji-like
-        # supplementary symbols. Ordinary accented names are allowed.
-        if category.startswith("C") or (ord(ch) >= 0x1F000 and category == "So"):
-            if ch not in bad:
-                bad.append(ch)
-    return bad
-
-
-def _title_suspect_titlecase_function_word(value: str) -> bool:
-    """True if a common function word looks title-cased mid-title (§5 sentence case)."""
-    return _MID_TITLE_FUNC_WORDS.search(value) is not None
-
-
-# ─── Validator ───────────────────────────────────────────────────────────────
-
-def validate_entry(entry: Entry) -> list[Violation]:
-    """Run §5 validation rules against one entry."""
-    v: list[Violation] = []
-
-    # Rule 1: required fields per entry type.
-    # Field equivalencies (biblatex conventions accepted as
-    # satisfying classic bibtex field names):
-    #   - `date` satisfies `year` (biblatex uses ISO-8601 dates)
-    #   - `editor` satisfies `author` for @book (editor-only volumes)
-    req = REQUIRED_FIELDS.get(entry.entry_type, [])
-    for rf in req:
-        if entry.has(rf):
-            continue
-        # biblatex `date` satisfies `year`
-        if rf == "year" and entry.has("date"):
-            continue
-        # @book accepts editor instead of author
-        if rf == "author" and entry.entry_type == "book":
-            if entry.has("editor"):
-                continue
-        v.append(Violation(
-            entry.key, entry.start_line, "error",
-            "missing-required-field",
-            f"@{entry.entry_type} missing required field `{rf}`",
-        ))
-
-    # Rule 2: forbidden fields
-    for f in entry.fields:
-        if f.name.lower() in FORBIDDEN_FIELDS:
-            v.append(Violation(
-                entry.key, entry.start_line, "warning",
-                "forbidden-field",
-                f"field `{f.name}` is forbidden by §5 "
-                f"(MIT Press round 1 cleanup); should be removed "
-                f"or converted (organization → publisher, address → delete)",
-                fixable=(f.name.lower() in ("organization", "address")),
-            ))
-        bad_chars = _unsupported_bib_field_chars(f.value)
-        if bad_chars:
-            escaped = ", ".join(f"U+{ord(ch):04X}" for ch in bad_chars)
-            v.append(Violation(
-                entry.key, entry.start_line, "error",
-                "unsupported-field-glyph",
-                f"field `{f.name}` contains production-fragile glyph(s) "
-                f"{escaped}; remove the glyph or replace it with plain text "
-                f"so BibLaTeX/PDF builds are deterministic",
-            ))
-
-    # Rule 3: journal name must not be abbreviated
-    j = entry.get("journal")
-    if j:
-        for pat, expanded in JOURNAL_ABBREV_PATTERNS:
-            if re.search(pat, j.value):
-                v.append(Violation(
-                    entry.key, entry.start_line, "warning",
-                    "journal-abbreviated",
-                    f"journal `{j.value}` looks abbreviated; "
-                    f"should be `{expanded}` per §5",
-                ))
-
-    # Rule 4: publisher should be in canonical set (warning only)
-    p = entry.get("publisher")
-    if p and p.value not in CANONICAL_PUBLISHERS:
-        v.append(Violation(
-            entry.key, entry.start_line, "info",
-            "publisher-not-canonical",
-            f"publisher `{p.value}` is not in the canonical set; "
-            f"verify it matches §5's publisher mapping table",
-        ))
-
-    # Rule 5: author field rules
-    a = entry.get("author")
-    if a:
-        names = _split_bibtex_names(a.value)
-        if any(_is_empty_bibtex_name(name) for name in names):
-            v.append(Violation(
-                entry.key, entry.start_line, "error",
-                "author-empty-name-segment",
-                "author list contains an empty `and` segment; biber treats "
-                "this as a malformed name and may skip the entry",
-            ))
-        # Rule 5a: no "et al." in bib entries
-        if re.search(r"\bet al\b", a.value, re.IGNORECASE):
-            v.append(Violation(
-                entry.key, entry.start_line, "error",
-                "author-et-al",
-                "author list contains `et al.`; §5 requires complete "
-                "author lists (no truncation in the .bib entry)",
-            ))
-        # Rule 5b: no em-dash repeat-author shorthand
-        if "---" in a.value or "—" in a.value:
-            v.append(Violation(
-                entry.key, entry.start_line, "error",
-                "author-em-dash",
-                "author list uses em-dash repeat shorthand; §5 requires "
-                "the full author list on every entry",
-            ))
-        # Rule 5c: initial-only first names (heuristic: single cap + period)
-        # Matches "Shallue, C. J." or "Shallue, C." pattern
-        if re.search(r",\s+[A-Z]\.(?:\s+[A-Z]\.)*(?:\s+and\b|$|\s*,)", a.value):
-            v.append(Violation(
-                entry.key, entry.start_line, "warning",
-                "author-initials-only",
-                "author list uses initials for some first names; §5 "
-                "prefers full first names when discoverable",
-            ))
-
-    # Rule 6: pages format (en-dash via --)
-    pg = entry.get("pages")
-    if pg and pg.value:
-        if "-" in pg.value and "--" not in pg.value:
-            # Single hyphen — should be double
-            v.append(Violation(
-                entry.key, entry.start_line, "warning",
-                "pages-single-hyphen",
-                f"pages `{pg.value}` uses single hyphen; "
-                f"§5 requires `--` (en-dash) between start and end",
-                fixable=True,
-            ))
-
-    # Rule 7: DOI must not include https:// prefix
-    d = entry.get("doi")
-    if d and d.value:
-        if d.value.startswith("http://") or d.value.startswith("https://"):
-            v.append(Violation(
-                entry.key, entry.start_line, "warning",
-                "doi-with-prefix",
-                f"doi `{d.value}` includes URL prefix; "
-                f"§5 requires bare DOI (no https://doi.org/)",
-                fixable=True,
-            ))
-
-    # Rule 8a — title: no trailing period (§5 Field content rules → `title`)
-    tit = entry.get("title")
-    if tit and tit.value.rstrip().endswith("."):
-        tail = tit.value.rstrip()
-        if not tail.endswith("..."):
-            v.append(Violation(
-                entry.key, entry.start_line, "warning",
-                "title-trailing-period",
-                "title ends with `.`; §5 prefers no trailing period on titles",
-            ))
-
-    if tit and _bib_field_appears_all_caps(tit.value):
-        v.append(Violation(
-            entry.key, entry.start_line, "warning",
-            "title-appears-all-caps",
-            "title is almost entirely uppercase; §5 uses sentence case with `{...}` "
-            "to protect acronyms — consider fixing pasted metadata",
-        ))
-
-    if tit and _title_suspect_titlecase_function_word(tit.value):
-        v.append(Violation(
-            entry.key, entry.start_line, "info",
-            "title-suspect-titlecase-function",
-            "title may be in Title Case: §5 prefers sentence case; verify "
-            "capitalized The/And/... mid-title (ignore if intentional name)",
-        ))
-
-    bt0 = entry.get("booktitle")
-    if entry.entry_type in ("inproceedings", "incollection") and bt0:
-        if _bib_field_appears_all_caps(bt0.value, min_letters=14):
-            v.append(Violation(
-                entry.key, entry.start_line, "warning",
-                "booktitle-appears-all-caps",
-                "booktitle is almost entirely uppercase; expand to full proceedings "
-                "name per §5 (or fix pasted metadata)",
-            ))
-        btv = bt0.value
-        if "(" not in btv and len(btv) >= 6:
-            s = btv.replace("{", " ").replace("}", " ")
-            s = re.sub(r"[\s,]+", " ", s).strip()
-            wds = s.split() if s else []
-            if len(wds) <= 3 and all(len(x) >= 2 and re.match(r"^[A-Za-z-]+$", x) for x in wds):
-                v.append(Violation(
-                    entry.key, entry.start_line, "info",
-                    "booktitle-suspect-acronym-only",
-                    "booktitle is very short and has no `(...)`; §5 wants full name "
-                    "plus (ACRONYM) when applicable — verify (workshops can differ)",
-                ))
-
-    # (booktitle year vs official proceedings strings: §5 says omit year, but
-    # DBLP/IEEE export strings often include it — not linted; fix editorially when
-    # touching an entry.)
-
-    # Rule 8b — @article should carry `volume` when not a preprint journal (§5 table)
-    if entry.entry_type == "article" and not entry.has("volume"):
-        jf = entry.get("journal")
-        jv = jf.value if jf else ""
-        if jv and not _arxiv_or_preprint_journal(jv):
-            v.append(Violation(
-                entry.key, entry.start_line, "warning",
-                "article-missing-volume",
-                "@article missing `volume`; §5 lists volume as required for journal "
-                "articles (omit only for genuine preprint-style `journal` values)",
-            ))
-
-    # Rule 8c — pages: no p./pp. prefix (§5 → `pages`)
-    if pg and pg.value:
-        pval = pg.value.strip()
-        if re.match(r"^(?:pp?\.)\s*", pval, re.IGNORECASE):
-            v.append(Violation(
-                entry.key, entry.start_line, "warning",
-                "pages-has-prefix",
-                "pages should be bare range like `123--145`; §5 says omit `p.` / `pp.`",
-            ))
-
-    # Rule 8 (field order) is intentionally not enforced by bib_lint.
-    # The bibtex-tidy pre-commit hook uses --sort-fields to canonicalize
-    # field order automatically. Duplicating that logic here would
-    # produce double the noise and risk fighting bibtex-tidy's output.
-    # bib_lint owns semantic validation; bibtex-tidy owns format.
-
-    return v
-
-
 # ─── Formatter (auto-fix) ────────────────────────────────────────────────────
 # `format_entry` is imported and re-exported from `binder.cli.core.bib_parser` above.
 
@@ -659,70 +186,6 @@ def format_file(text: str) -> tuple[str, list[Violation]]:
     # Strip trailing double blank
     result = "".join(out_parts).rstrip() + "\n"
     return result, all_violations
-
-
-# ─── Apply helper (used by the batch review sweep apply step) ────────────────
-
-def apply_fields(
-    file_text: str,
-    entry_key: str,
-    entry_type: str,
-    new_fields: list[tuple[str, str]],
-    replace_existing: bool = False,
-) -> str:
-    """Safely insert new fields into an entry.
-
-    This is the SAFE alternative to regex-based field insertion. It
-    parses the file, locates the entry, adds the new fields, and
-    re-emits the whole file in canonical form.
-
-    Arguments:
-        file_text: full .bib file contents
-        entry_key: citekey of the target entry
-        entry_type: entry type (for disambiguation; case-insensitive)
-        new_fields: list of (name, value) tuples to add
-        replace_existing: if True, overwrite existing fields with same
-            name; if False, skip fields that already exist
-
-    Returns the updated file text (in canonical format).
-    """
-    entries, preamble_chunks = parse_bib(file_text)
-    found = False
-    for e in entries:
-        if e.key == entry_key and e.entry_type == entry_type.lower():
-            found = True
-            existing_names = {f.name.lower() for f in e.fields}
-            for name, value in new_fields:
-                nm = name.lower()
-                if nm in existing_names:
-                    if replace_existing:
-                        # Replace in-place
-                        for idx, f in enumerate(e.fields):
-                            if f.name.lower() == nm:
-                                e.fields[idx] = Field(
-                                    name=name,
-                                    value=str(value),
-                                    quote_style='"' if not isinstance(value, int) else "raw",
-                                )
-                                break
-                    continue
-                e.fields.append(Field(
-                    name=name,
-                    value=str(value),
-                    quote_style='"' if not isinstance(value, int) else "raw",
-                ))
-            break
-    if not found:
-        raise KeyError(f"Entry `{entry_key}` not found in file")
-
-    # Re-emit (preamble + entries in order)
-    out_parts: list[str] = []
-    if preamble_chunks and preamble_chunks[0].strip():
-        out_parts.append(preamble_chunks[0].rstrip() + "\n\n")
-    for e in entries:
-        out_parts.append(format_entry(e))
-        out_parts.append("\n\n")
-    return "".join(out_parts).rstrip() + "\n"
 
 
 # ─── CLI ─────────────────────────────────────────────────────────────────────

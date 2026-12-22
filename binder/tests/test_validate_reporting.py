@@ -97,11 +97,6 @@ def test_bib_hygiene_chapter_dir_without_local_bib_resolves_shared_bib(tmp_path)
     cmd = _command(book_dir)
 
     assert cmd._bib_files(chapter_dir) == [shared_bib]
-    assert cmd._book_bib_files_for_root(chapter_dir) == [shared_bib]
-
-    result = cmd._run_bib_hygiene(chapter_dir)
-    assert result.files_checked == 1
-    assert result.passed, result.issues
 
     assert cmd.run(["bib", "--scope", "hygiene", "--path", str(chapter_dir)]) is True
 
