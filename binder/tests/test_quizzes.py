@@ -95,6 +95,19 @@ def test_malformed_question_stops_every_build(tmp_path, name, website):
     assert message in result.stderr
 
 
+@pytest.mark.parametrize("output", ["html", "epub"])
+def test_malformed_question_stops_quarto_itself(tmp_path, output):
+    """Quarto runs filters its own way and can succeed after one raises an error."""
+    (tmp_path / "_quarto.yml").write_text(f"project:\n  type: default\nfilters:\n  - {FILTER}\n")
+    page = tmp_path / "page.qmd"
+    for questions, passes in ((MCQ, True), (BROKEN["repeated choice"][0], False)):
+        page.write_text("---\ntitle: Page\n---\n\n## Practice {#sec-example}\n\nBody.\n\n" + questions)
+        result = subprocess.run(["quarto", "render", page.name, "--to", output],
+                                cwd=tmp_path, text=True, capture_output=True)
+        assert (result.returncode == 0) == passes, result.stderr
+    assert "[Quiz] sec-example: a choice is empty or repeated" in result.stderr
+
+
 @pytest.mark.parametrize("arguments", [
     {"after": "More body.\n"}, {"after": "### Deeper {#sec-deep}\n"}, {"before": "Body.\n\n"}, {"before": "# Title {#sec-t}\n\n"}])
 def test_question_must_close_a_section(tmp_path, arguments):

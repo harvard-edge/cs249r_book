@@ -32,8 +32,10 @@
 local TYPES = { mcq = true, tf = true, fill = true, short = true, order = true }
 local MAX_CHOICES = 4 -- the choices the stylesheet can mark as correct
 
+-- Quarto reports a filter's error() and still publishes the page, so exit.
 local function fail(section, message)
-  error("[Quiz] " .. (section or "no section") .. ": " .. message, 0)
+  io.stderr:write("[Quiz] " .. (section or "no section") .. ": " .. message .. "\n")
+  os.exit(1)
 end
 
 local function has_class(block, class)
@@ -158,7 +160,8 @@ local function place(doc)
       if block.t == "Header" and block.level <= 2 then
         close()
         section = block.level == 2 and block.identifier or nil
-      elseif #items > 0 then
+      elseif #items > 0 and not (block.t == "Div" and #block.content == 0) then
+        -- Quarto itself ends each page with an empty block.
         fail(section, "questions must be the last thing in their ## section")
       end
       out:insert(block)
