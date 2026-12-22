@@ -1,11 +1,17 @@
 """Formatters used before a cell imports them, from ``check math --scope canonical``."""
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from binder.topics.check import Page
 from binder.topics.math.canonical import find
 from binder.topics.math.markdown import split_cells
 
+ROOT = Path(__file__).resolve().parents[4]
 FMT = "from mlsysim.fmt import fmt"
 F = "from mlsysim.fmt import"
 
@@ -73,3 +79,13 @@ def test_indented_and_unclosed_cells_are_read():
         (9, ("z = 2",), True),
     ]
     assert [number for number, _ in others] == [1, 2, 7]
+
+
+def test_loading_the_checks_leaves_mlsysim_importable():
+    """From the repository root, ``import mlsysim`` finds the folder around the package."""
+    code = (
+        "import sys; sys.path.insert(0, '.'); import binder.cli.commands.validate; "
+        "sys.path.insert(0, 'mlsysim'); import mlsysim.notation"
+    )
+    env = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)

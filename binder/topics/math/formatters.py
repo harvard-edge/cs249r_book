@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import re
 from importlib import import_module
+from importlib.util import find_spec
 from typing import Iterator, NamedTuple, Optional
 
 from binder.topics.math.markdown import Cell
@@ -40,9 +41,13 @@ _IMPORT = re.compile(r"\bfrom\s+(mlsysim(?:\.fmt)?)\s+import\s+(\([^)]*\)|[^\n(]
 def _exports(module: str, fallback: frozenset[str]) -> frozenset[str]:
     """Return the formatters that ``from module import *`` provides.
 
-    Without an installed ``mlsysim``, return ``fallback``. From the repository root
-    the import finds a folder of that name, which has no formatters.
+    Without an installed ``mlsysim``, return ``fallback``. The repository also has a folder
+    of that name around the package. Importing the folder would hide the package from the
+    notation checks, which import it later.
     """
+    package = find_spec("mlsysim")
+    if package is None or package.origin is None:
+        return fallback
     try:
         found = import_module(module)
     except Exception:  # a broken install must not stop the check
