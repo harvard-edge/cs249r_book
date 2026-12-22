@@ -326,10 +326,11 @@ class DoctorCommand:
             )
 
         # --- 3. Built EPUB artifacts ------------------------------------
-        from binder.cli.checks._epub_checks import _discover_built_epubs, find_hygiene_issues
+        from binder.cli.commands._epub import check_sources
+        from binder.cli.core.epub import newest_epubs
 
         repo_root = self.config_manager.root_dir
-        epubs = _discover_built_epubs(repo_root)
+        epubs = newest_epubs(self.config_manager.book_dir)
         if epubs:
             self._add(
                 "EPUB",
@@ -347,7 +348,8 @@ class DoctorCommand:
             )
 
         # --- 4. Source hygiene ------------------------------------------
-        issues, files_checked = find_hygiene_issues(repo_root)
+        result = check_sources(repo_root)
+        issues, files_checked = result.issues, result.files_checked
         if not issues:
             self._add("EPUB", "Source hygiene", True, f"✅ clean ({files_checked} SVG/BibTeX files)")
         else:

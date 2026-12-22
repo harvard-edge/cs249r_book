@@ -60,13 +60,12 @@ def test_check_catalog_covers_all_groups_and_live_scopes() -> None:
     assert not extra_scopes, f"Stale scopes in check_catalog.yaml: {extra_scopes}"
 
 
-def test_epub_catalog_deep_dive_documents_three_layers() -> None:
-    """EPUB catalog deep-dive title matches the three-layer check architecture."""
+def test_epub_catalog_deep_dive_exists() -> None:
+    """The document that the EPUB help names is there."""
     catalog = get_check_catalog(CATALOG_PATH)
     epub = catalog.get_group("epub")
     assert epub is not None
-    assert "Three Layers" in epub.deep_dive
-    assert "Two Layers" not in epub.deep_dive
+    assert (REPO_ROOT / epub.deep_dive).is_file()
 
 
 def test_every_catalog_group_renders_help_panel() -> None:

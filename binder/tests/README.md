@@ -63,5 +63,5 @@ absent):
 ## Related Documentation
 
 - [`binder/docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) — Module layout, check lifecycle, and adding a new check scope
-- [`binder/cli/README.md`](../cli/README.md) — Check implementation conventions and three-layer EPUB defense
+- [`binder/cli/README.md`](../cli/README.md) — Check implementation conventions
 - [`binder/docs/BINDER.md`](../docs/BINDER.md) — User-facing CLI command reference

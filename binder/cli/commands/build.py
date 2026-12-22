@@ -13,7 +13,7 @@ import sys
 import time
 from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 import yaml
 from rich.console import Console
@@ -96,10 +96,11 @@ class BuildCommand:
             return True
 
         # Lazy import: don't pay the cost when building HTML or PDF.
-        from binder.cli.checks._epub_checks import find_hygiene_issues
+        from binder.cli.commands._epub import check_sources
 
         repo_root = self.config_manager.root_dir
-        issues, files_checked = find_hygiene_issues(repo_root)
+        result = check_sources(repo_root)
+        issues, files_checked = result.issues, result.files_checked
 
         if not issues:
             console.print(
@@ -154,15 +155,12 @@ class BuildCommand:
             console.print("[yellow]⚠ Skipping post-build EPUB validation (--skip-validate)[/yellow]")
             return True
 
-        from binder.cli.checks._epub_checks import (
-            _discover_built_epubs,
-            emit_github_annotations,
-            run_epubcheck_on,
-            run_smoke_checks_on,
-        )
+        from binder.cli.commands._epub import check_built
+        from binder.cli.core.epub import newest_epubs
+        from binder.topics.epub import epubcheck, reader_support
 
         repo_root = self.config_manager.root_dir
-        epubs = sorted(output_dir.glob("*.epub")) if output_dir is not None else _discover_built_epubs(repo_root)
+        epubs = sorted(output_dir.glob("*.epub")) if output_dir is not None else newest_epubs(repo_root / "books")
         if not epubs:
             console.print("[dim]ⓘ No EPUB artifacts found under _build/epub-vol*/; skipping post-build validation.[/dim]")
             return True
@@ -170,102 +168,30 @@ class BuildCommand:
         console.print("[cyan]🔍 Post-build EPUB validation[/cyan]")
         overall_ok = True
 
-        # --- Smoke (reader-compat, no Java) ----------------------------
-        smoke_issues = []
-        for epub in epubs:
-            smoke_issues.extend(run_smoke_checks_on(epub, repo_root=repo_root))
-
-        if smoke_issues:
-            console.print(
-                f"  [red]✗ smoke[/red]: {len(smoke_issues)} reader-compat issue(s)"
-            )
-            for issue in smoke_issues[:5]:
+        for check in (reader_support.CHECK, epubcheck.CHECK):
+            issues = check_built(check, epubs, repo_root).issues
+            if any(issue.code == "epubcheck-missing" for issue in issues):
+                # CI runs it, so a computer without Java can still build.
+                console.print(
+                    "  [yellow]⚠ epubcheck[/yellow]: not installed, so not run "
+                    "[dim](`./binder/binder doctor` says how to install it)[/dim]"
+                )
+                continue
+            if not issues:
+                console.print(f"  [green]✓ {check.name}[/green] [dim]({len(epubs)} EPUB(s))[/dim]")
+                continue
+            overall_ok = False
+            console.print(f"  [red]✗ {check.name}[/red]: {len(issues)} issue(s)")
+            for issue in issues[:5]:
                 console.print(
                     f"    [red]{issue.code}[/red] "
-                    f"[dim]{issue.file}:{issue.line}[/dim] — {issue.message}"
+                    f"[dim]{issue.file}:{issue.line}[/dim] — {_rich_escape(issue.message)}"
                 )
-            if len(smoke_issues) > 5:
-                console.print(f"    [dim]… {len(smoke_issues) - 5} more[/dim]")
-            overall_ok = False
-        else:
-            console.print(f"  [green]✓ smoke[/green] [dim]({len(epubs)} EPUB(s), reader-compat clean)[/dim]")
-
-        # --- Epubcheck (W3C, needs Java) -------------------------------
-        # Use the same baseline file CI uses so local behaviour matches.
-        from binder.cli.core.project_config import resolve_baseline_path
-        baseline_path = resolve_baseline_path(repo_root, "epubcheck-baseline.json")
-        baseline_counts: Dict[str, Dict[str, int]] = {}
-        if baseline_path.exists():
-            try:
-                import json as _json
-                baseline_counts = _json.loads(
-                    baseline_path.read_text(encoding="utf-8")
-                ).get("volumes", {}) or {}
-            except (OSError, ValueError):
-                baseline_counts = {}
-
-        total_fatal = 0
-        total_errors = 0
-        any_epubcheck_issue = False
-        ratchet_violations: List[str] = []
-
-        for epub in epubs:
-            vol_key = epub.parent.name.replace("epub-", "") or epub.stem
-            issues, counts = run_epubcheck_on(epub, repo_root=repo_root)
-            emit_github_annotations(issues)
-            total_fatal += counts.get("FATAL", 0)
-            total_errors += counts.get("ERROR", 0)
-            if issues:
-                any_epubcheck_issue = True
-
-            # Ratchet comparison per volume
-            recorded = baseline_counts.get(vol_key, {})
-            for severity in ("FATAL", "ERROR", "WARNING"):
-                current = counts.get(severity, 0)
-                allowed = int(recorded.get(severity, 0))
-                if current > allowed:
-                    ratchet_violations.append(
-                        f"{vol_key} {severity}: {current} > baseline {allowed} "
-                        f"(+{current - allowed})"
-                    )
-
-            # Missing-epubcheck sentinel — short-circuit gracefully.
-            if any(i.code == "epubcheck-missing" for i in issues):
+            if len(issues) > 5:
                 console.print(
-                    "  [yellow]⚠ epubcheck[/yellow]: not installed locally; "
-                    "skipping full validation "
-                    "[dim](install via `pip install epubcheck` or `./binder/binder doctor` for details)[/dim]"
+                    f"    [dim]… {len(issues) - 5} more; see all with "
+                    f"`./binder/binder check epub --scope {check.name}`[/dim]"
                 )
-                # Don't fail the build just because Java is missing locally —
-                # CI will catch anything this local pass would have.
-                return overall_ok
-
-        if ratchet_violations:
-            console.print(
-                f"  [red]✗ epubcheck[/red]: regression against baseline "
-                f"({total_fatal} FATAL, {total_errors} ERROR total)"
-            )
-            for v in ratchet_violations:
-                console.print(f"    [red]•[/red] {v}")
-            console.print(
-                "    [dim]If this is an accepted increase, rerun with "
-                "`./binder/binder check epub --scope epubcheck --baseline "
-                "books/config/binder/baselines/epubcheck-baseline.json --update-baseline` "
-                "and commit the updated JSON.[/dim]"
-            )
-            overall_ok = False
-        elif any_epubcheck_issue:
-            # Issues exist but all within baseline — inform, don't fail.
-            console.print(
-                f"  [yellow]⚠ epubcheck[/yellow]: "
-                f"{total_fatal} FATAL, {total_errors} ERROR "
-                "[dim](all within baseline — no regression)[/dim]"
-            )
-        else:
-            console.print(
-                f"  [green]✓ epubcheck[/green] [dim]({len(epubs)} EPUB(s); "
-                f"0 FATAL, 0 ERROR)[/dim]"
-            )
 
         if not overall_ok:
             console.print()

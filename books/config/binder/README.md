@@ -46,7 +46,6 @@ without editorial review.
 | `baselines/bib_lint_baseline.json` | `./binder/binder check bib --scope hygiene` | Fix entries and shrink via `python3 binder/cli/checks/bib_lint.py --all --baseline`. |
 | `baselines/bib_lint_style_baseline.json` | `./binder/binder check bib --scope style` | Fix metadata debt and shrink via `python3 binder/cli/checks/bib_lint.py --all --style-baseline`. |
 | `baselines/captions_baseline.json` | `./binder/binder check tables --scope caption-required`, `figures --scope label-required`, `figures --scope margin-caption-required`, `listings --scope caption-required` | Preview counts first with `python3 binder/tools/scripts/maintenance/regen_captions_baseline.py --dry-run`; run without `--dry-run` to write. Note: `regen_captions_baseline.py` snapshots the three keys `table_caption_required`, `figure_label_required`, and `listing_caption_required` (not `margin_caption_required`). |
-| `baselines/epubcheck-baseline.json` | `./binder/binder check epub --scope epubcheck --baseline ...` and `build epub` post-flight | Build EPUBs, then update ceiling with `./binder/binder check epub --scope epubcheck --baseline books/config/binder/baselines/epubcheck-baseline.json --update-baseline`. |
 | `baselines/registry_migration_manifest.json` | `./binder/binder check registry --scope tests`, through `test_no_legacy_constant_refs.py` | Frozen provenance artifact from the completed `mlsysim` registry migration; do not regenerate automatically. |
 
 Margin-figure art review digests (`reviewed_art.json`) now live beside
@@ -68,5 +67,3 @@ pre-commit hooks: `binder.yaml`, `rules/*`, and content baselines trigger
 - `books/config/shared/base/custom-numbered-blocks.yml` also triggers
   `book-check-all` and escalates `markup:callouts` and `refs:callout-ref-form`
   across all chapters whenever callout classes or reference prefixes change.
-- `baselines/epubcheck-baseline.json` is enforced in CI and during `build epub`
-  post-flight via `./binder/binder check epub --scope epubcheck --baseline ...`.

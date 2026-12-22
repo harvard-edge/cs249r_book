@@ -6,7 +6,7 @@ The `./binder/binder` CLI is the **single source of truth** for building, checki
 - **User-facing command reference:** [`binder/docs/BINDER.md`](../docs/BINDER.md) — command taxonomy, check/fix tables, pre-commit mapping, and examples.
 - **Book-owned config, rules, and baselines:** [`books/config/binder/README.md`](../../books/config/binder/README.md) — mapping of `binder.yaml`, `rules/`, and `baselines/`.
 
-This file covers check implementation conventions, script ownership rules, pre-commit integration, and the three-layer EPUB defense.
+This file covers check implementation conventions, script ownership rules, and pre-commit integration.
 
 ## Check Implementation Layout
 
@@ -16,7 +16,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 |-------|----------|--------|
 | **Router** | `binder/cli/commands/validate.py` | Registers all check groups and scopes (`default=True` curated gates + `default=False` opt-in scopes; run `./binder/binder check` for the live inventory) |
 | **Batched pre-commit runner** | `binder/cli/commands/_precommit_runner.py` | `SCOPE_SPECS`, `Locality` tiers, `CorpusCache`, and `StagedPartition` escalation powering `book-check-all` |
-| **Checks** | `binder/topics/<subject>/` | One file per check, grouped by subject ([how to add one](../topics/README.md)). The EPUB checks (`_epub_checks.py`) and `reference_check.py` are still in `binder/cli/checks/` |
+| **Checks** | `binder/topics/<subject>/` | One file per check, grouped by subject ([how to add one](../topics/README.md)). Only the lookup of references in online databases (`reference_check.py`) is in `binder/cli/checks/` |
 | **PDF layout helpers** | `binder/cli/layout/*.py` | Extracted PDF source mapping (`source_map.py`) and table-audit/contact-sheet helpers (`table_audit.py`) |
 | **Compiler check catalog** | `binder/cli/data/` | `check_catalog.yaml` (covers all 28 Binder check groups and error codes; book-owned editorial rules and baselines live in [`books/config/binder/`](../../books/config/binder/README.md)) |
 | **Core primitives** | `binder/cli/core/*.py` | Native CLI primitives (`config.py`, `project_config.py`, `discovery.py`, `errors.py`, `bib_gateway.py`, `bib_mechanical.py`, `bib_parser.py`, `bib_sync_preserve.py`, `artifacts.py`, `parallel.py`, `workspace.py`, etc.) |
@@ -39,7 +39,8 @@ This file covers check implementation conventions, script ownership rules, pre-c
 - `images` (all scopes) and `figures` (except the four that run code or audit datasets) → `binder/topics/figures/`, one file per check
 - `registry` (all scopes) and `units --scope physics` → `binder/topics/mlsysim/`, one file per check
 - `pdf` (all scopes) → `binder/topics/pdf/`, one file per check
-- `epub|references` → `binder/cli/checks/{_epub_checks,reference_check}.py`
+- `epub` (all scopes) → `binder/topics/epub/`, one file per check ([what each one finds](../topics/epub/README.md))
+- `references` → `binder/cli/checks/reference_check.py`
 - `bib mechanical|sync` → `binder/cli/core/bib_mechanical.py`, `binder/cli/core/bib_sync_preserve.py`
 - `clean artifacts` → `binder/cli/core/artifacts.py`
 
@@ -108,65 +109,3 @@ All book hooks in `.pre-commit-config.yaml` route through `./binder/binder`, bat
 - Complete hook-to-command table and reproduction commands: [`binder/docs/BINDER.md`](../docs/BINDER.md#pre-commit--binder-mapping)
 - Single-process runner internals (`Locality`, `StagedPartition`) and the 6-step checklist for adding a new check scope, catalog entry, and test: [`binder/docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md#adding-a-new-check-scope)
 - Test suite conventions and contract verification: [`binder/tests/README.md`](../tests/README.md)
-
-## EPUB Checks — Three Layers, One CLI Surface
-
-EPUB validation runs in three layers inside Binder so developers and CI exercise identical code paths:
-
-```bash
-./binder/binder check epub                       # default scope only (hygiene)
-./binder/binder check epub --all-scopes          # all three layers (hygiene + smoke + epubcheck)
-./binder/binder check epub --scope hygiene       # layer 1 — source-level, pre-commit grade
-./binder/binder check epub --scope smoke         # layer 2 — built-EPUB reader compat (no Java)
-./binder/binder check epub --scope epubcheck     # layer 3 — post-build W3C validator
-./binder/binder check epub --scope epubcheck \
-    --max-fatal 0 --max-errors 0                 # tighten thresholds (CI-style)
-./binder/binder check epub --json                # machine-readable output (tools, CI)
-```
-
-Implementation: `binder/cli/commands/validate.py` (`_run_epub_hygiene`, `_run_epub_smoke`, `_run_epubcheck`) and shared primitives in `binder/cli/checks/_epub_checks.py`.
-
-### Layer 1 — `hygiene` (default; source-level, fast)
-
-Runs in <1s across SVG and BibTeX files under `books/`. No EPUB build required. Wired into the pre-commit hook `book-check-epub` (`./binder/binder check epub`).
-
-| Code | What it catches | Symptom at epubcheck time |
-|---|---|---|
-| `svg-c0` | C0 control characters (U+00–U+1F except TAB/LF/CR) inside SVG `aria-label="..."` values. | `FATAL(RSC-016)` — EPUB fails to load in Kindle and ClearView. |
-| `svg-dupe-marker` | Duplicate `<marker id="X"/>` inside a single SVG's `<defs>`. | `ERROR(RSC-005)` — figure may not render. |
-| `bib-url-escape-underscore` | `\_` inside a `url=` or `http`-bearing `doi=` BibTeX field. | `ERROR(RSC-020)` — reader URL validator rejects the href. |
-| `bib-url-escape-percent` | `\%` inside the same URL fields. | `ERROR(RSC-020)`. |
-| `bib-url-raw-angle` | Raw `<` or `>` inside URL fields. | `ERROR(RSC-020)`. |
-
-Auto-repair mechanical source issues with `./binder/binder check epub --scope hygiene --fix`, or fix them at source (remove C0 bytes from matplotlib titles, deduplicate SVG `<marker>` definitions, or unescape BibTeX `url` fields).
-
-### Layer 2 — `smoke` (opt-in; built-EPUB, no Java)
-
-Runs in <1s against built EPUBs under `books/_build/epub-vol*/`. Catches reader-compatibility defects that W3C `epubcheck` permits under EPUB 3 but older hardware readers reject:
-
-| Code | What it catches | Symptom |
-|---|---|---|
-| `smoke-css-custom-property-decl` | `--var-name: value;` declarations in packaged CSS. | Pre-2023 ClearView/Tolino firmware silently fails to load the EPUB. |
-| `smoke-css-custom-property-use` | `var(--x)` references. | Affected readers fall back to default styling. |
-| `smoke-external-resource` | `src="https://..."` / `<link href="https://...">` in XHTML. | Offline e-readers show broken-image icons. |
-
-Useful locally when Java is unavailable; Layers 1 and 2 together provide substantial offline coverage.
-
-### Layer 3 — `epubcheck` (opt-in; built-EPUB, full W3C spec)
-
-Runs W3C `epubcheck` against built EPUBs under `books/_build/epub-vol*/`. Emits `ValidationIssue` records (plus GitHub Actions `::error` annotations in CI). Requires the `epubcheck` Python package (in `binder/tools/dependencies/requirements.txt`) and a Java runtime (JRE 8+). If unavailable, Binder emits `epubcheck-missing` with install instructions rather than silently passing.
-
-Two threshold modes:
-
-- **Flat thresholds:** `--max-fatal N` (default `0`) and `--max-errors N` (default unlimited).
-- **Baseline ratchet (CI default):** `--baseline books/config/binder/baselines/epubcheck-baseline.json` fails only when per-volume counts increase past the baseline. Update after intentional cleanup with `--update-baseline` and commit the updated JSON in the same PR.
-
-### Defense in Depth & Workflow Integration
-
-Rendered EPUBs also run through Quarto's post-render sanitizer (`books/shared/scripts/epub_postprocess.py`), which cleans bare `<br>` tags, HTML comment `--` sequences, SVG C0 characters, and nav `mathml` properties.
-
-1. **Commit:** `book-check-epub` runs `./binder/binder check epub` (`hygiene` only) on SVG/BibTeX changes.
-2. **Local build:** `./binder/binder build epub --vol1` (through `--vol4`) runs hygiene preflight, Quarto render, `books/shared/scripts/epub_postprocess.py`, and smoke + epubcheck post-flight.
-3. **CI:** `.github/workflows/book-validate-dev.yml` runs `./binder/binder check epub --scope epubcheck --baseline books/config/binder/baselines/epubcheck-baseline.json`.
-4. **Escape hatches (loud warnings printed):** `--skip-hygiene` bypasses pre-render hygiene; `--skip-validate` bypasses post-render smoke/epubcheck.
-5. **Onboarding:** `./binder/binder doctor` reports Java, `epubcheck`, built EPUBs, and source hygiene in one diagnostic view.

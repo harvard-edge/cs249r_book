@@ -10,6 +10,7 @@ topics/
 ├── code/
 ├── concepts/
 ├── datasets/
+├── epub/
 ├── figures/
 ├── footnotes/
 ├── index/
@@ -57,5 +58,5 @@ topics/
 pytest binder/tests/topics
 ```
 
-Two kinds of check are not here yet: those of EPUB files (`binder/cli/checks/_epub_checks.py`) and
-the lookup of references in online databases (`binder/cli/checks/reference_check.py`).
+One check is not here: the lookup of references in online databases
+(`binder/cli/checks/reference_check.py`).

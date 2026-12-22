@@ -1,1 +1,1 @@
-"""Checks that are not in ``binder/topics``: EPUB files, and references in online databases."""
+"""The one check that is not in ``binder/topics``: references in online databases."""

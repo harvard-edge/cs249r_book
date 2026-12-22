@@ -85,7 +85,7 @@ Compatibility aliases are intentionally thin: `validate` routes to `check`, and 
 |----------|----------|
 | Authors & daily use | This file (`binder/docs/BINDER.md`) — command reference |
 | Architecture & internals | [`binder/docs/ARCHITECTURE.md`](ARCHITECTURE.md) — module layout, check groups & pre-commit runner, caching, `repo2docker` rules |
-| Check/fix implementation | [`binder/cli/README.md`](../cli/README.md) — check conventions, adding scopes, three-layer EPUB defense |
+| Check/fix implementation | [`binder/cli/README.md`](../cli/README.md) — check conventions, adding scopes |
 | Book-owned rules & baselines | [`books/config/binder/README.md`](../../books/config/binder/README.md) — `binder.yaml`, `rules/`, and `baselines/` |
 | Local & container setup | [`binder/docs/BUILD.md`](BUILD.md) and [`binder/docs/CONTAINER_BUILDS.md`](CONTAINER_BUILDS.md) |
 | Scope registry (code) | `binder/cli/commands/validate.py` → `GROUPS` dict (run `./binder/binder check` for the live catalog) |
@@ -702,5 +702,5 @@ Use `./binder/binder switch <format>` to change the active configuration.
 - [ARCHITECTURE.md](ARCHITECTURE.md) — module layout, check groups & batched pre-commit runner, caching, and `repo2docker` constraints
 - [BUILD.md](BUILD.md) — local build setup and environment instructions
 - [CONTAINER_BUILDS.md](CONTAINER_BUILDS.md) — Linux and Windows build containers
-- [`binder/cli/README.md`](../cli/README.md) — check/fix conventions, adding scopes, three-layer EPUB defense
+- [`binder/cli/README.md`](../cli/README.md) — check/fix conventions, adding scopes
 - [`books/config/binder/README.md`](../../books/config/binder/README.md) — book-owned `binder.yaml`, editorial rules, and ratchet baselines

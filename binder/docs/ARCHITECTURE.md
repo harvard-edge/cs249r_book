@@ -24,7 +24,7 @@ binder/
 │   │                           # layout_chapter, render, audit, info, headings, release, reset,
 │   │                           # clean, debug, doctor)
 │   ├── layout/                 # Modular PDF layout helpers (source_map.py, table_audit.py)
-│   ├── checks/                 # EPUB checks and the lookup of references in online databases
+│   ├── checks/                 # The lookup of references in online databases
 │   └── data/                   # Compiler check catalog (check_catalog.yaml — all 28 groups)
 ├── docker/                     # Linux (Ubuntu 24.04) and Windows Server 2022 build containers
 ├── docs/                       # Maintainer and author documentation
@@ -42,7 +42,7 @@ binder/
 | Core primitives | `binder/cli/core/` | Stateless and stateful build helpers: Quarto config activation (`config.py`), book config/baseline path resolution (`project_config.py`), volume/chapter resolution (`discovery.py`), shared CLI exceptions (`errors.py`), subprocess groups (`process.py`), disposable git worktrees (`workspace.py`, `parallel.py`), catalog loading (`catalog.py`), bibliography helpers (`bib_gateway.py`, `bib_mechanical.py`, `bib_parser.py`, `bib_sync_preserve.py`), QMD/PDF/CLI-arg helpers (`qmd.py`, `pdf.py`, `cli_args.py`), shared validation types (`validation_types.py`), and heading-case rules (`heading_case.py`). |
 | Command handlers | `binder/cli/commands/` | Subcommand workflows: rendering (`build.py`, `preview.py`, `debug.py`), check routing (`validate.py` plus `_precommit_runner.py` and `_validation_targets.py`), auto-formatting (`formatting.py`), repairs (`maintenance.py`), PDF layout (`layout.py`, `layout_chapter.py`), and release/info utilities. |
 | PDF layout helpers | `binder/cli/layout/` | Extracted PDF layout modules used by `layout.py`: PDF-to-QMD source mapping (`source_map.py`) and table-only PDF audit/contact-sheet rendering (`table_audit.py`). |
-| Checks | `binder/topics/` | One folder per subject and one file per check. A check receives text and returns findings; it never writes files. The EPUB checks and the lookup of references in online databases are still in `binder/cli/checks/`. |
+| Checks | `binder/topics/` | One folder per subject and one file per check. A check receives text and returns findings; it never writes files. Only the lookup of references in online databases is elsewhere, in `binder/cli/checks/`. |
 | Compiler check catalog | `binder/cli/data/` | Binder's own check and error-code catalog (`check_catalog.yaml`), covering all 28 check groups. Book-owned editorial rules (`abbreviations.yaml`, `heading_rules.yaml`, `concept_terms.yaml`, allowlists) and ratchet baselines live under [`books/config/binder/`](../../books/config/binder/README.md). |
 | Supporting tools | `binder/tools/` | Production dependency manifests (`binder/tools/dependencies/`), figure style re-export (`binder/tools/figures/style.py`), audit ledgers/scripts (`binder/tools/audit/`), and generation/release helpers (`binder/tools/scripts/`). |
 
@@ -67,10 +67,7 @@ binder/
 
 ### Next Architectural Milestone
 
-Two parts of the restructuring are left:
-
-1. **Finish moving checks into `binder/topics/`:** the EPUB checks are still in `binder/cli/checks/`.
-2. **Dissolving remaining `binder/tools/` coupling:** A shrinking set of subcommands still reach into `binder/tools/` helpers. `binder/tests/test_monorepo_boundaries.py` lists them, so no new ones can be added.
+One part of the restructuring is left, **dissolving the remaining `binder/tools/` coupling**. A shrinking set of subcommands still reach into `binder/tools/` helpers. `binder/tests/test_monorepo_boundaries.py` lists them, so no new ones can be added.
 
 ## Check Architecture and Batched Pre-Commit Runner
 
@@ -206,7 +203,7 @@ Several paths inside `binder/` are directly referenced outside the CLI (by GitHu
 
 - [`books/config/binder/README.md`](../../books/config/binder/README.md) — Book-owned `binder.yaml`, editorial rules, and ratchet baselines
 - [BINDER.md](BINDER.md) — Daily command reference, check groups, and pre-commit mapping
-- [`binder/cli/README.md`](../cli/README.md) — Check implementation conventions, script ownership, and three-layer EPUB defense
+- [`binder/cli/README.md`](../cli/README.md) — Check implementation conventions and script ownership
 - [BUILD.md](BUILD.md) — Local environment setup across Linux, macOS, and Windows
 - [CONTAINER_BUILDS.md](CONTAINER_BUILDS.md) — Pre-built Linux and Windows Docker build containers
 - [LAYOUT_CHAPTER_BUILDS.md](LAYOUT_CHAPTER_BUILDS.md) — Mapped single-chapter PDF proofs using full-volume `.aux` files

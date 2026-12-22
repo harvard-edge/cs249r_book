@@ -497,19 +497,9 @@ jobs:
           echo "linux_epub_vol3_artifact=$LINUX_EPUB_VOL3" >> $GITHUB_OUTPUT
           echo "linux_epub_vol4_artifact=$LINUX_EPUB_VOL4" >> $GITHUB_OUTPUT
 
-  # Step 4a: Epubcheck validation (Tier 1 — blocks on FATAL)
-  # The pre-commit hook `book-epub-hygiene` catches source-level issues
-  # that historically caused EPUB rejection (SVG control chars, dupe
-  # marker ids, BibTeX URL escapes). Epubcheck is the full structural
-  # validator and catches the rest: OPF manifest shape, XHTML XML
-  # validity, cross-file references, URI syntax.
-  #
-  # Failure policy: FATAL > 0 fails the job (Kindle and ClearView
-  # reject any EPUB with FATAL, so this is a ship-stopper). ERROR > 0
-  # is reported as a warning but does NOT fail the job, to let
-  # remaining legacy errors be cleaned up incrementally without
-  # blocking feature work. Tighten this by setting MAX_ERRORS=0 once
-  # the baseline is clean in both volumes.
+  # Step 4a: Epubcheck, the official EPUB validator. Any error or warning fails.
+  # The pre-commit hook `book-check-epub` already finds the mistakes that come
+  # from our own figures and bibliography; this reads the finished book.
   epub-validate:
     name: '📘 EPUB validate (epubcheck via binder)'
     needs: [collect-results]
@@ -522,20 +512,6 @@ jobs:
        needs.collect-results.outputs.linux_epub_vol4_artifact != '')
     runs-on: ubuntu-latest
     timeout-minutes: 25  # longest successful run 7.9 min over 16 runs (measured 2026-12-05)
-    env:
-      # Ratchet baseline — fails if epubcheck counts exceed recorded
-      # per-volume ceilings. Update with
-      #   ./binder/binder check epub --scope epubcheck \
-      #       --baseline books/config/binder/baselines/epubcheck-baseline.json \
-      #       --update-baseline
-      # after a cleanup lands, and commit the changed file in the
-      # same PR as the cleanup. This replaces the older flat
-      # MAX_FATAL/MAX_ERRORS approach: a ratchet prevents regression
-      # without cliff-failing during incremental cleanup.
-      #
-      # Path is relative to the repository root, where the run step invokes
-      # the binder CLI.
-      BASELINE_PATH: 'books/config/binder/baselines/epubcheck-baseline.json'
     steps:
       - name: 📥 Checkout repository
         uses: actions/checkout@v6
@@ -553,8 +529,7 @@ jobs:
         with:
           name: ${{ needs.collect-results.outputs.linux_epub_vol1_artifact }}
           # Materialize into the canonical location the binder CLI
-          # discovers (_discover_built_epubs walks
-          # books/_build/epub-vol*/).
+          # discovers (books/_build/epub-vol*/).
           path: books/_build/epub-vol1
 
       - name: 📥 Download vol2 EPUB artifact
@@ -593,29 +568,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r binder/tools/dependencies/requirements.txt
 
-      - name: 📘 Run `binder check epub --scope epubcheck` with baseline ratchet
-        # Both source-level hygiene and post-build epubcheck validation
-        # live inside the binder CLI. This step invokes the same
-        # command a developer runs locally, so CI and local behaviour
-        # stay in lockstep.
-        #
-        # The --baseline ratchet means CI fails only when the per-
-        # volume FATAL/ERROR/WARNING count *exceeds* what was
-        # recorded last time the baseline was updated. Prevents
-        # regression without forcing a cliff-cleanup of every
-        # pre-existing issue on every PR.
-        env:
-          BASELINE_PATH: ${{ env.BASELINE_PATH }}
+      - name: 📘 Run `binder check epub --scope epubcheck`
         run: |
           set -euo pipefail
-          # JSON pass: machine-readable artifact (uploaded below).
-          # GITHUB_ACTIONS=true is set automatically, so _epub_checks
-          # emits `::error` annotations inline on the PR diff.
-          ./binder/binder check epub --scope epubcheck \
-              --baseline "${BASELINE_PATH}" \
-              --json > epubcheck-report.json || true
-          # Human pass: exit code gates the CI job via the ratchet.
-          ./binder/binder check epub --scope epubcheck --baseline "${BASELINE_PATH}"
+          # First for the report uploaded below, then for people: the second run
+          # shows each finding on this page, and its exit code decides the job.
+          ./binder/binder check epub --scope epubcheck --json > epubcheck-report.json || true
+          ./binder/binder check epub --scope epubcheck
 
       - name: 📤 Upload epubcheck report
         if: always()

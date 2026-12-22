@@ -21,6 +21,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from binder.cli.checks import reference_check
+from binder.cli.commands._epub import check_built, check_sources
 from binder.cli.commands._validation_targets import (
     BATCH_GROUPS,
     VOLUME_FLAGS,
@@ -29,6 +30,7 @@ from binder.cli.commands._validation_targets import (
     is_chapter_qmd,
 )
 from binder.cli.core.discovery import discover_volumes
+from binder.cli.core.epub import newest_epubs
 from binder.cli.core.pdf import default_pdf_path
 from binder.cli.core.validation_types import (
     ASSIGN_PATTERN as ASSIGN_PATTERN,
@@ -56,6 +58,7 @@ from binder.topics.check import Check, run_check, run_repo_check
 from binder.topics.bib import verify
 from binder.topics.code import inline, lego_prose_literals
 from binder.topics.concepts import maps
+from binder.topics.epub import source as epub_source
 from binder.topics.math import attr_leaks
 from binder.topics.pdf import verify as pdf_verify
 from binder.topics.refs import cross_refs, duplicates, labels, orphans
@@ -222,18 +225,7 @@ class ValidateCommand:
             *_topic_scopes("notation"),
         ],
         "spelling": _topic_scopes("spelling"),
-        "epub": [
-            # Fast source-level invariants (<1s across SVGs + .bib).
-            # Suitable for pre-commit.
-            Scope("hygiene", "_run_epub_hygiene"),
-            # Reader-compatibility smoke checks against the built EPUB.
-            # Requires a prior epub build under _build/epub-vol*/.
-            # Default=False because it presupposes a build step.
-            Scope("smoke", "_run_epub_smoke", default=False),
-            # Full W3C epubcheck validation. Requires epubcheck + JRE,
-            # slow (~30s per volume). CI-only.
-            Scope("epubcheck", "_run_epubcheck", default=False),
-        ],
+        "epub": _topic_scopes("epub"),
         "pdf": _topic_scopes("pdf"),
         "registry": _topic_scopes("registry"),
         "sources": _topic_scopes("sources"),
@@ -372,33 +364,6 @@ class ValidateCommand:
         parser.add_argument(
             "--fix", action="store_true",
             help="epub --scope hygiene: auto-repair SVG / BibTeX source invariants in place",
-        )
-        # epub --scope epubcheck: thresholds for FATAL and ERROR counts.
-        # Defaults: MAX_FATAL=0 (any FATAL fails the check — Kindle /
-        # ClearView reject), MAX_ERRORS=unlimited (grandfathered while the
-        # RSC-005/RSC-012 baselines stabilize). Tighten with --max-errors 0
-        # once the baseline is clean.
-        parser.add_argument(
-            "--max-fatal", type=int, default=0,
-            help="epub --scope epubcheck: max FATAL issues allowed before failure (default: 0)",
-        )
-        parser.add_argument(
-            "--max-errors", type=int, default=None,
-            help="epub --scope epubcheck: max ERROR issues allowed before failure (default: unlimited)",
-        )
-        # Ratchet: fail only when counts *increase* over a recorded baseline.
-        # Lets CI block regression without cliff-failing during incremental
-        # cleanup. Pairs with --update-baseline to re-record after a fix.
-        parser.add_argument(
-            "--baseline",
-            metavar="PATH",
-            default=None,
-            help="epub --scope epubcheck: JSON baseline of per-volume counts; fail only if current counts exceed baseline",
-        )
-        parser.add_argument(
-            "--update-baseline",
-            action="store_true",
-            help="epub --scope epubcheck: rewrite --baseline file with current counts (requires --baseline)",
         )
         parser.add_argument(
             "--log", dest="pdf_log", type=str, default=None,
@@ -584,19 +549,6 @@ class ValidateCommand:
                 results.append(self._run_topic_check(scope_obj.check, root, ns))
             elif method_name == "_run_check_references":
                 results.append(method(root, ns))
-            elif method_name == "_run_epubcheck":
-                # Thresholds come from --max-fatal / --max-errors; when not
-                # supplied on the CLI we keep max_errors=None (unlimited).
-                # The ratchet takes over when --baseline is supplied.
-                results.append(method(
-                    root,
-                    max_fatal=ns.max_fatal,
-                    max_errors=ns.max_errors,
-                    baseline_path=ns.baseline,
-                    update_baseline=ns.update_baseline,
-                ))
-            elif method_name == "_run_epub_hygiene":
-                results.append(method(root, fix=getattr(ns, 'fix', False)))
             else:
                 results.append(method(root))
             for result in results[first_new:]:
@@ -664,6 +616,10 @@ class ValidateCommand:
                 return self._built_path(path, repo_root)
         elif check.suffix == ".pdf":
             return self._run_pdf_check(check, root, ns)
+        elif check is epub_source.CHECK:  # every volume uses the same bibliography
+            return check_sources(self.config_manager.root_dir, fix=ns.fix)
+        elif check.suffix == ".epub":
+            return self._run_epub_check(check, root, ns)
         else:
             targets = self._target_files if self._target_files is not None else [root]
             files = [f for target in targets for f in self._files_with_suffix(target, check.suffix)]
@@ -703,6 +659,35 @@ class ValidateCommand:
                     severity="error",
                     suggestion="This scope reads the rendered PDF; build it first: "
                                f"./binder/binder build pdf{flag}",
+                ))
+        return result
+
+    def _run_epub_check(
+        self, check: Check, root: Path, ns: argparse.Namespace
+    ) -> ValidationRunResult:
+        """Run a check on built EPUBs: the one named by *root*, or the newest of each volume."""
+        books, repo_root = self.config_manager.book_dir, self.config_manager.root_dir
+        volumes = [flag for flag in VOLUME_FLAGS if getattr(ns, flag, False)]
+        if not volumes and root.name in discover_volumes(books):
+            volumes = [root.name]
+        if root.suffix == ".epub":
+            epubs = [root]
+        else:
+            epubs = newest_epubs(books, volumes or None)
+        result = check_built(check, epubs, repo_root, quiet=ns.json)
+        found = {epub.parent.name for epub in epubs}
+        missing = [volume for volume in volumes if f"epub-{volume}" not in found]
+        if root.suffix != ".epub" and (missing or not epubs):
+            for volume in missing or ["vol*"]:
+                folder = f"books/_build/epub-{volume}/"
+                result.issues.append(ValidationIssue(
+                    file=folder,
+                    line=0,
+                    code="epub_missing",
+                    message=f"No built EPUB found under {folder}; nothing was checked.",
+                    severity="error",
+                    suggestion="Build it first: ./binder/binder build epub "
+                               f"--{volume.replace('*', '1')}",
                 ))
         return result
 
@@ -1041,398 +1026,6 @@ class ValidateCommand:
 
     # The baseline generator sets this to False to count every violation.
     use_captions_baseline = True
-
-    # ------------------------------------------------------------------
-    # EPUB validation
-    #
-    # Three scopes share this section, each targeting a different layer of
-    # the EPUB build pipeline. See binder/cli/checks/_epub_checks.py for
-    # the per-check logic and the rationale for the layering.
-    #
-    #   hygiene   — source-level invariants (pre-build, fast, pre-commit)
-    #   epubcheck — W3C validator on built artifacts (post-build, CI)
-    #   structure — legacy custom checks on built EPUB (no Java required)
-    # ------------------------------------------------------------------
-
-    def _run_epub_hygiene(self, root: Path, *, fix: bool = False) -> ValidationRunResult:
-        """Run the pre-commit-grade EPUB source hygiene checks.
-
-        Walks `books/**/*.svg` and `books/**/*.bib`
-        looking for the four source-level patterns that produced FATAL
-        or ERROR-level epubcheck failures in April 2026:
-
-          1. C0 control chars inside SVG aria-label attributes
-          2. Duplicate `<marker id="X"/>` defs inside one SVG
-          3. BibTeX `\\_` or `\\%` escapes inside url= / http doi= fields
-          4. Raw `<` or `>` inside those same URL fields
-
-        Runs in <1s and is safe to invoke from pre-commit on every push.
-
-        When `fix=True` (from `--fix`), the detected issues are rewritten
-        in place first, so the returned issue list holds only what the fix
-        could not repair; the description reports how many were fixed.
-        """
-        from binder.cli.checks._epub_checks import (
-            find_hygiene_issues,
-            fix_hygiene_issues,
-        )
-
-        t0 = time.time()
-        # Walk from repo root so the check sees both volumes.
-        repo_root = Path(__file__).resolve().parents[3]
-
-        fixes: Dict[str, int] = {}
-        if fix:
-            fixes = fix_hygiene_issues(repo_root)
-
-        epub_issues, files_checked = find_hygiene_issues(repo_root)
-
-        issues = [
-            ValidationIssue(
-                file=e.file,
-                line=e.line,
-                code=e.code,
-                message=e.message,
-                severity="error",  # hygiene issues are always blocking
-                context=e.context,
-            )
-            for e in epub_issues
-        ]
-
-        description = "EPUB source hygiene (SVG + BibTeX invariants)"
-        if fix:
-            touched = sum(fixes.values())
-            description += (
-                f" — --fix applied: "
-                f"{fixes.get('svg_c0_chars_removed', 0)} C0 chars stripped, "
-                f"{fixes.get('svg_duplicate_markers', 0)} duplicate markers removed, "
-                f"{fixes.get('bib_url_rewrites', 0)} URL-field rewrites "
-                f"(touched {touched} total)"
-            )
-
-        return ValidationRunResult(
-            name="epub-hygiene",
-            description=description,
-            files_checked=files_checked,
-            issues=issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
-
-    def _check_baseline(
-        self,
-        *,
-        baseline_path: Optional[str],
-        update_baseline: bool,
-        per_volume_counts: Dict[str, Dict[str, int]],
-    ) -> List[ValidationIssue]:
-        """Ratchet: compare per-volume counts against a recorded baseline.
-
-        If *baseline_path* is None, do nothing (the flat --max-fatal /
-        --max-errors thresholds take over in the caller).
-
-        If *update_baseline* is True, rewrite the baseline file with the
-        current counts and return an empty issue list. This is the way
-        to lower the ceiling after a cleanup lands.
-
-        Otherwise: load the baseline file, compare to current counts,
-        and return a synthetic ValidationIssue per volume + severity
-        that regressed.
-        """
-        if baseline_path is None:
-            if update_baseline:
-                # No path to update into — emit a clear error.
-                return [ValidationIssue(
-                    file="(baseline)", line=0,
-                    code="EPUBCHECK-BASELINE-NO-PATH",
-                    message="--update-baseline supplied without --baseline PATH",
-                    severity="error",
-                )]
-            return []
-
-        import datetime as _dt
-        import json as _json
-
-        baseline_file = Path(baseline_path)
-
-        # --- Update mode ------------------------------------------------
-        if update_baseline:
-            payload = {
-                "generated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(
-                    timespec="seconds"
-                ),
-                "generated_by": "binder check epub --scope epubcheck --update-baseline",
-                "description": (
-                    "Max allowed per-volume epubcheck counts. "
-                    "`./binder/binder check epub --scope epubcheck --baseline <this>` "
-                    "fails only if any current count exceeds the recorded "
-                    "value. Run `--update-baseline` again after a cleanup "
-                    "to lower the ceiling."
-                ),
-                "volumes": per_volume_counts,
-            }
-            baseline_file.parent.mkdir(parents=True, exist_ok=True)
-            baseline_file.write_text(_json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-            console.print(
-                f"[green]✓ Baseline updated:[/green] {baseline_file} "
-                f"[dim]({len(per_volume_counts)} volumes recorded)[/dim]"
-            )
-            return []
-
-        # --- Compare mode -----------------------------------------------
-        if not baseline_file.exists():
-            return [ValidationIssue(
-                file=str(baseline_file), line=0,
-                code="EPUBCHECK-BASELINE-MISSING",
-                message=(
-                    f"Baseline file not found: {baseline_file}. Initialize "
-                    "with `./binder/binder check epub --scope epubcheck "
-                    f"--baseline {baseline_file} --update-baseline`."
-                ),
-                severity="error",
-            )]
-
-        try:
-            payload = _json.loads(baseline_file.read_text(encoding="utf-8"))
-        except _json.JSONDecodeError as e:
-            return [ValidationIssue(
-                file=str(baseline_file), line=0,
-                code="EPUBCHECK-BASELINE-INVALID",
-                message=f"Baseline file is not valid JSON: {e}",
-                severity="error",
-            )]
-
-        recorded = payload.get("volumes", {}) or {}
-        issues: List[ValidationIssue] = []
-        any_under = False
-
-        for vol, counts in per_volume_counts.items():
-            base = recorded.get(vol, {})
-            for severity in ("FATAL", "ERROR", "WARNING"):
-                current = counts.get(severity, 0)
-                allowed = int(base.get(severity, 0))
-                if current > allowed:
-                    issues.append(ValidationIssue(
-                        file="(epubcheck baseline)",
-                        line=0,
-                        code=f"EPUBCHECK-BASELINE-{severity}",
-                        message=(
-                            f"{vol}: {severity} count regressed — current "
-                            f"{current} > baseline {allowed} (delta "
-                            f"+{current - allowed}). Fix the underlying "
-                            f"issues or run `--update-baseline` after "
-                            f"verifying this is an accepted increase."
-                        ),
-                        severity="error",
-                    ))
-                elif current < allowed:
-                    any_under = True
-
-        if any_under and not issues:
-            console.print(
-                "[dim]ⓘ epubcheck counts are under baseline in one or more "
-                "volumes; run `--update-baseline` to lower the ceiling.[/dim]"
-            )
-
-        return issues
-
-    @staticmethod
-    def _missing_epub() -> ValidationIssue:
-        """Issue for an EPUB scope that found no built EPUB to read."""
-        return ValidationIssue(
-            file="books/_build/epub-vol*/",
-            line=0,
-            code="epub_missing",
-            message="No built EPUB found under books/_build/epub-vol*/; nothing was checked.",
-            severity="error",
-            suggestion="Build one first: ./binder/binder build epub --vol1 (or --vol2 ...)",
-        )
-
-    def _run_epub_smoke(self, root: Path) -> ValidationRunResult:
-        """Reader-compatibility smoke checks against the built EPUB(s).
-
-        Epubcheck validates EPUB 3 spec conformance. This scope catches
-        patterns that pass epubcheck but break specific readers:
-
-          * CSS custom properties (`--var`, `var(--x)`) that older
-            ClearView / Tolino firmware cannot resolve.
-          * External resource references (`src="https://..."`,
-            `<link href="https://...">`) that EPUB readers do not fetch.
-
-        Runs against every EPUB discovered under `_build/epub-vol*/`.
-        Does not require Java — safe to run on any dev machine.
-        """
-        from binder.cli.checks._epub_checks import (
-            _discover_built_epubs,
-            run_smoke_checks_on,
-        )
-
-        t0 = time.time()
-        repo_root = Path(__file__).resolve().parents[3]
-        epubs = _discover_built_epubs(repo_root)
-
-        if not epubs:
-            return self._result("epub-smoke", "EPUB reader-compatibility smoke", 0,
-                                [self._missing_epub()], t0)
-
-        all_issues: List[ValidationIssue] = []
-        for epub in epubs:
-            for e in run_smoke_checks_on(epub, repo_root=repo_root):
-                all_issues.append(ValidationIssue(
-                    file=e.file,
-                    line=e.line,
-                    code=e.code,
-                    message=e.message,
-                    # Smoke issues are advisory (warnings), not blockers,
-                    # because they flag reader-subset behavior rather than
-                    # spec violations. Promote to error by fixing at source.
-                    severity=e.severity,
-                ))
-
-        return ValidationRunResult(
-            name="epub-smoke",
-            description=(
-                f"EPUB reader-compatibility smoke "
-                f"({len(epubs)} EPUB(s) scanned)"
-            ),
-            files_checked=len(epubs),
-            issues=all_issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
-
-    def _run_epubcheck(
-        self,
-        root: Path,
-        *,
-        max_fatal: int = 0,
-        max_errors: Optional[int] = None,
-        baseline_path: Optional[str] = None,
-        update_baseline: bool = False,
-    ) -> ValidationRunResult:
-        """Run the W3C `epubcheck` validator against the built EPUBs.
-
-        Discovers every `books/_build/epub-vol*/*.epub` (most recent
-        per volume), invokes `epubcheck --json -` on each, parses the
-        JSON message array, and converts each message to a
-        `ValidationIssue`. Also emits GitHub Actions `::error` annotations
-        when running under CI so the findings appear inline on PR diffs.
-
-        Threshold semantics
-        -------------------
-        Any FATAL above *max_fatal* marks the run as failed. Any ERROR
-        above *max_errors* (when supplied) marks the run as failed.
-        ERRORs below the threshold are still reported in the issue list
-        so reviewers see them; they just do not fail the build. The
-        default `max_errors=None` treats ERRORs as report-only, which
-        matches the current grandfathered CI policy.
-        """
-        from binder.cli.checks._epub_checks import (
-            _discover_built_epubs,
-            emit_github_annotations,
-            run_epubcheck_on,
-        )
-
-        t0 = time.time()
-        repo_root = Path(__file__).resolve().parents[3]
-        epubs = _discover_built_epubs(repo_root)
-
-        if not epubs:
-            # Asking to validate EPUBs that do not exist is a failure: in CI
-            # it means the artifact download landed somewhere else.
-            return self._result("epubcheck", "epubcheck", 0, [self._missing_epub()], t0)
-
-        all_issues: List[ValidationIssue] = []
-        per_volume_counts: Dict[str, Dict[str, int]] = {}
-        total_fatal = 0
-        total_errors = 0
-
-        for epub in epubs:
-            # Derive a stable volume key from the parent directory name.
-            # `_build/epub-vol1/foo.epub` → "vol1"; falls back to the
-            # EPUB's stem if the path layout is unexpected.
-            vol_key = epub.parent.name.replace("epub-", "") or epub.stem
-
-            epub_issues, counts = run_epubcheck_on(epub, repo_root=repo_root)
-            emit_github_annotations(epub_issues)
-
-            per_volume_counts[vol_key] = {
-                "FATAL": counts.get("FATAL", 0),
-                "ERROR": counts.get("ERROR", 0),
-                "WARNING": counts.get("WARNING", 0),
-            }
-            total_fatal += counts.get("FATAL", 0)
-            total_errors += counts.get("ERROR", 0)
-
-            for e in epub_issues:
-                all_issues.append(ValidationIssue(
-                    file=e.file,
-                    line=e.line,
-                    code=e.code,
-                    message=e.message,
-                    # Map FATAL to "error" for ValidationIssue (which only
-                    # has error/warning/info). The code field and message
-                    # preserve the FATAL distinction for the summary line
-                    # below so the user sees FATAL vs ERROR counts.
-                    severity="error" if e.severity in ("fatal", "error") else e.severity,
-                ))
-
-        # --- Ratchet / baseline handling --------------------------------
-        # The baseline is per-volume, per-severity. Semantics:
-        #   current == baseline  → pass silently
-        #   current <  baseline  → pass; print a hint that the baseline
-        #                          can be tightened (don't auto-update
-        #                          without --update-baseline to avoid
-        #                          silently lowering the bar).
-        #   current >  baseline  → fail; emit a synthetic issue with the
-        #                          per-volume delta so reviewers see what
-        #                          regressed.
-        baseline_issues = self._check_baseline(
-            baseline_path=baseline_path,
-            update_baseline=update_baseline,
-            per_volume_counts=per_volume_counts,
-        )
-        all_issues.extend(baseline_issues)
-
-        # Threshold enforcement (applied only when the ratchet is not in
-        # use — supplying --baseline tells the tool to use the ratchet
-        # instead of flat thresholds).
-        if baseline_path is None:
-            if total_fatal > max_fatal:
-                all_issues.append(ValidationIssue(
-                    file="(epubcheck)",
-                    line=0,
-                    code="EPUBCHECK-FATAL-THRESHOLD",
-                    message=(
-                        f"FATAL count {total_fatal} exceeds threshold "
-                        f"{max_fatal} — Kindle / ClearView will reject this EPUB."
-                    ),
-                    severity="error",
-                ))
-            if max_errors is not None and total_errors > max_errors:
-                all_issues.append(ValidationIssue(
-                    file="(epubcheck)",
-                    line=0,
-                    code="EPUBCHECK-ERROR-THRESHOLD",
-                    message=(
-                        f"ERROR count {total_errors} exceeds threshold "
-                        f"{max_errors}. Tighten or fix the underlying RSC-* issues."
-                    ),
-                    severity="error",
-                ))
-
-        # Build the description so the user sees the severity summary even
-        # when all issues are warnings/info.
-        desc = (
-            f"epubcheck ({len(epubs)} EPUB(s); "
-            f"{total_fatal} FATAL, {total_errors} ERROR)"
-        )
-
-        return ValidationRunResult(
-            name="epubcheck",
-            description=desc,
-            files_checked=len(epubs),
-            issues=all_issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
 
     def _run_check_references(self, root: Path, ns: Optional[argparse.Namespace] = None) -> ValidationRunResult:
         """Validate .bib references against academic DBs (native implementation)."""
