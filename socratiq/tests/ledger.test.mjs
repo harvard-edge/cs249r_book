@@ -241,6 +241,38 @@ test('only mounted question sets can retire misses and recall remains separately
   assert.equal(f.open().pending()[0].recall, true);
 });
 
+test('a section that left its chapter keeps its credit but stops asking for review', () => {
+  const f = fixture();
+  const ledger = f.open();
+  const [kept, gone, elsewhere] = ['/vol1/a/a.html#sec-kept', '/vol1/a/a.html#sec-gone', '/vol1/b/b.html#sec-other'];
+  ledger.mark(gone, true);
+  ledger.answer(gone, 'recall', 'deferred', 'Gone');
+  ledger.answer(gone, 'q-1', 'missed', 'Gone');
+  ledger.answer(gone, 'q-2', 'reviewed', 'Gone');
+  ledger.answer(kept, 'recall', 'deferred', 'Kept');
+  ledger.answer(elsewhere, 'recall', 'deferred', 'Other');
+  const {xp} = f.open().stats();
+  const titles = () => f.open().pending().map(s => s.title).sort();
+  // A page without sections proves nothing.
+  ledger.reconcileSections([]);
+  assert.deepEqual(titles(), ['Gone', 'Kept', 'Other']);
+  ledger.reconcileSections([kept]);
+  assert.deepEqual(titles(), ['Kept', 'Other']);
+  assert.equal(f.open().stats().xp, xp);
+  assert.equal(f.open().get(gone).read, true);
+  assert.equal(f.open().chapterActivity().get('/vol1/a/a.html').review, 1);
+  // Later practice is not offered there either, and the same visit writes once.
+  const raw = JSON.stringify([...f.data]);
+  ledger.reconcileSections([kept]);
+  assert.equal(JSON.stringify([...f.data]), raw);
+  // Both kinds of practice return with the section.
+  ledger.reconcileSections([kept, gone]);
+  assert.equal(f.open().pending().find(s => s.title === 'Gone').recall, true);
+  ledger.reconcileQuestions(gone, ['q-1']);
+  ledger.answer(gone, 'recall', 'practice', 'Gone');
+  assert.deepEqual(f.open().pending().find(s => s.title === 'Gone'), {key: gone, title: 'Gone', recall: false});
+});
+
 test('immediate correction and first success both allow one later recheck without farming', () => {
   for (const result of ['correct', 'practice']) {
     for (const miss of [true, false]) {

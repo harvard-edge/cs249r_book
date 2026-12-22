@@ -88,3 +88,44 @@ test('a deferred recall survives a backup with no participation credit and retai
   await expect(page.locator('.sq-dash-next')).toContainText('1 of 2 recall prompts tried');
   await expect(button(page, 'Share Curious')).toBeVisible();
 });
+
+test('a reminder for a section that left the book goes away once its chapter is opened', async ({page}) => {
+  await page.goto(chapter);
+  const card = page.locator('#sec-queuing .sq-recall');
+  await card.locator('summary').click();
+  await button(card, 'Review later').click();
+  await expect(card.getByRole('status')).toHaveText('Saved for review.');
+  const review = page.getByRole('link', {name: 'Review Queuing Theory'});
+  await page.goto('/vol1/');
+  await expect(review).toHaveCount(1);
+
+  // The next edition drops the section. Its old link still opens the chapter.
+  await page.route('**' + chapter, async route => {
+    const response = await route.fetch();
+    await route.fulfill({response, body: (await response.text()).replaceAll('sec-queuing', 'sec-renamed')});
+  });
+  await review.click();
+  await expect(page.locator('#sec-renamed .sq-end')).toBeVisible();
+  await page.goto('/vol1/');
+  await expect(page.locator('.sq-overview')).toBeVisible();
+  await expect(review).toHaveCount(0);
+
+  // A backup made now can be restored.
+  await dashboard(page);
+  await backup(page);
+  const pending = page.waitForEvent('download');
+  await button(page, 'Download backup').click();
+  const raw = await readFile(await (await pending).path(), 'utf8');
+  expect(JSON.parse(raw).volumes[0].sections[0].items[0]).toMatchObject({key: 'recall', inactive: true});
+  await page.getByLabel('Choose backup').setInputFiles({
+    name: 'progress.json', mimeType: 'application/json', buffer: Buffer.from(raw),
+  });
+  await expect(page.locator('.sq-restore')).toContainText('0 read · 0 practiced');
+
+  // The section returns, and so does the reminder.
+  await page.unroute('**' + chapter);
+  await page.goto(chapter);
+  await page.goto('/vol1/');
+  await review.click();
+  await expect(card.getByRole('status')).toHaveText('Saved for review.');
+});

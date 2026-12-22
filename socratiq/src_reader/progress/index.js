@@ -409,6 +409,7 @@ export function mountProgress(volume, reportPDF) {
     };
   }
   withProgressLock(() => {
+    ledger.reconcileSections(entries.map(entry => entry.key));
     for (const entry of entries) ledger.reconcileQuestions(entry.key, entry.items.filter(k => k !== 'recall'));
     // Backfill previously completed chapters without replaying old celebrations.
     if (chapter) ledger.recordChapter(entries);

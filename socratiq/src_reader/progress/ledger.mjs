@@ -603,6 +603,30 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
         return changed;
       });
     },
+    // Only the chapter's own page can show that a section is gone. Set its
+    // practice aside so no other page links to it. Credit stays, and the
+    // practice returns with the section. Questions return above, by key.
+    reconcileSections(sectionKeys) {
+      if (!sectionKeys.length) return;
+      return withProgressLock(() => {
+        refresh();
+        const current = new Set(sectionKeys.map(key => canonical(key, volume)));
+        const path = canonical(sectionKeys[0], volume).split('#', 1)[0];
+        for (const {key} of [...sections.values()]) {
+          const place = canonical(key, volume);
+          if (place.split('#', 1)[0] !== path) continue;
+          const gone = !current.has(place);
+          update(key, section => {
+            let changed = false;
+            for (const item of section.items.values()) {
+              if (gone && item.result !== 'reviewed' && !item.inactive) item.inactive = changed = true;
+              else if (!gone && item.key === 'recall' && item.inactive) changed = delete item.inactive;
+            }
+            return changed;
+          });
+        }
+      });
+    },
     // Offer one voluntary return per section. A miss has its own review link.
     rechecks() {
       refresh();
@@ -621,7 +645,7 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
     pending() {
       refresh();
       return [...sections.values()].filter(s => [...s.items.values()].some(item => needsReview(item.result) && !item.inactive))
-        .map(s => ({key: s.key, title: s.title, recall: needsReview(s.items.get('recall')?.result)}));
+        .map(s => ({key: s.key, title: s.title, recall: !s.items.get('recall')?.inactive && needsReview(s.items.get('recall')?.result)}));
     },
     answer(sectionKey, itemKey, result, title = '') {
       if (!outcomes.includes(result)) return;
