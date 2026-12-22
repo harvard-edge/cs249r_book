@@ -19,13 +19,14 @@ binder/
 │   │                           # parallel worktrees, process, workspace, catalog,
 │   │                           # bib gateway/mechanical/parser/sync_preserve, cli_args,
 │   │                           # pdf, qmd, volume_index, validation_types, heading_case)
-│   ├── commands/               # Subcommand handlers (build, preview, validate, _precommit_runner,
-│   │                           # _validation_targets, formatting, maintenance, bib, layout,
+│   ├── commands/               # Subcommand handlers, one file per command (build, preview, validate,
+│   │                           # formatting, maintenance, bib, layout,
 │   │                           # layout_chapter, render, audit, info, headings, release, reset,
-│   │                           # clean, debug, doctor)
-│   ├── layout/                 # Modular PDF layout helpers (source_map.py, table_audit.py)
-│   ├── checks/                 # The lookup of references in online databases
+│   │                           # clean, debug, doctor); files that start with "_" are
+│   │                           # parts of a command
+│   ├── layout/                 # The page scans behind `binder layout`
 │   └── data/                   # Compiler check catalog (check_catalog.yaml — all 28 groups)
+├── topics/                     # Every check: one folder per subject, one file per check
 ├── docker/                     # Linux (Ubuntu 24.04) and Windows Server 2022 build containers
 ├── docs/                       # Maintainer and author documentation
 ├── tests/                      # Pytest suite covering CLI contracts, checks, and build mechanics
@@ -40,9 +41,9 @@ binder/
 | Launcher | `binder/binder` | Strips `binder/` from `sys.path`, places the repository root on `sys.path`, and invokes `binder.cli.main:main`. |
 | Router | `binder/cli/main.py` | Configures `TEXINPUTS` (`books/assets/tikz//`) so TeX resolves shared figure assets, parses command dispatch (`--help`, `-h`, `help`, and subcommands) via canonical `binder.cli.*` imports, delegates to command classes, and manages exit codes. |
 | Core primitives | `binder/cli/core/` | Stateless and stateful build helpers: Quarto config activation (`config.py`), book config/baseline path resolution (`project_config.py`), volume/chapter resolution (`discovery.py`), shared CLI exceptions (`errors.py`), subprocess groups (`process.py`), disposable git worktrees (`workspace.py`, `parallel.py`), catalog loading (`catalog.py`), bibliography helpers (`bib_gateway.py`, `bib_mechanical.py`, `bib_parser.py`, `bib_sync_preserve.py`), QMD/PDF/CLI-arg helpers (`qmd.py`, `pdf.py`, `cli_args.py`), shared validation types (`validation_types.py`), and heading-case rules (`heading_case.py`). |
-| Command handlers | `binder/cli/commands/` | Subcommand workflows: rendering (`build.py`, `preview.py`, `debug.py`), check routing (`validate.py` plus `_precommit_runner.py` and `_validation_targets.py`), auto-formatting (`formatting.py`), repairs (`maintenance.py`), PDF layout (`layout.py`, `layout_chapter.py`), and release/info utilities. |
+| Command handlers | `binder/cli/commands/` | Subcommand workflows: rendering (`build.py`, `preview.py`, `debug.py`), checks (`validate.py` runs them; `_check_groups.py`, `_check_args.py`, and `_check_report.py` hold the groups, options, and printing; `_validation_targets.py` picks the files; `_precommit_runner.py` serves the commit hook), auto-formatting (`formatting.py`), repairs (`maintenance.py`), PDF layout (`layout.py`, `layout_chapter.py`), and release/info utilities. |
 | PDF layout helpers | `binder/cli/layout/` | The page-layout scans behind `binder layout`: gaps, margins, collisions, the repair plan, the source behind a place in the PDF (`source_map.py`), and the table audit (`table_audit.py`). |
-| Checks | `binder/topics/` | One folder per subject and one file per check. A check receives text and returns findings; it never writes files. Only the lookup of references in online databases is elsewhere, in `binder/cli/checks/`. |
+| Checks | `binder/topics/` | One folder per subject and one file per check. A check receives text and returns findings; it never writes files. Only the lookup of references in online databases is elsewhere, in `binder/cli/commands/_references.py`. |
 | Compiler check catalog | `binder/cli/data/` | Binder's own check and error-code catalog (`check_catalog.yaml`), covering all 28 check groups. Book-owned editorial rules (`abbreviations.yaml`, `heading_rules.yaml`, `concept_terms.yaml`, allowlists) and ratchet baselines live under [`books/config/binder/`](../../books/config/binder/README.md). |
 | Supporting tools | `binder/tools/` | Production dependency manifests (`binder/tools/dependencies/`), figure style re-export (`binder/tools/figures/style.py`), audit ledgers/scripts (`binder/tools/audit/`), and generation/release helpers (`binder/tools/scripts/`). |
 
@@ -65,13 +66,13 @@ binder/
 > [!NOTE]
 > Taxonomy commands (`check`, `build`, `coverage`, `agreement`, `refresh`, `audit`) are no longer routed through Binder. Run the standalone `./taxonomy/taxonomy` CLI (backed by `taxonomy/scripts/` and `taxonomy/src/`) for taxonomy operations; Binder validates only chapter `*_concepts.yml` files via `./binder/binder check structure --scope concept-maps`.
 
-### Next Architectural Milestone
+### What Still Runs Scripts in `binder/tools/`
 
-One part of the restructuring is left, **dissolving the remaining `binder/tools/` coupling**. A shrinking set of subcommands still reach into `binder/tools/` helpers. `binder/tests/test_monorepo_boundaries.py` lists them, so no new ones can be added.
+A few subcommands and four checks still run scripts in `binder/tools/`. `binder/tests/test_monorepo_boundaries.py` lists them, so no new ones can be added.
 
 ## Check Architecture and Batched Pre-Commit Runner
 
-All read-only validation runs through `./binder/binder check <group>` (`binder/cli/commands/validate.py`). Checks are organized as a two-level registry in `ValidateCommand.GROUPS`:
+All read-only validation runs through `./binder/binder check <group>` (`binder/cli/commands/validate.py`). Checks are organized in two levels, listed in `binder/cli/commands/_check_groups.py`:
 
 - **Groups** (`cli`, `refs`, `labels`, `headers`, `bib`, `footnotes`, `figures`, `markup`, `prose`, `punctuation`, `numbers`, `math`, `structure`, `code`, `tables`, `listings`, `index`, `images`, `json`, `units`, `notation`, `spelling`, `epub`, `pdf`, `registry`, `sources`, `references`, `content`).
 - **Default vs. opt-in scopes:** `default=True` scopes are curated gates run by `./binder/binder check <group>` and pre-commit; `default=False` scopes are heavy or opt-in checks invoked via `--scope <name>` or `--all-scopes`.
@@ -89,7 +90,7 @@ Run `./binder/binder check` with no arguments for the live group/scope inventory
   - `SPECIALIZED_HOOK` — intentionally owned by a dedicated hook in `.pre-commit-config.yaml` (e.g., `book-check-cli-contract`, `book-check-bib`, `book-check-images`, `book-check-epub`) or post-build gates.
 - **`StagedPartition` escalation:** partitions staged paths into typed buckets (chapter QMDs, concept maps, quizzes, datasets, rules, baselines) and escalates affected `FILE_LOCAL` scopes to volume or corpus scope whenever a shared rule, baseline, manifest, or checker implementation changes (for example `books/config/binder/binder.yaml` escalates to full corpus; `rules/heading_rules.yaml` escalates `headers:case`; `baselines/captions_baseline.json` escalates caption gates).
 
-`validate_scope_specs()` fails tests if any `default=True` scope in `ValidateCommand.GROUPS` is missing from `SCOPE_SPECS`.
+`validate_scope_specs()` fails tests if any `default=True` scope in `ValidateCommand.GROUPS` is missing from `SCOPE_SPECS`. Entries for the checks in `binder/topics/` are made from the checks themselves.
 
 ### Diagnostic Contract
 
@@ -105,13 +106,7 @@ Pass `--json` for structured machine-readable output (suitable for CI and automa
 
 ## Adding a New Check Scope
 
-Each check is one file in [`binder/topics/`](../topics/README.md), in the folder of its subject. That README has the steps. A check there needs no edit to `validate.py` or `_precommit_runner.py`: it is in `./binder/binder check <group>` and in the commit hook as soon as its topic lists it. Then try it:
-
-```bash
-./binder/binder check <group> --scope <scope-name> --timing
-```
-
-If a check does not pass on the book yet, or is slow, set `default=False`. It then runs only with `--scope` or `--all-scopes`.
+Follow the steps in [`binder/topics/README.md`](../topics/README.md#add-a-check). They are the only copy.
 
 ## Performance Profiling (`--timing`) and Content-Addressed Caching
 

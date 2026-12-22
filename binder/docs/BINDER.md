@@ -88,7 +88,7 @@ Compatibility aliases are intentionally thin: `validate` routes to `check`, and 
 | Check/fix implementation | [`binder/cli/README.md`](../cli/README.md) — check conventions, adding scopes |
 | Book-owned rules & baselines | [`books/config/binder/README.md`](../../books/config/binder/README.md) — `binder.yaml`, `rules/`, and `baselines/` |
 | Local & container setup | [`binder/docs/BUILD.md`](BUILD.md) and [`binder/docs/CONTAINER_BUILDS.md`](CONTAINER_BUILDS.md) |
-| Scope registry (code) | `binder/cli/commands/validate.py` → `GROUPS` dict (run `./binder/binder check` for the live catalog) |
+| Scope registry (code) | `binder/cli/commands/_check_groups.py` → `GROUPS` (run `./binder/binder check` for the live catalog) |
 | Pre-commit wiring | [`.pre-commit-config.yaml`](../../.pre-commit-config.yaml) — batched `book-format-all` / `book-check-all` plus specialized hooks |
 
 Run `./binder/binder check` with no arguments to print the live group/scope catalog (authoritative; docs may lag).

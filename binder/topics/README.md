@@ -49,14 +49,26 @@ topics/
    write `find_in_volume(pages, volume)`, as in `index/xref_resolves.py`. If the rule is
    not about pages, write `find_in_repo(root)`, as in `mlsysim/anchors.py`.
 2. Add its `CHECK` to `CHECKS` in the topic's `__init__.py`. This puts it in
-   `binder check <group>` and in the commit hook.
-3. Describe it in `binder/cli/data/check_catalog.yaml`, which supplies the help text.
-4. Add one failing and one passing example under `binder/tests/topics/<topic>/`.
+   `binder check <group>` and in the commit hook. If the check is slow, or the book does
+   not pass it yet, set `default=False`: it then runs only with `--scope` or
+   `--all-scopes`.
+3. Add a row to the topic's `README.md`.
+4. Describe it in `binder/cli/data/check_catalog.yaml`, which supplies the help text.
+5. Add one failing and one passing example under `binder/tests/topics/<topic>/`.
+
+A check reads the options it needs in `with_options`, as in `bib/verify.py`; the options
+themselves are in `binder/cli/commands/_check_args.py`. A check that reads a configuration
+file names it in `rule_file`, and the commit hook then rechecks the book when it changes.
 
 ```bash
 ./binder/binder check tables --scope caption-position
 pytest binder/tests/topics
 ```
+
+A group is the name that people type, and it stays the same when a check moves. So a
+topic can hold checks of several groups, and a group can be spread over topics:
+`figures --scope alt-text-style` is in `prose/`, for example. Each topic's `README.md`
+gives the full command for each file.
 
 One check is not here: the lookup of references in online databases
 (`binder/cli/commands/_references.py`).

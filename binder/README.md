@@ -106,14 +106,14 @@ the HTML build to confirm that the Explore controls still work.
 | Configuration, chapter discovery and process control | `binder/cli/core/` |
 | Book config, rule, and baseline path resolution | `binder/cli/core/project_config.py` + [`books/config/binder/`](../books/config/binder/README.md) |
 | Rendering and output checks | `binder/cli/commands/build.py` |
-| Check groups, batched pre-commit runner, and reporting | `binder/cli/commands/validate.py` + `binder/cli/commands/_precommit_runner.py` |
+| Checks | [`binder/topics/`](topics/README.md), one folder per subject |
+| How checks are chosen, run, and printed | `binder/cli/commands/validate.py`, `_check_*.py`, and `_precommit_runner.py` (commit hook) |
 | Check targets and volume selection | `binder/cli/commands/_validation_targets.py` |
 | PDF layout helpers | `binder/cli/commands/layout.py` + `binder/cli/layout/` |
-| Individual source checks and rendered-text comparisons | `binder/topics/` and `binder/tools/audit/fmt/` |
+| Comparisons of rendered text | `binder/tools/audit/fmt/` |
 | Regression tests and sample inputs | `binder/tests/` |
 
-Keep new checks in focused modules. Register their scopes in the command
-layer. Include a failing example and a passing control in the tests.
+To add a check, follow the steps in [`binder/topics/README.md`](topics/README.md#add-a-check).
 
 ### Iterate on one chapter
 

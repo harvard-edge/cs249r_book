@@ -159,6 +159,8 @@ def run_check(
 def run_repo_check(check: Check, root: Path) -> ValidationRunResult:
     """Run a check of the repository at ``root`` and return its result."""
     started = time.time()
+    if check.needs and shutil.which(check.needs) is None:
+        return _result(check, 0, [_issue("(environment)", _not_installed(check.needs))], started)
     issues = []
     try:
         for path, found in check.find_in_repo(root):
