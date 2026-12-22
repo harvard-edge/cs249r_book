@@ -143,6 +143,11 @@ class BookPage(HTMLParser):
         if tag in self.CDATA_CONTENT_ELEMENTS:
             self.set_cdata_mode(tag)
 
+    def handle_data(self, data):
+        # Text here means that an unclosed include swallowed part of the page.
+        if self.unclosed and data.strip():
+            self.unclosed = (*self.unclosed[:-1], False)
+
     def handle_endtag(self, tag):
         if tag in ("noscript", "template") and self.inert:
             self.inert -= 1

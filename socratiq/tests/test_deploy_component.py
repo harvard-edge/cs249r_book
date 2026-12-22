@@ -38,13 +38,13 @@ class DeploymentTest(unittest.TestCase):
             volume = folder.parts[0]
             script = (f'<script src="./shared/assets/scripts/socratiq/reader.js" data-volume="{volume}" '
                       'data-endpoint="https://mlsysbook.ai/api/socratiq/ai/stream" defer></script>')
-            pages = {"index.html": script + '<a href="./02_second/02_second.html">2</a>'
+            pages = {"index.html": script + '<a href="./02_second_chapter/02_second_chapter.html">2</a>'
                                             '<a href="./10_last/10_last.html#sec-last">10</a>',
-                     "02_second/02_second.html": script.replace("./shared", "../shared"),
+                     "02_second_chapter/02_second_chapter.html": script.replace("./shared", "../shared"),
                      "10_last/10_last.html": script.replace("./shared", "../shared"),
                      # Published pages that never load the reader.
-                     "01_old/01_old.html": '<meta http-equiv="refresh" content="0; url=../02_second/">',
-                     "02_second/concepts-generated/index.html": "<title>Concept map</title>",
+                     "01_old/01_old.html": '<meta http-equiv="refresh" content="0; url=../02_second_chapter/">',
+                     "02_second_chapter/concepts-generated/index.html": "<title>Concept map</title>",
                      "404.html": "<title>Not found</title>"}
             for name, html in pages.items():
                 page = self.root / volume / name
@@ -194,7 +194,7 @@ class DeploymentTest(unittest.TestCase):
     def test_reject_pages_that_cannot_run_the_reader_before_writes(self):
         for branch in deploy.SITES:
             self.git("branch", "-m", branch)
-            for volume, name in (("vol4", "index.html"), ("vol4", "02_second/02_second.html"),
+            for volume, name in (("vol4", "index.html"), ("vol4", "02_second_chapter/02_second_chapter.html"),
                                  ("vol4", "10_last/10_last.html"), ("vol2", "10_last/10_last.html")):
                 page = self.root / volume / name
                 embed = page.read_text()
@@ -209,6 +209,7 @@ class DeploymentTest(unittest.TestCase):
                     "base in a template": f'<template><base href="/{volume}/x/y/"></template>'
                                           + re.sub(r'src="\.+/', 'src="../../', embed),
                     "first base wins": f'<base href="/vol1/"><base href="{deploy.SITES[branch]}{volume}/{name}">' + embed,
+                    "self-closed before another script": embed.replace("></script>", "/>") + "<p>Text</p><script>1</script>",
                     "self-closed": embed.replace("></script>", "/>"),
                     "after a self-closed script": '<script src="other.js" />' + embed,
                     "integrity": embed.replace("defer", 'integrity="sha256-x"'),
@@ -260,7 +261,8 @@ class DeploymentTest(unittest.TestCase):
     def test_check_chapters_that_the_home_page_does_not_link(self):
         page = self.root / "vol4/11_unlinked/11_unlinked.html"
         page.parent.mkdir()
-        for html in ("<title>No reader</title>", '<meta http-equiv="refresh" content="300">'):
+        for html in ("<title>No reader</title>", '<meta http-equiv="refresh" content="300">',
+                     '<meta http-equiv="refresh" content="0; url=./11_unlinked.html">'):
             page.write_text(html)
             self.git("add", ".")
             self.git("commit", "-qm", "unlinked chapter")
@@ -272,7 +274,7 @@ class DeploymentTest(unittest.TestCase):
         # The redirect left at a renumbered chapter's old URL is not a chapter.
         home = self.root / "vol4/index.html"
         home.write_text(home.read_text().split("<a ")[0])
-        self.git("rm", "-qr", "vol4/02_second", "vol4/10_last")
+        self.git("rm", "-qr", "vol4/02_second_chapter", "vol4/10_last")
         self.git("commit", "-qam", "no chapters")
         with self.assertRaisesRegex(ValueError, "No chapter pages in vol4"):
             deploy.stage(self.root, "gh-pages", self.source)
@@ -285,11 +287,17 @@ class DeploymentTest(unittest.TestCase):
         deploy.stage(self.root, "gh-pages", self.source)
         self.git("rm", "-q", "vol1/index.html")
         (self.root / "vol4/10_last/10_last.html").write_text("")
-        home = self.root / "vol3/index.html"
-        home.write_text(home.read_text() + f'<a href="11_x/11_{"x" * 300}.html">Name too long</a>')
         self.git("commit", "-qam", "second release and broken pages")
         output = StringIO()
-        with redirect_stdout(output):
+        read_page = deploy.read_page
+
+        def read(root, branch, name):
+            # Python versions differ in whether an unusable path raises here.
+            if name.parts[0] == "vol2":
+                raise PermissionError(name)
+            return read_page(root, branch, name)
+
+        with redirect_stdout(output), patch.object(deploy, "read_page", side_effect=read):
             deploy.stage(self.root, "gh-pages", self.source, "1.2.3")
         self.assertIn("vol1/index.html", output.getvalue())
         self.assertIn("vol4/10_last/10_last.html", output.getvalue())
@@ -302,7 +310,7 @@ class DeploymentTest(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "Missing page"):
             deploy.verify_stable(self.root)
         public.assert_called_once()
-        self.git("checkout", "-q", "HEAD~2", "--", "vol1/index.html", "vol3/index.html")
+        self.git("checkout", "-q", "HEAD~2", "--", "vol1/index.html")
         with patch.object(deploy, "matches_public", return_value=True), \
                 self.assertRaisesRegex(ValueError, "Unexpected reader include on vol4"):
             deploy.verify_stable(self.root)
