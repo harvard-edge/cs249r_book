@@ -18,12 +18,12 @@ Training stalled on the memory wall.[^fn-memory-wall-origin]
 | `check footnotes --scope capitalization` | `capitalization.py` | A definition starts with a capital letter |
 | `check footnotes --scope slug-taxonomy` | `slug_taxonomy.py` | IDs have three words: `fn-memory-wall-origin` |
 | `check footnotes --scope silence-rule` | `silence_rule.py` | No textbook definitions of basic units |
-| `check footnotes --scope physical-units` | `physical_units.py` | `pJ/bit`, not `PJ/bit` |
 | `check footnotes --scope length` | `length.py` | Aim for two to four sentences; lists notes over 100 words (opt-in) |
 | `check footnotes --scope lead-in-capitalization` | `lead_in_capitalization.py` | A capital letter after a bold lead-in |
 
 `capitalization` and `slug-taxonomy` exempt the IDs listed in
 `books/config/binder/rules/footnote_caps_allowlist.txt`.
 
-`physical-units` and `lead-in-capitalization` read the whole page, not only
-footnotes. They are here because their commands start with `check footnotes`.
+`lead-in-capitalization` reads the whole page, not only footnotes.
+`check footnotes --scope physical-units` is about units, so its file is in
+[`math/`](../math/README.md).

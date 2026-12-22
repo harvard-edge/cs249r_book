@@ -158,7 +158,7 @@ CH=books/vol1/01_introduction/01_introduction.qmd
 **Prose-unit contract (two lanes):** `lego-prose-units` (`binder/cli/checks/lego_prose_units.py`)
 flags domain glyphs (`FLOP/byte`, `TFLOP/s`, `g/kWh`, `GB`, …) immediately after a
 **closed** `` `{python} *_str` `` output. `prose-contract` (`check math --scope prose-contract`,
-`binder/cli/checks/fmt_prose_contract.py`) flags `%`, `$`, scale,
+`binder/topics/math/prose_contract.py`) flags `%`, `$`, scale,
 and `×` duplication. Open `fmt()` outputs intentionally keep units in prose.
 
 ### Phase 2 — Naming contract

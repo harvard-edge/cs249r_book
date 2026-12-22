@@ -247,11 +247,7 @@ def test_find_labels_and_find_xrefs_skip_code_fences_and_inline_code():
 
 
 def test_discovery_and_checks_ignore_generated_build_trees(tmp_path: Path):
-    from binder.cli.checks import (
-        lego_cell_architecture,
-        math_multiplier_style,
-        percent_tables,
-    )
+    from binder.cli.checks import lego_cell_architecture
     from binder.cli.core.discovery import ChapterDiscovery, qmd_files_under
 
     books = tmp_path / "books"
@@ -273,5 +269,3 @@ def test_discovery_and_checks_ignore_generated_build_trees(tmp_path: Path):
     assert disc.find_chapter_file("stale") is None
 
     assert lego_cell_architecture.qmd_files([books]) == [valid]
-    assert math_multiplier_style._qmd_files([books]) == [valid]
-    assert percent_tables.iter_target_files([books]) == [valid]

@@ -54,7 +54,8 @@ class Check:
     ``baseline`` names the entry in ``captions_baseline.json`` that forgives
     older violations. ``rule_file`` names the configuration file the check reads,
     usually in ``books/config/binder/rules``; when that file changes, the commit
-    hook rechecks every page. ``suffix`` is the type of file the check reads.
+    hook rechecks every page. ``suffix`` is the type of file the check reads, or a tuple
+    of types; ``.html`` means the built site.
     ``needs`` names a program the check runs; without it, the check fails and says so.
     ``report_name`` and ``description`` appear in results and ``--json``.
     """
@@ -72,7 +73,7 @@ class Check:
     skip: tuple[str, ...] = ()
     baseline: str = ""
     rule_file: str = ""
-    suffix: str = ".qmd"
+    suffix: str | tuple[str, ...] = ".qmd"
     needs: str = ""
     default: bool = True
 

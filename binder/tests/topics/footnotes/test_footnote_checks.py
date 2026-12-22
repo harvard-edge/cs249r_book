@@ -69,8 +69,6 @@ CASES = {
         [(1, "footnote_silence_rule_violation")],
     ),
     "useful unit note": ("silence-rule", f"{M}: **Joule**: One bit costs 10 pJ.\n", []),
-    "petajoules": ("physical-units", "5 PJ/bit\n", [(1, "physical_unit_capitalization_error")]),
-    "picojoules": ("physical-units", "5 pJ/bit\n", []),
     "essay": ("length", f"{M}: {'word ' * 101}\n", [(1, "footnote_long")]),
     "exactly 100 words": (
         "length", f"{M}: {'word ' * 98}$a + b$ `x y`\\index{{A!b}} [@key; @other].\n", []),

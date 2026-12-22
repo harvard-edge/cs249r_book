@@ -509,7 +509,7 @@ class StagedPartition:
                 or rel_book == "config/binder/baselines/registry_migration_manifest.json"
             ):
                 registry_manifest_changed = True
-            if rel_repo == "binder/cli/checks/currency_style.py":
+            if rel_repo == "binder/topics/math/currency.py":
                 currency_checker_changed = True
             if (
                 rel_repo.startswith("books/_extensions/mlsysbook-ext/figure-explore/")
@@ -683,6 +683,7 @@ _RULE_FILE_FLAGS = {
     "mitpress_terms.yaml": "mitpress_terms_rule_changed",
     "spelling_prose_allowlist.txt": "spelling_prose_allowlist_changed",
     "spelling_tikz_allowlist.txt": "spelling_tikz_allowlist_changed",
+    "unit_token_allowlist.txt": "unit_token_allowlist_changed",
 }
 
 
@@ -890,37 +891,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         ),
         _spec("code", "python-dollar-collision", Locality.FILE_LOCAL, "chapter_qmds"),
 
-        # ---- numbers (8 scopes) ----
-        _spec(
-            "numbers",
-            "unit-spacing",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="unit_token_allowlist_changed",
-        ),
-        _spec("numbers", "binary-units", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("numbers", "percent-spacing", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("numbers", "percent-word-before", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("numbers", "percent-in-captions", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("numbers", "percent-in-tables", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("numbers", "percent-in-prose", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec(
-            "numbers",
-            "currency",
-            Locality.FILE_LOCAL,
-            "currency_files",
-            escalate_on="currency_checker_changed",
-        ),
-
-        # ---- math (7 scopes) ----
-        _spec("math", "times-spacing", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("math", "times-product-spacing", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("math", "attr-leaks", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("math", "canonical", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("math", "prose-contract", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("math", "suffix-consistency", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("math", "latex-balance", Locality.FILE_LOCAL, "chapter_qmds"),
-
         # ---- notation (7 scopes) ----
         _spec(
             "notation",
@@ -958,8 +928,14 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             notes="Scans all raw book QMDs including volN/index.qmd and books/shared/_includes/*.qmd",
         ),
 
-        # ---- units (1 consolidated scope) ----
-        _spec("units", "binary-in-output", Locality.FILE_LOCAL, "chapter_qmds"),
+        # ---- Topic checks that need more than their generated entry ----
+        _spec(
+            "numbers",
+            "currency",
+            Locality.FILE_LOCAL,
+            "currency_files",
+            escalate_on="currency_checker_changed",
+        ),
     ]
 )
 

@@ -145,7 +145,7 @@ def test_precommit_config_consolidated_hooks_and_wave_a_paths() -> None:
         "books/config/binder/baselines/registry_migration_manifest.json",
         "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
         "books/_extensions/mlsysbook-ext/figure-explore/figure-registry.json",
-        "binder/cli/checks/currency_style.py",
+        "binder/topics/math/currency.py",
         "binder/cli/checks/figure_data_provenance.py",
         "binder/tools/scripts/compile_figure_explore.py",
     ):
@@ -271,7 +271,7 @@ def test_staged_partition_wave_a_escalations(tmp_path: Path) -> None:
     epoch = books / "vol2" / "15_sustainable_ai" / "data" / "epoch_sustainability_manifest.json"
     not_base = books / "config" / "binder" / "baselines" / "notation_strict_baseline.json"
     explore_reg = books / "_extensions" / "mlsysbook-ext" / "figure-explore" / "figure-registry.json"
-    currency_py = tmp_path / "binder" / "cli" / "checks" / "currency_style.py"
+    currency_py = tmp_path / "binder" / "topics" / "math" / "currency.py"
     for p in (captions, epoch, not_base, explore_reg, currency_py):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("{}", encoding="utf-8")

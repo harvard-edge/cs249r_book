@@ -29,12 +29,11 @@ This file covers check implementation conventions, script ownership rules, pre-c
 - `cli --scope contract` → `binder/cli/checks/cli_contract.py`
 - `cli --scope binder-canonical` → `binder/cli/checks/binder_canonical.py`
 - `cli --scope boundary` → `binder/cli/checks/binder_boundary.py`
-- `math --scope canonical` → `binder/cli/checks/math_canonical.py`
-- `math --scope multiplier-style` → `binder/cli/checks/math_multiplier_style.py`
 - `code --scope lego-dead-code` → `binder/cli/checks/lego_dead_code.py`
 - `bib --scope hygiene|style` → `binder/cli/checks/bib_lint.py`
 - `prose`, `punctuation`, and `spelling` (all scopes) → `binder/topics/prose/`, one file per check
 - `tables` and `listings` (all scopes) → `binder/topics/tables/`, one file per check
+- `numbers`, `math`, and `units` (except `render-audit` and `physics`) → `binder/topics/math/`, one file per check
 - `markup` and `json` (all scopes) → `binder/topics/markup/`, one file per check
 - `index` (all scopes) → `binder/topics/index/`, one file per check
 - `images --scope formats|external` → `binder/cli/checks/image_formats.py`, `external_images.py`

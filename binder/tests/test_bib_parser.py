@@ -219,7 +219,7 @@ def test_standalone_cli_and_canonical_imports(tmp_path: Path):
         "binder.topics.registry",
         "binder.cli.layout.table_audit",
         "binder.cli.checks._pdf_checks",
-        "binder.cli.checks.percent_prose",
+        "binder.cli.checks.lego_prose_units",
         "binder.cli.commands.info",
     )
     env = dict(clean_env)

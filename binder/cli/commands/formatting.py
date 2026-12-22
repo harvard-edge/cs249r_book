@@ -250,7 +250,7 @@ class FormatCommand:
         python_mod = self._load_script_module("_binder_format_python_in_qmd", python_script)
         format_python_blocks = python_mod.format_python_blocks
 
-        from binder.cli.checks.percent_tables import fix_text as fix_percent_tables
+        from binder.topics.math.format import percent_symbols
 
         modified: List[Tuple[Path, List[str]]] = []
         for path in files:
@@ -273,7 +273,7 @@ class FormatCommand:
                 text = nxt
                 stages_changed.append("lists")
 
-            nxt = fix_percent_tables(text)[0]
+            nxt = percent_symbols(text)
             if nxt != text:
                 text = nxt
                 stages_changed.append("percent-tables")
@@ -334,15 +334,14 @@ class FormatCommand:
 
         Tables invert the prose convention: dense cells use the % symbol
         ('86.4%') where body prose spells out 'percent'. Shares its detection
-        and rewrite with the ``percent-in-tables`` validator scope via
-        ``cli.checks.percent_tables`` so the fixer fixes exactly what the
-        check flags. Must run BEFORE ``prettify`` so columns realign after the
-        substitution shortens cells.
+        with ``check numbers --scope percent-in-tables``, so the fixer fixes
+        exactly what the check flags. Must run BEFORE ``prettify`` so columns
+        realign after the substitution shortens cells.
         """
-        from binder.cli.checks.percent_tables import fix_text
+        from binder.topics.math.format import percent_symbols
 
         files = self._resolve_files(file_args)
-        return self._rewrite_files("percent-tables", files, lambda text: fix_text(text)[0], check_only)
+        return self._rewrite_files("percent-tables", files, percent_symbols, check_only)
 
     def _run_blanks(self, file_args: List[str], check_only: bool) -> bool:
         """Collapse multiple consecutive blank lines into single blank lines."""
