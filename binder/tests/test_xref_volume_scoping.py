@@ -178,3 +178,25 @@ def test_verify_rendered_xrefs_catches_cross_volume_hijack_and_tex_leaks(tmp_pat
     leaked_texts = {item[3] for item in leaked}
     assert "The C^3 Taxonomy" in leaked_texts
     assert r"The \DifferentiabilityClass^2 stop" in leaked_texts
+
+
+def test_a_build_of_one_chapter_may_link_to_chapters_it_left_out(tmp_path, monkeypatch):
+    source = tmp_path / "vol1" / "02_b" / "02_b.qmd"
+    source.parent.mkdir(parents=True)
+    source.write_text("# B\n", encoding="utf-8")
+    monkeypatch.setattr(vrx, "BOOKS", tmp_path)
+    links = (
+        '<a href="../02_b/02_b.html#sec-b">B</a><a href="../03_c/03_c.html#sec-c">C</a>'
+        '<a href="../../../vol2/02_b/02_b.html#sec-b">Other volume</a>'
+    )
+
+    def broken(build):
+        page = build / "vol1" / "01_a" / "01_a.html"
+        page.parent.mkdir(parents=True)
+        page.write_text(links, encoding="utf-8")
+        return [href for _, _, href, _ in vrx.scan_broken_xref_links(build)[0]]
+
+    b, c = "../02_b/02_b.html#sec-b", "../03_c/03_c.html#sec-c"
+    other = "../../../vol2/02_b/02_b.html#sec-b"
+    assert broken(tmp_path / "_build" / "html-vol1" / "chapters" / "01_a") == [c, other]
+    assert broken(tmp_path / "whole" / "html-vol1") == [b, c, other]
