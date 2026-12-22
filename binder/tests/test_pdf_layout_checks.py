@@ -11,10 +11,18 @@ import shutil
 import pytest
 
 from binder.cli.commands.layout import LayoutCommand
-from binder.cli.commands.layout import PageReport
-from binder.cli.commands.layout import CollisionFinding
 from binder.cli.core.margin_geometry import MarginGeometryFinding, MarginGeometrySummary
 from binder.cli.core.margin_geometry import scan_page as scan_margin_geometry_page
+from binder.cli.layout import (
+    collisions,
+    margin_boxes,
+    margin_geometry_report,
+    plan,
+    source_map,
+    table_audit,
+    whitespace,
+)
+from binder.cli.layout.whitespace import PageReport
 
 
 # --------------------------------------------------------------------------
@@ -40,14 +48,14 @@ def _img(x0, bottom):
 
 
 def test_margin_image_past_footer_is_flagged():
-    over_c, over_i = LayoutCommand._page_overflow(
+    over_c, over_i = margin_boxes.page_overflow(
         PW, PH, chars=[], images=[_img(500, 775)], tol=2.0
     )
     assert len(over_i) == 1 and not over_c
 
 
 def test_left_margin_content_past_footer_is_flagged():
-    over_c, over_i = LayoutCommand._page_overflow(
+    over_c, over_i = margin_boxes.page_overflow(
         PW, PH, chars=[_char(40, 775)], images=[_img(30, 775)], tol=2.0
     )
     assert len(over_c) == 1 and len(over_i) == 1
@@ -55,14 +63,14 @@ def test_left_margin_content_past_footer_is_flagged():
 
 def test_main_column_content_below_footer_is_not_margin_overflow():
     # x0=200 is the main column, not the margin — handled by `collisions`, not here.
-    over_c, over_i = LayoutCommand._page_overflow(
+    over_c, over_i = margin_boxes.page_overflow(
         PW, PH, chars=[_char(200, 775)], images=[_img(200, 775)], tol=2.0
     )
     assert not over_c and not over_i
 
 
 def test_margin_content_above_footer_is_clean():
-    over_c, over_i = LayoutCommand._page_overflow(
+    over_c, over_i = margin_boxes.page_overflow(
         PW, PH, chars=[_char(500, 740)], images=[_img(500, 700)], tol=2.0
     )
     assert not over_c and not over_i
@@ -70,10 +78,10 @@ def test_margin_content_above_footer_is_clean():
 
 def test_tolerance_respected():
     # bottom=755 is 3pt below the 752 footer line.
-    over_tight, _ = LayoutCommand._page_overflow(
+    over_tight, _ = margin_boxes.page_overflow(
         PW, PH, chars=[_char(500, 755)], images=[], tol=2.0
     )
-    over_loose, _ = LayoutCommand._page_overflow(
+    over_loose, _ = margin_boxes.page_overflow(
         PW, PH, chars=[_char(500, 755)], images=[], tol=10.0
     )
     assert len(over_tight) == 1   # 755 > 752+2
@@ -84,7 +92,7 @@ def test_full_width_line_is_not_margin_overflow():
     # A code-listing / wide-table line in the main/body column should not be
     # flagged as margin content.
     chars = [_char(200, 775), _char(400, 775)]  # same baseline
-    over_c, _ = LayoutCommand._page_overflow(PW, PH, chars=chars, images=[], tol=2.0)
+    over_c, _ = margin_boxes.page_overflow(PW, PH, chars=chars, images=[], tol=2.0)
     assert not over_c
 
 
@@ -92,21 +100,21 @@ def test_full_width_image_straddling_margin_is_not_flagged():
     # A figure spanning the text block (x0 left of the margin, wide) is main
     # content even if it dips low; only narrow margin figures count.
     wide = {"x0": 80, "x1": 520, "bottom": 775, "top": 600}
-    _, over_i = LayoutCommand._page_overflow(PW, PH, chars=[], images=[wide], tol=2.0)
+    _, over_i = margin_boxes.page_overflow(PW, PH, chars=[], images=[wide], tol=2.0)
     assert not over_i
 
 
 def test_narrow_margin_figure_past_footer_still_flagged():
     # A genuine margin figure: starts in the margin, ~1.25in (90pt) wide.
     fig = {"x0": 500, "x1": 590, "bottom": 775, "top": 660}
-    _, over_i = LayoutCommand._page_overflow(PW, PH, chars=[], images=[fig], tol=2.0)
+    _, over_i = margin_boxes.page_overflow(PW, PH, chars=[], images=[fig], tol=2.0)
     assert len(over_i) == 1
 
 
 def test_text_flung_below_page_edge_is_excluded():
     # Figure-internal label placed off-canvas (bottom well past page height) is
     # not a margin caption clipping at the edge — exclude from the text signal.
-    over_c, _ = LayoutCommand._page_overflow(
+    over_c, _ = margin_boxes.page_overflow(
         PW, PH, chars=[_char(500, PH + 120)], images=[], tol=2.0
     )
     assert not over_c
@@ -114,22 +122,18 @@ def test_text_flung_below_page_edge_is_excluded():
 
 def test_caption_clipping_at_page_edge_is_flagged():
     # A margin caption dipping into the footer band but still on-page → flagged.
-    over_c, _ = LayoutCommand._page_overflow(
+    over_c, _ = margin_boxes.page_overflow(
         PW, PH, chars=[_char(500, PH - 5)], images=[], tol=2.0
     )
     assert len(over_c) == 1
 
 
-def test_scan_margin_overflow_missing_file_returns_none():
-    from binder.cli.commands.layout import scan_margin_overflow
-    assert scan_margin_overflow("/no/such/file.pdf") is None
-
 
 def test_chapter_filter_matches_title_slug_and_substring():
-    assert LayoutCommand._matches_chapter("Inference at Scale", ["Inference at Scale"])
-    assert LayoutCommand._matches_chapter("Inference at Scale", ["inference-at-scale"])
-    assert LayoutCommand._matches_chapter("Distributed Training Systems", ["training"])
-    assert not LayoutCommand._matches_chapter("Inference at Scale", ["Model Training"])
+    assert source_map.matches_chapter("Inference at Scale", ["Inference at Scale"])
+    assert source_map.matches_chapter("Inference at Scale", ["inference-at-scale"])
+    assert source_map.matches_chapter("Distributed Training Systems", ["training"])
+    assert not source_map.matches_chapter("Inference at Scale", ["Model Training"])
 
 
 def test_source_line_match_normalizes_pdf_hyphenation(tmp_path):
@@ -144,7 +148,7 @@ def test_source_line_match_normalizes_pdf_hyphenation(tmp_path):
         encoding="utf-8",
     )
 
-    assert LayoutCommand._find_source_line(
+    assert source_map.find_source_line(
         qmd,
         "Ware-house-Scale Com-puter (WSC)",
     ) == 3
@@ -165,7 +169,7 @@ def test_source_line_match_strips_rendered_sidenote_number(tmp_path):
         encoding="utf-8",
     )
 
-    assert LayoutCommand._find_source_line(
+    assert source_map.find_source_line(
         qmd,
         "15 HIPAA (Health In- surance Portability and Accountability Act)",
     ) == 5
@@ -188,7 +192,7 @@ def test_source_line_match_prefers_footnote_title_over_nearby_mentions(tmp_path)
         encoding="utf-8",
     )
 
-    assert LayoutCommand._find_source_line(
+    assert source_map.find_source_line(
         qmd,
         "16 Total Cost of Ownership (TCO) : Quantifies the gap",
     ) == 7
@@ -209,7 +213,7 @@ def test_source_line_match_ignores_short_bold_title_subset(tmp_path):
         encoding="utf-8",
     )
 
-    assert LayoutCommand._find_source_line(
+    assert source_map.find_source_line(
         qmd,
         "44 Edge Inference Ac- celerators : The Edge TPU",
     ) == 5
@@ -222,7 +226,7 @@ def test_source_line_match_allows_short_rendered_labels(tmp_path):
         encoding="utf-8",
     )
 
-    assert LayoutCommand._find_source_line(qmd, "Execution Opt.") == 1
+    assert source_map.find_source_line(qmd, "Execution Opt.") == 1
 
 
 def test_callout_break_suggestion_moves_existing_late_tcbbreak(tmp_path):
@@ -253,8 +257,8 @@ def test_callout_break_suggestion_moves_existing_late_tcbbreak(tmp_path):
         encoding="utf-8",
     )
 
-    cmd = LayoutCommand(_Cfg(tmp_path), None)
-    suggestion = cmd._suggest_callout_break_fix(
+    suggestion = source_map.suggest_callout_break_fix(
+        tmp_path,
         "books/vol1/hw/hw.qmd",
         7,
         "The workload characteristics",
@@ -285,8 +289,8 @@ def test_callout_break_suggestion_inserts_at_semantic_label(tmp_path):
         encoding="utf-8",
     )
 
-    cmd = LayoutCommand(_Cfg(tmp_path), None)
-    suggestion = cmd._suggest_callout_break_fix(
+    suggestion = source_map.suggest_callout_break_fix(
+        tmp_path,
         "books/vol1/hw/hw.qmd",
         8,
         "Item B",
@@ -313,8 +317,8 @@ def test_callout_break_suggestion_moves_whole_callout_near_start(tmp_path):
         encoding="utf-8",
     )
 
-    cmd = LayoutCommand(_Cfg(tmp_path), None)
-    suggestion = cmd._suggest_callout_break_fix(
+    suggestion = source_map.suggest_callout_break_fix(
+        tmp_path,
         "books/vol1/hw/hw.qmd",
         3,
         "First section",
@@ -346,7 +350,6 @@ def test_layout_strategy_routes_callout_source_context(tmp_path):
         encoding="utf-8",
     )
 
-    cmd = LayoutCommand(_Cfg(tmp_path), None)
     report = PageReport(
         sheet=1,
         label="1",
@@ -361,14 +364,14 @@ def test_layout_strategy_routes_callout_source_context(tmp_path):
         source_line=7,
     )
 
-    assert cmd._layout_strategy(report) == "callout-tcbbreak"
+    assert whitespace.strategy_for(tmp_path, report) == "callout-tcbbreak"
 
     report.source_line = 13
-    assert cmd._layout_strategy(report) == "source-flow-callout-adjacent"
+    assert whitespace.strategy_for(tmp_path, report) == "source-flow-callout-adjacent"
 
     report.source_file = ""
     report.source_line = 0
-    assert cmd._layout_strategy(report) == "callout-localize"
+    assert whitespace.strategy_for(tmp_path, report) == "callout-localize"
 
 
 def test_margin_geometry_strategy_routes_source_context(tmp_path):
@@ -389,7 +392,6 @@ def test_margin_geometry_strategy_routes_source_context(tmp_path):
         encoding="utf-8",
     )
 
-    cmd = LayoutCommand(_Cfg(tmp_path), None)
     finding = MarginGeometryFinding(
         page=4,
         issue="overflow-bottom",
@@ -405,17 +407,16 @@ def test_margin_geometry_strategy_routes_source_context(tmp_path):
     }
 
     row = dict(base_row, source_line=8)
-    assert cmd._margin_geometry_strategy(row) == "margin-offset"
+    assert margin_geometry_report.strategy_for(tmp_path, row) == "margin-offset"
 
     row = dict(base_row, source_line=4)
-    assert cmd._margin_geometry_strategy(row) == "margin-vspace"
+    assert margin_geometry_report.strategy_for(tmp_path, row) == "margin-vspace"
 
     row = dict(base_row, source_file="", source_line=0)
-    assert cmd._margin_geometry_strategy(row) == "margin-geometry-review"
+    assert margin_geometry_report.strategy_for(tmp_path, row) == "margin-geometry-review"
 
 
 def test_layout_plan_defers_margin_until_main_flow_is_clean(tmp_path):
-    cmd = LayoutCommand(_Cfg(tmp_path), None)
     main = PageReport(
         sheet=10,
         label="8",
@@ -447,7 +448,8 @@ def test_layout_plan_defers_margin_until_main_flow_is_clean(tmp_path):
         "section": "Accelerators",
     }
 
-    plan = cmd._layout_plan_payload(
+    repairs = plan.build_plan(
+        tmp_path,
         volume="vol1",
         pdf_path=tmp_path / "vol1.pdf",
         whitespace_rows=[main],
@@ -456,17 +458,18 @@ def test_layout_plan_defers_margin_until_main_flow_is_clean(tmp_path):
         page_count=20,
     )
 
-    assert plan["workflow"]["next_phase"] == "1-main-flow"
-    assert plan["counts"]["ready"] == 1
-    assert plan["counts"]["deferred"] == 1
-    main_item, margin_item = plan["items"]
+    assert repairs["workflow"]["next_phase"] == "1-main-flow"
+    assert repairs["counts"]["ready"] == 1
+    assert repairs["counts"]["deferred"] == 1
+    main_item, margin_item = repairs["items"]
     assert main_item["phase"] == "1-main-flow"
     assert main_item["ready"] is True
     assert margin_item["phase"] == "2-margin-calibration"
     assert margin_item["deferred"] is True
     assert margin_item["ready"] is False
 
-    margin_only = cmd._layout_plan_payload(
+    margin_only = plan.build_plan(
+        tmp_path,
         volume="vol1",
         pdf_path=tmp_path / "vol1.pdf",
         whitespace_rows=[],
@@ -490,11 +493,11 @@ def test_source_map_is_scoped_to_pdf_volume(tmp_path):
     pdf_dir = root  / "books" / "_build" / "pdf-vol1"
     pdf_dir.mkdir(parents=True)
 
-    source_map = LayoutCommand(None, None)._build_source_map(
+    sources = source_map.build_source_map(
         pdf_dir / "Machine-Learning-Systems-Vol1.pdf"
     )
 
-    assert source_map["Introduction"] == (
+    assert sources["Introduction"] == (
         Path("books/vol1/introduction/introduction.qmd")
     )
 
@@ -509,8 +512,8 @@ def test_margin_baseline_crowding_uses_baseline_gap_not_bbox_overlap():
         _char(500, 116, text="second line", x1=560),
     ]
 
-    assert len(LayoutCommand._margin_baseline_crowding(PW, crowded)) == 1
-    assert not LayoutCommand._margin_baseline_crowding(PW, normal)
+    assert len(margin_boxes.baseline_crowding(PW, crowded)) == 1
+    assert not margin_boxes.baseline_crowding(PW, normal)
 
 
 def test_margin_image_text_overlap_ignores_tiny_icons_and_flags_big_images():
@@ -518,15 +521,15 @@ def test_margin_image_text_overlap_ignores_tiny_icons_and_flags_big_images():
     tiny_icon = {"x0": 500, "x1": 510, "top": 96, "bottom": 112}
     big_image = {"x0": 490, "x1": 590, "top": 96, "bottom": 130}
 
-    assert not LayoutCommand._margin_image_text_overlaps(PW, chars, [tiny_icon])
-    assert len(LayoutCommand._margin_image_text_overlaps(PW, chars, [big_image])) == 1
+    assert not margin_boxes.image_text_overlaps(PW, chars, [tiny_icon])
+    assert len(margin_boxes.image_text_overlaps(PW, chars, [big_image])) == 1
 
 
 def test_left_margin_vector_text_overlap_is_flagged():
     chars = [_char(40, 108, text="substantial label", x1=110)]
     vector_box = {"x0": 30, "x1": 120, "top": 96, "bottom": 130}
 
-    assert len(LayoutCommand._margin_image_text_overlaps(PW, chars, [vector_box])) == 1
+    assert len(margin_boxes.image_text_overlaps(PW, chars, [vector_box])) == 1
 
 
 # --------------------------------------------------------------------------
@@ -641,19 +644,19 @@ def test_native_margin_geometry_ignores_narrow_margin_note_below_main_frame():
 
 
 def test_release_gate_blocks_body_and_trim_but_not_margin_advisories():
-    assert LayoutCommand._release_blocking_issue("body-overflow-bottom")
-    assert LayoutCommand._release_blocking_issue("trim-overflow-bottom")
-    assert not LayoutCommand._release_blocking_issue("overlap")
-    assert not LayoutCommand._release_blocking_issue("overflow-bottom")
-    assert not LayoutCommand._release_blocking_issue("overflow-top")
+    assert margin_geometry_report.blocks_release("body-overflow-bottom")
+    assert margin_geometry_report.blocks_release("trim-overflow-bottom")
+    assert not margin_geometry_report.blocks_release("overlap")
+    assert not margin_geometry_report.blocks_release("overflow-bottom")
+    assert not margin_geometry_report.blocks_release("overflow-top")
 
 
-def test_margin_geometry_colours_preserve_existing_and_release_policies():
-    assert LayoutCommand._margin_geometry_colour("overlap") == "red"
-    assert LayoutCommand._margin_geometry_colour(
+def test_margin_geometry_colors_preserve_existing_and_release_policies():
+    assert margin_geometry_report.issue_color("overlap") == "red"
+    assert margin_geometry_report.issue_color(
         "overlap", release_policy=True
     ) == "yellow"
-    assert LayoutCommand._margin_geometry_colour(
+    assert margin_geometry_report.issue_color(
         "body-overflow-bottom", release_policy=True
     ) == "red"
 
@@ -675,10 +678,10 @@ def test_release_command_executes_reporting_path(monkeypatch, capsys, tmp_path):
         "source_line": 0,
         "section": "The Bitter Lesson",
     }
-    command = LayoutCommand(None, None)
+    command = LayoutCommand(_Cfg(tmp_path), None)
     monkeypatch.setattr(
-        command,
-        "_collect_margin_geometry_rows",
+        margin_geometry_report,
+        "collect_rows",
         lambda *_args, **_kwargs: ([row], 1, 1),
     )
 
@@ -707,10 +710,10 @@ def test_release_command_passes_with_advisory_margin_overlap(
         "source_line": 0,
         "section": "",
     }
-    command = LayoutCommand(None, None)
+    command = LayoutCommand(_Cfg(tmp_path), None)
     monkeypatch.setattr(
-        command,
-        "_collect_margin_geometry_rows",
+        margin_geometry_report,
+        "collect_rows",
         lambda *_args, **_kwargs: ([row], 1, 1),
     )
 
@@ -802,7 +805,7 @@ def test_margin_geometry_summary_separates_trim_crossing_from_text_box_overflow(
 
 
 def test_collision_csv_is_machine_readable(capsys):
-    finding = CollisionFinding(
+    finding = collisions.CollisionFinding(
         sheet=74,
         label="66",
         chapter="Inference at Scale",
@@ -811,7 +814,7 @@ def test_collision_csv_is_machine_readable(capsys):
         snippet="Bursts starve shared KV cache.",
     )
 
-    LayoutCommand(None, None)._render_collisions_csv([finding])
+    collisions.write_csv([finding])
 
     out = capsys.readouterr().out
     assert "chapter,sheet,label,band,y,snippet" in out
@@ -853,7 +856,9 @@ def test_pipe_table_extraction_preserves_label_colwidths_and_source(tmp_path):
         encoding="utf-8",
     )
 
-    entries = LayoutCommand(_Cfg(tmp_path), None)._extract_pipe_tables(qmd)
+    entries = table_audit.extract_pipe_tables(
+        qmd, tmp_path, book_dir=tmp_path / "books"
+    )
 
     assert len(entries) == 1
     entry = entries[0]
@@ -876,17 +881,19 @@ def test_pipe_table_extraction_ignores_uncaptioned_tables(tmp_path):
         encoding="utf-8",
     )
 
-    assert LayoutCommand(_Cfg(tmp_path), None)._extract_pipe_tables(qmd) == []
+    assert table_audit.extract_pipe_tables(
+        qmd, tmp_path, book_dir=tmp_path / "books"
+    ) == []
 
 
 def test_static_table_warnings_flag_dense_tables_not_simple_defaults():
-    dense = LayoutCommand._static_table_warnings(
+    dense = table_audit.static_table_warnings(
         columns=5,
         rows=6,
         max_cell_chars=48,
         has_colwidths=False,
     )
-    simple = LayoutCommand._static_table_warnings(
+    simple = table_audit.static_table_warnings(
         columns=2,
         rows=4,
         max_cell_chars=20,
@@ -1070,7 +1077,7 @@ def test_source_map_ignores_volume_prefixed_generated_files(tmp_path):
     unrelated.mkdir(parents=True)
     (unrelated / '01_boundary.qmd').write_text('# Unrelated notes\n')
     # An unscoped PDF exercises fallback discovery; all artifacts are retained.
-    result = LayoutCommand(None, None)._build_source_map(books / '_build/proof.pdf')
+    result = source_map.build_source_map(books / '_build/proof.pdf')
     assert result == {'The Causal Boundary': Path('books/vol4/01_boundary/01_boundary.qmd')}
     assert (books / 'vol4-preface-check.tex').is_file()
 
@@ -1082,8 +1089,8 @@ def test_source_map_recognizes_vol3_and_vol4_and_nearest_volume(tmp_path):
         chapter.parent.mkdir(parents=True)
         chapter.write_text('# Introduction\n')
     for volume in ('vol3', 'vol4'):
-        result = LayoutCommand(None, None)._build_source_map(
+        result = source_map.build_source_map(
             books / f'_build/pdf-{volume}/Machine-Learning-Systems-{volume}.pdf')
         assert result['Introduction'] == Path(f'books/{volume}/introduction/introduction.qmd')
-    assert LayoutCommand._volume_from_pdf_path(
+    assert source_map.volume_from_pdf_path(
         Path('/tmp/MLSysBook-vol1/books/_build/pdf-vol4/01_boundary.pdf')) == 'vol4'

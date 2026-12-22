@@ -1,89 +1,12 @@
-"""Modular PDF layout helpers extracted from ``binder.cli.commands.layout``."""
+"""The PDF layout scans behind ``binder layout``.
 
-from __future__ import annotations
-
-from binder.cli.layout.source_map import (
-    CalloutBlock,
-    build_source_map,
-    callout_block_for_line,
-    chapter_key,
-    find_callout_blocks,
-    find_section,
-    find_source_line,
-    matches_chapter,
-    parse_chapter_filter,
-    repo_root_for,
-    semantic_callout_break_line,
-    source_key,
-    suggest_callout_break_fix,
-    volume_from_pdf_path,
-)
-from binder.cli.layout.table_audit import (
-    PDF_BODY_WIDTH_PT,
-    TABLE_MARKER_RE,
-    TableAuditEntry,
-    caption_text,
-    count_overfull_hboxes,
-    dedupe_paths,
-    extract_pipe_tables,
-    is_pipe_separator,
-    is_pipe_table_start,
-    make_table_contact_sheets,
-    measure_table_pdf,
-    page_table_rule_width,
-    page_table_text_width,
-    pipe_column_count,
-    pipe_table_cells,
-    render_table_audit_pdf,
-    render_table_summary,
-    run_table_audit,
-    source_rel,
-    static_table_warnings,
-    table_colwidths_from_caption,
-    table_label_from_caption,
-    table_source_files,
-    write_table_audit_qmd,
-    write_table_reports,
-)
-
-__all__ = [
-    "CalloutBlock",
-    "PDF_BODY_WIDTH_PT",
-    "TABLE_MARKER_RE",
-    "TableAuditEntry",
-    "build_source_map",
-    "callout_block_for_line",
-    "caption_text",
-    "chapter_key",
-    "count_overfull_hboxes",
-    "dedupe_paths",
-    "extract_pipe_tables",
-    "find_callout_blocks",
-    "find_section",
-    "find_source_line",
-    "is_pipe_separator",
-    "is_pipe_table_start",
-    "make_table_contact_sheets",
-    "matches_chapter",
-    "measure_table_pdf",
-    "page_table_rule_width",
-    "page_table_text_width",
-    "parse_chapter_filter",
-    "pipe_column_count",
-    "pipe_table_cells",
-    "render_table_audit_pdf",
-    "render_table_summary",
-    "repo_root_for",
-    "run_table_audit",
-    "semantic_callout_break_line",
-    "source_key",
-    "source_rel",
-    "static_table_warnings",
-    "suggest_callout_break_fix",
-    "table_colwidths_from_caption",
-    "table_label_from_caption",
-    "table_source_files",
-    "volume_from_pdf_path",
-    "write_table_audit_qmd",
-    "write_table_reports",
-]
+- ``whitespace.py``: pages that end with a large gap; ``whitespace_report.py`` prints them
+- ``page_break_cause.py``: which block forced a page break
+- ``margin_geometry_report.py``: margin material that overlaps or overflows, and how to repair it
+- ``margin_overflow.py``: the older margin scan (``margins --legacy``)
+- ``margin_boxes.py``: the margin text and pictures of one page
+- ``collisions.py``: body text in the header or footer
+- ``plan.py``: all findings of a volume as one ordered list of repairs
+- ``source_map.py``: the chapter source behind a place in the PDF
+- ``table_audit.py``: a PDF of a volume's tables, with their widths
+"""

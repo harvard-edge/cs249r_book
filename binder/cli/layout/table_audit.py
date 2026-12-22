@@ -1,4 +1,4 @@
-"""Table-only PDF layout audit subsystem extracted from ``commands/layout.py``."""
+"""Table-only PDF layout audit subsystem."""
 
 from __future__ import annotations
 

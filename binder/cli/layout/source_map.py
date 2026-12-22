@@ -1,8 +1,9 @@
-"""PDF-to-QMD source mapping and callout break scanner extracted from ``commands/layout.py``."""
+"""Find the chapter source, line and section behind a place in a built PDF."""
 
 from __future__ import annotations
 
 import re
+import sys
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -369,3 +370,51 @@ def find_section(qmd_path: Path, line_num: int) -> str:
                 m = m[:hash_idx]
             return m.strip()
     return ""
+
+
+def locate_text(repo_root: Optional[Path],
+    source_map: Dict[str, Path],
+    chapter: str,
+    line_texts: List[str],
+) -> Tuple[str, int, str]:
+    """Find the source file, line, and section for margin text on a chapter's page.
+
+    Candidate texts are tried longest first against the chapter's QMD. Returns ``("", 0, "")``
+    when the chapter has no mapped source, and the file with line 0 and no section when nothing
+    matches or the repository root is unknown.
+    """
+    qmd = source_map.get(chapter)
+    if qmd is None:
+        return "", 0, ""
+    src_file, src_line, section = str(qmd), 0, ""
+    if repo_root is not None and line_texts:
+        abs_path = repo_root / qmd
+        # Try the longest margin lines first — caption text matches the
+        # source line more reliably than a short wrapped fragment.
+        for cand in sorted(line_texts, key=len, reverse=True):
+            src_line = find_source_line(abs_path, cand)
+            if src_line > 0:
+                break
+        if src_line > 0:
+            section = find_section(abs_path, src_line)
+    return src_file, src_line, section
+
+
+def clickable_source(rel_path: str, repo_root: Path) -> str:
+    """Wrap a repo-relative ``source_file`` as an OSC 8 terminal hyperlink.
+
+    The visible text stays the relative path, but a cmd+click (Ghostty, iTerm2)
+    opens the file via its absolute ``file://`` URL. The escape is emitted only
+    when stdout is an interactive TTY, so a redirected/piped CSV stays plain and
+    grep-able (the raw relative path, no control characters). Ghostty needs an
+    absolute, schemed URL to resolve a path — a bare relative path is never
+    clickable — so the link target is always the resolved absolute path.
+    """
+    if not rel_path or not sys.stdout.isatty():
+        return rel_path
+    try:
+        target = (repo_root / rel_path).resolve().as_uri()
+    except (OSError, ValueError):
+        return rel_path
+    esc = "\033"
+    return f"{esc}]8;;{target}{esc}\\{rel_path}{esc}]8;;{esc}\\"
