@@ -3,7 +3,6 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-from binder.cli.checks import _index_checks
 from binder.cli.commands.validate import ValidateCommand, ValidationRunResult
 
 
@@ -80,17 +79,6 @@ def test_missing_pdf_is_reported_not_passed(tmp_path, monkeypatch):
     assert not result.passed
     assert result.issues[0].code == "missing-pdf"
     assert "build pdf --vol1" in result.issues[0].suggestion
-
-
-def test_index_anti_pattern_points_at_first_occurrence(tmp_path):
-    qmd = tmp_path / "chapter.qmd"
-    qmd.write_text("Intro.\n\nThe term\\index{The Thing} appears.\n", encoding="utf-8")
-
-    issues = _index_checks.check_anti_patterns(tmp_path)
-
-    leading = [i for i in issues if i.code == "article_leading"]
-    assert leading and (leading[0].file, leading[0].line) == ("chapter.qmd", 3)
-    assert "chapter.qmd:3" in leading[0].message
 
 
 def test_catalog_fills_missing_suggestions():

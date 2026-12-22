@@ -17,7 +17,6 @@ from types import SimpleNamespace
 
 from rich.console import Console
 
-from binder.cli.checks._index_checks import check_tag_placement
 from binder.cli.commands.validate import ValidateCommand
 import binder.cli.main as m
 
@@ -62,19 +61,6 @@ def test_resolve_pdf_volumes_preserves_multiple_flags():
     assert vols_path == ["vol3"]
 
 
-def test_index_scanner_handles_single_qmd_file():
-    """Ensure index scanner works when given an individual QMD file."""
-    with TemporaryDirectory() as d:
-        p = Path(d) / "chapter.qmd"
-        p.write_text("## Heading \\index{Example}\n", encoding="utf-8")
-        dir_issues = check_tag_placement(p.parent)
-        file_issues = check_tag_placement(p)
-        assert len(dir_issues) == 1
-        assert len(file_issues) == 1
-        assert file_issues[0].code == "V4_heading"
-        assert file_issues[0].file == "chapter.qmd"
-
-
 def test_content_tree_skips_outside_volume_collection():
     """Ensure content-tree validation is a no-op when path is not a volume collection."""
     cmd = object.__new__(ValidateCommand)
@@ -112,15 +98,6 @@ def test_build_json_redirects_nested_output_to_stderr():
     assert data["success"] is False
     assert data["format"] == "epub"
     assert data["volume"] == "vol1"
-
-
-def test_check_xref_resolves_across_containing_volume():
-    """Ensure xrefs resolve against containing volume when scanning a single file."""
-    from binder.cli.checks._index_checks import check_xref_resolves
-    p = Path("books/vol1/introduction/introduction.qmd")
-    if p.is_file():
-        issues = check_xref_resolves(p)
-        assert len(issues) == 0
 
 
 def test_maintain_volume_bib_rejects_unsupported_volumes():

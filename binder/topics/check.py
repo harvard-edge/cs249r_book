@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from functools import cached_property
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional, Sequence
 
 from binder.cli.core.captions import within_baseline
+from binder.cli.core.qmd import iter_qmd_files
 from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
 
 
@@ -41,9 +43,11 @@ class Finding:
 class Check:
     """One rule, run as ``binder check <group> --scope <name>``.
 
-    Give it one of two functions. ``find`` reports problems on one page.
-    ``find_across`` receives every page at once, for rules that compare pages,
-    and yields each finding with the page it belongs to.
+    Give it one of three functions. ``find(page)`` reports problems on one page.
+    ``find_across(pages)`` receives every page at once, for rules that compare
+    pages. ``find_in_volume(pages, volume)`` reports problems on ``pages`` and may
+    read the rest of their volume, for rules such as "defined once per volume".
+    The last two yield each finding with the page it belongs to.
 
     ``skip`` lists path parts such as ``/frontmatter/`` whose pages are exempt.
     ``baseline`` names the entry in ``captions_baseline.json`` that forgives
@@ -58,6 +62,9 @@ class Check:
     description: str
     find: Optional[Callable[[Page], Iterable[Finding]]] = None
     find_across: Optional[Callable[[Sequence[Page]], Iterable[tuple[Page, Finding]]]] = None
+    find_in_volume: Optional[
+        Callable[[Sequence[Page], Sequence[Page]], Iterable[tuple[Page, Finding]]]
+    ] = None
     note: str = ""
     skip: tuple[str, ...] = ()
     baseline: str = ""
@@ -65,9 +72,11 @@ class Check:
     default: bool = True
 
     def __post_init__(self) -> None:
-        """Reject a check that has neither function, or both."""
-        if (self.find is None) == (self.find_across is None):
-            raise ValueError(f"{self.group}:{self.name} needs exactly one of find, find_across")
+        """Reject a check that does not have exactly one function."""
+        if sum(f is not None for f in (self.find, self.find_across, self.find_in_volume)) != 1:
+            raise ValueError(
+                f"{self.group}:{self.name} needs exactly one of find, find_across, find_in_volume"
+            )
 
     def applies_to(self, path: str) -> bool:
         """Return False for pages this check exempts."""
@@ -85,12 +94,23 @@ def run_check(
 ) -> ValidationRunResult:
     """Run ``check`` over ``files`` and return its result."""
     started = time.time()
-    paths = [(file, display_path(file)) for file in files]
-    pages = (Page(path, read_text(file)) for file, path in paths if check.applies_to(path))
-    if check.find_across is not None:
-        issues = list(_issues_across(check, list(pages)))
+    files = [file for file in files if check.applies_to(display_path(file))]
+
+    def load(some: Iterable[Path]) -> Iterator[Page]:
+        return (Page(display_path(file), read_text(file)) for file in some)
+
+    if check.find is not None:
+        issues = [issue for page in load(files) for issue in _issues_on(check, page)]
+    elif check.find_across is not None:
+        issues = list(_issues_across(check, lambda: check.find_across(list(load(files)))))
     else:
-        issues = [issue for page in pages for issue in _issues_on(check, page)]
+        issues = []
+        for root, members in _by_volume(files).items():
+            others = iter_qmd_files(root) if root else members
+            volume = [file for file in others if check.applies_to(display_path(file))]
+            issues += _issues_across(
+                check, lambda: check.find_in_volume(list(load(members)), list(load(volume)))
+            )
     if check.baseline and use_baseline:
         issues = within_baseline(issues, check.baseline)
     return ValidationRunResult(
@@ -111,10 +131,21 @@ def _issues_on(check: Check, page: Page) -> Iterator[ValidationIssue]:
         yield _issue(page.path, _crash(check, exc, f"--path {page.path}"))
 
 
-def _issues_across(check: Check, pages: Sequence[Page]) -> Iterator[ValidationIssue]:
+def _by_volume(files: Iterable[Path]) -> dict[Optional[Path], list[Path]]:
+    """Group files by the ``volN`` folder they are in, or None for files outside one."""
+    groups: dict[Optional[Path], list[Path]] = {}
+    for file in files:
+        root = next((p for p in file.parents if re.fullmatch(r"vol\d+", p.name)), None)
+        groups.setdefault(root, []).append(file)
+    return groups
+
+
+def _issues_across(
+    check: Check, search: Callable[[], Iterable[tuple[Page, Finding]]]
+) -> Iterator[ValidationIssue]:
     """Yield the findings of a check that compares pages."""
     try:
-        for page, found in check.find_across(pages):
+        for page, found in search():
             yield _issue(page.path, found)
     except Exception as exc:  # a crash must fail the run, not pass the book
         yield _issue("(all pages)", _crash(check, exc, ""))

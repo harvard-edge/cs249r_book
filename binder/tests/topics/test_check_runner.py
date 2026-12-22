@@ -61,6 +61,29 @@ def test_a_crash_while_comparing_pages_fails_the_run():
     assert [issue.code for issue in result.issues] == ["checker_error"]
 
 
+def test_a_volume_check_sees_the_whole_volume_but_reports_only_the_chosen_pages(tmp_path):
+    for name in ("vol1/a.qmd", "vol1/b.qmd", "vol1/frontmatter/c.qmd", "vol2/d.qmd"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("text")
+
+    def find_in_volume(pages, volume):
+        for page in pages:
+            yield page, Finding(1, "seen", " ".join(other.path for other in volume))
+
+    check = Check(
+        "g", "c", "report", "what", find_in_volume=find_in_volume, skip=("/frontmatter/",))
+    result = run_check(
+        check,
+        [tmp_path / "vol1/a.qmd", tmp_path / "vol2/d.qmd"],
+        read_text=Path.read_text,
+        display_path=lambda file: file.relative_to(tmp_path).as_posix(),
+    )
+    assert [(issue.file, issue.message) for issue in result.issues] == [
+        ("vol1/a.qmd", "vol1/a.qmd vol1/b.qmd"),
+        ("vol2/d.qmd", "vol2/d.qmd"),
+    ]
+
+
 def test_a_check_needs_exactly_one_function():
     with pytest.raises(ValueError):
         Check("g", "c", "report", "what it does")

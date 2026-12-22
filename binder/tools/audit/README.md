@@ -63,7 +63,7 @@ binder/tools/audit/
     ├── latin_running_text.py      — Latin abbreviations in running text
     ├── alt_text_style.py          — figure alt-text editorial conventions
     ├── notation_consistency.py    — canonical notation consistency
-    ├── index_placement.py         — index marker placement
+    ├── index_placement.py         — runs `binder/topics/index/forbidden_contexts.py`
     └── source_citations.py        — source citation patterns
 ```
 

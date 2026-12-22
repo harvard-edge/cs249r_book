@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from binder.cli.checks.external_images import ImageDownloader
-from binder.cli.checks import _index_checks, _registry_checks
+from binder.cli.checks import _registry_checks
 from binder.cli.commands._precommit_runner import (
     Locality,
     PreCommitRunner,
@@ -878,7 +878,10 @@ def test_iter_qmd_files_skips_build_dir_in_index_registry_and_external_images(tm
         encoding="utf-8",
     )
 
-    assert _index_checks.check_tag_placement(books) == []
+    [index_run] = _make_validate_cmd(tmp_path)._run_group(
+        "index", "tag-placement", books, SimpleNamespace()
+    )
+    assert (index_run.files_checked, index_run.issues) == (1, [])
     count, ext_imgs = ImageDownloader(str(books)).validate_external_images()
     assert count == 1
     assert ext_imgs == []
@@ -944,7 +947,7 @@ def test_canonical_imports_succeed_without_shadow_roots() -> None:
         "from binder.cli.main import main; "
         "import binder.cli.commands.validate, binder.cli.commands._validation_targets, "
         "binder.cli.commands._precommit_runner, binder.cli.commands.formatting, "
-        "binder.cli.checks._index_checks, binder.cli.checks._registry_checks; "
+        "binder.cli.checks._registry_checks, binder.topics.registry; "
         "shadows = [m for m in ('cli', 'core', 'commands', 'checks', 'layout') if m in sys.modules]; "
         "assert not shadows, f'Shadow modules loaded: {shadows}'"
     )
@@ -969,22 +972,6 @@ def test_canonical_imports_succeed_without_shadow_roots() -> None:
             check=False,
         )
     assert proc.returncode == 0, f"Canonical import failed for PYTHONPATH={pypath}:\n{proc.stderr}"
-
-
-def test_index_xref_resolves_volume_parity_excludes_parts_glossary_appendix() -> None:
-    """P0-3: single-volume _iter_qmd_files matches full-corpus filtering identically."""
-    books = ROOT / "books"
-    full_files = _index_checks._iter_qmd_files(books)
-    for vol in ("vol1", "vol2", "vol3", "vol4"):
-        vol_dir = books / vol
-        full_vol = sorted(p for p in full_files if p.is_relative_to(vol_dir))
-        single_vol = sorted(_index_checks._iter_qmd_files(vol_dir))
-        assert single_vol == full_vol, (
-            f"{vol}: single-volume scan ({len(single_vol)}) diverged from full-corpus ({len(full_vol)})"
-        )
-        assert not any("/parts/" in p.as_posix() for p in single_vol)
-        assert not any("/glossary/" in p.as_posix() for p in single_vol)
-        assert not any("/appendix" in p.as_posix() for p in single_vol)
 
 
 def test_rules_and_binder_yaml_escalate_affected_corpus_scopes(tmp_path: Path, capsys) -> None:

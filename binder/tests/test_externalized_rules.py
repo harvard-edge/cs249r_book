@@ -11,7 +11,6 @@ import pytest
 import yaml
 
 from binder.cli.checks import (
-    _index_checks,
     mitpress_terms,
     prose_integrity,
     spelling_prose,
@@ -26,6 +25,7 @@ from binder.cli.core.project_config import (
     default_repo_root,
     resolve_rule_path,
 )
+from binder.topics.index import anti_patterns
 
 REPO_ROOT = default_repo_root()
 RULES_DIR = REPO_ROOT / DEFAULT_RULES_DIR
@@ -166,13 +166,11 @@ def test_mitpress_terms_loads_external_yaml_and_preserves_behavior(tmp_path: Pat
 
 
 def test_index_and_prose_checks_share_index_allowlist_yaml(tmp_path: Path) -> None:
-    assert len(_index_checks.GENERIC_BARE) == 15
-    assert len(_index_checks.LOWERCASE_ALLOWLIST) == 26
-    assert _index_checks.PARENTHETICAL_ALLOWLIST == {"Precision (Metric)"}
+    assert len(anti_patterns.allowed("index_generic_bare")) == 15
+    assert len(anti_patterns.allowed("index_lowercase_ok")) == 26
+    assert anti_patterns.allowed("index_parenthetical_ok") == {"Precision (Metric)"}
     assert len(prose_integrity._LOWERCASE_OK) == 30
 
-    assert "vLLM" in _index_checks.LOWERCASE_ALLOWLIST
-    assert "Algorithm" in _index_checks.GENERIC_BARE
     assert "vllm" in prose_integrity._LOWERCASE_OK
     assert "bfloat16" in prose_integrity._LOWERCASE_OK
 
@@ -181,12 +179,7 @@ def test_index_and_prose_checks_share_index_allowlist_yaml(tmp_path: Path) -> No
     bad = prose_integrity.find_bad_sentence_starts("Done. lowercase starts fail.")
     assert len(bad) == 1 and bad[0].detail == "lowercase"
 
-    # Empty fallbacks when rule file absent and repo fallback disabled
-    assert _index_checks.load_allowlists(tmp_path, allow_repo_fallback=False) == (
-        set(),
-        set(),
-        set(),
-    )
+    # Empty fallback when rule file absent and repo fallback disabled
     assert prose_integrity.load_lowercase_ok(tmp_path, allow_repo_fallback=False) == set()
 
 

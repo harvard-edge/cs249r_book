@@ -7,6 +7,7 @@ topics/
 ├── check.py       what a check is, and the one loop that runs any check
 ├── registry.py    the list of topics
 ├── footnotes/
+├── index/
 └── tables/
     ├── README.md            what the topic covers
     ├── caption_position.py  one check per file
@@ -29,7 +30,8 @@ topics/
 
 1. Copy a short check such as `footnotes/slug_taxonomy.py` and write `find(page)`.
    If the rule compares pages, write `find_across(pages)`, as in
-   `footnotes/cross_chapter.py`.
+   `footnotes/cross_chapter.py`. If judging a page needs the rest of its volume,
+   write `find_in_volume(pages, volume)`, as in `index/xref_resolves.py`.
 2. Add its `CHECK` to `CHECKS` in the topic's `__init__.py`. This puts it in
    `binder check <group>` and in the commit hook.
 3. Describe it in `binder/cli/data/check_catalog.yaml`, which supplies the help text.
@@ -40,4 +42,4 @@ topics/
 pytest binder/tests/topics
 ```
 
-`footnotes/` and `tables/` have moved here so far. The other checks are still in `binder/cli/checks/`.
+`footnotes/`, `index/`, and `tables/` have moved here so far. The other checks are still in `binder/cli/checks/`.

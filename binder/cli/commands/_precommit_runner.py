@@ -673,7 +673,17 @@ def _spec(
 
 
 # The StagedPartition flag that is set when a rule file changes.
-_RULE_FILE_FLAGS = {"footnote_caps_allowlist.txt": "footnote_caps_allowlist_changed"}
+_RULE_FILE_FLAGS = {
+    "footnote_caps_allowlist.txt": "footnote_caps_allowlist_changed",
+    "index_allowlist.yaml": "index_allowlist_changed",
+}
+
+
+def _topic_locality(check: TopicCheck) -> Locality:
+    """Return how much of the book a topic check must read after an edit."""
+    if check.find_across:
+        return Locality.CORPUS_GLOBAL
+    return Locality.VOLUME_LOCAL if check.find_in_volume else Locality.FILE_LOCAL
 
 
 def _topic_escalation(check: TopicCheck) -> str | None:
@@ -848,7 +858,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             _spec(
                 check.group,
                 check.name,
-                Locality.CORPUS_GLOBAL if check.find_across else Locality.FILE_LOCAL,
+                _topic_locality(check),
                 "chapter_qmds",
                 escalate_on=_topic_escalation(check),
             )
@@ -999,20 +1009,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         ),
         _spec("notation", "collisions", Locality.FILE_LOCAL, "notation_collision_files"),
         _spec("notation", "conventions", Locality.CORPUS_GLOBAL, "notation_conventions_files"),
-
-        # ---- index (6 scopes) ----
-        _spec("index", "placement", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec(
-            "index",
-            "anti-patterns",
-            Locality.CORPUS_GLOBAL,
-            "chapter_qmds",
-            escalate_on="index_allowlist_changed",
-        ),
-        _spec("index", "tag-placement", Locality.FILE_LOCAL, "chapter_qmds_target_files"),
-        _spec("index", "xref-resolves", Locality.VOLUME_LOCAL, "chapter_qmds"),
-        _spec("index", "forbidden-contexts", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("index", "encap-conflicts", Locality.FILE_LOCAL, "chapter_qmds_target_files"),
 
         # ---- sources (2 scopes) ----
         _spec("sources", "citations", Locality.FILE_LOCAL, "raw_book_qmds_ns_files"),

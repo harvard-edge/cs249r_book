@@ -651,31 +651,7 @@ class ValidateCommand:
         ],
         "tables": _topic_scopes("tables"),
         "listings": _topic_scopes("listings"),
-        "index": [
-            Scope("placement", "_run_indexes",
-                  note='\\index{} not inline with headings/callouts'),
-            # Migrated 2026-05-06: was binder/tools/audit/index/check_anti_patterns.py
-            Scope("anti-patterns", "_run_index_anti_patterns",
-                  note="anti-patterns from the project index rules §9"),
-            # Migrated 2026-05-06: was binder/tools/audit/index/check_tag_placement.py
-            Scope("tag-placement", "_run_index_tag_placement",
-                  note='\\index{} not inside **bold**, *italic*, `code`, or headings'),
-            # Migrated 2026-05-06: was binder/tools/audit/index/check_xref_resolves.py
-            Scope("xref-resolves", "_run_index_xref_resolves",
-                  note="every |see / |seealso target resolves to a real main entry"),
-            # Added 2026-05-17: catches \index{} inside Python code fences,
-            # $..$ / $$..$$ math, and fig-cap/fig-alt/tbl-cap/lst-cap/title=
-            # attribute strings. Complements `placement` (which checks
-            # heading/div/footnote adjacency).
-            Scope("forbidden-contexts", "_run_index_placement_contexts",
-                  note='\\index{} not inside code / math / attribute strings'),
-            Scope("encap-conflicts", "_run_index_encap_conflicts",
-                  note="no direct \\index{X} and \\index{X|see{Y}} on same term"),
-            Scope("bold-definitions", "_run_index_bold_definitions",
-                  note="body-prose bold ⟺ \\index{!definition} co-location and uniqueness per emphasis-bold.md",
-                  default=False),
-        ],
-
+        "index": _topic_scopes("index"),
         "images": [
             Scope("formats", "_run_image_formats"),
             Scope("external", "_run_external_images"),
@@ -1990,63 +1966,7 @@ class ValidateCommand:
         return _import_check_module("figures_checks").run_float_flow(self, root)
 
     # ------------------------------------------------------------------
-    # Indexes  (ported from check_index_placement.py)
-    # ------------------------------------------------------------------
-
-    def _run_indexes(self, root: Path) -> ValidationRunResult:
-        """index --scope placement: flag misplaced LaTeX index commands.
-
-        Outside code fences, reports an index command on a heading line, right before a ``:::``
-        fence, on a div opening line without ``fig-cap=``, or at the start of a line that also holds
-        a footnote definition.
-        """
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-
-        checks = [
-            ("index_on_heading", re.compile(r"^#{1,6}\s+.*\\index\{"), "\\index{} on same line as heading"),
-            ("index_before_div", re.compile(r"\\index\{[^}]*\}:::"), "\\index{} directly before ::: (div/callout)"),
-            ("index_after_div", re.compile(r"^::+\s+\{[^}]*\}\s*\\index\{"), "\\index{} on same line as div/callout"),
-            ("index_before_footnote", re.compile(r"^\\index\{[^}]*\}.*\[\^[^\]]+\]:"), "\\index{} before footnote definition"),
-        ]
-
-        for file in files:
-            lines = self._read_text(file).splitlines()
-            in_code = False
-            for idx, line in enumerate(lines, 1):
-                if line.strip().startswith("```"):
-                    in_code = not in_code
-                    continue
-                if in_code:
-                    continue
-
-                for code, pattern, message in checks:
-                    # Skip fig-cap lines for index_after_div
-                    if code == "index_after_div" and "fig-cap=" in line:
-                        continue
-                    if pattern.search(line):
-                        issues.append(
-                            ValidationIssue(
-                                file=self._relative_file(file),
-                                line=idx,
-                                code=code,
-                                message=message,
-                                severity="error",
-                                context=line.strip()[:120],
-                            )
-                        )
-
-        return ValidationRunResult(
-            name="indexes",
-            description="Check LaTeX \\index{} placement",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
-    # ------------------------------------------------------------------
-    # Rendering  (ported from check_render_patterns.py)
+    # Rendering (ported from check_render_patterns.py)
     # ------------------------------------------------------------------
 
     def _run_rendering(self, root: Path) -> ValidationRunResult:
@@ -6997,77 +6917,6 @@ class ValidateCommand:
     # exit code to a ValidationRunResult so they show up in the standard
     # check summary table.
     # ------------------------------------------------------------------
-
-    def _run_index_module_check(self, root: Path, check: str, name: str,
-                                description: str) -> ValidationRunResult:
-        """Run one ``_index_checks.<check>`` function and wrap its findings."""
-        from binder.cli.checks import _index_checks
-
-        t0 = time.time()
-        explicit_targets = getattr(self, "_target_files", None)
-        fn = getattr(_index_checks, check)
-        if explicit_targets is not None and check in ("check_tag_placement", "check_makeindex_encap_conflicts"):
-            target_files = _index_checks._resolve_target_files(root, list(explicit_targets))
-            raw = fn(root, files=target_files, text_cache=self._text_cache)
-            files_checked = len(target_files)
-        else:
-            raw = fn(root, text_cache=self._text_cache)
-            files_checked = len(_index_checks._iter_qmd_files(root))
-        issues = self._issues_from_records(
-            raw, file_map=lambda f: self._display_path(f, root))
-        return self._result(name, description, files_checked, issues, t0)
-
-    def _run_index_anti_patterns(self, root: Path) -> ValidationRunResult:
-        """index --scope anti-patterns: \\index{} anti-patterns from §9."""
-        return self._run_index_module_check(
-            root, "check_anti_patterns", "index-anti-patterns",
-            "\\index{} anti-patterns (corpus-level)")
-
-    def _run_index_tag_placement(self, root: Path) -> ValidationRunResult:
-        """index --scope tag-placement: \\index{} not inside bold/italic/code/heading."""
-        return self._run_index_module_check(
-            root, "check_tag_placement", "index-tag-placement",
-            "\\index{} forbidden placement (bold/code/headings)")
-
-    def _run_index_xref_resolves(self, root: Path) -> ValidationRunResult:
-        """index --scope xref-resolves: every |see / |seealso resolves."""
-        return self._run_index_module_check(
-            root, "check_xref_resolves", "index-xref-resolves",
-            "\\index{} see/seealso target resolution")
-
-    def _run_index_encap_conflicts(self, root: Path) -> ValidationRunResult:
-        """index --scope encap-conflicts: no direct \\index{X} and \\index{X|see{Y}} on same term."""
-        return self._run_index_module_check(
-            root, "check_makeindex_encap_conflicts", "index-encap-conflicts",
-            "\\index{} makeindex encap conflict check")
-
-    def _run_index_placement_contexts(self, root: Path) -> ValidationRunResult:
-        """index --scope forbidden-contexts: \\index{} in code / math / attribute strings.
-
-        Catches anti-patterns from index.md §1 + book-prose.md §7:
-
-          - \\index{} inside ```{python} ... ``` fences (LaTeX never indexes
-            code; leaks as literal text in displayed code).
-          - \\index{} inside $..$ or $$..$$ math (corrupts makeindex key
-            parsing; anti-pattern #4 'Math in key').
-          - \\index{} inside fig-cap=, fig-alt=, tbl-cap=, tbl-alt=,
-            lst-cap=, title= attribute strings (Quarto extracts as plain
-            text for HTML tooltips / PDF bookmarks / EPUB metadata; leaks
-            as literal text).
-
-        Wraps the native audit check at binder/tools/audit/checks/index_placement.py.
-        """
-        return self._run_audit_check(
-            root, "audit.checks.index_placement",
-            "index-placement-contexts",
-            "\\index{} forbidden contexts (code / math / attribute strings)",
-        )
-
-    def _run_index_bold_definitions(self, root: Path) -> ValidationRunResult:
-        """index --scope bold-definitions: body-prose bold ⟺ \\index{!definition} co-location."""
-        return self._run_index_module_check(
-            root, "check_bold_definitions", "bold-definitions",
-            "\\index{!definition} bold co-location and uniqueness per emphasis-bold.md")
 
     def _run_lego_dead_code(self, root: Path) -> ValidationRunResult:
         """code --scope lego-dead-code: LEGO variables defined but never used.
