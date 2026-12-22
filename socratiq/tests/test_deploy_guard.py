@@ -120,12 +120,14 @@ class LiveWorkflows(unittest.TestCase):
         self.assertEqual(step["env"], {"GH_TOKEN": "${{ github.token }}"})
         return found[-1]
 
-    def confirmation(self, job, allowed, refused):
+    def confirmation(self, job, names, allowed, refused):
         """Run the job's first step as GitHub does, with accepted and refused inputs."""
         step = job["steps"][0]
         self.assertLessEqual(set(step), {"name", "env", "run"})
-        self.assertEqual(step["env"], {k: "${{ inputs." + k.lower() + " }}" for k in step["env"]})
-        valid = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main", "ROLLBACK": ""}
+        # The inputs below reach the step only through this mapping.
+        self.assertEqual(step["env"], {name: "${{ inputs." + name.lower() + " }}" for name in names})
+        valid = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+                 **dict.fromkeys(names, "")}
         refused = [*refused, {**allowed[0], "GITHUB_REF": "refs/heads/dev"},
                    {**allowed[0], "GITHUB_EVENT_NAME": "push"}]
         for inputs, expected in [(i, True) for i in allowed] + [(i, False) for i in refused]:
@@ -167,7 +169,7 @@ class LiveWorkflows(unittest.TestCase):
             "socratiq-browser-publish-live.yml", "confirm", "socratiq-browser-production",
             ["confirm", "guard", "build"], BROWSER_CONDITION, "bash socratiq/scripts/deploy_push.sh gh-pages")
         self.confirmation(
-            confirm,
+            confirm, ["CONFIRM", "ROLLBACK"],
             allowed=[{"CONFIRM": "PUBLISH"}, {"CONFIRM": "ROLLBACK", "ROLLBACK": "0.4.0"}],
             refused=[{"CONFIRM": ""}, {"CONFIRM": "ROLLBACK"}, {"CONFIRM": "PUBLISH", "ROLLBACK": "0.4.0"},
                      {"CONFIRM": "ROLLBACK", "ROLLBACK": "latest"}])
@@ -176,7 +178,7 @@ class LiveWorkflows(unittest.TestCase):
         validate = self.check(
             "socratiq-publish-live.yml", "validate", "socratiq-production", "validate",
             GATEWAY_CONDITION, "wrangler deploy --config socratiq/cloudflare/wrangler.toml")
-        self.confirmation(validate, allowed=[{"CONFIRM": "PUBLISH"}],
+        self.confirmation(validate, ["CONFIRM"], allowed=[{"CONFIRM": "PUBLISH"}],
                           refused=[{"CONFIRM": ""}, {"CONFIRM": "publish"}])
 
 
