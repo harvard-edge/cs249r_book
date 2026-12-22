@@ -34,7 +34,7 @@ def numbers() -> dict:
     opt_tot = pre + opt_inf
     frac = inf / tot
     n.update(ampre=g(pre), aminf=g(inf), amspeed=g(sp), amtotal=g(tot), amoptinf=g(opt_inf),
-             amopttotal=g(opt_tot), amgain=f"{tot / opt_tot:.1f}", amfrac=f"{frac:.2f}",
+             amopttotal=g(opt_tot), amgain=f"{tot / opt_tot:.1f}",
              amceiling=f"{1 / (1 - frac):.2f}")
     assert abs(tot / opt_tot - p.overall_speedup) < 1e-9 and abs(1 / (1 - frac) - p.limit) < 1e-9
 
@@ -44,7 +44,8 @@ def numbers() -> dict:
     crit = cmp_.chi2_critical
     n.update(mcimages=c(cmp_.n_samples), mcbase=pct(cmp_.baseline_accuracy), mccand=pct(cmp_.candidate_accuracy),
              mcbaseerr=c(cmp_.baseline_errors), mccanderr=c(cmp_.candidate_errors), mcgap=c(gap),
-             mccrit=f"{crit:.2f}", mcmax=c(cmp_.max_discordant))
+             mccrit=f"{crit:.2f}", mcmax=c(cmp_.max_discordant),
+             mcedge=f"{gap ** 2 / cmp_.max_discordant:.2f}")
     assert int(gap ** 2 // crit) == cmp_.max_discordant
     # Worked example: the compressed model repeats the baseline's errors and adds `gap` new ones (chapter's case)
     wb, wc = gap, 0
@@ -63,30 +64,22 @@ def numbers() -> dict:
     duty = k.duty
     pavg = k.average_power.to("mW").magnitude
     n.update(kwsactive=f"{pa / 1000:.1f}", kwsidle=c(pi), kwsms=f"{k.inference_time.to('ms').magnitude:.1f}",
-             kwsduty=pct(duty, 2), kwsavg=f"{pavg:.1f}", kwsidleshare=pct(k.idle_share),
-             kwsactshare=pct(1 - k.idle_share), kwsidlemw=f"{(1 - duty) * pi:.1f}", kwsactmw=f"{duty * pa:.1f}")
+             kwsduty=pct(duty, 2), kwsavg=f"{pavg:.1f}", kwsidleshare=pct(k.idle_share))
     assert abs(duty * pa + (1 - duty) * pi - pavg) < 1e-9
 
-    # ---- Training card: scaling efficiency (ScalingEfficiencyCalc) and MFU (ResNet50H100Sustained)
+    # ---- Training card: scaling efficiency (ScalingEfficiencyCalc)
     s = Scenarios.ImageClassifierEightGpuScaling
     t1, nd, tn = s.base_time.to("hour").magnitude, s.scaled_devices, s.scaled_time.to("hour").magnitude
     n.update(sct1=g(t1), scn=c(nd), sctn=g(tn), sceff=pct(t1 / (nd * tn)))
-    r = Scenarios.ResNet50H100TrainingCeiling
-    rate = r.sustained_rate.to("1/s").magnitude
-    fpi = r.training_flops_per_sample.to("GFLOP").magnitude
-    peak = r.hardware.compute.peak_flops.to("TFLOP/s").magnitude
-    ach = rate * fpi / 1000
-    n.update(mfurate=c(rate), mfugflop=f"{fpi:.1f}", mfuach=f"{ach:.0f}", mfupeak=c(peak), mfu=pct(ach / peak))
-    assert abs(ach / peak - r.sustained_fraction) < 1e-9
 
     # ---- Mistakes
     t = Scenarios.ModelOnlyMeanVersusProductionP99
     mean, lo, hi = (x.to("ms").magnitude for x in (t.mean, t.tail_low, t.tail_high))
     n.update(tailmean=g(mean), taillow=g(lo), tailhigh=g(hi), tailxlow=g(lo / mean), tailxhigh=f"{hi / mean:.1f}")
     q = Scenarios.MobileNetV2Int8CameraTrapGates
-    n.update(qtopf=f"{q.float_top1:.1f}", qtopi=f"{q.int_top1:.1f}", qdrop=f"{q.top1_loss:.1f}",
-             qgate=g(q.accuracy_loss_limit), qecef=f"{q.float_ece:.3f}", qecei=f"{q.int_ece:.3f}",
-             qedgef=f"{q.float_edge:.1f}", qedgei=f"{q.int_edge:.1f}", qedgedrop=f"{q.edge_drop:.1f}")
+    n.update(qdrop=f"{q.top1_loss:.1f}",
+             qecef=f"{q.float_ece:.3f}", qecei=f"{q.int_ece:.3f}",
+             qedgedrop=f"{q.edge_drop:.1f}")
     d = Scenarios.DatasheetVersusSustainedEdgeChip
     dt, dw = d.claimed_rate.to("TOPS").magnitude, d.claimed_power.to("W").magnitude
     st, sw = d.sustained_rate.to("TOPS").magnitude, d.sustained_power.to("W").magnitude
@@ -100,7 +93,7 @@ def numbers() -> dict:
     # Ceiling: the model's time goes to zero; preprocessing and the new link copy remain
     n.update(qpre=g(q_pre), qhost=g(q_host), qacc=g(q_acc), qlink=g(q_link), qiso=g(q_host / q_acc),
              qhoste2e=g(host_e2e), qacce2e=g(acc_e2e), qe2e=f"{host_e2e / acc_e2e:.1f}",
-             qrest=g(q_pre + q_link), qcap=f"{host_e2e / (q_pre + q_link):.1f}", qbudget=c(board.frame_budget.to("ms").magnitude), qfps=c(board.frame_rate.to("1/s").magnitude))
+             qcap=f"{host_e2e / (q_pre + q_link):.1f}", qbudget=c(board.frame_budget.to("ms").magnitude), qfps=c(board.frame_rate.to("1/s").magnitude))
 
     # ---- Q2: ASSUMED wake-word board: 0.5 W active, 20 mW idle, one 10 ms inference per 1 s window
     w_act, w_idle, w_ms, w_win = 500.0, 20.0, 10.0, 1000.0    # mW, mW, ms, ms
@@ -108,10 +101,9 @@ def numbers() -> dict:
         return duty_ * w_act + (1 - duty_) * idle_
     wd = w_ms / w_win
     base = avg(wd, w_idle)
-    n.update(wact=f"{w_act / 1000:.1f}", widle=g(w_idle), wms=g(w_ms), wduty=pct(wd), wavg=f"{base:.1f}",
+    n.update(wact=f"{w_act / 1000:.1f}", widle=g(w_idle), wms=g(w_ms), widletime=pct(1 - wd), wavg=f"{base:.1f}",
              widleshare=pct((1 - wd) * w_idle / base), wfast=f"{avg(wd / 2, w_idle):.1f}",
-             wlowidle=f"{avg(wd, w_idle / 2):.1f}", wfastduty=f"{wd / 2 * 100:.1f}",
-             wlowidlemw=g(w_idle / 2))
+             wlowidle=f"{avg(wd, w_idle / 2):.1f}", wfastduty=f"{wd / 2 * 100:.1f}")
 
     # ---- Q4: ASSUMED 1 accelerator 30 h, 4 accelerators 9 h
     f1, fn, fdev = 30, 9, 4

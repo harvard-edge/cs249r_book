@@ -61,7 +61,8 @@ def numbers() -> dict:
              cbudget=f(budget, 0), cblind=f(blind, 0), cbrake=f(brake, 0), cstop=f(stop, 0),
              catau=f(a_tau, 2), ctwoad=f(two_a_d, 2), croot=f(root, 2),
              cceiling=f(ceiling, 2), cvm=f(vm, 1), cblindm=f(blind_m, 0), cbrakem=f(brake_m, 1),
-             cstopm=f(stop_m, 1), cinside=f(budget - stop_m, 1))
+             cstopm=f(stop_m, 1))
+    assert stop_m <= budget
     # picture: to-scale bars, 1 mm = 1.1 pt
     s = 1.1
     n.update(pblind=f(blind * s, 2), pbrake=f(brake * s, 2), pblindm=f(blind_m * s, 2), pbrakem=f(brake_m * s, 2),
@@ -82,10 +83,8 @@ def numbers() -> dict:
     # ---- Front: friction floor (chapter: OilFilm)
     a_brake = aisle.a_brake.to("m/s^2").magnitude
     mu_min = calc_required_friction(aisle.a_brake)
-    a_oil = min(a_brake, aisle.mu_oil_film * gravity)
     assert abs(mu_min - a_brake / gravity) < 1e-9
-    n.update(abrake=f(a_brake, 0), grav=f(gravity, 2), mumin=f(mu_min, 3), mudry=f(aisle.mu_dry, 2),
-             muinsp=f(aisle.mu_inspected_floor, 2), muoil=f(aisle.mu_oil_film, 2), aoil=f(a_oil, 2),
+    n.update(abrake=f(a_brake, 0), grav=f(gravity, 2), mumin=f(mu_min, 3),
              vaisle=f(aisle.v_aisle.to("m/s").magnitude, 1))
 
     # ---- Q1: ASSUMED friction survey reads mu = 0.18 on one aisle
@@ -105,14 +104,13 @@ def numbers() -> dict:
              covtrials=f(b.coverage_trials, 0), loghours=sci(b.exposure.to("hour").magnitude, 2),
              conf=f(bill.confidence * 100, 0))
 
-    # ---- Mistake (restricted mode speed) and Q4: price of the restriction (chapter: RestrictionCost)
+    # ---- Q4: price of the restriction (chapter: RestrictionCost)
     tr = Scenarios.WarehouseRestrictedTransit
     leg = aisle.aisle_length.to("m").magnitude
     v_nom = aisle.v_aisle.to("m/s").magnitude
-    v_res = tr.restricted_speed.to("m/s").magnitude
     t_nom = tr.leg_time_nominal.to("s").magnitude
     assert abs(t_nom - leg / v_nom) < 1e-9
-    n.update(leg=f(leg, 0), vres=f(v_res, 1), tnom=f(t_nom, 1))
+    n.update(leg=f(leg, 0), tnom=f(t_nom, 1))
     v_q4 = 0.8  # ASSUMED lower restricted speed after a spill program lapses on part of the route
     t_q4 = leg / v_q4
     n.update(qvres=f(v_q4, 1), qtres=f(t_q4, 1), qtadd=f(t_q4 - t_nom, 1),

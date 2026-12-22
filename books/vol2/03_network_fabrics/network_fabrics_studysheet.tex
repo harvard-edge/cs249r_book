@@ -10,47 +10,50 @@
 % ===================================================================== FRONT
 \frontside
 \begin{bigidea}
-At fleet scale the network is the \hl{synchronization backbone}: every step waits at a barrier for its
-slowest required transfer. In C\textsuperscript{3} terms the fabric carries communication, and the barrier
-turns its delays into coordination. Judge it by \hl{collective completion time and its tail}, not port speed.
+In synchronous training, every step waits for its slowest required transfer, which makes the network the
+fleet's \hl{synchronization backbone}. In C\textsuperscript{3} terms, moving the data is communication, and
+waiting for the last worker is coordination. Judge a network by \hl{collective completion time and its tail}, meaning how long a
+group exchange such as AllReduce takes, including the slowest cases. Port speed alone cannot show this.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Bulk-synchronous training inverts traffic.}{Few large, synchronized flows meet at a barrier; the
-  slowest sets the step, and static hashing can pin two to one link.}
-\idea{Two costs per message.}{Fixed startup latency plus per-byte time: control messages are
-  latency bound, gradient shards bandwidth bound.}
-\idea{The cut caps collectives.}{Bisection bandwidth spans the narrowest cut halving the
-  cluster; oversubscription divides it by its ratio.}
-\idea{Topology must match traffic.}{Fat-trees give full bisection; rails give same-rank gradient
-  traffic its own switches; a torus suits neighbor rings, not all-to-all.}
-\idea{Lossless moves the risk.}{Credits or PFC pauses prevent drops but spread to victim flows or
-  freeze a cycle of full buffers; ECN marks slow senders first.}
-\idea{Faults hide as silent waste.}{A link trained at a lower rate (HDR, half of NDR) or on fewer
-  lanes stays up; full rate with rising pause counters points to congestion.}
+\idea{Training traffic is unlike web traffic.}{Web services send many small flows. Workers send a
+  few large ones at once and wait for the slowest. Static hashing fixes each flow's path, so two can share a link while others idle.}
+\idea{A cut limits the traffic that crosses it.}{Bisection bandwidth is the capacity of the narrowest cut that
+  splits the cluster in half. Oversubscription (less uplink than downlink capacity) divides it by the ratio.}
+\idea{Topology must match traffic.}{A non-blocking fat-tree (tiers of switches) gives full bisection bandwidth. Rails give the same
+  GPU slot in every node its own switches. A torus (neighbor grid) suits rings, not all-to-all.}
+\idea{Holding senders back can prevent drops.}{InfiniBand senders wait for credits (free buffer space).
+  On Ethernet, priority flow control (PFC) pauses them, and congestion marks on packets (ECN) slow them down earlier.}
+\idea{Holding senders back can spread congestion.}{It can stall unrelated (victim) flows or freeze a cycle of full buffers.
+  InfiniBand virtual lanes can give checkpoint and collective traffic separate buffers and credits on a shared link.}
+\idea{A degraded link can stay up.}{It may connect at the HDR rate (\val{hdrgbit}~Gb/s) instead of the faster NDR (\val{ndrgbit}~Gb/s), or
+  on fewer lanes, without an error. Full rate with rising pause counters points to congestion.}
 \end{ideas}
 
 \vspace{10pt}
 \sheetsec{Sizing and stress rules}
 \begin{sheettable}{@{}L c L@{}}
-\thead{Rule} & \thead{Formula} & \thead{Radix-\val{radix} / chapter case}\\ \midrule
-Two-tier fat-tree hosts & $\SwitchRadix^2/2$ & \val{twotier}; longest path three switches\\
-Three-tier fat-tree hosts & $\SwitchRadix^3/4$ & \val{threetier}; longest path five switches\\
-Incast: buffer fills in & $\dfrac{\EgressBufferCapacity}{\EgressArrivalRate-\EgressServiceRate}$ & \val{incsend}\,$\times$\,\val{ndrbytes}~GB/s into one \val{ndrbytes}~GB/s port, \val{incbuf} MB: \val{incfill}\,$\MicroUnitPrefix$s, under one \val{incrtt}\,$\MicroUnitPrefix$s feedback round trip\\
+\thead{Rule} & \thead{Formula} & \thead{Example}\\ \midrule
+Hosts in a two-tier fat-tree & $\SwitchRadix^2/2$ & \val{twotier}; longest path crosses three switches\\
+Hosts in a three-tier fat-tree & $\SwitchRadix^3/4$ & \val{threetier}; longest path crosses five switches\\
+Incast (many senders to one port): time to fill the buffer & $\dfrac{\EgressBufferCapacity}{\EgressArrivalRate-\EgressServiceRate}$ & \val{incsend} senders at \val{ndrbytes}~GB/s, one \val{ndrbytes}~GB/s port, \val{incbuf} MB buffer: \val{incfill}\,$\MicroUnitPrefix$s, less than one \val{incrtt}\,$\MicroUnitPrefix$s feedback round trip\\
 \end{sheettable}
 \vspace{3pt}
-{\fontsize{8.4}{10.4}\selectfont\color{muted}Radix $\SwitchRadix$: ports per switch. At one port:
-arrivals $\EgressArrivalRate$, drain $\EgressServiceRate$, buffer $\EgressBufferCapacity$.\par}
+{\fontsize{8.4}{10.4}\selectfont\color{muted}The radix $\SwitchRadix$ is the number of ports on a switch, \val{radix} in the examples.
+The host rules are for non-blocking fat-trees. Data arrives at the port at rate $\EgressArrivalRate$ and
+leaves at rate $\EgressServiceRate$; $\EgressBufferCapacity$ is the buffer size.\par}
 \end{leftcol}%
 \begin{rightcol}
 \fcard{Alpha-beta model}%
   {\PointToPointTransferTime(\PointToPointMessageSize) = \MessageStartupLatency + \frac{\PointToPointMessageSize}{\LinkBandwidth}
    \qquad \LatencyBandwidthCrossoverSize = \MessageStartupLatency\LinkBandwidth}%
-  {Message size $\PointToPointMessageSize$ in bytes. Far below $\LatencyBandwidthCrossoverSize$ more bandwidth barely helps;
+  {Sending $\PointToPointMessageSize$ bytes takes a startup latency $\MessageStartupLatency$ plus the sending time at
+   bandwidth $\LinkBandwidth$. They are equal at $\LatencyBandwidthCrossoverSize$. Far below it, more bandwidth barely helps;
    far above it, lower latency barely helps.}%
-  {Modeled NDR path: $\MessageStartupLatency = \val{alpha}\,\MicroUnitPrefix$s,
+  {Modeled single-hop NDR InfiniBand path: $\MessageStartupLatency = \val{alpha}\,\MicroUnitPrefix$s and
    $\LinkBandwidth = \val{ndrbytes}$~GB/s (\val{ndrgbit}~Gb/s), so $\LatencyBandwidthCrossoverSize \approx \val{crossover}$~KB.}%
   {\begin{tikzpicture}[sheet]
      \draw[dim] (24,0) -- (220,0);
@@ -82,96 +85,93 @@ arrivals $\EgressArrivalRate$, drain $\EgressServiceRate$, buffer $\EgressBuffer
 \fcard{Capacity across the cut}%
   {\BisectionBandwidth = \frac{\DeviceCount}{2}\,\LinkBandwidth
    \qquad \text{relative throughput} = \frac{1}{(1-\CommunicationTimeFraction) + \CommunicationTimeFraction\,\CommunicationSlowdownFactor}}%
-  {Per direction, $\DeviceCount$ devices, non-blocking.
-   $\CommunicationTimeFraction$: share of step time spent crossing the cut; $\CommunicationSlowdownFactor$: how much
-   that time stretches (the ratio, when the cut is saturated).}%
-  {Chapter: \val{cutgpus} GPUs at \val{ndrgbit}~Gb/s: \val{cutfull} TB/s; a \val{cutratio}:1 spine leaves
+  {$\BisectionBandwidth$ is per direction, for $\DeviceCount$ devices on a non-blocking network. A job spends a share
+   $\CommunicationTimeFraction$ of its step sending across the cut, and only that time becomes $\CommunicationSlowdownFactor$ times longer.
+   If the traffic saturates the cut, $\CommunicationSlowdownFactor$ is the oversubscription ratio.}%
+  {\val{cutgpus} GPUs at \val{ndrgbit}~Gb/s have \val{cutfull} TB/s; a \val{cutratio}:1 spine (upper tier) leaves
    \val{cutover}~TB/s. At $\CommunicationTimeFraction$ = \val{twocomm}\%, a \val{tworatio}:1 spine costs \val{twoloss}\% of throughput.}%
   {}
 
-\vspace{10pt}
+\vspace{6pt}
 \sheetsec{Triage a slow job, top down}
 \begin{sheettable}{@{}l L L@{}}
-\thead{} & \thead{Look at} & \thead{It tells you}\\ \midrule
-1 & step timeline, utilization & compute, input or collectives?\\
-2 & collective-library logs & transport; a slower fallback?\\
-3 & pair bandwidth test & which path is slow?\\
-4 & PFC and ECN counters & congestion?\\
-5 & link rate, lanes, CRC errors & a failing wire?\\
+\thead{} & \thead{Look at} & \thead{Question it answers}\\ \midrule
+1 & GPU utilization, step timeline & Is compute, input or communication slow?\\
+2 & collective-library logs & Is a slower transport in use?\\
+3 & bandwidth test between nodes & Which path is slow?\\
+4 & PFC and ECN counters & Is the path congested?\\
+5 & link rate, lanes, CRC errors & Is the link itself degraded?\\
 \end{sheettable}
 \end{rightcol}
 
 % ===================================================================== BACK
 \backside
 \begin{answers}
-\ans{Finish}{$\LatencyBandwidthCrossoverSize$ = \val{roceal}\,$\MicroUnitPrefix$s $\times$ \val{ndrbytes} GB/s
-  = \val{rocecross} KB. Handoff: \val{roceal} + \val{handxfer} = \val{handroce}\,$\MicroUnitPrefix$s, against
-  \val{handndr} on NDR (\val{handratio}$\times$ slower). Shard: only \val{sharddiff}\,$\MicroUnitPrefix$s more
-  (\val{sharddiffpct}\%): \val{shardtime} ms on both. Startup matters only for small messages (alpha-beta card).}
-\ans{1}{\val{qoneside} $\times$ \val{ndrbytes} GB/s = \val{qonefull} TB/s; the spine divides it by \val{qoneratio}: \val{qoneover} TB/s.
-  Throughput keeps one over (\val{qonekeep} + \val{qonestretch}) $=$ \val{qonerel}: \val{qoneloss}\% lost (cut card).}
-\ans{2}{Two tiers hold $\SwitchRadix$ squared over two hosts: \val{qtwosmallhosts} with radix \val{radix}, too few;
-  \val{qtwobighosts} with radix \val{qtwobig}, enough. Radix \val{radix} needs three tiers: more switches,
-  five per path instead of three (sizing table).}
+\ans{Finish}{(a) $\LatencyBandwidthCrossoverSize$ = \val{roceal}\,$\MicroUnitPrefix$s $\times$ \val{ndrbytes} GB/s
+  = \val{rocecross} KB. (b) Handoff: \val{roceal} + \val{handxfer} = \val{handroce}\,$\MicroUnitPrefix$s on RoCE and
+  \val{alpha} + \val{handxfer} = \val{handndr}\,$\MicroUnitPrefix$s on NDR (RoCE takes \val{handratio}$\times$ as long). Shard: \val{shardtime} ms on both; RoCE adds
+  \val{sharddiff}\,$\MicroUnitPrefix$s (\val{sharddiffpct}\%). (c) Small messages, where startup is most of the time.}
+\ans{1}{(a) \val{qoneside} $\times$ \val{ndrbytes} GB/s = \val{qonefull} TB/s. (b) The spine leaves \val{qoneover} TB/s, so $\CommunicationSlowdownFactor$ = \val{qoneratio}. Relative throughput is
+  the reciprocal of (\val{qonekeep} + \val{qonefrac} $\times$ \val{qoneratio}) $=$ \val{qonerel}, a loss of \val{qoneloss}\%
+  (Capacity across the cut).}
+\ans{2}{(a) Two tiers hold half of $\SwitchRadix^2$ hosts: \val{qtwosmallhosts} with radix \val{radix}, too few, and
+  \val{qtwobighosts} with radix \val{qtwobig}, enough. (b) A third tier (up to \val{threetier} hosts). The longest path then crosses
+  five switches instead of three.}
 \columnbreak
-\ans{3}{Arrivals \val{qthreeload} TB/s, drain \val{ndrbytes} GB/s: \val{qthreebuf} MB $\div$ \val{qthreenet} TB/s
-  = \val{qthreefill}\,$\MicroUnitPrefix$s, about \val{qthreertts} round trips: marks on the first queued bytes slow
-  senders in time, unlike the \val{incfill}\,$\MicroUnitPrefix$s incast (sizing table). A separate traffic class
-  (virtual lane, QoS) with its own buffers isolates checkpoint bursts from the collective.}
-\ans{4}{Top down (triage table): timeline, library logs, pair test, then counters. A port trained at
-  \val{qfourhdr} GB/s (HDR) or on half its lanes is degraded even without symbol errors; full rate with
-  rising pause counters is congestion (silent-waste key idea).}
+\ans{3}{(a) Data arrives at \val{qthreeload} GB/s and leaves at \val{ndrbytes}: \val{qthreebuf} MB $\div$ \val{qthreenet} GB/s = \val{qthreefill}\,$\MicroUnitPrefix$s, about \val{qthreertts} round trips.
+  (b) Yes, if the switch marks early. Marks act after one round trip, and the incast example (Sizing and stress rules) leaves no time for that.
+  (c) A separate virtual lane with its own buffers and credits (on Ethernet, a traffic class with the same).
+  Lanes still share link bandwidth.}
+\ans{4}{(a) Utilization, library logs, bandwidth test, PFC and ECN counters, then the link (Triage a slow job). (b) Degraded: a lower rate (such as HDR, \val{qfourhdr} GB/s) or fewer active lanes, even with no errors counted. Congested: full rate with rising pause counters (key idea six).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Will a faster link speed up this step's messages?}
-A pipeline \val{ctrlkb} KB control message and a \val{shardmb} MB gradient shard on the modeled NDR path
+A step sends a \val{ctrlkb} KB control message and a \val{shardmb} MB gradient shard (one worker's share) on the modeled NDR path
 ($\MessageStartupLatency = \val{alpha}\,\MicroUnitPrefix$s, $\LinkBandwidth = \val{ndrbytes}$~GB/s).
 \begin{steps}
 \item Crossover: \val{alpha}\,$\MicroUnitPrefix$s $\times$ \val{ndrbytes} GB/s $=$ \res{\val{crossover} KB}.
-  The control message is below it, the shard far above.
-\item Control: \val{alpha} + \val{ctrlkb} KB$/$\val{ndrbytes} GB/s $=$ \val{alpha} + \val{ctrlxfer} $=$
-  \res{\val{ctrltime}\,$\MicroUnitPrefix$s}; bytes are \val{ctrlshare}\% of it.
-\item Shard: \val{shardmb} MB$/$\val{ndrbytes} GB/s $=$ \res{\val{shardtime} ms}; startup is negligible.
-\item Double $\LinkBandwidth$ to \val{betadouble} GB/s: control \val{ctrltimetwo}\,$\MicroUnitPrefix$s
-  (\val{ctrlsaving}\% less time); shard \val{shardtimetwo} ms (\val{shardspeedup}$\times$ faster).
+  The control message is far below it, the shard far above.
+\item Control message: \val{alpha}\,$\MicroUnitPrefix$s + \val{ctrlkb} KB $\div$ \val{ndrbytes} GB/s $=$ \val{alpha} + \val{ctrlxfer} $=$
+  \res{\val{ctrltime}\,$\MicroUnitPrefix$s}. Sending the bytes is \val{ctrlshare}\% of this.
+\item Shard: \val{shardmb} MB $\div$ \val{ndrbytes} GB/s $=$ \res{\val{shardtime} ms}. Startup is negligible.
+\item Double $\LinkBandwidth$ to \val{betadouble} GB/s. The control message takes \val{ctrltimetwo}\,$\MicroUnitPrefix$s
+  (\val{ctrlsaving}\% less time); the shard takes \val{shardtimetwo} ms (\val{shardspeedup}$\times$ faster).
 \end{steps}
-\takeaway{Compare each message with $\LatencyBandwidthCrossoverSize$ before buying bandwidth.}
+\takeaway{Compare the message size with $\LatencyBandwidthCrossoverSize$ before buying bandwidth.}
 \end{practicebox}
 
 \vspace{12pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{Does the transport matter at the same line rate?}
-\assumed{} a RoCE path at the same \val{ndrgbit}~Gb/s ($\LinkBandwidth = \val{ndrbytes}$~GB/s) with
-$\MessageStartupLatency = \val{roceal}\,\MicroUnitPrefix$s; a \val{handkb} KB pipeline handoff and the \val{shardmb} MB shard.\par\vspace{4pt}
+\assumed{} a RoCE path (direct memory transfers over Ethernet) has the same bandwidth, $\LinkBandwidth = \val{ndrbytes}$~GB/s, but a longer startup,
+$\MessageStartupLatency = \val{roceal}\,\MicroUnitPrefix$s. It carries a \val{handkb} KB handoff between pipeline stages and the \val{shardmb} MB shard.\par\vspace{4pt}
 \textbf{Given:} $\LatencyBandwidthCrossoverSize = \val{roceal}\,\MicroUnitPrefix\text{s} \times \val{ndrbytes}$~GB/s.\par
-\textbf{You:} finish the crossover, time both messages on RoCE and on NDR, and say which messages the
-transport affects.
+\textbf{You:} (a) Finish the crossover. (b) Time each message on RoCE and on the worked example's NDR path.
+(c) Which messages does the transport affect?
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``Going from HDR (\val{hdrgbit}~Gb/s) to NDR (\val{ndrgbit}~Gb/s) doubles the rate, so every message gets twice as fast.''}%
-  {A \val{fallkb} KB message drops from \val{fallhdr} to \val{fallndr}\,$\MicroUnitPrefix$s, only \val{fallspeed}$\times$
-   faster (\val{fallless}\% less time) with the same \val{alpha}\,$\MicroUnitPrefix$s startup, which dominates.}{}
+  {A \val{fallkb} KB message takes \val{fallndr}\,$\MicroUnitPrefix$s instead of \val{fallhdr}\,$\MicroUnitPrefix$s, only \val{fallspeed}$\times$
+   faster. The \val{alpha}\,$\MicroUnitPrefix$s startup, the same on both links, is most of the time.}{}
 \mistake{``PFC makes Ethernet lossless, so congestion is solved.''}%
-  {It turns loss into congestion spreading: PAUSE frames climb tier by tier and stall victim flows.
-   A storm ends when the slow receiver recovers; a cyclic deadlock does not.}{}
+  {PFC prevents drops, but a paused switch can fill and pause the switches before it, which stalls victim flows.
+   If a slow receiver is the cause, this can end when it recovers. A deadlock (a cycle of full buffers waiting for each other)
+   cannot clear itself.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} a \val{qonegpus}-GPU non-blocking fat-tree with \val{ndrgbit}~Gb/s links. Its bisection
-  bandwidth? What share of throughput would a \val{qoneratio}:1 spine cost a job spending \val{qonecomm}\% of
-  each step on cut traffic?
-\item \assumed{} \val{qtwogpus} GPUs, one port each, on a two-tier non-blocking fat-tree. Which rule tells you whether
-  radix-\val{radix} or radix-\val{qtwobig} switches suffice, and what does the smaller radix cost?
+\item \assumed{} \val{qonegpus} GPUs are on a non-blocking fat-tree with \val{ndrgbit}~Gb/s links. (a) What is the bisection
+  bandwidth? (b) A job spends \val{qonecomm}\% of each step on traffic that saturates the cut. How much throughput would a \val{qoneratio}:1 spine cost, if compute time stays the same?
+\item \assumed{} you must connect \val{qtwogpus} GPUs, one port each, with a non-blocking fat-tree. (a) Are two tiers enough with
+  radix-\val{radix} switches? With radix-\val{qtwobig}? (b) With only radix-\val{radix}, what must you add, and how does the longest path change?
 \item \assumed{} \val{qthreesend} GPUs write a checkpoint at \val{ndrbytes} GB/s each into one \val{ndrgbit}~Gb/s
-  port (\val{qthreebuf} MB buffer) that a training collective also uses. How soon does it fill, and in how many
-  \val{incrtt}\,$\MicroUnitPrefix$s feedback round trips? Can ECN act in time? What protects the collective?
-\item Step time drifts up a few percent; no errors are logged. In what order do you look, and what
-  port evidence separates a degraded link from congestion?
+  port that a training collective also uses. The port's \val{qthreebuf} MB buffer starts empty. (a) How soon do the writes alone fill it, and how many \val{incrtt}\,$\MicroUnitPrefix$s feedback round trips is that? (b) Can ECN slow the writers in time? (c) What else would keep the checkpoint out of the collective's buffers?
+\item Step time rises by a few percent with no errors logged. (a) In what order do you look for the cause? (b) What would the port show if the link is degraded? If the path is congested?
 \end{qs}
 \end{rightcol}
 \end{document}

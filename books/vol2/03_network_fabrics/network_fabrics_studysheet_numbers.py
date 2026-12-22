@@ -43,8 +43,8 @@ def numbers() -> dict:
     ctrl_xfer = ctrl / (beta * 1e9) * 1e6
     n.update(alpha=f"{alpha:.1f}", crossover=f"{cross / 1e3:.0f}", ctrlkb=f"{ctrl / 1e3:.0f}",
              shardmb=f"{shard / 1e6:.0f}", ctrlxfer=f"{ctrl_xfer:.2f}", ctrltime=f"{t_ctrl:.2f}",
-             ctrlshare=f"{ctrl_xfer / t_ctrl * 100:.0f}", shardxfer=f"{shard / (beta * 1e9) * 1e3:.1f}",
-             shardtime=f"{t_shard / 1e3:.1f}", kneetime=f"{2 * alpha:.0f}")
+             ctrlshare=f"{ctrl_xfer / t_ctrl * 100:.0f}",
+             shardtime=f"{t_shard / 1e3:.1f}")
     # Doubled beta (chapter: "doubling bandwidth to 100 GB/s approximately halves the transfer time")
     beta2 = 2 * beta
     t_ctrl2 = t_us(ctrl, alpha, beta2)
@@ -86,12 +86,12 @@ def numbers() -> dict:
     t_h = fb.result.times["HDR"]["small"].to("microsecond").magnitude
     t_n = fb.result.times["NDR"]["small"].to("microsecond").magnitude
     n.update(fallkb=f"{fb.messages['small'].to('KB').magnitude:.0f}", fallhdr=f"{t_h:.2f}", fallndr=f"{t_n:.2f}",
-             fallspeed=f"{t_h / t_n:.2f}", fallless=f"{(1 - t_n / t_h) * 100:.1f}")
+             fallspeed=f"{t_h / t_n:.2f}")
 
     # ---- Cut card: chapter's 1,024-GPU fat-tree, 4:1 spine (Scenarios.RingAllReduceAcross4to1Spine)
     cut = Scenarios.RingAllReduceAcross4to1Spine
     r = cut.result
-    n.update(cutgpus=c(cut.fleet.total_accelerators), cutside=c(r.devices_per_side),
+    n.update(cutgpus=c(cut.fleet.total_accelerators),
              cutfull=f"{r.bisection_full.to('TB/s').magnitude:.1f}",
              cutover=f"{r.bisection_oversubscribed.to('TB/s').magnitude:.1f}", cutratio=f"{cut.oversubscription_ratio:.0f}")
     # 2:1 spine at 30 percent communication (Scenarios.RingAllReduceAcross2to1Spine, cell NonBlockingOversubscription)
@@ -107,7 +107,7 @@ def numbers() -> dict:
     ir = inc.result
     n.update(incsend=c(inc.n_senders), incbuf=f"{inc.buffer.to('MB').magnitude:.0f}",
              incfill=f"{ir.overflow_time.to('microsecond').magnitude:.1f}",
-             incrtt=f"{inc.feedback_rtt.to('microsecond').magnitude:.0f}", incload=f"{ir.oversubscription:.0f}")
+             incrtt=f"{inc.feedback_rtt.to('microsecond').magnitude:.0f}")
 
     # ---- Check yourself (ASSUMED inputs)
     # Q1: ASSUMED 2,048-GPU fat-tree, NDR links, 2:1 spine, job spends 25 percent of each step on cut traffic
@@ -115,9 +115,9 @@ def numbers() -> dict:
     full = q1n / 2 * beta / 1e3                       # TB/s per direction
     rel = 1 / ((1 - q1f) + q1f * q1ratio)
     n.update(qonegpus=c(q1n), qoneratio=c(q1ratio), qonecomm=f"{q1f * 100:.0f}", qoneside=c(q1n / 2),
-             qonefull=f"{full:.1f}", qoneover=f"{full / q1ratio:.1f}", qonedenom=f"{(1 - q1f) + q1f * q1ratio:.2f}",
+             qonefull=f"{full:.1f}", qoneover=f"{full / q1ratio:.1f}",
              qonerel=f"{rel:.2f}", qoneloss=f"{(1 - rel) * 100:.0f}", qonekeep=f"{(1 - q1f):.2f}",
-             qonestretch=f"{q1f * q1ratio:.2f}")
+             qonefrac=f"{q1f:.2f}")
     # Q2: ASSUMED 6,000-GPU cluster; radix-64 vs radix-128 switches, two-tier non-blocking fat-tree
     q2n, kbig = 6000, 128
     n.update(qtwogpus=c(q2n), qtwobig=c(kbig), qtwosmallhosts=c(ft.radix ** 2 / 2), qtwobighosts=c(kbig ** 2 / 2))
@@ -128,13 +128,13 @@ def numbers() -> dict:
     lam = q3s * beta * 1e9
     mu = beta * 1e9
     fill = q3buf / (lam - mu) * 1e6
-    n.update(qthreesend=c(q3s), qthreebuf=f"{q3buf / 1e6:.0f}", qthreeload=f"{lam / 1e12:.1f}",
-             qthreenet=f"{(lam - mu) / 1e12:.2f}", qthreefill=f"{fill:.1f}", qthreertts=f"{fill / inc.feedback_rtt.to('microsecond').magnitude:.0f}")
+    n.update(qthreesend=c(q3s), qthreebuf=f"{q3buf / 1e6:.0f}", qthreeload=f"{lam / 1e9:.0f}",
+             qthreenet=f"{(lam - mu) / 1e9:.0f}", qthreefill=f"{fill:.1f}", qthreertts=f"{fill / inc.feedback_rtt.to('microsecond').magnitude:.0f}")
     assert fill / inc.feedback_rtt.to('microsecond').magnitude > 5      # decisive: many round trips
     # printed fill reproduces from the printed buffer and net rate
-    assert abs(q3buf / 1e6 / float(f"{(lam - mu) / 1e12:.2f}") - float(f"{fill:.1f}")) < 0.06
-    # Q4: one node pair measures half the NDR rate (chapter's debugging checkpoint uses the same halving)
-    n.update(qfourmeas=f"{beta / 2:.0f}", qfourhdr=f"{hdr.to('GB/s').magnitude:.0f}")
+    assert abs(q3buf / 1e3 / float(f"{(lam - mu) / 1e9:.0f}") - float(f"{fill:.1f}")) < 0.06
+    # Q4: a port that trained at the HDR rate, half of NDR
+    n.update(qfourhdr=f"{hdr.to('GB/s').magnitude:.0f}")
     return n
 
 

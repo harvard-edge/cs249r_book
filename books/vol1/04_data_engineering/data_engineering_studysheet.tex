@@ -10,100 +10,97 @@
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
-A model can learn only what its data contains, and it trains only as fast as its data arrives.
-Data is therefore \hl{code}, to be versioned, tested and released, and \hl{freight}, to be stored,
-delivered as fast as the accelerator consumes it.
+A model can learn only what its data contains, and it trains no faster than its data arrives.
+Changing the data changes the trained model, so version, test and release data as you would \hl{code}.
+Storage must also \hl{deliver} data as fast as the accelerator (the training chip) uses it.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Data is code.}{Splits are trust boundaries: put each speaker or household wholly in one split, or the test score measures memory.}
-\idea{Defects cascade silently.}{A wrong field passes schemas while every later stage
-  builds on it. Check at ingestion: rules on each record, statistics on each batch.}
-\idea{Labels are the specification.}{A wrong label redefines ``correct''. Labeling a dataset can cost
-  \val{labratlo}--\val{labrathi}$\times$ one training run on it.}
-\idea{Fit once, replay everywhere.}{Fit scaling on training data only, store it with the model, use
-  only inputs serving has. Else leakage or silent \emph{training-serving skew}.}
-\idea{Training runs no faster than its data.}{Storage, host decoding and bytes per sample each cap the
-  supply. Large datasets pull computation to them (\emph{data gravity}).}
-\idea{Drift warns; labels measure.}{Drift comes from the world, skew from the stack. Logs show what
-  the model caught, not what it missed.}
+\idea{Splits are trust boundaries.}{Keep test data separate. Put each speaker or household in one split (training, validation or test),
+  or the score partly rewards memorizing.}
+\idea{Data errors spread silently.}{A wrong value can pass format checks, and later stages build on it. As data arrives, check each
+  record against rules and compare each batch with the training data.}
+\idea{Labels define the correct answer.}{The model learns a wrong label as if it were right. In the chapter's image example, labels cost \val{labratlo}--\val{labrathi}$\times$ one training run.}
+\idea{Fit once, reuse everywhere.}{Compute scaling values on training data only; using test data is \emph{leakage}.
+  Save them with the model. Recomputing them in serving (live use) causes \emph{training-serving skew}, even with the same code.}
+\idea{Training runs no faster than its data.}{Storage speed, decoding on the host CPU, and bytes per sample each
+  limit the supply. Large datasets are costly to move, so computation often moves to the data (\emph{data gravity}).}
+\idea{Drift is a warning.}{Drift means live data differs from the training data. Only labeled results show
+  whether accuracy fell. Logs can omit what the model missed.}
 \end{ideas}
 
 \vspace{11pt}
 \sheetsec{Which failure is it?}
 \begin{sheettable}{@{}l L L@{}}
-\thead{Cause} & \thead{What changed} & \thead{Evidence that separates it}\\ \midrule
-Skew & the stack: features computed differently & replay fixed raw inputs through both paths\\
-Covariate drift & the world: inputs moved & input statistics vs.\ training (PSI, K-S); old vs.\ new cohorts on one path and rubric\\
-Rubric change & the yardstick: grading rules & rescore fixed predictions under both rubrics\\
-Concept drift & the input-to-label link & fresh labels only\\
-Schema change & an upstream field & contract check at ingestion\\
+\thead{Cause} & \thead{What changed} & \thead{Evidence}\\ \midrule
+Skew & how our code computes inputs, or serving lacks information that training had & run the same raw inputs through both versions of the code\\
+Covariate shift & only the live inputs (new microphone) & compare live and training inputs (PSI);
+  compare old and new devices, all else equal\\
+Rubric change & the rubric (rules for grading answers) & rescore the same predictions under both rubrics\\
+Concept drift & the right label for a given input & only fresh labels can show it\\
 \end{sheettable}
 \vspace{3pt}
-{\fontsize{8.6}{11}\selectfont\color{muted}Population stability index (PSI) below \val{psiwarn}: stable;
-above \val{psicrit}: investigate.\par}
+{\fontsize{8.6}{11}\selectfont\color{muted}The population stability index (PSI) measures how far inputs have moved. By convention,
+below \val{psiwarn} is stable and above \val{psicrit} needs investigation; adjust both to your system.\par}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Formulas you will use}
 \fcard{Data supply bound}%
   {\begin{gathered}\TrainingSampleThroughput \le \min(\ComputeLimitedSampleRate,\,\DataSupplyRate)\\[2pt]
    \DataSupplyRate = \frac{\StorageBandwidth(1-\StorageOverheadFraction)}{\SampleStorageSize}\end{gathered}}%
-  {Samples trained per second: the smaller of what compute uses and what storage delivers (bandwidth
-   $\StorageBandwidth$, overhead share $\StorageOverheadFraction$, bytes per sample $\SampleStorageSize$).
-   Host decoding also caps supply; use the lower rate. Feeding loss $= 1 - $ supply $\div$ demand
-   when supply is short; $\StorageOverheadFraction = 0$ unless given.}%
-  {Storage-bound: faster tier, sequential shards, denser codec, fewer bytes per sample.
-   Decode-bound: more workers, hardware decode, a faster-to-decode codec. Storing decoded samples
-   skips decoding but multiplies bytes and fixes the stored crops.}{}
+  {Training speed $\TrainingSampleThroughput$ (samples per second) is at most the smaller of what the
+   accelerator can compute, $\ComputeLimitedSampleRate$, and what storage can supply, $\DataSupplyRate$.
+   $\StorageBandwidth$ is bandwidth, $\StorageOverheadFraction$ the fraction lost to overhead (zero unless given), and
+   $\SampleStorageSize$ the bytes per sample. If the host CPU decodes more slowly, use its rate instead.
+   When supply $\DataSupplyRate$ is below demand $\ComputeLimitedSampleRate$, the share of speed lost (\emph{feeding loss}) is $1 - $ supply $\div$ demand.}%
+  {If storage is the limit: use a faster disk, read large files in order, or compress samples more.
+   If decoding is the limit: add CPU workers, decode in hardware, or
+   use a faster format. Storing decoded samples skips decoding but takes more bytes; random crops made before storing stay fixed.}{}
 \fcard{False-wake budget}%
   {\text{false-positive rate per window} \le \frac{\text{false wakes allowed}}{\text{windows listened}}}%
-  {{\raggedright \val{fwbudgetword} wake a month over \val{fwwindowword} windows: $\val{fwbudget}/\val{fwwin} \approx \val{fwfpr}$.
-   With zero false wakes observed, hours needed $\approx \val{fwthree} \div$ allowed
-   false wakes per hour (\val{fwconf}\% confidence), so one per \val{fwmonthh}-hour month needs
-   \val{fwhours} hours of representative non-wake audio.\par}}{}{}
+  {A false wake is a wake-up without the wake word. \val{fwbudgetword} a month on average, with
+   \val{fwwindowword} windows, allows $\val{fwbudget}/\val{fwwin} \approx \val{fwfpr}$ per window.}%
+  {If testing finds none, this claim needs \val{fwthree} $\div$ (false wakes allowed per hour) hours of
+   representative audio without the wake word (\val{fwconf}\% confidence, if false wakes are independent with a steady rate). For one per \val{fwmonthh}-hour month: $\val{fwthree} \times \val{fwmonthh} = \val{fwhours}$ hours.}{}
 
 \vspace{11pt}
 \sheetsec{Four pillars: where a symptom points}
 {\centering
 \begin{tikzpicture}[sheet, every node/.style={align=center}]
-  \tikzset{p/.style={accbox, text width=50pt, minimum height=31pt}}
-  \node[p] at (31,0) {\textbf{Quality}\\accuracy loss};
-  \node[p] at (94,0) {\textbf{Reliability}\\intermittent failures};
+  \tikzset{p/.style={accbox, text width=50pt, minimum height=41pt}}
+  \node[p] at (31,0) {\textbf{Quality}\\gradual loss of accuracy};
+  \node[p] at (94,0) {\textbf{Reliability}\\pipeline sometimes fails};
   \node[p] at (157,0) {\textbf{Scalability}\\slow training, adequate hardware};
-  \node[p] at (220,0) {\textbf{Governance}\\audit gaps};
+  \node[p] at (220,0) {\textbf{Governance}\\audit finds missing records};
 \end{tikzpicture}\par}
 \vspace{6pt}
-{\fontsize{8.6}{11}\selectfont\color{muted}Ingest in batches unless data loses value within seconds;
-streaming buys freshness with always-on cost. ETL cleans before storing; ELT stores raw, so a new
-transform reruns without re-ingesting.\par}
+{\fontsize{8.6}{11}\selectfont\color{muted}Collect data in batches unless it loses value within seconds;
+streaming is fresher but costs more to run. ETL (extract, transform, load) cleans data before storing it. ELT (extract, load, transform) stores raw data first. It takes more space, but transforms can be rerun without collecting again.\par}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
 \backside
 \begin{answers}
-\ans{Finish}{\val{disk} MB/s $\div$ \val{deckb} KB $=$ \val{ygot} img/s; $\val{one} - \val{ygot}/\val{rate} =$ \val{yloss}\%
-  lost, worse than \val{loss}\%. The cache removed decoding but multiplied bytes per sample by \val{expand},
-  and fixed the stored crops. (Supply bound)}
-\ans{1}{$\val{one} \div \val{qwin} = \val{qfpr}$ per window. Hours needed: $\val{fwthree} \div (\val{one}$ per
-  \val{qweekh} h$) =$ \val{qhours} h, \val{qweeks} weeks with no false wake. (False-wake budget)}
-\ans{2}{Per-clip peak uses the finished clip, which a streaming device never has: skew. Whole-corpus
-  fitting leaks test statistics into training, so the test score is no longer trustworthy. Fit on the training split, store,
-  replay. (Fit once, replay everywhere)}
+\ans{Finish}{\val{disk} MB/s $\div$ \val{deckb} KB $=$ \val{ygot} images/s. Feeding loss: $\val{one} - \val{ygot}/\val{rate} =$ \val{yloss}\%,
+  worse than the \val{loss}\% with JPEGs. The CPU no longer decodes images, but each image takes \val{expand}$\times$ the bytes, and every epoch sees the same stored crops. (Data supply bound)}
+\ans{1}{(a) $\val{one} \div \val{qwin} = \val{qfpr}$ per window. (b) One a week is $\val{one}/\val{qweekh}$ per hour: $\val{fwthree} \times \val{qweekh} =$ \val{qhours} hours (\val{qweeks} weeks). (False-wake budget)}
+\ans{2}{(a) The device cannot know a clip's loudest value before the clip ends, so its features differ. This is training-serving skew. Use a level fitted on the training split and saved with the model. (b) Test clips affect the scaling. This leakage makes the test score unreliable. Split first, then fit on the training split. (Fit once, reuse everywhere)}
 \columnbreak
-\ans{3}{(a) Decode-bound: Snappy, less work per byte. (b) Storage-bound: gzip, fewer bytes per sample
-  raise the supply rate. (Supply bound)}
-\ans{4}{\val{psiobs} $>$ \val{psicrit}: new-microphone inputs moved; it says nothing yet about accuracy.
-  Replay fixed audio through old and new preprocessing; rescore fixed predictions under both rubrics;
-  compare microphone cohorts, matched for speakers and rooms, on one path and one rubric. (Which failure)}
+\ans{3}{(a) Snappy: decoding is the limit, and Snappy needs less CPU work. (b) gzip: storage is the limit, and fewer
+  bytes per sample raise the supply rate. (Data supply bound)}
+\ans{4}{(a) \val{psiobs} is above \val{psicrit}, so the inputs have moved enough to investigate. It does not show
+  that accuracy fell. (b) Run the same recordings through the old and new preprocessing, with the same model. Rescore the same
+  predictions under both rubrics. Compare old- and new-microphone groups with similar speakers and rooms,
+  using one preprocessing version and one rubric. (Which failure is it?)}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Can a cloud disk keep one accelerator fed?}
-ResNet-50 training sustains \val{rate} images/s on one accelerator. Each image is a \val{jpgkb} KB JPEG
-read from disk every epoch; the volume supplies \val{disk} MB/s.\par\vspace{5pt}
+ResNet-50, an image model, trains at \val{rate} images/s on one accelerator when data arrives fast enough. In
+every epoch (one pass over the data), each image is read from a cloud disk as a \val{jpgkb} KB JPEG. The disk supplies \val{disk} MB/s.\par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\u{150/\val{need}}
@@ -116,49 +113,45 @@ read from disk every epoch; the volume supplies \val{disk} MB/s.\par\vspace{5pt}
 \end{tikzpicture}\par}\vspace{4pt}
 \begin{steps}
 \item Demand: \val{rate} img/s $\times$ \val{jpgkb} KB $=$ \res{\val{need} MB/s}.
-\item Supply: \val{disk} MB/s $\div$ \val{jpgkb} KB $=$ \res{\val{got} img/s}, the smaller rate, so it sets the pace.
-\item Feeding loss: $\val{one} - \val{got}/\val{rate} =$ \res{\val{loss}\%} of the sustained rate.
+\item Supply: \val{disk} MB/s $\div$ \val{jpgkb} KB $=$ \res{\val{got} img/s}. This is the
+  smaller rate, so the disk limits training.
+\item Feeding loss: $\val{one} - \val{got}/\val{rate} =$ \res{\val{loss}\%} of the training speed.
 \end{steps}
-\takeaway{Compare bytes needed per second with bytes supplied; the smaller rate wins, however fast the accelerator.}
+\takeaway{Compare the bytes needed per second with the bytes supplied. When supply is smaller, a faster accelerator does not help.}
 \end{practicebox}
 
 \vspace{12pt}
 \sheetsec{Your turn: finish it}
-\begin{practicebox}\boxtitle{Cache decoded tensors to skip decoding?}
-To spare the host, the team stores each image already decoded, as a 32-bit tensor of \val{deckb} KB
-(\val{expand}$\times$ the JPEG), on the same \val{disk} MB/s volume.\par\vspace{3pt}
-\textbf{Given:} demand $=$ \val{rate} $\times$ \val{deckb} KB $=$ \val{yneed} GB/s.\par
-\textbf{You:} find the supplied rate and the feeding loss, and say what the cache traded away.
+\begin{practicebox}\boxtitle{Should the team store images already decoded?}
+To save CPU work, the team stores each image already decoded and randomly cropped, as 32-bit numbers. Each image now takes
+\val{deckb} KB (\val{expand}$\times$ the JPEG) on the same \val{disk} MB/s disk.\par\vspace{3pt}
+\textbf{Given:} demand $=$ \val{rate} img/s $\times$ \val{deckb} KB $=$ \val{yneed} GB/s.\par
+\textbf{You:} find the images per second the disk can supply and the feeding loss. What does the team gain, and what does it give up?
 \end{practicebox}
 
-\vspace{12pt}
-\sheetsec{Common mistakes}
-\mistake{``More data always improves the model.''}%
-  {In the keyword-spotting design, \val{morex}$\times$ the examples buys \val{moregainlo}--\val{moregainhi}\%
-   more detection for \val{morex}$\times$ the labeling cost. Redundant samples still cost I/O.}{}
 \end{leftcol}%
 \begin{rightcol}
-\mistake{``Training and serving share the feature code, so they match.''}%
-  {If serving recomputes the mean on each batch, the same code feeds the model different numbers.
-   Store the fitted state with the model.}{}
+\sheetsec{Common mistakes}
+\mistake{``More data always improves the model.''}%
+  {In the chapter's wake-word scenario, \val{morex}$\times$ the examples raises the detection rate by
+   \val{moregainlo}--\val{moregainhi} percentage points for \val{morex}$\times$ the labeling cost. Repeated examples still take time to load.}{}
 \mistake{``Our logs show where the wake-word model fails.''}%
   {The device uploads audio only when it wakes, so a missed wake word leaves no recording.
-   Measure misses with separate, consented collection.}{}
+   To measure misses, collect separate recordings with consent.}{}
 
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} a budget of one false wake per week, one-second windows, always listening. What
-  per-window false-positive rate is needed? If none occur, how many hours of representative
-  non-wake audio support the claim?
-\item The detector decides as audio streams in, before a clip ends. One engineer scales each stored clip to its own peak loudness; another fits mean and variance on
-  the whole corpus before splitting. What goes wrong in each case, and what is the fix?
-\item A loader starves the accelerator. (a) Host CPUs at full load, disk half busy. (b) Disk at full
-  bandwidth, CPUs idle. Snappy (decodes fast, compresses less) or gzip (compresses more, decodes
-  slowly)? Why?
-\item \val{q4months} months after launch, a wake-word detector's measured detection rate is \val{q4drop}
-  points lower. A new microphone shipped, the grading rubric was revised, and preprocessing changed.
-  \assumed{} PSI of new-microphone inputs vs.\ training is \val{psiobs}. What does that tell you, and what three
-  comparisons separate the causes?
+\item \assumed{} a detector always listens, in one-second windows, and may wake falsely at most once a week on average. (a) What false-positive rate per window does this allow? (b) Testing finds no false wakes. How many hours of
+  representative audio without the wake word support the claim at \val{fwconf}\% confidence?
+\item A wake-word detector must decide while audio is still arriving. What goes wrong in each case, and what is the fix?
+  (a) One engineer scales each stored training clip by its own loudest value. (b) Another computes the mean and
+  variance of all clips, then splits them into training and test sets.
+\item A data loader is too slow for the accelerator. Snappy files decode fast but compress less; gzip files compress more but
+  decode slowly. Which do you choose, and why, if (a) the CPUs are fully busy and the disk is half busy;
+  (b) the disk is at full bandwidth and the CPUs are idle?
+\item In the \val{q4months} months after launch, a wake-word detector's measured detection rate falls \val{q4drop} percentage points. A
+  new microphone shipped, the grading rubric was revised, and the preprocessing code changed.
+  \assumed{} the PSI between new-microphone and training inputs is \val{psiobs}. (a) What does this PSI show and not show? (b) Which three comparisons separate the causes?
 \end{qs}
 \end{rightcol}
 \end{document}

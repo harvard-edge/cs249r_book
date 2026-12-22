@@ -7,7 +7,7 @@ Inputs the sheet chooses for its questions are marked ASSUMED.
 import math
 from pathlib import Path
 
-from mlsysim import Hardware as HW, load_series
+from mlsysim import load_series
 from mlsysim.engine.scenarios import Scenarios as SC
 
 
@@ -32,10 +32,6 @@ def numbers() -> dict:
              anew=g(a_new), ax=f"{a_tot / a_new:.1f}", apct=f"{(a_tot - a_new) / a_tot * 100:.0f}",
              prepost=g(pre + post))
 
-    e_fp16 = HW.Tech.Op.FlopFp16.energy.to("pJ/flop").magnitude           # energy-movement-ratios
-    e_dram = HW.Tech.Memory.DRAM.energy_per_byte.to("pJ/B").magnitude
-    n.update(efp=g(e_fp16), edram=g(e_dram))
-
     ae = load_series("vol1/01_introduction/data/algorithmic_efficiency.csv").entries   # efficiency-gains
     algo_x = (next(e["tfs_days"] for e in ae if e["model"] == "AlexNet")
               / next(e["tfs_days"] for e in ae if e["model"] == "EfficientNet-B0"))
@@ -54,11 +50,9 @@ def numbers() -> dict:
     # ASSUMED inputs for check-yourself question 1
     gb, bw, gf, rate, ovh, qx = 6, 2_000, 400, 100_000, 1, 2   # GB, GB/s, GFLOP, GFLOP/s, ms, math speedup
     qm, qc = gb / bw * 1e3, gf / rate * 1e3
-    em, ec = gb * 1e9 * e_dram * 1e-12, gf * 1e9 * e_fp16 * 1e-12
     n.update(qgb=g(gb), qtbs=g(bw / 1000), qgf=g(gf), qtfs=g(rate / 1000), qo=g(ovh), qm=g(qm), qc=g(qc),
              qseq=g(qm + qc + ovh), qmax=g(max(qm, qc)), qovl=g(max(qm, qc) + ovh), qi=f"{gf / gb:.0f}",
-             qbal=g(rate / bw), qx=g(qx), qcfast=g(qc / qx), qmo=g(max(qm, qc / qx) + ovh), qem=f"{em:.2f}", qec=f"{ec:.2f}",
-             qer=f"{em / ec:.1f}")
+             qbal=g(rate / bw), qx=g(qx), qcfast=g(qc / qx), qmo=g(max(qm, qc / qx) + ovh))
 
     # ASSUMED inputs for question 3 (return on compute)
     ga, ca, gb_, cb, per, worth = 1.5, 15_000, 4.0, 100_000, 10_000, 20_000

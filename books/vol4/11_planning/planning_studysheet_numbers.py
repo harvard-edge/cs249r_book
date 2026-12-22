@@ -63,13 +63,9 @@ def numbers() -> dict:
     qdmax = rm.arm.joint_velocity_limits[1].to("rad/s").magnitude
     lam = good.damping.to("m").magnitude
     sig_bad = bad.result.sigma_min.to("m").magnitude
-    n.update(vtcp=f(vtcp, 1), qdmax=f(qdmax, 3), lambdamm=f(lam * 1e3, 0),
-             elbowgood=f(good.elbow_angle.to("degree").magnitude, 0),
+    n.update(vtcp=f(vtcp, 1), qdmax=f(qdmax, 3), lambdam=f(lam, 3),
              elbowbad=f(bad.elbow_angle.to("degree").magnitude, 0),
-             rategood=f(good.result.joint_rate_norm.to("rad/s").magnitude, 1),
-             ratebad=f(bad.result.joint_rate_norm.to("rad/s").magnitude, 1),
-             ceiling=f(good.result.damped_ceiling.to("rad/s").magnitude, 0),
-             sigmabad=f(sig_bad * 1e3, 1))
+             sigmam=f(sig_bad, 4))
     assert abs(vtcp / (2 * lam) - good.result.damped_ceiling.to("rad/s").magnitude) < 1e-9
 
     # ---- Q2: ASSUMED 0.5 m/s request along the arm at the near-straight elbow
@@ -79,7 +75,7 @@ def numbers() -> dict:
     damped = sig2 / (sig2 ** 2 + lam ** 2) * v2
     assert abs(sig_bad / (sig_bad ** 2 + lam ** 2) * vtcp - bad.result.damped_joint_rate.to("rad/s").magnitude) < 1e-9
     n.update(qtool=f(v2, 1), qundamped=f(und, 1), qundone=f(r(und, 1) / math.sqrt(2), 1),
-             qdamped=f(damped, 2), qdampone=f(r(damped, 2) / math.sqrt(2), 2), qceiling=f(v2 / (2 * lam), 1))
+             qdamped=f(damped, 2), qdampone=f(r(damped, 2) / math.sqrt(2), 2))
 
     # ---- Front + mistake: seam torque and the quintic bridge (chapter: PlanningSeamInertia, PlanningQuinticBridge)
     seam = Scenarios.PandaClassJointSeamBridge
@@ -95,9 +91,7 @@ def numbers() -> dict:
     step_rate = step / tick
     n.update(jeff=f(jref, 4), domega=f(dw, 1), tickms=f(tick * 1e3, 0), stepnm=f(step, 1),
              steprate=f(step_rate, 0), stepratio=f(step_rate / taudmax, 1),
-             rated=f(joint.rated_torque.to("N*m").magnitude, 0), taudmax=f(taudmax, 0),
-             bridgems=f(tb * 1e3, 0), bridgepeak=f(jref * 1.5 * dw / tb, 1),
-             bridgerate=f(jref * 6 * dw / tb ** 2, 1))
+             rated=f(joint.rated_torque.to("N*m").magnitude, 0), taudmax=f(taudmax, 0))
     assert abs(jref * 1.5 * dw / tb - res.peak_torque.to("N*m").magnitude) < 1e-3
     assert abs(jref * 6 * dw / tb ** 2 - res.torque_rate.to("N*m/s").magnitude) < 1e-6
 
@@ -108,7 +102,7 @@ def numbers() -> dict:
     assert abs(tmin * 1e3 - res.shortest_bridge.to("ms").magnitude) < 1e-9
     n.update(qbridge=f(t1 * 1e3, 0), qacc=f(1.5 * dw / t1, 0), qpeak=f(jref * 1.5 * dw / t1, 2),
              qjerk=f(6 * dw / t1 ** 2, 0), qrate=f(rate1, 0), qratio=f(rate1 / taudmax, 2),
-             qshortest=f(tmin * 1e3, 2))
+             qshortest=f(tmin * 1e3, 2), six="6")
 
     # ---- Worked example: the stall runway (chapter: PlanningLeaseRule, PlanningStallRunway)
     stall = Scenarios.WarehouseArmStallStop
@@ -130,8 +124,7 @@ def numbers() -> dict:
     n.update(wv=f(v, 1), wa=f(a, 1), wj=f(j_print, 1), wthresh=f(a ** 2 / j_print, 3),
              wtick=f(tickw, 0), wbus=f(bus, 0), wonset=f(onset, 0), wresp=f(resp, 0),
              wtravel=f(travel, 0), wbrake=f(brake, 1), wramp=f(ramp, 1), wstop=f(stop, 1),
-             wtotal=f(total, 1), wclear=f(clear, 0), wmargin=f(clear - total, 1),
-             wstopms=f((v / a + a / j_print) * 1e3, 0))
+             wtotal=f(total, 1), wclear=f(clear, 0), wmargin=f(clear - total, 1))
     # picture: 1 mm = 0.62 pt
     k = 0.62
     n.update(ptravel=f(travel * k, 2), pstop=f(stop * k, 2), pclear=f(clear * k, 2))
@@ -159,29 +152,17 @@ def numbers() -> dict:
     assert abs(vfit - mug.carry_speed.to("m/s").magnitude) < 2e-3
     assert vfit >= am ** 2 / jm
     n.update(ma=f(am, 3), mj=f(jm, 2), mthresh=f(am ** 2 / jm, 3), mbrake=f(bm, 1), mramp=f(rmp, 1),
-             mstop=f(stopm, 1), mtotal=f(totalm, 1), mover=f(totalm - clear, 1))
-    # the same speed through the S-curve card's ceiling formula, chained from printed values
-    teff = r(tr, 3) + am / (2 * jm)                       # s
-    at = r(am * r(teff, 4), 3)                             # m/s
-    vmax = math.sqrt(at ** 2 + 2 * am * clear / 1e3) - at
-    assert abs(vmax - vfit) < 1e-3
-    n.update(wrespsec=f(tr, 3), mteff=f(teff, 4), mat=f(at, 3), wclearm=f(clear / 1e3, 1), mfit=f(vmax, 3), two="2")
-
-    # ---- Mistake: constant deceleration on the base (chapter: PlanningC2Stop)
-    base = Scenarios.WarehouseBaseJerkLimitedStop
-    b = base.result
-    vb = base.speed.to("m/s").magnitude
-    ab = b.deceleration.to("m/s^2").magnitude
-    jb = r(b.jerk.to("m/s^3").magnitude, 3)
-    const = b.constant_required.to("mm").magnitude
-    rampb = vb * ab / (2 * jb) * 1e3
-    totb = r(const, 1) + r(rampb, 1)
-    clearb = b.clear_distance.to("mm").magnitude
-    assert abs(totb - b.required_distance.to("mm").magnitude) < 0.1
-    n.update(bbrake=f(b.braking_travel.to("mm").magnitude, 1),
-             bother=f(const - b.braking_travel.to("mm").magnitude, 1))
-    n.update(bv=f(vb, 1), ba=f(ab, 1), bj=f(jb, 3), bconst=f(const, 1), bramp=f(rampb, 1),
-             btotal=f(totb, 1), bclear=f(clearb / 1e3, 2), bover=f(totb - clearb, 1))
+             mstop=f(stopm, 1), mnojerk=f(travel + r(bm, 1), 1), mtotal=f(totalm, 1), mover=f(totalm - clear, 1))
+    # the slower carry the chapter reports, term by term from the printed speed (reserves not deducted)
+    vf = r(vfit, 3)
+    ftravel, fbrake, framp = r(vf * resp, 1), r(vf ** 2 / (2 * am) * 1e3, 1), r(vf * am / (2 * jm) * 1e3, 1)
+    ftotal = r(ftravel + fbrake + framp, 1)
+    assert vf * resp + vf ** 2 / (2 * am) * 1e3 + vf * am / (2 * jm) * 1e3 <= clear
+    assert travel + bm < clear < totalm  # leaving out the jerk term would wrongly admit the plan
+    leasetravel = v * lease
+    assert leasetravel < totalm - clear  # even a zero lease leaves the mug stop over the clearance
+    n.update(mfit=f(vf, 3), mftravel=f(ftravel, 1), mfbrake=f(fbrake, 1), mframp=f(framp, 1),
+             mftotal=f(ftotal, 1), leasemm=f(leasetravel, 0), two="2")
 
     # ---- Q3: ASSUMED 30-minute shift at the running renewal rate, mission target from the chapter
     shift = 30 * 60
@@ -189,7 +170,7 @@ def numbers() -> dict:
     eps_m = Scenarios.GenericReplannerMissionExposure.mission_budget
     handoffs = shift * rate
     eps = eps_m / handoffs
-    n.update(qshiftmin=f(shift / 60, 0), qhz=f(rate, 0), qmission=sci(eps_m, 0),
+    n.update(minsec=f(60, 0), qshiftmin=f(shift / 60, 0), qhz=f(rate, 0), qmission=sci(eps_m, 0),
              qhandoffs=f(handoffs, 0), qeps=sci(eps, 2))
 
     # ---- Q4: ASSUMED two seam logs on the seam joint

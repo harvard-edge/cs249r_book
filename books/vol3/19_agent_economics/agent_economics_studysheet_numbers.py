@@ -1,7 +1,7 @@
 """Numbers for the Agent Economics study sheet (Volume III, Chapter 19).
 
 Every value the sheet prints is computed here from mlsysim, as in the chapter's LEGO cells
-(TokenPriceFallacy, CriticalPath, PrefixCacheCost, QueuePrice, CascadeCost, EconomicsFallacies),
+(TokenPriceFallacy, CriticalPath, PrefixCacheCost, CascadeCost, EconomicsFallacies),
 and written as \\setnum{key}{value} to agent_economics_studysheet_numbers.tex next to this file.
 Inputs the sheet chooses for its own questions are marked ASSUMED.
 A printed result is computed from the rounded values the sheet prints beside it, and checked
@@ -68,21 +68,14 @@ def numbers() -> dict:
     ratio = r(b_ceff, 3) / r(a_ceff, 3)
     near(ratio, cmp_.result.cost_ratio, 0.01)
     n.update(tickets=f"{tasks}", aturns=f"{a.turns}", bturns=f"{b.turns}",
-             ain=f"{a.input_tokens_per_turn:,}", aout=f"{a.output_tokens_per_turn:,}",
-             bin=f"{b.input_tokens_per_turn:,}", bout=f"{b.output_tokens_per_turn:,}",
-             ainprice=fx(a.input_price.to("USD / Mtoken").magnitude, 0),
-             aoutprice=fx(a.output_price.to("USD / Mtoken").magnitude, 0),
-             binprice=fx(b.input_price.to("USD / Mtoken").magnitude, 2),
-             boutprice=fx(b.output_price.to("USD / Mtoken").magnitude, 2),
              aaccepted=f"{a.accepted}", baccepted=f"{b.accepted}",
              envturn=fx(env_turn, 2), assess=fx(assess, 2),
-             amodel=fx(a_model, 2), aenv=fx(a_env, 2), aattempt=fx(a_att, 2),
-             bmodel=fx(b_model, 3), benv=fx(b_env, 2), battempt=fx(b_att, 3),
-             acohort=fx(r(a_att, 2) * tasks, 2), bcohort=fx(r(b_att, 3) * tasks, 2),
+             amodel=fx(a_model, 2), aattempt=fx(a_att, 2),
+             bmodel=fx(b_model, 3), battempt=fx(b_att, 3),
+             bcohort=fx(r(b_att, 3) * tasks, 2),
              aceff=fx(a_ceff, 3), bceff=fx(b_ceff, 3), ceffratio=fx(ratio, 1),
              modelcut=pct(cmp_.result.model_cut), attemptcut=pct(cmp_.result.attempt_cut),
-             acceptcut=pct(cmp_.result.acceptance_cut),
-             arejper=fx(ra.rejected_per_accepted, 2), brejper=fx(rb.rejected_per_accepted, 0))
+             acceptcut=pct(cmp_.result.acceptance_cut))
     # For the to-scale bars: each attempt term divided by acceptance (dollars per accepted task)
     pa, pb = a.accepted / tasks, b.accepted / tasks
     n.update(barAmodel=f"{a_model / pa:.4f}", barAenv=f"{a_env / pa:.4f}", barAassess=f"{assess / pa:.4f}",
@@ -108,23 +101,14 @@ def numbers() -> dict:
     near(t_new, sec(er.changed_time), 0.006)
     near(r(t_tests, 2) + r(t_life, 2) + r(t_rt, 2), r(t_other, 2), 1e-9)
     near(r(t_other, 2) + r(t_model, 2), r(t_total, 2), 1e-9)
-    n.update(cptests=fx(t_tests, 2), cpsandbox=fx(t_life, 2), cpmodel=fx(t_model, 2), cpruntime=fx(t_rt, 2),
-             cptotal=fx(t_total, 2), cpother=fx(t_other, 2), cpfrac=pct(er.model_fraction, 1),
+    n.update(cptests=fx(t_tests, 2), cpmodel=fx(t_model, 2),
+             cptotal=fx(t_total, 2), cpfrac=pct(er.model_fraction, 1),
              cpgain=fx(g, 0), cpnew=fx(t_new, 2), cpspeed=fx(r(t_total, 2) / r(t_new, 2), 2),
-             cpcap=fx(r(t_total, 2) / r(t_other, 2), 2), cptesthalf=fx(t_tests / 2, 1),
-             cpmodelsave=fx(r(t_total, 2) - r(t_new, 2), 2))
+             cpcap=fx(r(t_total, 2) / r(t_other, 2), 2))
     near(r(t_total, 2) / r(t_new, 2), er.speedup, 0.005)
     near(r(t_total, 2) / r(t_other, 2), er.limiting_speedup, 0.005)
     for k, v in (("barTests", t_tests), ("barSandbox", t_life), ("barModel", t_model), ("barRuntime", t_rt)):
         n[k] = f"{v:.3f}"
-
-    # ---- Mistake: caching makes context free (chapter: PrefixCacheCost, EconomicsFallacies)
-    cb = SC.RepairResendCacheBill
-    cr = cb.result
-    n.update(cacheturns=f"{cb.trajectory.turns}", billfresh=fx(usd(cr.total_uncached), 2),
-             billcached=fx(usd(cr.total_cached), 2), cacheratio=fx(cr.cache_ratio, 1),
-             rereadshare=pct(cr.reread_share), missdrop=pct(cb.miss_fraction), missrise=pct(cr.miss_share))
-    near(r(usd(cr.total_uncached), 2) / r(usd(cr.total_cached), 2), cr.cache_ratio, 0.05)
 
     # ---- Mistake: compaction always saves (chapter: PrefixCacheCost, Scenarios.RepairCompactionPayback,
     # ...PaybackHalfCachedRate). U = c_out K_sum + c_in S_comp; s = c_cache (S - S_comp); N_min = 1 + ceil(U / s)
@@ -146,16 +130,6 @@ def numbers() -> dict:
              cpsum=f"{ksum:,}", cpup=fx(up, 4), cpsave=fx(save, 5), cpratio=fx(up / save, 1), cppay=f"{pay}",
              cprest=f"{cp.result.remaining_calls}", cppayhalf=f"{pay_half}")
 
-    # ---- Mistake: running hot (chapter: QueuePrice, Scenarios.BurstyModelServerQueuePrice)
-    qp = SC.BurstyModelServerQueuePrice
-    qr = qp.result
-    w_lo, w_hi = sec(qr.wait_low), sec(qr.wait_high)
-    near(w_lo, qr.variability * qp.low_utilization / (1 - qp.low_utilization) * sec(qp.service), 1e-9)
-    n.update(rholow=pct(qp.low_utilization), rhohigh=pct(qp.high_utilization),
-             thrgain=pct(qr.throughput_gain), waitlow=fx(w_lo, 0), waithigh=fx(w_hi, 0),
-             waitratio=fx(r(w_hi, 0) / r(w_lo, 0), 1))
-    near(r(w_hi, 0) / r(w_lo, 0), qr.wait_ratio, 0.05)
-
     # ---- Mistake: cascade gate (chapter: CascadeCost, EconomicsFallacies)
     cc = SC.CodeEditThreeTierCascade
     ccr = cc.result
@@ -164,7 +138,7 @@ def numbers() -> dict:
     with_harm = (ccr.spend + harm) / ccr.accepted
     near(with_harm, ccr.per_accepted_with_harm, 1e-9)
     assert with_harm > ccr.direct_per_accepted
-    n.update(cascspend=f"{ccr.spend:,.0f}", cascacc=f"{ccr.accepted:,}", cascceff=fx(ccr.per_accepted, 3),
+    n.update(cascacc=f"{ccr.accepted:,}", cascceff=fx(ccr.per_accepted, 3),
              directceff=fx(ccr.direct_per_accepted, 3), fapct=pct(cc.false_accept_rate, 1),
              tieronexits=f"{cc.accepted_by_tier[0]:,}", harmeach=fx(usd(cc.harm_per_false_accept), 0),
              harmtotal=f"{harm:,.0f}", cascharm=fx(with_harm, 3))
@@ -175,7 +149,7 @@ def numbers() -> dict:
     qT = qm + qt + qs
     q_new = qt + qs + qm / qg
     n.update(qmodel=f"{qm}", qtests=f"{qt}", qsandbox=f"{qs}", qtotal=f"{qT}", qgain=f"{qg}",
-             qfrac=pct(qm / qT), qrest=f"{qt + qs}", qmodelnew=f"{qm / qg:.0f}", qnew=f"{q_new:.0f}",
+             qrest=f"{qt + qs}", qnew=f"{q_new:.0f}",
              qspeed=fx(qT / q_new, 2), qcap=fx(qT / (qt + qs), 2), qmodelsave=f"{qm - qm / qg:.0f}",
              qtestsave=f"{qt / 2:.0f}")
 
@@ -193,8 +167,8 @@ def numbers() -> dict:
     w2 = vt * rho2 / (1 - rho2) * svc
     near(rho2 / (1 - rho2), 6.0, 1e-9)
     n.update(sgood=f"{G}", salpha=fx(al, 1), sstay=f"{stay}", scalls=f"{calls}", sadmit=f"{lam:.0f}",
-             sconc=f"{lam * stay:.0f}", scallrate=f"{lam * calls:.0f}", scallsec=fx(call_rate_s, 1),
-             svar=fx(vt, 1), srho=fx(rho, 2), ssvc=fx(svc, 1), sratio=fx(rho / (1 - rho), 0), swait=fx(w1, 2),
+             sconc=f"{lam * stay:.0f}", scallrate=f"{lam * calls:.0f}", scallsec=fx(call_rate_s, 1), secpermin="60",
+             svar=fx(vt, 1), srho=fx(rho, 2), sidle=fx(1 - r(rho, 2), 2), ssvc=fx(svc, 1), sratio=fx(rho / (1 - rho), 0), swait=fx(w1, 2),
              salphatwo=fx(al2, 1), srhotwo=fx(rho2, 3), sratiotwo=fx(rho2 / (1 - rho2), 0), swaittwo=fx(w2, 1),
              sloadrise=pct(al / al2 - 1), swaitx=fx(w2 / w1, 0))
 
@@ -208,8 +182,8 @@ def numbers() -> dict:
     n.update(lturn=fx(turn, 2), lqone=fx(qs_[0], 1), lqtwo=fx(qs_[1], 1), lqthree=fx(qs_[2], 1),
              lqfour=fx(qs_[3], 2), lhuman=fx(human, 0), lhumantwo=fx(human2, 0),
              lgone=fx(gains[0], 2), lgtwo=fx(gains[1], 2), lgthree=fx(gains[2], 2), lgfour=fx(gains[3], 2),
-             lcap=f"{cap}", lhone=fx(gains2[0], 2), lhtwo=fx(gains2[1], 2), lhthree=fx(gains2[2], 2),
-             lcaptwo=f"{cap2}")
+             lhone=fx(gains2[0], 2), lhtwo=fx(gains2[1], 2), lhthree=fx(gains2[2], 2),
+             lhfour=fx(gains2[3], 2))
     words = {1: "one", 2: "two", 3: "three", 4: "four"}
     n.update(lcapword=words[cap], lcaptwoword=words[cap2])
 
@@ -218,7 +192,7 @@ def numbers() -> dict:
     assert late <= bound
     n.update(balloc=fx(alloc, 2), bsettled=fx(settled, 2), bbound=fx(bound, 2), blate=fx(late, 2),
              bsafe=fx(alloc - settled - bound, 2), bnaive=fx(alloc - settled, 2),
-             bclose=fx(alloc - settled - late, 2), bmore=fx(bound - late, 2))
+             bclose=fx(alloc - settled - late, 2))
     near(alloc - settled - bound + (bound - late), alloc - settled - late, 1e-9)
     return n
 

@@ -10,86 +10,89 @@
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
-Once a model needs many machines, the \hl{fleet} is the computer: accelerators, network, power and
-recovery working as one. Scaling laws say how much work a quality target demands; the \hl{Fleet Law}
-says how long the fleet takes to deliver it, once communication, coordination and failure take their share.
+Once a model needs many machines, the whole \hl{fleet} must be engineered as one computer: its accelerators,
+network, power and recovery. Scaling laws estimate how much work a quality target needs. The \hl{Fleet Law}
+estimates how long each training step takes, including communication, waiting and recovery.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Leaving one machine is a discontinuity.}{The binding limit moves from local memory to the
-  network, then to power, and failure becomes routine.}
-\idea{A synchronous step waits for its slowest worker.}{One straggler stalls every peer; a lost
-  worker forces a choice: halt (consistent) or go on with stale updates (available).}
-\idea{Scaling laws set the demand.}{Each halving of the loss above its floor costs the same resource
-  multiple: a predictable return that keeps fleets growing.}
-\idea{C\textsuperscript{3} splits step time.}{Compute (the math), Communication (the wire),
-  Coordination (the logic). Relieve one and another binds.}
-\idea{Failure is the steady state.}{A job that needs every device at once is rarely whole: design
-  for fast, automatic recovery.}
-\idea{The fleet stack places each decision.}{Infrastructure, distribution, serving, governance:
-  each band constrains the ones above.}
+\idea{A fleet meets new limits.}{On one machine the limit is often memory bandwidth. In a fleet it can
+  be the network or the power supply, and failures are routine.}
+\idea{A synchronous step waits for its slowest worker.}{One slow worker (a straggler) or lost worker delays all.
+  Asynchronous training keeps going, but uses updates computed on older copies of the model.}
+\idea{Scaling laws set the demand.}{Within the range studied, each halving of the loss above its floor
+  multiplies the resource needed by the same factor.}
+\idea{C\textsuperscript{3} splits step time.}{Compute is arithmetic, communication moves data between devices,
+  and coordination is waiting and recovery. Easing one can expose another.}
+\idea{Failure is routine at scale.}{A job that needs thousands of devices at once will often find one
+  down, so recovery must be fast and automatic.}
+\idea{The fleet stack has four bands.}{Infrastructure, distribution and serving limit the bands
+  above. Governance, on top, decides what the fleet may optimize and deploy.}
 \end{ideas}
 
 \vspace{10pt}
-\sheetsec{Which axis binds? Read the evidence}
-\begin{sheettable}{l L L l}
-\thead{Axis} & \thead{Evidence} & \thead{Relief} & \thead{Archetype} \\ \midrule
-Compute & low share of peak, memory busy & fuse kernels & C (MobileNet) \\
-Communication & links busy, slow collectives & fewer bytes, overlap & A (Llama-3) \\
-Coordination & barrier waits, restarts & fix the slow node, recover & B (DLRM) \\
+\sheetsec{What limits the step? Read the evidence}
+\begin{sheettable}{l L L}
+\thead{Limit, example} & \thead{Evidence} & \thead{What to do} \\ \midrule
+\parbox[t]{70pt}{Compute\\e.g.\ phone model} & arithmetic far below peak, memory busy & combine operations so that less data moves \\
+\parbox[t]{70pt}{Communication\\e.g.\ Llama-3} & links busy, exchanges slow & send fewer bytes, or overlap with compute \\
+\parbox[t]{70pt}{Coordination\\e.g.\ recommender} & workers wait for each other, or restart often & fix or replace the slow node, recover faster \\
 \end{sheettable}
+\vspace{2pt}{\fontsize{8.2}{10}\selectfont\color{muted}Examples only. How the work is split can change the limit.\par}
 
 \vspace{10pt}
 \fcard{Scaling law}%
   {\ScalingLawLoss(\ScaledResource) = \ScaleCoefficient\,\ScaledResource^{-\ScalingExponent} + \IrreducibleLoss}%
-  {Loss falls with resource $\ScaledResource$ (compute, data, parameters) toward a floor $\IrreducibleLoss$;
-   halving the reducible part multiplies $\ScaledResource$ by $2^{1/\ScalingExponent}$. Training costs
-   $\TrainingCompute \approx \val{flopsper}\,\Parameters\,\DatasetSize$ FLOPs for $\Parameters$ parameters and
-   $\DatasetSize$ tokens; loss is lowest near $\DatasetSize \approx \val{tokensper}\,\Parameters$.}%
-  {Too little data: data-limited, so buy data, not accelerators.}{}
+  {Loss falls toward a floor $\IrreducibleLoss$ as resource $\ScaledResource$ (compute, data or parameters)
+   grows; $\ScaleCoefficient$ and $\ScalingExponent$ are fitted. Halving the part above the floor takes
+   $2^{1/\ScalingExponent}$ times the resource. Training a transformer takes $\TrainingCompute \approx
+   \val{flopsper}\,\Parameters\,\DatasetSize$ FLOPs (arithmetic operations) for $\Parameters$ parameters and $\DatasetSize$
+   tokens. For a fixed compute budget, loss is lowest near $\DatasetSize \approx \val{tokensper}\,\Parameters$.}%
+  {With too little data (data-limited), add data before accelerators.}{}
 \end{leftcol}%
 \begin{rightcol}
-\sheetsec{Formulas you will use}
 \fcard{Fleet Law}%
   {\DistributedStepTime(\DeviceCount) = \under{\frac{\IronLawComputeTime}{\DeviceCount}}{compute}
    + \under{\CommunicationTime(\DeviceCount)}{communication} + \under{\SynchronizationTime(\DeviceCount)}{coordination}
    - \under{\OverlappedTime}{hidden}}%
-  {Adding devices divides only the compute term; exchanges and waits stay, and less of them can hide.}{}{}
+  {For a fixed batch, $\DeviceCount$ devices divide the one-device compute time. Communication and waiting
+   remain, and a shorter compute time hides less of them (overlap).}{}{}
 \fcard{How much of the step is useful}%
   {\UsefulComputeFraction = \frac{\IronLawComputeTime/\DeviceCount}{\DistributedStepTime(\DeviceCount)},
    \qquad \ScalingEfficiency = \frac{\SingleDeviceRunTime}{\DeviceCount\,\MultiDeviceRunTime}}%
-  {Useful share of one step; speedup per device ($\SingleDeviceRunTime$, $\MultiDeviceRunTime$: one and
-   $\DeviceCount$ devices). Name the measure you quote.}{}{}
+  {The first is the share of a step spent on compute. The second is speedup per device, from the times on one device
+   ($\SingleDeviceRunTime$) and on $\DeviceCount$ ($\MultiDeviceRunTime$). Say which one you report.}{}{}
 \fcard{Reliability gap}%
-  {\JobAvailability = \ComponentAvailability^{\,\DeviceCount}, \qquad
-   \SystemMtbf = \frac{\ComponentMttf}{\DeviceCount}}%
-  {All $\DeviceCount$ devices up at once; failures come $\DeviceCount$ times as often.}%
-  {Independent failures. One more nine only delays the collapse.}%
+  {\JobAvailability = \ComponentAvailability^{\,\RequiredComponentCount}}%
+  {The chance that all $\RequiredComponentCount$ devices are up at once, if each is up a fraction $\ComponentAvailability$ of the time, independently of the others.}%
+  {At \val{fournines}\%, the same fall comes at ten times as many devices.}%
   {\begin{tikzpicture}[sheet]
      \foreach \e/\t in {1/10,2/100,3/{1,000},4/{10,000}}{
-       \draw[gridline] ({30+\e*50},0) -- ({30+\e*50},44);
+       \draw[gridline] ({30+\e*50},0) -- ({30+\e*50},40);
        \node[small, anchor=north] at ({30+\e*50},-3) {\t};}
-     \foreach \yv in {0,50,100}{\draw[gridline] (30,{\yv*0.44}) -- (230,{\yv*0.44});
-       \node[small, anchor=east] at (27,{\yv*0.44}) {\yv\%};}
-     \draw[muted, line width=0.9pt] plot[domain=0:4, samples=60, smooth] ({30+\x*50},{44*exp(10^\x*\val{lnfour})});
-     \draw[accent, line width=1.1pt] plot[domain=0:4, samples=60, smooth] ({30+\x*50},{44*exp(10^\x*\val{lnthree})});
-     \filldraw[fill=accent, draw=accent] (180,{44*\val{allupthree}/100}) circle (2pt);
-     \filldraw[fill=white, draw=muted] (230,{44*\val{allupfour}/100}) circle (2pt);
-     \node[lab, anchor=east] at (176,{44*\val{allupthree}/100-6}) {\val{threenines}\% per device};
-     \node[note, anchor=east] at (190,32) {\val{fournines}\%};
-     \node[note, anchor=north] at (130,-12) {devices required (log); y: all up};
+     \foreach \yv in {0,50,100}{\draw[gridline] (30,{\yv*0.40}) -- (230,{\yv*0.40});
+       \node[small, anchor=east] at (27,{\yv*0.40}) {\yv\%};}
+     \draw[muted, line width=0.9pt] plot[domain=0:4, samples=60, smooth] ({30+\x*50},{40*exp(10^\x*\val{lnfour})});
+     \draw[accent, line width=1.1pt] plot[domain=0:4, samples=60, smooth] ({30+\x*50},{40*exp(10^\x*\val{lnthree})});
+     \filldraw[fill=accent, draw=accent] (180,{40*\val{allupthree}/100}) circle (2pt);
+     \filldraw[fill=white, draw=muted] (230,{40*\val{allupfour}/100}) circle (2pt);
+     \node[lab, anchor=east] at (176,{40*\val{allupthree}/100-6}) {\val{threenines}\% per device};
+     \node[note, anchor=west] at (235,{40*\val{allupfour}/100}) {\val{fournines}\%};
+     \node[note, anchor=north] at (130,-12) {chance that all are up, by number of devices required (log scale)};
    \end{tikzpicture}}
 \fcard{Communication intensity}%
   {\CommunicationIntensity = \frac{\NetworkTrafficVolume}{\Operations}
    \quad\text{vs.}\quad \text{balance} = \frac{\LinkBandwidth}{\PeakRate}}%
-  {Bytes sent per local operation, against link bandwidth over peak rate. Above balance the transfer
-   ($\NetworkTrafficVolume/\LinkBandwidth$) outlasts the math ($\Operations/\PeakRate$).}%
-  {Fewer bytes lower $\CommunicationIntensity$; overlap only hides the transfer.}%
+  {Per step, a worker sends $\NetworkTrafficVolume$ bytes at link bandwidth $\LinkBandwidth$ and does $\Operations$
+   operations at peak rate $\PeakRate$. Above the balance, sending ($\NetworkTrafficVolume/\LinkBandwidth$) takes
+   longer than computing ($\Operations/\PeakRate$).}%
+  {Fewer bytes lower $\CommunicationIntensity$; overlap only hides the transfer. Plotted: a modeled
+   \val{params}B-parameter job, same batch, on more GPUs.}%
   {\begin{tikzpicture}[sheet]
      \draw[dim] (10,0) -- (240,0);
-     \node[small, anchor=north west] at (26,-4.5) {B/FLOP};
+     \node[small, anchor=north west] at (26,-4.5) {bytes per FLOP};
      \foreach \e/\t in {-6/{$10^{-6}$},-5/{$10^{-5}$},-4/{$10^{-4}$}}{
        \pgfmathsetmacro\x{10+(\e+6)*115}
        \draw[dim] (\x,0) -- (\x,-2.5);
@@ -97,8 +100,8 @@ Coordination & barrier waits, restarts & fix the slow node, recover & B (DLRM) \
      \pgfmathsetmacro\xs{10+(\val{cismalllog}+6)*115}
      \pgfmathsetmacro\xl{10+(\val{cilargelog}+6)*115}
      \pgfmathsetmacro\xb{10+(\val{balancelog}+6)*115}
-     \draw[accent, dashed, line width=0.7pt] (\xb,-2) -- (\xb,24);
-     \node[note, anchor=south, align=center] at (\xb,25) {balance\\ $\val{balance}$};
+     \draw[accent, dashed, line width=0.7pt] (\xb,-5) -- (\xb,4);
+     \node[note, anchor=south, align=center] at (\xb,5) {balance\\ $\val{balance}$};
      \filldraw[fill=accentsoft, draw=accent, line width=0.5pt] (\xs,0) circle (2.4pt);
      \filldraw[fill=accent, draw=accent] (\xl,0) circle (2.4pt);
      \node[note, anchor=south, align=center] at (\xs,5) {\val{smallgpus} GPUs\\ $\val{cismall}$};
@@ -109,29 +112,32 @@ Coordination & barrier waits, restarts & fix the slow node, recover & B (DLRM) \
 % ===================================================================== BACK: PRACTICE
 \backside
 \begin{answers}
-\ans{Finish}{\val{stageandidle} + \val{commexposed} = \val{afterstep} s; \val{smallstep} $\div$ \val{afterstep} =
-  \val{afterspeedup}$\times$ faster, not \val{accel}$\times$; compute \val{newcompute} $\div$ \val{afterstep} = \val{afterfraction}\%.
-  Raw transfer times stay fixed and shorter backward compute exposes slightly more gradient exchange (Fleet Law).}
-\ans{1}{(a) \val{qavail}\% to the power \val{qnodes} $\approx$ \val{qallup}\% chance all are up at once.
-  (b) \val{mttf} h $\div$ \val{qnodes} = \val{qmtbf} h (reliability gap).}
+\ans{Finish}{\val{stageandidle} + \val{commexposed} = \val{afterstep}~s; \val{smallstep} $\div$ \val{afterstep} =
+  \val{afterspeedup}$\times$ faster; compute-time fraction \val{newcompute} $\div$ \val{afterstep} = \val{afterfraction}\%.
+  Only arithmetic got faster. The exchanges still take \val{commexposed}~s, and the bubble did not halve (Fleet Law).}
+\ans{1}{(a) \val{qavail}\% to the power \val{qnodes} $\approx$ \val{qallup}\%. (b) \val{qavailb}\% to the power
+  \val{qnodesb} $\approx$ \val{qallupb}\%. Better nodes allow a job ten times larger at the same chance, but the chance
+  still falls beyond that (Reliability gap).}
+\ans{2}{(a) Sending (\val{qlink}~s against \val{qmath}~s): $\val{qbytesfull} \div \val{qflop} = \val{qci}$ B/FLOP, above
+  the \val{link} GB/s $\div$ \val{peak} TFLOP/s $= \val{balance}$ balance.
+  (b) No, the same bytes are sent. (c) Yes: $\val{qcihalf}$ (Communication intensity).}
 \columnbreak
-\ans{2}{$\val{qbytesfull} \div \val{qflop} = \val{qci}$ B/FLOP, above the balance \val{link} GB/s $\div$
-  \val{peak} TFLOP/s $= \val{balance}$, so the link sets it (\val{qlink} s vs \val{qmath} s of math).
-  Overlap hides time, not bytes. Half the bytes: $\val{qcihalf}$, below balance.}
-\ans{3}{Coordination: wire unchanged, and the one worker that never waits is the straggler. Check its
-  hardware and heat; replace or rebalance it (evidence table). Asynchronous updates drop the barrier wait
-  but apply stale gradients: availability bought with consistency (straggler key idea).}
-\ans{4}{(a) $\val{qpow}$ = \val{qmult}$\times$ the resource. (b) $\Parameters = \sqrt{\val{qbudget} \div \val{qkt}} \approx$ \val{qparams} billion parameters and $\DatasetSize \approx$ \val{qtokens} trillion tokens.
-  (c) Data-limited: buy data (or train smaller), not accelerators (scaling-law card).}
+\ans{3}{(a) Coordination. Transfers did not change, and the one worker that does not wait longer is the straggler. (b) Check its hardware and temperature, then fix or replace it. (c) Yes, but updates then come from
+  older copies of the model (straggler key idea, evidence table).}
+\ans{4}{(a) $\val{qpow}$ = \val{qmult} times. (b) With $\DatasetSize = \val{tokensper}\,\Parameters$, the cost
+  $\val{flopsper}\,\Parameters\,\DatasetSize$ is $\val{qkt}\,\Parameters^2$, so $\Parameters = \sqrt{\val{qbudget} \div \val{qkt}} \approx$
+  \val{qparams} billion parameters and $\DatasetSize \approx$ \val{qtokens} trillion tokens.
+  (c) Data: \val{qhave} billion tokens is less than \val{qtokens} trillion. Add data first;
+  more accelerators help less (Scaling law).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Why do \val{gpugrowth}$\times$ the GPUs give less than \val{gpugrowth}$\times$ the speed?}
-A modeled \val{params}B-parameter training step, global batch \val{batchseqs} sequences. On
-\val{smallgpus} GPUs: compute \val{smallcompute} s, tensor-parallel exchange \val{smalltensor} s, exposed
-gradient exchange \val{smallgrad} s, pipeline bubble (stages idle) \val{smallbubble} s. On \val{largegpus} GPUs, same batch:
-\val{largecompute}, \val{largetensor}, \val{largegrad} and \val{largebubble} s (three decimals so the sum reproduces).\par\vspace{5pt}
+A modeled training step for \val{params}B parameters, global batch \val{batchseqs} sequences. On \val{smallgpus} GPUs:
+compute \val{smallcompute}~s, tensor exchange (between GPUs that share a layer) \val{smalltensor}~s, gradient exchange
+not hidden by compute \val{smallgrad}~s, and pipeline bubble (groups of layers waiting for work) \val{smallbubble}~s. On \val{largegpus} GPUs, same batch:
+\val{largecompute}, \val{largetensor}, \val{largegrad} and \val{largebubble}~s. \par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\sc{165/\val{smallstep}}
@@ -147,54 +153,55 @@ gradient exchange \val{smallgrad} s, pipeline bubble (stages idle) \val{smallbub
   \draw[accbox] (48,1) rectangle (\p,15);
   \draw[nbox] (\p,1) rectangle (\q,15);
   \draw[hotbox] (\q,1) rectangle (\r,15);
-  \node[lab, anchor=west] at ({\r+5},8) {= \val{largestep} s; bubble is solid};
+  \node[lab, anchor=west] at ({\r+5},8) {= \val{largestep}~s; bubble is solid};
   \node[lab, anchor=south east] at (\c,38) {= \val{smallstep} s};
 \end{tikzpicture}\par}\vspace{4pt}
 \begin{steps}
-\item Fleet Law: the exchanges are communication already net of overlap, the bubble is coordination
-  (waiting). Sum: \res{\val{smallstep} s} and \res{\val{largestep} s}.
-\item Speedup: \val{smallstep} $\div$ \val{largestep} = \res{\val{stepspeedup}$\times$} for \val{gpugrowth}$\times$ the GPUs.
-\item Compute-time fraction: \val{smallcompute} $\div$ \val{smallstep} = \val{smallfraction}\%;
-  \val{largecompute} $\div$ \val{largestep} = \res{\val{largefraction}\%}, here also the scaling efficiency
-  (compute divides perfectly, so $\SingleDeviceRunTime/\DeviceCount = \IronLawComputeTime/\DeviceCount$).
-  The unchanged bubble is now \val{largebubbleshare}\% of the step.
+\item Add the four parts (Fleet Law): \res{\val{smallstep} s} and \res{\val{largestep} s}. The bubble counts as coordination.
+\item Speedup over \val{smallgpus} GPUs: \val{smallstep} $\div$ \val{largestep} = \res{\val{stepspeedup}$\times$}.
+\item Compute-time fraction: \val{smallcompute} $\div$ \val{smallstep} = \val{smallfraction}\%, then
+  \val{largecompute} $\div$ \val{largestep} = \res{\val{largefraction}\%}. Compute divides perfectly here, so \val{largefraction}\% is also the
+  scaling efficiency against one device.
 \end{steps}
-\takeaway{More devices divide only the work that divides; the fixed terms set the speedup.}
+\takeaway{More devices shorten only the work that divides. The same bubble is now \val{largebubbleshare}\% of the step.}
 \end{practicebox}
-
-
 
 \vspace{10pt}
 \sheetsec{Common mistakes}
-\mistake{``Each GPU is reliable, so the job is reliable.''}%
-  {One GPU fails every \val{mttf} h; a \val{fleetgpus}-GPU job, every \val{mttf} $\div$
-   \val{fleetgpus} = \val{mtbf} h, about \val{perday} times a day.}{}
+\mistake{``Each node is reliable, so the job is reliable.''}%
+  {If each node is up \val{threenines}\% of the time, independently, all \val{thousand} nodes are up together
+   only \val{allupthree}\% of the time. Meta's Llama 3 405B training on \val{llamagpus} GPUs had an unexpected
+   interruption about every \val{interruptionhours} hours over \val{snapshotdays} days.}{}
 \mistake{``The compute budget predicts the training time.''}%
-  {Scaling laws price work, not time. Spread a fixed run for \val{planned}$\times$ the speed; if communication
-   and coordination take \val{overhead}\% of the scaled step, you get \val{planned} $\times$ \val{keepshare} = \val{realized}$\times$.}{}
+  {A budget counts operations, not time. A plan to run \val{planned}$\times$ faster on more devices reaches only
+   \val{planned} $\times$ \val{keepshare} = \val{realized}$\times$ if communication and coordination take \val{overhead}\% of the new step.}{}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{Accelerators twice as fast, on \val{smallgpus} GPUs}
-New accelerators do arithmetic \val{accel}$\times$ faster; raw transfer times stay fixed, and halving the
-final microbatch's backward pass nudges exposed exchanges to \val{smalltensor} + \val{newgrad} = \val{commexposed} s.\par\vspace{4pt}
-\textbf{Given:} compute halves. With tensor exchange unchanged, compute plus the new bubble is \val{newcompute} + \val{newbubble} = \val{stageandidle}~s.\par
-\textbf{You:} find the new step, the speedup and the new compute-time fraction, and say why it is not \val{accel}$\times$.\par\vspace{30pt}
+Arithmetic is \val{accel}$\times$ faster; raw transfer times stay fixed. Shorter compute hides less of the
+gradient exchange, so its exposed part rises from \val{smallgrad} to \val{newgrad}~s. Exchanges total
+\val{smalltensor} + \val{newgrad} = \val{commexposed}~s.\par\vspace{4pt}
+\textbf{Given:} compute is \val{newcompute}~s and the bubble \val{newbubble}~s, \val{stageandidle}~s in all.
+The bubble does not halve because the tensor exchanges inside each stage are unchanged.\par
+\textbf{You:} find the new step time, the speedup and the new compute-time fraction. Why is the speedup not \val{accel}$\times$?
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} a job needs \val{qnodes} nodes, each \val{qavail}\% available with an MTTF of
-  \val{mttf} h. (a) Chance all are up at once? (b) Time between job failures?
-\item \assumed{} per step a worker sends \val{qbytes} GB and does $\val{qflop}$ FLOPs; link \val{link} GB/s,
-  peak \val{peak} TFLOP/s. Does the link or the math set the step? Does overlap lower the ratio? Do
-  8-bit gradients (from 16-bit)?
-\item A cluster doubles and steps slow down. Links and collectives look unchanged, but barrier waits
-  grew on every worker but one. Which axis binds? What next? Would going asynchronous remove the wait, and at what cost?
-\item \assumed{} exponent \val{qalpha}. (a) What multiple of resource halves the reducible loss?
-  (b) Compute-optimal model and data for $\val{qbudget}$ FLOPs? (c) Only \val{qhave} billion tokens
-  exist: which regime, and what do you buy?
+\item \assumed{} a job needs \val{qnodes} nodes, each \val{qavail}\% available; failures are independent. (a) What is the chance that
+  all are up at once? (b) Nodes improve to \val{qavailb}\%, but the job grows to \val{qnodesb} nodes. What is the
+  chance now? What did better nodes achieve?
+\item \assumed{} per step a worker sends \val{qbytes} GB of 16-bit gradients over a \val{link} GB/s link and does $\val{qflop}$ FLOPs at a peak of
+  \val{peak} TFLOP/s. (a) Which takes longer, sending or computing? (b) Does overlap lower $\CommunicationIntensity$?
+  (c) Would 8-bit gradients bring $\CommunicationIntensity$ below the balance?
+\item A cluster doubles and steps get slower. Links and exchange times look unchanged, but every worker except one waits
+  longer at the barrier, where all must arrive before the next step. (a) What limits the step? (b) What do you do next?
+  (c) Would asynchronous training remove the wait, and at what cost?
+\item \assumed{} a scaling law has exponent $\ScalingExponent = \val{qalpha}$. (a) What multiple of $\ScaledResource$ halves the loss above
+  the floor? (b) For $\val{qbudget}$ FLOPs, how many parameters and tokens give the lowest loss?
+  (c) Only \val{qhave} billion tokens exist. What limits the project, and what should you add first?
 \end{qs}
 \end{rightcol}
 \end{document}

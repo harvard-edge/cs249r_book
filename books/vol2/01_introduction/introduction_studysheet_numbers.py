@@ -101,26 +101,21 @@ def numbers() -> dict:
     near(after, after_exact, 0.005)
     assert round(stage_and_idle + comm_, 2) == after
     assert pct(newcompute / after) == pct(comp_after_exact / after_exact) == "71"
-    smallgpusec = small.fleet.total_accelerators * sstep
-    largegpusec = large.fleet.total_accelerators * lstep
-    n.update(smallgpuseconds=f"{smallgpusec:,.0f}", largegpuseconds=f"{largegpusec:,.0f}",
-             gpusecondsratio=f"{largegpusec / smallgpusec:.2f}")
     n.update(accel=f"{accel}", newgrad=fx(newgrad, 2), commexposed=fx(comm_, 2),
              newbubble=fx(newbubble, 3), stageandidle=fx(stage_and_idle, 2), afterstep=fx(after, 2),
              afterspeedup=f"{sstep_ / after:.1f}", newcompute=fx(newcompute, 3),
              afterfraction=pct(newcompute / after))
 
-    # ---- Mistakes: reliability (chapter: Gpt4TrainingScenario, ReliabilityGap) and linear scaling
-    mttf = Systems.Reliability.Gpu.mttf_hours
-    mttf = float(getattr(mttf, "magnitude", mttf))
-    gpus = Models.Language.GPT4.training_accelerators_ref.to("count").magnitude
-    mtbf = mttf / gpus
-    n.update(mttf=f"{mttf:,.0f}", fleetgpus=f"{gpus:,.0f}", mtbf=f"{mtbf:.0f}", perday=f"{24 / mtbf:.0f}")
-    a1k, a10k, a4n = SC.NodeAvailability1K, SC.NodeAvailability10K, SC.FourNinesAvailability10K
+    # ---- Mistakes: interruptions measured at Meta (chapter: Llama3PretrainingRecord), availability, linear scaling
+    snapshot_days = float(Literature.TrainingRuns.Llama3_405B_SnapshotDays)
+    interruptions = float(Literature.TrainingRuns.Llama3_405B_UnexpectedInterruptions)
+    llama_gpus = Models.Language.Llama3_405B.training_accelerators_ref.to("count").magnitude
+    n.update(llamagpus=f"{llama_gpus:,.0f}", snapshotdays=f"{snapshot_days:.0f}",
+             interruptionhours=f"{snapshot_days * 24 / interruptions:.0f}")
+    a1k, a4n = SC.NodeAvailability1K, SC.FourNinesAvailability10K
     n.update(threenines=f"{a1k.availability * 100:.1f}", fournines=f"{a4n.availability * 100:.2f}",
-             thousand=f"{a1k.n_components:,}", tenthousand=f"{a4n.n_components:,}",
+             thousand=f"{a1k.n_components:,}",
              allupthree=f"{a1k.all_up * 100:.1f}", allupfour=f"{a4n.all_up * 100:.1f}",
-             allupten=f"{a10k.all_up * 100:.3f}",
              # for the front plot: per-node availabilities as fractions
              lnthree=f"{math.log(a1k.availability):.7f}", lnfour=f"{math.log(a4n.availability):.7f}")
     plan = SC.CoordinationOverheadExample
@@ -142,14 +137,14 @@ def numbers() -> dict:
     cis, cil = ci(small), ci(large)
     n.update(link=f"{link:.0f}", peak=f"{peak:.0f}", balance=sci(balance), cismall=sci(cis), cilarge=sci(cil),
              balancelog=f"{math.log10(balance):.3f}", cismalllog=f"{math.log10(cis):.3f}",
-             cilargelog=f"{math.log10(cil):.3f}", cigrowth=f"{cil / cis:.1f}",
-             smallofbalance=pct(cis / balance), largeofbalance=pct(cil / balance))
+             cilargelog=f"{math.log10(cil):.3f}")
 
     # ---- Check yourself
-    # Q1 ASSUMED: a job needs 4,000 nodes at 99.98 percent each; per-node MTTF is the chapter's 50,000 h
+    # Q1 ASSUMED: a job needs 4,000 nodes at 99.98 percent each; then 10x the nodes at a tenth of the downtime
     qnodes, qavail = 4_000, 0.9998
+    qnodes_b, qavail_b = 40_000, 0.99998
     n.update(qnodes=f"{qnodes:,}", qavail=f"{qavail * 100:.2f}", qallup=pct(qavail ** qnodes),
-             qmtbf=f"{mttf / qnodes:.1f}")
+             qnodesb=f"{qnodes_b:,}", qavailb=f"{qavail_b * 100:.3f}", qallupb=pct(qavail_b ** qnodes_b))
 
     # Q2 ASSUMED: a worker moves 8 GB per step and does 1.0e14 FLOPs, on the chapter's link and peak
     qbytes, qflop = 8, 1.0e14
@@ -158,7 +153,7 @@ def numbers() -> dict:
     qt_math = qflop / (peak * 1e12)
     qci_half = qci / 2
     n.update(qbytes=f"{qbytes}", qbytesfull=f"{qbytes}\\times10^{{9}}", qflop=sci(qflop), qci=sci(qci), qlink=f"{qt_link:.2f}", qmath=f"{qt_math:.2f}",
-             qhalfbytes=f"{qbytes // 2}", qcihalf=sci(qci_half), qlinkhalf=f"{qt_link / 2:.2f}")
+             qcihalf=sci(qci_half))
     assert qci > balance > qci_half
 
     # Q4 ASSUMED: scaling exponent 0.1; budget 1.2e24 FLOPs; chapter's 6 FLOPs per parameter-token and
@@ -168,7 +163,7 @@ def numbers() -> dict:
     tpp = float(Literature.Chinchilla.TokensPerParam)
     p_opt = math.sqrt(budget / (k * tpp))
     d_opt = tpp * p_opt
-    n.update(qalpha=f"{alpha}", qmult=f"{2 ** (1 / alpha):,.0f}", qinvalpha=f"{1 / alpha:.0f}", qpow=f"2^{{{1 / alpha:.0f}}}",
+    n.update(qalpha=f"{alpha}", qmult=f"{2 ** (1 / alpha):,.0f}", qpow=f"2^{{{1 / alpha:.0f}}}",
              qbudget=sci(budget), flopsper=f"{k:.0f}", tokensper=f"{tpp:.0f}",
              qparams=f"{p_opt / 1e9:.0f}", qtokens=f"{d_opt / 1e12:.0f}", qhave=f"{havetok / 1e9:.0f}",
              qkt=f"{k * tpp:.0f}")

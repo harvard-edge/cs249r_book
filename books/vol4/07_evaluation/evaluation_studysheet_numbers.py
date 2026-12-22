@@ -11,7 +11,7 @@ from pathlib import Path
 
 from mlsysim import Embodied, Scenarios
 from mlsysim.core.units import Q_
-from mlsysim.fmt import MarkdownStr, check, fmt_word
+from mlsysim.fmt import fmt_word
 
 
 def f(x, nd):
@@ -33,7 +33,6 @@ def numbers() -> dict:
     ln_inv = camp.ln_inv_alpha
     n20 = camp.clean_runs
     n["cleanword"] = fmt_word(n20)
-    n["cleanstart"] = MarkdownStr(fmt_word(n20).capitalize())
     p20 = camp.lower_bound
     n.update(alpha=f(alpha, 2), conf=pct(camp.confidence, 0), lninv=f(ln_inv, 3), nclean=f(n20, 0),
              plowpct=pct(p20, 1), failuppct=pct(camp.failure_upper, 1), rulethree=f(camp.rule_of_three, 2))
@@ -75,13 +74,7 @@ def numbers() -> dict:
     n.update(headdeg=f(drift.heading_offset.to("degree").magnitude, 1),
              msemath=f(drift.angular_mse.magnitude / 1e-4, 2) + r"\times 10^{-4}",
              vdrive=f(drift.speed.to("m/s").magnitude, 1), sideclear=f(aisle.side_clearance.to("m").magnitude, 2),
-             timpact=f(drift.time_to_clearance.to("s").magnitude, 1),
-             ximpact=f(drift.distance_to_clearance.to("m").magnitude, 1),
-             aislelen=f(aisle.aisle_length.to("m").magnitude, 0))
-
-    # ---- Mistake: a thousand clean runs (chapter fallacy)
-    check(camp.fallacy_runs == 1000, "The fallacy describes a thousand clean runs")
-    n.update(nthousand=f(camp.fallacy_runs, 0), pthousandpct=pct(camp.fallacy_lower_bound, 2))
+             timpact=f(drift.time_to_clearance.to("s").magnitude, 1))
 
     # ---- Mistake: twenty against sixteen of twenty (chapter: PolicyComparison)
     cmp_ = Scenarios.LatchCheckpointComparison
@@ -96,8 +89,7 @@ def numbers() -> dict:
     up = sprt.accept
     lo = sprt.reject
     n.update(pzero=f(sprt.p_unacceptable, 2), pone=f(sprt.p_acceptable, 2), salpha=f(sprt.alpha, 2),
-             sbeta=f(sprt.beta, 2), incs=f(inc_s, 4), incf=f(inc_f, 3), bup=f(up, 3), blo=f(abs(lo), 3),
-             naccept=f(sprt.runs_to_accept, 0))
+             sbeta=f(sprt.beta, 2), incs=f(inc_s, 4), incf=f(inc_f, 3), bup=f(up, 3), blo=f(abs(lo), 3))
 
     # ---- Q3: ASSUMED trace, 12 clean runs then one failure; worked from the printed increments
     m_clean = 12  # ASSUMED
@@ -105,7 +97,7 @@ def numbers() -> dict:
     score = m_clean * s_r - f_r
     assert lo_r < score < up_r
     more = math.ceil((up_r - score) / s_r)
-    n.update(qclean=f(m_clean, 0), qcleanp=f(m_clean + 1, 0), qscore=f(abs(score), 3), qgap=f(up_r - score, 3),
+    n.update(qclean=f(m_clean, 0), qscore=f(abs(score), 3),
              qratio=f((up_r - score) / s_r, 1), qmore=f(more, 0), qfirst=f(f_r, 3))
 
     # ---- Q4: ASSUMED site hazard rate 1e-5 per hour and 10 rigs; exposure wall (chapter: ExposureWall)
@@ -118,9 +110,8 @@ def numbers() -> dict:
     assert abs(round(t_hours) - round(round(wall.ln_inv_alpha, 3) / 10.0 ** -lam_exp)) < 50
     rig_year = wall.rig_time.to("hour").magnitude
     t_print = round(round(wall.ln_inv_alpha, 3) / 10.0 ** -lam_exp)  # from the printed 2.996, as the student works it
-    n.update(qlamexp=f(lam_exp, 0), qlammath=f"10^{{-{lam_exp}}}", qhours=f(t_print, 0), rigyear=f(rig_year, 0),
-             qyears=f(t_print / rig_year, 1), qrigs=f(rigs, 0), qcal=f(t_print / rig_year / rigs, 1),
-             wallmantnine=f(wall.exposure(wall.rates[2]).to("hour").magnitude / 1e9, 1))
+    n.update(qlammath=f"10^{{-{lam_exp}}}", qhours=f(t_print, 0), rigyear=f(rig_year, 0),
+             qyears=f(t_print / rig_year, 1), qrigs=f(rigs, 0), qcal=f(t_print / rig_year / rigs, 1))
 
     # ---- Q1: ASSUMED 50-run campaign with every outcome channel (one event per intervened run)
     runs_q, clean_q, clip_q, assist_q, stop_q = 50, 41, 5, 2, 2  # ASSUMED
@@ -133,8 +124,8 @@ def numbers() -> dict:
              qactive=f(t_active_min, 1), qmtbi=f(round(t_active_min, 1) / events, 1))
 
     # ---- Q2: chunk timing quoted from the registry (chapter: EvalMachine)
-    n.update(chunkinfer=f(rm.chunk_inference_latency.to("ms").magnitude, 0),
-             chunkperiod=f((1 / rm.chunk_rate).to("ms").magnitude, 0))
+    n.update(ptail=f(99, 0),  # the chapter's inference target is a p99 latency
+             chunkinfer=f(rm.chunk_inference_latency.to("ms").magnitude, 0))
     return n
 
 

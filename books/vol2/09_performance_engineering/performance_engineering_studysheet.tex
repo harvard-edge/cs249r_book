@@ -10,53 +10,53 @@
 % ===================================================================== FRONT
 \frontside
 \begin{bigidea}
-A fleet can be fully allocated and visibly busy while only a fraction of its capacity becomes useful work.
-\hl{ML goodput} follows each accelerator-hour across three boundaries and \hl{charges every loss once}.
-In C\textsuperscript{3} terms, every compute gain answers to communication and coordination.
+A fleet of accelerators can be fully allocated and visibly busy while only a fraction of its capacity becomes useful work.
+\hl{ML goodput} measures that fraction and \hl{charges every loss once}, so you can see where the capacity went.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Busy is not useful.}{Utilization counts held or active devices; goodput counts only retained
-  work at the hardware's ideal rate.}
-\idea{Charge each loss once, at its first boundary.}{No complete gang: scheduling. Held, no
-  retained step: runtime. Retained but slow step: program.}
-\idea{Find the factor before the mechanism.}{Read scheduler records, then the job timeline,
-  then step traces: cheapest and broadest first.}
-\idea{Each factor needs its own window.}{Program: hundreds of steps; runtime: weeks;
-  scheduling: demand cycles. Measure each in its window, then multiply.}
-\idea{A lever helps only through the exposed term it shortens.}{Kernels shorten local work, layout
-  sets communication, overlap hides it.}
-\idea{Judge a trade by the product.}{One factor dipping is not a regression if the product rises.}
+\idea{Busy does not mean useful.}{Utilization counts any held or active device. Goodput counts
+  only retained work (saved in a checkpoint), at the hardware's ideal rate.}
+\idea{Charge each loss to one factor.}{Capacity outside a complete gang (all the devices a job needs) is a
+  scheduling loss. Held time with no retained step is a runtime loss. A slow retained step is a program loss.}
+\idea{Find the factor before the cause.}{Read scheduler records, then the job timeline, then step
+  traces (detail inside a step). The first two are cheap and cover all jobs.}
+\idea{Use one window for all factors.}{Span full demand cycles and many interruptions, typically days to weeks.
+  For program goodput, sample hundreds of retained steps.}
+\idea{Only cutting exposed time shortens a step.}{Exposed time is not hidden behind other work. Overlap runs
+  communication beside computation. It helps only if it hides more time than sharing the device adds.}
+\idea{Judge a trade by the product.}{Lowering one factor is fine if the product
+  rises and model quality holds.}
 \end{ideas}
 
-\vspace{10pt}
+\vspace{8pt}
 \sheetsec{Where is a loss charged?}
-\begin{sheettable}{@{}L l L@{}}
-\thead{Loss} & \thead{Factor} & \thead{Record that sees it}\\ \midrule
-Partial gang, fragments, idle pool & scheduling & scheduler records: assigned minus gangs still waiting\\
-Startup, input wait, synchronous checkpoint, failure, preemption, zombie job & runtime & job timeline: per-step input wait, restarts\\
-Exposed collective, straggler, bubble, memory stall, dispatch & program & step traces: collective bars over idle compute on every rank (exposed); all ranks but one waiting (straggler)\\
+\begin{sheettable}{@{}>{\hsize=0.62\hsize}L >{\hsize=1.38\hsize}L@{}}
+\thead{Factor and record} & \thead{Losses charged to it}\\ \midrule
+Scheduling: scheduler records & Devices held by a gang still waiting for the rest, scattered free devices, idle pool\\
+Runtime: job timeline & Startup, input wait, synchronous checkpoint, failure, preemption (eviction), zombie job (stopped, still holding devices)\\
+Program: step traces & Exposed collective (group communication), straggler (slow device others wait for), pipeline bubble (idle stage), memory stall, dispatch (launching GPU programs)\\
 \end{sheettable}
 
 \vspace{8pt}
 \fcard{Fleet Law: which term a loss lengthens}%
   {\DistributedStepTime = \frac{\UnshardedLocalExecutionTime}{\DeviceCount} + \CommunicationTime(\DeviceCount) + \SynchronizationTime(\DeviceCount) - \OverlappedTime}%
-  {Memory stalls, sub-peak math, dispatch: $\UnshardedLocalExecutionTime/\DeviceCount$ (local work). Exposed collectives: $\CommunicationTime - \OverlappedTime$.
-   Stragglers, bubbles: $\SynchronizationTime$. Speedups do not add: re-measure.}%
-  {}{}
+  {Each of $\DeviceCount$ devices does $\UnshardedLocalExecutionTime/\DeviceCount$ of local work. Memory stalls, slow arithmetic and dispatch lengthen it.
+   Layout and overlap set exposed communication, $\CommunicationTime - \OverlappedTime$. Stragglers and bubbles lengthen the waiting time $\SynchronizationTime$.}%
+  {In a trace, exposed communication runs while no device computes. Speedups do not add, so measure again after each change.}{}
 
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Formulas you will use}
-\fcard{ML productivity goodput}%
+\fcard{ML productivity goodput (MPG)}%
   {\begin{aligned}\MlProductivityGoodput &= \SchedulingGoodput \times \RuntimeGoodput \times \ProgramGoodput\\[2pt]
    1-\MlProductivityGoodput &= (1-\SchedulingGoodput) + \SchedulingGoodput(1-\RuntimeGoodput)\\
    &\quad + \SchedulingGoodput\RuntimeGoodput(1-\ProgramGoodput)\end{aligned}}%
-  {Each factor divides what crossed its boundary by what reached it. Raising one factor multiplies MPG
-   by its new-to-old ratio. Cost of a useful GPU-hour: price $\div$ MPG.}%
-  {Time to target quality: $\TimeToResult = \JobQueueWaitTime + \IdealAcceleratorTime/(\DeviceCount\RuntimeGoodput\ProgramGoodput)$, queue wait included.}%
+  {Each factor is the share of the capacity reaching its stage that passes to the next. The second equation adds up the three losses.
+   Raising one factor multiplies MPG by its new value over its old one. The cost of a useful GPU-hour is the price divided by MPG.}%
+  {Charge a loss where the time is lost, whichever team fixes it.}%
   {\begin{tikzpicture}[sheet]
      \draw[dim, fill=white] (\val{xa},0) rectangle (\val{xb},16);
      \draw[dim, fill=white] (\val{xb},0) rectangle (\val{xc},16);
@@ -67,19 +67,20 @@ Exposed collective, straggler, bubble, memory stall, dispatch & program & step t
      \node[lab, text=white] at ({(\val{xd}+\val{xe})/2},8) {useful \val{mpgpct}\%};
      \draw[dim] ({(\val{xb}+\val{xc})/2},0) -- ({(\val{xb}+\val{xc})/2},-6);
      \node[small, anchor=north] at ({(\val{xb}+\val{xc})/2},-7) {runtime \val{sharerpct}\%};
-     \node[note, anchor=south west] at (0,19) {running example: offered capacity, lost at each boundary};
+     \node[note, anchor=south west] at (0,19) {running example: share of capacity lost at each stage};
    \end{tikzpicture}}
-\fcard{Runtime loss, five owners}%
+\fcard{Runtime loss: five shares of held time}%
   {\begin{aligned}1-\RuntimeGoodput &\approx \frac{\JobStartupTime}{\AllocatedWallTime} + \DataStallFraction + \CheckpointWasteFraction(\CheckpointInterval)\\
    &\quad + \frac{\FailureRecoveryTime}{\SystemMtbf} + \PreemptionRate\,\PreemptionTaxTime\end{aligned}}%
-  {Shares of held time add: startup, input stalls, checkpoint waste $\CheckpointWasteFraction$ (writes plus rework),
-   recovery, preemptions.}%
-  {Count rework once (in $\CheckpointWasteFraction$); charge warmup to the event that caused it.}{}
+  {The terms are startup over held time $\AllocatedWallTime$, input waits $\DataStallFraction$, checkpoint waste $\CheckpointWasteFraction$ (writes plus
+   repeated steps) at interval $\CheckpointInterval$, recovery over mean time between failures (MTBF), and preemption rate times the time each costs.}%
+  {The sum is a good estimate while every share is small. Count steps repeated after a failure once, in $\CheckpointWasteFraction$.}{}
 \fcard{Program goodput}%
   {\ProgramGoodput = \frac{\UsefulModelFlops/(\DeviceCount\,\PeakRate)}{\DistributedStepTime} = \ModelFlopsUtilization}%
-  {Model FLOPs utilization: ideal step time at peak over actual, retained steps only. Fleet MFU = node MFU
-   $\times$ scaling efficiency. Bandwidth-bound decode uses model bandwidth utilization (MBU): weight-streaming floor over step time.}%
-  {Never multiply a run-averaged MFU by runtime goodput: restarts count twice.}{}
+  {Model FLOPs utilization (MFU) is a retained step's ideal time over its actual time $\DistributedStepTime$. The ideal time is the model's
+   arithmetic $\UsefulModelFlops$ at the peak rate $\PeakRate$ of all $\DeviceCount$ devices.}%
+  {An MFU averaged over a whole run includes restarts, so multiplying it by runtime goodput counts restarts twice.
+   Small-batch decode (generating tokens) is limited by memory bandwidth, so use model bandwidth utilization (MBU): time to read the weights at peak bandwidth over actual step time.}{}
 \end{rightcol}
 
 % ===================================================================== BACK
@@ -88,68 +89,72 @@ Exposed collective, straggler, bubble, memory stall, dispatch & program & step t
 \ans{Finish}{Scheduling: \val{ceilsched} $\times$ \val{runtime} $\times$ \val{program} = \val{mpgceilsched} (+\val{gainceilsched}\%).
   Runtime: \val{sched} $\times$ \val{ceilruntime} $\times$ \val{program} = \val{mpgceilruntime} (+\val{gainceilruntime}\%).
   Program: \val{sched} $\times$ \val{runtime} $\times$ \val{ceilprogram} = \val{mpgceilprogram} (+\val{gainceilprogram}\%).
-  Program wins: capacity a scheduler recovers must still cross the later boundaries (product card).}
-\ans{1}{Preemption: \val{qrate} $\times$ \val{tpreempt} min over a day = \val{qpreempt}\%. Loss \val{runtimeloss} $-$ \val{termpreempt}
-  + \val{qpreempt} = \val{qloss}\%, so $\RuntimeGoodput$ = \val{qruntime}. Input waits (\val{terminput}\%) still lead (runtime card).}
+  Program gains most. Its new value over its old is \val{ratioceilprogram}, against \val{ratioceilsched} for
+  scheduling, whose fix recovers only \val{incomplete} of its \val{shares} loss (MPG card).}
+\ans{1}{(a) Preemption takes \val{qrate} $\times$ \val{tpreempt} min a day, \val{qpreempt}\% instead of \val{termpreempt}\%. The loss is
+  \val{runtimeloss} $-$ \val{termpreempt} + \val{qpreempt} = \val{qloss}\%, so $\RuntimeGoodput$ = \val{qruntime}. (b) Input waits, \val{terminput}\% (Runtime loss).}
+\ans{2}{(a) \val{qpnew}/\val{program} = \val{qratiop} and \val{qrnew}/\val{runtime} = \val{qratior}. Their product is \val{qratio},
+  so MPG rises \val{qgain}\%. (b) It is the same before and after, so it cancels (MPG card).
+  (c) Larger. Startup would be a smaller share of held time.}
 \columnbreak
-\ans{2}{Product of ratios: \val{qpnew}/\val{program} = \val{qratiop} times \val{qrnew}/\val{runtime} = \val{qratior}, giving \val{qratio}:
-  MPG up \val{qgain}\%. Scheduling goodput cancels: it multiplies both. Not yet a win: if it needs more steps to target
-  quality, time to result decides (product card).}
-\ans{3}{(a) The job timeline, which covers every hour; input wait between steps is a runtime loss. (b) Exposed
-  communication, a program loss lengthening $\CommunicationTime - \OverlappedTime$: change layout or overlap it; fusion
-  shortens only local work (charging table, Fleet Law card).}
-\ans{4}{Not by itself: streaming every weight per token holds arithmetic near that share of peak even at the floor. Compare
-  step time with the floor (MBU); low MBU points to dispatch, cache reads or exchanges (program card).}
+\ans{3}{(a) The job timeline. It covers every hour, so it can show losses the traced hour missed (Key ideas). (b) This is exposed
+  communication, a program loss in $\CommunicationTime - \OverlappedTime$. Change the layout, or overlap it with computation
+  and check that the step gets shorter (Fleet Law card).}
+\ans{4}{(a) No. Each token reads every weight from memory but does little arithmetic per weight, so MFU stays near \val{decodeutil}\% even at the \val{decodems} ms minimum. (b) Measure the actual time per token and find MBU, \val{decodems} ms over that time. A low MBU can come
+  from dispatch, reading the key-value cache (results saved from earlier tokens), or communication between GPUs (Program goodput card).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Where does the running example's capacity go?}
-A \val{gpus}-GPU job on a shared pool. Pool: \val{assigned} of capacity assigned, \val{incomplete} in gangs still waiting.
-Over a week, runtime terms (\% of held time): startup \val{termstartup}, input \val{terminput},
-checkpoint \val{termcheckpoint}, recovery \val{termrecovery}, preemption \val{termpreempt}.
-A step does \val{usefulpflop} PFLOP of model work in \val{stepms} ms; peak \val{peaktflops} TFLOP/s per GPU; price \$\val{price} per GPU-hour.
+A \val{gpus}-GPU job runs on a shared pool. Jobs are assigned \val{assigned} of the pool, including \val{incomplete} held by gangs still waiting for devices. Over a week, the job loses these percentages of held time: startup \val{termstartup}, input waits \val{terminput},
+checkpoints \val{termcheckpoint}, recovery \val{termrecovery}, preemption \val{termpreempt}.
+A microbatch step (many make one weight update) does \val{usefulpflop} PFLOP of work in \val{stepms} ms. Each GPU peaks at
+\val{peaktflops} TFLOP/s and costs \$\val{price}/hour.
 \begin{steps}
 \item $\SchedulingGoodput$ = \val{assigned} $-$ \val{incomplete} = \res{\val{sched}}.
-\item Runtime loss: the five terms add to \val{runtimeloss}\%; $\RuntimeGoodput$ = \res{\val{runtime}}.
-\item Peak budget: \val{gpus} $\times$ \val{peaktflops} TFLOP/s $\times$ \val{stepms} ms = \val{budgetpflop} PFLOP;
+\item The five losses add to \val{runtimeloss}\%, so $\RuntimeGoodput$ = \res{\val{runtime}}.
+\item At peak, one step could do \val{gpus} $\times$ \val{peaktflops} TFLOP/s $\times$ \val{stepms} ms = \val{budgetpflop} PFLOP.
   $\ProgramGoodput$ = \val{usefulpflop} $\div$ \val{budgetpflop} = \res{\val{program}}.
-\item MPG = \val{sched} $\times$ \val{runtime} $\times$ \val{program} = \res{\val{mpg}}. Lost: scheduling \val{shares},
-  runtime \val{sharer}, program \val{sharep}. Useful GPU-hour: \$\val{price} $\div$ \val{mpg} = \res{\$\val{useful}}, \val{costmult}$\times$ the price.
+\item If every pool job runs like this one, MPG = \val{sched} $\times$ \val{runtime} $\times$ \val{program} = \res{\val{mpg}}.
+  The shares lost are scheduling \val{shares}, runtime \val{sharer} and program \val{sharep}.
+\item A useful GPU-hour costs \$\val{price} $\div$ \val{mpg} = \res{\$\val{useful}}, \val{costmult}$\times$ the price.
 \end{steps}
-\takeaway{Restarts and checkpoints, the most visible losses, are the smallest slice.}
+\takeaway{Runtime losses are the smallest share here, and most of them are input waits.}
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Your turn: finish it}
-\begin{practicebox}\boxtitle{Which owner's lever is worth most?}
-Each owner can reach a ceiling: scheduling \val{ceilsched} (partial holds refilled), runtime \val{ceilruntime}
-(input waits removed), program \val{ceilprogram} (single-node MFU).\par\vspace{4pt}
+\begin{practicebox}\boxtitle{Which fix is worth most?}
+Each factor has a ceiling, the highest value its fix could reach: scheduling \val{ceilsched} (no waiting gangs, every freed device in use), runtime
+\val{ceilruntime} (no input waits), program \val{ceilprogram} (single-node MFU).\par\vspace{4pt}
 \textbf{Given:} the worked factors \val{sched}, \val{runtime}, \val{program}.\par
-\textbf{You:} find MPG with each lever alone at its ceiling; explain why scheduling, the largest loss, is not first.
+\textbf{You:} find the new MPG with each factor alone at its ceiling. Explain why fixing scheduling, the largest loss, does not
+gain most.
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``Our MFU beats Llama 3's, so we use the fleet well.''}%
-  {The example's \val{program} beats Llama 3 405B's \val{llamaprogram}, yet its pool turns only \val{mpgpct}\% of capacity
-   into progress. MFU sees retained steps only.}{}
-\mistake{``Charge each loss to the team that will fix it.''}%
-  {A zombie job's hours already count as held; charging them to scheduling subtracts them twice. A straggler charged to reliability still slows every step.}{}
+  {The example's MFU of \val{program} beats Llama 3 405B's \val{llamaprogram}, yet its pool turns only \val{mpgpct}\% of capacity
+   into useful work. MFU looks only at retained steps, so it misses scheduling and runtime losses.}{}
 \mistake{``One day of profiling characterizes the job.''}%
-  {With MTBF \val{mtbfhours} h (about \val{mtbfdays} days), a day usually sees no failure. Runtime needs weeks.}{}
+  {This job meets a hardware failure about once every \val{mtbfhours}~h (\val{mtbfdays} days), so one day usually shows none. Measuring its runtime goodput takes weeks.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} the worked job now suffers \val{qrate} forced preemptions a day at \val{tpreempt} min each. New runtime goodput?
-  Which term now leads?
-\item \assumed{} an autotuned build lifts $\ProgramGoodput$ to \val{qpnew} but its longer startups drop $\RuntimeGoodput$ to
-  \val{qrnew}. Did MPG rise, and why is scheduling goodput not needed? What else decides a win?
-\item (a) A job retains fewer steps than planned, yet a healthy hour's step trace looks clean. Which record next?
-  (b) A trace from a slow hour shows collective bars over idle compute on every rank. Which factor and term, and which lever?
-\item The example's batch-one decode replica (weight-streaming floor \val{decodems} ms per token) shows MFU near
-  \val{decodeutil}\%. Does that indict the kernel? What should you measure?
+\item \assumed{} the worked job has \val{qrate} forced preemptions a day, and each costs \val{tpreempt} min of held time.
+  (a) What is runtime goodput now? (b) Which runtime loss is largest?
+\item \assumed{} a compiler search for faster kernels (GPU programs) raises the worked job's $\ProgramGoodput$ to \val{qpnew}, but its longer startup
+  lowers $\RuntimeGoodput$ to \val{qrnew}. Scheduling goodput stays the same. (a) By how much does MPG change? (b) Why is scheduling goodput's value not needed?
+  (c) If the job ran longer after the same startup, would the gain be larger or smaller?
+\item (a) A job held its complete gang all week but retained too few steps. A step trace of one hour looks clean. Which record
+  should you read next, and why? (b) Another job's step trace shows communication while no device computes. Which factor and Fleet Law term does this
+  affect, and what could shorten it?
+\item The example's model generates text for one user, one token at a time. At peak memory bandwidth, reading the
+  weights takes \val{decodems} ms per token, and MFU is near \val{decodeutil}\%. (a) Does the low MFU show that the kernels are slow?
+  (b) What should you measure instead?
 \end{qs}
 \end{rightcol}
 \end{document}

@@ -30,11 +30,11 @@ def numbers() -> dict:
     t_chunk_ms = rm.chunk_period.to("millisecond").magnitude
     t_intent_ms = (1 / rm.intent_rate).to("millisecond").magnitude
     n.update(tiercurrent=f(t_current_us, 0), tiertick=f(t_tick_ms, 0), tierchunk=f(t_chunk_ms, 0),
-             tierintent=f(t_intent_ms, 0), chunkinfer=f(rm.chunk_inference_latency.to("ms").magnitude, 0),
-             intentinfer=f(rm.intent_inference_latency.to("ms").magnitude, 0))
-    # ladder positions on a log axis from 10 us to 1 s, in seconds
-    n.update(ladcurrent=f(t_current_us * 1e-6, 6), ladtick=f(t_tick_ms * 1e-3, 6), ladchunk=f(t_chunk_ms * 1e-3, 6),
-             ladintent=f(t_intent_ms * 1e-3, 6))
+             tierintent=f(t_intent_ms, 0))
+    # ladder positions on a log axis from 10 us to 1 s, in decades above 10 us; computed here because TeX's
+    # fixed-point math cannot represent periods this short
+    n.update(ladcurrent=f(math.log10(t_current_us / 10), 4), ladtick=f(math.log10(t_tick_ms * 1e3 / 10), 4),
+             ladchunk=f(math.log10(t_chunk_ms * 1e3 / 10), 4), ladintent=f(math.log10(t_intent_ms * 1e3 / 10), 4))
 
     # ---- Stopping-budget inputs (chapter: MachineLeaseBudget, notebook "The price of a lease")
     v = lease.speed.to("m/s").magnitude
@@ -56,15 +56,10 @@ def numbers() -> dict:
              tick=f(tick, 0), bus=f(bus, 0), onset=f(onset, 0), lease=f(t_lease, 0), renew=f(renew, 0),
              jitter=f(jitter, 0), agedispatch=f(age_dispatch, 1), dispatchadmit=f(t_da, 1), ageadmit=f(age_admit, 1),
              mmperms=f(mm_per_ms, 1), fixedpath=f(tick + bus + onset, 0))
-    # front event strip (chapter: tbl-04-event-timing, CaptureToBrakeTiming): capture -> dispatch -> admission ->
-    # brake onset; row 3 is the stalled-proposer response, lease + tick + bus + onset. 1 ms = 1.1 pt
+    # response after admission with a stalled proposer (chapter: tbl-04-event-timing), checked against the registry
     resp = t_lease + tick + bus + onset
     assert abs(resp - aisle.t_admission_to_brake_onset.to("ms").magnitude) < 1e-9
     assert abs(age_admit + resp - aisle.t_capture_to_brake_onset.to("ms").magnitude) < 1e-9
-    esc = 1.1
-    n.update(resp=f(resp, 0), totalonset=f(round(age_dispatch, 1) + round(t_da, 1) + resp, 1),
-             eage=f(age_dispatch * esc, 2), eda=f((age_dispatch + t_da) * esc, 2),
-             eend=f((age_admit + resp) * esc, 2))
 
     # ---- Worked example: size the lease at the drive limit (chapter's numbers)
     brake_mm = v ** 2 / (2 * a) * 1e3
@@ -83,7 +78,7 @@ def numbers() -> dict:
     sc = 0.9
     # drawn in the order of the rule: age at admission | tick+bus+onset | lease | spare (lease + spare = upper limit)
     n.update(page=f(round(age_admit, 1) * sc, 2), plea=f(t_lease * sc, 2), pfix=f((tick + bus + onset) * sc, 2),
-             pspare=f(spare * sc, 2), pceil=f(round(ceiling, 1) * sc, 2),
+             pceil=f(round(ceiling, 1) * sc, 2),
              pfloor=f((round(age_admit, 1) + tick + bus + onset + floor) * sc, 2))
 
     # ---- Your turn: ASSUMED worn, dusty floor; credible deceleration drops to 1.6 m/s^2, all else unchanged
@@ -91,18 +86,15 @@ def numbers() -> dict:
     brake2 = v ** 2 / (2 * a2) * 1e3
     ceiling2 = (dclear_mm - over_mm - round(brake2, 1)) / v
     upper2 = round(ceiling2, 1) - tick - bus - onset - round(age_admit, 1)
-    # highest speed at which the bounds still separate (upper limit == floor), solved for v
-    need = (floor + tick + bus + onset + round(age_admit, 1)) / 1e3  # s
+    # highest speed that keeps the chosen 60 ms lease, printed rounded down so the printed speed fits:
+    # (avail - v^2/(2 a2)) / v = need60  ->  v^2/(2 a2) + need60 v - avail = 0
     avail = (dclear_mm - over_mm) / 1e3  # m
-    # (avail - v^2/(2 a2)) / v = need  ->  v^2/(2 a2) + need v - avail = 0
-    qa, qb, qc = 1 / (2 * a2), need, -avail
-    vmax2 = (-qb + math.sqrt(qb ** 2 - 4 * qa * qc)) / (2 * qa)
-    # highest speed that keeps the chosen 60 ms lease, printed rounded down so the printed speed fits
+    qa = 1 / (2 * a2)
     need60 = (t_lease + tick + bus + onset + round(age_admit, 1)) / 1e3
     vkeep = (-need60 + math.sqrt(need60 ** 2 + 4 * qa * avail)) / (2 * qa)
     vkeep_print = math.floor(vkeep * 100) / 100
     assert ((dclear_mm - over_mm) / 1e3 - vkeep_print ** 2 / (2 * a2)) / vkeep_print >= need60
-    n.update(ydecel=f(a2, 1), ykeep=f(vkeep_print, 2), ybrake=f(brake2, 1), yceiling=f(ceiling2, 1), yupper=f(upper2, 1), yvmax=f(vmax2, 2))
+    n.update(ydecel=f(a2, 1), ykeep=f(vkeep_print, 2), ybrake=f(brake2, 1), yceiling=f(ceiling2, 1), yupper=f(upper2, 1))
     assert upper2 < floor < upper
 
     # ---- Q1: response-time bound (chapter: TickResponseBudget); ASSUMED new 45 us interrupt, 210 us bench maximum
@@ -114,9 +106,8 @@ def numbers() -> dict:
     assert abs(c + b + i - rta.result.response.to("us").magnitude) < 1e-9
     extra, bench = 45.0, 210.0
     r1 = c + b + i + extra
-    n.update(wcet=f(c, 0), blocking=f(b, 0), interference=f(i, 0), deadline=f(d, 0), response=f(c + b + i, 0),
-             qextra=f(extra, 0), qinterf=f(i + extra, 0), qresp=f(r1, 0), qmargin=f(d - r1, 0), qbench=f(bench, 0),
-             unloaded=f(aisle.enforcer_unloaded.to("us").magnitude, 0))
+    n.update(wcet=f(c, 0), blocking=f(b, 0), interference=f(i, 0), deadline=f(d, 0),
+             qextra=f(extra, 0), qresp=f(r1, 0), qmargin=f(d - r1, 0), qbench=f(bench, 0))
 
     # ---- Q2 and front card: phase lag through the tick and bus (chapter: TickDelayBudget)
     loop = Scenarios.WarehouseJointLoopThroughTick
@@ -129,18 +120,16 @@ def numbers() -> dict:
     fc = loop.crossover.to("Hz").magnitude
     phase20 = 360 * fc * total / 1e3
     assert abs(phase20 - jr.phase_total.to("degree").magnitude) < 1e-9
-    ftrim = 6.0  # ASSUMED outer compliance-trim crossover, Hz
+    ftrim = 6.0  # ASSUMED outer correction-loop crossover, Hz
     phase6 = 360 * ftrim * total / 1e3
     fmax = allow / (360 * total / 1e3)
     assert abs(fmax - jr.crossover_ceiling.to("Hz").magnitude) < 1e-9
     n.update(fullturn=f(360, 0), hold=f(hold, 1), comp=f(comp * 1e3, 0), loopbus=f(tbus, 0), totaldelay=f(total, 2), allow=f(allow, 0),
-             crossover=f(fc, 0), phasejoint=f(phase20, 1), trim=f(ftrim, 0), phasetrim=f(phase6, 1), fmax=f(fmax, 1),
+             crossover=f(fc, 0), phasejoint=f(phase20, 1), trim=f(ftrim, 0), phasetrim=f(phase6, 1),
              phasebus=f(jr.phase_transport.to("degree").magnitude, 1))
 
     # ---- Q3: timers (chapter: MachineLeaseBudget)
-    n.update(heartbeat=f(aisle.heartbeat_rate.to("Hz").magnitude, 0), hbtimeout=f(aisle.heartbeat_timeout.to("ms").magnitude, 0),
-             hbperiod=f((1 / aisle.heartbeat_rate).to("ms").magnitude, 0),
-             watchdog=f(aisle.mcu_self_watchdog.to("ms").magnitude, 0))
+    n.update(hbtimeout=f(aisle.heartbeat_timeout.to("ms").magnitude, 0))
 
     # ---- Mistake: doubling the lease (each ms costs v of clearance)
     long_lease = 2 * t_lease

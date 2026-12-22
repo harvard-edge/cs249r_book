@@ -54,6 +54,7 @@ def numbers() -> dict:
     m_tpr, m_fpr, m_appr = mtp / (mtp + mfn), mfp / (mfp + mtn), (mtp + mfp) / (mtp + mfn + mfp + mtn)
     n.update(newtp=c(mtp), newfn=c(mfn), newfp=c(mfp), newtn=c(mtn), newapproved=c(mtp + mfp),
              newtpr=pct(m_tpr), newfpr=pct(m_fpr), newapproval=pct(m_appr, 1),
+             newextrafp=c(mfp - b["fp"]), newaccuracy=pct((mtp + mtn) / (mtp + mfn + mfp + mtn), 1),
              newtprgap=f"{100 * credit.tpr('A') - 100 * m_tpr:.0f}",
              newfprgap=f"{100 * m_fpr - 100 * credit.fpr('A'):.0f}",
              newparitygap=f"{100 * m_appr - 100 * credit.positive_rate('A'):.1f}")
@@ -99,20 +100,20 @@ def numbers() -> dict:
     n.update(qonelaunch=f"{q1_launch:.1f}", qoneaudit=f"{q1_audit:.1f}", qonefactor=f"{q1_factor:.1f}",
              qonelog=f"{math.log(gate / q1_launch) / math.log(q1_factor):.1f}", qonequarters=c(q1_k),
              qonemonths=c(3 * q1_k), qonebreach=f"{q1_launch * q1_factor ** q1_k:.1f}",
-             qonebefore=f"{q1_launch * q1_factor ** (q1_k - 1):.1f}",
              qonesampled=f"{q1_launch * q1_sampled ** q1_k:.1f}")
 
     # ---- Q2 (ASSUMED 36 million requests a day; the chapter's service time, prices, cycles and carbon factor)
     check(tco.training_cut == 0.5, "The training reduction must halve the workload.")
-    n["qtwohalf"], n["qtwohalving"] = {0.5: ("half", "halving")}[tco.training_cut]
+    n["qtwohalf"] = {0.5: "half"}[tco.training_cut]
     requests = 36e6
     hours_day = requests * tco.service_time.to("hour").magnitude
     inf_hours = hours_day * tco.service_days
     inf_cost = inf_hours * tco.inference_rate.to("USD/hour").magnitude
     train_cost = tco.cycles * tco.cycle_cost.to("USD").magnitude
     train_hours = tco.cycles * tco.cycle_gpu_hours.to("hour").magnitude
-    n.update(qtworequests=f"{requests / 1e6:.0f}", qtwohoursday=c(hours_day), qtwohours=c(inf_hours),
-             qtwoinfcost=c(inf_cost), qtwotraincost=c(train_cost), qtworatio=f"{inf_cost / train_cost:.1f}",
+    n.update(qtworequests=f"{requests / 1e6:.0f}", qtwohoursday=c(hours_day),
+             qtwosecondsday=c(3600 * hours_day), qtwohours=c(inf_hours),
+             qtwoinfcost=c(inf_cost), qtwotraincost=c(train_cost),
              qtwoservingsave=c(tco.serving_cut * inf_cost), qtwotrainsave=c(tco.training_cut * train_cost),
              qtwoservingcut=pct(tco.serving_cut),
              qtwoinfcarbon=f"{inf_hours * per_gpu_hour / 1000:.1f}", qtwotrainhours=c(train_hours),

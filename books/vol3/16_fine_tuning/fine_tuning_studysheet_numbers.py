@@ -1,7 +1,7 @@
 """Numbers for the Trajectory Fine-Tuning study sheet (Volume III, Chapter 16).
 
 Every value the sheet prints is computed here from mlsysim, as in the chapter's LEGO cells
-(PerTurnExpansion, SelectedTargetAccounting, PackingOccupancy, DistributionBounds,
+(SelectedTargetAccounting, PackingOccupancy, DistributionBounds,
 PreferenceMargin, AdapterStateInventory), and written as \\setnum{key}{value} to
 fine_tuning_studysheet_numbers.tex next to this file.
 Inputs the sheet chooses for its own questions are marked ASSUMED.
@@ -73,12 +73,7 @@ def numbers() -> dict:
     dil2 = pred2 / k
     near(dil2, dres.dilution_without_rationale, 1e-12)
     n.update(yobs=ci(dbl.observation), ystored=ci(stored2), ypred=ci(pred2), yshare=pct(k / stored2, 1),
-             ydil=fx(dil2, 1), yobsshare=pct(dbl.observation / stored2, 1))
-
-    # ---- Front: per-invocation expansion (chapter: PerTurnExpansion)
-    pt = SC.RepairTrajectoryPerCallExamples
-    near(pt.result.expansion, (pt.turns + 1) / 2, 1e-12)
-    n.update(ptturns=f"{pt.turns}", ptexp=fx(pt.result.expansion, 1))
+             ydil=fx(dil2, 1))
 
     # ---- Front card and picture: imitation regret (chapter: DistributionBounds)
     b = SC.RepairPolicyImitationBounds
@@ -88,13 +83,12 @@ def numbers() -> dict:
     near(ref_bound, b.cloning_capped, 1e-9)
     near(lrn_bound, b.aggregation_capped, 1e-9)
     n.update(rh=f"{h}", reps=pct(eps), repsfrac=fx(eps, 2), ru=f"{u:.0f}", rref=fx(ref_bound, 0),
-             rlrn=fx(lrn_bound, 1), rgap=fx(ref_bound / lrn_bound, 0))
+             rlrn=fx(lrn_bound, 1))
 
     # ---- Mistake: packing (chapter: PackingOccupancy, EightExamplePackingBatch)
     pk = SC.EightExamplePackingBatch.result
     near(pk.padded_occupancy, pk.mean_length / pk.longest, 1e-12)
-    n.update(pkpad=pct(pk.padded_occupancy, 1), pkpack=pct(pk.packed_occupancy, 1),
-             pkratio=fx(pk.position_ratio, 0))
+    n.update(pkpad=pct(pk.padded_occupancy, 1), pkpack=pct(pk.packed_occupancy, 1))
 
     # ---- Mistake: the preference score (chapter: PreferenceMargin, RepairPreferencePair)
     pp, pp2 = SC.RepairPreferencePair, SC.RepairPreferencePairDoubledBeta
@@ -131,9 +125,7 @@ def numbers() -> dict:
     kept = lora_gb / full_gb
     near(kept, run.adapter_kept_share, 0.001)
     n.update(adbase=fx(base / 1e9, 0), adrank=f"{run.adapter_rank}", adfrac=pct(adapters / base, 2),
-             adfrozenb=fx(frozen_b, 0), adtrainb=fx(trained_b, 0), adbasegb=fx(base_gb, 0),
-             adadaptgb=fx(adapter_gb, 2), adlora=fx(lora_gb, 2), adfull=fx(full_gb, 0),
-             adkept=pct(kept, 1), adcut=fx(full_gb / lora_gb, 1), adbound=fx(trained_b / frozen_b, 0))
+             adbasegb=fx(base_gb, 0), adadaptgb=fx(adapter_gb, 2), adfull=fx(full_gb, 0), adkept=pct(kept, 1))
 
     # ---- Check yourself
     # Regret bounds. ASSUMED: horizon 40, disagreement 1 percent on both distributions, u = 2
@@ -156,7 +148,7 @@ def numbers() -> dict:
     n.update(batchlong=ci(lt), batchcount=f"{ns}", batchshort=ci(st), btotal=ci(lt + ns * st), bpieces=f"{pieces}",
              bpiece=ci(lt // pieces), btok=pct(tok, 1), bex=pct(ex, 1), bexn=f"{ns + 1}",
              bexsplit=pct(ex_split, 1), bsplitn=f"{ns + pieces}",
-             bpexp=fx((pieces + 1) / 2, 1))                          # per-call expansion (H+1)/2 at H = pieces
+             bpnext=f"{pieces + 1}", bpexp=fx((pieces + 1) / 2, 1))                          # per-call expansion (H+1)/2 at H = pieces
     return n
 
 

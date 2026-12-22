@@ -8,7 +8,6 @@ beside it, and checked against the unrounded model value.
 """
 from pathlib import Path
 
-from mlsysim import Infrastructure
 from mlsysim import Scenarios as SC
 from mlsysim.core.units import USD, hour, minute
 
@@ -39,12 +38,12 @@ def numbers() -> dict:
     near(t_guard, 12, 1e-9)                                 # the chapter prints 12 minutes
     near(g.stage_minimum(share_low).to("hour").magnitude, 1, 1e-9)
     n.update(zalpha=fx(e.z_alpha, 2), zbeta=fx(e.z_beta, 2), zsquared=fx(zsq, 2),
-             baseline=fx(e.baseline_rate, 2), baselinepct=f"{100 * e.baseline_rate:.0f}",
+             baseline=fx(e.baseline_rate, 2),
              lift=fx(e.lift, 3), liftpoints=fx(100 * e.lift, 1),
              liftrel=f"{100 * e.lift / e.baseline_rate:.0f}",
              twovar=fx(e.two_variance, 3), liftsq=f"{e.lift ** 2:.6f}",
              samples=f"{e.per_variant:,.0f}",
-             ratemillion=f"{rate / 1e6:.0f}", stagelowpct=f"{100 * share_low:.0f}",
+             ratemillion=f"{rate / 1e6:.0f}",
              stagemidpct=f"{100 * share_mid:.0f}", stagemidrate=f"{rate * share_mid:,.0f}",
              stagemidh=fx(t_mid, 2), stagemidmin=f"{t_mid * 60:.0f}",
              guardsamples=f"{g.samples_per_variant:,.0f}", guardmin=f"{t_guard:.0f}",
@@ -58,18 +57,23 @@ def numbers() -> dict:
     f_mid = f.per_variant / (rate * share_mid)
     f_all = 2 * f.per_variant / rate                    # both arms on an even split of all traffic
     near(round(numer, 6) / f.lift ** 2, f.per_variant, 1e-6)
-    n.update(fbaseline=fx(f.baseline_rate, 2), fbaselinepct=f"{100 * f.baseline_rate:.0f}",
+    n.update(fbaseline=fx(f.baseline_rate, 2),
              flift=fx(f.lift, 4), fliftrel=f"{100 * f.lift / f.baseline_rate:.0f}",
-             ftwovar=fx(f.two_variance, 4), fnumer=fx(numer, 6), fliftsq=f"{f.lift ** 2:.8f}",
+             fnumer=fx(numer, 6), fliftsq=f"{f.lift ** 2:.8f}",
              fsamples=f"{f.per_variant:,.0f}", fmidh=fx(f_mid, 1), fallmin=f"{f_all * 60:.0f}",
-             fratio=f"{f.per_variant / e.per_variant:.0f}")
+             fratio=f"{f.per_variant / e.per_variant:.0f}",
+             # why the sample grows: the squared change falls faster than the numerator
+             fdeltaratio=f"{e.lift / f.lift:.0f}", fsqratio=f"{(e.lift / f.lift) ** 2:.0f}",
+             fnumratio=fx(e.two_variance / f.two_variance, 1))
+    near(round((e.lift / f.lift) ** 2 / round(e.two_variance / f.two_variance, 1)),
+         f.per_variant / e.per_variant, 0.5)            # the printed ratios reproduce fratio
 
-    # ---- False-alert card, curve (chapter: FalseAlarmTax, ThreeSigmaModelFleetAlerts)
+    # ---- False-alert card (chapter: FalseAlarmTax, ThreeSigmaModelFleetAlerts)
     a3 = SC.ThreeSigmaModelFleetAlerts
     near(a3.monitors * a3.checks_per_day * a3.false_positive_rate, a3.daily_false_alerts, 1e-9)
     any3 = a3.any_false_alert(a3.monitors)
     n.update(noalert=fx(1 - a3.false_positive_rate, 3), fprate=fx(a3.false_positive_rate, 3), monitors=f"{a3.monitors:,}",
-             anyround=f"{100 * any3:.0f}", anyroundfrac=fx(any3, 4))
+             anyround=f"{100 * any3:.0f}")
 
     # Check yourself Q1, ASSUMED: a smaller fleet, checked less often, same 3-sigma thresholds
     q1 = a3.variant(name="ASSUMED: 50 models x 8 metrics every 10 minutes", description="study sheet question",
@@ -79,7 +83,7 @@ def numbers() -> dict:
     n.update(qmodels=f"{q1.models}", qmetrics=f"{q1.metrics_per_model}",
              qinterval=f"{q1.check_interval.to('minute').magnitude:.0f}", qmonitors=f"{q1.monitors}",
              qchecks=f"{q1.checks_per_day:.0f}", qdaily=f"{q1.daily_false_alerts:.0f}",
-             qany=f"{100 * q1any:.0f}", qnone=f"{100 * (1 - q1any):.0f}")
+             qany=f"{100 * q1any:.0f}")
 
     # ---- Mistake: loosen to 2 sigma (chapter: TwoSigmaAlerts, TwoSigmaModelFleetAlerts)
     a2 = SC.TwoSigmaModelFleetAlerts
@@ -89,44 +93,37 @@ def numbers() -> dict:
              dedup=f"{100 * a2.dedup_share:.0f}", twoleft=f"{a2.remaining_after_dedup:.0f}",
              threedaily=f"{a3.daily_false_alerts:.0f}")
 
-    # ---- Platform card (chapter: PlatformRoi, SharedPlatformBenefit50 / 20)
-    p50, p20 = SC.SharedPlatformBenefit50, SC.SharedPlatformBenefit20
+    # ---- Platform card (chapter: PlatformRoi, SharedPlatformBenefit50)
+    p50 = SC.SharedPlatformBenefit50
     hrs = p50.hours_saved.to("hour/month").magnitude
     eng = p50.engineer_rate.to(USD / hour).magnitude
     cost = p50.platform_cost.to("USD/month").magnitude
     near(p50.models * hrs * eng / cost, p50.benefit_cost_ratio, 1e-12)
     breakeven = cost / (hrs * eng)
-    n.update(pmodels=f"{p50.models}", phours=f"{hrs:.0f}", prate=f"{eng:.0f}", pcostk=f"{cost / 1e3:.0f}",
-             pbcr=fx(p50.benefit_cost_ratio, 2), plowmodels=f"{p20.models}", plowbcr=fx(p20.benefit_cost_ratio, 2),
+    n.update(phours=f"{hrs:.0f}", prate=f"{eng:.0f}", pcostk=f"{cost / 1e3:.0f}",
              pbreakeven=f"{breakeven:.0f}")
 
     # Check yourself Q2, ASSUMED: the same platform at 30 models
     q2 = p50.variant(name="ASSUMED: the same platform at 30 models", description="study sheet question", models=30)
     q2benefit = q2.gross_benefit.to("USD/month").magnitude
     near(q2benefit / cost, q2.benefit_cost_ratio, 1e-12)
-    perteam = cost / q2.models / eng                       # hours per team per month to break even at 30 models
     n.update(qpmodels=f"{q2.models}", qpbenefitk=f"{q2benefit / 1e3:.0f}", qpbcr=fx(q2.benefit_cost_ratio, 2),
-             qploss=f"{100 * (1 - q2.benefit_cost_ratio):.0f}", qpperteam=fx(perteam, 1),
+             qploss=f"{100 * (1 - q2.benefit_cost_ratio):.0f}",
              qpmonthlyk=f"{hrs * eng / 1e3:.0f}")
 
     # ---- Mistake: load grows linearly (chapter: PlatformEconomics fallacy inputs; pairs N(N-1)/2)
     hours_per_model_month, fallacy_models = 40, 40          # chapter LEGO inputs (PlatformEconomics)
-    rate_labor = Infrastructure.Pricing.Labor.MlEngineerLoadedHourly.rate.to(USD / hour).magnitude
     monthly = fallacy_models * hours_per_model_month
-    annual = monthly * 12 * rate_labor
-    pair_models = 100
-    n.update(linmodels=f"{fallacy_models}", linhours=f"{hours_per_model_month}", linmonthly=f"{monthly:,}",
-             linannualm=fx(annual / 1e6, 2), pairmodels=f"{pair_models}",
-             pairs=f"{pair_models * (pair_models - 1) // 2:,}", tenpairs=f"{10 * 9 // 2}")
+    n.update(linmodels=f"{fallacy_models}", linhours=f"{hours_per_model_month}", linmonthly=f"{monthly:,}")
 
     # ---- Mistake: owning is always cheaper at scale (chapter: TcoScenario, OwnVsRentDgxH100Node;
     # TenKGpuClusterTco, OwnVsRentH100Cluster10K)
     own1, own10k = SC.OwnVsRentDgxH100Node, SC.OwnVsRentH100Cluster10K
     assert own1.rent_rate == own10k.rent_rate
     n.update(rentrate=f"{own1.rent_rate.to(USD / hour).magnitude:.0f}",
-             nodebreak=f"{100 * own1.breakeven_utilization:.1f}", bigcluster=f"{own10k.gpus:,}",
+             bigcluster=f"{own10k.gpus:,}",
              bigbreak=f"{100 * own10k.breakeven_utilization:.0f}")
-    # Break-even card and Q2(c): the chapter's single node (TcoScenario). Owning costs a fixed amortized
+    # Break-even card example: the chapter's single node (TcoScenario). Owning costs a fixed amortized
     # amount every hour plus energy only while busy; renting costs the node's GPU-hours while busy.
     hpy = own1.hours_per_year.to(hour).magnitude
     fixed_h = own1.node_price.to(USD).magnitude / own1.years / hpy
@@ -134,9 +131,8 @@ def numbers() -> dict:
     rent_h = own1.gpus * own1.rent_rate.to(USD / hour).magnitude
     u_star = round(fixed_h, 2) / (rent_h - round(energy_h, 2))           # from the printed, rounded values
     near(u_star, own1.breakeven_utilization, 5e-4)
-    n.update(nodegpus=f"{own1.gpus}", nodepricek=f"{own1.node_price.to(USD).magnitude / 1e3:.0f}",
-             nodeyears=f"{own1.years}", fixedhour=fx(fixed_h, 2), energyhour=fx(energy_h, 2),
-             renthour=f"{rent_h:.0f}", rentnet=fx(rent_h - round(energy_h, 2), 2), nodebreakq=f"{100 * u_star:.1f}")
+    n.update(nodegpus=f"{own1.gpus}", fixedhour=fx(fixed_h, 2), energyhour=fx(energy_h, 2),
+             nodebreakq=f"{100 * u_star:.1f}")
     # Mistake 1 with the same 40 models: possible pairs
     n.update(linpairs=f"{fallacy_models * (fallacy_models - 1) // 2:,}")
 
@@ -145,7 +141,7 @@ def numbers() -> dict:
     mean = sum(vec.values()) / len(vec)
     near(mean, 0.70, 1e-12)                                 # the caption prints 0.70
     n.update({f"b{k}": fx(v, 2) for k, v in vec.items()})
-    n.update(bmean=fx(mean, 2), bmax=fx(max(vec.values()), 2))
+    n.update(bmean=fx(mean, 2))
 
     # Check yourself Q3, ASSUMED: a vector whose quality budget is overspent
     allowed = {"avail": 0.001, "latency": 0.01, "fresh": 0.02, "quality": 0.05}   # allowed violating fractions

@@ -4,7 +4,6 @@ Every value the sheet prints is computed here from mlsysim, as in the chapter's 
 and written as \\setnum{key}{value} to nn_architectures_studysheet_numbers.tex next to this file.
 Inputs the sheet chooses for its own examples and questions are marked ASSUMED.
 """
-import math
 from pathlib import Path
 
 from mlsysim import Hardware, Models
@@ -23,30 +22,23 @@ def c(x):
 
 def numbers() -> dict:
     n = {}
-    check(2 / BYTES_FP16.to("byte").magnitude == 1, "FP16 gives one FLOP per byte.")
+    # Batch-one dense layer: 2 FLOPs per weight over the bytes of one FP16 or FP32 weight
+    fp16_intensity = 2 / BYTES_FP16.to("byte").magnitude
+    check(fp16_intensity == 1, "FP16 gives one FLOP per byte.")
+    n["densehp"] = g(fp16_intensity)
     n["densefp"] = fmt(Scenarios.MnistMlpFirstLayer.intensity, precision=1)
-    resnet, gpt2 = Models.Vision.ResNet50, Models.Language.GPT2
-    mobilenet, kws = Models.Vision.MobileNetV2, Models.Tiny.DS_CNN
+    resnet, gpt2, mobilenet = Models.Vision.ResNet50, Models.Language.GPT2, Models.Vision.MobileNetV2
 
     # Weight-only FP32 intensity proxy per inference (chapter: WorkloadSignatures)
     def intensity(m):
         return m.inference_flops.to("flop").magnitude / m.size_in_bytes(BYTES_FP32).to("byte").magnitude
-    i_r, i_g, i_m, i_k = (intensity(m) for m in (resnet, gpt2, mobilenet, kws))
-    n.update(iresnet=f"{i_r:.0f}", igpt=f"{i_g:.1f}", imobile=f"{i_m:.0f}", ikws=f"{i_k:.0f}",
-             igap=f"{i_r / i_g:.0f}")
-    n.update(resnetgflop=f"{resnet.inference_flops.to('GFLOPs').magnitude:.1f}",
-             mobilemflop=f"{mobilenet.inference_flops.to('MFLOPs').magnitude:.0f}",
-             flopratio=f"{(resnet.inference_flops / mobilenet.inference_flops).to('').magnitude:.1f}")
-
-    # Weight sharing: 3x3 conv, 64 -> 64, vs dense from a 224x224x64 map to 64 outputs (chapter: CNNDefinitionSharing)
-    conv = Scenarios.ImageNet64ChannelConv
-    side = int(math.isqrt(int(conv.positions)))
-    dense_w = side * side * int(conv.in_channels) * int(conv.out_channels)
-    n.update(convw=c(conv.weights), densew=f"{dense_w / 1e6:.0f}M", shareratio=c(dense_w / conv.weights))
+    i_r, i_g, i_m = (intensity(m) for m in (resnet, gpt2, mobilenet))
+    n.update(iresnet=f"{i_r:.0f}", igpt=f"{i_g:.1f}", imobile=f"{i_m:.0f}")
+    n.update(flopratio=f"{(resnet.inference_flops / mobilenet.inference_flops).to('').magnitude:.1f}")
 
     # Attention crossover S = 6d for GPT-2 XL (chapter: AttentionCrossover)
     blk = Scenarios.Gpt2XlBlockFullWindow
-    n.update(gptwidth=c(blk.width), crossover=c(blk.crossover), crossk=f"{blk.crossover / 1000:.1f}")
+    n.update(gptwidth=c(blk.width), crossover=c(blk.crossover))
 
     # ---- Worked example: ASSUMED 4096 x 4096 dense layer, FP16 weights, batch one, on an A100
     a100 = Hardware.Cloud.A100
@@ -61,8 +53,7 @@ def numbers() -> dict:
     t_mem, t_cmp = wbytes / bw, flops1 / peak
     n.update(wxw=c(width), wcount=f"{w / 1e6:.1f}M", wmb=f"{wbytes / 1e6:.1f}", wflop=f"{flops1 / 1e6:.1f}M",
              wi=g(i1), apeak=f"{peak / 1e12:.0f}", abw=c(bw / 1e9), abal=f"{bal:.0f}",
-             tmem=f"{t_mem * 1e6:.1f}", tcmp=f"{t_cmp * 1e6:.2f}", tratio=f"{t_mem / t_cmp:.0f}",
-             wbatch=f"{math.ceil(bal / i1):.0f}")
+             tmem=f"{t_mem * 1e6:.1f}", tcmp=f"{t_cmp * 1e6:.2f}")
 
     # ---- Your turn: the worked example's layer with one change, ASSUMED batch 64 (same accelerator)
     din, dout, batch = width, width, 64
@@ -70,16 +61,15 @@ def numbers() -> dict:
     ybytes = yw * bytes_w
     yflop = 2 * yw * batch
     yi = yflop / ybytes
-    n.update(ydin=c(din), ydout=c(dout), ybatch=c(batch), yw=f"{yw / 1e6:.1f}M", ymb=f"{ybytes / 1e6:.1f}",
+    n.update(ybatch=c(batch), yw=f"{yw / 1e6:.1f}M", ymb=f"{ybytes / 1e6:.1f}",
              yflop=f"{yflop / 1e9:.2f}", yi=f"{yi:.0f}", ytmem=f"{ybytes / bw * 1e6:.1f}",
              ytcmp=f"{yflop / peak * 1e6:.1f}", ybal=f"{bal:.0f}")
 
     # ---- Q3 uses the chapter's KV-cache scenario: Llama 2 7B, 16-bit (Scenarios.Llama2_7BKvAt2048Tokens)
     kv = Scenarios.Llama2_7BKvAt2048Tokens
-    per_tok = 2 * kv.workload.layers * kv.workload.heads * kv.workload.head_width * kv.bytes_per_value.to("byte").magnitude
-    weights = kv.weights.to("GB").magnitude
-    n.update(kvlayers=c(kv.workload.layers), kvheads=c(kv.workload.heads), kvhd=c(kv.workload.head_width),
-             kvwidth=c(kv.workload.heads * kv.workload.head_width), kvpertokbytes=c(per_tok), kvweights=f"{weights:.0f}")
+    kv_vectors, kv_bytes = 2, kv.bytes_per_value.to("byte").magnitude  # one key and one value vector per layer
+    per_tok = kv_vectors * kv.workload.layers * kv.workload.heads * kv.workload.head_width * kv_bytes
+    n.update(kvlayers=c(kv.workload.layers), kvwidth=c(kv.workload.heads * kv.workload.head_width), kvpertokbytes=c(per_tok), kvpernum=c(kv_vectors), kvbytes=c(kv_bytes))
 
     # ---- Check yourself (ASSUMED inputs)
     # Q1: ASSUMED camera board, 8-bit, peaks at 5 GOPS, 250 ms budget, 256 MB RAM.
@@ -90,7 +80,7 @@ def numbers() -> dict:
     mg = mobilenet.inference_flops.to("GFLOPs").magnitude
     n.update(q1gops=c(gops), q1ms=c(budget_ms), q1ram=c(ram_mb), q1rg=f"{rg:.1f}", q1mg=f"{mg:.1f}",
              q1rmb=f"{resnet.parameters.to('param').magnitude / 1e6:.1f}", q1mmb=f"{mobilenet.parameters.to('param').magnitude / 1e6:.1f}",
-             q1rt=f"{rg / gops * 1e3:,.0f}", q1mt=f"{mg / gops * 1e3:.0f}")
+             q1rs=f"{rg / gops:.2f}", q1mt=f"{mg / gops * 1e3:.0f}")
     # share of peak, from the printed (rounded) lower bound and budget
     n.update(q1share=f"{round(mg / gops * 1e3) / budget_ms * 100:.0f}")
     # Q2: 3x3 conv, 32 -> 64 channels, 112 x 112 output, FP16
@@ -103,11 +93,11 @@ def numbers() -> dict:
              q2ratio=f"{q2act / q2w:.0f}")
     # Front picture: what doubling the context does (weights fixed, KV cache linear, scores quadratic)
     grow = 2
-    n.update(dgrow=c(grow), dw=c(1), dkv=c(grow), dsc=c(grow ** 2))
+    n.update(dw=c(1), dkv=c(grow), dsc=c(grow ** 2))
     # Q3: context grows 4,096 -> 16,384 tokens
     s0, s1 = 4096, 16384
     n.update(q3s0=c(s0), q3s1=c(s1), q3score=f"{(s1 / s0) ** 2:.0f}", q3kv=f"{s1 / s0:.0f}",
-             q3tok=c(s1), q3gb=f"{per_tok * s1 / 1e9:.1f}", q3users=f"{weights / (per_tok * s1 / 1e9):.1f}")
+             q3tok=c(s1), q3gb=f"{per_tok * s1 / 1e9:.1f}")
     # Q4: embedding table 500M rows x 64 values, FP32, against one 80 GiB accelerator
     rows, dim = 500_000_000, 64
     t32 = rows * dim * 4

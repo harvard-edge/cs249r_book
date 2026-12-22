@@ -10,56 +10,56 @@
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
-A learned proposer can stall while the machine keeps moving, \val{mmperms}\,mm every millisecond at the
-drive limit. The \hl{permission path} alone writes the drives, never waits on the proposer, and
-grants each admitted chunk a \hl{lease} on its own clock, because motion past the stopping budget cannot be recalled.
+A learned model plans motion in short \emph{chunks} and can stall while the machine keeps moving, \val{mmperms}\,mm
+every millisecond at top speed. A separate \hl{permission path} checks each chunk and never waits for the model.
+A chunk that passes may drive the motors only for a limited time, its \hl{lease}, because motion cannot be undone.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Proposal is not authority.}{The permission path alone writes the drive registers. If the
-  host can too, one unchecked write reaches the motors.}
-\idea{Independence is a hypothesis.}{The permission path must meet its bound under any proposer
-  load; loaded tests, not separate chips, prove it.}
-\idea{Rates come from physics.}{Each tier runs at least ten times faster than the one above, never
-  waiting on it. Delay spends phase, so fast loops close in the drives.}
-\idea{Freshest, not every.}{A proposal is state. A one-slot seqlock gives the tick one bounded
-  read; a torn read keeps the last admitted chunk.}
-\idea{Only an admitted chunk renews the lease.}{Authority ends at lease expiry, heartbeat timeout,
-  stale evidence or a reflex; a heartbeat shows only that the host is alive.}
-\idea{A bound, not a percentile.}{A run above a bound refutes it; none below proves it. Records
-  label each value: requirement, proven bound, measured distribution.}
+\idea{Only the permission path writes to the motor drives.}{The model's host computer only proposes. If it
+  could write there too, a command could skip the checks.}
+\idea{Independence must be tested.}{The permission path must finish on time however busy the model is. Separate
+  chips do not show this; load tests must support it.}
+\idea{Each tier has its own rate.}{Motor physics, stopping distance or model speed sets it. Each is at least
+  ten times faster than the one above and never waits for it. Delay can destabilize feedback, so fast loops run in the drives.}
+\idea{Only the newest proposal matters.}{Each \val{tiertick}\,ms check (a \emph{tick}) reads a one-slot mailbox,
+  a \emph{seqlock}, once. If the copy is half-written, the last valid chunk stays in force.}
+\idea{Only a newly admitted chunk renews the lease.}{A chunk loses authority if its lease expires, its sensor data is too old,
+  a safety reflex fires, or the host's \emph{heartbeat} signal stops. That signal shows only that the host is alive.}
+\idea{Test runs cannot prove a worst case.}{One run above a claimed bound disproves it, but runs below cannot prove it.
+  A \emph{handoff record} labels each limit a requirement, a proven bound, or a measured distribution.}
 \end{ideas}
 
 \vspace{10pt}
-\sheetsec{Four tiers, four clocks}
+\sheetsec{How often each tier runs}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\dx{44}
-  \foreach \tk/\tl in {0.00001/10\,$\mu$s, 0.0001/100\,$\mu$s, 0.001/1\,ms, 0.01/10\,ms, 0.1/100\,ms, 1/1\,s}{
-    \pgfmathsetmacro\x{10+(log10(\tk)+5)*\dx}
+  \foreach \tk/\tl in {0/10\,$\mu$s, 1/100\,$\mu$s, 2/1\,ms, 3/10\,ms, 4/100\,ms, 5/1\,s}{
+    \pgfmathsetmacro\x{10+\tk*\dx}
     \draw[gridline] (\x,0) -- (\x,62);
     \node[small, anchor=north] at (\x,-3) {\tl};}
   \foreach \lab/\v/\y/\sty in {{intent model}/\val{ladintent}/48/nbox, {chunk policy}/\val{ladchunk}/33/nbox,
                                {permission tick}/\val{ladtick}/18/hotbox, {drive current loop}/\val{ladcurrent}/3/nbox}{
-    \pgfmathsetmacro\x{10+(log10(\v)+5)*\dx}
+    \pgfmathsetmacro\x{10+\v*\dx}
     \draw[\sty] (10,\y) rectangle (\x,\y+10);}
-  \node[lab, fill=white, inner sep=1pt, anchor=east] at ({10+(log10(\val{ladintent})+5)*44-3},53) {intent model \val{tierintent}\,ms};
-  \node[lab, fill=white, inner sep=1pt, anchor=west] at ({10+(log10(\val{ladchunk})+5)*44+3},38) {chunk policy \val{tierchunk}\,ms};
-  \node[lab, fill=white, inner sep=1pt, anchor=west] at ({10+(log10(\val{ladtick})+5)*44+3},23) {permission tick \val{tiertick}\,ms};
-  \node[lab, fill=white, inner sep=1pt, anchor=west] at ({10+(log10(\val{ladcurrent})+5)*44+3},8) {drive current loop \val{tiercurrent}\,$\mu$s};
-  \node[note, anchor=north] at (120,-14) {loop period, log scale};
+  \node[lab, fill=white, inner sep=1pt, anchor=east] at ({10+\val{ladintent}*44-3},53) {intent model \val{tierintent}\,ms};
+  \node[lab, fill=white, inner sep=1pt, anchor=west] at ({10+\val{ladchunk}*44+3},38) {chunk policy \val{tierchunk}\,ms};
+  \node[lab, fill=white, inner sep=1pt, anchor=west] at ({10+\val{ladtick}*44+3},23) {permission tick \val{tiertick}\,ms};
+  \node[lab, fill=white, inner sep=1pt, anchor=west] at ({10+\val{ladcurrent}*44+3},8) {drive current loop \val{tiercurrent}\,$\mu$s};
+  \node[note, anchor=north] at (120,-14) {time between runs, log scale};
 \end{tikzpicture}\par}
 
 \vspace{10pt}
-\sheetsec{What a command leaves to check}
+\sheetsec{Checks for each command}
 \begin{sheettable}{@{}l L@{}}
-\thead{Command} & \thead{Permission path must check}\\ \midrule
-Position & reach, step, stop; contact read as error, current ramps\\
-Velocity & motion integrated over the lease: reach, stop\\
-Torque & plant-model state, slew, energy, a fallback\\
-Impedance & equilibrium, gains; force $\approx$ stiffness $\times$ displacement\\
+\thead{Command} & \thead{What must be checked}\\ \midrule
+Position & Reach, step size, stopping distance. The drive treats contact as an error and raises current.\\
+Velocity & Predicted reach and stopping over the whole lease.\\
+Torque & Motion predicted with a machine model, rate of torque change, energy, and a safe fallback.\\
+Impedance & Target, stiffness and damping of a virtual spring. In slow contact, force $\approx$ stiffness $\times$ displacement.\\
 \end{sheettable}
 \end{leftcol}%
 \begin{rightcol}
@@ -68,9 +68,14 @@ Impedance & equilibrium, gains; force $\approx$ stiffness $\times$ displacement\
    \ChunkLease \le \PrebrakeDelayCeiling - \PermissionLoopPeriod - \CommandTransportTime - \ActuatorResponseTime - \ObservationAge - \DispatchAdmissionInterval\\[2pt]
    \PrebrakeDelayCeiling = \frac{\ClearDistance - \LocalizationBound - \ProtectiveClearanceMargin
      - \SpeedAtDetection^2/2\CredibleBrakingDeceleration}{\SpeedAtDetection}\end{gathered}}%
-  {Floor: outlast a renewal plus jitter. Ceiling: the pre-brake ceiling less tick, bus cycle, brake
-   onset, observation age $\ObservationAge$, and dispatch-to-admission $\DispatchAdmissionInterval$.}%
-  {Each lease millisecond costs $\SpeedAtDetection$ of clearance. If the bounds cross, no lease fits.}%
+  {\emph{Floor:} the lease $\ChunkLease$ must outlast one renewal period $\ChunkRenewalPeriod$ plus an allowance
+   $\RenewalJitterAllowance$ for late renewals. \emph{Upper limit:} start from the pre-brake ceiling $\PrebrakeDelayCeiling$, the longest delay before braking
+   must begin. Subtract the tick $\PermissionLoopPeriod$, bus cycle $\CommandTransportTime$, brake
+   onset $\ActuatorResponseTime$, and the sensor data's age at admission, $\ObservationAge + \DispatchAdmissionInterval$.}%
+  {$\ObservationAge$: capture until the model gets the data (\val{agedispatch}\,ms); $\DispatchAdmissionInterval$: from then
+   until admission (\val{dispatchadmit}\,ms). $\ClearDistance$: clear distance; $\LocalizationBound$: position error;
+   $\ProtectiveClearanceMargin$: safety margin; $\SpeedAtDetection$: speed; $\CredibleBrakingDeceleration$: braking deceleration.
+   If the floor is not below the upper limit, no lease fits at that speed.}%
   {\begin{tikzpicture}[sheet]
      \pgfmathsetmacro\xa{\val{page}}
      \pgfmathsetmacro\xb{\val{page}+\val{pfix}}
@@ -89,71 +94,58 @@ Impedance & equilibrium, gains; force $\approx$ stiffness $\times$ displacement\
      \node[small, anchor=north east] at (\xb,-3) {tick, bus, onset \val{fixedpath}};
      \node[note, anchor=north] at (116,-15) {pre-brake ceiling \val{wceiling}\,ms, to scale};
    \end{tikzpicture}}
-\vspace{8pt}
-{\sheetsans\fontsize{7.4}{9}\selectfont\bfseries\color{muted}CAPTURE TO BRAKE ONSET, TO SCALE (MS)}\par\vspace{4pt}
-{\centering
-\begin{tikzpicture}[sheet]
-  \draw[nbox] (0,0) rectangle (\val{eage},12);
-  \draw[accbox] (\val{eage},0) rectangle (\val{eda},12);
-  \draw[hotbox] (\val{eda},0) rectangle (\val{eend},12);
-  \foreach \x/\ev/\an in {0/capture/base west, \val{eage}/dispatch/base, \val{eda}/admission/base, \val{eend}/brake onset/base east}{
-    \draw[dim] (\x,12.5) -- (\x,14.5);
-    \node[small, anchor=\an, inner sep=0pt] at (\x,19) {\ev};}
-  \node[small, anchor=north] at ({\val{eage}/2},-2) {age \val{agedispatch}};
-  \node[small, anchor=north] at ({(\val{eage}+\val{eda})/2},-2) {+ \val{dispatchadmit}};
-  \node[small, anchor=north] at ({(\val{eda}+\val{eend})/2},-2) {lease + \val{fixedpath} = \val{resp}};
-\end{tikzpicture}\par}
-\vspace{5pt}
-{\fontsize{8.6}{11}\selectfont Age at admission: \val{agedispatch} + \val{dispatchadmit} = \val{ageadmit}\,ms.\par}
 \vspace{4pt}
 \fcard{Response-time bound}%
   {\WorstCaseResponseTime = \WorstCaseExecutionTime + \TaskBlockingTime + \TaskInterferenceTime \le \TaskRelativeDeadline}%
-  {Execution, blocking by lower-priority code, interference from higher-priority work. Each
-   needs an analytic bound.}%
-  {A mutex without priority inheritance leaves $\TaskBlockingTime$ unbounded.}{}
-\fcard{Phase spent by delay}%
+  {The tick's worst-case response time $\WorstCaseResponseTime$ must meet its deadline $\TaskRelativeDeadline$.
+   $\WorstCaseExecutionTime$ is its worst-case execution time, $\TaskBlockingTime$ the longest wait for lower-priority code, and
+   $\TaskInterferenceTime$ the time taken by higher-priority work. Each needs a bound found by analysis.}%
+  {If the tick waits on a lock, $\TaskBlockingTime$ has no bound unless a rule such as priority inheritance raises the priority of the
+   task holding the lock.}{}
+\fcard{Phase lag caused by delay}%
   {\DelayPhaseLag = \CrossoverFrequency\left(\frac{\SamplingPeriod}{2} + \EnforcerComputeTime + \CommandTransportTime\right)}%
-  {Hold ($\SamplingPeriod/2$), compute and bus delay each cost phase at crossover $\CrossoverFrequency$ (rad/s); in degrees,
-   \val{fullturn}$^\circ$ $\times$ crossover (Hz) $\times$ total delay.}%
-  {A faster tick shrinks only the hold term.}{}
+  {The phase lag $\DelayPhaseLag$ uses up a loop's reserve against oscillation. In degrees: \val{fullturn}$^\circ$ $\times$ crossover (Hz)
+   $\times$ total delay (s).}%
+  {$\CrossoverFrequency$: crossover frequency (rad/s), where the loop's gain is one. The delays are the hold (half the sampling period
+   $\SamplingPeriod$), the computation and the bus. A faster tick shrinks only the hold.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
 \backside
 \begin{answers}
-\ans{Finish}{(\val{clear} $-$ \val{over} $-$ \val{ybrake}) $\div$ \val{speed} $=$ \res{\val{yceiling} ms};
-  \val{yceiling} $-$ \val{fixedpath} $-$ \val{ageadmit} $=$ \res{\val{yupper} ms}, under the \val{wfloor} ms
-  floor. No lease fits: slow down (about \val{ykeep} m/s keeps \val{lease} ms), or cut the floor or the evidence age (lease rule).}
-\ans{1}{\val{wcet} $+$ \val{blocking} $+$ \val{qinterf} $=$ \res{\val{qresp} $\mu$s} $\le$ \val{deadline}: meets,
-  \val{qmargin} $\mu$s spare. No: it is a measured distribution. A run above the bound would refute it;
-  runs below cannot prove it (bound idea).}
-\ans{2}{\val{fullturn}$^\circ$ $\times$ \val{trim} Hz $\times$ \val{totaldelay} ms $=$ \res{\val{phasetrim}$^\circ$}: the trim fits.
-  The joint loop needs \res{\val{phasejoint}$^\circ$}, over \val{allow}$^\circ$ (the bus alone spends \val{phasebus}$^\circ$):
-  it closes in the drive (phase card).}
+\ans{Finish}{Ceiling: (\val{clear} $-$ \val{over} $-$ \val{ybrake}) $\div$ \val{speed} $=$ \res{\val{yceiling} ms}.
+  Upper limit: \val{yceiling} $-$ \val{fixedpath} $-$ \val{ageadmit} $=$ \res{\val{yupper} ms}. The floor is \val{wfloor} ms, so neither \val{lease} ms nor any other lease
+  fits. Slow down (about \val{ykeep} m/s keeps the \val{lease} ms lease), renew chunks more often and shorten the lease, or use fresher data.}
+\ans{1}{(a) Yes: \val{wcet} $+$ \val{blocking} $+$ (\val{interference} $+$ \val{qextra}) $=$ \res{\val{qresp} $\mu$s}, with
+  \val{qmargin} $\mu$s left. (b) No. Runs below a bound cannot prove it. (c) Measured
+  distribution (key idea six).}
+\ans{2}{(a) Yes: \val{fullturn}$^\circ$ $\times$ \val{trim} Hz $\times$ \val{totaldelay} ms $=$ \res{\val{phasetrim}$^\circ$}.
+  (b) No: at \val{crossover} Hz the lag is \res{\val{phasejoint}$^\circ$}. The bus alone costs \val{phasebus}$^\circ$, more than the \val{allow}$^\circ$ allowed, so a faster tick
+  cannot help. Run it in the motor drive, without the bus (``Phase lag caused by delay'').}
 \columnbreak
-\ans{3}{Were heartbeats still arriving? A crash stops them, so the heartbeat timer fires within
-  \val{hbtimeout} ms unless the lease lapses first. A hung policy keeps them coming; only the lease ends
-  authority (renewal idea).}
-\ans{4}{The stiffness and damping gains: stiffness times the largest displacement the door imposes must stay
-  under the latch's force limit. A position loop treats contact as error and ramps current until the
-  drive saturates or the latch breaks (command table).}
+\ans{3}{(a) Check whether heartbeats were still arriving. A crashed host sends none; a hung model does not stop them.
+  (b) Crash: the heartbeat timeout, within \val{hbtimeout} ms, unless the lease expired or the sensor data became too old first. Hung model: the lease
+  expired, or the sensor data became too old first (key idea five).}
+\ans{4}{(a) The target position and the stiffness and damping gains. Stiffness times the largest displacement the door can
+  impose must stay under the latch's force limit. (An impact can exceed this force.) (b) A position loop treats contact as an error and raises
+  the current until the drive saturates or the latch breaks (``Checks for each command'').}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{How long may an admitted chunk drive the base?}
-The loaded base runs at \val{speed}\,m/s toward a person \val{clearm}\,m ahead; dry floor,
-$\CredibleBrakingDeceleration$ = \val{decel}\,m/s$^2$. Localization plus clearance margin \val{over}\,mm; tick
-\val{tick}\,ms, bus \val{bus}\,ms, brake onset \val{onset}\,ms. Renewal every \val{renew}\,ms, jitter allowance
-\val{jitter}\,ms; evidence \val{ageadmit}\,ms old at admission.
+A loaded robot base moves at \val{speed}\,m/s toward a person \val{clearm}\,m ahead. On the dry floor,
+$\CredibleBrakingDeceleration$ = \val{decel}\,m/s$^2$. Position error and safety margin take \val{over}\,mm. The tick takes
+\val{tick}\,ms, the bus \val{bus}\,ms and brake onset \val{onset}\,ms. Chunks are renewed every \val{renew}\,ms, with \val{jitter}\,ms
+allowed for lateness. Sensor data is \val{ageadmit}\,ms old at admission.
 \begin{steps}
-\item Braking: $\val{speed}^2/(2\times\val{decel})$ = \res{\val{wbrake}\,mm}.
-\item Ceiling: (\val{clear} $-$ \val{over} $-$ \val{wbrake})\,mm $\div$ \val{speed}\,m/s = \res{\val{wceiling}\,ms}.
+\item Braking distance: $\val{speed}^2/(2\times\val{decel})$ = \res{\val{wbrake}\,mm}.
+\item Pre-brake ceiling: (\val{clear} $-$ \val{over} $-$ \val{wbrake})\,mm $\div$ \val{speed}\,m/s = \res{\val{wceiling}\,ms}.
 \item Upper limit: \val{wceiling} $-$ \val{tick} $-$ \val{bus} $-$ \val{onset} $-$ \val{ageadmit} = \res{\val{wupper}\,ms}.
   Floor: \val{renew} $+$ \val{jitter} = \res{\val{wfloor}\,ms}.
-\item Choose \val{lease}\,ms, just above the floor: it spends \val{lease}\,ms $\times$ \val{speed}\,m/s = \res{\val{wcost}\,mm}.
+\item Choose \val{lease}\,ms, just above the floor. It uses \val{lease}\,ms $\times$ \val{speed}\,m/s = \res{\val{wcost}\,mm} of clearance.
 \end{steps}
-\takeaway{Size the lease from the stopping budget, then keep it near its floor.}
+\takeaway{Find the upper limit from the stopping distance, then choose a lease just above the floor.}
 \end{practicebox}
 
 \vspace{10pt}
@@ -161,34 +153,33 @@ $\CredibleBrakingDeceleration$ = \val{decel}\,m/s$^2$. Localization plus clearan
 \begin{practicebox}\boxtitle{Same aisle, worn floor}
 \assumed{} a worn floor lowers $\CredibleBrakingDeceleration$ to \val{ydecel}\,m/s$^2$; nothing else changes.\par\vspace{4pt}
 \textbf{Given:} braking is $\val{speed}^2/(2\times\val{ydecel})$ = \val{ybrake}\,mm.\par
-\textbf{You:} find the ceiling and upper limit. Does the \val{lease}\,ms lease still fit? If not, what
-must change?\par\vspace{30pt}
+\textbf{You:} find the pre-brake ceiling and the upper limit. Does the \val{lease}\,ms lease still fit? If not, what
+could you change?\par\vspace{30pt}
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
-\mistake{``Lengthen the lease to ride out hiccups.''}%
-  {It is a stopping-budget term: \val{longlease}\,ms spends \val{longcost}\,mm more clearance and leaves
-   \val{longleft}\,ms under the upper limit.}{}
-\mistake{``The watchdog is fed, so the safety loop is checking.''}%
-  {Fed from a timer interrupt, it stays fed while the enforcer deadlocks. Feed it only when the tick's
-   checks complete.}{}
-\mistake{``Reliable delivery is safer: no command is lost.''}%
-  {After a link blip it releases a burst of setpoints for a vanished state; the tick needs the
-   freshest proposal.}{}
+\mistake{``Lengthen the lease so that short stalls do not stop the robot.''}%
+  {A longer lease uses up stopping distance. In the worked example, a \val{longlease}\,ms lease would use
+   \val{longcost}\,mm more clearance and be only \val{longleft}\,ms below the limit.}{}
+\mistake{``The watchdog is being reset, so the safety checks are running.''}%
+  {A watchdog is a timer that cuts motor torque unless reset in time. A timer interrupt can keep resetting it after the
+   checks freeze. Reset it only when they finish.}{}
+\mistake{``Reliable delivery is safer because no command is lost.''}%
+  {After a short link failure, it delivers a burst of old commands for a state the robot has left. The tick needs the newest proposal.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} a new interrupt adds \val{qextra}\,$\mu$s of interference (before it: $\WorstCaseExecutionTime = \val{wcet}$,
-  $\TaskBlockingTime = \val{blocking}$, $\TaskInterferenceTime = \val{interference}$, deadline \val{deadline}\,$\mu$s). Does the
-  tick still meet it? A week on the bench never exceeded \val{qbench}\,$\mu$s: can that replace the bound? What does the record call it?
-\item \assumed{} a \val{trim}\,Hz compliance trim closes across the tick (hold \val{hold}\,ms, compute
-  \val{comp}\,$\mu$s, bus \val{loopbus}\,ms; allowance \val{allow}$^\circ$). Does it fit? Does a \val{crossover}\,Hz joint loop?
-\item The permission path stopped the base twice in a shift (heartbeat timeout
-  \val{hbtimeout}\,ms; lease \val{lease}\,ms). Crashed host, or a policy thread hung in a live host? What tells them apart?
-\item For the spring-latched cage door the host switches from position to impedance targets. What must the
-  permission path now check, and why not send positions?
+\item \assumed{} a new interrupt adds \val{qextra}\,$\mu$s of interference to the tick. Before it, $\WorstCaseExecutionTime = \val{wcet}$,
+  $\TaskBlockingTime = \val{blocking}$ and $\TaskInterferenceTime = \val{interference}$\,$\mu$s; the deadline is \val{deadline}\,$\mu$s.
+  (a) Does the tick still meet it? (b) In a week of bench tests, no run exceeded \val{qbench}\,$\mu$s. Can that maximum
+  replace the bound? (c) How should the handoff record label that maximum?
+\item \assumed{} an outer correction loop with a \val{trim}\,Hz crossover runs through the tick and the bus. Delays: hold
+  \val{hold}\,ms, compute \val{comp}\,$\mu$s and bus \val{loopbus}\,ms. The allowed phase lag is \val{allow}$^\circ$. (a) Is the loop within that limit? (b) Is a \val{crossover}\,Hz joint loop with the same delays? If not, where should it run?
+\item The permission path stopped the base. Either the host crashed, or the model hung while the host kept running. The heartbeat timeout is \val{hbtimeout}\,ms and the lease is \val{lease}\,ms. (a) What evidence would tell you which happened? (b) In each case, what ended the chunk's authority?
+\item To open a spring-latched cage door, the host switches from position to impedance commands. (a) What must the
+  permission path check? (b) Why not keep sending positions?
 \end{qs}
 \end{rightcol}
 \end{document}

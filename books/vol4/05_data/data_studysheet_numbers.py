@@ -91,7 +91,6 @@ def numbers() -> dict:
     assert abs(vg * lag - pair.displacement_guarded.to("mm").magnitude) < 1e-9
     n.update(lag=f(lag, 0), clearance=f(clear, 0), vguarded=f(vg, 2), vfast=f(vf, 2),
              dxguarded=f(vg * lag, 2), dxfast=f(vf * lag, 1),
-             ceilfast=f(pair.lag_ceiling_fast.to("ms").magnitude, 0),
              skewlow=f(pair.shutter_skew_low.to("ms").magnitude, 0),
              skewhigh=f(pair.shutter_skew_high.to("ms").magnitude, 0))
 
@@ -102,10 +101,9 @@ def numbers() -> dict:
 
     # ---- Front bound card (chapter: BoundComparison, Scenarios.ImitationBoundsFiveSecondEpisode)
     bnd = Scenarios.ImitationBoundsFiveSecondEpisode
-    S = bnd.horizon_steps
     n.update(episode=f(bnd.episode.to("s").magnitude, 0), ctrl=f(bnd.control_rate.to("Hz").magnitude, 0),
-             horizon=f(S, 0), eps=f(bnd.per_step_error, 3), clone=f(bnd.cloning, 0),
-             agg=f(bnd.aggregation, 1), vacuous=f(bnd.vacuous_error, 3))
+             eps=f(bnd.per_step_error, 3), clone=f(bnd.cloning, 0),
+             agg=f(bnd.aggregation, 1))
 
     # ---- Q2: ASSUMED 2 s grasp episode at the same rate, eps = 0.004, recoverable step (u = 1)
     q2 = bnd.model_copy(update={"episode": 2 * second, "per_step_error": 0.004})
@@ -114,18 +112,13 @@ def numbers() -> dict:
     n.update(qepisode=f(2, 0), qeps=f(0.004, 3), qhorizon=f(S2, 0), qvacuous=f(1 / S2, 3),
              qclone=f(q2.cloning, 0), qagg=f(q2.aggregation, 1), urec=f(bnd.recoverability, 0))
 
-    # ---- Mistake 1: one hour of permission-tick telemetry (chapter: EffectiveSampleSize)
-    log = Scenarios.PermissionTickTelemetryHour
-    n.update(lograte=f(log.rate.to("kHz").magnitude, 0), records=f(log.records / 1e6, 1),
-             rho=f(log.lag1_correlation, 3), effective=f(round(log.effective_samples, -2), 0))
-
     # ---- Mistake 2: two archives on the contact grid (chapter: ContactGridCoverage)
     grid = Scenarios.ContactAngleCoverage
     c_rms = grid.archives["cautious"][4].to("rad").magnitude
     e_rms = grid.archives["exploratory"][4].to("rad").magnitude
     n.update(gridcells=f(grid.cells, 0), cautiouscells=f(grid.occupied("cautious"), 0),
              exploratorycells=f(grid.occupied("exploratory"), 0), cautiousloss=f(c_rms, 3),
-             exploratoryloss=f(e_rms, 3), cautiouspct=f(grid.share("cautious") * 100, 1))
+             exploratoryloss=f(e_rms, 3))
 
     # ---- Key idea 5: the latch scenario table (chapter: LatchScenarioTable)
     tbl = Scenarios.LatchScenarioTable

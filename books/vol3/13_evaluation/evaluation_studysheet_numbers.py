@@ -1,7 +1,7 @@
 """Numbers for the Agent Evaluation study sheet (Volume III, Chapter 13).
 
 Every value the sheet prints is computed here from mlsysim, as in the chapter's LEGO cells
-(PairedAcceptance, SampleSizeScale, PassPowK, KappaChance, SelectionMetrics), and written as
+(PairedAcceptance, SampleSizeScale, PassPowK), and written as
 \\setnum{key}{value} to evaluation_studysheet_numbers.tex next to this file.
 Inputs the sheet chooses for its own questions are marked ASSUMED.
 A printed result is computed from the rounded values the sheet prints beside it, and checked
@@ -68,10 +68,9 @@ def numbers() -> dict:
     n.update(pairs=f"{N}", baselineonly=f"{b}", candidateonly=f"{c}", both=f"{pc.both}", neither=f"{pc.neither}",
              disc=f"{b + c}", tolpt=fx(tol * 100, 0),
              dhat=fx(dhat, 3), dhatpt=fx(dhat * 100, 1), psi=fx(psi, 2),
-             dhatsq=fx(dhat ** 2, 4), var=fx(var, 6), se=fx(se, 4), hw=fx(hw, 3), hwpt=fx(hw_pt, 1),
-             lopt=signed(lo_pt, 1), hipt=signed(hi_pt, 1),
-             lomten=signed(pres.lower * 100, 1), himten=signed(pres.upper * 100, 1),
-             pairsgain=f"{pres.pairs_if_gain_holds}")
+             dhatsq=fx(dhat ** 2, 4), var=fx(var, 6), se=fx(se, 4), hw=fx(hw, 3),
+             lopt=signed(lo_pt, 1), hipt=signed(hi_pt, 1))
+
     # for the picture (points, plain decimals)
     n.update(lonum=fx(lo_pt, 1), hinum=fx(hi_pt, 1), tolnum=fx(-tol * 100, 0))
 
@@ -85,36 +84,17 @@ def numbers() -> dict:
     n.update(pairstwo=f"{N2}", baselineonlytwo=f"{b2}", candidateonlytwo=f"{c2}", vartwo=fx(var2, 6), setwo=fx(se2, 4),
              hwtwopt=fx(hw2_pt, 1), lotwopt=signed(lo2, 1), hitwopt=signed(hi2, 1))
 
-    # ---- Front: pairing share of variance (chapter: SampleSizeScale.paired_share, independent_multiple)
+    # ---- Mistake: pairing share of variance (chapter: SampleSizeScale.paired_share, independent_multiple)
     n.update(pairedshare=pct(round(pres.paired_share, 2)), indepmult=fx(pres.independent_multiple, 1))
 
-    # ---- Front + mistake: repeated-run consistency (chapter: PassPowK, Scenarios.RecurringTaskConsistency)
+    # ---- Front: repeated-run consistency (chapter: PassPowK, Scenarios.RecurringTaskConsistency)
     rc = SC.RecurringTaskConsistency
     rres = rc.result
-    p, k, tgt = rc.step_success, rc.long_horizon, rc.target_success
+    p, k = rc.step_success, rc.long_horizon
     powk = rres.success[k]
     near(powk, p ** k, 1e-12)
-    pneed = tgt ** (1 / k)
-    near(pneed, 1 - rres.required_step_error, 1e-12)
-    n.update(prun=pct(p), prunfrac=fx(p, 1), krec=f"{k}", powk=pct(powk), target=pct(tgt),
-             pneed=pct(pneed, 1), failcut=fx(rres.error_ratio, 1),
-             atk=pct(1 - (1 - p) ** k, 0),
+    n.update(prun=pct(p), powk=pct(powk),
              lnp=f"{math.log(p):.7f}", lnq=f"{math.log(1 - p):.7f}")   # for the plotted curves only
-
-    # ---- Mistake: agreement is not truth (chapter: KappaChance, Scenarios.IndependentJudgesNinetyPercent)
-    kj = SC.IndependentJudgesNinetyPercent
-    shares = kj.class_shares
-    po = sum(s * s for s in shares)                                   # independent raters: observed = chance
-    pe = sum(s * s for s in shares)
-    kappa = (po - pe) / (1 - pe)
-    near(po, kj.agreement, 1e-12)
-    near(kappa, kj.kappa, 1e-12)
-    n.update(judgepass=pct(shares[0]), judgeagree=pct(po), kappa=fx(kappa, 0))
-
-    # ---- Front: selection cost (chapter: SelectionMetrics, Scenarios.CappedCandidateSelection)
-    cs = SC.CappedCandidateSelection
-    sres = cs.result
-    n.update(batchpremium=pct(round(sres.batch_premium, 2)))
 
     # ---- Check yourself
     # Q1 ASSUMED: zero violations in 80 trials; either 80 independent tasks, or 20 tasks run 4 times
@@ -135,8 +115,8 @@ def numbers() -> dict:
              qtwotargetfrac=fx(q2t, 1), qtwopow=pct(q2pow, 1), qtwoat=pct(q2at, 2), qtwomissfrac=fx(1 - q2p, 2),
              qtwoneed=pct(q2need, 1))
 
-    # Q3 ASSUMED: candidates pass with 0.3, cap 4, $0.06 to generate and $0.03 to check each
-    q3p, q3k, q3g, q3v = 0.3, 4, 0.06, 0.03
+    # Q3 ASSUMED: candidates pass with 0.2, cap 4, $0.06 to generate and $0.02 to check each
+    q3p, q3k, q3g, q3v = 0.2, 4, 0.06, 0.02
     unit = q3g + q3v
     seq = unit / q3p
     q3q = 1 - (1 - q3p) ** q3k

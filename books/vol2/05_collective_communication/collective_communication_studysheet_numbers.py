@@ -37,7 +37,6 @@ def numbers() -> dict:
     small, large = d.group_sizes
     alpha = mag(d.alpha, "microsecond")                 # 1.5 us, canonical effective NDR startup
     beta = mag(d.bandwidth, "GB/s")                     # 50 GB/s per port
-    gbit = mag(d.bandwidth, "Gbit/s")                   # 400 Gb/s
     bucket = mag(d.message, "MB")
     nstar = mag(SC.CriticalSizeByInterconnect.result.crossovers["NDR"], "KB")
     near(alpha * beta, nstar, 1e-9)                     # us * GB/s = KB
@@ -55,7 +54,7 @@ def numbers() -> dict:
     bs, bl = round(bytes_s, 2), round(bytes_l, 2)
     near(ps + bs, ring_s, 0.006)
     near(pl + bl, ring_l, 0.006)
-    n.update(alpha=fx(alpha, 1), beta=f"{beta:.0f}", gbit=f"{gbit:.0f}", nstar=f"{nstar:.0f}",
+    n.update(alpha=fx(alpha, 1), beta=f"{beta:.0f}", nstar=f"{nstar:.0f}",
              bucket=f"{bucket:.0f}", small=f"{small}", large=f"{large:,}",
              chunksmall=fx(chunk_s, 1), chunklarge=fx(chunk_l, 1),
              stepssmall=f"{steps_s}", stepslarge=f"{steps_l:,}",
@@ -64,8 +63,7 @@ def numbers() -> dict:
              ringslowdown=f"{(pl + bl) / (ps + bs):.1f}",
              # log10 of sizes in KB, for the worked example's ladder
              logchunklarge=fx(math.log10(chunk_l), 3), lognstar=fx(math.log10(nstar), 3),
-             logchunksmall=fx(math.log10(chunk_s), 3), logbucket=fx(math.log10(mag(d.message, "KB")), 3),
-             bucketkb=f"{mag(d.message, 'KB'):,.0f}")
+             logchunksmall=fx(math.log10(chunk_s), 3), logbucket=fx(math.log10(mag(d.message, "KB")), 3))
 
     # ---- Problem to finish: the same bucket on 1,024 ranks with the simple tree (chapter: crossover
     # estimate N alpha beta / log2 N; tree model 2 log2 N (alpha + M/beta))
@@ -82,7 +80,7 @@ def numbers() -> dict:
     # double binary tree / halving-doubling estimate: log rounds with the ring's byte term
     dbt = round(tree_start, 2) + bl
     n.update(log2large=f"{log2n}", crossover=fx(cross, 2), treerounds=f"{tree_rounds}",
-             treestartup=fx(tree_start, 2), perround=fx(half_ms, 1), treebytes=fx(tree_bytes, 0),
+             treestartup=fx(tree_start, 2), perround=fx(half_ms, 1),
              treetotal=fx(round(tree_start, 2) + round(tree_bytes, 2), 2),
              treevsring=f"{(round(tree_start, 2) + round(tree_bytes, 2)) / (pl + bl):.1f}",
              doubletree=fx(dbt, 2), doubletreegain=f"{(pl + bl) / dbt:.1f}")
@@ -96,7 +94,7 @@ def numbers() -> dict:
     prs, pint, pag = round(rs, 2), round(inter, 2), round(ag, 2)
     near(prs + pint + pag, tot, 0.006)
     n.update(hiergb=f"{mag(h.message, 'GB'):.0f}", hiernodes=f"{h.n_nodes}", hiergpus=f"{h.gpus_per_node}",
-             nvlink=f"{mag(h.intra_bandwidth, 'GB/s'):.0f}", shard=f"{mag(hr.shard, 'MB'):.0f}",
+             nvlink=f"{mag(h.intra_bandwidth, 'GB/s'):.0f}",
              flat=f"{flat:.0f}", hierrs=fx(prs, 2), hierinter=fx(pint, 2), hierag=fx(pag, 2),
              hiertotal=fx(prs + pint + pag, 2), hiergain=f"{flat / (prs + pint + pag):.1f}",
              # unrounded for drawing
@@ -146,9 +144,11 @@ def numbers() -> dict:
     q2rs, q2ag = mag(q2r.reduce_scatter_time, "ms"), mag(q2r.all_gather_time, "ms")
     q2tot = round(q2rs, 1) + round(q2inter, 1) + round(q2ag, 1)
     near(q2tot, mag(q2r.total_time, "ms"), 0.06)
+    # the question says to ignore startup; the printed cross-node time is the same either way
+    near(round(2 * (q2.n_nodes - 1) / q2.n_nodes * q2shard / beta, 1), round(q2inter, 1), 1e-9)
     q2shared = round(q2inter, 1) * q2.gpus_per_node      # shard streams serialize on one shared uplink
     n.update(qgb=f"{mag(q2.message, 'GB'):.0f}", qnodes=f"{q2.n_nodes}", qflat=f"{q2flat:.0f}",
-             qshard=f"{q2shard:.0f}", qinter=fx(q2inter, 1), qrs=fx(q2rs, 1), qag=fx(q2ag, 1),
+             qshard=f"{q2shard:.0f}", qinter=fx(q2inter, 1), qrs=fx(q2rs, 1),
              qtotal=fx(q2tot, 1), qgain=f"{q2flat / q2tot:.1f}", qshared=f"{q2shared:.0f}",
              qsharedtotal=f"{q2shared + round(q2rs, 1) + round(q2ag, 1):.0f}",
              qringfactor=f"{2 * (q2.n_nodes - 1)}/{q2.n_nodes}",
@@ -162,10 +162,9 @@ def numbers() -> dict:
                    mag(q3.fast_communication_time, "ms"))
     assert c < t * (1 - 1 / rr) and c > f * (1 - 1 / rr)
     n.update(qcomm=f"{t:.0f}", qratio=f"{rr:.0f}", qcodec=f"{c:.0f}", qfast=f"{f:.0f}",
-             qcompressed=f"{t / rr:.0f}", qnew=f"{t / rr + c:.0f}", qspeedup=f"{t / (t / rr + c):.1f}",
+             qnew=f"{t / rr + c:.0f}", qspeedup=f"{t / (t / rr + c):.1f}",
              qremoved=f"{t * (1 - 1 / rr):.0f}", qfastnew=f"{f / rr + c:.2f}",
-             qfastremoved=f"{f * (1 - 1 / rr):.2f}", qfastslow=f"{(f / rr + c) / f:.2f}",
-             qfastcompressed=f"{f / rr:.2f}")
+             qfastremoved=f"{f * (1 - 1 / rr):.2f}", qfastslow=f"{(f / rr + c) / f:.2f}")
     near(t / (t / rr + c), mag(q3.communication_time, "ms") / mag(q3.total_time, "ms"), 1e-9)
     return n
 

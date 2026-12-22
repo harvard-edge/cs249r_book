@@ -9,6 +9,7 @@ from pathlib import Path
 from mlsysim import Hardware, Models
 from mlsysim.core.units import BYTES_FP16, BYTES_INT8
 from mlsysim.engine.scenarios import Scenarios
+from mlsysim.engine.serving_profile import resnet50_h100_profile
 
 
 def c(x):
@@ -68,17 +69,13 @@ def numbers() -> dict:
     t_pcie = wgb / round(bw_pcie) * 1e3
     n.update(offms=c(t_pcie), offratio=c(round(bw_hbm) / round(bw_pcie)))
 
-    # ---- Mistake 1: stage-3 3x3 conv, batch 32 (chapter: ResNet50Int8Crossing)
-    s3 = Scenarios.ResNet50Stage3ConvBatch32
-    s3w = Scenarios.ResNet50Stage3ConvBatch32Int8Weights
-    s3all = Scenarios.ResNet50Stage3ConvBatch32Int8
-    act_mb = (s3.batch_input_bytes + s3.batch_output_bytes).to("MB").magnitude
-    n.update(convsixteen=f"{s3.traffic_intensity:.0f}", convmixed=f"{s3w.traffic_intensity:.0f}",
-             convall=c(s3all.traffic_intensity), convact=f"{act_mb:.2f}",
-             convweight=f"{s3.weight_bytes.to('MB').magnitude:.2f}")
-    # the INT8-weights intensity reproduces from the printed FP16 intensity and printed MB (work fixed, weight bytes halved)
-    pa, pw = float(n["convact"]), float(n["convweight"])
-    assert round(round(s3.traffic_intensity) * (pa + pw) / (pa + pw / 2)) == round(s3w.traffic_intensity)
+    # ---- Mistake 1: modeled batch-one ResNet-50 on the H100, compiled FP16 pass against peak-rate arithmetic
+    # (chapter: CompilerSpeedupCalc, ResnetArithmeticFloor)
+    floors = {"fp16": Scenarios.ResNet50Batch1H100Fp16PeakRate, "int8": Scenarios.ResNet50Batch1H100Int8PeakRate}
+    us16 = resnet50_h100_profile().tensorrt("fp16", batch=1).to("microsecond").magnitude
+    math_us = {q: f.result.latency_compute.to("microsecond").magnitude for q, f in floors.items()}
+    assert math_us["fp16"] < 0.1 * us16   # prose: arithmetic is a small part, so halving it barely changes the total
+    n.update(ronesixteen=c(us16), rmathsixteen=c(math_us["fp16"]), rmatheight=c(math_us["int8"]))
 
     # ---- Mistake 2: batch-one 2048 x 2048 dense layer, A100 vs T4 (chapter: FpSmallBatchCalc)
     bw_a, bw_t = a100.memory.bandwidth.to("GB/s").magnitude, t4.memory.bandwidth.to("GB/s").magnitude
@@ -102,15 +99,15 @@ def numbers() -> dict:
     e_naive = naive_acc * e_access + e_mac
     e_sys = edge / width * e_access + e_mac
     n.update(qtwowidth=c(width), qtwonaiveacc=c(naive_acc), qtwosysacc=c(edge), qtwomac=f"{e_mac:g}",
-             qtwonaive=c(e_naive), qtwodram=f"{edge / width * e_access:.0f}", qtwosys=f"{e_sys:.0f}",
+             qtwonaive=c(e_naive), qtwosys=f"{e_sys:.0f}",
              qtworatio=f"{e_naive / e_sys:.0f}")
 
-    # ---- Q3: three kernels on the H100 FP16 roofline (chapter scenarios)
+    # ---- Q3 and the front plot: three kernels on the H100 FP16 roofline (chapter scenarios)
     ln = Scenarios.Gpt2XlLayerNormH100Roofline
     head = Scenarios.ResNet50ClassifierHeadH100Roofline
     i_ln = ln.point_intensity.to("flop/byte").magnitude
     i_head = head.point_intensity.to("flop/byte").magnitude
-    i_conv = s3.traffic_intensity
+    i_conv = Scenarios.ResNet50Stage3ConvBatch32.traffic_intensity
     n.update(qthreeln=f"{i_ln:.1f}", qthreehead=f"{i_head:.1f}", qthreeconv=f"{i_conv:.0f}",
              qthreelnrate=f"{bw * i_ln / 1e12:.1f}", qthreeheadrate=c(bw * i_head / 1e12),
              qthreeconvrate=c(min(peak16, bw * i_conv) / 1e12),

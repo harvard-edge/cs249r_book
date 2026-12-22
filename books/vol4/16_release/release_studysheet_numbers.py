@@ -22,7 +22,7 @@ def numbers() -> dict:
     n = {}
     aisle = Embodied.Scenario.WarehouseAisle
 
-    # ---- Worked example: the aisle spare (chapter: BiomechanicalImpactEnvelope, nbk-release-aisle-spare)
+    # ---- Worked example: how wrong one input can be (chapter: BiomechanicalImpactEnvelope, nbk-release-aisle-spare)
     stop = Scenarios.WarehouseFinishedStopAtAisleSpeed
     s = stop.result
     disp = Scenarios.WarehouseFinishedStopWithDispatch
@@ -50,16 +50,25 @@ def numbers() -> dict:
     travel_da = round(v * dda, 1)
     reserve = round(spare - travel_da, 1)
     assert abs(reserve - disp.result.spare.to("mm").magnitude) < 0.1
-    n.update(v=f(v, 1), tau=f(tau, 1), age=f(age, 1), onsetdelay=f(onset_delay, 0), abrake=f(a, 1),
-             jerk=f(j, 2), loc=f(loc, 0), track=f(trk, 0), margin=f(mar, 0), allow=f(loc + trk + mar, 0),
-             clear=f(clear / 1e3, 2), clearmm=f(clear, 0), dda=f(dda, 1),
-             react=f(react, 1), quad=f(quad, 1), jerkterm=f(jerkterm, 1), brake=f(brake, 1),
-             total=f(total, 1), spare=f(spare, 1), sparems=f(spare / v, 1),
-             travelda=f(travel_da, 1), reserve=f(reserve, 1))
+    # How far one input can be wrong (chapter: nbk-release-aisle-spare). v is in m/s and distances in mm, so mm / (m/s) = ms.
+    spare_ms = round(spare / v, 1)
+    reserve_ms = round(reserve / v, 1)
+    room = round(brake + spare, 1)
+    a_break = s.min_deceleration.to("m/s^2").magnitude  # break-even deceleration, jerk bound fixed
+    a_short = 100 * s.deceleration_shortfall
+    assert abs(spare_ms - s.delay_spare.to("ms").magnitude) < 0.1
+    assert abs(reserve_ms - disp.result.delay_spare.to("ms").magnitude) < 0.1
+    assert abs(room - s.braking_room.to("mm").magnitude) < 0.1
+    assert abs((v ** 2 / (2 * a_break) + v * a_break / (2 * j)) * 1e3 - room) < 0.1
+    n.update(v=f(v, 1), abrake=f(a, 1), jerk=f(j, 2), allow=f(loc + trk + mar, 0),
+             clear=f(clear / 1e3, 2), clearmm=f(clear, 0), dda=f(dda, 1), react=f(react, 1), brake=f(brake, 1),
+             total=f(total, 1), spare=f(spare, 1), sparems=f(spare_ms, 1), travelda=f(travel_da, 1),
+             reserve=f(reserve, 1), reservems=f(reserve_ms, 1), room=f(room, 1),
+             abreak=f(a_break, 2), ashort=f(a_short, 0))
     # picture: to-scale bar, 1 mm = 0.19 pt
     sc = 0.19
     n.update(preact=f(react * sc, 2), pbrake=f(brake * sc, 2), pallow=f((loc + trk + mar) * sc, 2),
-             pda=f(travel_da * sc, 2), preserve=f(reserve * sc, 2), pclear=f(clear * sc, 2))
+             pda=f(travel_da * sc, 2), preserve=f(reserve * sc, 2))
 
     # ---- Your turn: loaded trials put the low tail at 1.6 m/s^2 (the chapter's checkpoint input,
     # ReleaseWorkedVerdict.a_trial; its answer is not printed in the chapter). Student works from
@@ -99,8 +108,7 @@ def numbers() -> dict:
     t_q2 = dflag + t_flg
     n.update(lease=f(lease, 0), tick=f(tick, 0), bus=f(bus, 0), onset=f(onset, 0),
              tsilent=f(t_sil, 0), tflag=f(t_flg, 0), qdflag=f(dflag, 0), qtflag=f(t_q2, 0),
-             qdsilent=f(v * t_sil, 1), qdflagmm=f(v * t_q2, 1), qextra=f(v * (t_q2 - t_sil), 1),
-             crossover=f(t_sil - t_flg, 0))
+             qdsilent=f(v * t_sil, 1), qdflagmm=f(v * t_q2, 1))
 
     # ---- Q3: inspected-floor restricted mode (chapter: ReleaseEnvelope)
     restricted = Scenarios.WarehouseFinishedStopRestricted

@@ -2,7 +2,6 @@
 % Built with lualatex, like the book, with the book's notation macros and fonts.
 % A sheet is plain LaTeX content; its numbers come from \val{key}, set by the chapter's
 % numbers file (\setnum{key}{value}), which a small Python script computes from mlsysim.
-% Guidance: AIConfigs/projects/MLSysBook/.claude/rules/studysheet.md
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesClass{studysheet}[2026/11/19 MLSysBook chapter study sheet]
 \LoadClass[10pt]{article}

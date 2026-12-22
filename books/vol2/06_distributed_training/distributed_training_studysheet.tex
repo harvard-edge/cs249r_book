@@ -4,70 +4,75 @@
 \input{distributed_training_studysheet_numbers}
 \sheetvolume{2}
 \sheetchapter{6}{Distributed Training}
-\sheetsources{Numbers from the mlsysim registry and the chapter's modeled scenarios; HBM \val{hbmgib} GiB = \val{hbm} GB, GB decimal; assumed inputs are marked.}
+\sheetsources{Numbers from mlsysim and the chapter's modeled scenarios. GPU memory: \val{hbmgib} GiB = \val{hbm} GB. Assumed inputs are marked.}
 
 \begin{document}
 % ===================================================================== FRONT
 \frontside
 \begin{bigidea}
-Splitting training across machines \hl{moves the overhead} rather than shrinking the work. Each split
-divides compute or memory and pays in communication or coordination, so judge a layout by its
-\hl{time to the target quality}, not its accelerator count.
+Splitting training across machines leaves the total computation the same and \hl{moves the overhead}. Each
+split lowers the compute or memory needed per GPU, but adds communication or waiting. Compare layouts by their
+\hl{time to the target quality}, because adding accelerators can make training slower.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Three ways to cut the training loop.}{Data parallelism splits the batch, pipeline parallelism the
-  layers, tensor parallelism the matrices inside a layer.}
-\idea{The slowest worker sets the step.}{Each step waits at a barrier; if ranks are late
-  independently with chance $\NodeStragglerProbability$, a step is clean with chance $(1-\NodeStragglerProbability)^{\DeviceCount}$.}
-\idea{Sharding buys memory with messages.}{ZeRO and FSDP shard optimizer state, then gradients, then
-  weights, across the data-parallel ranks.}
-\idea{Tensor parallelism needs the fast domain.}{Its exchanges sit on every layer's critical path;
-  NVLink gives \val{nvlink} GB/s per direction, an NDR port \val{ndr} GB/s.}
-\idea{Pipelines trade bytes for bubbles.}{Stages pass only boundary activations, but fill and drain
-  idle every stage; more microbatches shrink the bubble.}
-\idea{Throughput must serve convergence.}{Past the critical batch, steps stop
-  falling; relaxed barriers (SSP, ASP) trade waiting for stale updates.}
+\idea{There are three main ways to split the work.}{Data parallelism splits the batch, pipeline parallelism
+  the layers, and tensor parallelism the matrices inside a layer.}
+\idea{The slowest worker sets the step.}{Every synchronous step waits for its latest worker. If each
+  of $\DeviceCount$ is late independently with probability $\NodeStragglerProbability$, none is late with
+  probability $(1-\NodeStragglerProbability)^{\DeviceCount}$.}
+\idea{Sharding saves memory but needs communication.}{ZeRO (Zero Redundancy Optimizer) splits training state into
+  shards across the data-parallel GPUs: first optimizer state, then also gradients, then also weights.}
+\idea{Tensor parallelism needs fast links.}{Each layer waits for exchanges. NVLink joins nearby GPUs at
+  \val{nvlink} GB/s each way. An NDR InfiniBand port joins nodes at \val{ndr} GB/s.}
+\idea{Pipelines leave GPUs idle.}{Stages (groups of layers) exchange only activations and their gradients, but
+  wait while the pipeline fills and drains (the bubble). Cutting the batch into more microbatches shrinks it.}
+\idea{Faster steps must still reach the target quality.}{Stale synchronous (SSP) and asynchronous (ASP) training
+  wait less but use older weights, which can cost extra steps.}
 \end{ideas}
 
 \vspace{8pt}
 \sheetsec{Where each split goes}
 \begin{sheettable}{@{}l l l l@{}}
-\thead{Axis} & \thead{Splits} & \thead{Exchanges} & \thead{Place on}\\ \midrule
-Tensor & layer matrices & two AllReduces per layer & one node\\
-Pipeline & layers & activations, one hop & across nodes\\
-Data & the batch & gradients, once per update & outermost\\
-Expert & experts & two AllToAlls per layer & high bisection\\ \midrule
-\multicolumn{4}{@{}l@{}}{\color{muted}$\DeviceCount = \DataParallelDegree\,\PipelineParallelDegree\,\TensorParallelDegree$; model splits divide all state by $\TensorParallelDegree\PipelineParallelDegree$ first.}\\
+\thead{Split} & \thead{Divides} & \thead{GPUs exchange} & \thead{Place on}\\ \midrule
+Tensor & matrices & 2 AllReduces/layer, each pass & within NVLink\\
+Pipeline & layers & boundary activations & across nodes\\
+Data & the batch & gradients, once per update & across nodes\\
 \end{sheettable}
+\vspace{3pt}
+{\fontsize{8.6}{11}\selectfont\color{muted}Passes are forward and backward. An AllReduce gives every GPU the sum of all their data.
+$\DeviceCount = \DataParallelDegree\,\PipelineParallelDegree\,\TensorParallelDegree$ (copies, stages, slices).
+Tensor and pipeline splits divide state by $\TensorParallelDegree\PipelineParallelDegree$.\par}
 
 \vspace{8pt}
 \fcard{Critical batch}%
   {\CriticalBatchSize \approx \frac{\operatorname{tr}(\GradientCovarianceMatrix)}{\lVert\nabla\LossFunction\rVert^{2}}
-   \qquad \DeviceCount_{\text{useful}} \approx \frac{\CriticalBatchSize}{\LocalBatchSize}}%
-  {Gradient noise over signal. Below $\CriticalBatchSize$ a bigger batch cuts steps
-   almost in proportion; above it, steps flatten while samples climb.}%
+   \qquad \DeviceCount_{\text{crossover}} \approx \frac{\CriticalBatchSize}{\LocalBatchSize}}%
+  {The critical batch $\CriticalBatchSize$ is about total gradient variance (noise) over squared gradient norm (signal).
+   With local batch $\LocalBatchSize$ fixed (weak scaling), $\DeviceCount_{\text{crossover}}$ workers reach it.
+   Well below $\CriticalBatchSize$, a bigger batch cuts steps almost in proportion. Above it, extra samples save fewer and fewer steps.}%
   {}{}
 \end{leftcol}%
 \begin{rightcol}
-\sheetsec{Formulas you will use}
 \fcard{The Fleet Law and scaling efficiency}%
   {\begin{gathered}\DistributedStepTime(\DeviceCount) = \frac{\IronLawComputeTime}{\DeviceCount} + \CommunicationTime(\DeviceCount)
    + \SynchronizationTime(\DeviceCount) - \OverlappedTime\\[2pt]
    \ScalingEfficiency = \frac{\IronLawComputeTime/\DeviceCount}{\DistributedStepTime(\DeviceCount)}\end{gathered}}%
-  {Compute divides by $\DeviceCount$; communication and synchronization (barriers, stragglers, bubbles) do not;
-   overlap hides part of them. A ring AllReduce takes
-   about \mbox{$2(\DeviceCount-1)/\DeviceCount\cdot\GradientPayload/\LinkBandwidth$} for gradient bytes $\GradientPayload$ at link rate $\LinkBandwidth$.}%
-  {Per-rank traces: one rank late into the collective while peers wait is a straggler; every rank slow
-   inside it is the link.}{}
-\fcard{Training state per GPU}%
-  {\text{DDP } \val{statebytes} \quad \text{Z1 } \val{weightgradbytes}+\tfrac{\val{optbytes}}{\DataParallelDegree}
-   \quad \text{Z2 } \val{halfbytes}+\tfrac{\val{gradoptbytes}}{\DataParallelDegree} \quad \text{Z3 } \tfrac{\val{statebytes}}{\DataParallelDegree}\ \text{B/param}}%
-  {FP16 weights and gradients (\val{halfbytes} B each), FP32 master weights and two Adam moments (\val{optbytes} B).
-   ZeRO-1 and ZeRO-2 swap the gradient AllReduce for a ReduceScatter plus a post-update parameter AllGather.}%
-  {Same bytes as DDP; ZeRO-3 gathers weights twice per step: \val{zthreemult}$\times$.}%
+  {With the global batch fixed (strong scaling), $\DeviceCount$ GPUs divide the one-GPU compute time $\IronLawComputeTime$. Communication $\CommunicationTime$ and
+   synchronization $\SynchronizationTime$ (late workers, bubbles) do not shrink this way. $\OverlappedTime$ is the part that
+   runs during compute, so it adds no time. Efficiency $\ScalingEfficiency$ is the compute share of the step.
+   A ring AllReduce of $\GradientPayload$ gradient bytes at link rate $\LinkBandwidth$ takes
+   about \mbox{$2(\DeviceCount-1)/\DeviceCount\cdot\GradientPayload/\LinkBandwidth$}.}%
+  {}{}
+\fcard{Training state per GPU, in bytes per parameter}%
+  {\begin{gathered}\text{DDP: } \val{statebytes} \qquad \text{ZeRO-1: } \val{weightgradbytes}+\tfrac{\val{optbytes}}{\DataParallelDegree}\\
+   \text{ZeRO-2: } \val{halfbytes}+\tfrac{\val{gradoptbytes}}{\DataParallelDegree} \qquad \text{ZeRO-3: } \tfrac{\val{statebytes}}{\DataParallelDegree}\end{gathered}}%
+  {Plain data parallelism (DDP) keeps a full copy on each GPU: 16-bit weights and gradients (\val{halfbytes} B each) and
+   \val{optbytes} B of Adam optimizer state, including 32-bit master weights. $\DataParallelDegree$ is the number of data-parallel GPUs.}%
+  {ZeRO-1 and ZeRO-2 send as many bytes as DDP: a ReduceScatter gives each GPU its slice of the summed gradients, then an
+   AllGather shares the updated weights. ZeRO-3, also called FSDP (Fully Sharded Data Parallel), instead gathers weights twice per step and sends \val{zthreemult}$\times$ as much.}%
   {\begin{tikzpicture}[sheet]
      \foreach \y/\lab/\x/\v in {48/DDP/\val{xddp}/\val{zddp},36/ZeRO-1/\val{xone}/\val{zone},24/ZeRO-2/\val{xtwo}/\val{ztwo},12/ZeRO-3/\val{xthree}/\val{zthree}}{
        \node[lab, anchor=east] at (44,\y) {\lab};
@@ -76,48 +81,52 @@ Expert & experts & two AllToAlls per layer & high bisection\\ \midrule
      \fill[accent] (48,43.5) rectangle ({48+\val{xddp}},52.5);
      \node[lab, anchor=west, text=white] at (52,48) {does not fit};
      \draw[dim, dashed] ({48+\val{xhbm}},2) -- ({48+\val{xhbm}},55);
-     \node[small, anchor=south] at ({48+\val{xhbm}},58) {\val{hbmgib} GiB (\val{hbm} GB)};
-     \node[note, anchor=north west] at (48,0) {chapter: \val{zparams}B model, \val{zgpus} GPUs};
+     \node[small, anchor=south] at ({48+\val{xhbm}},58) {GPU memory: \val{hbm} GB (\val{hbmgib} GiB)};
+     \node[note, anchor=north west] at (48,0) {the chapter's \val{zparams}B model on \val{zgpus} data-parallel GPUs};
    \end{tikzpicture}}
 \fcard{Pipeline bubble}%
   {\text{idle share} = \frac{\PipelineParallelDegree-1}{\MicrobatchCount+\PipelineParallelDegree-1}}%
-  {$\PipelineParallelDegree$ stages, $\MicrobatchCount$ microbatches per update. Idle time is busy time
-   $\times\,(\PipelineParallelDegree-1)/\MicrobatchCount$.}%
+  {There are $\PipelineParallelDegree$ stages and $\MicrobatchCount$ microbatches per update in each model copy.
+   Idle time is \mbox{$(\PipelineParallelDegree-1)/\MicrobatchCount$} times busy time (compute and tensor exchanges).}%
   {}{}
 \end{rightcol}
 
 % ===================================================================== BACK
 \backside
 \begin{answers}
-\ans{Finish}{\val{statetotal} $\div$ \val{cmodel} = \val{cstate} GB, over \val{hbm}. ZeRO-1: weights and gradients
-  \val{cwg} GB + optimizer \val{copt} GB (\val{statetotal} GB $\times$ \val{optbytes}/\val{statebytes} $\div$ \val{cgroup}) = \val{czero} GB, fits.
-  Bubble \val{cppminus}/\val{cbubbleden} = \val{cbubble}\%, \val{cbub} s against \val{tbub} s, but ZeRO-1 adds a
-  parameter AllGather (state, bubble cards).}
-\ans{1}{DDP \val{qoneddp} GB: no. ZeRO-1: \val{qoneparams}B $\times$ (\val{weightgradbytes} + \val{qoneoptshard}) = \val{qoneone} GB,
-  leaving \val{qoneleft} GB: least sharding that fits. ZeRO-2 frees memory not needed;
-  ZeRO-3 (\val{qonethree} GB) costs \val{zthreemult}$\times$ the traffic (state card).}
+\ans{Finish}{(a) \val{statetotal} $\div$ \val{cmodel} = \val{cstate} GB, more than \val{hbm} GB, so no. (b) Weights and gradients
+  \val{cstate} $\times$ \val{weightgradbytes}/\val{statebytes} = \val{cwg} GB; optimizer state \val{cstate} $\times$ \val{optbytes}/\val{statebytes} $\div$ \val{cdp} = \val{copt} GB. The total,
+  \val{czero} GB, fits. An AllGather shares the new weights. (c) \val{cppminus}/\val{cbubbleden} = \val{cbubble}\%;
+  (\val{tcomp} + \val{ttp}) $\times$ \val{cppminus}/\val{cmicro} = \val{cbub} s, down from \val{tbub} s. (d) Yes, by \val{cgap} s. The bubble shrinks by \val{cshrink} s, but each GPU's
+  gradient slice is twice as large, so exposed reduction grows by \val{cgrow} s.}
+\ans{1}{(a) DDP needs \val{qoneparams}B $\times$ \val{statebytes} B = \val{qoneddp} GB and does not fit. ZeRO-1 does: \val{qoneparams}B $\times$ (\val{weightgradbytes} + \val{optbytes}/\val{qonegpus}) = \val{qoneone} GB,
+  which leaves \val{qoneleft} GB. (b) No more memory is needed, and ZeRO-3 sends
+  \val{zthreemult}$\times$ the bytes (\emph{Training state per GPU}).}
 \columnbreak
-\ans{2}{NDR is \val{linkratio}$\times$ slower: \val{qtwonv} $\times$ \val{linkratio} $\approx$ \val{qtwoib} ms, \val{qtwoover}$\times$ the
-  \val{qtwocomp} ms of compute, on the critical path. Keep tensor groups in the node (placement table).}
-\ans{3}{\val{qthreeontime} to the \val{qthreen} $=$ \val{qthreeclean}\%: \val{qthreelate}\% stall. Per-rank traces: a straggler
-  is one rank late into the collective; a slow link makes every rank slow inside it (Fleet Law card).}
-\ans{4}{$\CriticalBatchSize$ = \val{qfourtrace}M $\div$ \val{qfournorm} = \val{qfourcrit}; useful workers $\approx$ \val{qfouruseful}.
-  \val{qfourn} $\times$ \val{qfourlocal} = \val{qfourglobal}, \val{qfourmult}$\times$ $\CriticalBatchSize$: steps barely fall while samples climb (critical-batch card).}
+\ans{2}{(a) NDR is \val{nvlink} $\div$ \val{ndr} = \val{linkratio}$\times$ slower: \val{qtwonv} $\times$ \val{linkratio} $\approx$ \val{qtwoib} ms.
+  (b) No. The layer would wait
+  \val{qtwoover}$\times$ as long as it computes. Stay on NVLink (\emph{Tensor parallelism needs fast links}).}
+\ans{3}{(a) $\val{qthreeontime}^{\val{qthreen}} \approx$ \val{qthreeclean}\%; the other \val{qthreelate}\% wait. (b) No. It also depends on how late the last worker is and what
+  other work can continue (\emph{The slowest worker sets the step}).}
+\ans{4}{(a) $\CriticalBatchSize \approx$ \val{qfourtrace}M $\div$ \val{qfournorm} = \val{qfourcrit}, reached at \val{qfourcrit} $\div$ \val{qfourlocal} = \val{qfouruseful} workers.
+  (b) The batch is \val{qfourn} $\times$ \val{qfourlocal} = \val{qfourglobal}, or \val{qfourmult}$\times$ $\CriticalBatchSize$. Steps still fall, but by far
+  less than the batch grows, so total samples climb. Measure the time to target quality (\emph{Critical batch}).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
-\begin{practicebox}\boxtitle{Does the reference layout fit, and what does each axis cost?}
-The chapter's \val{refparams}B model on \val{refgpus} GPUs (\val{hbmgib} GiB = \val{hbm} GB each): tensor \val{reftp},
-pipeline \val{refpp}, data \val{refdp}; \val{batch} sequences per update, one per microbatch. GPU compute
-\val{tcomp} s; tensor exchanges \val{ttp} s; gradient reduction \val{tdp}~s, \val{overlap}\% hidden behind backward.
+\begin{practicebox}\boxtitle{Does this layout fit, and how long is one step?}
+The chapter's modeled job: \val{refparams}B parameters, \val{refgpus} GPUs of \val{hbm} GB, \val{reftp} tensor slices,
+\val{refpp} pipeline stages, \val{refdp} data-parallel copies. Each update uses \val{batch} sequences, one per microbatch. Each GPU computes for
+\val{tcomp} s and spends \val{ttp} s on tensor exchanges. Gradient reduction takes \val{tdp}~s, and \val{overlap}\% of it
+runs during the backward pass.
 \begin{steps}
-\item Devices: \val{reftp} $\times$ \val{refpp} $\times$ \val{refdp} $=$ \val{refgpus}. State: \val{refparams}B $\times$ \val{statebytes} B $=$
-  \val{statetotal} GB $\div$ \val{refmodel} $=$ \res{\val{refstate} GB}, leaving \val{refhead} GB.
-\item Microbatches: \val{batch} $\div$ \val{refdp} $=$ \val{refmicro}. Bubble \val{refppminus}/\val{refbubbleden} $=$ \res{\val{refbubble}\%};
-  $(\val{tcomp} + \val{ttp}) \times \val{refppminus}/\val{refmicro}$ $=$ \val{tbub} s idle.
-\item Exposed reduction \val{tdp} $\times$ \val{exposedfrac} $=$ \val{tdpexp} s. Fleet Law: compute \val{tcomp} + communication (tensor \val{ttp} + exposed \val{tdpexp})
-  + synchronization (bubble \val{tbub}) $=$ \res{\val{tstep}~s}; $\ScalingEfficiency$ $=$ \val{tcomp} $\div$ \val{tstep} $=$ \res{\val{refeta}\%}.
+\item Memory: \val{refparams}B $\times$ \val{statebytes} B $=$ \val{statetotal} GB of state. Divide by \val{reftp} $\times$ \val{refpp}:
+  \res{\val{refstate} GB} per GPU. It fits and leaves \val{refhead} GB for activations.
+\item Bubble: each model copy gets \val{batch} $\div$ \val{refdp} $=$ \val{refmicro} microbatches.
+  Idle share $\val{refppminus}/(\val{refmicro}+\val{refppminus})$ $=$ \res{\val{refbubble}\%}; idle time $(\val{tcomp} + \val{ttp}) \times \val{refppminus}/\val{refmicro}$ $=$ \val{tbub} s.
+\item Exposed (not overlapped) reduction: \val{tdp} $\times$ \mbox{(1 $-$ \val{overlapfrac})} $=$ \val{tdpexp} s. Step: compute \val{tcomp} + tensor \val{ttp} + reduction \val{tdpexp} + bubble \val{tbub} $=$ \res{\val{tstep}~s}.
+\item Efficiency: $\ScalingEfficiency$ $=$ \val{tcomp} $\div$ \val{tstep} $=$ \res{\val{refeta}\%}.
 \end{steps}
 {\centering
 \begin{tikzpicture}[sheet]
@@ -127,45 +136,46 @@ pipeline \val{refpp}, data \val{refdp}; \val{batch} sequences per update, one pe
   \draw[dim] ({(\val{barcomp}+\val{bartp})/2},12) -- ({(\val{barcomp}+\val{bartp})/2},16);
   \node[small, anchor=south east] at ({(\val{barcomp}+\val{bartp})/2+2},16.5) {tensor};
   \draw[dim] ({(\val{bardp}+\val{barbub})/2},0) -- ({(\val{bardp}+\val{barbub})/2},-4);
-  \node[small, anchor=north east] at ({(\val{bardp}+\val{barbub})/2+2},-4.5) {bubble};
+  \node[small, anchor=north west] at ({(\val{bardp}+\val{barbub})/2-3},-4.5) {bubble};
+  \draw[dim] (\val{bardp},0) -- (\val{bardp},12);
+  \draw[dim] ({(\val{bartp}+\val{bardp})/2},0) -- ({(\val{bartp}+\val{bardp})/2},-4);
+  \node[small, anchor=north east] at ({(\val{bartp}+\val{bardp})/2+3},-4.5) {reduction};
   \node[lab, anchor=west] at ({\val{barbub}+4},6) {\val{tstep} s};
 \end{tikzpicture}\par}\vspace{2pt}
-\takeaway{Memory picks the layout; each axis adds exchange or idle time.}
+\takeaway{Memory determines which layouts fit. Compare their full step times to find the fastest.}
 \end{practicebox}
 
-\vspace{8pt}
+\vspace{4pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{A shallower pipeline: tensor \val{reftp}, pipeline \val{cpp}, data \val{cdp}}
-Same model and batch: \val{cmicro} microbatches each.\par\vspace{3pt}
-\textbf{Given:} state per GPU $=$ \val{statetotal} GB $\div$ (\val{reftp} $\times$ \val{cpp}).\par
-\textbf{You:} does it fit? If not, add ZeRO-1 across the data-parallel group. Find the bubble
-and idle time; name the collective ZeRO-1 adds.
+\textbf{Given:} the same job, compute time and tensor time; state of \val{statetotal} GB $\div$ (\val{reftp} $\times$ \val{cpp}) per GPU;
+\val{cmicro} microbatches per copy; a modeled exposed reduction of \val{cexposed} s.\par
+\textbf{You:} (a) Does it fit? (b) Add ZeRO-1 across the \val{cdp} data-parallel GPUs. Does it fit now? What exchange follows the update?
+(c) Find the idle share and idle time. (d) Is the step longer than in the example? Why?
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``Four times the GPUs gives about four times the speed.''}%
-  {GPT-2: \val{gptgrad} GB of gradients, \val{gptcomp} s of compute. Across \val{gptgpus} GPUs on \val{ethgbit} Gb/s
-   Ethernet (\val{ethbytes} GB/s) the \val{gptnodes}-node ring moves \val{gptring} GB in \val{gptinter} s. Speedup: \val{gptspone}$\times$ on one
-   \val{gptsmall}-GPU node, only \val{gptspfour}$\times$ here.}{}
-\mistake{``Full sharding is free memory.''}%
-  {The \val{refparams}B model on \val{fsgpus} GPUs fits at \val{fsstate} GB each, but each rank transfers the nonlocal share of \val{fsweights} GB twice for weights
-   and once for gradients: \val{fstraffic} GB, \val{fstime} s on one NDR port, \val{fsratio}$\times$ reference compute.}{}
-\mistake{``Plan capacity from measured fleet MFU times $\ScalingEfficiency$.''}%
-  {It counts the losses twice. Node MFU \val{mfulocal}\% $\times$ $\ScalingEfficiency$ \val{refetaprec}\% $=$ \val{mfufleet}\%
-   fleet MFU. Applying \val{refetaprec}\% again to the measured \val{mfufleet}\% budgets \val{mfutwice}\%.}{}
+  {With a fixed batch per GPU, the chapter's GPT-2 step has \val{gptcomp} s of compute and \val{gptgrad} GB of gradients. One node of
+   \val{gptsmall} GPUs processes samples \val{gptspone}$\times$ as fast as one GPU. With \val{gptnodes} nodes on \val{ethgbit} Gb/s Ethernet (\val{ethbytes} GB/s), the ring between nodes takes \val{gptinter} s to move
+   \val{gptring} GB, so \val{gptgpus} GPUs are only \val{gptspfour}$\times$ as fast as one.}{}
+\mistake{``Full sharding saves memory at no cost.''}%
+  {With ZeRO-3 on \val{fsgpus} GPUs, the \val{refparams}B model's state fits at \val{fsstate} GB each. But in each step, a GPU gathers the
+   other GPUs' weight slices twice and reduces gradients once, moving \val{fstraffic} GB. Over one NDR port alone that takes
+   \val{fstime}~s, \val{fsratio}$\times$ the worked example's compute.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} a \val{qoneparams}B model, \val{qonegpus}-GPU data-parallel group, \val{hbmgib} GiB (\val{hbm} GB) GPUs, \val{qonekeep} GB
-  kept for activations. Which least-sharded stage fits, and why stop there?
-\item One reference-model layer, one sequence: \val{reftp}-way tensor parallelism takes \val{qtwocomp} ms of compute and
-  \val{qtwonv} ms of exchanges on NVLink. Should it span two nodes, exchanging over one NDR port?
-\item \assumed{} \val{qthreen} workers, each late on \val{qthreep}\% of steps. What share of steps is straggler-free?
-  What evidence separates a straggler from a slow link?
-\item \assumed{} a pilot trace gives $\operatorname{tr}(\GradientCovarianceMatrix)$ $=$ \val{qfourtrace}M and $\lVert\nabla\LossFunction\rVert^{2}$ $=$ \val{qfournorm};
-  local batch \val{qfourlocal}. About how many workers still pay off? Judge \val{qfourn}.
+\item \assumed{} a \val{qoneparams}B-parameter model trains on \val{qonegpus} data-parallel GPUs with \val{hbm} GB each and must keep \val{qonekeep} GB
+  per GPU for activations. (a) Which stage, from DDP to ZeRO-3, fits with the least sharding? (b) Why not shard more?
+\item For one layer of the \val{refparams}B model and one sequence, a tensor-parallel group of \val{reftp} GPUs computes for \val{qtwocomp} ms and exchanges data for
+  \val{qtwonv} ms over NVLink. (a) How long would the exchange take over one NDR port? (b) Should this group span two nodes joined by NDR?
+\item \assumed{} each of \val{qthreen} workers is late on \val{qthreep}\% of steps, independently. (a) What share of steps has no late worker?
+  (b) Does this share alone tell you how much time is lost? Why?
+\item \assumed{} a pilot run gives $\operatorname{tr}(\GradientCovarianceMatrix)$ $=$ \val{qfourtrace}M and $\lVert\nabla\LossFunction\rVert^{2}$ $=$ \val{qfournorm}.
+  The local batch stays at \val{qfourlocal}. (a) At about how many workers does the global batch reach the critical batch? (b) What would \val{qfourn} workers gain, and at what cost?
 \end{qs}
 \end{rightcol}
 \end{document}

@@ -4,115 +4,119 @@
 \input{conclusion_studysheet_numbers}
 \sheetvolume{2}
 \sheetchapter{17}{Conclusion}
-\sheetsources{Numbers from the mlsysim registry and the chapter's modeled scenarios (GPU-only failures); questions marked assumed use new inputs.}
+\sheetsources{Numbers from mlsysim and the chapter's modeled scenarios (GPU failures only). Items marked assumed use new inputs.}
 
 \begin{document}
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
-At fleet scale a better model or accelerator alone does not make a better service. The volume's thread:
-the \hl{C\textsuperscript{3}~taxonomy} traces execution costs to compute, communication or coordination, and
-\hl{the Fleet Law} prices them in step time; six principles locate where that price is paid. The volume
-closes on one method: find the binding term, measure its cost, keep displaced costs visible.
+In a large fleet of machines, a better model or a faster accelerator does not by itself make a better service. The limit can be the
+network, failure recovery, the service promised to users, or a duty such as fairness. Find what limits
+the fleet, measure it, and keep track of the \hl{costs a fix moves elsewhere}.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Scale can move the binding constraint off the node.}{It moves into the fabric, recovery, the service
-  contract and obligations.}
-\idea{Find the binding term; never assume it.}{Barrier idle time is ambiguous: per-rank traces split late
-  arrival from slow transfer.}
-\idea{Overhead is displaced, not removed.}{Gradient compression cuts bytes but moves cost into convergence
-  risk; keep evidence that quality still holds.}
-\idea{Check the break-even speedup.}{A faster finish can cost more GPU-hours.}
-\idea{Identify the decision owner.}{Reviewers clear backlogs. The release owner chooses between conflicting fairness criteria.}
-\idea{Judge a change at the fleet boundary.}{Halving link energy per bit at fixed traffic saves at most half
-  the links' share of fleet power (Amdahl on energy).}
+\idea{Measure to find the limiting term.}{Workers at a barrier wait for the last one. Timing traces from
+  every worker show whether a transfer is slow or a worker is late.}
+\idea{A fix can move a cost elsewhere.}{Gradient compression sends fewer bytes but may hurt convergence and accuracy. Keep
+  evidence that quality still holds.}
+\idea{Finishing sooner can cost more GPU-hours.}{Doubling the GPUs without doubling the speed uses more GPU-hours for the same work.}
+\idea{Know who must decide.}{If a fairness check has too few labeled outcomes, more reviewers can help. If two
+  criteria cannot both be met, the release owner must choose.}
+\idea{Judge a saving over the whole fleet.}{By Amdahl's law, halving link energy per bit at fixed traffic
+  saves at most half the links' share of fleet power.}
 \end{ideas}
 
-\vspace{10pt}
+\vspace{8pt}
+\sheetsec{Six principles and their metrics}
+\begin{sheettable}{@{}L L L@{}}
+\thead{Principle} & \thead{Key metric} & \thead{Practice it demands}\\ \midrule
+Infrastructure determines capability & FLOP/s, bandwidth, rack power & co-design hardware with algorithms\\
+Communication can dominate & exposed communication time & expect bottlenecks to migrate\\
+Failure is routine & MTBF, checkpoint overhead & treat failure as steady state\\
+Serving is bounded by its contract & 99th-percentile (p99) latency on target & reserve headroom (spare capacity)\\
+Responsibility constrains design & subgroup error rates, privacy budget & instrument first: measure early\\
+Sustainability is a first-order cost & energy per query, carbon & compound small efficiency gains\\
+\end{sheettable}
+
+\vspace{8pt}
+\sheetsec{Two decisions, separate evidence}
+\begin{sheettable}{@{}l L@{}}
+\thead{Decision} & \thead{Passes when}\\ \midrule
+Expand to finish sooner & the measured step speedup beats break-even, and the time saved is worth the extra accelerator-hours\\
+Release the model & tests fixed in advance pass: p99 latency under production-like load, with room to roll back;
+  a record of data, code and weights; a bound on what outputs can disclose; training energy recorded\\
+\end{sheettable}
+\end{leftcol}%
+\begin{rightcol}
+\fcard{Fleet Law: step time from the three C\textsuperscript{3} costs}%
+  {\DistributedStepTime(\DeviceCount) = \under{\frac{\IronLawComputeTime}{\DeviceCount}}{compute}
+   + \under{\CommunicationTime(\DeviceCount)}{communication} + \under{\SynchronizationTime(\DeviceCount)}{coordination}
+   - \under{\OverlappedTime}{hidden}}%
+  {For fixed work on $\DeviceCount$ devices, only the compute term is sure to shrink as $\DeviceCount$ grows.}%
+  {$\IronLawComputeTime$ is the compute time on one device. Coordination includes waiting for other workers and recovery pauses. Exposed communication is not hidden behind compute.}{}
+\fcard{Recovery cost of a bigger fleet}%
+  {\SystemMtbf = \frac{\MeanTimeToFailure}{\DeviceCount}, \qquad
+   \CheckpointOverheadFraction \approx \sqrt{\frac{2\,\CheckpointWriteTime}{\SystemMtbf}}}%
+  {$\MeanTimeToFailure$ is a device's mean time to failure; $\SystemMtbf$ is the job's mean time between failures.
+   $\CheckpointOverheadFraction$ is the time share lost to checkpoint writes
+   ($\CheckpointWriteTime$ each) and redone work.\par\vspace{2pt}
+   Run time for fixed work is proportional to $\DistributedStepTime/(1-\CheckpointOverheadFraction)$, so a bigger fleet
+   finishes sooner only if its step speedup beats the break-even:
+   $(1-\CheckpointOverheadFraction)$ before $\div$ $(1-\CheckpointOverheadFraction)$ after.}%
+  {Assumes independent GPU failures that each stop the job, checkpoints at the Young-Daly interval (which balances write time against lost work), and
+   $\DistributedStepTime$ measured without interruptions. Accelerator-hours $= \DeviceCount \times$ run time.}{}
+\fcard{What doubling training compute buys}%
+  {\ScalingLawLoss \propto \TrainingCompute^{-\ScalingExponent}
+   \;\Rightarrow\; \text{doubling multiplies } \ScalingLawLoss \text{ by } 2^{-\ScalingExponent}}%
+  {$\ScalingLawLoss$ is the loss and $\TrainingCompute$ the training compute. With the fitted exponent
+   $\ScalingExponent = \val{kaplanalpha}$, each doubling multiplies loss by \val{lossfactor} (\val{losscut}\% less).}%
+  {Later doublings remove less loss. Valid only in the fitted range.}{}
+
+\vspace{8pt}
 \sheetsec{Diagnosing an execution bottleneck}
 {\centering
 \begin{tikzpicture}[sheet, every node/.style={nbox, text width=58pt, align=center, minimum height=20pt}]
   \node (a) at (38,20) {observed symptom};
-  \node (b) at (122,20) {falsifiable metric};
-  \node[accbox, text width=58pt, align=center, minimum height=20pt] (c) at (206,20) {binding C\textsuperscript{3} term};
-  \node (d) at (206,-18) {stack row that owns the fix};
-  \node (e) at (122,-18) {cost the fix displaces};
+  \node (b) at (122,20) {metric that can test it};
+  \node[accbox, text width=58pt, align=center, minimum height=20pt] (c) at (206,20) {limiting C\textsuperscript{3} term};
+  \node (d) at (206,-18) {fleet-stack row that owns the fix};
+  \node (e) at (122,-18) {cost the fix moves elsewhere};
   \node[hotbox, text width=58pt, align=center, minimum height=20pt] (f) at (38,-18) {evidence to keep};
   \draw[arr] (a) -- (b); \draw[arr] (b) -- (c); \draw[arr] (c) -- (d); \draw[arr] (d) -- (e); \draw[arr] (e) -- (f);
 \end{tikzpicture}\par}
+\vspace{5pt}
+{\fontsize{8.6}{11}\selectfont\color{muted}Fleet stack, bottom to top: Infrastructure, Distribution, Serving,
+Governance. Assurance (security, robustness) is a row of Governance.\par}
 
-\vspace{10pt}
-\sheetsec{Six principles and their metrics}
-\begin{sheettable}{@{}L L L@{}}
-\thead{Principle} & \thead{Key metric} & \thead{Practice it demands}\\ \midrule
-Infrastructure determines capability & FLOP/s, bandwidth, power & co-design hardware with algorithms\\
-Communication can dominate & exposed comm time & expect bottlenecks to migrate\\
-Failure is routine & MTBF, checkpoint overhead & treat failure as steady state\\
-Serving is bounded by its contract & p99 within the SLO & reserve headroom\\
-Responsibility constrains design & subgroup error, privacy budget & instrument first\\
-Sustainability is a first-order cost & energy per query, carbon & compound small gains\\
-\end{sheettable}
-\end{leftcol}%
-\begin{rightcol}
-\sheetsec{Formulas you will use}
-\fcard{Fleet Law: the price}%
-  {\DistributedStepTime(\DeviceCount) = \under{\frac{\IronLawComputeTime}{\DeviceCount}}{compute}
-   + \under{\CommunicationTime(\DeviceCount)}{communication} + \under{\SynchronizationTime(\DeviceCount)}{coordination}
-   - \under{\OverlappedTime}{hidden}}%
-  {On $\DeviceCount$ devices, only the compute term shrinks. Recovery pauses add to $\SynchronizationTime$.}{}{}
-\fcard{Recovery cost of a bigger fleet}%
-  {\SystemMtbf = \frac{\MeanTimeToFailure}{\DeviceCount}, \qquad
-   \CheckpointOverheadFraction \approx \sqrt{\frac{2\,\CheckpointWriteTime}{\SystemMtbf}}}%
-  {Per-device MTTF over $\DeviceCount$ devices; at the Young-Daly interval, checkpoint-and-rework overhead
-   (write time $\CheckpointWriteTime$) grows as $\sqrt{\DeviceCount}$. With uninterrupted step time
-   $\DistributedStepTime$, fixed work takes $\propto \DistributedStepTime / (1-\CheckpointOverheadFraction)$:
-   break-even step speedup $= (1-\CheckpointOverheadFraction)$ before $\div$ after. Accelerator-hours
-   $= \DeviceCount \times$ run time.}%
-  {Independent GPU failures; the job needs every GPU.}{}
-\fcard{What a doubling buys}%
-  {\ScalingLawLoss \propto \TrainingCompute^{-\ScalingExponent}
-   \;\Rightarrow\; \text{doubling multiplies } \ScalingLawLoss \text{ by } 2^{-\ScalingExponent}}%
-  {Fitted exponent \val{kaplanalpha}: loss $\times$\val{lossfactor} (\val{losscut}\% less) per doubling;
-   same fraction, smaller absolute gain, full price.}%
-  {Only inside the fitted range.}{}
-
-\vspace{10pt}
-\sheetsec{Two decisions, separate evidence}
-\begin{sheettable}{@{}l L@{}}
-\thead{Decision} & \thead{Passes when}\\ \midrule
-Accept the expansion & measured step speedup beats break-even\\
-Release the model & gates set before exposure: p99 under production load with rollback headroom;
-  provenance of data, code, weights; bounded disclosure; energy accounted\\
-\end{sheettable}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
 \backside
 \begin{answers}
-\ans{Finish}{\val{mttf} $\div$ \val{quadgpus} $=$ \val{quadmtbf} h $=$ \val{quadmtbfsec} s; $\sqrt{\val{youngdaly} \times \val{writes} \div \val{quadmtbfsec}}$
-  $=$ \val{quadover}\% (\val{quadovergrowth}$\times$ the reference: $\sqrt{\DeviceCount}$). Break-even \val{refkeep} $\div$ \val{quadkeep} $=$
-  \val{quadbreakeven}$\times$; at the ideal \val{quadfactor}$\times$ step, accelerator-hours rise \val{quadhoursup}\%.}
-\ans{1}{(a) Aligned per-rank traces: arrival skew versus exposed collective time. (b) Communication (communication
-  can dominate); expect the bottleneck to migrate, so measure again after the fix. (c) Convergence and accuracy
-  risk; keep the evaluation record showing quality still holds.}
-\ans{2}{(a) Yes for time: \val{qspeedup} $>$ \val{breakeven}. Accelerator-hours $\times$ \val{factor} $\div$ \val{qspeedup} $\times$ \val{breakeven}
-  $=$ \val{qhoursratio}, \val{qhoursup}\% more for the same work. (b) No: a release gate fails. It returns to the row that owns it (assurance)
-  and the model ships only after the revised candidate passes (two-decisions table). (c)
-  \val{lossfactor}$^{\val{fourdoublings}}$ $=$ \val{fourlossfactor}, a \val{fourlosscut}\% cut, inside the fitted range only (doubling card).}
-\ans{3}{At most \val{qlinkcut}\% of \val{qlinkshare}\% $=$ \val{qfleetsave}\% of fleet power: judge at the fleet boundary (Amdahl applied to
-  energy), and only while traffic stays fixed.}
-\ans{4}{\val{llamadays} $\times$ \val{hoursperday} h $\div$ \val{llamastops} $\approx$ \val{llamahours} h between stops. Failure is routine: treat it as steady state
-  (principles table): budget checkpoint writes and rollback rework (recovery card).}
+\ans{Finish}{\val{quadmtbf} h is \val{quadmtbfsec} s, so the overhead is $\sqrt{\val{youngdaly} \times \val{writes} \div \val{quadmtbfsec}}$
+  $=$ \val{quadover}\%, about \val{quadovergrowth}$\times$ the reference because $\sqrt{\val{quadfactor}} = \val{quadovergrowth}$. Break-even: \val{refkeep} $\div$ \val{quadkeep} $=$
+  \val{quadbreakeven}$\times$. At the ideal \val{quadfactor}$\times$ step speedup, accelerator-hours rise \val{quadhoursup}\%.}
+\ans{1}{(a) Aligned timing traces from every worker. They separate arrival times from exposed transfer time.
+  (b) Communication. Expect bottlenecks to migrate, so measure again after the fix. (c) It moves cost into convergence and accuracy
+  risk. Keep the evaluation record showing that quality still meets its target (A fix can move a cost elsewhere).}
+\ans{2}{(a) Yes: \val{qspeedup} $>$ \val{breakeven}. Accelerator-hours are multiplied by \val{factor} $\div$ \val{qspeedup} $\times$ \val{breakeven}
+  $=$ \val{qhoursratio}, \val{qhoursup}\% more. The team must judge whether the time saved is worth it.
+  (b) No. The disclosure test fails. The fix belongs to the Assurance row, and only a revised candidate that passes can ship.
+  (c) Quadrupling is \val{fourdoublings} doublings: \val{lossfactor}$^{\val{fourdoublings}}$ $=$ \val{fourlossfactor}, a \val{fourlosscut}\% cut, valid only inside the fitted range.}
+\ans{3}{At most \val{qlinkcut}\% of \val{qlinkshare}\% $=$ \val{qfleetsave}\% of fleet power, and only while traffic stays fixed. The rule is
+  Amdahl's law applied to energy (Judge a saving over the whole fleet).}
+\ans{4}{(a) \val{llamadays} $\times$ \val{hoursperday} h $\div$ \val{llamastops} $\approx$ \val{llamahours} h. (b) Failure is routine.
+  (c) Writing checkpoints and redoing lost work (Recovery cost of a bigger fleet).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
-\begin{practicebox}\raggedright\boxtitle{Does doubling the cluster pay for its recovery cost?}
-Archetype A: a \val{params}B model on \val{refgpus} GPUs grows to \val{expgpus}. Per-GPU MTTF \val{mttf} h; the
-\val{ckpttb} TB checkpoint takes \val{writes} s to write.\par\vspace{5pt}
+\begin{practicebox}\raggedright\boxtitle{Does recovery cancel the gain from doubling?}
+A \val{params}B-parameter model trains on \val{refgpus} GPUs, and the team proposes \val{expgpus}. Each GPU has an MTTF of \val{mttf} h.
+Writing the \val{ckpttb} TB checkpoint takes \val{writes} s.\par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\sx{190/\val{quadgpusraw}} \pgfmathsetmacro\sy{48/4}
@@ -130,49 +134,49 @@ Archetype A: a \val{params}B model on \val{refgpus} GPUs grows to \val{expgpus}.
   \node[lab, anchor=west] at (150,14) {overhead grows as $\sqrt{\DeviceCount}$};
 \end{tikzpicture}\par}
 \begin{steps}
-\item Interval: \val{mttf} $\div$ \val{refgpus} $=$ \res{\val{refmtbf} h}; $\div$ \val{expgpus} $=$ \res{\val{expmtbf} h}.
-\item Overhead: $\sqrt{\val{youngdaly} \times \val{writes}\text{ s} \div \val{refmtbfsec}\text{ s}}$ $=$ \res{\val{refover}\%}; on
-  \val{expgpus}, \res{\val{expover}\%} ($\times$\val{overgrowth} $=\sqrt{\val{factor}}$).
-\item Break-even step speedup: \val{refkeep} $\div$ \val{expkeep} $=$ \res{\val{breakeven}$\times$}: recovery alone does not block it.
-\item At the ideal \val{factor}$\times$ step, accelerator-hours rise \res{\val{hoursup}\%}.
+\item Mean time between failures (MTBF): \val{mttf} $\div$ \val{refgpus} $=$ \res{\val{refmtbf} h}. With \val{expgpus} GPUs it is \res{\val{expmtbf} h}.
+\item Overhead: \val{refmtbf} h is \val{refmtbfsec} s, so $\sqrt{\val{youngdaly} \times \val{writes} \div \val{refmtbfsec}}$ $=$ \res{\val{refover}\%}. With
+  \val{expgpus} GPUs it is \res{\val{expover}\%}, larger by $\sqrt{\val{factor}} \approx \val{overgrowth}$.
+\item Break-even step speedup (useful share before $\div$ after): \val{refkeep} $\div$ \val{expkeep} $=$ \res{\val{breakeven}$\times$}. A larger measured speedup finishes sooner.
+\item At the ideal \val{factor}$\times$ step speedup, accelerator-hours are multiplied by $\val{factor} \div \val{factor} \times \val{breakeven}$ (GPUs $\div$ speedup $\times$ break-even), a rise of \res{\val{hoursup}\%}.
 \end{steps}
-\takeaway{Recovery alone barely moves break-even; the measured step speedup, set by exposed communication, decides.}
+\takeaway{Recovery from GPU failures alone does not block this expansion. The measured step speedup decides, and exposed communication lowers it.}
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Your turn: finish it}
-\begin{practicebox}\raggedright\boxtitle{\assumed{} quadruple instead, to \val{quadgpus} GPUs}
-\textbf{Given:} interval \val{mttf} $\div$ \val{quadgpus} $=$ \val{quadmtbf} h.\par
-\textbf{You:} find the overhead, the break-even step speedup, and the accelerator-hour rise at the ideal
-step.\par\vspace{40pt}
+\begin{practicebox}\raggedright\boxtitle{The same job on four times the GPUs}
+\assumed{} the team goes to \val{quadgpus} GPUs instead.\par\vspace{4pt}
+\textbf{Given:} MTBF \val{mttf} $\div$ \val{quadgpus} $=$ \val{quadmtbf} h.\par
+\textbf{You:} find the overhead, the break-even step speedup over \val{refgpus} GPUs, and the rise in accelerator-hours at the
+ideal \val{quadfactor}$\times$ step speedup.
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``A faster model is automatically a better system.''}%
-  {In a barrier-dominated step, one worker at \val{slowspeed}\% of peer speed cuts throughput
-   \val{slowdrop}\%; faster kernels elsewhere cannot shorten that wait.}{}
+  {If all workers do equal work and wait for the slowest, one worker at \val{slowspeed}\% of its peers' speed cuts throughput by
+   \val{slowdrop}\%. Speeding up the others does not shorten the step.}{}
 \mistake{``Each server meets its p99, so requests are fast.''}%
-  {A request touching \val{fanservers} servers has a \val{fanhit}\% chance that at least one answers
-   beyond its p99.}{}
+  {A server answers \val{fanpct}\% of requests within its p99 latency. If delays are independent, a request that needs \val{fanservers} servers
+   has a \val{fanhit}\% chance that at least one is slower than its p99.}{}
 \mistake{``We will add the fairness and audit checks at release review.''}%
-  {A disparity never measured cannot be detected, attributed, or remedied: instrument first.}{}
+  {A disparity between groups cannot be detected, attributed or remedied after deployment if it was never measured.}{}
 
-\vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item After the expansion, per-step MFU dropped and accelerators idle at gradient barriers. (a) What
-  evidence separates slow transfer from late arrival? (b) Traces show little skew, longer exposed transfer:
-  which term binds, and which practice applies after the fix? (c) Gradient compression displaces what cost, and what evidence is kept?
-\item \assumed{} on the doubled cluster the measured uninterrupted step speedup is \val{qspeedup}$\times$, and the
-  release review lacks evidence bounding output disclosure. (a) Should the expansion proceed, and at what
-  accelerator-hour cost? (b) Can the model ship? (c) If the team instead quadruples compute, what loss cut
-  does the fit illustrate?
-\item \assumed{} fabric links draw \val{qlinkshare}\% of fleet power; new optics cut energy per bit
-  \val{qlinkcut}\% at fixed traffic. What fleet power saving can you claim, and by which rule?
-\item One Llama 3 run on \val{llamagpus} GPUs saw \val{llamastops} unexpected interruptions in
-  \val{llamadays} days, yet kept over \val{llamakept}\% of its time as useful training. How often did it stop, which
-  principle does that show, and what must the design budget for?
+\item After an expansion, GPUs sit idle at the barrier where gradients are exchanged. (a) What
+  evidence separates slow transfer from late workers? (b) Workers arrive almost together, but exposed transfer takes longer. Which C\textsuperscript{3}
+  term limits the step, and which practice applies after the fix? (c) If the team compresses gradients, what cost moves elsewhere, and what evidence should it keep?
+\item \assumed{} on the worked example's doubled cluster, the step speedup measured without interruptions is \val{qspeedup}$\times$. The
+  release review has no evidence bounding what the model's outputs can disclose. (a) Does the expanded run finish sooner, and how do
+  accelerator-hours for the same work change? (b) Can the model be released? (c) If the team instead quadruples useful training compute, what loss cut
+  does the fitted law give?
+\item \assumed{} network links draw \val{qlinkshare}\% of fleet power. New optical links use \val{qlinkcut}\% less energy per bit, and
+  traffic stays the same. What is the largest possible saving in fleet power, and which rule gives it?
+\item A Llama 3 run on \val{llamagpus} GPUs had \val{llamastops} unexpected interruptions in
+  \val{llamadays} days, yet over \val{llamakept}\% of its time was useful training. (a) How often did it stop? (b) Which
+  principle is this? (c) What must the design budget for?
 \end{qs}
 \end{rightcol}
 \end{document}

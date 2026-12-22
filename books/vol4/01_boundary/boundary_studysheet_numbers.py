@@ -40,7 +40,7 @@ def numbers() -> dict:
     lease, tick, bus, onset = ms(aisle.t_lease), ms(aisle.t_tick), ms(aisle.t_bus), ms(aisle.t_brake_onset)
     tau = ms(aisle.tau_delay)
     near(age + lease + tick + bus + onset, tau, 1e-9)
-    n.update(age=fx(age, 1), backbone=fx(backbone, 0), agerest=fx(age - backbone, 1), lease=fx(lease, 0),
+    n.update(age=fx(age, 1), backbone=fx(backbone, 0), lease=fx(lease, 0),
              tick=fx(tick, 0), bus=fx(bus, 0), onset=fx(onset, 0), tau=fx(tau, 1), taus=fx(tau / 1000, 4))
 
     # ---- Front rates of the five-level picture (chapter: LocatorRates)
@@ -87,13 +87,13 @@ def numbers() -> dict:
     assert spare_big > 0 and vstar_big < v
     n.update(bigbackbone=fx(big, 0), taubig=fx(tau_big, 1), taubigs=fx(t_big_s, 4), delaybig=fx(delay_big, 1),
              stopbig=fx(stop_big, 1), sparebig=fx(spare_big, 1), crossoverbig=fx(vstar_big, 2),
-             addedmm=fx((big - backbone) * per_ms, 0), addedms=fx(big - backbone, 0))
+             addedmm=fx((big - backbone) * per_ms, 0))
 
     # ---- Mistake: the human takeover (machine card t_takeover_in, at the drive limit)
     card = {row.key: row for row in machine_card()}
     takeover = card["t_takeover_in"].value.to("ms").magnitude
     take_mm = takeover * per_ms
-    n.update(takeover=fx(takeover, 0), takeoverticks=fx(takeover / tick, 0), takeovermm=fx(take_mm, 0),
+    n.update(takeover=fx(takeover, 0), takeovermm=fx(take_mm, 0),
              takeovershare=fx(100 * r(take_mm, 0) / clear, 0))
 
     # ---- Q1 Tempe (Scenarios.TempeActionSuppression; NTSB HAR-19/03 values as the chapter prints them)
@@ -103,8 +103,7 @@ def numbers() -> dict:
     t_supp = supp.delay.to("s").magnitude
     d_supp = (r(v1, 1) + r(v2, 1)) / 2 * t_supp
     near(d_supp, supp.result.delay_travel.to("m").magnitude, 0.05)
-    n.update(tempempha=fx(supp.speed.to("mph").magnitude, 1), tempemphb=fx(supp.speed_at_delay_end.to("mph").magnitude, 1),
-             tempea=fx(v1, 1), tempeb=fx(v2, 1), tempemean=fx((r(v1, 1) + r(v2, 1)) / 2, 1),
+    n.update(tempea=fx(v1, 1), tempeb=fx(v2, 1), tempemean=fx((r(v1, 1) + r(v2, 1)) / 2, 1),
              tempesec=fx(t_supp, 0), tempedist=fx(d_supp, 1))
 
     # ---- Q3 stall (Scenarios.WarehouseInferenceHiccup): travel on the last command

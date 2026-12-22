@@ -4,50 +4,47 @@
 \input{model_compression_studysheet_numbers}
 \sheetvolume{1}
 \sheetchapter{10}{Model Compression}
-\sheetsources{Numbers from the mlsysim registry and the chapter's scenarios; raw bytes, no scales or metadata; assumed inputs are marked.}
+\sheetsources{Numbers from mlsysim and the chapter's scenarios. Byte counts leave out scales and metadata.}
 
 \begin{document}
 % ===================================================================== FRONT
 \frontside
 \begin{bigidea}
-A trained model carries the appetite of the server it trained on; the device grants a fixed
-\hl{budget of memory, time and energy per result}. Compression gives up surplus weights or bits to
-fit it, and the \hl{hardware decides what each saving is worth}.
+A trained model was sized for the servers it trained on, but a phone or other device allows only a fixed
+\hl{budget of memory, time and energy} for each result. Compression gives up weights or bits the task can spare, so
+the model fits this budget. How much each saving helps \hl{depends on the hardware}.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Find the limiting term first.}{Capacity, bandwidth, arithmetic or energy: whichever runs out first
-  picks the lever.}
-\idea{Three tiers.}{Structure: what the model computes (pruning, distillation). Precision: bits per value
-  (quantization). Execution: how it runs (fusion, sparse kernels).}
-\idea{Zeros pay only if skipped.}{Structured pruning leaves smaller dense tensors;
-  2:4 needs a sparse hardware path. Stored zeros save nothing.}
-\idea{Plateau, then cliff.}{Accuracy holds to some bit width, then falls. Try post-training quantization
-  (PTQ) first; quantization-aware training (QAT) only if it misses.}
-\idea{Quantize last.}{Prune, distill, fold normalization, then calibrate:
-  earlier ranges fit a model that no longer exists.}
-\idea{Bytes multiply; speed does not.}{Partial tiles, conversions and the rest of the request
-  cap the gain; measure on target.}
+\idea{Find the limiting resource first.}{Memory capacity, bandwidth, arithmetic speed or energy may run out first.
+  Choose a technique that relieves it.}
+\idea{Compression has three tiers.}{Structure is what the model computes (pruning weights away, distillation).
+  Precision is the bits per value (quantization). Execution is how operations run (fusion, skipping zeros).}
+\idea{Zeros help only if they are skipped.}{Stored zeros save nothing. Structured pruning leaves smaller dense
+  matrices. A 2:4 pattern (at most two nonzeros in every four weights) needs hardware built to skip zeros.}
+\idea{Accuracy holds, then drops.}{Below some bit width, accuracy can fall sharply. Try post-training quantization (PTQ)
+  first. Retrain (quantization-aware training, QAT) only if PTQ misses the target.}
+\idea{Quantize last.}{Prune, distill, and fold batch normalization into the convolution. Then calibrate the value ranges,
+  because the earlier steps change the values.}
+\idea{Byte savings multiply, but speed does not.}{Conversions and poorly fitting shapes limit speed. Measure latency and energy
+  on the device. Also check accuracy, and whether predicted confidence still matches it.}
 \end{ideas}
 
 \vspace{12pt}
-\sheetsec{The levers}
-\begin{sheettable}{@{}l L l@{}}
-\thead{Lever} & \thead{Pays off only if} & \thead{Costs}\\ \midrule
-Structured pruning & whole channels go; shapes fill the tiles & fine-tuning\\
-Unstructured pruning & kernels skip zeros; smaller only past sparsity index $\div$ (value $+$ index) bytes & index bytes\\
-Distillation & a small student, trained to mimic the teacher, fits the budget & a training run\\
-Quantization & the target has a kernel for it & calibration\\
-Fusion & unfused steps round-trip memory & none\\
+\sheetsec{When each technique helps}
+\begin{sheettable}{@{}p{56pt} L l@{}}
+\thead{Technique} & \thead{Helps only if} & \thead{Costs}\\ \midrule
+Structured pruning & whole channels are removed, and the rest fill the matrix unit's tiles (fixed-size blocks) & fine-tuning\\
+Unstructured pruning & the kernel (the routine that runs the operation) skips zeros; saves space only if the share of zeros is above index $\div$ (value $+$ index) bytes & index bytes\\
+Distillation & a small student model, trained to mimic a larger teacher, fits the budget & training\\
+Quantization & the device has a kernel for the format & calibration\\
+Fusion & it joins steps that would write results to memory and read them back & none\\
 \end{sheettable}
-\vspace{10pt}
-\sheetsec{Energy to know (reference)}
-\begin{tiles}
-\tile{\val{drampj} pJ}{per byte read from DRAM}\hfill
-\tile{\val{macint} pJ}{per INT8 MAC (FP32: \val{macratio}$\times$)}
-\end{tiles}
+\vspace{8pt}
+{\fontsize{8.6}{11}\selectfont\textbf{Energy to know (45 nm reference).} Reading one byte from DRAM takes \val{drampj} pJ. One INT8 multiply-accumulate
+takes \val{macint} pJ, and one in 32-bit floating point takes \val{macratio}$\times$ as much.\par}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Where one result's time goes (phone, \val{phonebw} GB/s)}
@@ -71,54 +68,56 @@ Fusion & unfused steps round-trip memory & none\\
   \node[note, anchor=west] at ({\xs+\val{timesixteen}*\u+3},8) {\val{timesixteen} ms};
 \end{tikzpicture}\par}
 \vspace{8pt}
-{\fontsize{8.6}{11}\selectfont MobileNetV2's frame goes to arithmetic: structural levers, or INT8 to move onto the integer-only
-accelerator. GPT-2 XL's token goes to reading bytes: precision.\par}
+{\fontsize{8.6}{11}\selectfont MobileNetV2, the camera model, spends its frame on arithmetic and activations (layer outputs), so structural techniques and fusion help. INT8 (8-bit integers) also helps,
+by using the phone's integer accelerator. GPT-2 XL mostly reads bytes, so lower precision helps.\par}
 
 \vspace{12pt}
-\fcard{Bandwidth-bound decode}%
+\fcard{Decode time when memory bandwidth is the limit}%
   {\text{time per token} \approx \frac{\DataVolume}{\Bandwidth}}%
-  {At batch one, each token reads all weights and the key-value (KV) cache: $\DataVolume$ $=$ weight bytes
-   $+$ cache bytes. Weight bytes $=$ parameters $\times$ \val{fpbytes}, \val{intbytes} or \val{nibblebytes} bytes (\val{fpbits}, \val{intbits}, \val{nibblebits} bits).}%
-  {Weight-only quantization shrinks only the weights; it pays only with dequantization fused into the matrix multiply.}{}
+  {To generate each token at batch size one (one request), decoding reads all the weights and the key-value (KV) cache, which holds the keys and
+   values of earlier tokens. $\DataVolume$ $=$ weight bytes $+$ cache bytes; $\Bandwidth$ is memory bandwidth.
+   Weight bytes $=$ parameters $\times$ \val{fpbytes}, \val{intbytes} or \val{nibblebytes} bytes (\val{fpbits}, \val{intbits}, \val{nibblebits} bits).}%
+  {Weight-only quantization does not shrink the cache. It saves time only if converting back (dequantization) is fused into the multiply.}{}
 \fcard{Amdahl's law for one stage}%
   {\text{request speedup} = \frac{1}{(1-\ModelTimeFraction) + \ModelTimeFraction/\AcceleratedFractionSpeedup}}%
   {The model is a fraction $\ModelTimeFraction$ of request time, made $\AcceleratedFractionSpeedup\times$ faster.}%
-  {Never past $1/(1-\ModelTimeFraction)$, however fast the model.}{}
+  {Even with an infinitely fast model, the limit is $1/(1-\ModelTimeFraction)$.}{}
 \fcard{Affine quantization to $\QuantizationBitWidth$ bits}%
   {\QuantizationScale = \frac{\ClippingRangeUpperBound - \ClippingRangeLowerBound}{2^{\QuantizationBitWidth}-1},
    \quad \QuantizationZeroPoint = \text{round}\Big(\frac{-\ClippingRangeLowerBound}{\QuantizationScale}\Big),
    \quad \QuantizedIntegerCode = \text{round}\Big(\frac{\QuantizerInput}{\QuantizationScale} + \QuantizationZeroPoint\Big)}%
-  {Range $[\ClippingRangeLowerBound, \ClippingRangeUpperBound]$ from calibration; real zero lands on
-   $\QuantizationZeroPoint$. Read back $\QuantizerInput \approx \QuantizationScale(\QuantizedIntegerCode - \QuantizationZeroPoint)$,
-   off by at most $\QuantizationScale/2$ inside the range.}%
-  {Clamp codes to $[0, 2^{\QuantizationBitWidth}-1]$. Too wide a range wastes levels on outliers; too tight clips them.}{}
+  {Calibration on sample data gives the range $[\ClippingRangeLowerBound, \ClippingRangeUpperBound]$. $\QuantizationScale$ is the scale (one
+   step), $\QuantizationZeroPoint$ the zero-point (the code for real zero), and $\QuantizedIntegerCode$ the code for $\QuantizerInput$.
+   Read back $\QuantizerInput \approx \QuantizationScale(\QuantizedIntegerCode - \QuantizationZeroPoint)$; inside the range, the
+   error is at most $\QuantizationScale/2$.}%
+  {Codes are limited to $[0, 2^{\QuantizationBitWidth}-1]$. Too wide a range wastes codes on rare outliers; too narrow a range clips large values.}{}
 \end{rightcol}
 
 % ===================================================================== BACK
 \backside
 \begin{answers}
-\ans{Finish}{\val{weighteight} $+$ \val{kvmb} $=$ \val{totaleight} MB; $\div$ \val{phonebw} GB/s $=$
-  \val{timeeight} ms (\val{rateeight} tokens/s), \val{speedeight}$\times$ faster than 16-bit; INT8 halves weight bytes, INT4 quarters them (\val{speedfour}$\times$ speedup); neither shrinks the cache.
-  Energy \val{totaleight} MB $\times$ \val{drampj} pJ/byte $=$ \val{energyeight} J, \val{energycuteight}$\times$ less.}
-\ans{1}{$\QuantizationScale = \val{qrange}/\val{qsteps} = \val{qscale}$; $\QuantizationZeroPoint = \text{round}(\val{qzexact}) = \val{qzero}$;
-  $\QuantizedIntegerCode = \text{round}(\val{qdiv} + \val{qzero}) = \val{qcode}$. Read back
-  $\val{qscale} \times (\val{qcode} - \val{qzero}) = \val{qback}$: error \val{qerr}, under half a step (affine card).}
-\ans{2}{Not weight bytes: weight reads are \val{mobileshare}\% of the frame. Structural levers (channel pruning, distillation) cut
-  the arithmetic. INT8 helped by moving the model onto the integer accelerator. Confirm with per-layer timing and placement on the phone (picture).}
+\ans{Finish}{Each token reads \val{weighteight} $+$ \val{kvmb} $=$ \val{totaleight} MB. The time is \val{totaleight} MB $\div$ \val{phonebw} GB/s $=$
+  \val{timeeight} ms (\val{rateeight} tokens/s), \val{speedeight}$\times$ faster than 16-bit. The energy is \val{totaleight} MB $\times$ \val{drampj} pJ/byte $=$
+  \val{energyeight} J, \val{energycuteight}$\times$ less. INT8 only halves the weight bytes, while INT4 quarters them (\val{speedfour}$\times$ faster). Neither shrinks the cache.}
+\ans{1}{(a) $\QuantizationScale = \val{qrange}/\val{qsteps} = \val{qscale}$; $\QuantizationZeroPoint = \text{round}(\val{qzexact}) = \val{qzero}$;
+  $\QuantizedIntegerCode = \text{round}(\val{qdiv} + \val{qzero}) = \val{qcode}$. (b) $\val{qscale} \times (\val{qcode} - \val{qzero}) = \val{qback}$, so the error is
+  \val{qerr}. That is less than half a step, \val{qhalf} (see Affine quantization).}
 \columnbreak
-\ans{3}{Each kept value costs \val{valuebytes} $+$ \val{indexbytes} $=$ \val{keptbytes} bytes against \val{valuebytes} dense:
-  \val{keptshare} $\times$ \val{keptbytes} $=$ \val{storedratio}$\times$ the dense size, larger. Break-even is
-  \val{indexbytes}/\val{keptbytes} $=$ \val{breakeveneight}\% sparsity. Remove whole channels instead (levers table).}
-\ans{4}{$\val{unity}/(\val{restfrac} + \val{modelfrac}/\val{modelgain}) = \val{overall}\times$; ceiling
-  $\val{unity}/\val{restfrac} = \val{ceiling}\times$ even for an infinitely fast model (Amdahl card).}
+\ans{2}{(a) Arithmetic and activations, because weight reads are only \val{mobileshare}\% of the frame. The structure tier cuts the arithmetic
+  (channel pruning, distillation), and the execution tier cuts activation traffic (fusion). (b) INT8 lowered the precision and also moved the model onto the integer accelerator
+  (see Where one result's time goes). (c) Time INT8 on the same CPU.}
+\ans{3}{(a) No. Each kept value costs \val{valuebytes} $+$ \val{indexbytes} $=$ \val{keptbytes} bytes, against \val{valuebytes} in the dense layer, so the stored layer is
+  \val{keptshare} $\times$ \val{keptbytes} $=$ \val{storedratio}$\times$ the dense size. It saves space only above
+  \val{indexbytes}/\val{keptbytes} $=$ \val{breakeveneight}\% zeros. (b) Remove whole channels, which need no index (see When each technique helps).}
+\ans{4}{(a) $\val{unity}/(\val{restfrac} + \val{modelfrac}/\val{modelgain}) = \val{overall}\times$. (b)
+  $\val{unity}/\val{restfrac} = \val{ceiling}\times$, the limit for an infinitely fast model (see Amdahl's law).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
-\begin{practicebox}\boxtitle{How much faster does GPT-2 XL decode with 4-bit weights?}
-The phone reads memory at \val{phonebw} GB/s. GPT-2 XL has \val{gptparams}B parameters; at a full
-\val{context}-token context its 16-bit KV cache (keys and values, \val{layers} layers $\times$ \val{width} values)
-holds \val{kvmb} MB. Batch one.\par\vspace{5pt}
+\begin{practicebox}\boxtitle{How much faster is decoding with 4-bit weights?}
+The phone reads memory at \val{phonebw} GB/s, and the batch size is one. GPT-2 XL has \val{gptparams}B parameters and, at its full
+\val{context}-token context, \val{kvmb} MB of 16-bit KV cache.\par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\u{0.042}
@@ -130,48 +129,49 @@ holds \val{kvmb} MB. Batch one.\par\vspace{5pt}
   \node[small, anchor=north] at ({70+(\val{drawfour}+\val{drawtotalfour})*\u/2},-3) {KV cache};
 \end{tikzpicture}\par}
 \begin{steps}
-\item Bytes per token, 16-bit: \val{weightsixteen} $+$ \val{kvmb} $=$ \val{totalsixteen} MB, so
-  \val{totalsixteen} MB $\div$ \val{phonebw} GB/s $=$ \res{\val{timesixteen} ms} (\val{ratesixteen} tokens/s).
-\item 4-bit weights, cache unchanged: \val{weightfour} $+$ \val{kvmb} $=$ \val{totalfour} MB, so \res{\val{timefour} ms}
+\item The 16-bit weights take \val{gptparams}B $\times$ \val{fpbytes} bytes $=$ \val{weightsixteen} MB, so each token reads \val{weightsixteen} $+$ \val{kvmb} $=$ \val{totalsixteen} MB. The time is
+  \val{totalsixteen} MB $\div$ \val{phonebw} GB/s $=$ \res{\val{timesixteen} ms} \mbox{(\val{ratesixteen} tokens/s)}.
+\item With 4-bit weights and the same cache: \val{weightfour} $+$ \val{kvmb} $=$ \val{totalfour} MB, which takes \res{\val{timefour} ms}
   (\val{ratefour} tokens/s).
-\item Speedup: \val{timesixteen} $\div$ \val{timefour} $=$ \res{\val{speedfour}$\times$}, below the
+\item The speedup is \val{timesixteen} $\div$ \val{timefour} $=$ \res{\val{speedfour}$\times$}, less than the
   \val{weightcut}$\times$ cut in weight bytes.
-\item Reference DRAM-read energy: \val{totalsixteen} MB $\times$ \val{drampj} pJ/byte $=$ \val{energysixteen} J, against
-  \res{\val{energyfour} J} per token: \val{energycutfour}$\times$ less.
+\item The energy to read DRAM is \val{totalsixteen} MB $\times$ \val{drampj} pJ/byte $=$ \val{energysixteen} J per token. With 4-bit weights it is
+  \res{\val{energyfour} J}, \val{energycutfour}$\times$ less.
 \end{steps}
-\takeaway{Time follows the bytes each token reads. The cache does not shrink; the gain needs fused dequantization.}
+\takeaway{Time depends on all the bytes each token reads, and the cache did not shrink. The speedup assumes fused dequantization.}
 \end{practicebox}
 
 \vspace{12pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{What if the weights are 8-bit instead?}
-Same phone, same model, same \val{kvmb} MB cache.\par\vspace{4pt}
-\textbf{Given:} \val{gptparams}B parameters $\times$ \val{intbytes} byte $=$ \val{weighteight} MB of weights.\par
-\textbf{You:} find the bytes, time and DRAM energy per token, the speedup over 16-bit, and why it falls
-short of the 4-bit result.
+The phone, model and \val{kvmb} MB cache are the same.\par\vspace{4pt}
+\textbf{Given:} the weights take \val{gptparams}B $\times$ \val{intbytes} byte $=$ \val{weighteight} MB.\par
+\textbf{You:} find the bytes, time and DRAM energy per token, and the speedup over 16-bit. Why is this speedup
+smaller than the 4-bit one?
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``I pruned half the weights, so the layer runs twice as fast.''}%
-  {Zeros stored densely are still read and multiplied.
-   Speed needs whole channels removed or a 2:4 pattern on hardware with a sparse path.}{}
-\mistake{``Removing half the weights gives \val{prunex}$\times$ and 32-bit to 8-bit gives \val{quantx}$\times$, so \val{paperx}$\times$ faster.''}%
-  {The stored bytes do shrink \val{paperx}$\times$; the time does not. Shapes leave tiles part empty; conversions and
-   launches remain. The chapter's illustrative pipeline runs \val{measuredx}$\times$ faster.}{}
+  {Zeros stored in a dense matrix are still read and multiplied. The layer runs faster only if they are skipped, for example
+   by removing whole channels, or with a 2:4 pattern on hardware built to skip zeros.}{}
+\mistake{``Removing half the weights gives \val{prunex}$\times$ and 32-bit to 8-bit gives \val{quantx}$\times$, so the model runs \val{paperx}$\times$ faster.''}%
+  {The stored bytes do shrink \val{paperx}$\times$, but the time does not. Pruned shapes can leave tiles partly empty, and format conversions
+   and kernel launches still take time. The chapter's illustrative pipeline runs only \val{measuredx}$\times$ faster.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} an activation calibrated to $[\val{qlo}, \val{qhi}]$, 8-bit unsigned. Find the scale, the zero-point
-  and the code for $\QuantizerInput = \val{qx}$. How far off is the value read back?
-\item The camera runs MobileNetV2 at \val{framerate} frames/s; its 32-bit weights stream in \val{mobileread} ms of the
-  \val{framebudget} ms frame. Is the frame limited by weight bytes or by arithmetic and activations, and which tier relieves that? Why did INT8 still take the frame from \val{cpuframe} ms on the
-  CPU to \val{npuframe} ms? What phone measurement would confirm it?
-\item \assumed{} a layer pruned to \val{sparsepct}\% scattered zeros, stored as 8-bit values each with a 16-bit
-  column index. Is the stored layer smaller than the dense one? What would you do instead?
-\item The model is \val{modelpct}\% of a request's latency. \assumed{} compression makes it \val{modelgain}$\times$ faster.
-  How much faster is the request, and what is the most any compression could give?
+\item \assumed{} calibration gives an activation the range $[\val{qlo}, \val{qhi}]$, and it is stored in 8 unsigned bits. (a) Find the scale, the zero-point
+  and the code for $\QuantizerInput = \val{qx}$. (b) Read the value back. How large is the error?
+\item The camera runs MobileNetV2 at \val{framerate} frames/s. Reading its 32-bit weights takes \val{mobileread} ms of the
+  \val{framebudget} ms frame. (a) Is the frame limited by weight bytes, or by arithmetic and activations? Which tiers relieve that limit?
+  (b) The 32-bit model took \val{cpuframe} ms on the CPU, and the INT8 model takes \val{npuframe} ms. Why did INT8 help so much? (c) What phone measurement would help
+  separate the effect of lower precision from that of the new processor?
+\item \assumed{} pruning sets \val{sparsepct}\% of a layer's weights to zero at scattered positions. Each remaining 8-bit value is stored with a 16-bit
+  column index. (a) Is the stored layer smaller than the dense one? (b) What would you do instead to save space?
+\item The model takes \val{modelpct}\% of a request's latency. \assumed{} compression makes the model \val{modelgain}$\times$ faster.
+  (a) How much faster is the whole request? (b) What is the largest speedup that compressing the model could give?
 \end{qs}
 \end{rightcol}
 \end{document}

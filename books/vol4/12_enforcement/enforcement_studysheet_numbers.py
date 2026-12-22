@@ -56,9 +56,17 @@ def numbers() -> dict:
     root = round(math.sqrt(atau ** 2 + 2 * a * davail / 1e3), 3)
     vmax = root - atau
     assert abs(vmax - r.speed_ceiling.to("m/s").magnitude) < 0.005
+    # admission ceiling: the dispatch-to-admission delay joins the effective delay
+    teffd = round(teff + dda_p, 1)
+    ataud = round(a * teffd / 1e3, 3)
+    rootd = round(math.sqrt(ataud ** 2 + 2 * a * davail / 1e3), 3)
+    vmaxd = rootd - ataud
+    with_dispatch = Scenarios.WarehouseFinishedStopWithDispatch
+    assert abs(vmaxd - with_dispatch.result.speed_ceiling.to("m/s").magnitude) < 0.005
+    n.update(wteffd=f(teffd, 1), wataud=f(ataud, 3), wvmaxd=f(vmaxd, 2))
     n.update(wv=f(v_p, 1), wtau=f(tau_p, 1), wa=f(a, 1), wj=f(j, 2), wramp=f(ramp_p, 1),
              wloc=f(loc, 0), wmar=f(mar, 0), weps=f(eps, 0), wallow=f(allow, 0),
-             wclear=f(dclear / 1e3, 1), wclearmm=f(dclear, 0), wdda=f(dda_p, 1),
+             wclear=f(dclear / 1e3, 1), wdda=f(dda_p, 1),
              wblind=f(blind, 1), wbrake=f(brake, 1), wrampt=f(rampt, 1), wstop=f(stopt, 1),
              wtotal=f(total, 1), wspare=f(spare, 1), wdatravel=f(datravel, 1), wreserve=f(reserve, 1),
              wteff=f(teff, 1), wavail=f(davail, 0), wavailm=f(davail / 1e3, 3), wlocmar=f(loc + mar, 0), watau=f(atau, 3), wroot=f(root, 3), wvmax=f(vmax, 2))
@@ -87,8 +95,13 @@ def numbers() -> dict:
     vmax2 = root2 - atau
     assert abs(total2 - worn.required_distance.to("mm").magnitude) < 0.2
     assert abs(vmax2 - worn.speed_ceiling.to("m/s").magnitude) < 0.005
+    rootd2 = round(math.sqrt(ataud ** 2 + 2 * a * davail2 / 1e3), 3)
+    vmaxd2 = rootd2 - ataud
+    worn_d = with_dispatch.model_copy(update={"tracking_bound": 2 * with_dispatch.tracking_bound}).result
+    assert abs(vmaxd2 - worn_d.speed_ceiling.to("m/s").magnitude) < 0.005
+    n.update(yrootd=f(rootd2, 3), yvmaxd=f(vmaxd2, 2))
     n.update(yeps=f(eps2, 0), ytotal=f(total2, 1), yspare=f(spare2, 1), yreserve=f(reserve2, 1),
-             yavail=f(davail2, 0), yroot=f(root2, 3), yvmax=f(vmax2, 2))
+             yavail=f(davail2, 0), yvmax=f(vmax2, 2))
 
     # ---- Q1: gravity tax with an ASSUMED lighter load (chapter: LoadedArmJointGravityStop)
     joint = Scenarios.LoadedArmJointGravityStop
@@ -101,10 +114,9 @@ def numbers() -> dict:
     alpha1 = (tmax - bias1) / jin
     tool1 = lev * om ** 2 / (2 * alpha1) * 1e3
     tool0 = joint.tool_stop_free.to("mm").magnitude
-    n.update(tmax=f(tmax, 0), jin=f(jin, 0), lever=f(lev, 1), omega=f(om, 1), qfrac=f(frac * 100, 0),
-             qbias=f(bias1, 1), qnet=f(tmax - bias1, 1), qalpha=f(alpha1, 1), qtool=f(tool1, 1),
-             toolfree=f(tool0, 1), qratio=f(1 / (1 - frac), 2), qremain=f((1 - frac) * 100, 0), qremainfrac=f(1 - frac, 2), one="1",
-             biasch=f(joint.bias_fraction * 100, 0), toolch=f(joint.tool_stop_descending.to("mm").magnitude, 0))
+    n.update(tmax=f(tmax, 0), jin=f(jin, 0), lever=f(lev, 1), omega=f(om, 1), qfrac=f(frac * 100, 0), qfracdec=f(frac, 2),
+             qbias=f(bias1, 1), qalpha=f(alpha1, 1), qtool=f(tool1, 1),
+             toolfree=f(tool0, 1), qratio=f(1 / (1 - frac), 2), qremainfrac=f(1 - frac, 2), one="1")
 
     # ---- Q2: projection onto the chapter's two-joint half-space with ASSUMED proposals
     proj = Scenarios.TwoJointTorqueProjection
@@ -122,16 +134,11 @@ def numbers() -> dict:
              qsone=f(s1, 0), qnormsq=f(na ** 2 + nb ** 2, 0), qlam=f(lam, 1), qpa=f(up[0], 1), qpb=f(up[1], 1),
              qva=f(u2[0], 0), qvb=f(u2[1], 0), qstwo=f(s2, 0))
 
-    # ---- Q3: rung timers (chapter: EnforcementLeaseStop) and the resident stop (EnforcementStopRung)
-    n.update(lease=f(aisle.t_lease.to("ms").magnitude, 0), hbtimeout=f(aisle.heartbeat_timeout.to("ms").magnitude, 0),
-             watchdog=f(aisle.mcu_self_watchdog.to("ms").magnitude, 0),
-             stoptime=f(r.stop_time.to("ms").magnitude, 0), stopdist=f(r.scurve_travel.to("mm").magnitude, 0))
+    # ---- Q3: rung timers (chapter: EnforcementLeaseStop)
+    n.update(lease=f(aisle.t_lease.to("ms").magnitude, 0),
+             watchdog=f(aisle.mcu_self_watchdog.to("ms").magnitude, 0))
 
-    # ---- Mistakes: kinetic barrier demand along the descent (chapter: KineticBarrierArm) and handover
-    far, near = joint.barrier_clearances
-    n.update(bfar=f(far.to("mm").magnitude, 0), bnear=f(near.to("mm").magnitude, 0),
-             tfar=f(joint.barrier_torque_demand(far).to("N*m").magnitude, 1),
-             tnear=f(joint.barrier_torque_demand(near).to("N*m").magnitude, 1))
+    # ---- Mistake: handover contact force, free and trapped hand (chapter: EnforcementContactForce)
     from mlsysim.physics.robotics import calc_transient_impact_force
     meff = rm.arm_effective_contact_mass
     khand = aisle.k_contact_human

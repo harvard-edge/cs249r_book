@@ -1,7 +1,7 @@
 """Numbers for the Neural Computation study sheet (Volume I, Chapter 5).
 
 Every value the sheet prints is computed here from mlsysim, as in the chapter's LEGO cells
-(MNISTInference, MnistFlopsCalc, MnistTrainingMemoryCalc, EpochTimeEnergy, CrossEntropyExample),
+(MNISTInference, MnistFlopsCalc, MnistTrainingMemoryCalc, CrossEntropyExample, FallacyQuantExamples),
 and written as \\setnum{key}{value} to nn_computation_studysheet_numbers.tex next to this file.
 Inputs the sheet chooses for its own examples and questions are marked ASSUMED.
 
@@ -42,7 +42,7 @@ def numbers() -> dict:
     w1, w2, w3 = r.weights_per_layer
     n.update(inputs=c(widths[0]), nh1=c(widths[1]), nh2=c(widths[2]), nout=c(widths[3]),
              w1=c(w1), w2=c(w2), w3=c(w3), weights=c(r.weights), biases=c(r.biases),
-             params=c(r.parameters), macs=c(r.macs_per_example), flops=c(r.flops_per_example),
+             params=c(r.parameters), macs=c(r.macs_per_example),
              l1share=f"{r.first_layer_share * 100:.0f}", bpv=c(bpv), batch=c(batch))
     # raw values for drawing the to-scale bar
     n.update(f1=f"{w1 / r.weights:.4f}", f2=f"{w2 / r.weights:.4f}", f3=f"{w3 / r.weights:.4f}")
@@ -95,8 +95,7 @@ def numbers() -> dict:
     n.update(wkb=f"{wkb:.1f}", gkb=f"{gkb:.1f}", okb=f"{okb:.1f}", statekb=f"{statekb:,.1f}",
              actvals=c(act_vals), actsum=c(sum(widths)), akb=f"{akb:.1f}", pairw=c(pair),
              infvals=c(inf_vals), ikb=f"{ikb:.1f}", trainkb=c(train_kb), inferkb=c(infer_kb),
-             memratio=f"{ratio:.1f}", statebpp=c((r.parameter_bytes + r.gradient_bytes + r.optimizer_bytes)
-                                                 .to("byte").magnitude / r.parameters))
+             memratio=f"{ratio:.1f}")
     # raw values for the to-scale stacked bars
     n.update(wkbraw=f"{wkb}", gkbraw=f"{gkb}", okbraw=f"{okb}", akbraw=f"{akb}", ikbraw=f"{ikb}", trainkbraw=f"{train_kb:.1f}")
 
@@ -115,30 +114,23 @@ def numbers() -> dict:
              binfer=c(binfer), bratio=f"{round(btrain) / round(binfer):.1f}",
              bactshare=f"{bakb / btrain * 100:.0f}")
 
-    # ---- Mistake 1: one epoch on a desktop CPU and a data-center accelerator (EpochTimeEnergy)
-    ep = Scenarios.MnistEpochCpuVersusH100
-    er = ep.result
-    ms = lambda q: q.to("millisecond").magnitude
-    n.update(epsteps=c(r.steps_per_epoch), epops=c(er.ops_per_step),
-             epworkcpu=f"{ms(er.work_time['host']):.1f}", epworkacc=f"{ms(er.work_time['accelerator']):.2f}",
-             eptotcpu=f"{ms(er.total_time['host']):.0f}", eptotacc=f"{ms(er.total_time['accelerator']):.0f}",
-             epovh=f"{er.overhead_share_accelerator * 100:.1f}", epspeed=f"{er.work_speedup:.0f}")
+    # ---- Mistake 1: the latency budget covers the whole pipeline (FallacyQuantExamples scenario inputs, ms)
+    model_ms, pre_ms, post_ms, budget_ms = 20, 25, 10, 50
+    total_ms = pre_ms + model_ms + post_ms
+    rest_ms = pre_ms + post_ms                # what remains if the network took no time
+    assert model_ms < budget_ms < total_ms
+    n.update(pmodel=c(model_ms), ppre=c(pre_ms), ppost=c(post_ms), pbudget=c(budget_ms),
+             ptotal=c(total_ms), prest=c(rest_ms), pmax=f"{total_ms / rest_ms:.1f}")
 
     # ---- Mistake 2: a training step against the forward pass (MnistTrainingArithmetic)
     n.update(trainratio=f"{r.training_flops_ratio:.1f}")
-
-    # ---- Mistake 3: the 1989 ZIP-code reader, as reported in the chapter (tbl-usps-numbers, LeCun 1989)
-    zip_err, zip_rej = 0.01, 0.121           # reported error among accepted digits and rejection rate
-    n.update(ziperr=f"{zip_err * 100:.0f}", ziprej=f"{zip_rej * 100:.1f}",
-             zipacc=f"{(1 - zip_rej) * 100:.1f}", zipwrong=f"{(1 - zip_rej) * zip_err * 100:.2f}")
 
     # ---- Q1: ASSUMED a wider network 784 -> 512 -> 256 -> 10, FP32
     qw = [widths[0], 512, 256, widths[-1]]
     ws, bs = dense_counts(qw)
     qp = sum(ws) + sum(bs)
     n.update(q1h1=c(qw[1]), q1h2=c(qw[2]), q1w1=c(ws[0]), q1w2=c(ws[1]), q1w3=c(ws[2]), q1w=c(sum(ws)),
-             q1b=c(sum(bs)), q1p=c(qp), q1mb=f"{qp * bpv / 1e6:.2f}", q1share=f"{ws[0] / sum(ws) * 100:.0f}",
-             q1x=f"{sum(ws) / r.macs_per_example:.1f}")
+             q1b=c(sum(bs)), q1p=c(qp), q1mb=f"{qp * bpv / 1e6:.2f}", q1share=f"{ws[0] / sum(ws) * 100:.0f}")
 
     # ---- Q2: cross-entropy (Scenarios.DigitCrossEntropyExamples); ASSUMED confident mistake p = 0.05
     ce = Scenarios.DigitCrossEntropyExamples
@@ -146,10 +138,11 @@ def numbers() -> dict:
     p_bad = 0.05                              # ASSUMED
     p_wrong = ce.misread["wrong"]
     n.update(q2pok=f"{p_ok:.1f}", q2pbad=f"{p_bad:.2f}", q2pwrong=f"{p_wrong:.1f}",
-             q2lok=f"{-math.log(p_ok):.2f}", q2lbad=f"{-math.log(p_bad):.2f}",
-             q2uni=f"{ce.uniform_loss:.1f}", q2classes=c(ce.classes),
-             q2target="1", q2gtrue=f"{p_bad - 1:.2f}", q2gwrong=f"{p_wrong:.1f}",
-             q2lx=f"{round(-math.log(p_bad), 2) / round(-math.log(p_ok), 2):.0f}")   # from the printed losses
+             q2lok=f"{-math.log(p_ok):.3f}", q2lbad=f"{-math.log(p_bad):.2f}",
+             q2target="1", q2other="0", q2gtrue=f"{p_bad - 1:.2f}", q2gwrong=f"{p_wrong:.1f}",
+             q2lx=f"{math.log(p_bad) / math.log(p_ok):.0f}")
+    # the printed losses give the same whole-number ratio
+    assert f"{float(n['q2lbad']) / float(n['q2lok']):.0f}" == n["q2lx"]
 
     # ---- Q3: 20 sigmoid layers (Scenarios.TwentySigmoidLayers)
     sg = Scenarios.TwentySigmoidLayers
@@ -164,7 +157,7 @@ def numbers() -> dict:
         wrong = (1 - rv) * ea * per
         reviews = rv * per
         n.update({f"q4{k}rev": f"{rv * 100:.0f}", f"q4{k}err": f"{ea * 100:.0f}",
-                  f"q4{k}n": c(reviews), f"q4{k}w": f"{wrong:.1f}",
+                  f"q4{k}n": c(reviews), f"q4{k}w": f"{wrong:.1f}", f"q4{k}acc": c((1 - rv) * per),
                   f"q4{k}cost": f"{reviews * cr + wrong * ce_:.0f}"})
     n.update(q4cr=f"{cr:.2f}", q4ce=f"{ce_:.0f}", q4per=c(per))
     return n

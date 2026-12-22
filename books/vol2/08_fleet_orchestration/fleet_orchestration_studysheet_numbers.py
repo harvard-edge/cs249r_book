@@ -13,7 +13,7 @@ import math
 from pathlib import Path
 
 from mlsysim.fmt import fmt_magnitude, fmt_word
-from mlsysim import Hardware, ReferenceStats, Systems
+from mlsysim import Hardware, Systems
 from mlsysim import Scenarios as SC
 
 
@@ -41,12 +41,8 @@ def numbers() -> dict:
     near(qm.load_factor * qm.variability_factor, qm.wait_ratio, 1e-9)
     n.update(loadref=fx(qm.utilization, 1), loadfactor=f"{qm.load_factor:.0f}",
              cvuniform=f"{qu.service_cv:.0f}", cvmixed=f"{qm.service_cv:.0f}",
-             varuniform=f"{qu.variability_factor:.0f}", varmixed=f"{qm.variability_factor:.0f}",
+             varmixed=f"{qm.variability_factor:.0f}",
              waituniform=f"{qu.wait_ratio:.0f}", waitmixed=f"{qm.wait_ratio:.0f}")
-
-    # Slowdown, the chapter's own example (objectives section): a one-hour job that waits nine hours
-    slow_run, slow_wait = 1, 9                           # chapter inputs (hours), typed in its prose
-    n.update(slowrun=f"{slow_run}", slowwait=f"{slow_wait}", slowdown=f"{(slow_wait + slow_run) / slow_run:.0f}")
 
     # Check yourself Q1, ASSUMED: the mixed queue pushed to 90 percent offered load
     q1 = qm.variant(name="ASSUMED: mixed queue at 90 percent", description="study sheet question",
@@ -55,14 +51,9 @@ def numbers() -> dict:
     n.update(qload=fx(q1.utilization, 1), qloadfactor=f"{q1.load_factor:.0f}", qwait=f"{q1.wait_ratio:.0f}",
              qslow=f"{q1.wait_ratio + 1:.0f}")            # slowdown of a job of mean length: (W + T) / T, T = mean
 
-    # ---- DRF card (chapter: lego-drf-allocation, DrfTwoTenantExample)
+    # ---- DRF card (chapter: lego-drf-allocation, DrfTwoTenantExample); the sheet prints only the Q2 variant
     d = SC.DrfTwoTenantExample
-    dr = d.result
     cap = d.capacity
-    ta, tb = dr["tenants"]["A"], dr["tenants"]["B"]
-    n.update(drfabundles=f"{dr['bundle_counts']['A']}", drfbbundles=f"{dr['bundle_counts']['B']}",
-             drfshare=fx(ta["dominant_share"], 2), drfbcpu=fx(tb["shares"]["cpu_cores"], 3))
-    assert ta["dominant_share"] == tb["dominant_share"]
 
     # Check yourself Q2, ASSUMED: tenant B replaced by a preprocessing-heavy tenant C on the same cluster
     cb = {"accelerators": 1.0, "cpu_cores": 8.0, "memory_gb": 16.0, "network_gbps": 10.0}
@@ -81,13 +72,11 @@ def numbers() -> dict:
     assert r2["used"]["cpu_cores"] == cap["cpu_cores"]  # cores saturate first
     idle_gpus = cap["accelerators"] - r2["used"]["accelerators"]
     n.update(capgpus=f"{cap['accelerators']:.0f}", capcores=f"{cap['cpu_cores']:.0f}",
-             capmem=f"{cap['memory_gb']:.0f}", capnet=f"{cap['network_gbps']:.0f}",
+             capmem=f"{cap['memory_gb']:.0f}",
              agpu=f"{a_b['accelerators']:.0f}", acores=f"{a_b['cpu_cores']:.0f}", amem=f"{a_b['memory_gb']:.0f}",
-             anet=f"{a_b['network_gbps']:.0f}",
              cgpu=f"{c_b['accelerators']:.0f}", ccores=f"{c_b['cpu_cores']:.0f}", cmem=f"{c_b['memory_gb']:.0f}",
-             cnet=f"{c_b['network_gbps']:.0f}",
              ashare=fx(a_d, 3), cshare=fx(c_d, 2), abundles=f"{ca}", cbundles=f"{cc}",
-             qdrfshare=fx(r2["tenants"]["A"]["dominant_share"], 2), qgpusused=f"{r2['used']['accelerators']:.0f}",
+             qdrfshare=fx(r2["tenants"]["A"]["dominant_share"], 2),
              qgpusidle=f"{idle_gpus:.0f}", acorestotal=f"{ca * a_b['cpu_cores']:.0f}",
              ccorestotal=f"{cc * c_b['cpu_cores']:.0f}")
     near(r2["tenants"]["A"]["dominant_share"], r2["tenants"]["C"]["dominant_share"], 1e-9)
@@ -106,11 +95,11 @@ def numbers() -> dict:
     n.update(nvlink=f"{nv:.0f}", ndr=f"{ndr:.0f}", spinelo=fx(spine_lo, 1), spinehi=f"{spine_hi:.0f}",
              tpgb=f"{tgb:.0f}", tpnv=fx(tnv, 1), tpib=f"{tib:.0f}", tpslow=f"{tib / tnv:.0f}")
 
-    # ---- Utilization tiers (chapter: UtilizationTiersExample, ReferenceStats.UtilizationTierProfile)
-    u = ReferenceStats.UtilizationTierProfile
-    al, ac, pr = int(u.AllocatedGpus), int(u.ActiveEquivalents), int(u.ProductiveEquivalents)
-    n.update(tieralloc=f"{al}", tieractive=f"{ac}", tierprod=f"{pr}",
-             activepct=f"{100 * ac / al:.0f}", prodpct=f"{100 * pr / al:.0f}")
+    # ---- Check yourself Q3 (chapter: example "Debugging low GPU utilization", MixedFleetPolicyFix1K)
+    mf = SC.MixedFleetPolicyFix1K
+    pools = {k: 100 * mf.pool_metrics[k]["allocated_before"] for k in ("A100-80GB", "A100-40GB", "V100-32GB")}
+    n.update(poolnew=f"{pools['A100-80GB']:.0f}", poolmid=f"{pools['A100-40GB']:.0f}",
+             poolold=f"{pools['V100-32GB']:.0f}", pending=f"{mf.pending_jobs}")
 
     # ---- Spot card, worked example (chapter: SpotTrainingEconomics, Llama2_70BSpotRun512)
     s = SC.Llama2_70BSpotRun512
@@ -125,10 +114,10 @@ def numbers() -> dict:
     near(1 - eff / od, s.savings_share, 1e-9)                    # effective price reproduces the bill's saving
     near(s.gpus * billed * sp, s.spot_total_cost, 1e-6)
     near(s.gpus * rh * od, s.on_demand_cost, 1e-6)
-    n.update(ondemand=f"{od:.0f}", spotrate=fx(sp, 2), discountpct=f"{100 * (1 - sp / od):.0f}",
+    n.update(ondemand=f"{od:.0f}", spotrate=fx(sp, 2),
              wmodel="Llama-2-70B", wgpus=f"{s.gpus}", wdays=f"{s.run_days:.0f}", whours=f"{rh:.0f}",
              ckptpct=f"{100 * s.checkpoint_overhead_fraction:.0f}", ckpth=fx(ck, 1),
-             perday=f"{s.interruptions_per_day}", wint=f"{ints}", restarth=fx(rst, 1), restarttotal=f"{ints * rst:.0f}",
+             perday=f"{s.interruptions_per_day}", wint=f"{ints}", restarth=fx(rst, 1),
              wbilled=fx(billed, 1), wratio=fx(ratio, 2), weff=fx(eff, 2),
              wodcost=f"{s.on_demand_cost:,.0f}", wspotcost=f"{s.spot_total_cost:,.0f}",
              wsavepct=f"{100 * s.savings_share:.0f}", wlongerpct=f"{100 * s.longer_share:.0f}",
@@ -159,12 +148,6 @@ def numbers() -> dict:
     idle = SC.Training10KIdleHour
     near(idle.gpus * mag(idle.device_hour_rate, "USD/hour"), idle.cost, 1e-9)
     n.update(gang=f"{gang:,}", gangheld=f"{gang // 2}", cluster=f"{idle.gpus:,}", clusterhour=f"{idle.cost:,.0f}")
-
-    # ---- Mistake: one utilization number (chapter: UtilizationSnapshotPitfall, FleetUtilizationSnapshot)
-    sn = ReferenceStats.FleetUtilizationSnapshot
-    asg, inc, inw = float(sn.AssignedShare), float(sn.IncompleteGangShare), float(sn.InputWaitShare)
-    n.update(assigned=f"{100 * asg:.0f}", incomplete=f"{100 * inc:.0f}", inputwait=f"{100 * inw:.0f}",
-             complete=f"{100 * (asg - inc):.0f}", executing=f"{100 * (asg - inc - inw):.0f}")
 
     # ---- Mistake: quotas sized to peaks (chapter: fallacy "Setting static quotas based on peak demand";
     # the peaks and the shared cluster size are the chapter's own prose inputs)

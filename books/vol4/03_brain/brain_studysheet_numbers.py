@@ -46,11 +46,10 @@ def numbers() -> dict:
     eta_bus = rm.dram_efficiency
     bw = r(bw_peak * eta_bus, 1)                                     # printed 142.8 GB/s
     peak = mag(soc.compute.precision_flops["fp16"], "TFLOP/s")
-    mem_gib = mag(soc.memory.capacity, "GiB")
-    mem_gb = mag(soc.memory.capacity, "GB")                          # GiB rule: print 64 GiB (68.7 GB)
+    mem_gb = mag(soc.memory.capacity, "GB")                          # 64 GiB, printed in GB
     ridge = peak * 1e12 / (bw_peak * 1e9)
     n.update(bwpeak=fx(bw_peak, 0), buspct=pct(eta_bus), bw=fx(bw, 1), peak=fx(peak, 0),
-             ridge=fx(ridge, 0), memgib=fx(mem_gib, 0), memgb=fx(mem_gb, 1))
+             ridge=fx(ridge, 0), memgb=fx(mem_gb, 1))
 
     # ---- Worked example: one fresh intent-model evaluation (chapter: IntentModelLatency, nbk-brain-intent-model-latency)
     fp16, int4 = SC.IntentModelEvaluationFp16.result, SC.IntentModelEvaluationInt4.result
@@ -85,9 +84,10 @@ def numbers() -> dict:
              util=fx(util, 1), flops=fx(flops / 1e12, 3), wfp=fx(w_fp16, 0), wint=fx(w_int4, 1),
              tpre=fx(t_pre, 0), sweepfp=fx(sweep16, 1), sweepint=fx(sweep4, 1), wallfp=fx(wall16, 1),
              decfp=fx(dec16, 0), decint=fx(dec4, 0), totfp=fx(tot16, 0), totint=fx(tot4, 0),
-             fmaxint=fx(1000 / tot4, 2), rate=fx(rate, 0), period=fx(period, 0),
+             rate=fx(rate, 0), period=fx(period, 0),
+             ratenext=fx(rate + 1, 0), periodnext=fx(1000 / (rate + 1), 0),
              speedup=fx(tot16 / tot4, 1), lesstime=pct(1 - tot4 / tot16), preshare=pct(t_pre / tot4),
-             ceiling=fx(1000 / t_pre, 1))
+             ceiling=fx(1000 / t_pre, 1), mspersec=f"{1000:,}")
 
     # ---- Your turn: 8-bit weights (chapter: IntentQuantization, the 8-bit row of tbl-03-intent-quantization)
     q8 = SC.OpenVlaOrinQuantization.formats["8-bit"].result
@@ -99,7 +99,7 @@ def numbers() -> dict:
     near(tot8, mag(q8.t_total, "ms"), 0.5)
     assert tot8 < period
     n.update(weight=fx(w8, 0), sweepeight=fx(sweep8, 1), deceight=fx(dec8, 0), toteight=fx(tot8, 0),
-             slackeight=fx(period - tot8, 0), fmaxeight=fx(1000 / tot8, 2))
+             slackeight=fx(period - tot8, 0))
 
     # ---- Front strip and mistakes: chunk supply against the evidence horizon (chapter: ConveyorChunkSizing, ChunkSchedule)
     ev = SC.ConveyorMugEvidenceHorizon.result
@@ -122,20 +122,10 @@ def numbers() -> dict:
     drift_end = 0.5 * slip * (span / 1000) ** 2 * 1000
     near(drift_end, mag(ev.drift_at_chunk_end, "mm"), 1e-9)
     near((tol - e0) / vconv, mag(ev.untracked_deadline, "ms"), 1e-9)
-    n.update(tol=fx(tol, 0), errzero=fx(e0, 0), margin=fx(tol - e0, 0), slip=fx(slip, 1), conv=fx(vconv, 2),
-             untracked=fx((tol - e0) / vconv, 0),
-             step=fx(step, 0), horizon=f"{horizon}", renew=fx(renew, 0), chunkrate=fx(mag(rm.chunk_rate, "Hz"), 0),
+    n.update(tol=fx(tol, 0), errzero=fx(e0, 0), slip=fx(slip, 1),
+             step=fx(step, 0), horizon=f"{horizon}", renew=fx(renew, 0),
              infer=fx(infer, 0), age=fx(age, 0), hmin=f"{hmin}", tau=fx(tau, 0), span=fx(span, 0),
-             driftend=fx(drift_end, 0), errend=fx(e0 + drift_end, 0),
-             chunkparams=fx(rm.chunk_model.parameters.magnitude / 1e6, 0))
-
-    # ---- Mistake: chunking does not let the intent model drive the arm (chapter: ActionChunkingLPDDR5)
-    traffic = SC.WarehouseProposerTraffic.result
-    amort = sweep16 / horizon
-    near(amort, mag(traffic.amortized_sweep, "ms"), 0.01)
-    gap = tot4 / renew
-    near(gap, traffic.renewal_gap, 0.02)
-    n.update(amort=fx(amort, 1), gap=fx(gap, 1))
+             driftend=fx(drift_end, 0), errend=fx(e0 + drift_end, 0))
 
     # ---- Front decoder table: one fresh H-step chunk from the INT4 intent backbone, per decoder family
     # (chapter: DecoderFamilies, Scenarios.IntentBackboneDecoderFamilies)
@@ -147,9 +137,15 @@ def numbers() -> dict:
     assert r(mag(famr.t_prefill, "ms"), 0) == t_pre and t_pre > renew
     # the prefill emits the first token, so the binned decoder rereads the weights binned_tokens - 1 times
     near((mag(famr.t_binned, "ms") - mag(famr.t_prefill, "ms")) / mag(int4.t_weight_sweep, "ms"), famr.binned_tokens - 1, 1e-6)
-    n.update(decsweeps=f"{famr.binned_tokens - 1}", decbinned=f"{famr.binned_tokens}", decbinnedsec=fx(mag(famr.t_binned, "s"), 1),
+    n.update(decsweeps=f"{famr.binned_tokens - 1}", decbinnedsec=fx(mag(famr.t_binned, "s"), 1),
              decparallel=fx(mag(famr.t_parallel, "ms"), 0), decexpert=fx(mag(famr.t_expert, "ms"), 0),
              decsteps=f"{fam.expert_steps}")
+
+    # ---- Mistake: even the fastest decoder misses the chunk renewal period (chapter: DecoderFamilies)
+    t_fastest = r(mag(famr.t_expert, "ms"), 0)
+    gap = t_fastest / renew
+    near(gap, mag(famr.t_expert, "ms") / renew, 0.02)
+    n.update(gap=fx(gap, 1))
 
     # ---- Q1. ASSUMED: residual slip rises to 1.5 m/s^2; tolerance, error, step and inference as the chapter
     q_slip = 1.5
@@ -158,13 +154,14 @@ def numbers() -> dict:
     q_age_slow = q_renew_slow + infer
     assert age < q_tau < q_age_slow
     n.update(qslip=fx(q_slip, 1), qtau=fx(q_tau, 0), qrateslow=fx(1000 / q_renew_slow, 0),
-             qrenewslow=fx(q_renew_slow, 0), qageslow=fx(q_age_slow, 0), qhminslow=f"{math.ceil(q_age_slow / step)}",
-             qtauinner=fx(2 * (tol - e0) / 1000 / q_slip, 3))
+             qrenewslow=fx(q_renew_slow, 0), qageslow=fx(q_age_slow, 0),
+             twomargin=fx(2 * (tol - e0) / 1000, 3), qtauinner=fx(2 * (tol - e0) / 1000 / q_slip, 3))
 
     # ---- Q2. ASSUMED: a retained history of 3 s at 10 Hz on the chapter's three-view step (KV per token from eq-brain-kv-cache)
     hist = SC.ThreeViewKvHistory
     layers, width = model.layers, model.hidden_dim
-    per_token = 2 * layers * width * 2                               # bytes, FP16 keys and values
+    kv_pair, fp16_bytes = 2, 2                                       # a key and a value; bytes per FP16 value
+    per_token = kv_pair * layers * width * fp16_bytes                # bytes
     near(per_token, mag(hist.tokens.kv_per_token, "B"), 1e-9)
     ctx = hist.tokens.context_tokens
     per_step = r(per_token * ctx / 1e6, 0)                           # MB per observation step
@@ -177,7 +174,7 @@ def numbers() -> dict:
     q_reread = q_cache / bw * 1000
     near(q_cache, q_steps * per_token * ctx / 1e9, 0.05)
     assert q_reread > renew
-    n.update(layers=f"{layers}", width=f"{width}", ctx=f"{ctx}", pertoken=f"{per_token:,}",
+    n.update(kvpair=f"{kv_pair}", fpbytes=f"{fp16_bytes}", layers=f"{layers}", width=f"{width}", ctx=f"{ctx}", pertoken=f"{per_token:,}",
              perstep=fx(per_step, 0), qwindow=f"{q_window}", qhz=f"{q_hz}", qsteps=f"{q_steps}",
              qcache=fx(q_cache, 1), qtotal=fx(q_total, 1), qshare=pct(q_share), qreread=fx(q_reread, 0))
     return n

@@ -57,7 +57,7 @@ def numbers() -> dict:
     fit = math.floor(pool_gb / kv_gb)                                 # from the printed values
     assert fit == ar.max_requests == 48, fit
     n.update(modelname=m.name, layers=f"{layers}", kvheads=f"{kvheads}", headdim=f"{dhead}", elembytes=f"{elem:g}",
-             elembits=f"{elem * 8:g}", tokbytes=f"{tok_bytes:,.0f}", nodecount=f"{n_acc}",
+             tokbytes=f"{tok_bytes:,.0f}", nodecount=f"{n_acc}",
              accgib=f"{acc_gib:.0f}", accgb=fx(acc_gb, 1), hbmgb=fx(hbm_gb, 1), weightsgb=fx(weights_gb, 1),
              reservegb=f"{reserve_gb:.0f}", poolgb=fx(pool_gb, 1), ctx=f"{ctx:,}", kvgb=fx(kv_gb, 2), fit=f"{fit}")
 
@@ -71,8 +71,7 @@ def numbers() -> dict:
     tax = 1 + wait / gen
     near(freed / kept, tax, 1e-12)
     near(tax, rs.result.residency_factor, 1e-12)
-    n.update(gen=f"{gen:g}", wait=f"{wait:g}", cycle=f"{cycle:g}", keptrate=fx(kept, 2), freedrate=fx(freed, 1),
-             tax=f"{tax:g}")
+    n.update(gen=f"{gen:g}", wait=f"{wait:g}", cycle=f"{cycle:g}", tax=f"{tax:g}")
     # chapter's own fit (nbk-05-residency-tax, AgentCapacity): each request also holds its output allowance,
     # the pool keeps headroom, and allocation is in whole blocks. Reproduced from the printed values.
     cr = rs.result
@@ -87,7 +86,7 @@ def numbers() -> dict:
     near(chapfreed, cr.released_rate.magnitude, 1e-9)
     n.update(chapfit=f"{chapfit}", chapkept=fx(chapkept, 2), chapfreed=fx(chapfreed, 1),
              outtok=f"{rs.output:,}", reqtok=f"{req_tok:,}", reqgb=fx(req_gb, 2), headpct=pct(rs.headroom),
-             headkeep=fx(1 - rs.headroom, 1), usegb=fx(use_gb, 1), blocktok=f"{rs.block_tokens}")
+             headkeep=fx(1 - rs.headroom, 1), usegb=fx(use_gb, 1))
 
     # ---- Chunked prefill (chapter: ChunkedIteration, Scenarios.ChunkedPrefillAmongDecodes, eq-kv-token-budget)
     cp = SC.ChunkedPrefillAmongDecodes
@@ -96,8 +95,7 @@ def numbers() -> dict:
     q_dec = 2 * cp.decodes                                             # ASSUMED: twice the chapter's decodes
     q_chunk = budget - q_dec
     q_iters = math.ceil(cp.prompt_tokens / q_chunk)
-    n.update(cpbudget=f"{budget}", cpdecodes=f"{cp.decodes}", cpchunk=f"{cp.chunk_tokens}",
-             cpprompt=f"{cp.prompt_tokens:,}", cpchunks=f"{cp.result.chunks}",
+    n.update(cpbudget=f"{budget}", cpprompt=f"{cp.prompt_tokens:,}",
              cpqdec=f"{q_dec}", cpqchunk=f"{q_chunk}", cpqiters=f"{q_iters}",
              cpqratio=fx(cp.prompt_tokens / q_chunk, 2))
 
@@ -126,8 +124,8 @@ def numbers() -> dict:
     reload_ms = state_gb / link * 1000
     near(reload_ms, pr.copy_in.to("ms").magnitude, 1e-9)
     near(2 * reload_ms, pr.round_trip.to("ms").magnitude, 1e-9)
-    n.update(linkgb=f"{link:.0f}", reload=f"{reload_ms:.0f}", roundtrip=f"{2 * reload_ms:.0f}",
-             recompute=fx(pr.recompute.to("second").magnitude, 1), ratio=f"{pr.recompute_over_reload:.0f}",
+    n.update(reload=f"{reload_ms:.0f}", roundtrip=f"{2 * reload_ms:.0f}",
+             recompute=fx(pr.recompute.to("second").magnitude, 1),
              freedwait=fx(pr.released_on_demand.to("second").magnitude, 2))
 
     # ---- Mistake: full-cap reservation (chapter: StaticReservation, PagedWaste)
@@ -141,8 +139,7 @@ def numbers() -> dict:
     # ---- Mistake: a hit is not freshness (chapter: PrefixHit)
     ph = SC.InvariantPrefixRebuildDgxH100
     hres = ph.result
-    n.update(hitprefix=f"{ph.prefix_tokens:,}", rebuild=f"{hres.rebuild_time.to('ms').magnitude:.0f}",
-             hitpass=f"{hres.weight_read_time.to('ms').magnitude:.0f}")
+    n.update(hitprefix=f"{ph.prefix_tokens:,}", rebuild=f"{hres.rebuild_time.to('ms').magnitude:.0f}")
 
     # ---- Q1 ASSUMED: repair requests of 32,768 input + 2,048 output tokens in 16-token blocks,
     #      sharing a 20,480-token workspace prefix (block-aligned)
@@ -166,7 +163,7 @@ def numbers() -> dict:
     rho_cut = (reuse + reuse_cut) / (q_req * q_prompt)
     n.update(qreq=f"{q_req}", qprompt=f"{q_prompt:,}", qsame=f"{q_same:,}", qb=f"{q_b}", qcut=f"{q_cut:,}",
              qreuse=f"{reuse:,}", qreusecut=f"{reuse_cut:,}", qtotal=f"{q_req * q_prompt:,}",
-             qreusesum=f"{(q_req - 1) * reuse:,}", qreusesumcut=f"{reuse + reuse_cut:,}",
+             qreusesum=f"{(q_req - 1) * reuse:,}",
              qrho=pct(rho, 1), qrhocut=pct(rho_cut, 1))
     return n
 

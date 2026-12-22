@@ -61,7 +61,7 @@ def numbers() -> dict:
         totals[k] = cap + rec
         w = names[k]
         n.update({f"stride{w}": f"{k}", f"count{w}": f"{count}", f"lostA{w}": f"{lost[0]}",
-                  f"lostB{w}": f"{lost[1]}", f"lostsum{w}": f"{sum(lost)}", f"capture{w}": fx(cap, 0),
+                  f"lostB{w}": f"{lost[1]}", f"capture{w}": fx(cap, 0),
                   f"recovery{w}": fx(rec, 0), f"total{w}": fx(cap + rec, 0)})
     best = min(totals, key=totals.get)
     assert best == res.best_stride == 25
@@ -78,7 +78,7 @@ def numbers() -> dict:
     n.update(turns=f"{turns}", crashA=f"{crashes[0]}", crashB=f"{crashes[1]}", ncrash=f"{len(crashes)}",
              pause=fx(pause, 1), restore=fx(restore, 0), rebuild=fx(rebuild, 1), reexec=fx(reexec, 0),
              best=f"{best}", rate=fx(rate, 2), klog=fx(k_log, 0), kexec=fx(k_exec, 1), gain=fx(gain, 0),
-             restoretwo=fx(len(crashes) * restore, 0), everyturn=fx(every[2] + every[3], 0),
+             everyturn=fx(every[2] + every[3], 0),
              balanceinside=fx(2 * pause / (rate * rebuild), 0), execinside=fx(2 * pause / (rate * reexec), 1))
 
     # ---- Your turn. ASSUMED: the capture pause rises to 2 s (four times); all else unchanged
@@ -88,7 +88,9 @@ def numbers() -> dict:
         count, lost, cap, rec = trace(turns, crashes, k, pause2, restore, rebuild)
         t2[k] = (cap, rec)
         w = names[k]
-        n.update({f"slowcap{w}": fx(cap, 0), f"slowtotal{w}": fx(cap + rec, 0)})
+        n[f"slowtotal{w}"] = fx(cap + rec, 0)
+        if k != 10:                                                    # stride 10 is given with its working on the sheet
+            n[f"slowcap{w}"] = fx(cap, 0)
     assert min(t2, key=lambda k: sum(t2[k])) == 25
     k_slow = math.sqrt(2 * pause2 / (rate * rebuild))
     stride_ratio = k_slow / k_log
@@ -105,8 +107,7 @@ def numbers() -> dict:
     near(gf / gb, gc.result.work_per_record.to("ms").magnitude, 1e-9)
     q_timer, q_flush, q_batch = 3.0, 5.0, 25
     n.update(qtimer=fx(q_timer, 0), qflush=fx(q_flush, 0), qbatch=f"{q_batch}",
-             qfirst=fx(q_timer + q_flush, 0), qlast=fx(q_flush, 0), qwork=fx(q_flush / q_batch, 1),
-             qtimertwo=fx(2 * q_timer, 0), qfirsttwo=fx(2 * q_timer + q_flush, 0))
+             qfirst=fx(q_timer + q_flush, 0), qlast=fx(q_flush, 0), qwork=fx(q_flush / q_batch, 1))
 
     # ---- Mistake: a temperature-zero rerun (chapter: RerunReproduction, Scenarios.GreedyRerunReproduction)
     rr = SC.GreedyRerunReproduction
@@ -122,8 +123,7 @@ def numbers() -> dict:
     attempt = rt.attempt_cost.to("USD").magnitude
     near(rres.attempt_share, cost_usd / attempt, 1e-12)
     n.update(retcents=fx(cost_usd * 100, 1), retmonths=fx(rt.period.to("month").magnitude, 0),
-             retattempt=fx(attempt, 2), retshare=pct(rres.attempt_share, 1),
-             retlogshare=pct(rres.log_share, 2), retworkspace=pct(rres.workspace_share))
+             retattempt=fx(attempt, 2), retshare=pct(rres.attempt_share, 1))
 
     # ---- Resume budget: the cold prefill floor (chapter: ResumePrefill, Scenarios.ResumedContextColdPrefill)
     cp = SC.ResumedContextColdPrefill

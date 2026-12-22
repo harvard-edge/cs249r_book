@@ -43,14 +43,12 @@ def numbers() -> dict:
     assert abs(budget_gb - (node_gb - weights_gb - reserve_gb)) < 1e-6
     batch = math.floor(budget_gb / per_req_gb)
     assert batch == r.max_requests
-    spare_gb = budget_gb - batch * per_req_gb
     n.update(gpus=c(gpus), hbmgib=f"{hbm_gib:.0f}", hbmgb=f"{hbm_gb:.1f}", nodegib=f"{gpus * hbm_gib:.0f}",
              nodegb=f"{node_gb:.1f}", params=f"{params_b:.1f}", layers=c(m.layers), kvheads=c(m.kv_heads),
              headdim=c(r.head_dim), fpbytes=f"{bytes_fp16:.0f}", weightsgb=f"{weights_gb:.1f}",
-             reservegb=f"{reserve_gb:.0f}", pertoken=c(per_token), pertokenmb=f"{per_token / 1e6:.2f}",
+             reservegb=f"{reserve_gb:.0f}", pertoken=c(per_token),
              context=c(context), contextk=f"{context / 1024:.0f}", perrequest=f"{per_req_gb:.1f}",
-             budget=f"{budget_gb:.1f}", maxbatch=c(batch), dividers=fmt_int(batch - 1), sparegb=f"{spare_gb:.1f}",
-             kvtotalgb=f"{batch * per_req_gb:.1f}")
+             budget=f"{budget_gb:.1f}", maxbatch=c(batch), dividers=fmt_int(batch - 1))
     # Stacked-bar device: node HBM to scale, 230 pt for the whole node.
     sc_pt = 230 / node_gb
     n.update(barweights=f"{weights_gb * sc_pt:.1f}", barreserve=f"{reserve_gb * sc_pt:.1f}",
@@ -67,7 +65,7 @@ def numbers() -> dict:
     batch4 = math.floor(budget4 / per_req_gb)
     assert math.floor(float(f"{budget_gb:.1f}") / float(f"{per_req8:.1f}")) == batch8
     assert math.floor(float(f"{budget4:.1f}") / float(f"{per_req_gb:.1f}")) == batch4
-    n.update(pertoken8=c(per_token * int8 / bytes_fp16), perrequest8=f"{per_req8:.1f}", batchkveight=c(batch8),
+    n.update(perrequest8=f"{per_req8:.1f}", batchkveight=c(batch8),
              weightsfour=f"{w4:.1f}", budgetfour=f"{budget4:.1f}", batchweightsfour=c(batch4))
 
     # ---- Mistake: INT4 70B on one H100 (registry 80 GiB), 128K-token requests, no reserve.
@@ -85,13 +83,14 @@ def numbers() -> dict:
     assert knee == k.knee
     ceil_rate = 1000 / tr
     n.update(tfixed=f"{t0:.0f}", treq=f"{tr:.1f}", knee=c(knee), ceiling=c(ceil_rate))
-    # Curve: x = 20 + 0.5 * B pt for B in 0..400; y = 70 * mu / ceiling pt.
+    # Curve: x = 20 + 0.5 * B pt for B in 0..400; y = top * mu / ceiling pt.
+    top = 54
     pts = []
     for b in range(0, 401, 5):
         mu = 1000 * b / (t0 + b * tr)
-        pts.append(f"({20 + 0.5 * b:.1f},{70 * mu / ceil_rate:.2f})")
+        pts.append(f"({20 + 0.5 * b:.1f},{top * mu / ceil_rate:.2f})")
     n["curve"] = " ".join(pts)
-    n.update(xknee=f"{20 + 0.5 * knee:.1f}", yknee=f"{70 * 0.5:.1f}", halfceiling=c(ceil_rate / 2))
+    n.update(xknee=f"{20 + 0.5 * knee:.1f}", yknee=f"{top * 0.5:.1f}", ytop=c(top), halfceiling=c(ceil_rate / 2))
 
     # ---- Q1: ASSUMED decode step 30 ms fixed + 0.6 ms per sequence, TPOT target 50 ms, batch 200.
     q0, qr, target, qb = 30.0, 0.6, 50.0, 200
@@ -102,29 +101,23 @@ def numbers() -> dict:
     qmax = math.floor((target - q0) / qr)
     n.update(qfixed=f"{q0:.0f}", qreq=f"{qr:.1f}", qtarget=f"{target:.0f}", qbatch=c(qb), qknee=c(qknee),
              qceiling=c(qceil), qstep=f"{qstep:.0f}", qrate=c(qmu), qshare=f"{100 * qmu / qceil:.0f}",
-             qextra=f"{qb * qr:.0f}", qmax=c(qmax), qmaxstep=f"{q0 + qmax * qr:.1f}",
-             qhead=f"{target - q0:.0f}")
+             qextra=f"{qb * qr:.0f}", qmax=c(qmax), qmaxstep=f"{q0 + qmax * qr:.1f}")
 
     # ---- Fan-out card: the chapter's 100 leaves at p99 (Scenarios.ServingFanout100Leaves).
     f = Scenarios.ServingFanout100Leaves
     slow = 1 - f.all_up
     leaf_budget = 1 - f.required_availability(f.availability)
     n.update(leaves=c(f.n_components), leafpct=f"{100 * f.availability:.0f}", slowpct=f"{100 * slow:.0f}",
-             leafbudget=f"{100 * leaf_budget:.2f}")
+             leafbudget=f"{100 * leaf_budget:.2f}", leafslow=f"{100 * (1 - f.availability):.0f}")
     # Q2: ASSUMED 40 leaves, each at its own p99.
     ql = 40
     qslow = 1 - f.availability ** ql
     qleaf = 1 - f.availability ** (1 / ql)
     assert (1 - round(qleaf, 5)) ** ql >= f.availability     # the printed leaf percentile holds the target
     n.update(qleaves=c(ql), qslowpct=f"{100 * qslow:.1f}", qleafbudget=f"{100 * qleaf:.3f}",
-             qleafpct=f"{100 * (1 - qleaf):.3f}", qfast=f"{f.availability:.2f}")
+             qleafpct=f"{100 * (1 - qleaf):.3f}", qfast=f"{f.availability:.2f}",
+             qleafexp=f"1/{ql}")
 
-    # ---- Lifetime cost card: the chapter's first-year LLM scenario (Scenarios.LlmServingFirstYear).
-    s = Scenarios.LlmServingFirstYear
-    n.update(trainm=f"{s.training_cost / 1e6:.0f}", users=f"{s.daily_users / 1e6:.0f}",
-             perday=c(s.requests_per_user_per_day), perrequestcost=f"{s.cost_per_request:.3f}",
-             servingm=f"{s.annual_serving_cost / 1e6:.2f}", ratio=f"{s.serving_to_training:.1f}",
-             crossweeks=f"{s.crossover_weeks:.0f}")
     # ---- Little's law card and Q4: the chapter's vision service (Scenarios.VisionServingLittlesLaw,
     # cell LittlesLawExample: 1,000 req/s, 100 ms mean, batches of 8 in 80 ms, 80% target -> 100 in flight, 13 replicas).
     ll = Scenarios.VisionServingLittlesLaw
@@ -144,23 +137,17 @@ def numbers() -> dict:
              qlrep=c(q4rep), qlfloor=c(q4floor), qlneedraw=f"{q4need_raw:.2f}", qlneed=c(q4need),
              qlsvcs=f"{lsvc / 1000:.2f}")
 
-    # ---- Mistake: continuous batching (Scenarios.FourRequestDecodeBatch).
-    fb = Scenarios.FourRequestDecodeBatch
-    n.update(slots=c(fb.slot_iterations), useful=c(fb.useful_iterations), idlepct=f"{100 * fb.idle_share:.1f}",
-             advanced=c(fb.requests_advanced), iterations=c(fb.continuous_iterations))
-
     # ---- Q3: chunked prefill (Scenarios.LongPromptChunkedPrefill).
     cp = Scenarios.LongPromptChunkedPrefill
     assert cp.iterations == math.ceil(cp.prompt_tokens / cp.chunk_tokens)
     n.update(prompt=c(cp.prompt_tokens), chunk=c(cp.chunk_tokens), chunkratio=f"{cp.prompt_tokens / cp.chunk_tokens:.1f}",
              chunkiters=c(cp.iterations))
 
-    # ---- Mistake: average-throughput sizing (chapter pitfall: +25% traffic at 80% utilization),
-    # cold start from Scenarios.Llama70BReplicaColdStart.
-    util, grow = 0.80, 0.25
+    # ---- Mistake: scaling out takes time (Scenarios.Llama70BReplicaColdStart).
     cs = Scenarios.Llama70BReplicaColdStart
-    n.update(util=f"{100 * util:.0f}", growth=f"{100 * grow:.0f}", growfactor=f"{1 + grow:.2f}",
-             newutil=f"{100 * util * (1 + grow):.0f}", coldmin=f"{cs.cold_start_time.to('minute').magnitude:.1f}")
+    fetch_share = cs.fetch_time / cs.cold_start_time
+    check(float(fetch_share) > 0.5, "Mistake 2: fetching the weights is most of the startup time")
+    n.update(coldmin=f"{cs.cold_start_time.to('minute').magnitude:.1f}")
     return n
 
 

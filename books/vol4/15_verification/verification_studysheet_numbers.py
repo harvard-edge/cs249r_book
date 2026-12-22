@@ -50,7 +50,7 @@ def numbers() -> dict:
              capture=f(capture, 1), gap=f(gap, 1), gapms=f(gap / v, 0))
     # picture: to-scale bars, 1 mm = 0.2 pt (1,100 mm = 220 pt)
     s = 0.2
-    n.update(ppre=f(pre * s, 2), pstop=f((brake + ramp) * s, 2), pinset=f(inset * s, 2),
+    n.update(ppre=f(pre * s, 2), pstop=f((brake + ramp) * s, 2),
              pcap=f(capture * s, 2), pclear=f(dclear * s, 2), pbound=f(bound * s, 2))
 
     # ---- Your turn: same oracle at the restricted point on the inspected floor
@@ -64,6 +64,9 @@ def numbers() -> dict:
     ramp_r = round(vr * ar / (2 * j) * 1e3, 1)
     bound_r = pre_r + brake_r + ramp_r + inset
     assert abs(bound_r - restricted.result.required_distance.to("mm").magnitude) < 0.1
+    # Finish answer: weaker braking cancels nearly half of the saving the lower speed alone would give
+    speed_only = pre_r + round(vr ** 2 / (2 * a) * 1e3, 1) + round(vr * a / (2 * j) * 1e3, 1) + inset
+    assert 0.45 < (bound_r - speed_only) / (bound - speed_only) < 0.5
     n.update(vr=f(vr, 1), ar=f(ar, 3), mu=f(aisle.mu_inspected_floor, 2), prer=f(pre_r, 1),
              braker=f(brake_r, 1), rampr=f(ramp_r, 1), boundr=f(bound_r, 1),
              cutr=f((1 - bound_r / bound) * 100, 0), cutv=f((1 - vr / v) * 100, 0))
@@ -80,35 +83,12 @@ def numbers() -> dict:
     p = rare.failure_probability
     mant, expo = f"{p:.1e}".split("e")
     n.update(failshare=f(rare.proposal_failure_share * 100, 0), pmant=mant, pexp=str(int(expo)))
-    # same delay model once the dispatch-to-admission allocation is charged
-    # (chapter: RareEventCharged, Scenarios.WarehouseQueueDelayChargedSpareExhaustion)
-    pc = Scenarios.WarehouseQueueDelayChargedSpareExhaustion.result.failure_probability
-    cmant, cexp = f"{pc:.1e}".split("e")
-    n.update(cmant=cmant, cexp=str(int(cexp)))
-
-    # ---- Front card: zero-miss injection count (chapter: InjectedPopulationTrials,
-    # Scenarios.WarehouseDiagnosticCoverageHundredFit); n >= ln(1 - C)/ln C_diag, rounded up
-    import math
-    cov = Scenarios.WarehouseDiagnosticCoverageHundredFit
-    conf = cov.confidence
-    cdiag = cov.result.coverage
-    ncov = math.ceil(math.log1p(-conf) / math.log(cdiag))
-    assert ncov == cov.result.injections
-    n.update(conf=f(conf * 100, 0), cdiag=f(cdiag * 100, 2), ncov=f(ncov, 0),
-             rule3=f(3 / (1 - cdiag), 0))
-    # Q4(b): ASSUMED coverage target 99.5% at the same confidence
-    qc = 99.5
-    qn_exact = math.log(1 - conf) / math.log(qc / 100)
-    n.update(qcov=f(qc, 1), qconfm=f(1 - conf, 2), qcovf=f(qc / 100, 3), qnexact=f(qn_exact, 1),
-             qn=f(math.ceil(qn_exact), 0))
 
     # ---- Q1: ASSUMED measured onset of 95 ms at the aisle speed, lease and stop command on time
     q1 = 95.0
     q1m = onset - q1
     q1x = round(v * (q1 - onset), 1)
-    q1t = ontime + q1x
-    n.update(qonset=f(q1, 0), qlate=f(q1 - onset, 0), qmargin=f(q1m, 0), qnorm=f(q1m / onset, 2), qextra=f(q1x, 1),
-             qtravel=f(q1t, 1), qdist=f(bound - q1t, 1), qshort=f(dclear - q1t, 0))
+    n.update(qonset=f(q1, 0), qlate=f(q1 - onset, 0), qmargin=f(q1m, 0), qnorm=f(q1m / onset, 2), qextra=f(q1x, 1))
 
     # ---- Q2: ASSUMED derated speed before injection (verdict question)
     n.update(qslow=f(1.1, 1))
@@ -118,8 +98,7 @@ def numbers() -> dict:
     rho_sim = 60.0  # mm, ASSUMED
     eps = 0.03  # ASSUMED, measured on an unloaded, cool machine
     lphi = 1000.0  # mm per unit discrepancy
-    n.update(rhosim=f(rho_sim, 0), eps=f(eps, 2), lphi=f(lphi, 0), rhoreal=f(rho_sim - lphi * eps, 0),
-             epsmax=f(rho_sim / lphi, 2), spare=f(dclear - capture, 1), spareeps=f((dclear - capture) / lphi, 3))
+    n.update(rhosim=f(rho_sim, 0), eps=f(eps, 2), lphi=f(lphi, 0), rhoreal=f(rho_sim - lphi * eps, 0))
     return n
 
 

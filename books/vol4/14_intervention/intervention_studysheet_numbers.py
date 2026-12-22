@@ -42,7 +42,7 @@ def numbers() -> dict:
     tool = Scenarios.WarehouseOutOfLoopTakeoverAtAisleSpeed.takeover.to("s").magnitude
     chunk = aisle.t_lease.to("ms").magnitude
     n.update(wv=f(v, 1), wtau=f(tau, 1), wa=f(a, 0), wj=f(j, 2), wramp=f(ramp, 1),
-             wclear=f(dclear / 1e3, 2), wclearmm=f(dclear, 0), wover=f(over, 0), wavail=f(avail, 0),
+             wclear=f(dclear / 1e3, 2), wclearmm=f(dclear, 0), wover=f(over, 0),
              wdda=f(dda, 1), tin=f(tin, 0), tool=f(tool, 1), toolms=f(tool * 1e3, 0), chunk=f(chunk, 0),
              vknee=f(a ** 2 / j, 2))
 
@@ -132,7 +132,8 @@ def numbers() -> dict:
     # below the knee the card's plateau stop overstates the true jerk-limited stop, so this bound is conservative
     true_ceiling = Scenarios.WarehouseOutOfLoopTakeoverAtAisleSpeed.result.with_takeover_and_dispatch.speed_ceiling.to("m/s").magnitude
     assert qv < a ** 2 / j and qv <= true_ceiling and abs(qv - true_ceiling) < 0.005
-    n.update(qb=f(b, 4), qrad=f(rad, 4), qroot=f(root, 4), qceil=f(qv, 3))
+    qslow = round(ceil_da, 3) / round(qv, 3)                # in-loop ceiling over out-of-loop ceiling, printed values
+    n.update(qb=f(b, 4), qrad=f(rad, 4), qroot=f(root, 4), qceil=f(qv, 3), qslow=f(qslow, 1))
 
     # ---- Q2: ASSUMED arm joint-torque change 24 N.m under the chapter's torque-rate ceiling
     smax = 15 / 8                                           # peak slope of the quintic smoothstep
@@ -170,7 +171,7 @@ def numbers() -> dict:
     blend = Scenarios.WarehouseTakeoverBrakingBlend.result
     bover = round(blend.reserve_use.to("mm").magnitude, 1)
     assert abs(blend.speed.to("m/s").magnitude - vin) < 1e-12 and bover > tleft3
-    n.update(blendover=f(bover, 1), blendshort=f(bover - tleft3, 1))
+    n.update(blendover=f(bover, 1))
     return n
 
 

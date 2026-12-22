@@ -38,7 +38,7 @@ def numbers() -> dict:
              jitter=f(jit, 0), evals=f(kd, 0), pereval=f(per_eval, 1),
              slackact=f(renew - act, 0), slackddim=f(renew - ddim, 0),
              overrun=f(ddim + jit - renew, 0), actend=f(act + jit, 0),
-             actparams=f(rm.chunk_model.parameters.magnitude / 1e6, 0))
+             ddimend=f(ddim + jit, 0))
     assert abs((renew - act) - ms(b.one_pass_slack)) < 1e-12
     assert abs((ddim + jit - renew) - ms(b.denoising_overrun_under_jitter)) < 1e-12
     # picture: 1 ms = 3.6 pt
@@ -56,16 +56,10 @@ def numbers() -> dict:
     # ---- Trial campaign (chapter: TrialWallClock, notebook "The reset wall")
     c = Scenarios.LatchTrialCampaign
     roll = c.rollout.to("s").magnitude
-    auto = c.automated_reset.to("s").magnitude
-    manual = c.manual_reset.to("s").magnitude
     day = 86400.0
-    n.update(trials=sci(c.trials), rollout=f(roll, 0), resetauto=f(auto, 0), resetmanual=f(manual, 0),
+    n.update(trials=sci(c.trials), rollout=f(roll, 0),
              rigs=f(c.farm_rigs, 0), revper=f(c.reversals_per_trial, 0),
-             daysmanual=f(c.manual_time.to("day").magnitude, 0),
-             daysfarm=f(c.farm_manual_time.magnitude, 1),
-             reversals=sci(c.reversals), simminutes=f(c.simulated_time.to("minute").magnitude, 0),
-             daysauto=f(c.automated_time.to("day").magnitude, 0),
-             seeded=f(c.seeded_trials, 0), seededhours=f(c.seeded_budget.to("hour").magnitude, 1))
+             reversals=sci(c.reversals))
     # Q1: ASSUMED a faster fixture resets in 2 s; the campaign runs on the farm's rig count
     reset_q = 2.0
     days_q = c.trials * (roll + reset_q) / c.farm_rigs / day
@@ -86,14 +80,13 @@ def numbers() -> dict:
     assert abs(fsim - s.simulated_peak.to("N").magnitude) < 1e-9
     assert abs(frig - s.rigid_peak.to("N").magnitude) < 1e-9
     n.update(mass=f(m, 0), kplate=sci(kp, 1), ksim=f(ksim, 0), vfast=f(vf, 2), vguard=f(vg, 2),
-             flim=f(flim, 0), fsim=f(fsim, 1), frigid=f(frig, 1), softer=f(kp / ksim, 1))
+             flim=f(flim, 0), fsim=f(fsim, 1), frigid=f(frig, 1))
     # picture: paired bars, 1 N = 1 pt
     n.update(bsim=f(fsim, 1, False), brigid=f(frig, 1, False), blim=f(flim, 1, False))
     # Q2: ASSUMED approach slowed to 0.06 m/s, coasting unbraked
     vq = 0.06
     n.update(qv=f(vq, 2), qroot=f(math.sqrt(kp * m), 0), qrootsim=f(math.sqrt(ksim * m), 0),
-             qfrigid=f(vq * math.sqrt(kp * m), 1), qfsim=f(vq * math.sqrt(ksim * m), 1),
-             qover=f(vq * math.sqrt(kp * m) - flim, 1))
+             qfrigid=f(vq * math.sqrt(kp * m), 1), qfsim=f(vq * math.sqrt(ksim * m), 1))
     assert vq * math.sqrt(kp * m) > flim
     # Q2 answer: the guarded approach the declared ODD admits, from the printed rounded root
     qfguard = vg * round(math.sqrt(kp * m))
@@ -102,9 +95,8 @@ def numbers() -> dict:
 
     # ---- Declared ODD (chapter: PretrainSupport over the latch scenario table)
     t = Scenarios.LatchScenarioTable
-    n.update(cells=f(t.cells, 0), supported=f(t.supported, 0), absent=f(t.cells - t.supported, 0),
-             basename=rm.intent_model.name, baseparams=f(rm.intent_model.parameters.magnitude / 1e9, 0),
-             offset=f(t.offsets[1].to("mm").magnitude, 0))
+    n.update(cells=f(t.cells, 0), supported=f(t.supported, 0),
+             basename=rm.intent_model.name)
     assert t.supported == 1
     return n
 

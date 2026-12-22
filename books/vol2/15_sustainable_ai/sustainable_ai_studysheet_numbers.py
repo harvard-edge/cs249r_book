@@ -41,7 +41,7 @@ def prompt_rows():
 
 def numbers() -> dict:
     n = {}
-    n.update(daysperyear=f"{DAYS_PER_YEAR}", hoursperday=f"{HOURS_PER_DAY}")
+    n.update(daysperyear=f"{DAYS_PER_YEAR}")
 
     us, qc = Infrastructure.Grids.US_Avg, Infrastructure.Grids.Quebec
     us_ci, qc_ci = us.carbon_intensity_g_kwh, qc.carbon_intensity_g_kwh
@@ -52,8 +52,7 @@ def numbers() -> dict:
     rack = Systems.Racks.DGX_H100_4Node
     gpu_kw, it_kw = mag(rack.accelerator_power, "kW"), mag(rack.it_power, "kW")
     it_ratio = it_kw / gpu_kw
-    n.update(rackgpu=fx(gpu_kw, 1), rackitload=fx(it_kw, 1), itratio=fx(it_ratio, 3),
-             itabovepct=fx(100 * (it_ratio - 1), 1))
+    n.update(rackgpu=fx(gpu_kw, 1), rackitload=fx(it_kw, 1), itratio=fx(it_ratio, 3))
 
     # ---- Embodied anchors (chapter: AcceleratorEmbodiedFootprints)
     a100_kg, h100_kg = Hardware.Cloud.A100.embodied_carbon_kg, Hardware.Cloud.H100.embodied_carbon_kg
@@ -92,8 +91,8 @@ def numbers() -> dict:
     assert round(100 * round(emb) / (round(op_us) + round(emb)), 1) == round(100 * share_us, 1)
     n.update(wgpus=f"{gpus}", wtdp=f"{tdp_w:.0f}", whours=f"{hours:.0f}", wdays=f"{days:.0f}",
              wacc=fx(acc, 1), wituse=f"{it_p:,}", wfac=f"{fac_p:,}", wopus=f"{op_us:,.0f}",
-             woptons=fx(op_us / 1000, 1), wperday=fx(per_day, 3), wdevdays=f"{gpus * days:.0f}",
-             wemb=f"{emb:.0f}", wsharepct=fx(100 * share_us, 1), wmfgtons=fx(gpus * a100_kg / 1000, 1))
+             wperday=fx(per_day, 3), wdevdays=f"{gpus * days:.0f}",
+             wemb=f"{emb:.0f}", wsharepct=fx(100 * share_us, 1))
 
     # ---- Finish: same facility energy on Quebec's grid
     assert round(fac_p * qc_ci / 1000) == round(op_qc)                 # 13,246 x 0.020 -> 265 kg
@@ -137,10 +136,10 @@ def numbers() -> dict:
     mv_b = mv / batch                                                   # one weight load shared by B tokens
     share_b = mv_b / (mv_b + cp)
     n.update(bppword=fmt_word(bpp), fppword=fmt_word(fpp))
-    n.update(eop=f"{e_op:.0f}", ebyte=f"{e_byte:.0f}", crossover=f"{dr.crossover_intensity:.0f}",
-             fpp=f"{fpp:.0f}", bpp=f"{bpp:.0f}", dint=f"{dr.intensity:.0f}", dmove=f"{mv:.0f}",
+    n.update(eop=f"{e_op:.0f}", ebyte=f"{e_byte:.0f}",
+             fpp=f"{fpp:.0f}", bpp=f"{bpp:.0f}", dmove=f"{mv:.0f}",
              dcomp=f"{cp:.0f}", dshare=f"{100 * dr.movement_share:.0f}", qbatch=f"{batch}",
-             qint=f"{batch * fpp / bpp:.0f}", qmove=f"{mv_b:.0f}", qshare=f"{100 * share_b:.0f}",
+             qmove=f"{mv_b:.0f}", qshare=f"{100 * share_b:.0f}",
              balance=f"{dr.balance_batch:.0f}")
 
     # ---- Q3, ASSUMED: the replacement saves 35 percent (chapter: H100ReplacementPayback at 50 percent)
@@ -157,7 +156,7 @@ def numbers() -> dict:
     assert days_qc / DAYS_PER_YEAR > life_std                           # never repays inside a standard life
     n.update(rsave=f"{100 * pv.saved_fraction:.0f}", rtdp=f"{1000 * h_kw:.0f}", rsavedkw=fx(saved_kw, 3),
              rkwh=fx(kwh_day, 2), rkgus=fx(kg_us, 2), rkgqc=fx(kg_qc, 4),
-             rdaysus=f"{h100_kg / round(kg_us, 2):.0f}", rweeksus=fx(h100_kg / round(kg_us, 2) / 7, 1),
+             rdaysus=f"{h100_kg / round(kg_us, 2):.0f}",
              rdaysqc=f"{h100_kg / round(kg_qc, 4):,.0f}",
              ryearsqc=fx(h100_kg / round(kg_qc, 4) / DAYS_PER_YEAR, 1))
 
@@ -166,7 +165,7 @@ def numbers() -> dict:
     it_cap_kw = feed_mw * 1000 / us.pue
     racks_tdp, racks_it = int(it_cap_kw // gpu_kw), int(it_cap_kw // it_kw)
     n.update(feed=f"{feed_mw}", itcap=fx(it_cap_kw / 1000, 2), rackstdp=f"{racks_tdp}",
-             racksit=f"{racks_it}", racksover=f"{racks_tdp - racks_it}")
+             racksit=f"{racks_it}")
 
     # ---- Mistake: low PUE is green. ASSUMED pairing of registry grids and facility cooling classes
     iowa, france = Infrastructure.Grids.Iowa, Infrastructure.Grids.France
@@ -174,14 +173,13 @@ def numbers() -> dict:
     g_a = pue_liq * iowa.carbon_intensity_g_kwh
     g_b = pue_leg * france.carbon_intensity_g_kwh
     n.update(pueliq=fx(pue_liq, 2), pueleg=fx(pue_leg, 2), iowaci=f"{iowa.carbon_intensity_g_kwh:.0f}",
-             franceci=f"{france.carbon_intensity_g_kwh:.0f}", pga=f"{g_a:.0f}", pgb=f"{g_b:.0f}",
-             pgratio=fx(round(g_a) / round(g_b), 1))
+             franceci=f"{france.carbon_intensity_g_kwh:.0f}", pga=f"{g_a:.0f}", pgb=f"{g_b:.0f}")
 
     # ---- Mistake: rebound (chapter: ReboundScenario, Scenarios.TokenPriceRebound)
     rb = SC.TokenPriceRebound
     unit_gain = rb.unit_price_before / rb.unit_price_after
     near(rb.volume_factor / unit_gain, rb.result.net_factor, 1e-9)
-    n.update(pold=fx(rb.unit_price_before, 2), pnew=fx(rb.unit_price_after, 3), unitgain=f"{unit_gain:.0f}",
+    n.update(unitgain=f"{unit_gain:.0f}",
              volgrow=f"{rb.volume_factor:.0f}", netgrow=fx(rb.result.net_factor, 1))
     return n
 

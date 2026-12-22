@@ -57,8 +57,8 @@ def numbers() -> dict:
     body_only_used = pb.envelope + body_only * record                 # what those records really serialize to
     assert body_only == pr.body_only and body_only_used == pr.body_only_used
     n.update(window=ints(pb.window), outreserve=ints(pb.output_reserve), otherin=ints(pb.other_input),
-             allowance=ints(allowance), allowshare=pct(allowance / pb.window),
-             envelope=ints(pb.envelope), body=ints(pb.body), meta=ints(pb.metadata), record=ints(record),
+             allowance=ints(allowance),
+             envelope=ints(pb.envelope), body=ints(pb.body), meta=ints(pb.metadata),
              records=ints(records), bodyonly=ints(body_only), bodyonlyused=ints(body_only_used),
              overshoot=ints(body_only_used - allowance),
              # plain values for drawing, in thousands of tokens (pgfmath reads no separators and stops near 16,384)
@@ -80,9 +80,9 @@ def numbers() -> dict:
     n.update(children=f"{gs.children}", depth=f"{gs.depth}", shdepth=f"{gs.depth - 1}",
              nodetok=ints(gs.node_tokens), edgetok=ints(gs.envelope_tokens),
              levelone=f"{gs.children}", leveltwo=f"{gs.children ** 2}", levelthree=f"{gs.children ** 3}",
-             nodes=ints(nodes), need=ints(need), nodetokall=ints(nodes * gs.node_tokens),
+             nodes=ints(nodes), need=ints(need),
              fit=ints(fit), fitroom=ints(allowance - gs.envelope_tokens),
-             shnodes=ints(shallow), shneed=ints(shallow_need), shnodetok=ints(shallow * gs.node_tokens),
+             shnodes=ints(shallow), shneed=ints(shallow_need),
              # tokens needed at each depth, as printed beside the bars, and plain values for drawing
              **{f"depthneed{w}": ints(tree_nodes(gs.children, k) * gs.node_tokens + gs.envelope_tokens)
                 for k, w in enumerate(("zero", "one", "two", "three"))},
@@ -124,10 +124,11 @@ def numbers() -> dict:
     full_log = math.log10(es.vectors)
     n.update(filtlog=f"{filtered_log:g}", scanlog=f"{full_log:g}",
              filtx=f"{30 + 40 * (filtered_log - 3):g}", scanx=f"{30 + 40 * (full_log - 3):g}")
-    n.update(scanvec=ints(es.vectors), scandim=ints(es.dimension), scanb=f"{b:g}", hostbw=f"{bw:g}",
-             vecbytes=ints(per_vec), scangb=fx(scan_gb, 2), scanfloor=fx(floor_ms, 1),
-             filtvec=ints(es.filtered_vectors), filtfloor=fx(filt_ms, 2), scanbudget=f"{budget_ms:g}",
-             ceiling=ints(round(ceiling, -3)), intensity=f"{2 / b:g}", ridge=f"{ridge:.0f}",
+    n.update(scandim=ints(es.dimension), scanb=f"{b:g}", hostbw=f"{bw:g}",
+             scanfloor=fx(floor_ms, 1),
+             filtfloor=fx(filt_ms, 2), scanbudget=f"{budget_ms:g}",
+             ceiling=ints(ceiling // 1000 * 1000),  # rounded down, as in the chapter: the value is a ceiling
+             intensity=f"{2 / b:g}", ridge=f"{ridge:.0f}",
              # plotted curve: log10 of floor in ms against log10 of eligible vectors
              logk=f"{math.log10(per_vec / (bw * 1e9) * 1e3):.6f}",
              logbudget=f"{math.log10(budget_ms):.6f}", logceil=f"{math.log10(ceiling):.6f}")

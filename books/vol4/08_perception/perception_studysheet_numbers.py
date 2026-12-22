@@ -44,15 +44,16 @@ def numbers() -> dict:
     remain = stop.spare.to("mm").magnitude
     assert abs(round(before, 1) + round(travel, 1) - after) < 1e-6
     assert abs(clear - after - remain) < 1e-6
-    n.update(expohalf=f(expohalf, 1), exposure=f(cam.exposure_time.to("ms").magnitude, 0), readout=f(readout, 1),
+    n.update(expohalf=f(expohalf, 1), readout=f(readout, 1),
              transport=f(transport, 1), dma=f(dma, 1), isp=f(isp, 1), backbone=f(backbone, 1), ipc=f(ipc, 1),
              speed=f(v, 1), age=f(t_age, 1), travel=f(travel, 1), sync=f(sync, 1), threshold=f(threshold, 1),
              before=f(before, 1), after=f(after, 1), clearmm=f(clear, 0), remain=f(remain, 1))
+    n["expread"] = f(round(expohalf, 1) + round(readout, 1), 1)  # exposure half plus readout, before any computing
     # picture: to-scale stage strip, 1 ms = 4 pt
     edges = [0.0]
     for s in stages:
         edges.append(edges[-1] + s)
-    for name, i in (("pzero", 0), ("pexp", 1), ("pread", 2), ("pisp", 5), ("pback", 6), ("pdisp", 7)):
+    for name, i in (("pzero", 0), ("pexp", 1), ("pread", 2), ("pisp", 5), ("pdisp", 7)):
         n[name] = f(edges[i] * 4, 2)
 
     # ---- Front: arrival stamp and the timing slips at the drive limit (chapter: ArrivalStampOffset,
@@ -64,17 +65,9 @@ def numbers() -> dict:
     skew = shear.skew.to("mm").magnitude
     trigger = age.trigger_travel.to("mm").magnitude
     loc = aisle.delta_loc.to("mm").magnitude
-    side = aisle.side_clearance.to("mm").magnitude
     n.update(arrival=f(arrival, 1), arrivaltravel=f(arrivaltravel, 1), skew=f(skew, 1), trigger=f(trigger, 1),
-             trigtime=f(age.trigger_offset.to("ms").magnitude, 0), loc=f(loc, 0), side=f(side, 0),
-             imu=f(rm.imu.sample_rate.to("Hz").magnitude, 0), frameperiod=f(age.frame_period.to("ms").magnitude, 1),
+             loc=f(loc, 0), frameperiod=f(age.frame_period.to("ms").magnitude, 1),
              fps=f(cam.frame_rate.to("Hz").magnitude, 0))
-    # tile: lateral miss from a mount error at range (chapter: ExtrinsicErrorBudget)
-    mount = Scenarios.WarehouseLongAisleMountError
-    mountmm = mount.result.angle_lateral.to("mm").magnitude
-    assert round(mountmm) == 262 and mountmm > side
-    n.update(mountmm=f(mountmm, 0), mountdeg=f(mount.angle_error.to("degree").magnitude, 0),
-             mountrange=f(mount.distance.to("m").magnitude, 0))
     # picture: slips against the localization allowance, 1 mm = 1.9 pt
     for k, val in (("btravel", travel), ("barrival", arrivaltravel), ("bskew", skew), ("btrigger", trigger), ("barallow", loc)):
         n[k] = f(val * 1.9, 2)
@@ -108,8 +101,8 @@ def numbers() -> dict:
     zloc2 = math.sqrt((loc / 1e3) * fb / sd2)
     zloc = math.sqrt((loc / 1e3) * fb / sd)
     assert abs(zloc - rig.result.range_at_loc_allowance.to("m").magnitude) < 1e-9
-    n.update(locm=f(loc / 1e3, 2), baseline=f(b, 1), focal=f(fpx, 0), disp=f(sd, 1), disptwo=f(sd2, 1), rack=f(zrack, 2),
-             fb=f(fb, 0), sigrack=f(sigrack, 1), sigracktwo=f(sigrack2, 1), sigmeter=f(sigrack2 / 1e3, 4), zloc=f(zloc, 1), zloctwo=f(zloc2, 2))
+    n.update(locm=f(loc / 1e3, 2), baseline=f(b, 1), focal=f(fpx, 0), disptwo=f(sd2, 1), rack=f(zrack, 2),
+             fb=f(fb, 0), sigracktwo=f(sigrack2, 1), sigmeter=f(sigrack2 / 1e3, 4), zloctwo=f(zloc2, 2))
 
     # ---- Q3: ASSUMED speed; the gap a frame stamped on arrival leaves, and the offset it implies
     vq = 1.2
@@ -119,9 +112,7 @@ def numbers() -> dict:
     # ---- Q4: ASSUMED dispatch-to-admission interval
     adm = 8.0
     current = round(t_age, 1) + adm + round(sync, 1)
-    ctravel = v * current
-    n.update(admit=f(adm, 0), current=f(current, 1), currenttravel=f(ctravel, 1),
-             admextra=f(v * adm, 1))  # clock-bound travel is absorbed into delta_loc (chapter)
+    n.update(admit=f(adm, 0), current=f(current, 1))
     n.update(batchedclk=f(batched + round(sync, 1), 1))
     return n
 
