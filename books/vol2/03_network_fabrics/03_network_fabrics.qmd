@@ -1204,6 +1204,8 @@ class GoBackNWindow:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.GoBackNResendNdr  # NDR line rate, 5 μs loss-detection round trip
     line_rate = scenario.link_bandwidth  # 50 GB/s per direction
+    drop_offset = 900 * MB  # scenario assumption: where the drop falls
+    transfer = 1 * GB  # scenario assumption: the transfer it falls in
     detect_delay = scenario.delay  # same 5 μs feedback round trip as the incast analysis
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -1213,13 +1215,15 @@ class GoBackNWindow:
     check(abs((resent / (line_rate * detect_delay)).to("").magnitude - 1) < 1e-9, "The resend window spans one detection delay")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    drop_offset_mb_str = fmt_memory(drop_offset, unit=MB, precision=0, commas=False)
+    transfer_gb_str = fmt_memory(transfer, unit=GB, precision=0, commas=False)
     delay_str = fmt_int(detect_delay.to(microsecond).magnitude)
     line_rate_gb_per_s_str = fmt_bandwidth(line_rate, unit=GB / second, precision=0, commas=False)
     detect_delay_us_str = fmt_time(detect_delay, microsecond, precision=0, commas=False)
     resent_kb_str = fmt_memory(resent, unit=KB, precision=0, commas=False)
 ```
 
-Recovery granularity therefore matters. On an RNIC with **Go-Back-N**\index{Go-Back-N!definition}-style recovery and no out-of-order retention, a lost packet invalidates every packet that arrives after it, and the sender must retransmit from the missing sequence point. The penalty is everything the sender transmitted between the lost packet and the moment it learned of the loss. That span is the resent window, and it is at most link rate times detection delay. If the receiver's negative acknowledgment (its message reporting the gap) reaches the sender after one `{python} GoBackNWindow.detect_delay_us_str` round trip, a sender at `{python} GoBackNWindow.line_rate_gb_per_s_str` has meanwhile sent `{python} GoBackNWindow.resent_kb_str`, all of which it must send again; a drop 900 MB into a 1 GB transfer wastes that window, not the 900 MB already delivered. The transfer stalls until the resent window arrives.
+Recovery granularity therefore matters. On an RNIC with **Go-Back-N**\index{Go-Back-N!definition}-style recovery and no out-of-order retention, a lost packet invalidates every packet that arrives after it, and the sender must retransmit from the missing sequence point. The penalty is everything the sender transmitted between the lost packet and the moment it learned of the loss. That span is the resent window, and it is at most link rate times detection delay. If the receiver's negative acknowledgment (its message reporting the gap) reaches the sender after one `{python} GoBackNWindow.detect_delay_us_str` round trip, a sender at `{python} GoBackNWindow.line_rate_gb_per_s_str` has meanwhile sent `{python} GoBackNWindow.resent_kb_str`, all of which it must send again; a drop `{python} GoBackNWindow.drop_offset_mb_str` into a `{python} GoBackNWindow.transfer_gb_str` transfer wastes that window, not the `{python} GoBackNWindow.drop_offset_mb_str` already delivered. The transfer stalls until the resent window arrives.
 
 When loss detection instead waits for the sender's own retransmission timeout, that stall grows with the timeout, although the resent window stops growing once the sender reaches its cap on data sent but not yet acknowledged. Resending at line rate takes at most one more detection delay, because the window is at most link rate times that delay. Below that cap, a faster link therefore resends more bytes per drop without shortening the stall.
 
@@ -1652,8 +1656,8 @@ from mlsysim.fmt import check, fmt, fmt_int, fmt_memory
 class SelfCheckTransport:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     startup = Systems.SwitchFabric.AlphaNdr
-    offset = 900 * MB  # scenario assumption: quiz premise
-    transfer = 1 * GB  # scenario assumption: quiz premise
+    offset = GoBackNWindow.drop_offset
+    transfer = GoBackNWindow.transfer
     crossover = NetworkAlphaBeta.n_cross_ib
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────

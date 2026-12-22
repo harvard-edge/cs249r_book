@@ -391,7 +391,7 @@ def _iter_callout_blocks(lines: list[str]):
 QUIZ_QUESTION = re.compile(r"^::: \{\.quiz [^\n]*type=\"mcq\"[^\n]*\}\n(.*?)^:::\n:::$", re.M | re.S)
 QUIZ_CHOICE = re.compile(r"^([a-z])\. (.*)$", re.M)
 # A digit that opens a word is a quantity (12, $10^{-3}$, 1.6x); one inside a word is a name (FP16, GPT-2).
-QUIZ_QUANTITY = re.compile(r"(?<![\w.,-])\d[\d,.]*|(?<!\w)(?:-|\.|x)\d")
+QUIZ_QUANTITY = re.compile(r"(?<![\w.,-])(?<!_\{)\d[\d,.]*|(?<!\w)(?:-|\.|x)\d")
 
 
 def quiz_choice_issues(text: str) -> list[tuple[int, str, list[str]]]:

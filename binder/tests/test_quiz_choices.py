@@ -26,6 +26,7 @@ def test_typed_number_is_reported_when_only_the_answer_computes():
 @pytest.mark.parametrize("choices", [
     (f"a. {COMPUTED} hours", "b. FP16 on the H100"),
     (f"a. {COMPUTED} hours", "b. Fine-tune GPT-2"),
+    (f"a. {COMPUTED} hours", "b. The norm $L_{2}$"),
 ])
 def test_names_with_digits_are_not_quantities(choices):
     assert not list(problems(question(*choices)))

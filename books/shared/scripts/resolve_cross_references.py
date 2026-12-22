@@ -278,6 +278,8 @@ def _extract_bold_title(text: str) -> str | None:
     if not m:
         return None
     title = m.group(1)
+    if '`{python}' in title:  # source text, so the value is unknown here
+        return None
     # Defensive: strip any \index{...} that might have slipped inside the bold span.
     title = re.sub(r'\\index\{[^}]*\}', '', title).strip()
     title = _to_visible_title_text(title)
