@@ -34,7 +34,7 @@ from binder.cli.core.cli_args import (
 )
 from binder.cli.core.discovery import display_path, qmd_files_under
 from binder.cli.core.project_config import resolve_bib_path
-from binder.cli.core.validation_types import NON_CITATION_PREFIXES
+from binder.cli.core.citations import NON_CITATION_PREFIXES
 
 
 def _import_bib_gateway():

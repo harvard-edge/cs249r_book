@@ -29,31 +29,11 @@ from binder.cli.commands._validation_targets import (
     expand_qmd_roots,
     is_chapter_qmd,
 )
+from binder.cli.core.catalog import get_check_catalog
 from binder.cli.core.discovery import discover_volumes
 from binder.cli.core.epub import newest_epubs
 from binder.cli.core.pdf import default_pdf_path
-from binder.cli.core.validation_types import (
-    ASSIGN_PATTERN as ASSIGN_PATTERN,
-    CANONICAL_INLINE_SUFFIXES as CANONICAL_INLINE_SUFFIXES,
-    CELL_END_PATTERN as CELL_END_PATTERN,
-    CELL_START_PATTERN as CELL_START_PATTERN,
-    CITATION_BRACKET_PATTERN as CITATION_BRACKET_PATTERN,
-    CITATION_REF_PATTERN as CITATION_REF_PATTERN,
-    CLASS_DEF_PATTERN as CLASS_DEF_PATTERN,
-    EXCLUDED_CITATION_PREFIXES as EXCLUDED_CITATION_PREFIXES,
-    GRID_TABLE_SEP_PATTERN as GRID_TABLE_SEP_PATTERN,
-    INLINE_EXPR_PATTERN as INLINE_EXPR_PATTERN,
-    INLINE_REF_PATTERN as INLINE_REF_PATTERN,
-    LATEX_OPERATOR_AFTER_PATTERN as LATEX_OPERATOR_AFTER_PATTERN,
-    TUPLE_ASSIGN_PATTERN as TUPLE_ASSIGN_PATTERN,
-    ValidationIssue as ValidationIssue,
-    ValidationRunResult as ValidationRunResult,
-    _check_catalog as _check_catalog,
-    _inline_math_spans as _inline_math_spans,
-    _inline_python_latex_operator_warnings as _inline_python_latex_operator_warnings,
-    _inline_python_math_spans as _inline_python_math_spans,
-    _is_escaped as _is_escaped,
-)
+from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
 from binder.topics.check import Check, run_check, run_repo_check
 from binder.topics.bib import verify
 from binder.topics.code import inline, lego_prose_literals
@@ -480,7 +460,7 @@ class ValidateCommand:
             return
         fixes = {
             err.code: err.fix
-            for group in _check_catalog().groups.values()
+            for group in get_check_catalog().groups.values()
             for err in group.error_codes
             if err.fix
         }
@@ -772,7 +752,7 @@ class ValidateCommand:
 
     def _print_group_help(self, group: str) -> None:
         """Dispatch to per-group help using the central CheckCatalog."""
-        catalog = _check_catalog()
+        catalog = get_check_catalog()
         group_doc = catalog.get_group(group)
         if group_doc:
             self._print_catalog_group_help(group_doc)

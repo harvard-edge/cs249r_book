@@ -146,7 +146,6 @@ def test_core_and_checks_layering_and_reexport_identity():
 
     assert validate.ValidationIssue is validation_types.ValidationIssue
     assert validate.ValidationRunResult is validation_types.ValidationRunResult
-    assert validate._inline_python_math_spans is validation_types._inline_python_math_spans
     assert headings.transform_sentence_case is heading_case.transform_sentence_case
     assert headings.is_exempt_callout_title is heading_case.is_exempt_callout_title
 

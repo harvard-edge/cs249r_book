@@ -7,9 +7,9 @@ from __future__ import annotations
 
 from typing import Iterator
 
+from binder.cli.core.citations import BOOK_FOLDERS, citations
 from binder.cli.core.qmd import iter_qmd_files
 from binder.topics.bib.entries import entries, label, repo_root
-from binder.topics.bib.markdown import BOOK_FOLDERS, citations
 from binder.topics.check import Check, Finding, Page
 
 

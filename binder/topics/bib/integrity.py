@@ -10,14 +10,14 @@ from __future__ import annotations
 
 from typing import Iterator, Sequence
 
-from binder.topics.bib.entries import BIBLIOGRAPHY, cited_keys
-from binder.topics.bib.markdown import citations, in_the_book
+from binder.cli.core.citations import BIBLIOGRAPHY, citations, in_the_book
+from binder.topics.bib.entries import cited_keys
 from binder.topics.check import Check, Finding, Page
 
 
 def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
     """Report each citation whose key is not in the bibliography."""
-    pages = [page for page in pages if in_the_book(page)]
+    pages = [page for page in pages if in_the_book(page.path)]
     known = cited_keys(pages[0]) if pages else set()
     for page in pages:
         for number, key in citations(page.text):

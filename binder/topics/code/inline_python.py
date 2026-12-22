@@ -19,12 +19,8 @@ from __future__ import annotations
 import re
 from typing import Iterator
 
+from binder.cli.core.inline_python import python_beside_operator, python_in_math
 from binder.cli.core.qmd import lines_outside_code
-from binder.cli.core.validation_types import (
-    GRID_TABLE_SEP_PATTERN,
-    _inline_python_latex_operator_warnings,
-    _inline_python_math_spans,
-)
 from binder.topics.check import Check, Finding, Page
 
 _MALFORMED = (
@@ -44,6 +40,7 @@ _MALFORMED = (
         "Inline Python inside $$...$$ display math",
     ),
 )
+_GRID_RULE = re.compile(r"^\+[-:=+]+\+$")  # the +---+ lines of a grid table
 _UNWRAPPED = re.compile(r"(?<!`)\{python\}\s+\w+")
 
 
@@ -52,7 +49,7 @@ def lines_in_grid_tables(page: Page) -> set[int]:
     found, inside = set(), False
     for number, line in lines_outside_code(page.lines):
         text = line.strip()
-        if GRID_TABLE_SEP_PATTERN.match(text):
+        if _GRID_RULE.match(text):
             inside = True
         elif text and not text.startswith("|"):
             inside = False
@@ -76,7 +73,7 @@ def find(page: Page) -> Iterator[Finding]:
         for code, pattern, message in _MALFORMED:
             for match in pattern.finditer(line):
                 yield Finding(number, code, message, match[0][:160])
-        for reference in _inline_python_latex_operator_warnings(line):
+        for reference in python_beside_operator(line):
             yield Finding(
                 line=number,
                 code="latex_adjacent_raw",
@@ -84,7 +81,7 @@ def find(page: Page) -> Iterator[Finding]:
                 context=reference[:160],
                 severity="warning",
             )
-        for span in _inline_python_math_spans(line):
+        for span in python_in_math(line):
             yield Finding(
                 line=number,
                 code="python_in_math",

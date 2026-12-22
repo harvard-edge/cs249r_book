@@ -11,7 +11,7 @@ from dataclasses import replace
 from functools import partial
 from typing import Iterator
 
-from binder.cli.core.validation_types import CITATION_BRACKET_PATTERN
+from binder.cli.core.citations import CITATION_BRACKET_PATTERN
 from binder.topics.check import Check, Finding, Page
 
 _BLOCK = re.compile(r"```\{([^}]+)\}(.*?)```", re.DOTALL)

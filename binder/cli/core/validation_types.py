@@ -1,22 +1,9 @@
-"""Shared validation result types and inline-Python / citation scanning helpers.
-
-Lives in ``cli/core/`` with zero imports from ``cli/checks/`` or
-``cli/commands/`` so check modules and ``commands/validate.py`` share the
-exact same ``ValidationIssue`` / ``ValidationRunResult`` classes and pure
-regex/span helpers in a strictly acyclic dependency graph.
-"""
+"""What a check reports: one ``ValidationIssue`` per problem, and one ``ValidationRunResult``."""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
-
-
-def _check_catalog():
-    """Return the central check catalog (binder/cli/data/check_catalog.yaml)."""
-    from binder.cli.core.catalog import get_check_catalog
-    return get_check_catalog()
 
 
 @dataclass
@@ -75,7 +62,9 @@ class ValidationIssue:
         ``check_catalog.yaml`` template. Any extra keyword arguments format message or
         suggestion templates.
         """
-        err_def = _check_catalog().get_error(code)
+        from binder.cli.core.catalog import get_check_catalog
+
+        err_def = get_check_catalog().get_error(code)
 
         final_msg = message
         if not final_msg:
@@ -144,132 +133,3 @@ class ValidationRunResult:
             "elapsed_ms": self.elapsed_ms,
             "issues": [issue.to_dict() for issue in self.issues],
         }
-
-
-INLINE_REF_PATTERN = re.compile(r"`\{python\}\s+(\w+(?:\.\w+)?)`")
-INLINE_EXPR_PATTERN = re.compile(r"`\{python\}\s+([^`]+?)`")
-CELL_START_PATTERN = re.compile(r"^```\{python\}|^```python")
-CELL_END_PATTERN = re.compile(r"^```\s*$")
-ASSIGN_PATTERN = re.compile(r"^([A-Za-z_]\w*)\s*=")
-# Tuple unpacking: "a, b = ..." — captures all names on the left side
-TUPLE_ASSIGN_PATTERN = re.compile(r"^((?:[A-Za-z_]\w*\s*,\s*)+[A-Za-z_]\w*)\s*=")
-CLASS_DEF_PATTERN = re.compile(r"^class\s+(\w+)\s*[:(]")
-GRID_TABLE_SEP_PATTERN = re.compile(r"^\+[-:=+]+\+$")
-# NOTE: The old LATEX_INLINE_PATTERN regex could treat the closing `$` of one
-# math span as the opening `$` of the next, producing false positives on lines
-# such as `$P_0$: `{python} x_str`. $P_t$`. Use a scanner so only actual
-# `$...$` and `\(...\)` spans are checked for inline Python.
-
-
-def _is_escaped(text: str, idx: int) -> bool:
-    """True when the character at ``idx`` follows an odd number of backslashes."""
-    backslashes = 0
-    j = idx - 1
-    while j >= 0 and text[j] == "\\":
-        backslashes += 1
-        j -= 1
-    return backslashes % 2 == 1
-
-
-def _inline_math_spans(text: str) -> List[str]:
-    """Return inline math spans from one Markdown source line."""
-    spans: List[str] = []
-    i = 0
-    n = len(text)
-    while i < n:
-        if text.startswith(r"\(", i) and not _is_escaped(text, i):
-            end = text.find(r"\)", i + 2)
-            if end == -1:
-                i += 2
-                continue
-            spans.append(text[i:end + 2])
-            i = end + 2
-            continue
-
-        if text[i] == "$" and not _is_escaped(text, i):
-            if (i + 1 < n and text[i + 1] == "$") or (i > 0 and text[i - 1] == "$"):
-                i += 1
-                continue
-            j = i + 1
-            while j < n:
-                if text[j] == "$" and not _is_escaped(text, j):
-                    if (j + 1 < n and text[j + 1] == "$") or text[j - 1] == "$":
-                        j += 1
-                        continue
-                    spans.append(text[i:j + 1])
-                    i = j + 1
-                    break
-                j += 1
-            else:
-                i += 1
-            continue
-
-        i += 1
-    return spans
-
-
-def _inline_python_math_spans(text: str) -> List[str]:
-    """Return the inline math spans on a line that contain inline Python."""
-    return [span for span in _inline_math_spans(text) if "{python}" in span]
-
-
-LATEX_OPERATOR_AFTER_PATTERN = re.compile(
-    r"\s*\$\\(times|approx|ll|gg|mu|le|ge|neq|pm|cdot|div)"
-)
-CANONICAL_INLINE_SUFFIXES = ("_str", "_math", "_eq", "_frac")
-
-
-def _inline_python_latex_operator_warnings(text: str) -> List[str]:
-    """Refs adjacent to LaTeX operators without a canonical display suffix."""
-    refs: List[str] = []
-    for match in INLINE_EXPR_PATTERN.finditer(text):
-        after = text[match.end():]
-        if not LATEX_OPERATOR_AFTER_PATTERN.match(after):
-            continue
-        expr = match.group(1).strip()
-        name = expr.split("[", 1)[0].split("(", 1)[0].strip()
-        final = name.split(".")[-1]
-        if not final.endswith(CANONICAL_INLINE_SUFFIXES):
-            refs.append(match.group(0))
-    return refs
-
-
-# A bibliography citation begins at a token boundary. The negative lookbehind
-# prevents MakeIndex sort/display separators such as
-# ``\index{DAM Taxonomy@D·A·M Taxonomy}`` from being read as bare citations.
-CITATION_REF_PATTERN = re.compile(r"(?<![A-Za-z0-9])@([A-Za-z0-9_:\-.]+)")
-CITATION_BRACKET_PATTERN = re.compile(r"\[-?@[A-Za-z0-9_:\-.]+(?:;\s*-?@[A-Za-z0-9_:\-.]+)*\]")
-
-EXCLUDED_CITATION_PREFIXES = (
-    "fig-", "tbl-", "sec-", "eq-", "lst-", "alg-", "algo-", "ch-", "nb-",
-    "Fig-", "Tbl-", "Sec-", "Eq-", "Lst-", "Alg-", "Algo-",
-)
-# Lowercase non-citation cross-reference prefixes (Quarto core + theorem/exercise families).
-NON_CITATION_PREFIXES = (
-    tuple(dict.fromkeys(p.lower() for p in EXCLUDED_CITATION_PREFIXES))
-    + ("exr-", "exm-", "thm-", "cor-", "cnj-", "def-", "prp-", "rem-", "prf-")
-)
-
-__all__ = [
-    "ASSIGN_PATTERN",
-    "CANONICAL_INLINE_SUFFIXES",
-    "CELL_END_PATTERN",
-    "CELL_START_PATTERN",
-    "CITATION_BRACKET_PATTERN",
-    "CITATION_REF_PATTERN",
-    "CLASS_DEF_PATTERN",
-    "EXCLUDED_CITATION_PREFIXES",
-    "GRID_TABLE_SEP_PATTERN",
-    "INLINE_EXPR_PATTERN",
-    "INLINE_REF_PATTERN",
-    "LATEX_OPERATOR_AFTER_PATTERN",
-    "NON_CITATION_PREFIXES",
-    "TUPLE_ASSIGN_PATTERN",
-    "ValidationIssue",
-    "ValidationRunResult",
-    "_check_catalog",
-    "_inline_math_spans",
-    "_inline_python_latex_operator_warnings",
-    "_inline_python_math_spans",
-    "_is_escaped",
-]

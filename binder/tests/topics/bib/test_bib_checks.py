@@ -6,10 +6,11 @@ import urllib.error
 import pytest
 
 from binder.cli.core.bib_parser import compute_entry_hash
+from binder.cli.core.citations import citations
 from binder.topics import bib
 from binder.topics.bib import case_studies, integrity, links, orphans, verify, web
 from binder.topics.bib.key_content import surnames
-from binder.topics.bib.markdown import citations, stories
+from binder.topics.bib.markdown import stories
 from binder.topics.check import Page
 
 CHECK_BY_NAME = {check.name: check for check in bib.CHECKS}

@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import json
-import re
 from functools import lru_cache
 from pathlib import Path
 
 from binder.cli.core.bib_parser import Entry, parse_bib
+from binder.cli.core.citations import BIBLIOGRAPHY, bibliography_keys
 from binder.cli.core.project_config import default_repo_root, resolve_baseline_path
 from binder.topics.check import Page
-
-BIBLIOGRAPHY = "references.bib"
-_KEY = re.compile(r"^@\w+\s*\{\s*([^,\s]+)\s*,", re.MULTILINE)
 
 
 @lru_cache(maxsize=8)
@@ -44,7 +41,7 @@ def repo_root(page: Page) -> Path:
 def cited_keys(chapter: Page) -> set[str]:
     """Return every key in the bibliography a chapter cites, or an empty set if it is missing."""
     path = chapter.root / BIBLIOGRAPHY
-    return set(_KEY.findall(path.read_text(encoding="utf-8"))) if path.is_file() else set()
+    return bibliography_keys(path.read_text(encoding="utf-8")) if path.is_file() else set()
 
 
 @lru_cache(maxsize=None)

@@ -8,8 +8,8 @@ from __future__ import annotations
 import re
 from typing import Iterator
 
+from binder.cli.core.citations import CITATION_REF_PATTERN, EXCLUDED_CITATION_PREFIXES
 from binder.cli.core.qmd import lines_outside_code
-from binder.cli.core.validation_types import CITATION_REF_PATTERN, EXCLUDED_CITATION_PREFIXES
 from binder.topics.check import Check, Finding, Page
 
 _CALLOUT = re.compile(r"^:::+\s*\{[^}]*\.callout-(learning-objectives|takeaways)\b")

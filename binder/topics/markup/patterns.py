@@ -14,8 +14,8 @@ from __future__ import annotations
 import re
 from typing import Iterator
 
+from binder.cli.core.inline_python import python_in_math
 from binder.cli.core.qmd import lines_outside_code
-from binder.cli.core.validation_types import _inline_python_math_spans
 from binder.topics.check import Check, Finding, Page
 
 # (code, pattern, message, severity), each tested on one line.
@@ -101,7 +101,7 @@ def find(page: Page) -> Iterator[Finding]:
 
 def _python_in_math(line: str) -> Iterator[str]:
     """Yield math spans with inline Python anywhere but in an exponent."""
-    for span in _inline_python_math_spans(line):
+    for span in python_in_math(line):
         inner = span[2:-2] if span.startswith(r"\(") else span[1:-1]
         if "{python}" in _PYTHON_EXPONENT.sub("", inner):
             yield span

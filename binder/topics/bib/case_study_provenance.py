@@ -10,7 +10,8 @@ from __future__ import annotations
 import re
 from typing import Iterator
 
-from binder.topics.bib.markdown import in_the_book, stories
+from binder.cli.core.citations import in_the_book
+from binder.topics.bib.markdown import stories
 from binder.topics.check import Check, Finding, Page
 
 _PROVENANCE = re.compile(r"\*\*Provenance:?\*\*|^Provenance:", re.MULTILINE)
@@ -18,7 +19,7 @@ _PROVENANCE = re.compile(r"\*\*Provenance:?\*\*|^Provenance:", re.MULTILINE)
 
 def find(page: Page) -> Iterator[Finding]:
     """Report war stories without a Provenance line."""
-    for story in stories(page) if in_the_book(page) else ():
+    for story in stories(page) if in_the_book(page.path) else ():
         if not _PROVENANCE.search(story.body):
             yield Finding(
                 line=story.line,

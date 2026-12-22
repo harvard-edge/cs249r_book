@@ -12,8 +12,9 @@ from __future__ import annotations
 import re
 from typing import Iterator, Sequence
 
-from binder.topics.bib.entries import BIBLIOGRAPHY, cited_keys
-from binder.topics.bib.markdown import Story, in_the_book, stories
+from binder.cli.core.citations import BIBLIOGRAPHY, in_the_book
+from binder.topics.bib.entries import cited_keys
+from binder.topics.bib.markdown import Story, stories
 from binder.topics.check import Check, Finding, Page
 
 _UNNAMED_AUTHORITY = re.compile(
@@ -26,7 +27,7 @@ _UNNAMED_AUTHORITY = re.compile(
 
 def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
     """Report war stories without a source, or with one that is not in the bibliography."""
-    pages = [page for page in pages if in_the_book(page)]
+    pages = [page for page in pages if in_the_book(page.path)]
     if not pages:
         return
     known = cited_keys(pages[0])
