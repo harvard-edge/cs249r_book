@@ -23,11 +23,18 @@ const reader = readFileSync(process.env.SOCRATIQ_READER || join(books, 'shared/a
 // other content, whose figures and computed values are not available here.
 const extract = `
 local text = pandoc.utils.stringify
-local sections, current = pandoc.List(), nil
-local function choices(quiz)
-  local list
-  for _, block in ipairs(quiz.content) do if block.t == "OrderedList" then list = block end end
-  return pandoc.List(list and list.content or {}):map(function(choice) return text(choice) end)
+local sections, current, answers = pandoc.List(), nil, 0
+local function record(quiz)
+  local list, answer
+  local prompt = pandoc.Blocks{}
+  for _, block in ipairs(quiz.content) do
+    if block.t == "Div" and block.classes:includes("answer") then answer = block.content
+    else prompt:insert(block) end
+    if block.t == "OrderedList" then list = block end
+  end
+  return {type = quiz.attributes.type, answer = quiz.attributes.answer, prompt = text(prompt),
+    explanation = text(answer or {}),
+    choices = pandoc.List(list and list.content or {}):map(function(choice) return text(choice) end)}
 end
 function Pandoc(doc)
   -- The name stands in for a computed value and keeps choices distinct.
@@ -41,17 +48,24 @@ function Pandoc(doc)
       current = {id = block.identifier, level = block.level, questions = pandoc.List()}
       sections:insert(current)
       kept:extend({block, pandoc.Para("Section text.")})
+    elseif block.t == "Header" then
+      kept:insert(block)
     else
       local found = false
       pandoc.Blocks({block}):walk({Div = function(div)
+        if div.classes:includes("answer") then answers = answers + 1 end
         if not div.classes:includes("quiz") then return end
         found = true
         assert(current, "a question comes before the first section")
-        current.questions:insert({type = div.attributes.type, answer = div.attributes.answer, choices = choices(div)})
+        current.questions:insert(record(div))
       end})
       if found then kept:insert(block) end
     end
   end
+  -- A mistyped question class would print its answer in the chapter.
+  local questions = 0
+  for _, section in ipairs(sections) do questions = questions + #section.questions end
+  assert(answers == questions, "an .answer block is outside a .quiz block")
   local out = assert(io.open(quarto.doc.input_file .. ".json", "w"))
   out:write(quarto.json.encode(sections))
   out:close()
@@ -86,7 +100,9 @@ before(async () => {
     // The code cells must not run.
     writeFileSync(join(project, file), '---\nengine: markdown\n---\n' + source.replace(/^---\n[\s\S]*?\n---\n/, ''));
   }
-  const {status, stdout, stderr} = spawnSync('quarto', ['render'], {cwd: project, encoding: 'utf8'});
+  const {error, status, stdout, stderr} = spawnSync('quarto', ['render'],
+    {cwd: project, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024});
+  assert.ifError(error);
   // Quarto can report a malformed question and still exit with 0.
   const problems = (stdout + stderr).split('\n').filter(line => /\bERROR\b|\[Quiz\]/.test(line));
   assert.deepEqual(problems, [], 'Quarto rejected a question');
@@ -107,8 +123,13 @@ async function answerAll() {
     }
     throw new Error('No response to an answer: ' + controls.parentElement.textContent.slice(0, 80));
   };
-  const press = (controls, name) =>
-    [...controls.querySelectorAll('button')].find(b => b.textContent === name && !b.hidden).click();
+  const visible = part => part.checkVisibility({visibilityProperty: true, opacityProperty: true}) &&
+    part.getBoundingClientRect().height > 0;
+  const press = (controls, name) => {
+    const button = [...controls.querySelectorAll('button')].find(b => b.textContent === name && visible(b));
+    if (!button) throw new Error(`No visible "${name}" button: ` + controls.parentElement.textContent.slice(0, 80));
+    button.click();
+  };
   const report = {};
   for (const section of document.querySelectorAll('section.level2[id^="sec-"]')) {
     const items = [...section.querySelectorAll('.quiz-item')];
@@ -122,14 +143,18 @@ async function answerAll() {
       if (!callout?.querySelector('summary .sq-check-progress')) { report[section.id].push('no callout'); continue; }
       if (item === items[0] && callout.open) { report[section.id].push('callout starts open'); continue; }
       const summary = callout.querySelector('summary');
-      if (!summary.checkVisibility({visibilityProperty: true, opacityProperty: true})) { report[section.id].push('callout cannot be opened'); continue; }
+      if (!visible(summary)) { report[section.id].push('callout cannot be opened'); continue; }
       if (!callout.open) summary.click();
       const parts = [item, controls, ...item.querySelectorAll('input[type=radio], details.quiz-reveal > summary')];
-      if (!parts.every(part => part.checkVisibility({visibilityProperty: true, opacityProperty: true}) && part.getBoundingClientRect().height)) {
+      if (!parts.every(visible)) {
         report[section.id].push('not visible');
         continue;
       }
-      if (item.querySelector('details.quiz-reveal').open) { report[section.id].push('answer starts open'); continue; }
+      const reveal = item.querySelector('details.quiz-reveal');
+      if (reveal.open) { report[section.id].push('answer starts open'); continue; }
+      const shown = item.cloneNode(true);
+      shown.querySelectorAll('details.quiz-reveal, .sq-check').forEach(part => part.remove());
+      const question = {prompt: shown.textContent, explanation: reveal.textContent};
       const outcome = [];
       const choices = item.querySelectorAll('input[type=radio]').length;
       for (let i = 0; i < choices; i++) {
@@ -146,7 +171,7 @@ async function answerAll() {
         press(controls, 'I recalled it');
         outcome.push(['', await settled(controls, result => result === 'practice')]);
       }
-      report[section.id].push(outcome);
+      report[section.id].push({...question, outcome});
     }
   }
   return report;
@@ -191,8 +216,14 @@ for (const {volume, path, file, mentions} of chapters) {
       const expected = questions.map(({type, answer, choices}) => type === 'mcq'
         ? choices.map((choice, i) => [letters(choice), 'ABCD'[i] === answer ? 'correct' : 'missed'])
         : [['', 'practice']]);
-      const actual = report[id]?.map(found => Array.isArray(found) ? found.map(([text, result]) => [letters(text), result]) : found);
+      const actual = report[id]?.map(found => found.outcome?.map(([text, result]) => [letters(text), result]) ?? found);
       assert.deepEqual(actual, expected, `${file}#${id}`);
+      questions.forEach(({type, answer, prompt, explanation}, i) => {
+        const found = report[id][i];
+        const opening = 'Answer' + (type === 'mcq' ? `The correct answer is ${answer}.` : '');
+        assert.equal(letters(found.prompt), letters(prompt), `${file}#${id}: question ${i + 1}`);
+        assert.equal(letters(found.explanation), letters(opening + explanation), `${file}#${id}: answer ${i + 1}`);
+      });
       assert.ok(expected.every(outcomes => outcomes.some(([, result]) => result !== 'missed')), `${file}#${id}: no correct choice`);
     }
     assert.deepEqual(errors, []);
