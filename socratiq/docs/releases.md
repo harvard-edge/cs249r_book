@@ -26,7 +26,8 @@ During the first live promotion the publisher checks that all unpinned
 volumes use identical bytes. It archives those original scripts with a
 checksum manifest under the reserved recovery version `0.0.0` in the same
 commit as the new release. This identifier preserves the pre-versioning
-scripts without adding a banner. It cannot be used for a new release.
+scripts, which the changelog calls 0.3, without adding a banner. It cannot
+be used for a new release.
 Mixed pins, divergent legacy copies or an existing bootstrap archive during
 initialization stop promotion. Inspect the destination before retrying.
 After promotion the book publishers preserve the active manifest too.
@@ -44,11 +45,11 @@ A JavaScript rollback cannot undo modifications to browser storage.
 Before testing an upgrade or rollback, download progress from the current
 reader and close older book tabs. Older versions can discard award fields
 when saving and may reject newer backups. The current reader can open
-earlier progress files. Some preview builds before 0.4.0 skip a volume
-containing a completion date when exporting a backup. Use the current
-reader for exports before rolling back. Keep course plans separately and
-avoid saving details on a shared device. Reopen each completed chapter once to credit marks
-that predate chapter badges. The compatibility copy is best effort when
+earlier progress files. Preview build 1.4.0 can skip a volume containing a
+completion date saved by preview build 1.5.0 or by 0.4.0 when it exports a
+backup. Use the current reader for exports before rolling back. Keep course
+plans separately and avoid saving details on a shared device. Reopen each
+completed chapter once to credit marks that predate chapter badges. The compatibility copy is best effort when
 storage is full and cannot reconstruct missing historical corrections.
 
 ```sh

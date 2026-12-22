@@ -7,11 +7,16 @@ and book markup are stable. Three unversioned builds reached readers before
 version numbers began: the original widget (0.1), the reader and Study tools
 of November 6, 2026 (0.2), and the build of November 24, 2026 (0.3). Those
 numbers are labels for this history only. The first versioned release is 0.4.0.
+The first live release archives the November 24 build for recovery as `0.0.0`.
 
 The preview site briefly showed builds numbered 1.1.0 through 1.5.0. None was
 published to mlsysbook.ai. Their notes appear under 0.4.0, which replaces them.
 
 ## 0.4.0 — release candidate
+
+The preview notes below run from newest to oldest. Where they differ, the newer
+note describes 0.4.0. Reports, plans and profiles now cover one volume at a
+time, which replaces the all-books report and shared plan of preview build 1.4.0.
 
 ### Preview build 1.5.0
 
