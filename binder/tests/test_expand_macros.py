@@ -34,3 +34,17 @@ def test_macros_expand(tmp_path, source, expected):
         env={**os.environ, "QUARTO_PROJECT_DIR": str(tmp_path)},
     ).stdout.strip()
     assert result == f"${expected}$"
+
+
+@pytest.mark.skipif(not shutil.which("quarto"), reason="requires Quarto's Pandoc")
+def test_macros_expand_in_a_bare_environment(tmp_path):
+    includes = tmp_path / "shared/_includes"
+    includes.mkdir(parents=True)
+    (includes / "_macros.tex").write_text(MACROS)
+    result = subprocess.run(
+        ["quarto", "pandoc", "-f", "markdown", "-t", "latex", "-L", str(FILTER)],
+        input="\\begin{gather*}\n\\Operations = 2\n\\end{gather*}\n",
+        text=True, capture_output=True, check=True,
+        env={**os.environ, "QUARTO_PROJECT_DIR": str(tmp_path)},
+    ).stdout
+    assert "O = 2" in result and "Operations" not in result

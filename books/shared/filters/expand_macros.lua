@@ -47,3 +47,16 @@ function Math(el)
     return el
   end
 end
+
+-- A display written as a bare \begin{gather*} arrives as raw TeX, and Quarto
+-- turns it into a formula after this filter has run.
+local function expand_raw(el)
+  if not (el.format == "tex" or el.format == "latex") then return end
+  if not el.text:find("^%s*\\begin%s*{") then return end
+  if not macros then load_macros() end
+  el.text = expand(el.text)
+  return el
+end
+
+RawBlock = expand_raw
+RawInline = expand_raw
