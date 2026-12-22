@@ -354,7 +354,35 @@ Because every Gaussian scene must still convert into an occupancy or distance re
 
 #### Volumetric storage scaling
 
-Storage per primitive depends on its packing and spherical-harmonic degree, so a map's footprint is its primitive count times that packing. A dense cubic grid instead stores $\mathcal{O}(\GridSideCellCount^3)$ cells, and a sparse occupancy map stores only allocated structure, whose size depends on the observed geometry and the accuracy target. @Fig-appdx-ml-volumetric-memory-scaling plots these three storage scaling regimes on logarithmic axes as grid resolution spans from 128 to 8,192 cells per dimension. While the cubic grid grows steeply as $\mathcal{O}(\GridSideCellCount^3)$ and passes gigabytes at modest resolutions, the surface-allocated octree scales along a gentler $\mathcal{O}(\GridSideCellCount^2)$ trajectory, and the stylized Gaussian scene maintains a flat baseline under an assumed fixed primitive count of 500,000 elements.
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ VOLUMETRIC GRID RESOLUTIONS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-appdx-ml-volumetric-memory-scaling and its introduction.
+# │ Goal:    Use the same grid sizes in the prose and the storage models.
+# │ Show:    First and last cell counts per dimension.
+# │ How:     Double the side length at each sample.
+# └─────────────────────────────────────────────────────────────────────────────
+import numpy as np
+from mlsysim.fmt import check, fmt_int
+
+class AppxGridResolution:
+    # ┌── 1. LOAD (Inputs) ─────────────────────────────────────────────────────
+    exponents = np.arange(7, 14)  # category: illustrative (grid resolution sweep)
+
+    # ┌── 2. EXECUTE (Calculations) ────────────────────────────────────────────
+    sides = 2**exponents
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(0 < sides[0] < sides[-1], "The log-scale plot spans increasing grid sizes.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    first_side_str = fmt_int(sides[0])
+    last_side_str = fmt_int(sides[-1])
+```
+
+Storage per primitive depends on its packing and spherical-harmonic degree, so a map's footprint is its primitive count times that packing. A dense cubic grid instead stores $\mathcal{O}(\GridSideCellCount^3)$ cells, and a sparse occupancy map stores only allocated structure, whose size depends on the observed geometry and the accuracy target. @Fig-appdx-ml-volumetric-memory-scaling plots these three storage scaling regimes on logarithmic axes as grid resolution spans from `{python} AppxGridResolution.first_side_str` to `{python} AppxGridResolution.last_side_str` cells per dimension. While the cubic grid grows steeply as $\mathcal{O}(\GridSideCellCount^3)$ and passes gigabytes at modest resolutions, the surface-allocated octree scales along a gentler $\mathcal{O}(\GridSideCellCount^2)$ trajectory, and the stylized Gaussian scene maintains a flat baseline under an assumed fixed primitive count of 500,000 elements.
 
 ::: {#fig-appdx-ml-volumetric-memory-scaling fig-env="figure" fig-pos="htb" fig-cap="**Constructed spatial-memory storage scenarios**: A dense cube uses four bytes per voxel, the octree allocates one 32-byte surface cell per squared grid dimension, and the Gaussian scene holds a fixed count and packing while grid resolution varies. These are storage models, not equal-fidelity or measured runtime benchmarks; Gaussian count must rise if a stricter geometry target requires it." fig-alt="Log-scale plot of calculated storage against grid cells per dimension for a dense cubic voxel grid, an assumed surface-allocated octree, and a Gaussian scene held at a fixed primitive count. The fixed Gaussian line is an assumption, not a claim of constant cost at equal geometric fidelity."}
 
@@ -374,7 +402,7 @@ Storage per primitive depends on its packing and spherical-harmonic degree, so a
 # │          primitive, and total Gaussian memory for the prose.
 # │ How:     Dense 4*N^3 B, surface octree 32*N^2 B, and a fixed 500k-primitive
 # │          56 B 3DGS footprint via calc_3dgs_memory_footprint over grid
-# │          resolution N in [128, 8192].
+# │          resolutions from AppxGridResolution.
 # │ Note:    Provenance: constructed volumetric storage scaling comparison.
 # │ Provenance: Constructed volumetric storage scaling comparison (dense 4*N^3 B,
 # └─────────────────────────────────────────────────────────────────────────────
@@ -384,7 +412,7 @@ from mlsysim import viz, calc_3dgs_memory_footprint, GB, MB
 from mlsysim.fmt import fmt_memory, fmt_int
 
 # Constructed storage model; equal geometric fidelity is not assumed.
-N = 2 ** np.arange(7, 14)  # 128 to 8,192 grid cells per dimension
+N = AppxGridResolution.sides
 gaussian_count = 500_000  # category: illustrative (fixed primitive count)
 gaussian_bytes = 56  # category: illustrative (assumed position/shape/opacity/color packing)
 memory_gaussian = calc_3dgs_memory_footprint(gaussian_count, gaussian_bytes)
@@ -855,7 +883,8 @@ class AppxDenoisingCadence:
     async_slack = (t_period_async - tau_inf_ddim).to(millisecond)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(permission_rate.to(kHz).magnitude == 1, "Prose: the permission path runs at 1 kHz")
+    # appx_ml_canonical_diffusion_policy.svg draws the same tick as the dual-rate panel.
+    check(permission_rate.to(kHz).magnitude == 1, "appx_ml_diffusion_dual_rate.svg draws a 1 kHz safety MCU.")
     check(abs(t_deadline.to(millisecond).magnitude - 25.0) < 1e-9, f"setpoint period {t_deadline}")  # M5 (2026-09-28): was 20 ms
     check(h_chunk == 16, f"chunk horizon {h_chunk}")
     check(n_weights == 48000000, "Prose: U-Net has 48 million weights")
@@ -915,7 +944,7 @@ The closed-loop visuomotor diffusion pipeline has three coordinated architectura
 - **1D temporal convolutional U-Net:** Convolutions across the action horizon reuse filters at many positions. Feature-wise linear modulation (FiLM) supplies observation and diffusion-step conditioning. Layer widths, intermediate tensors, and accelerator tiling determine whether activations stay on chip.
 - **Diffusion transformer (DiT):** Attention connects action tokens and visual conditioning. The action horizon and conditioning length determine attention work, while kernel fusion determines how much intermediate storage reaches DRAM. Neither backbone implies a fixed parameter count or per-step latency; the worked budget below declares one illustrative configuration.
 
-::: {#fig-diffusion-policy-architecture fig-env="figure" fig-pos="t" fig-cap="**Diffusion policy architecture**: A continuous trajectory diffusion policy for visuomotor control, denoising a candidate action chunk from Gaussian noise across $\DecoderEvaluationCount$ iterations and dispatching only a prefix of it before re-planning. Asynchronous buffering and an independent high-rate permission path can separate slower chunk generation from actuation. Conditional denoising can represent alternative demonstrated paths without taking their direct-regression mean. (Adapted from @chi2024diffusionpolicy)." fig-alt="Three-column block diagram. Observation: camera images and robot state pass through an encoder to a conditioning history. Denoising: Gaussian noise enters a noise network run for a number of sequential steps, producing a dashed candidate action chunk. Dispatch: a bracket marks the prediction horizon; the first segment is sent and the rest discarded. The sent prefix crosses a dashed proposal boundary into a 1 kHz permission path, which passes an admitted command to the drives."}
+::: {#fig-diffusion-policy-architecture fig-env="figure" fig-pos="t" fig-cap="**Diffusion policy architecture**: A continuous trajectory diffusion policy for visuomotor control, denoising a candidate action chunk from Gaussian noise across $\DecoderEvaluationCount$ iterations and dispatching only a prefix of it before re-planning. Asynchronous buffering and an independent high-rate permission path can separate slower chunk generation from actuation. Conditional denoising can represent alternative demonstrated paths without taking their direct-regression mean. (Adapted from @chi2024diffusionpolicy)." fig-alt="Three-column block diagram. Observation: camera images and robot state pass through an encoder to a conditioning history. Denoising: Gaussian noise enters a noise network run for a number of sequential steps, producing a dashed candidate action chunk. Dispatch: a bracket marks the prediction horizon; the first segment is sent and the rest discarded. The sent prefix crosses a dashed proposal boundary into a `{python} AppxDenoisingCadence.permission_rate_str` permission path, which passes an admitted command to the drives."}
 ![](images/svg/appx_ml_canonical_diffusion_policy.svg){width="100%"}
 :::
 
@@ -1020,7 +1049,7 @@ The numerical execution of this dual-rate pipeline spans both processors (@algo-
 \EndFor
 \State $\ActionChunk \gets \ActionChunk^0$
 \State $\operatorname{SendOverLink}(\ActionChunk)$ \Comment{kinematic waypoints with checksum and sequence number; no shared memory}
-\State \textbf{Safety Microcontroller: Synchronous Deterministic Permission and Dispatch ($1\text{ kHz}$)}
+\State \textbf{Safety Microcontroller: Synchronous Deterministic Permission and Dispatch (`{python} AppxDenoisingCadence.permission_rate_math`)}
 \If{$\operatorname{HasNewChunk}(\text{RxBuffer})$} \Comment{receive interrupt fills the inactive buffer}
     \State $\text{ActiveKnots} \gets \operatorname{UpdateSplineKnots}(\text{RxBuffer})$ \Comment{swap validated chunk into MCU-local active buffer}
 \EndIf
@@ -1035,7 +1064,7 @@ The numerical execution of this dual-rate pipeline spans both processors (@algo-
 \end{algorithm}
 ```
 
-::: {#fig-diffusion-denoising-process fig-env="figure" fig-pos="t" fig-cap="**Diffusion policy action chunk denoising and receding-horizon decoupling**: (a) Multimodal resolution: direct regression with mean squared error averages divergent demonstrations into an invalid obstacle collision, whereas conditional diffusion can sample alternative demonstrated modes; generated paths still require clearance checks. (b) Iterative trajectory denoising: starting from Gaussian noise $\ActionChunk^{\DecoderEvaluationCount} \sim \GaussianDistribution(\ZeroVector, \IdentityMatrix)$, reverse diffusion progressively resolves a coarse trajectory into a smooth action chunk $\ActionChunk^0$. (c) Dual-rate decoupling: an asynchronous sampler on the application processor sends each chunk over a black-channel link to a discrete $1\text{ kHz}$ safety microcontroller, which holds it in its own double buffer and runs the freshness check, spline interpolation, and slew clamping. The two processors share no memory. (Adapted from @chi2024diffusionpolicy)." fig-alt="Three-panel schematic. Panel a: direct regression averages two demonstrated paths around an obstacle into a mean path that runs into it, while conditional diffusion samples from noise toward one of two mode regions. Panel b: three stacked boxes go from a noisy zigzag to a coarse dashed curve to a smooth candidate action chunk. Panel c: an application processor sampler at 15 Hz sends a chunk through a dashed black-channel link with CRC and sequence number to a safety microcontroller with its own memory, holding an active and a filling buffer and running a freshness check, spline, and slew clamp at a 1 kHz tick; it passes an admitted command to the drives."}
+::: {#fig-diffusion-denoising-process fig-env="figure" fig-pos="t" fig-cap="**Diffusion policy action chunk denoising and receding-horizon decoupling**: (a) Multimodal resolution: direct regression with mean squared error averages divergent demonstrations into an invalid obstacle collision, whereas conditional diffusion can sample alternative demonstrated modes; generated paths still require clearance checks. (b) Iterative trajectory denoising: starting from Gaussian noise $\ActionChunk^{\DecoderEvaluationCount} \sim \GaussianDistribution(\ZeroVector, \IdentityMatrix)$, reverse diffusion progressively resolves a coarse trajectory into a smooth action chunk $\ActionChunk^0$. (c) Dual-rate decoupling: an asynchronous sampler on the application processor sends each chunk over a black-channel link to a discrete `{python} AppxDenoisingCadence.permission_rate_math` safety microcontroller, which holds it in its own double buffer and runs the freshness check, spline interpolation, and slew clamping. The two processors share no memory. (Adapted from @chi2024diffusionpolicy)." fig-alt="Three-panel schematic. Panel a: direct regression averages two demonstrated paths around an obstacle into a mean path that runs into it, while conditional diffusion samples from noise toward one of two mode regions. Panel b: three stacked boxes go from a noisy zigzag to a coarse dashed curve to a smooth candidate action chunk. Panel c: an application processor sampler at 15 Hz sends a chunk through a dashed black-channel link with CRC and sequence number to a safety microcontroller with its own memory, holding an active and a filling buffer and running a freshness check, spline, and slew clamp at a `{python} AppxDenoisingCadence.permission_rate_str` tick; it passes an admitted command to the drives."}
 ![](images/svg/appx_ml_diffusion_dual_rate.svg){width="100%"}
 :::
 

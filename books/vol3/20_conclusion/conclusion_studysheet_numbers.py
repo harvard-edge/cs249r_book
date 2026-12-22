@@ -13,6 +13,7 @@ from pathlib import Path
 
 from mlsysim import Agents, USD
 from mlsysim import Scenarios as SC
+from mlsysim.fmt import check
 
 
 def fx(x, nd):
@@ -100,7 +101,8 @@ def numbers() -> dict:
 
     win = SC.HalvedHealthWindow
     widen = 1 / math.sqrt(win.window_share)
-    n.update(windowshare=fx(win.window_share, 1), widen=fx(widen, 2))
+    check(win.window_share == 0.5, "The shorter window gives half as many samples")
+    n.update(windowshare=fx(win.window_share, 1), widen=fx(widen, 2), widenradicand=fx(1 / win.window_share, 0))
 
     # ---- Check yourself
     # Q1 ASSUMED: the same check (misses 10 percent of valid, passes 5 percent of invalid), 10 percent valid;

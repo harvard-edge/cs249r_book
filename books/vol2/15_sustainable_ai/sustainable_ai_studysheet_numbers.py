@@ -12,6 +12,7 @@ No accelerator memory budget appears on this sheet, so the GiB rule does not ari
 import csv
 from pathlib import Path
 
+from mlsysim.fmt import fmt_word
 from mlsysim import Hardware, Infrastructure, Systems
 from mlsysim import Scenarios as SC
 
@@ -135,6 +136,7 @@ def numbers() -> dict:
     batch = 4                                                           # ASSUMED batch for Q2
     mv_b = mv / batch                                                   # one weight load shared by B tokens
     share_b = mv_b / (mv_b + cp)
+    n.update(bppword=fmt_word(bpp), fppword=fmt_word(fpp))
     n.update(eop=f"{e_op:.0f}", ebyte=f"{e_byte:.0f}", crossover=f"{dr.crossover_intensity:.0f}",
              fpp=f"{fpp:.0f}", bpp=f"{bpp:.0f}", dint=f"{dr.intensity:.0f}", dmove=f"{mv:.0f}",
              dcomp=f"{cp:.0f}", dshare=f"{100 * dr.movement_share:.0f}", qbatch=f"{batch}",

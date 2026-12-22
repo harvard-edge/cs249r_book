@@ -21,6 +21,55 @@ then allows multi-section reference span; render and cell-exec gates still apply
 This is not the unrelated mega-class anti-pattern (different output values in
 disconnected narratives hundreds of lines apart).
 
+## Where a printed number comes from
+
+| Where the number appears | How it gets there |
+|---|---|
+| Prose, captions, alt text, tables, equations | Inline `` `{python} Class.value_str` `` from a LEGO cell |
+| Quiz questions, choices and answers | The same inline reference inside a `.quiz` block, from a LEGO cell placed just before the section's questions |
+| Study sheets | `\val{key}`, computed by the sheet's `*_studysheet_numbers.py` |
+| SVG labels, plot data files, TikZ | Typed, and tied to the computation by a `check(...)` in a LEGO cell (most SVGs) or a pin in the folder's `*_pins.yml` |
+| Headings, callout titles, numbers written as words | Typed, with a `check(...)` in the LEGO cell that fails when the value changes |
+
+MLSysIM holds the core facts, such as machine constants and model and hardware
+specifications. Anything derived from them is computed in the cell that prints it.
+
+## Self-check questions
+
+A section's questions are its last blocks. The website gathers them into one
+self-check box; PDF and EPUB drop them. `books/shared/filters/quizzes.lua` does
+both, and stops the build when a question is malformed or misplaced.
+
+```markdown
+::: {.quiz type="mcq" answer="B"}
+Question text with `{python} Class.value_str`.
+
+a. First choice
+b. Second choice
+
+::: {.answer}
+Why B is right. The page adds "The correct answer is B." itself.
+
+*Learning Objective*: What the question practices.
+:::
+:::
+```
+
+- `type` is `mcq`, `tf`, `fill`, `short` or `order`. Only `mcq` has choices (two
+  to four, no blank lines between them) and an `answer` letter.
+- An answer that opens with a number escapes the period, `16\. Scores grow...`,
+  so Markdown does not read it as a list.
+- When a question uses a computed value, every number that depends on it comes
+  from the cell: in the question, the choices, and the answer. A number written
+  as a word gets a `check(...)`. Otherwise a changed input leaves the typed part
+  behind. `binder check code --scope quiz-choices` rejects a typed number in the choices.
+- Compute a wrong choice from the mistake it stands for (a forgotten factor, an
+  inverted ratio, a misplaced decimal point). When there is no such mistake,
+  type it in LOAD with `# distractor: no calculation behind it`.
+- SocratiQ recognizes a question by its text and choices. Rewording one makes it
+  look unanswered to readers who had answered it, so leave questions alone
+  unless the change is meant for them.
+
 ## Cell contract
 
 Each LEGO cell should include:

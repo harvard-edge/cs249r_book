@@ -64,6 +64,7 @@ The copy takes `{python} Transfer.duration_str`.
 | Run with | File | Rule |
 |---|---|---|
 | `check code --scope lego-prose-literals` | `lego_prose_literals.py` | Worked examples have no typed numbers |
+| `check code --scope quiz-choices` | `quiz_choices.py` | Self-check choices are in order, with no typed number beside a computed one |
 | `check code --scope lego-prose-units` | `lego_prose_units.py` | Prose does not repeat a value's unit (opt-in) |
 | `check code --scope rendered-doubled-words` | `rendered_doubled_words.py` | No doubled words once values are filled in (opt-in) |
 | `check code --scope lego-equations` | `lego_equations.py` | Divisions shown in prose work out (opt-in) |

@@ -26,7 +26,8 @@ During the first live promotion the publisher checks that all unpinned
 volumes use identical bytes. It archives those original scripts with a
 checksum manifest under the reserved recovery version `0.0.0` in the same
 commit as the new release. This identifier preserves the pre-versioning
-scripts without adding a banner. It cannot be used for a new release.
+scripts, which the changelog calls 0.3, without adding a banner. It cannot
+be used for a new release.
 Mixed pins, divergent legacy copies or an existing bootstrap archive during
 initialization stop promotion. Inspect the destination before retrying.
 After promotion the book publishers preserve the active manifest too.
@@ -34,18 +35,21 @@ After promotion the book publishers preserve the active manifest too.
 ## Prepare and check a version
 
 From `socratiq/`, use Node 22 and the committed lockfile. Choose a stable
-`X.Y.Z` version. Increment the patch for compatible fixes, minor for new
-compatible features, and major for incompatible embed or storage changes.
+`X.Y.Z` version. While the version is below 1.0, increment the patch for
+compatible fixes and the minor for new features or any change to the embed,
+the quiz markup, section anchors or storage. Move to 1.0 once SocratiQ has
+been used in courses and those contracts are stable. From then on,
+incompatible changes to them require a new major version.
 Plan a backward-compatible data migration before releasing any storage change.
 A JavaScript rollback cannot undo modifications to browser storage.
 Before testing an upgrade or rollback, download progress from the current
 reader and close older book tabs. Older versions can discard award fields
 when saving and may reject newer backups. The current reader can open
-earlier progress files. A 1.4 reader can skip a volume containing a 1.5
-completion date when it exports a backup. Use the 1.5 reader for exports
-before rolling back. Keep course plans separately and avoid saving details
-on a shared device. Reopen each completed chapter once to credit marks
-that predate chapter badges. The compatibility copy is best effort when
+earlier progress files. Preview build 1.4.0 can skip a volume containing a
+completion date saved by preview build 1.5.0 or by 0.4.0 when it exports a
+backup. Use the current reader for exports before rolling back. Keep course
+plans separately and avoid saving details on a shared device. Reopen each
+completed chapter once to credit marks that predate chapter badges. The compatibility copy is best effort when
 storage is full and cannot reconstruct missing historical corrections.
 
 ```sh
@@ -61,6 +65,9 @@ npm run test:local
 npm run test:gateway
 python3 -m unittest discover -s tests -p 'test_deploy*.py'
 ```
+
+The deployment tests read the workflow files and need PyYAML
+(`python3 -m pip install PyYAML`).
 
 Run the version command once per intended release. Omit it when checking an
 already versioned candidate. Review and commit the source, tests, package files

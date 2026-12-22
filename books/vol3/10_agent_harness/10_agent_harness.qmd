@@ -793,6 +793,7 @@ class DrrShares:
         {k: v["weight"] for k, v in compacted.classes.items()} == {k: v["weight"] for k, v in drr.classes.items()}, "Prose keeps both weights fixed"
     )
     check(rounds_mnt_half < rounds_mnt, "Prose predicts fewer credit rounds after compaction")
+    # vol3_harness_drr_margin.svg draws the charge and admission shares.
     check(abs(share_int - 0.75) < 1e-12, "Interactive charge share changed")
     check(abs(share_mnt - 0.25) < 1e-12, "Maintenance charge share changed")
     check(abs(admission_share - 0.9805447470817121) < 1e-12, "Interactive admission share changed")
@@ -810,6 +811,8 @@ class DrrShares:
     rounds_mnt_str = fmt(rounds_mnt, precision=2)
     call_ratio_str = fmt_int(call_ratio)
     share_int_pct_str = fmt_percent(share_int, style="prose")
+    share_mnt_pct_str = fmt_percent(share_mnt, style="prose")
+    admission_share_pct_str = fmt_percent(round(admission_share, 2), style="prose")
     rounds_mnt_half_str = fmt(rounds_mnt_half, precision=1)
     in_mnt_half_str = fmt_int(in_mnt / 2)
 ```
@@ -841,7 +844,7 @@ Napkin math \ref{nbk-10-drr-charge-vs-calls} applies this relation to an interac
 :::
 
 ::: {.column-margin}
-![](images/svg/vol3_harness_drr_margin.svg){width="100%" fig-alt="Two horizontal stacked bars. The upper bar, token charge, is 75 percent blue for the interactive class and 25 percent gray for maintenance. The lower bar, calls admitted, is about 98 percent blue with a thin gray sliver for maintenance."}
+![](images/svg/vol3_harness_drr_margin.svg){width="100%" fig-alt="Two horizontal stacked bars. The upper bar, token charge, is `{python} DrrShares.share_int_pct_str` blue for the interactive class and `{python} DrrShares.share_mnt_pct_str` gray for maintenance. The lower bar, calls admitted, is about `{python} DrrShares.admission_share_pct_str` blue with a thin gray sliver for maintenance."}
 
 *Weights split the token charge; request size then sets a far larger split in calls.*
 :::
@@ -951,6 +954,7 @@ class Admission:
     check(abs(actual - 2.58) < 1e-12, "Prose: $2.58 settled")
     check(abs(reserved - 0.50) < 1e-12, "Prose: a $0.50 reservation")
     check(abs(fin - 0.30) < 1e-12, "Prose: a $0.30 finalization reserve")
+    # vol3_harness_admission_margin.svg draws both headroom bars and the next call marker.
     check(abs(spend_headroom - 0.92) < 1e-12, "Spend headroom changed")
     check(abs(true_headroom - 0.12) < 1e-12, "Headroom after reservations changed")
     check(abs(liability - 0.21144) < 1e-12, "Next call liability changed")
@@ -967,6 +971,9 @@ class Admission:
     liability_usd_str = fmt_usd(liability, precision=5)
     spend_headroom_usd_str = fmt_usd(spend_headroom, precision=2)
     true_headroom_usd_str = fmt_usd(true_headroom, precision=2)
+    spend_headroom_dollars_str = fmt(spend_headroom, precision=2)
+    true_headroom_dollars_str = fmt(true_headroom, precision=2)
+    liability_dollars_str = fmt(liability, precision=2)
     input_share_pct_str = fmt_percent(input_share, style="prose")
     n_in_max_str = fmt_int(n_in_max)
     fin_short_usd_str = fmt_usd(fin_short, precision=5)
@@ -1058,7 +1065,7 @@ Even when the unreserved balance remains strictly positive, it may prove insuffi
 :::
 
 ::: {.column-margin}
-![](images/svg/vol3_harness_admission_margin.svg){width="100%" fig-alt="Two horizontal bars on one dollar scale. The upper bar, labeled spend check, is long and reads 0.92 dollars. The lower bar, labeled after reservations, is short and red and reads 0.12 dollars. A dashed vertical line marks the next call at about 0.21 dollars, inside the upper bar and beyond the end of the lower bar."}
+![](images/svg/vol3_harness_admission_margin.svg){width="100%" fig-alt="Two horizontal bars on one dollar scale. The upper bar, labeled spend check, is long and reads `{python} Admission.spend_headroom_dollars_str` dollars. The lower bar, labeled after reservations, is short and red and reads `{python} Admission.true_headroom_dollars_str` dollars. A dashed vertical line marks the next call at about `{python} Admission.liability_dollars_str` dollars, inside the upper bar and beyond the end of the lower bar."}
 
 *The spend check sees room for the call; after reservations, it no longer fits.*
 :::
@@ -1209,12 +1216,12 @@ Baseline profiling under unconstrained budgets reveals the empirical completion 
 # │       accepted runs' 90th percentile would halt; success vs. step
 # │       ceiling for the same model.
 # │ How:  Local data/swe_bench_verified_trajectories.csv (per-run call counts
-# │       and outcome) and data/osworld_step_budget.csv (same model at 15, 50,
-# │       100 steps).
+# │       and outcome) and data/osworld_step_budget.csv (same model across step budgets).
 # └─────────────────────────────────────────────────────────────────────────────
 import statistics
 import numpy as np
 from mlsysim import load_series
+from operator import itemgetter
 from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_word
 
 class CeilingEvidence:
@@ -1269,6 +1276,10 @@ class CeilingEvidence:
     _task_sets = (lambda rows=_traj_rows, cs=configurations: [{r["instance_id"] for r in rows if r["submission"] == c["submission"]} for c in cs])()
     _ranked = sorted(by_model.values(), key=lambda v: max(v.values()), reverse=True)
     _top, _bottom = _ranked[0], _ranked[-1]
+    _scores = list(map(itemgetter(_low, _mid, _high), _ranked))
+    n_rise_then_level_or_fall = sum(low < mid >= high for low, mid, high in _scores)
+    n_rise = sum(high > mid for _, mid, high in _scores)
+    n_fall = sum(high < mid for _, mid, high in _scores)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_tasks == 500, "Caption specifies 500 tasks per full submission")
@@ -1296,24 +1307,16 @@ class CeilingEvidence:
         len({c["model"] for c in configurations if "claude-4-sonnet" in c["submission"] or "claude_4_sonnet" in c["submission"]}) == 1,
         "Compared submissions must report the same model",
     )
-    check(_steps == [15, 50, 100], "Prose specifies the OSWorld step grid")
+    check(len(_steps) == 3, "Alt describes two intervals between step ceilings")
     check(len(by_model) == 5, "Caption requires five complete model series")
-    check(sum(v[100] > v[50] for v in by_model.values()) == 2, "Caption requires 2 strict changes (>)")
-    check(sum(v[100] < v[50] for v in by_model.values()) == 3, "Caption requires 3 strict changes (<)")
-    check(_top[15] == 42.9, "OSWorld top score at 15 steps changed")
-    check(_top[100] == 62.9, "OSWorld top score at 100 steps changed")
-    check(
-        all(a[s] > b[s] for a, b in zip([_top] * len(_ranked), _ranked[1:]) for s in (15, 50, 100)), "Alt identifies a unique top series throughout"
-    )
-    check(_bottom[15] == 9.1, "OSWorld bottom score at 15 steps changed")
-    check(_bottom[100] == 23.0, "OSWorld bottom score at 100 steps changed")
-    check(
-        all(a[s] < b[s] for a, b in zip([_bottom] * len(_ranked), _ranked[:-1]) for s in (15, 50, 100)),
-        "Alt identifies a unique bottom series throughout",
-    )
-    check(_bottom[15] < _bottom[50] < _bottom[100], "Alt requires two increases for the lowest series")
-    check(all(v[15] < v[50] for v in _ranked[1:-1]), "Alt requires all middle curves to climb initially")
-    check(all(0 <= v[50] - v[100] <= 3 for v in _ranked[1:-1]), "Alt limits middle declines to a few points")
+    check(n_rise + n_fall == len(by_model), "Caption divides all models into gains and declines")
+    check(round(_top[_low]) == 43 and round(_top[_high]) == 63, "Alt gives the top series endpoints")
+    check(round(_bottom[_low]) == 9 and round(_bottom[_high]) == 23, "Alt gives the bottom series endpoints")
+    check(all(top > max(rest) for top, *rest in zip(*_scores)), "Alt identifies a unique top series throughout")
+    check(all(bottom < min(rest) for *rest, bottom in zip(*_scores)), "Alt identifies a unique bottom series throughout")
+    check(_bottom[_low] < _bottom[_mid] < _bottom[_high], "Alt requires two increases for the lowest series")
+    check(all(low < mid and 0 <= mid - high <= 3 for low, mid, high in _scores[1:-1]), "Middle curves rise then level off or dip slightly")
+    check(n_rise_then_level_or_fall == len(_scores[1:-1]), "Only the middle curves rise then level off or decline")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_tasks_str = fmt_int(n_tasks)
@@ -1332,8 +1335,9 @@ class CeilingEvidence:
     high_steps_str = fmt_int(_high)
     n_models_str = fmt_int(len(by_model))
     n_models_word_str = fmt_word(len(by_model))
-    n_rise_word_str = fmt_word((lambda bm=by_model, hi=_high, md=_mid: sum(v[hi] > v[md] for v in bm.values()))())
-    n_fall_word_str = fmt_word((lambda bm=by_model, hi=_high, md=_mid: sum(v[hi] < v[md] for v in bm.values()))())
+    n_rise_word_str = fmt_word(n_rise)
+    n_fall_word_str = fmt_word(n_fall)
+    n_rise_then_level_or_fall_word_str = fmt_word(n_rise_then_level_or_fall)
     n_flat_str = fmt_int(n_flat_after_50)
     best_gain_str = fmt_int(best_gain)
 ```
@@ -1427,7 +1431,7 @@ Across every configuration in @fig-vol3-model-calls-resolved-vs-failed, failed r
 
 A computer-use benchmark illustrates how success rates change under enforced ceilings. Its archive records `{python} CeilingEvidence.n_models_str` frontier models evaluated at all `{python} CeilingEvidence.n_steps_word_str` step limits of `{python} CeilingEvidence.low_steps_str`, `{python} CeilingEvidence.mid_steps_str`, and `{python} CeilingEvidence.high_steps_str` actions [@xie2024osworld; @epochai2026benchmarks], plotted in @fig-vol3-step-ceiling-curves.
 
-::: {#fig-vol3-step-ceiling-curves fig-env="figure" fig-pos="htb" fig-cap="**Raising the Ceiling Helps Some Models, Not Others**: Task success for the `{python} CeilingEvidence.n_models_word_str` frontier models evaluated at all `{python} CeilingEvidence.n_steps_word_str` enforced step ceilings on a computer-use benchmark. At `{python} CeilingEvidence.high_steps_str` steps, `{python} CeilingEvidence.n_rise_word_str` configurations score higher than at `{python} CeilingEvidence.mid_steps_str`, and the other `{python} CeilingEvidence.n_fall_word_str` score lower. Data from @xie2024osworld via @epochai2026benchmarks." fig-alt="Line chart of tasks completed from 0 to 70 percent against step ceilings of 15, 50, and 100. Five colored lines with markers, each labeled at its right end with a model name. The top line rises from about 43 to 63 percent. The next three rise from 15 to 50 steps and stay level or fall slightly at 100. The bottom line rises steadily from about 9 to 23 percent."}
+::: {#fig-vol3-step-ceiling-curves fig-env="figure" fig-pos="htb" fig-cap="**Raising the Ceiling Helps Some Models, Not Others**: Task success for the `{python} CeilingEvidence.n_models_word_str` frontier models evaluated at all `{python} CeilingEvidence.n_steps_word_str` enforced step ceilings on a computer-use benchmark. At `{python} CeilingEvidence.high_steps_str` steps, `{python} CeilingEvidence.n_rise_word_str` configurations score higher than at `{python} CeilingEvidence.mid_steps_str`, and the other `{python} CeilingEvidence.n_fall_word_str` score lower. Data from @xie2024osworld via @epochai2026benchmarks." fig-alt="Line chart of tasks completed from 0 to 70 percent against step ceilings of `{python} CeilingEvidence.low_steps_str`, `{python} CeilingEvidence.mid_steps_str`, and `{python} CeilingEvidence.high_steps_str`. Five colored lines with markers, each labeled at its right end with a model name. The top line rises from about 43 to 63 percent. The next `{python} CeilingEvidence.n_rise_then_level_or_fall_word_str` rise from `{python} CeilingEvidence.low_steps_str` to `{python} CeilingEvidence.mid_steps_str` steps and stay level or fall slightly at `{python} CeilingEvidence.high_steps_str`. The bottom line rises steadily from about 9 to 23 percent."}
 
 ```{python}
 #| echo: false
@@ -1437,7 +1441,7 @@ A computer-use benchmark illustrates how success rates change under enforced cei
 # │ Context: @fig-vol3-step-ceiling-curves
 # │
 # │ Goal: Show that the return on a higher ceiling depends on the model.
-# │ Show: Success at 15, 50, 100 steps for each model run at all three.
+# │ Show: Success at each step ceiling for models evaluated at every ceiling.
 # │ How: CeilingEvidence (above); book_style.setup_plot().
 # │ Provenance: measured — desktop task completion percentages at enforced 15-,
 # │   50-, and 100-step ceilings for the five models evaluated at all three
@@ -1536,6 +1540,7 @@ class InstructionHold:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.1 < p_break < 0.5, "A per-turn 99% instruction must fail a visible share of trajectories")
+    # vol3_harness_compounding_margin.svg draws the final probability and turn count.
     check(round(100 * p_hold) == 74, "Alt endpoint requires 74 percent")
     check(turns == 30, "Alt endpoint requires 30 turns")
 
@@ -1571,7 +1576,7 @@ Stopping a wait after a timeout is not equivalent to settling the underlying res
 :::
 
 ::: {.column-margin}
-![](images/svg/vol3_harness_compounding_margin.svg){width="100%" fig-alt="Line chart of the probability that an instruction has held on every turn, from 100 percent at turn 0 falling steadily to a red dot at 74 percent at 30 turns, on an axis from 0 to 100 percent."}
+![](images/svg/vol3_harness_compounding_margin.svg){width="100%" fig-alt="Line chart of the probability that an instruction has held on every turn, from 100 percent at turn 0 falling steadily to a red dot at `{python} InstructionHold.p_hold_pct_str` at `{python} InstructionHold.turns_str` turns, on an axis from 0 to 100 percent."}
 
 *An instruction honored on almost every turn still fails across a whole trajectory.*
 :::

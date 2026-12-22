@@ -278,6 +278,8 @@ def _extract_bold_title(text: str) -> str | None:
     if not m:
         return None
     title = m.group(1)
+    if '`{python}' in title:  # source text, so the value is unknown here
+        return None
     # Defensive: strip any \index{...} that might have slipped inside the bold span.
     title = re.sub(r'\\index\{[^}]*\}', '', title).strip()
     title = _to_visible_title_text(title)
@@ -372,7 +374,8 @@ def build_qmd_mapping(qmd_roots: list) -> tuple[dict, dict]:
     # Handles both:
     #   :::: {#pri-foo .callout-principle title="..."}
     #   :::: {.callout-principle #pri-foo title="..."}
-    div_id_re = re.compile(r'^\s*:{2,}\s*\{([^}]*)\}')
+    # Attributes run to the line's last brace: a caption may hold `{python} ...` or math.
+    div_id_re = re.compile(r'^\s*:{2,}\s*\{(.*)\}\s*$')
     id_attr_re = re.compile(r'#([\w-]+)')
     title_attr_re = re.compile(r'title="([^"]*)"')
     # fig-cap / tbl-cap / lst-cap on figure/table/listing divs.

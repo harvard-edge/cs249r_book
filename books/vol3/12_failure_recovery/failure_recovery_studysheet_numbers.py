@@ -11,6 +11,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from mlsysim import Scenarios as SC
+from mlsysim.fmt import check, fmt_word
 
 
 def fx(x, nd):
@@ -116,6 +117,7 @@ def numbers() -> dict:
     lres = lp.result
     first, grow = lp.first_input, lp.output_per_turn + lp.observation_per_turn
     cap, stop = lp.ceiling, lp.stop_after
+    check(cap == 50, "Study sheet TikZ axis ticks and plot domain end at turn 50")
     in_cap, in_stop = resend(first, grow, cap), resend(first, grow, stop)
     assert (in_cap, in_stop, grow) == (lres.ceiling_input, lres.stop_input, lres.appended_per_turn)
     usd_cap = lres.ceiling_cost.to("USD").magnitude
@@ -173,10 +175,11 @@ def numbers() -> dict:
              sratioq=fx(s_cap / s_stop, 1), stworatio=fx(s_stop2 / s_stop, 1),
              two="2")
 
-    # Q4 ASSUMED: two layers, four attempts each; 200 blocking calls on a 256-worker pool, cap 48
+    # Q4 ASSUMED: retry layers, attempts per layer, and blocking call pool limits
     q_layers, q_att = 2, 4
     q_pool, q_calls, q_cap = 256, 200, 48
-    n.update(qlayers=f"{q_layers}", qatt=f"{q_att}", qlayered=f"{q_att ** q_layers}",
+    n.update(qlayersphrase=f"{fmt_word(q_layers).capitalize()} layers",
+             qlayers=f"{q_layers}", qatt=f"{q_att}", qlayered=f"{q_att ** q_layers}",
              qpool=f"{q_pool}", qcalls=f"{q_calls}", qcap=f"{q_cap}",
              qfree=f"{q_pool - q_calls}", qprotected=f"{q_pool - q_cap}")
     return n

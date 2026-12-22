@@ -94,7 +94,7 @@ Engineering decisions are also comparative. A new configuration, `candidate_v2`,
 # └─────────────────────────────────────────────────────────────────────────────
 import statistics
 from mlsysim import load_series
-from mlsysim.fmt import check, fmt_int, fmt_percent
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_word
 
 class ScaffoldSpread:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -107,6 +107,7 @@ class ScaffoldSpread:
         _by_model.setdefault(_r["model"], []).append(_r["accuracy"])
     _by_model = (lambda bm=_by_model, ms=_min_scaffolds: {m: v for m, v in bm.items() if len(v) >= ms})()
     _spreads = {m: max(v) - min(v) for m, v in _by_model.items()}
+    min_spread = min(_spreads.values())
     widest = max(_spreads, key=_spreads.get)
     widest_lo, widest_hi, widest_n = min(_by_model[widest]), max(_by_model[widest]), len(_by_model[widest])
     median_spread = statistics.median(_spreads.values())
@@ -117,15 +118,15 @@ class ScaffoldSpread:
     check(widest_hi - widest_lo > 0.2, "Prose says the widest spread exceeds 20 points")
     check(_min_scaffolds == 5, "Prose: match the figure cutoff of five scaffolds")
     check(len({(r["model"], r["harness"]) for r in _rows}) == len(_rows), "Prose: one entry per model and scaffold")
-    check(len(_by_model) == 9, "Prose: nine plotted models")
-    check(min(round(100 * max(v) - 100 * min(v)) for v in _by_model.values()) == 6, "Prose: minimum plotted spread rounds to six points")
-    check(max(round(100 * max(v) - 100 * min(v)) for v in _by_model.values()) == 22, "Prose: maximum plotted spread rounds to twenty-two points")
-    check(round(100 * min(_by_model["claude-opus-4-6"])) == 58, "Prose: Opus 4.6 minimum rounds to 58 percent")
-    check(round(100 * max(_by_model["claude-opus-4-6"])) == 80, "Prose: Opus 4.6 maximum rounds to 80 percent")
+    check(widest == "claude-opus-4-6", "The annotated Opus row must have the widest spread")
     check(max(_spreads.values()) - sorted(_spreads.values())[-2] > 1e-15, "Prose: unique largest unrounded spread")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_models_str = fmt_int(len(_by_model))
+    n_models_word_str = fmt_word(len(_by_model))
+    min_spread_str = fmt_int(round(100 * min_spread))
+    max_spread_str = fmt_int(round(100 * _spreads[widest]))
+    widest_lo_str = fmt_int(round(100 * widest_lo))
     widest_lo_pct_str = fmt_percent(round(widest_lo, 2), precision=0, style="prose")
     widest_hi_pct_str = fmt_percent(round(widest_hi, 2), precision=0, style="prose")
     widest_n_str = fmt_int(widest_n)
@@ -133,7 +134,7 @@ class ScaffoldSpread:
     median_se_str = fmt_int(round(100 * median_se))
 ```
 
-::: {#fig-vol3-scaffold-spread fig-env="figure" fig-pos="htb" fig-cap="**One Model, Many Scaffolds**: Each row is one model; each dot is its accuracy on the same terminal-task benchmark inside a different agent scaffold, with the bar spanning lowest to highest and the count of scaffolds at right. Diamonds mark the benchmark's own reference scaffold. Rows are sorted by median accuracy, and for many models the within-row spread rivals the gap between neighboring model generations, so a reported score describes a configuration, not a model. Data from @merrill2026terminal leaderboard entries via @epochai2026benchmarks." fig-alt="Horizontal dot plot with nine model names on the vertical axis and accuracy from 0 to 100 percent on the horizontal axis. Each row has at least five markers. A red diamond marks the reference scaffold when present, and blue dots mark the other scaffolds. A light blue bar spans the lowest and highest values. A label at right gives the spread in points and the number of scaffolds. Spreads range from 6 to 22 points. An annotation on the Claude Opus 4.6 row points to its range from 58 to 80 percent."}
+::: {#fig-vol3-scaffold-spread fig-env="figure" fig-pos="htb" fig-cap="**One Model, Many Scaffolds**: Each row is one model; each dot is its accuracy on the same terminal-task benchmark inside a different agent scaffold, with the bar spanning lowest to highest and the count of scaffolds at right. Diamonds mark the benchmark's own reference scaffold. Rows are sorted by median accuracy, and for many models the within-row spread rivals the gap between neighboring model generations, so a reported score describes a configuration, not a model. Data from @merrill2026terminal leaderboard entries via @epochai2026benchmarks." fig-alt="Horizontal dot plot with `{python} ScaffoldSpread.n_models_word_str` model names on the vertical axis and accuracy from 0 to 100 percent on the horizontal axis. Each row has at least five markers. A red diamond marks the reference scaffold when present, and blue dots mark the other scaffolds. A light blue bar spans the lowest and highest values. A label at right gives the spread in points and the number of scaffolds. Spreads range from `{python} ScaffoldSpread.min_spread_str` to `{python} ScaffoldSpread.max_spread_str` points. An annotation on the Claude Opus 4.6 row points to its range from `{python} ScaffoldSpread.widest_lo_str` to `{python} ScaffoldSpread.widest_hi_pct_str`."}
 
 ```{python}
 #| echo: false
@@ -587,13 +588,13 @@ In contrast to sampling from a broader task population, evaluating a fixed bench
 # │ SINGLE-PROPORTION INTERVAL WIDTH AND CLEAN-RECORD BOUND
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-vol3-evaluation-wilson and @fig-vol3-sample-size-confidence-intervals.
-# │ Goal: Quantify the 0-of-50 Wilson upper bound and 1/sqrt(N) single-rate scaling.
-# │ Show: Zero-event Wilson upper limit, N=100 half-widths, and N for +/-2-point target.
-# │ How:  Scenarios.FiftyTaskIntervals (Wilson at 0 of 50) and
+# │ Goal: Quantify the zero-event Wilson upper bound and 1/sqrt(N) single-rate scaling.
+# │ Show: Zero-event Wilson upper limit, planning half-widths, and target sample size.
+# │ How:  Scenarios.FiftyTaskIntervals and
 # │       Scenarios.AcceptanceRatePlanning (ProportionPlanningModel).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt_math, fmt, fmt_int, fmt_percent, check
+from mlsysim.fmt import fmt_math, fmt, fmt_int, fmt_percent, fmt_word, MarkdownStr, check
 
 class SingleIntervalScale:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -604,7 +605,13 @@ class SingleIntervalScale:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     z = intervals.result.z_critical
-    zero_upper = intervals.result.wilson[0][1]
+    zero_count, low_count, mid_count = intervals.successes
+    zero_wald = intervals.result.wald[zero_count]
+    zero_lower, zero_upper = intervals.result.wilson[zero_count]
+    low_wald_lo, low_wald_hi = intervals.result.wald[low_count]
+    low_wilson_lo, low_wilson_hi = intervals.result.wilson[low_count]
+    mid_rate = mid_count / intervals.trials
+    mid_limits = zip(intervals.result.wald[mid_count], intervals.result.wilson[mid_count])
     planned = plan.result
     half_small = planned.half_width
     wilson_half_small = planned.wilson_half_width
@@ -612,6 +619,10 @@ class SingleIntervalScale:
     alpha = 1 - intervals.confidence
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(zero_count == 0 and zero_wald[0] == zero_wald[1], "With no acceptances Wald must collapse to a point")
+    check(low_wald_lo < 0 < low_wilson_lo, "Only the Wald interval extends below zero")
+    check(all(abs(a - b) < 0.01 for a, b in mid_limits), "The final intervals nearly coincide")
+    # sample_size_confidence_intervals.svg draws the sample sizes, rates, widths and interval limits below.
     check(intervals.trials == 50 and abs(zero_upper - z * z / (50 + z * z)) < 1e-12, "Wilson zero-count algebra")
     check(abs(zero_upper - 0.07135) < 0.0005, "0-of-50 Wilson upper limit near 7.13 percent")
     check(abs(half_small - 0.098) < 0.0005, "Half-width at N=100, p=0.5")
@@ -634,6 +645,17 @@ class SingleIntervalScale:
     check(abs(alpha - 0.05) < 1e-12, "Prose: interval significance is 0.05")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    zero_count_str = fmt_int(zero_count)
+    zero_wald_word_str = fmt_word(round(100 * zero_wald[0]))
+    zero_lower_str = fmt_int(round(100 * zero_lower))
+    low_count_str = fmt_int(low_count)
+    low_count_word_str = fmt_word(low_count)
+    low_wald_lo_str = MarkdownStr(f"minus {fmt(-100 * low_wald_lo, precision=2)}")
+    low_wald_hi_str = fmt(100 * low_wald_hi, precision=2)
+    low_wilson_lo_str = fmt(100 * low_wilson_lo, precision=2)
+    low_wilson_hi_str = fmt(100 * low_wilson_hi, precision=2)
+    mid_count_str = fmt_int(mid_count)
+    mid_rate_pct_str = fmt_percent(mid_rate, precision=0, style="prose")
     zero_upper_pct_str = fmt_percent(zero_upper, precision=2, style="prose")
     small_n_str = fmt_int(small_n)
     half_small_pp_str = fmt(100 * half_small, precision=1)
@@ -669,7 +691,7 @@ Across interior rates, the confidence interval half-width for a single proportio
 $$\IntervalNormalQuantile\sqrt{\AcceptanceProbability(1-\AcceptanceProbability)/\EvaluationSampleCount},$$ {#eq-vol3-eval-half-width}
 reaching its maximum at `{python} SingleIntervalScale.rate_math`. Because the precision in @eq-vol3-eval-half-width improves only as $1/\sqrt{\EvaluationSampleCount}$, halving the margin of error requires a fourfold increase in evaluation tasks. At `{python} SingleIntervalScale.rate_math` and `{python} SingleIntervalScale.confidence_pct_str` confidence, `{python} SingleIntervalScale.small_n_str` independent tasks give a half-width of about `{python} SingleIntervalScale.half_small_pp_str` percentage points (the Wilson interval gives `{python} SingleIntervalScale.wilson_half_pp_str`), and a half-width of `{python} SingleIntervalScale.target_pp_str` points needs `{python} SingleIntervalScale.n_for_target_str` tasks. The half-width curves in @fig-vol3-sample-size-confidence-intervals flatten long before they reach the `{python} SingleIntervalScale.target_pp_str`-point half-width target, and near zero or full acceptance only the Wilson interval stays inside $[0,1]$ with a nonzero width.
 
-::: {#fig-vol3-sample-size-confidence-intervals fig-env="figure" fig-pos="htb" fig-cap="**How Many Tasks an Interval Needs**: Panel A plots the normal-approximation half-width at 95 percent confidence against the number of independent tasks for three acceptance probabilities. At $\AcceptanceProbability=0.5$, `{python} SingleIntervalScale.small_n_str` tasks give about ±`{python} SingleIntervalScale.half_small_pp_str` points, and `{python} SingleIntervalScale.n_for_target_str` tasks reach the dashed ±`{python} SingleIntervalScale.target_pp_str`-point target. Panel B compares Wald and Wilson intervals, in percent, for 50 tasks. With no acceptances, the Wald interval collapses to zero width, while the Wilson upper limit is `{python} SingleIntervalScale.zero_upper_pct_str`. With two acceptances, the Wald lower limit falls below zero, an impossible probability. At 25 acceptances the two intervals nearly coincide." fig-alt="Two panels. Panel A: line chart of normal-approximation half-width in points, from 0 to 20, against independent tasks from 0 to 2,500, with a solid dark curve for p equal to 0.5, a dashed curve for 0.2, and a dotted light curve for 0.05, each labeled at its right end. All three fall steeply and then flatten. Two points on the p equal to 0.5 curve are labeled, 100 tasks at plus or minus 9.8 points and 2,401 tasks where the curve meets a dashed horizontal line at 2 points. Panel B: three rows of horizontal intervals at 50 tasks, each with a gray Wald interval above a blue Wilson interval and the bracketed limits printed at the right. With 0 of 50 accepted, Wald is a single point at zero, labeled zero width, and Wilson extends from 0 to 7.13 percent. With 2 of 50, the Wald interval, from minus 1.43 to 9.43 percent, extends into a red-shaded region below zero, while the Wilson interval, from 1.10 to 13.46 percent, stays above zero. With 25 of 50, the two intervals nearly coincide around 50 percent."}
+::: {#fig-vol3-sample-size-confidence-intervals fig-env="figure" fig-pos="htb" fig-cap="**How Many Tasks an Interval Needs**: Panel A plots the normal-approximation half-width at `{python} SingleIntervalScale.confidence_pct_str` confidence against the number of independent tasks for three acceptance probabilities. At $\AcceptanceProbability=0.5$, `{python} SingleIntervalScale.small_n_str` tasks give about ±`{python} SingleIntervalScale.half_small_pp_str` points, and `{python} SingleIntervalScale.n_for_target_str` tasks reach the dashed ±`{python} SingleIntervalScale.target_pp_str`-point target. Panel B compares Wald and Wilson intervals, in percent, for `{python} SingleIntervalScale.trials_str` tasks. With no acceptances, the Wald interval collapses to zero width, while the Wilson upper limit is `{python} SingleIntervalScale.zero_upper_pct_str`. With `{python} SingleIntervalScale.low_count_word_str` acceptances, the Wald lower limit falls below zero, an impossible probability. At `{python} SingleIntervalScale.mid_count_str` acceptances the two intervals nearly coincide." fig-alt="Two panels. Panel A: line chart of normal-approximation half-width in points, from 0 to 20, against independent tasks from 0 to 2,500, with a solid dark curve for p equal to 0.5, a dashed curve for 0.2, and a dotted light curve for 0.05, each labeled at its right end. All three fall steeply and then flatten. Two points on the p equal to 0.5 curve are labeled, `{python} SingleIntervalScale.small_n_str` tasks at plus or minus `{python} SingleIntervalScale.half_small_pp_str` points and `{python} SingleIntervalScale.n_for_target_str` tasks where the curve meets a dashed horizontal line at `{python} SingleIntervalScale.target_pp_str` points. Panel B: three rows of horizontal intervals at `{python} SingleIntervalScale.trials_str` tasks, each with a gray Wald interval above a blue Wilson interval and the bracketed limits printed at the right. With `{python} SingleIntervalScale.zero_count_str` of `{python} SingleIntervalScale.trials_str` accepted, Wald is a single point at `{python} SingleIntervalScale.zero_wald_word_str`, labeled zero width, and Wilson extends from `{python} SingleIntervalScale.zero_lower_str` to `{python} SingleIntervalScale.zero_upper_pct_str`. With `{python} SingleIntervalScale.low_count_str` of `{python} SingleIntervalScale.trials_str`, the Wald interval, from `{python} SingleIntervalScale.low_wald_lo_str` to `{python} SingleIntervalScale.low_wald_hi_str` percent, extends into a red-shaded region below zero, while the Wilson interval, from `{python} SingleIntervalScale.low_wilson_lo_str` to `{python} SingleIntervalScale.low_wilson_hi_str` percent, stays above zero. With `{python} SingleIntervalScale.mid_count_str` of `{python} SingleIntervalScale.trials_str`, the two intervals nearly coincide around `{python} SingleIntervalScale.mid_rate_pct_str`."}
 ![](images/svg/sample_size_confidence_intervals.svg)
 :::
 
@@ -709,6 +731,10 @@ class RankTies:
     _bar_scale = 100 * float(fmt(_z, precision=2))
     _half_widths = (lambda scale, rows: [scale * r["stderr"] for r in rows])(_bar_scale, _shown)
     _bars = [(100 * r["mean_score"] - w, 100 * r["mean_score"] + w) for r, w in zip(_shown, _half_widths)]
+    min_endpoint = min(lo for lo, hi in _bars)
+    max_endpoint = max(hi for lo, hi in _bars)
+    min_width = 2 * min(_half_widths)
+    max_width = 2 * max(_half_widths)
     _pairs = list(zip(_shown[:-1], _shown[1:]))
     tied = (
         lambda pairs=_pairs, z=_z: int(sum(abs(a["mean_score"] - b["mean_score"]) < z * math.hypot(a["stderr"], b["stderr"]) for a, b in pairs))
@@ -724,9 +750,6 @@ class RankTies:
     check(_confidence == 0.95, "Prose: intervals use 95 percent confidence")
     check(math.isclose(_z, NormalDist().inv_cdf(0.975), rel_tol=1e-12), "Prose: two-sided normal critical value")
     check(_bar_scale == 196, "Figure: use 1.96 standard errors in percentage points")
-    check(math.isclose(min(lo for lo, hi in _bars), 66.60051813594241, rel_tol=1e-9), "Prose: minimum interval endpoint near 67 percent")
-    check(math.isclose(max(hi for lo, hi in _bars), 86.7837035393531, rel_tol=1e-9), "Prose: maximum interval endpoint near 87 percent")
-    check(all(6.5 < 2 * w < 8.5 for w in _half_widths), "Prose: each full bar rounds to seven or eight points")
     check(
         all(a[0] < b[1] and b[0] < a[1] for a, b in zip(_bars, _bars[1:])),
         "Prose: every adjacent pair of bars overlaps",
@@ -734,6 +757,10 @@ class RankTies:
     check(math.isclose(_typical_se, 0.0195930021395086), "Prose: typical standard error is about two points")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    min_endpoint_str = fmt_int(round(min_endpoint))
+    max_endpoint_str = fmt_int(round(max_endpoint))
+    min_width_str = fmt_int(round(min_width))
+    max_width_str = fmt_int(round(max_width))
     confidence_pct_str = fmt_percent(_confidence, style="symbol")
     n_models_str = fmt_int(len(_ranked))
     top_n_str = fmt_int(len(_shown))
@@ -745,7 +772,7 @@ class RankTies:
 
 Published leaderboards show how quickly intervals of this kind swallow a ranking. @Fig-vol3-leaderboard-rank-ties plots the `{python} RankTies.top_n_str` highest-scoring of one evaluator's `{python} RankTies.n_models_str` model runs on a repository-repair benchmark [@jimenez2024swebench], all under the same scaffold, with 95 percent intervals built from each run's reported standard error [@epochai2026benchmarks].
 
-::: {#fig-vol3-leaderboard-rank-ties fig-env="figure" fig-pos="htb" fig-cap="**Neighboring Ranks Remain Unresolved in This Comparison**: The `{python} RankTies.top_n_str` highest-scoring of `{python} RankTies.n_models_str` models on a repository-repair benchmark, each run by one evaluator under one scaffold, with 95 percent intervals from the reported standard errors. Treating runs as independent, the score differences for `{python} RankTies.tied_str` of the `{python} RankTies.n_pairs_str` neighboring pairs fall below the threshold for distinguishing them. A claim of practical equivalence would require an interval for the difference that fits within a prespecified tolerance. Model identifiers are the evaluator's, including the reasoning-effort suffix. Data from @epochai2026benchmarks runs of @jimenez2024swebench." fig-alt="Dot plot of 25 model identifiers on the vertical axis, sorted by score, against tasks resolved from about 67 to 87 percent. Each dot has a horizontal interval bar about 7 to 8 points wide, and the bars of adjacent rows overlap along the whole list."}
+::: {#fig-vol3-leaderboard-rank-ties fig-env="figure" fig-pos="htb" fig-cap="**Neighboring Ranks Remain Unresolved in This Comparison**: The `{python} RankTies.top_n_str` highest-scoring of `{python} RankTies.n_models_str` models on a repository-repair benchmark, each run by one evaluator under one scaffold, with 95 percent intervals from the reported standard errors. Treating runs as independent, the score differences for `{python} RankTies.tied_str` of the `{python} RankTies.n_pairs_str` neighboring pairs fall below the threshold for distinguishing them. A claim of practical equivalence would require an interval for the difference that fits within a prespecified tolerance. Model identifiers are the evaluator's, including the reasoning-effort suffix. Data from @epochai2026benchmarks runs of @jimenez2024swebench." fig-alt="Dot plot of 25 model identifiers on the vertical axis, sorted by score, against tasks resolved from about `{python} RankTies.min_endpoint_str` to `{python} RankTies.max_endpoint_str` percent. Each dot has a horizontal interval bar about `{python} RankTies.min_width_str` to `{python} RankTies.max_width_str` points wide, and the bars of adjacent rows overlap along the whole list."}
 
 ```{python}
 #| echo: false
@@ -965,7 +992,7 @@ class SampleSizeScale:
     check(abs(arm_large - 2450) < 1e-6 and abs(arm_small - 9800) < 1e-6, "Two-arm planning counts")
     check(abs(arm_small / arm_large - 4) < 1e-9, "Halving the difference quadruples N")
     check(abs(discordant - 0.2) < 1e-12 and abs(diff - 0.04) < 1e-12, "Worked-table discordance")
-    check(0.35 < paired_share < 0.45, "Pairing removes most of the variance")
+    check(round(paired_share, 2) == 0.40, "Prose: pairing leaves about 40 percent of the variance")
     check(abs(paired_half - 0.0713) < 0.0005, "Matches the worked interval's scale")
     check(z_alpha == 1.96 and z_beta == 0.84, "Prose: planning uses the stated significance and power quantiles")
     check(alpha == 0.05 and power == 0.80 and plan.rate == 0.5, "Prose: planning significance, power, and pooled rate")

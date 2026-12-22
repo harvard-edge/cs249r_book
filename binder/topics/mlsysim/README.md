@@ -6,7 +6,7 @@ copied instead of read from it, and confirm that its own values hold.
 | Run with | File | Rule |
 |---|---|---|
 | `check registry --scope sources` | `sources.py` | Cells read the registry, and the paths they name exist |
-| `check registry --scope pins` | `pins.py` | Numbers typed in quizzes, alt text, and TeX match their source |
+| `check registry --scope pins` | `pins.py` | Numbers typed in figures, plot data, and app code match their source |
 | `check registry --scope appendix` | `appendix.py` | The appendix tables of assumptions run |
 | `check registry --scope drift-table` | `drift_table.py` | The table used to find copied values is current |
 | `check registry --scope tests` | `tests.py` | The registry's tests pass |

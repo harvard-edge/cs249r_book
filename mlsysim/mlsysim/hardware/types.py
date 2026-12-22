@@ -583,6 +583,8 @@ class HardwareNode(BaseModel):
     die_area: Optional[Quantity] = None
     # Transistors on the die, as the vendor states it (added 2026-10-20).
     transistor_count: Optional[float] = None
+    # Compute dies in the package (added 2026-12-22); None where not recorded.
+    compute_die_count: Optional[int] = None
     # Package-internal link joining the compute dies of a multi-die (chiplet)
     # accelerator, stored as the vendor quotes it. None for monolithic dies.
     # Vendors do not state a per-direction convention for this figure, so it

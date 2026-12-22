@@ -1,7 +1,7 @@
 r"""Prices use a dollar sign, and ``fmt_usd`` writes it.
 
 Bad: ``USD 30K``, ``fmt(cost, prefix="$")``. Good: ``\$30K``, ``fmt_usd(cost)``.
-The notation page defines USD once. Quiz files and figure labels follow the same rule.
+The notation page defines USD once. Figure labels and data files follow the same rule.
 """
 
 from __future__ import annotations

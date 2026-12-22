@@ -127,7 +127,7 @@ The third law, proposal is not permission, separates the machine's two paths in 
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import nanosecond, microsecond, millisecond, second, hertz
-from mlsysim.fmt import fmt_int, fmt_latency, fmt_frequency, fmt_percent, check
+from mlsysim.fmt import fmt_int, fmt_latency, fmt_frequency, fmt_percent, check, fmt_magnitude
 
 class PlacementMachine:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -177,9 +177,9 @@ class PlacementMachine:
     check(
         abs((unloaded_sum - unloaded).to(microsecond).magnitude) < 1e-9, "Sense + constraint + write must equal the registry's 135 µs unloaded cycle."
     )
-    check(abs(unloaded.to(microsecond).magnitude - 135.0) < 1e-9, "Canon: 135 µs unloaded.")
     check(abs(unloaded_cycles - 54_000) < 1e-6, "Canon: 135 µs = 54,000 cycles at 400 MHz.")
     check(wcet < deadline < tick, "Declared WCET inside the deadline, deadline inside the tick.")
+    # chk_placement_thermal_throttling_hysteresis.svg draws the WCET and deadline.
     check(
         abs(wcet.to(microsecond).magnitude - 250.0) < 1e-9 and abs(deadline.to(microsecond).magnitude - 400.0) < 1e-9,
         "Canon: 250 µs WCET, 400 µs deadline.",
@@ -188,24 +188,34 @@ class PlacementMachine:
         abs(blocking.to(microsecond).magnitude - 50.0) < 1e-9 and abs(interference.to(microsecond).magnitude - 40.0) < 1e-9,
         "Mirror of Ch4 TickResponseBudget: B = 50 µs, I = 40 µs.",
     )
-    check(abs(exec_ceiling.magnitude - 310.0) < 1e-9 and abs(shared_allowance.magnitude - 60.0) < 1e-9, "400 - 90 = 310 µs; 310 - 250 = 60 µs.")
     check(wcet < exec_ceiling, "The declared WCET fits the full response budget.")
     check(abs(chunk_slack.to(millisecond).magnitude - 10.0) < 1e-9, "The 40 ms chunk inference leaves 10 ms of the 50 ms period.")
-    # margin_coupling_timescale_ladder.svg fig-alt hand-types 1 millisecond
+    # margin_coupling_timescale_ladder.svg draws the permission period.
     check(abs(tick.to(millisecond).magnitude - 1.0) < 1e-9, "Canon: 1 ms permission tick.")
     check(
         chunk_period < lease, "Lease rule: the lease outlasts one chunk period, leaving the renewal-jitter allowance that absorbs the proposal link."
     )
+    # fig13_placement_resource_map.svg draws the isolated rail hold-up.
     check(abs(rail_holdup.to(second).magnitude - 2.0) < 1e-9, "Canon (D15): the permission rail holds up for 2.0 s.")
     check(chunk_period + renewal_jitter < lease, "Lease rule: chunk period plus the 5 ms renewal-jitter allowance fits inside the lease.")
     check(
         abs(contention_stretch - 0.125) < 1e-9,
         "Matches Ch8 HostContentionAllowance: 5 ms of jitter is a 12.5 percent stretch of the 40 ms inference.",
     )
-    check(round(sense.to(microsecond).magnitude) == 40, "Alt text gives sensing 40 µs")
     check(self_watchdog >= tick + 3 * tick, "Prose requires at least three additional ticks beyond even the minimum upper endpoint")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tick_ms_str = fmt_int(tick, unit="ms")
+    tick_us_str = fmt_int(tick, unit="us")
+    mcu_clock_mhz_str = fmt_int(mcu_clock, unit="MHz")
+    permission_rate_khz_str = fmt_int(permission_rate, unit="kHz")
+    rail_holdup_s_value_str = fmt_magnitude(rail_holdup, unit=second, precision=0)
+    unloaded_us_str = fmt_int(unloaded, unit="us")
+    compute_after_sense_us_str = fmt_int(compute_after_sense, unit="us")
+    wcet_us_str = fmt_int(wcet, unit="us")
+    deadline_us_str = fmt_int(deadline, unit="us")
+    exec_ceiling_us_str = fmt_int(exec_ceiling, unit="us")
+    b_plus_i_us_str = fmt_int(b_plus_i, unit="us")
     fieldbus_cycle_str = fmt_latency(fieldbus_cycle, unit=millisecond, precision=0)
     chunk_rate_str = fmt_frequency(chunk_rate, precision=0)
     chunk_period_str = fmt_latency(chunk_period, unit=millisecond, precision=0)
@@ -396,6 +406,7 @@ class PlacementDramTiming:
     check(large_banks == 8, "Prose: the alternative mode has eight larger banks.")
     check(channel_bits == 16, "Prose: each LPDDR5 channel is 16 bits wide.")
     check(abs(n_rcd - 15) < 1e-9 and abs(n_rp_pb - 15) < 1e-9, "t_RCD and t_RP are 15 command-clock cycles each.")
+    # margin_coupling_timescale_ladder.svg draws the bank conflict.
     check(abs(t_conflict.magnitude - 37.5) < 1e-9, "t_RP + t_RCD = 2 x 15 x 1.25 ns = 37.5 ns at LPDDR5-6400.")
     check(t_min.magnitude == 18, "The t_RCD minimum is 18 ns.")
     check(lpddr5.t_rp_min.to(nanosecond).magnitude == 18, "The t_RPpb minimum is 18 ns.")
@@ -464,6 +475,7 @@ class PlacementResourceMapFigure:
     # No derived values: the guards compare PlacementMachine fields directly.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # fig13_placement_resource_map.svg draws the clock, tick rate, and rail hold-up.
     check(abs(PM.mcu_clock.to(megahertz).magnitude - 400.0) < 1e-9, "figure MCU clock label (400 MHz) is stale")
     check(abs(PM.permission_rate.to(hertz).magnitude - 1000.0) < 1e-9, "figure tick-rate label (1 kHz) is stale")
     check(abs(PM.rail_holdup.to(second).magnitude - 2.0) < 1e-9, "figure isolated-rail hold-up label (2 s) is stale")
@@ -472,7 +484,7 @@ class PlacementResourceMapFigure:
     # No outputs: this cell only guards the figure's hand-drawn labels.
 ```
 
-::: {#fig-13-placement-resource-map fig-env="figure" fig-pos="t" fig-cap="**Where each candidate placement runs**: Badges (a) to (d) mark where the permission tick would execute. Tinted blocks are shared with the proposer on the application die (cache, memory controller and external DRAM, clock governor, core rail, reset chain, fabric, and the package's heat path), so a tick placed on the die can lose them to proposal-side load. The safety island carries its own crystal, rail, and memory but remains behind the shared fabric and in the shared package; the discrete controller, the machine's choice, reaches the die only through a checked board link and still shares the battery and chassis environment with it." fig-alt="Block diagram of the machine's compute board. On the left, one application SoC die holds application cores and a neural accelerator in bronze, a real-time cluster in green, and a dashed safety island with its own crystal, rail, and memory behind a firewall. Below them, red-tinted shared blocks: last-level cache, DRAM controller, clock governor, core supply rail, reset and boot chain, on-chip fabric, and die temperature and package, with external LPDDR5 DRAM below the die. Badges a, b, and c mark the application cores, the real-time cluster, and the island. On the right, a separate green discrete safety MCU package, badge d, with lockstep cores at 400 MHz and a 1 kHz tick, TCM, its own clock, a reset supervisor, and a local mailbox, receives a board link from the fabric, drives EtherCAT to the drives, and is fed by an isolated rail with 2 s hold-up. A battery and common board supply bar along the bottom feeds both sides."}
+::: {#fig-13-placement-resource-map fig-env="figure" fig-pos="t" fig-cap="**Where each candidate placement runs**: Badges (a) to (d) mark where the permission tick would execute. Tinted blocks are shared with the proposer on the application die (cache, memory controller and external DRAM, clock governor, core rail, reset chain, fabric, and the package's heat path), so a tick placed on the die can lose them to proposal-side load. The safety island carries its own crystal, rail, and memory but remains behind the shared fabric and in the shared package; the discrete controller, the machine's choice, reaches the die only through a checked board link and still shares the battery and chassis environment with it." fig-alt="Block diagram of the machine's compute board. On the left, one application SoC die holds application cores and a neural accelerator in bronze, a real-time cluster in green, and a dashed safety island with its own crystal, rail, and memory behind a firewall. Below them, red-tinted shared blocks: last-level cache, DRAM controller, clock governor, core supply rail, reset and boot chain, on-chip fabric, and die temperature and package, with external LPDDR5 DRAM below the die. Badges a, b, and c mark the application cores, the real-time cluster, and the island. On the right, a separate green discrete safety MCU package, badge d, with lockstep cores at `{python} PlacementMachine.mcu_clock_mhz_str` MHz and a `{python} PlacementMachine.permission_rate_khz_str` kHz tick, TCM, its own clock, a reset supervisor, and a local mailbox, receives a board link from the fabric, drives EtherCAT to the drives, and is fed by an isolated rail with `{python} PlacementMachine.rail_holdup_s_value_str` s hold-up. A battery and common board supply bar along the bottom feeds both sides."}
 ![](images/svg/fig13_placement_resource_map.svg){width="100%"}
 :::
 
@@ -611,24 +623,23 @@ class PlacementLoadedRead:
     check(divmod(tile_bytes, transaction_bytes) == (64, 0), "Prose: one 262,144-byte tile splits into exactly 64 boundary-page transactions")
     check(result.queued_transactions == 88 and result.tile_transactions == 64, "88 queued transactions, 64 of them from one tile.")
     check(abs(bandwidth.to("GB/s").magnitude - 204.0) < 1e-9, "The application SoC's registry bandwidth is 204 GB/s.")
+    # margin_coupling_timescale_ladder.svg draws the backlog wait.
     check(abs(queue.magnitude - 1.8794) < 5e-4, "360,448 bytes at 204 GB/s plus three 37.5 ns conflicts is 1.879 µs.")
     check(loaded_read < sense, "One backlog fits inside the sense allowance.")
     check(
         abs(read_ceiling.magnitude - 175.0) < 1e-9,
         "The deadline, less 90 µs of blocking and interference and the 135 µs unloaded tick, leaves 175 µs of queueing headroom.",
     )
-    check(backlogs_sense == 21 and backlogs_deadline == 93, "The sense allowance absorbs 21 backlogs, the full-budget deadline 93.")
-    check(
-        abs(wcet_read_ceiling.magnitude - 115.0) < 1e-9 and backlogs_wcet == 61,
-        "The declared WCET leaves 115 µs above the unloaded tick, 61 backlogs.",
-    )
     check(bypass_read < own_read * 3, "Priority bypass leaves one in-flight transaction ahead of the read.")
     check(n_channels == 16, "A 256-bit interface of 16-bit LPDDR5 channels has 16 channels.")
-    check(backlogs_sense_1ch == 1 and backlogs_wcet_1ch == 4, "Confined to one channel, the sense allowance absorbs 1 backlog and the WCET 4.")
-    check(round(result.end_sense.to(microsecond).magnitude) == 174, "Alt text puts the sense-limited endpoint at 174 µs")
-    check(round(result_1ch.end_wcet.to(microsecond).magnitude) == 249, "Alt text puts the single-channel endpoint at 249 µs")
+    check(backlogs_sense_1ch == 1, "Only one backlog fits the sense allowance on a single channel.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    end_sense_us_str = fmt_int(result.end_sense, unit=microsecond)
+    end_wcet_us_str = fmt_int(result.end_wcet, unit=microsecond)
+    end_deadline_us_str = fmt_int(result.end_deadline, unit=microsecond)
+    end_wcet_1ch_us_str = fmt_int(result_1ch.end_wcet, unit=microsecond)
+    queue_us_str = fmt(queue.magnitude, precision=2)
     tile_bytes_str = fmt_int(tile_bytes)
     sense_str = fmt_latency(sense, unit=microsecond, precision=0)
     sense_us_str = fmt(sense.to(microsecond).magnitude, precision=0)
@@ -688,7 +699,7 @@ where $\QueuedTransactionSet$ holds the transactions ahead of the read, ${\Queue
 
 Drawn to scale on one `{python} PlacementMachine.tick_str` period, the thresholds show how far the declared bound sits from the deadline and the period (@fig-13-loaded-tick). The unloaded tick ends at `{python} PlacementMachine.unloaded_str`. The next three rows carry the largest backlog counts that keep each bound: `{python} PlacementLoadedRead.backlogs_sense_str` for the `{python} PlacementLoadedRead.sense_str` sense allowance, `{python} PlacementLoadedRead.backlogs_wcet_str` for the declared `{python} PlacementLoadedRead.wcet_str`, and `{python} PlacementLoadedRead.backlogs_deadline_str` for the `{python} PlacementLoadedRead.deadline_str` deadline once `{python} PlacementLoadedRead.b_plus_i_str` is reserved for blocking and interference. The first count keeps the added shared-DRAM wait and snapshot read inside `{python} PlacementLoadedRead.sense_str`, while its bar conservatively retains the full unloaded `{python} PlacementLoadedRead.sense_str` sense stage after the queued wait. In the bottom row, all traffic shares one memory channel. The tick with `{python} PlacementLoadedRead.backlogs_wcet_1ch_str` queued backlogs ends just inside the declared bound, and one more backlog would exceed it.
 
-::: {#fig-13-loaded-tick data-explore="original-v4-13-loaded-tick" data-explore-key="vol4:fig-13-loaded-tick" fig-env="figure" fig-pos="t" fig-cap="**How many backlogs one tick absorbs**: Each row is one permission tick on the rejected shared-die placement, drawn to scale on the 1 ms period, stacking the FIFO wait for queued backlogs and the DRAM snapshot read on top of the unloaded `{python} PlacementMachine.unloaded_str` tick (`{python} PlacementLoadedRead.sense_str` sense plus `{python} PlacementLoadedRead.compute_after_sense_str` of constraint evaluation and drive-frame write). With addresses interleaved across the interface, `{python} PlacementLoadedRead.backlogs_sense_str` backlogs keep the added DRAM wait and transfer within the `{python} PlacementLoadedRead.sense_str` sense allowance (while retaining the full unloaded sense stage after the wait), `{python} PlacementLoadedRead.backlogs_wcet_str` fit the declared bound, and `{python} PlacementLoadedRead.backlogs_deadline_str` fit the deadline once blocking and interference take their `{python} PlacementLoadedRead.b_plus_i_str`. With all traffic on one channel, at most `{python} PlacementLoadedRead.backlogs_wcet_1ch_str` backlogs fit within the declared bound. Every row still ends well inside the period, which is why the declared bound, not the period, is the test the placement must pass." fig-alt="Horizontal bar chart on a time axis from 0 to 1,000 microseconds with five rows. The top row is the unloaded tick: a 40 microsecond unloaded sense stage and 95 microseconds of constraint evaluation and write, ending at 135. Below it, rows with 21, 61, and 93 queued backlogs add a hatched shared-memory wait on top of the 135 microsecond unloaded tick (retained unloaded sense plus DRAM snapshot read and 95 microseconds of constraints and write) so the ticks end near 174, 250, and 310 microseconds. The bottom row, with 4 backlogs confined to one memory channel, ends near 249 microseconds. Vertical lines mark the end of the sense allowance at 40, the declared worst-case execution time at 250, the deadline at 400, and the next tick at 1,000 microseconds; a shaded band from 310 to 400 microseconds is reserved for blocking and interference."}
+::: {#fig-13-loaded-tick data-explore="original-v4-13-loaded-tick" data-explore-key="vol4:fig-13-loaded-tick" fig-env="figure" fig-pos="t" fig-cap="**How many backlogs one tick absorbs**: Each row is one permission tick on the rejected shared-die placement, drawn to scale on the `{python} PlacementMachine.tick_str` period, stacking the FIFO wait for queued backlogs and the DRAM snapshot read on top of the unloaded `{python} PlacementMachine.unloaded_str` tick (`{python} PlacementLoadedRead.sense_str` sense plus `{python} PlacementLoadedRead.compute_after_sense_str` of constraint evaluation and drive-frame write). With addresses interleaved across the interface, `{python} PlacementLoadedRead.backlogs_sense_str` backlogs keep the added DRAM wait and transfer within the `{python} PlacementLoadedRead.sense_str` sense allowance (while retaining the full unloaded sense stage after the wait), `{python} PlacementLoadedRead.backlogs_wcet_str` fit the declared bound, and `{python} PlacementLoadedRead.backlogs_deadline_str` fit the deadline once blocking and interference take their `{python} PlacementLoadedRead.b_plus_i_str`. With all traffic on one channel, at most `{python} PlacementLoadedRead.backlogs_wcet_1ch_str` backlogs fit within the declared bound. Every row still ends well inside the period, which is why the declared bound, not the period, is the test the placement must pass." fig-alt="Horizontal bar chart on a time axis from 0 to `{python} PlacementMachine.tick_us_str` microseconds with five rows. The top row is the unloaded tick: a `{python} PlacementLoadedRead.sense_us_str` microsecond unloaded sense stage and `{python} PlacementMachine.compute_after_sense_us_str` microseconds of constraint evaluation and write, ending at `{python} PlacementMachine.unloaded_us_str`. Below it, rows with `{python} PlacementLoadedRead.backlogs_sense_str`, `{python} PlacementLoadedRead.backlogs_wcet_str`, and `{python} PlacementLoadedRead.backlogs_deadline_str` queued backlogs add a hatched shared-memory wait on top of the `{python} PlacementMachine.unloaded_us_str` microsecond unloaded tick (retained unloaded sense plus DRAM snapshot read and `{python} PlacementMachine.compute_after_sense_us_str` microseconds of constraints and write) so the ticks end near `{python} PlacementLoadedRead.end_sense_us_str`, `{python} PlacementLoadedRead.end_wcet_us_str`, and `{python} PlacementLoadedRead.end_deadline_us_str` microseconds. The bottom row, with `{python} PlacementLoadedRead.backlogs_wcet_1ch_str` backlogs confined to one memory channel, ends near `{python} PlacementLoadedRead.end_wcet_1ch_us_str` microseconds. Vertical lines mark the end of the sense allowance at `{python} PlacementLoadedRead.sense_us_str`, the declared worst-case execution time at `{python} PlacementMachine.wcet_us_str`, the deadline at `{python} PlacementMachine.deadline_us_str`, and the next tick at `{python} PlacementMachine.tick_us_str` microseconds; a shaded band from `{python} PlacementMachine.exec_ceiling_us_str` to `{python} PlacementMachine.deadline_us_str` microseconds is reserved for blocking and interference."}
 
 ```{python}
 #| echo: false
@@ -863,15 +874,18 @@ class PlacementInterference:
     check(s_mshr > stretch_deadline and s_wb > 100 * stretch_wcet, "Measured slowdowns exceed the tick's absorbable stretch.")
     check(abs(f_mshr - 0.0426) < 5e-4 and abs(f_wb - 0.00285) < 5e-5, "Break-even stall shares: 4.3 and 0.28 percent.")
     check(abs(calc_partial_slowdown_stretch(f_mshr, s_mshr) - stretch_wcet) < 1e-9, "At the break-even share the tick lands exactly on the WCET.")
-    # margin_stall_share_breakeven_knee.svg fig-alt hand-types 21, 4.3 percent, 300 and 0.28 percent (guards above)
-    check(round(100 * f_mshr, 1) == 4.3, "Alt text puts the MSHR knee at 4.3 percent")
-    check(round(s_wb) == 300, "Alt text places the writeback point at 300×")
-    check(round(100 * f_wb, 2) == 0.28, "Alt text puts the writeback knee at 0.28 percent")
+    # margin_stall_share_breakeven_knee.svg draws both slowdown points and stall shares.
+    check(round(s_mshr) == 21, "Chart places the MSHR point at 21×")
+    check(round(100 * f_mshr, 1) == 4.3, "Chart puts the MSHR knee at 4.3 percent")
+    check(round(s_wb) == 300, "Chart places the writeback point at 300×")
+    check(round(100 * f_wb, 2) == 0.28, "Chart puts the writeback knee at 0.28 percent")
     check(
         abs(calc_partial_slowdown_stretch(f_mshr_deadline, s_mshr) - stretch_deadline) < 1e-9, "Prose uses the same MSHR multiplier at the deadline"
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    s_mshr_str = fmt(s_mshr, precision=0)
+    s_wb_str = fmt(s_wb, precision=0)
     stretch_wcet_str = fmt(stretch_wcet, precision=2)
     stretch_deadline_str = fmt(stretch_deadline, precision=2)
     s_mshr_mult_str = fmt_multiple(s_mshr, precision=0)
@@ -890,7 +904,7 @@ $$\CacheMissStallFraction \le \frac{\PermissionTickWcet/\UnloadedTickExecutionTi
 At the MSHR-class `{python} PlacementInterference.s_mshr_mult_str`, the declared bound falls once more than `{python} PlacementInterference.f_mshr_pct_str` of the tick is miss stall, and the deadline once more than `{python} PlacementInterference.f_mshr_deadline_pct_str` is. At the writeback-buffer attack's `{python} PlacementInterference.s_wb_mult_str`, the threshold is `{python} PlacementInterference.f_wb_pct_str`. A target profile must establish whether the miss-stall share of the unloaded tick exceeds those fractions; touching tables in shared memory alone does not establish its stall share. The mechanism that threatens the declared bound is therefore miss handling in the shared cache, amplified by bank queueing. The only placements that remove it are those whose tick runs from private memory, candidates (c) and (d) of @tbl-13-placement-candidates. On (a) and (b), the measured stall share on the target and a regulation mechanism that bounds $\InterferenceSlowdownFactor$ (@sec-placement-isolation-decisions) are what a qualification must supply.
 
 ::: {.column-margin}
-![](images/svg/margin_stall_share_breakeven_knee.svg){width="100%" fig-alt="Log-log plot of tolerable miss-stall share against interference slowdown. A red curve for the declared worst-case execution time falls from upper left to lower right, with red shading above it labeled bound refuted. Red dots mark a slowdown of 21 at 4.3 percent and a slowdown of 300 at 0.28 percent."}
+![](images/svg/margin_stall_share_breakeven_knee.svg){width="100%" fig-alt="Log-log plot of tolerable miss-stall share against interference slowdown. A red curve for the declared worst-case execution time falls from upper left to lower right, with red shading above it labeled bound refuted. Red dots mark a slowdown of `{python} PlacementInterference.s_mshr_str` at `{python} PlacementInterference.f_mshr_pct_str` and a slowdown of `{python} PlacementInterference.s_wb_str` at `{python} PlacementInterference.f_wb_pct_str`."}
 
 *At a `{python} PlacementInterference.s_mshr_mult_str` slowdown, `{python} PlacementInterference.f_mshr_pct_str` miss stall breaks the bound.*
 :::
@@ -945,7 +959,7 @@ class InductivePDNVoltageDroop:
     delay_expansion_pct = pdn.delay_expansion_percent  # calc_alpha_power_gate_delay_stretch
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # margin_coupling_timescale_ladder.svg fig-alt hand-types 2 nanoseconds
+    # margin_coupling_timescale_ladder.svg draws the current rise time.
     check(abs(t_rise.to(nanosecond).magnitude - 2.0) < 1e-9, "The illustrative current step rises in 2 ns.")
     check(10 <= delay_expansion_pct < 100, "Checkpoint describes a double-digit percentage increase")
 
@@ -1073,7 +1087,7 @@ A permission core can suffer execution delays long after a heavy proposal worklo
 import math
 from mlsysim import *
 from mlsysim.core.units import microsecond, millisecond, second, gigahertz, megahertz
-from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_frequency, fmt_percent, check
+from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_frequency, fmt_percent, check, fmt_magnitude
 
 class RejectedPlacementThrottle:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1119,7 +1133,9 @@ class RejectedPlacementThrottle:
     c_th = r.heat_capacity.to("J/K").magnitude  # J/K, lumped heat capacity of the first-order pole (tau = theta C)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(2 * f_throt == f_nom, "Throttling halves the nominal clock.")
     check(abs(n_cycles - 3.0e5) < 1e-6, "250 µs at 1.2 GHz is 3.0e5 cycles.")
+    # chk_placement_thermal_throttling_hysteresis.svg draws both execution durations.
     check(
         abs(t_exec.magnitude - 250.0) < 1e-9 and abs(t_exec_throt.magnitude - 500.0) < 1e-9,
         "Nominal 250 µs and throttled 500 µs.",
@@ -1128,27 +1144,32 @@ class RejectedPlacementThrottle:
         t_resp < deadline < t_resp_throt < tick, "The nominal response meets the deadline; the throttled response misses it inside the 1 ms period."
     )
     check(
-        abs(slack.magnitude - 60.0) < 1e-9 and abs(overrun.magnitude - 190.0) < 1e-9,
-        "Nominal 340 µs leaves 60 µs; throttled 590 µs overruns by 190 µs.",
-    )
-    check(
         abs(t_resp_throt_scaled.magnitude - 680.0) < 1e-9,
         "Scaling CPU-bound blocking and interference with the halved clock pushes throttled response to 680 µs.",
     )
     check(t_exec_throt > wcet, "The throttled tick exceeds the declared WCET, the falsification threshold.")
     check(abs(overrun_ratio - 0.475) < 1e-9, "The throttled response overruns the 400 µs deadline by 47.5%.")
+    # chk_placement_thermal_throttling_hysteresis.svg draws the baseline, trip, recovery time, and exposed ticks.
     check(abs(t_target - 53.0) < 1e-9, "Baseline equilibrium 45 °C + 4.0 W x 2.0 K/W = 53 °C.")
     check(abs(t_steady_load - 97.0) < 1e-9 and t_steady_load > t_start, "26 W x 2.0 K/W = 52 K over 45 °C is 97 °C, above the 95 °C trip.")
+    # margin_coupling_timescale_ladder.svg draws the cooldown from the trip.
     check(abs(t_recov.magnitude - 2.18) < 5e-3, "Recovery from 95 to 85 °C takes about 2.18 s.")
     check(n_cycles > mcu_cycles, "The shared-die cluster, without TCM, spends more cycles per tick than the discrete MCU's unloaded 54,000.")
     check(ticks_exposed == 2175, "The cooldown at the trip spans 2,175 whole tick periods.")
     check(abs(t_recov_loaded.magnitude - 2.55) < 5e-3, "Recovery from the loaded 97 °C to 85 °C takes about 2.55 s.")
     check(ticks_exposed_loaded == 2547, "The cooldown from the loaded steady state spans 2,547 whole tick periods.")
     check(abs(c_th - 4.0) < 1e-9, "8 s / 2 K/W implies a 4 J/K lumped heat capacity.")
-    # margin_coupling_timescale_ladder.svg fig-alt hand-types 2.18 seconds (t_recov guard above)
     check(abs(t_trip.magnitude - 8.0 * math.log(22.0)) < 1e-9, "From 53 °C toward 97 °C, the junction reaches 95 °C after 8 ln 22 = 24.7 s.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    t_recov_s_value_str = fmt_magnitude(t_recov, unit=second, precision=2)
+    f_nom_ghz_str = fmt(f_nom.to("GHz").magnitude, precision=1)
+    f_throt_mhz_str = fmt_int(f_throt, unit="MHz")
+    t_resp_us_str = fmt_int(t_resp, unit=microsecond)
+    slack_us_str = fmt_int(slack, unit=microsecond)
+    t_exec_throt_us_str = fmt_int(t_exec_throt, unit=microsecond)
+    t_resp_throt_us_str = fmt_int(t_resp_throt, unit=microsecond)
+    overrun_us_str = fmt_int(overrun, unit=microsecond)
     tick_str = fmt_latency(tick, unit=millisecond, precision=0)
     wcet_str = fmt_latency(wcet, unit=microsecond, precision=0)
     deadline_str = fmt_latency(deadline, unit=microsecond, precision=0)
@@ -1217,7 +1238,7 @@ where $\ThrottleOnsetJunctionTemperature$ is the initial junction temperature wh
 
 The two timescales meet in one picture: a cooling curve measured in seconds holds the clock at `{python} RejectedPlacementThrottle.f_throt_str`, and each tick executing the assumed worst-case cycle count ends at least `{python} RejectedPlacementThrottle.overrun_str` past the deadline (@fig-13-thermal-hysteresis). The scenario is also optimistic. Over a full shift, heat accumulating in the chassis raises the baseline $\QuiescentJunctionTemperature$, which flattens the cooling gradient and lengthens recovery, and higher-order thermal poles in the enclosure can stretch the hysteresis by minutes. A shared-die placement would need a separately timed hardware fallback to stay safe across every exposed tick.
 
-::: {#fig-13-thermal-hysteresis data-explore="original-v4-13-thermal-hysteresis" data-explore-key="vol4:fig-13-thermal-hysteresis" fig-env="figure" fig-pos="t" fig-cap="**A cooldown that outlasts the load**: Top, the junction relaxes from the `{python} RejectedPlacementThrottle.t_start_str`$\\,^{\circ}\text{C}$ trip threshold toward its `{python} RejectedPlacementThrottle.t_target_str`$\\,^{\circ}\text{C}$ baseline along @eq-placement-cooling-recovery, falling fastest at the moment the load stops and flattening afterward; the clock stays halved until the curve crosses `{python} RejectedPlacementThrottle.t_clear_str`$\\,^{\circ}\text{C}$ at `{python} RejectedPlacementThrottle.t_recov_str`. Bottom, one tick drawn to scale with blocking and interference held at their nominal `{python} RejectedPlacementThrottle.b_plus_i_str` (a lower bound on the throttled response): a tick executing the stipulated worst-case number of cycles meets the deadline at `{python} RejectedPlacementThrottle.f_nom_str` and overruns it by `{python} RejectedPlacementThrottle.overrun_str` at `{python} RejectedPlacementThrottle.f_throt_str`. The cooldown spans `{python} RejectedPlacementThrottle.ticks_exposed_str` whole tick periods. The example assumes the same worst-case cycle count throughout. The scenario is stipulated, not measured." fig-alt="Two stacked panels. Top: junction temperature versus time in seconds, an exponential cooling curve starting at 95 degrees Celsius at time zero, steepest at the start and flattening toward a 53 degree baseline, with dashed horizontal lines at 95 and 85 degrees; the interval until the curve crosses 85 degrees at 2.18 seconds is shaded and labeled 600 megahertz. Bottom: a horizontal time axis from 0 to 1,000 microseconds with two bars, each an execution segment followed by a hatched 90 microsecond block for blocking and interference. The nominal bar at 1.2 gigahertz executes for 250 microseconds and ends at 340, 60 microseconds before a vertical deadline line at 400; the throttled bar at 600 megahertz executes for 500 microseconds and ends at 590, its last 190 microseconds past the deadline."}
+::: {#fig-13-thermal-hysteresis data-explore="original-v4-13-thermal-hysteresis" data-explore-key="vol4:fig-13-thermal-hysteresis" fig-env="figure" fig-pos="t" fig-cap="**A cooldown that outlasts the load**: Top, the junction relaxes from the `{python} RejectedPlacementThrottle.t_start_str`$\\,^{\circ}\text{C}$ trip threshold toward its `{python} RejectedPlacementThrottle.t_target_str`$\\,^{\circ}\text{C}$ baseline along @eq-placement-cooling-recovery, falling fastest at the moment the load stops and flattening afterward; the clock stays halved until the curve crosses `{python} RejectedPlacementThrottle.t_clear_str`$\\,^{\circ}\text{C}$ at `{python} RejectedPlacementThrottle.t_recov_str`. Bottom, one tick drawn to scale with blocking and interference held at their nominal `{python} RejectedPlacementThrottle.b_plus_i_str` (a lower bound on the throttled response): a tick executing the stipulated worst-case number of cycles meets the deadline at `{python} RejectedPlacementThrottle.f_nom_str` and overruns it by `{python} RejectedPlacementThrottle.overrun_str` at `{python} RejectedPlacementThrottle.f_throt_str`. The cooldown spans `{python} RejectedPlacementThrottle.ticks_exposed_str` whole tick periods. The example assumes the same worst-case cycle count throughout. The scenario is stipulated, not measured." fig-alt="Two stacked panels. Top: junction temperature versus time in seconds, an exponential cooling curve starting at `{python} RejectedPlacementThrottle.t_start_str` degrees Celsius at time zero, steepest at the start and flattening toward a `{python} RejectedPlacementThrottle.t_target_str` degree baseline, with dashed horizontal lines at `{python} RejectedPlacementThrottle.t_start_str` and `{python} RejectedPlacementThrottle.t_clear_str` degrees; the interval until the curve crosses `{python} RejectedPlacementThrottle.t_clear_str` degrees at `{python} RejectedPlacementThrottle.t_recov_s_value_str` seconds is shaded and labeled `{python} RejectedPlacementThrottle.f_throt_mhz_str` megahertz. Bottom: a horizontal time axis from 0 to `{python} PlacementMachine.tick_us_str` microseconds with two bars, each an execution segment followed by a hatched `{python} PlacementMachine.b_plus_i_us_str` microsecond block for blocking and interference. The nominal bar at `{python} RejectedPlacementThrottle.f_nom_ghz_str` gigahertz executes for `{python} PlacementMachine.wcet_us_str` microseconds and ends at `{python} RejectedPlacementThrottle.t_resp_us_str`, `{python} RejectedPlacementThrottle.slack_us_str` microseconds before a vertical deadline line at `{python} PlacementMachine.deadline_us_str`; the throttled bar at `{python} RejectedPlacementThrottle.f_throt_mhz_str` megahertz executes for `{python} RejectedPlacementThrottle.t_exec_throt_us_str` microseconds and ends at `{python} RejectedPlacementThrottle.t_resp_throt_us_str`, its last `{python} RejectedPlacementThrottle.overrun_us_str` microseconds past the deadline."}
 
 ```{python}
 #| echo: false
@@ -1339,7 +1360,7 @@ Heat completes the set of couplings, and placing it beside the other two shows h
 5. **$10^2\text{--}10^4\,\text{s}$ (Minutes to hours)**: Structural chassis thermal mass and battery Joule heating accumulate heat, shifting bay ambient temperature $\AmbientTemperature$ upward and eroding cooling headroom across a multi-hour shift.
 
 ::: {.column-margin}
-![](images/svg/margin_coupling_timescale_ladder.svg){width="100%" fig-alt="Log-scale ladder of five gray bars, longest at top: thermal recovery 2.18 seconds, permission tick 1 millisecond, DRAM backlog wait 1.88 microseconds, bank conflict 37.5 nanoseconds, and droop rise 2 nanoseconds."}
+![](images/svg/margin_coupling_timescale_ladder.svg){width="100%" fig-alt="Log-scale ladder of five gray bars, longest at top: thermal recovery `{python} RejectedPlacementThrottle.t_recov_s_value_str` seconds, permission tick `{python} PlacementMachine.tick_ms_str` millisecond, DRAM backlog wait `{python} PlacementLoadedRead.queue_us_str` microseconds, bank conflict `{python} PlacementDramTiming.t_conflict_str` nanoseconds, and droop rise `{python} InductivePDNVoltageDroop.t_rise_str` nanoseconds."}
 
 *Coupling on one chassis spans nanoseconds to seconds.*
 :::
@@ -1485,7 +1506,7 @@ That board-level serial hop and split validation pipeline age sensor observation
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import Q_, millisecond, millimeter, meter, second, byte, megahertz
-from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_length, check
+from mlsysim.fmt import fmt, fmt_int, fmt_latency, fmt_length, check, fmt_magnitude
 
 class PlacementTransport:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1517,8 +1538,10 @@ class PlacementTransport:
     t_post_adm = (tau_delay - AISLE.perception_age).to(millisecond)
     t_replace = AISLE.t_capture_to_admission.to(millisecond)  # rows 1 + 2 of @tbl-04-event-timing
     t_capture_onset = AISLE.t_capture_to_brake_onset.to(millisecond)  # rows 1 + 2 + 3
+    other = t_deser + t_activate + tick
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # margin_dispatch_admission_budget_envelope.svg draws the link time.
     check(abs(t_link.magnitude - 1.31072) < 1e-9, "4 KiB x 8 bits at 25 MHz is 1.31 ms.")
     check(abs(delta_da.magnitude - 63.31072) < 1e-6, "Allocation 40 + 1.31 + 2 + 18 + 1 + 1 = 63.31 ms.")
     check(
@@ -1526,23 +1549,27 @@ class PlacementTransport:
         "The displayed stages sum to the registry allocation.",
     )
     check(abs(spare.magnitude - 131.0075) < 5e-3, "Canon: spare at 1.3 m/s is 131.01 mm.")
+    # margin_dispatch_admission_budget_envelope.svg draws the admission ceiling.
     check(abs(t_ceiling.magnitude - 100.77) < 0.01, "Spare / v = 100.8 ms, the budget's unallocated allowance.")
     check(delta_da < t_ceiling and delta_da_slow > t_ceiling, "The allocation fits; one more inference's worth of delay does not.")
     check(t_link < 0.05 * delta_da, "The link is a small share of the interval; inference and validation dominate.")
-    # margin_dispatch_admission_budget_envelope.svg fig-alt hand-types 40, 1.31, 18, 4, 37.5 and 100.8 milliseconds
+    # margin_dispatch_admission_budget_envelope.svg draws the ceiling and segment durations.
     check(abs(t_infer.to(millisecond).magnitude - 40.0) < 1e-9, "Canon: 40 ms P99 chunk inference.")
     check(abs(t_age.magnitude - 51.6) < 1e-9 and abs(t_post_adm.magnitude - 82.0) < 1e-9, "Observation age 51.6 ms; post-admission path 82 ms.")
     check(abs((AISLE.perception_age + delta_da - t_replace).to(millisecond).magnitude) < 1e-9, "L = t_age + Delta_da.")
     check(abs((tau_delay + delta_da - t_capture_onset).to(millisecond).magnitude) < 1e-9, "Capture to onset = tau_delay + Delta_da.")
-    check(round(t_validate.to(millisecond).magnitude) == 18, "Alt text allocates 18 ms to validation")
-    check(
-        abs((t_deser + t_activate + tick).to(millisecond).magnitude - 4.0) < 1e-9,
-        "SVG and alt text combine deserialization, activation, and tick wait into 4 ms",
-    )
-    check(round(reserve_t.to(millisecond).magnitude, 1) == 37.5, "Alt text leaves 37.5 ms after dispatch")
+    check(round(t_validate.to(millisecond).magnitude) == 18, "Chart allocates 18 ms to validation")
+    check(abs(other.to(millisecond).magnitude - 4.0) < 1e-9, "The dispatch chart groups the remaining stages.")
+    check(round(reserve_t.to(millisecond).magnitude, 1) == 37.5, "Chart leaves 37.5 ms after dispatch")
     check(reserve_d > 0 * millimeter, "Prose requires clearance remaining after dispatch")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    t_ceiling_ms_value_str = fmt_magnitude(t_ceiling, unit=millisecond, precision=1)
+    t_infer_ms_value_str = fmt_magnitude(t_infer, unit=millisecond, precision=0)
+    t_link_ms_value_str = fmt_magnitude(t_link, unit=millisecond, precision=2)
+    t_validate_ms_value_str = fmt_magnitude(t_validate, unit=millisecond, precision=0)
+    other_ms_value_str = fmt_magnitude(other, unit=millisecond, precision=0)
+    reserve_t_ms_value_str = fmt_magnitude(reserve_t, unit=millisecond, precision=1)
     chunk_bytes_str = fmt_int(chunk_bytes)
     link_clock_str = fmt(link_clock.to(megahertz).magnitude, precision=0)
     t_link_str = fmt_latency(t_link, unit=millisecond, precision=2)
@@ -1587,7 +1614,7 @@ The validation allowance covers both the host geometry check and the MCU's bound
 With $\DispatchAdmissionInterval$ formally allocated, the event timing table (@tbl-04-event-timing) contains no undefined intervals. Total plan replacement latency from sensor capture to chunk admission (@eq-plan-replacement-latency) is `{python} PlacementTransport.t_replace_str` (`{python} PlacementTransport.t_age_str` observation age plus `{python} PlacementTransport.delta_da_str` dispatch-to-admission), while total elapsed time from capture to emergency brake onset in the event of an unresponsive proposer is `{python} PlacementTransport.t_capture_onset_str` (adding the `{python} PlacementTransport.t_post_adm_str` lease, tick, bus, and brake-onset path). Both figures represent budget allocations that the loaded stress-testing campaign in @sec-placement-testing-separation must validate using physical hardware trace timestamps.
 
 ::: {.column-margin}
-![](images/svg/margin_dispatch_admission_budget_envelope.svg){width="100%" fig-alt="One horizontal stacked bar drawn to scale against a red ceiling line at 100.8 milliseconds. From the left: inference 40 milliseconds in orange, the board link 1.31 milliseconds as a thin violet sliver, validation 18 milliseconds in dark gray, and a short light gray segment of 4 milliseconds labeled other for deserialization, activation, and tick wait. A dotted box fills the remaining 37.5 milliseconds up to the ceiling, labeled reserve."}
+![](images/svg/margin_dispatch_admission_budget_envelope.svg){width="100%" fig-alt="One horizontal stacked bar drawn to scale against a red ceiling line at `{python} PlacementTransport.t_ceiling_ms_value_str` milliseconds. From the left: inference `{python} PlacementTransport.t_infer_ms_value_str` milliseconds in orange, the board link `{python} PlacementTransport.t_link_ms_value_str` milliseconds as a thin violet sliver, validation `{python} PlacementTransport.t_validate_ms_value_str` milliseconds in dark gray, and a short light gray segment of `{python} PlacementTransport.other_ms_value_str` milliseconds labeled other for deserialization, activation, and tick wait. A dotted box fills the remaining `{python} PlacementTransport.reserve_t_ms_value_str` milliseconds up to the ceiling, labeled reserve."}
 
 *The board link costs `{python} PlacementTransport.t_link_str` of a `{python} PlacementTransport.delta_da_str` allocation under a `{python} PlacementTransport.t_ceiling_str` ceiling.*
 :::
@@ -1614,12 +1641,10 @@ These remediation pathways determine which computing resources engineers must st
 # │
 # │ Goal: Apply the offload admissibility rule to a published remote
 # │       vision-language-action deployment and to a published fog offload.
-# │ Show: the renewal window is the 60 ms lease less the 5 ms jitter allowance,
-# │       55 ms. RT-2's 5B model at about 5 Hz delivers one result every 200 ms
-# │       (3.6x the renewal window); the 55B model at 1-3 Hz one every 333.3 ms
-# │       at best. The paper reports rates, not latencies, so the admission
-# │       ceiling is not compared. FogROS2 grasp planning, 14 s locally and
-# │       1.2 s offloaded, lives on the task scale.
+# │ Show: Subtract renewal jitter from the lease and compare the window
+# │       with each RT-2 model's fastest result interval. Published rates
+# │       do not establish admission latency. FogROS2 compares local and
+# │       offloaded grasp planning on the task scale.
 # │ How: lease and jitter from PlacementMachine; ceiling from
 # │      PlacementTransport; remote rates and planning times are published
 # │      measurements (cited literature, Brohan et al. 2023, Sec. 3.3;
@@ -1638,10 +1663,10 @@ class PlacementOffload:
     rt2_small_params_b = 5  # @brohan2023rt2, small variant, billions of parameters
     f_rt2_5b = (
         5.0 * hertz  # Brohan, A. et al. (2023), RT-2: Vision-Language-Action Models Trans...
-    )  # category: measured (Brohan et al. 2023, Sec. 3.3: 5B model "around 5 Hz", cloud TPU over the network)
+    )  # category: measured (Brohan et al. 2023, Sec. 3.3: smaller model, approximate rate, cloud TPU over the network)
     f_rt2_55b_max = (
         3.0 * hertz  # Brohan, A. et al. (2023), RT-2: Vision-Language-Action Models Trans...
-    )  # category: measured (Brohan et al. 2023, Sec. 3.3: 55B model 1-3 Hz; upper end)
+    )  # category: measured (Brohan et al. 2023, Sec. 3.3: larger model, upper end of the reported range)
     t_grasp_local = (
         14.0 * second  # Ichnowski, J. et al. (2023), FogROS2: An Adaptive Platform for Clou...
     )  # category: measured (Ichnowski et al. 2023, abstract: grasp planning 14 s)
@@ -1659,10 +1684,6 @@ class PlacementOffload:
     check(abs(w_renew.magnitude - 55.0) < 1e-9, "Renewal window: 60 ms lease less 5 ms jitter = 55 ms.")
     check(abs(t_step_5b.magnitude - 200.0) < 1e-9, "5 Hz is 200 ms per step.")
     check(t_step_5b > w_renew, "The fastest published remote result interval exceeds the renewal window.")
-    check(abs(ratio_renew - 200 / 55) < 1e-9, "3.6x the renewal window.")
-    check(rt2_large_params_b == 55, "Prose names the 55B variant")
-    check(rt2_small_params_b == 5, "Prose names the 5B variant")
-    check(f_rt2_55b_max == 3 * hertz, "Prose derives the large model interval from a 3 Hz maximum")
     check(t_step_55b > w_renew, "Large model also misses renewal at its fastest rate")
     check(t_grasp_fog < t_grasp_local, "Prose says fog planning is faster than local planning")
 

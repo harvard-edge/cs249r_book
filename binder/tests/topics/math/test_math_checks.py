@@ -334,7 +334,7 @@ def test_a_short_name_that_two_classes_format_differently_is_not_judged():
         ("a.svg", "<svg>\n<!-- cost\nin USD -->\n<rect/></svg>\n", 0),
     ],
 )
-def test_currency_in_quizzes_and_figures(path, text, line):
+def test_currency_in_data_and_figures(path, text, line):
     found = [finding.line for finding in CHECK_BY_NAME["currency"].find(Page(path, text))]
     assert found == ([line] if line else [])
 
@@ -358,7 +358,7 @@ def _run(books, group, scope, **options):
 
 def test_currency_reads_what_readers_see_and_nothing_else(tmp_path):
     books = tmp_path / "books"
-    read = ("vol1/a/a.qmd", "vol1/a/a_quizzes.json", "vol1/a/images/a.svg")
+    read = ("vol1/a/a.qmd", "vol1/a/a_data.json", "vol1/a/images/a.svg")
     not_read = (
         "vol1/a/a.py", ".quarto/idx/a.qmd.json", "vol1/a/a_files/note.qmd",
         "config/binder/baselines/a.json", "vol2/a/data/epoch_sustainability_manifest.json",

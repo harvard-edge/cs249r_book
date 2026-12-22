@@ -9,7 +9,8 @@ GB value beside it (80 GiB = 85.9 GB); all other sizes are decimal (GB = 10^9 by
 import math
 from pathlib import Path
 
-from mlsysim import Hardware
+from mlsysim import BYTES_INT4, BYTES_INT8, Hardware
+from mlsysim.fmt import check, fmt_int
 from mlsysim.engine.scenarios import Scenarios
 
 
@@ -48,7 +49,7 @@ def numbers() -> dict:
              headdim=c(r.head_dim), fpbytes=f"{bytes_fp16:.0f}", weightsgb=f"{weights_gb:.1f}",
              reservegb=f"{reserve_gb:.0f}", pertoken=c(per_token), pertokenmb=f"{per_token / 1e6:.2f}",
              context=c(context), contextk=f"{context / 1024:.0f}", perrequest=f"{per_req_gb:.1f}",
-             budget=f"{budget_gb:.1f}", maxbatch=c(batch), sparegb=f"{spare_gb:.1f}",
+             budget=f"{budget_gb:.1f}", maxbatch=c(batch), dividers=fmt_int(batch - 1), sparegb=f"{spare_gb:.1f}",
              kvtotalgb=f"{batch * per_req_gb:.1f}")
     # Stacked-bar device: node HBM to scale, 230 pt for the whole node.
     sc_pt = 230 / node_gb
@@ -56,8 +57,9 @@ def numbers() -> dict:
              barkv=f"{batch * per_req_gb * sc_pt:.1f}", barone=f"{per_req_gb * sc_pt:.2f}")
 
     # ---- Your turn: INT8 KV cache (1 byte) vs INT4 weights (0.5 byte per parameter), same node and reserve.
-    int8 = 1.0
-    int4 = 0.5
+    int8 = BYTES_INT8.to("byte").magnitude
+    int4 = BYTES_INT4.to("byte").magnitude
+    check(int8 == 1 and int4 == 0.5, "INT8 uses one byte and INT4 half a byte")
     per_req8 = context * per_token * int8 / bytes_fp16 / 1e9
     batch8 = math.floor(budget_gb / per_req8)
     w4 = params_b * int4

@@ -67,12 +67,9 @@ def symbols_to_replace(
 
 
 def declared_symbols(page: Page, volume: Sequence[Page]) -> Optional[set[str]]:
-    """Return the macros a page may use, or None if it may use all of them.
-
-    Quizzes define their own symbols, and the notation page defines the volume's.
-    """
+    """Return the macros a page may use, or None on the notation page, which may use all."""
     notation = next((other for other in volume if other.path.endswith(NOTATION_PAGE)), None)
-    if notation is None or page.path == notation.path or page.path.endswith(".json"):
+    if notation is None or page.path == notation.path:
         return None
     return set(table_symbols(notation)) | local_symbols(page)[1]
 
@@ -85,6 +82,5 @@ CHECK = Check(
     find_in_volume=find_in_volume,
     note="every symbol in math is a registered macro the chapter may use",
     guide=GUIDE,
-    suffix=(".qmd", "_quizzes.json"),
     skip=("/_build/", "/shared/"),
 )

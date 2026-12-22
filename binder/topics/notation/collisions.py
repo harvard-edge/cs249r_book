@@ -20,16 +20,12 @@ from binder.topics.notation.symbols import GUIDE, registry
 def find(page: Page) -> Iterator[Finding]:
     """Report each set of macros that a section shows as the same letter."""
     known = registry()
-    is_quiz = page.path.endswith(".json")
     # Each derivation in an appendix keeps the notation of the chapter it serves.
     level = 3 if "/backmatter/appendix_" in "/" + page.path else 2
-    headings = [] if is_quiz else sections(page, level)
+    headings = sections(page, level)
     lines: dict[tuple[str, str], dict[str, int]] = defaultdict(dict)
     for math in page_math(page):
-        if is_quiz:
-            section = "/".join(math.section.split("/")[:2])
-        else:
-            section = headings[math.line - 1]
+        section = headings[math.line - 1]
         for name in re.findall(r"\\([A-Za-z]+)", math.text):
             if name in known:
                 macro = known.canonical(name)
@@ -60,6 +56,5 @@ CHECK = Check(
     find=find,
     note="one letter has one meaning in each section",
     guide=GUIDE,
-    suffix=(".qmd", "_quizzes.json"),
     skip=("/_build/", "/shared/", f"/{NOTATION_PAGE}", "/glossary/glossary.qmd"),
 )

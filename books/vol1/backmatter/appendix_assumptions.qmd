@@ -710,9 +710,65 @@ Tensor Core format support widened with each NVIDIA generation from Volta throug
 
 ### Advertised peak throughput across generations {#sec-appdx-assumptions-advertised-peak-a7c5}
 
-Advertised single-chip GPU throughput rose by more than four orders of magnitude across the generations plotted in @fig-ai-performance, which combine architectural scaling with lower numerical precisions and structured sparsity [@nvidia2017gpu; @NVIDIA2020; @choquette2023; @nvidia2024blackwell; @nvidia2026hgx]. Because the points mix precision formats, combine FLOP/s with INT8 operations per second, and assume structured sparsity for the A100, H100, B200, and Rubin, they do not measure one consistent quantity. Instead, the curve compares each generation's most prominent advertised path rather than same-precision application performance. @Tbl-appdx-assumptions-accelerator-matrix gives the dense, precision-specific peaks, bandwidths, and power limits for the V100 through B200 generations that recur in the book.
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ADVERTISED GPU PEAKS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-ai-performance and its introduction.
+# │ Goal: Compare the advertised peaks across generations.
+# │ Show: Release years, peak rates, and the rise from K20X to H100 and Rubin.
+# │ How: Use the same vendor series as the plot.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import load_series
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_word
 
-::: {#fig-ai-performance fig-env="figure" fig-pos="htb" fig-cap="**Advertised GPU Peak Capability Across Generations**: Single-package vendor-advertised peaks plotted on a logarithmic axis from Tesla K20X (2012) through Rubin (2026). The precision label at each point matters because the curve combines architectural scaling with narrower numerical formats and 2:4 structured sparsity rather than measuring iso-precision throughput. The series follows @dally2023 using official datasheet ceilings [@nvidia2017gpu; @NVIDIA2020; @choquette2023; @nvidia2024blackwell; @nvidia2026hgx]." fig-alt="Line graph of advertised NVIDIA GPU peak capability from 2012 to 2026 on a logarithmic axis from 1 to 100,000. Eight labeled points rise from K20X in 2012 at 3.95 TFLOP/s FP32 and M40 in 2015 at 6.8 TFLOP/s FP32 through P40 in 2016 at 47 TOPS INT8, V100 in 2017 at 125 TFLOP/s FP16, A100 in 2020 at 1,248 TOPS INT8 sparse, H100 in 2022 at 3,958 TFLOP/s FP8 sparse (marked as roughly 1,000 times K20X over ten years), B200 in 2024 at 9,000 TFLOP/s FP8 sparse, and Rubin in 2026 at 50,000 TFLOP/s NVFP4 sparse."}
+class AdvertisedPeaks:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    rows = load_series("vol1/backmatter/data/nvidia_advertised_ai_peaks.csv").entries
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    by_gpu = {r["gpu"]: r for r in rows}
+    years = {r["gpu"]: int(r["year"]) for r in rows}
+    peaks = {r["gpu"]: float(r["advertised_peak"]) for r in rows}
+    elapsed = years["H100"] - years["K20X"]
+    gain = peaks["H100"] / peaks["K20X"]
+    rounded_gain = round(gain, -2)
+    decades = math.log10(peaks["Rubin"] / peaks["K20X"])
+    orders = math.floor(decades)
+    point_count = len(by_gpu)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(decades > orders >= 4, "Advertised throughput more than spans the stated orders of magnitude")
+    check(elapsed > 0 and math.isclose(gain, rounded_gain, rel_tol=0.05), "The rounded gain must approximate the increase over the plotted interval")
+    check(list(peaks.values()) == sorted(peaks.values()), "The labeled points rise across generations")
+    for model in ("V100", "A100", "H100", "B200"):
+        check(getattr(Hardware.Cloud, model).release_year == years[model], "The plotted release year must match the accelerator table")
+    check(peaks["V100"] == Hardware.Cloud.V100.compute.peak_flops.to("TFLOPs/s").magnitude, "V100 uses its dense FP16 peak")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    orders_word_str = fmt_word(orders)
+    elapsed_word_str = fmt_word(elapsed)
+    gain_str = fmt_int(rounded_gain)
+    point_count_str = MarkdownStr(fmt_word(point_count).capitalize())
+    k20x_year_str = fmt_int(years["K20X"], commas=False)
+    k20x_peak_str = fmt(peaks["K20X"], precision=2)
+    m40_year_str = fmt_int(years["M40"], commas=False)
+    m40_peak_str = fmt(peaks["M40"], precision=1)
+    p40_year_str = fmt_int(years["P40"], commas=False)
+    p40_peak_str = fmt_int(peaks["P40"])
+    v100_peak_str = fmt_int(peaks["V100"])
+    a100_peak_str = fmt_int(peaks["A100"])
+    h100_peak_str = fmt_int(peaks["H100"])
+    b200_peak_str = fmt_int(peaks["B200"])
+    rubin_year_str = fmt_int(years["Rubin"], commas=False)
+    rubin_peak_str = fmt_int(peaks["Rubin"])
+```
+
+Advertised single-chip GPU throughput rose by more than `{python} AdvertisedPeaks.orders_word_str` orders of magnitude across the generations plotted in @fig-ai-performance, which combine architectural scaling with lower numerical precisions and structured sparsity [@nvidia2017gpu; @NVIDIA2020; @choquette2023; @nvidia2024blackwell; @nvidia2026hgx]. Because the points mix precision formats, combine FLOP/s with INT8 operations per second, and assume structured sparsity for the A100, H100, B200, and Rubin, they do not measure one consistent quantity. Instead, the curve compares each generation's most prominent advertised path rather than same-precision application performance. @Tbl-appdx-assumptions-accelerator-matrix gives the dense, precision-specific peaks, bandwidths, and power limits for the V100 through B200 generations that recur in the book.
+
+::: {#fig-ai-performance fig-env="figure" fig-pos="htb" fig-cap="**Advertised GPU Peak Capability Across Generations**: Single-package vendor-advertised peaks plotted on a logarithmic axis from Tesla K20X (`{python} AdvertisedPeaks.k20x_year_str`) through Rubin (`{python} AdvertisedPeaks.rubin_year_str`). The precision label at each point matters because the curve combines architectural scaling with narrower numerical formats and 2:4 structured sparsity rather than measuring iso-precision throughput. The series follows @dally2023 using official datasheet ceilings [@nvidia2017gpu; @NVIDIA2020; @choquette2023; @nvidia2024blackwell; @nvidia2026hgx]." fig-alt="Line graph of advertised NVIDIA GPU peak capability from `{python} AdvertisedPeaks.k20x_year_str` to `{python} AdvertisedPeaks.rubin_year_str` on a logarithmic axis from 1 to 100,000. `{python} AdvertisedPeaks.point_count_str` labeled points rise from K20X in `{python} AdvertisedPeaks.k20x_year_str` at `{python} AdvertisedPeaks.k20x_peak_str` TFLOP/s FP32 and M40 in `{python} AdvertisedPeaks.m40_year_str` at `{python} AdvertisedPeaks.m40_peak_str` TFLOP/s FP32 through P40 in `{python} AdvertisedPeaks.p40_year_str` at `{python} AdvertisedPeaks.p40_peak_str` TOPS INT8, V100 in `{python} AcceleratorMatrix.v100_year_str` at `{python} AdvertisedPeaks.v100_peak_str` TFLOP/s FP16, A100 in `{python} AcceleratorMatrix.a100_year_str` at `{python} AdvertisedPeaks.a100_peak_str` TOPS INT8 sparse, H100 in `{python} AcceleratorMatrix.h100_year_str` at `{python} AdvertisedPeaks.h100_peak_str` TFLOP/s FP8 sparse (marked as roughly `{python} AdvertisedPeaks.gain_str` times K20X over `{python} AdvertisedPeaks.elapsed_word_str` years), B200 in `{python} AcceleratorMatrix.b200_year_str` at `{python} AdvertisedPeaks.b200_peak_str` TFLOP/s FP8 sparse, and Rubin in `{python} AdvertisedPeaks.rubin_year_str` at `{python} AdvertisedPeaks.rubin_peak_str` TFLOP/s NVFP4 sparse."}
 
 ```{python}
 #| echo: false
@@ -722,24 +778,22 @@ Advertised single-chip GPU throughput rose by more than four orders of magnitude
 # │ Context: @fig-ai-performance — Single-chip advertised AI peak trajectory
 # │
 # │ Goal: Plot vendor-advertised headline peak throughput from K20X to Rubin.
-# │ Show: How narrower numerical formats + 2:4 sparsity drove ~1,000x in 10 yrs.
+# │ Show: How narrower numerical formats + 2:4 sparsity increased advertised peaks.
 # │ How: Load vol1/backmatter/data/nvidia_advertised_ai_peaks.csv; log y-axis.
 # │ Provenance: Measured (vendor-advertised single-package datasheet ceilings in
 # │   vol1/backmatter/data/nvidia_advertised_ai_peaks.csv citing @dally2023,
 # │   @nvidia2017gpu, @NVIDIA2020, @choquette2023, and @nvidia2024blackwell;
-# │   10-year K20X-to-H100 ratio computed in code).
+# │   K20X-to-H100 ratio computed in code).
 # └─────────────────────────────────────────────────────────────────────────────
 import numpy as np
 from matplotlib.ticker import FuncFormatter
 from binder.tools.figures import style as book_style
-from mlsysim import load_series
 
 fig, ax, COLORS, plt = book_style.setup_plot(figsize=(5.8, 3.5))
 
-_rows = load_series("vol1/backmatter/data/nvidia_advertised_ai_peaks.csv").entries
+_rows = AdvertisedPeaks.rows
 _years = np.array([int(r["year"]) for r in _rows])
 _peaks = np.array([float(r["advertised_peak"]) for r in _rows])
-_by_gpu = {r["gpu"]: r for r in _rows}
 
 ax.plot(
     _years,
@@ -754,16 +808,17 @@ ax.plot(
     zorder=4,
 )
 
-# 10-year 1,000x reference bracket (K20X 2012 -> H100 2022)
-_y_k20x = float(_by_gpu["K20X"]["advertised_peak"])
-_y_h100 = float(_by_gpu["H100"]["advertised_peak"])
-_ratio_10yr = round(_y_h100 / _y_k20x, -2)
-ax.plot([2012, 2022], [_y_k20x, _y_k20x], color=COLORS["secondary"], ls=":", lw=1.0, zorder=2)
-ax.plot([2022, 2022], [_y_k20x, _y_h100], color=COLORS["RedLine"], ls="--", lw=1.2, zorder=2)
+# K20X-to-H100 reference bracket
+_y_k20x = AdvertisedPeaks.peaks["K20X"]
+_y_h100 = AdvertisedPeaks.peaks["H100"]
+_start = AdvertisedPeaks.years["K20X"]
+_end = AdvertisedPeaks.years["H100"]
+ax.plot([_start, _end], [_y_k20x, _y_k20x], color=COLORS["secondary"], ls=":", lw=1.0, zorder=2)
+ax.plot([_end, _end], [_y_k20x, _y_h100], color=COLORS["RedLine"], ls="--", lw=1.2, zorder=2)
 ax.text(
-    2022.18,
+    _end + 0.18,
     np.sqrt(_y_k20x * _y_h100),
-    f"~{int(_ratio_10yr):,}×\n(2012–2022)",
+    f"~{AdvertisedPeaks.gain_str}×\n({_start}–{_end})",
     fontsize=9,
     color=COLORS["RedLine"],
     va="center",
@@ -1207,8 +1262,8 @@ Multiplying a model's parameter count by `{python} MemoryConstants.BYTES_FP16_va
 # │ Goal:    Give the access and arithmetic energies the book's efficiency
 # │          comparisons use.
 # │ Show:    Register-to-DRAM access energy, add and multiply energy by
-# │          precision at 45 nm, and two illustrative device anchors.
-# │ How:     Read Hardware.Tech (Horowitz 45 nm + on-chip anchors).
+# │          precision at the reference node, and two illustrative device anchors.
+# │ How:     Read Hardware.Tech (Horowitz measurements + on-chip anchors).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Models, Systems
 from mlsysim.fmt import fmt_val, fmt_unit, MarkdownStr, fmt_multiple, fmt_energy, check, fmt_int
@@ -1241,14 +1296,13 @@ class EnergyConstants:
     ]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(horowitz_node_nm == 45, "Prose: Horowitz estimates use a 45 nm process")
     check(
         {
             getattr(Hardware.Tech.Op, k).process_node.to("nm").magnitude
             for k in ("FlopFp16", "FlopFp32", "OpInt8", "AddFp16", "AddFp32", "AddInt8", "AddInt32")
         }
         == {horowitz_node_nm},
-        "Prose: every displayed operation is at the 45 nm reference",
+        "Prose: every displayed operation is at the reference node",
     )
     check(min(mul_add_ratios) > 2, f"Multiply should cost several times an add at every precision; got {mul_add_ratios}")
     check(ENERGY_OP_INT8_PJ < ENERGY_FLOP_FP16_PJ < ENERGY_FLOP_FP32_PJ, "Multiply energy should fall with bit width")

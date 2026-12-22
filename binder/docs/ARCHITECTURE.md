@@ -88,7 +88,7 @@ Run `./binder/binder check` with no arguments for the live group/scope inventory
   - `VOLUME_LOCAL` — expands to every chapter in the touched volume(s) (e.g., `refs:margin-pointers`, `structure:concept-maps`, `index` cross-checks).
   - `CORPUS_GLOBAL` — scans all volumes because cross-volume collisions or references can break (e.g., `labels:duplicates`, `labels:orphans`, `headers:unnumbered-target`).
   - `SPECIALIZED_HOOK` — intentionally owned by a dedicated hook in `.pre-commit-config.yaml` (e.g., `book-check-cli-contract`, `book-check-bib`, `book-check-images`, `book-check-epub`) or post-build gates.
-- **`StagedPartition` escalation:** partitions staged paths into typed buckets (chapter QMDs, concept maps, quizzes, datasets, rules, baselines) and escalates affected `FILE_LOCAL` scopes to volume or corpus scope whenever a shared rule, baseline, manifest, or checker implementation changes (for example `books/config/binder/binder.yaml` escalates to full corpus; `rules/heading_rules.yaml` escalates `headers:case`; `baselines/captions_baseline.json` escalates caption gates).
+- **`StagedPartition` escalation:** partitions staged paths into typed buckets (chapter QMDs, concept maps, datasets, rules, baselines) and escalates affected `FILE_LOCAL` scopes to volume or corpus scope whenever a shared rule, baseline, manifest, or checker implementation changes (for example `books/config/binder/binder.yaml` escalates to full corpus; `rules/heading_rules.yaml` escalates `headers:case`; `baselines/captions_baseline.json` escalates caption gates).
 
 `validate_scope_specs()` fails tests if any `default=True` scope in `ValidateCommand.GROUPS` is missing from `SCOPE_SPECS`. Entries for the checks in `binder/topics/` are made from the checks themselves.
 

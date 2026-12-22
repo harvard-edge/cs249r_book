@@ -607,18 +607,15 @@ Once the selected braking mechanism engages, the system enters the active brakin
 # │ Goal:    Check a_brake = 2.0 m/s^2 against traction, tip-over, and the
 # │          torque of the sourced hub-motor drives, and check back-EMF
 # │          headroom at the drive limit.
-# │ Show:    traction needs mu >= 0.204 with all weight on the driven wheels,
-# │          >= 0.250 at the 300 kg/pair load rating; inspected floor gives
-# │          1.18 m/s^2; tip-over needs h_cg/d_lead <= 4.90 (CoG needs source);
-# │          60 N m per wheel -> 902 N, m_eff <= 387 kg -> >= 2.33 m/s^2
-# │          (16.6 percent above), 0.78 m/s^2 at rated current; 108 rpm,
-# │          e = 28.2 V, braking needs 10.7 V, driving 45.7 V > 42 V.
+# │ Show:    Friction and tip-over thresholds, torque ceilings at peak and rated
+# │          current, and voltage headroom during braking and driving.
 # │ How:     calc_braking_limits, calc_drive_torque_deceleration_limit,
 # │          calc_required_friction, calc_drive_voltage_headroom with
 # │          RM.drive_unit (ZLTECH ZLLG10ASM800 datasheet) and RM.drive_bus_*.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
+from mlsysim.fmt import MarkdownStr, fmt_magnitude
 from mlsysim.fmt import fmt_math, fmt_word
 from mlsysim.fmt import (
     fmt,
@@ -684,8 +681,12 @@ class BrakingLimits:
     v_brake = limits.v_brake
     v_drive = limits.v_drive
     headroom = limits.headroom
+    force_per_wheel = tau_wheel / r_wheel
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # fig02_braking_fbd.svg draws the wheel count, torque, force, effective mass,
+    # deceleration, friction thresholds, load share, and tipping threshold.
+    check(tau_wheel == hub.peak_torque, "The current limit must deliver the rated peak torque.")
     check(n_wheels == 2, f"Prose says two driven wheels: {n_wheels}")
     check(abs(tau_wheel.magnitude - 60.0) < 1e-9, f"Wheel torque at the limit must be 60 N m: {tau_wheel}")
     check(abs(force.magnitude - 902.26) < 0.01, f"Unexpected retarding force: {force}")
@@ -699,14 +700,25 @@ class BrakingLimits:
     check(mu_dry > mu_min_rated and a_insp < a_req, "Dry floor must pass and the inspected floor must fail.")
     check(limits.a_tip is None and limits.passes is False, "Tip-over must stay unverified until the CoG is sourced.")
     check(abs(cg_ratio_max - 4.9033) < 1e-4, f"Unexpected CoG ratio bound: {cg_ratio_max}")
-    # margin_braking_ceilings_envelope.svg fig-alt hand-types 4.80, 2.33, 1.18, 0.78, and 2.0
+    # margin_braking_ceilings_envelope.svg draws the required deceleration and four ceilings.
+    check(round(a_req.to(meter / second**2).magnitude, 1) == 2.0, "Dashed line marks the required deceleration.")
     check(f"{a_trac_dry.to(meter / second**2).magnitude:.2f}" == "4.80", f"Unexpected dry traction ceiling: {a_trac_dry}")
     check(abs(e_bemf.magnitude - 28.217) < 1e-3, f"Unexpected back-EMF: {e_bemf}")
     check(0 * volt < v_brake < v_bus_low < v_drive, "Braking must fit the depleted bus; driving at peak current must not.")
-    check(round(a_insp.to(meter / second**2).magnitude, 2) == 1.18, "Alt: inspected traction ceiling rounds to 1.18")
-    check(round(a_torque_rated.to(meter / second**2).magnitude, 2) == 0.78, "Alt: rated torque ceiling rounds to 0.78")
+    check(round(a_insp.to(meter / second**2).magnitude, 2) == 1.18, "SVG: inspected traction ceiling rounds to 1.18")
+    check(round(a_torque_rated.to(meter / second**2).magnitude, 2) == 0.78, "SVG: rated torque ceiling rounds to 0.78")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tau_wheel_alt_str = fmt_magnitude(tau_wheel, unit=newton * meter, precision=0)
+    r_wheel_alt_str = fmt_magnitude(r_wheel, unit=millimeter, precision=0)
+    force_per_wheel_alt_str = fmt_int(round(force_per_wheel.to(newton).magnitude), commas=False)
+    force_alt_str = fmt_int(round(force.to(newton).magnitude), commas=False)
+    m_eff_alt_str = fmt_magnitude(m_eff, unit=kilogram, precision=0)
+    a_req_alt_str = MarkdownStr(f"{a_req.to(meter / second**2).magnitude:.1f}")
+    a_torque_alt_str = fmt_magnitude(a_torque, unit=meter / second**2, precision=2)
+    a_trac_dry_alt_str = fmt_magnitude(a_trac_dry, unit=meter / second**2, precision=2)
+    a_insp_alt_str = fmt_magnitude(a_insp, unit=meter / second**2, precision=2)
+    a_torque_rated_alt_str = fmt_magnitude(a_torque_rated, unit=meter / second**2, precision=2)
     m_str = fmt_mass(m, unit=kilogram, precision=0)
     a_req_str = fmt_acceleration(a_req, unit=meter / second**2, precision=0)
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
@@ -770,9 +782,7 @@ Inside the wheel drives, the electromechanical actuators impose the third ceilin
 # │ Context: @fig-02-braking-fbd (fig02_braking_fbd.svg) in
 # │          @sec-body-stopping-distance-prebrake.
 # │ Goal:    Keep the numbers drawn in the SVG equal to BrakingLimits.
-# │ Show:    mu >= 0.204 (phi = 1), 0.250 (phi = 0.815); h_cg/d_lead <= 4.90;
-# │          60 N m per wheel, r = 133 mm, 451 N per wheel, 902 N for two;
-# │          m_eff <= 387 kg; torque ceiling >= 2.33 m/s^2.
+# │ Show:    Friction, tipping, wheel effort, effective mass and torque limits.
 # │ How:     Read BrakingLimits; check() fails the build if a registry change
 # │          leaves the SVG labels stale. Nothing prints.
 # └─────────────────────────────────────────────────────────────────────────────
@@ -789,22 +799,22 @@ class BrakingFbdLabels:
     # No derived values: the guards compare BrakingLimits fields with the SVG labels.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(f"{B.mu_min:.3f}" == "0.204", f"SVG draws mu >= 0.204; cell says {B.mu_min}.")
-    check(f"{B.mu_min_rated:.3f}" == "0.250", f"SVG draws mu >= 0.250; cell says {B.mu_min_rated}.")
-    check(f"{B.phi_max:.3f}" == "0.815", f"SVG draws phi = 0.815; cell says {B.phi_max}.")
-    check(f"{B.cg_ratio_max:.2f}" == "4.90", f"SVG draws h_cg/d_lead > 4.90; cell says {B.cg_ratio_max}.")
-    check(round(B.tau_wheel.to(newton * meter).magnitude) == 60, f"SVG draws 60 N m; cell says {B.tau_wheel}.")
-    check(round(B.r_wheel.to(millimeter).magnitude) == 133, f"SVG draws r = 133 mm; cell says {B.r_wheel}.")
-    check(round((B.force / B.n_wheels).to(newton).magnitude) == 451, f"SVG draws 451 N per wheel; cell says {B.force}.")
-    check(round(B.force.to(newton).magnitude) == 902, f"SVG draws 902 N; cell says {B.force}.")
-    check(round(B.m_eff.to(kilogram).magnitude) == 387, f"SVG draws m_eff <= 387 kg; cell says {B.m_eff}.")
-    check(f"{B.a_torque.to(meter / second**2).magnitude:.2f}" == "2.33", f"SVG draws 2.33 m/s^2; cell says {B.a_torque}.")
+    check(f"{B.mu_min:.3f}" == "0.204", f"fig02_braking_fbd.svg draws mu >= 0.204; cell says {B.mu_min}.")
+    check(f"{B.mu_min_rated:.3f}" == "0.250", f"fig02_braking_fbd.svg draws mu >= 0.250; cell says {B.mu_min_rated}.")
+    check(f"{B.phi_max:.3f}" == "0.815", f"fig02_braking_fbd.svg draws phi = 0.815; cell says {B.phi_max}.")
+    check(f"{B.cg_ratio_max:.2f}" == "4.90", f"fig02_braking_fbd.svg draws h_cg/d_lead > 4.90; cell says {B.cg_ratio_max}.")
+    check(round(B.tau_wheel.to(newton * meter).magnitude) == 60, f"fig02_braking_fbd.svg draws 60 N m; cell says {B.tau_wheel}.")
+    check(round(B.r_wheel.to(millimeter).magnitude) == 133, f"fig02_braking_fbd.svg draws r = 133 mm; cell says {B.r_wheel}.")
+    check(round((B.force / B.n_wheels).to(newton).magnitude) == 451, f"fig02_braking_fbd.svg draws 451 N per wheel; cell says {B.force}.")
+    check(round(B.force.to(newton).magnitude) == 902, f"fig02_braking_fbd.svg draws 902 N; cell says {B.force}.")
+    check(round(B.m_eff.to(kilogram).magnitude) == 387, f"fig02_braking_fbd.svg draws m_eff <= 387 kg; cell says {B.m_eff}.")
+    check(f"{B.a_torque.to(meter / second**2).magnitude:.2f}" == "2.33", f"fig02_braking_fbd.svg draws 2.33 m/s^2; cell says {B.a_torque}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Guard-only class: the caption reads BrakingLimits directly.
 ```
 
-::: {#fig-02-braking-fbd fig-env="figure" fig-pos="t" fig-cap="**Three ceilings on the braking base**: (a) Only the driven wheels brake against the floor, so friction there caps the external ground shear $\Mass \CredibleBrakingDeceleration$ at $\CoulombFrictionCoefficient \DrivenWheelLoadFraction \Mass \Gravity$; for `{python} BrakingLimits.a_req_str` the minimum friction coefficient is about `{python} BrakingLimits.mu_min_str` with all the weight on those wheels and about `{python} BrakingLimits.mu_min_rated_str` at their rated load share. The figure rounds both thresholds. The inertial load $\Mass \CredibleBrakingDeceleration$ acts at the center of gravity, a height $\GravityCenterHeight$ above the floor, and pitches the body about its leading support unless $\GravityCenterHeight/\LeadingSupportDistance \le$ `{python} BrakingLimits.cg_ratio_max_str`; neither length has been measured. (b) Each direct-drive hub wheel converts its `{python} BrakingLimits.tau_wheel_str` current-limited torque into a rim-equivalent braking effort $\DriveBrakingTorqueCeiling/\WheelRadius$, `{python} BrakingLimits.force_str` for the pair, which decelerates both the chassis and the spinning parts counted in $\EffectiveImpactMass$. The layout is schematic, not to scale." fig-alt="Two panels. Panel a: side view of a mobile base with a tote rack and an arm, a driven wheel between two casters, and a center of gravity marker. Arrows show the weight m g downward and the inertial load m a brake forward at the center of gravity, a total normal load of phi m g on the driven wheels and the remaining weight on the casters, and a friction force F at most mu phi m g at the driven wheel pointing against travel. Dimension lines mark the unmeasured height h cg and the unmeasured distance d lead to the front caster. A red curved arrow at the front caster reads tips if h cg over d lead exceeds 4.90. A line below reads mu at least 0.204 at phi equals 1 and at least 0.250 at the rated phi of 0.815. Panel b: one hub wheel with a hub motor of ratio 1, a braking torque tau equals 60 newton meters, radius 133 millimeters, and a rim-equivalent braking effort of 451 newtons; notes read two wheels rim effort 902 newtons, m eff at most 387 kilograms, and a ceiling of at least 2.33 meters per second squared."}
+::: {#fig-02-braking-fbd fig-env="figure" fig-pos="t" fig-cap="**Three ceilings on the braking base**: (a) Only the driven wheels brake against the floor, so friction there caps the external ground shear $\Mass \CredibleBrakingDeceleration$ at $\CoulombFrictionCoefficient \DrivenWheelLoadFraction \Mass \Gravity$; for `{python} BrakingLimits.a_req_str` the minimum friction coefficient is about `{python} BrakingLimits.mu_min_str` with all the weight on those wheels and about `{python} BrakingLimits.mu_min_rated_str` at their rated load share. The figure rounds both thresholds. The inertial load $\Mass \CredibleBrakingDeceleration$ acts at the center of gravity, a height $\GravityCenterHeight$ above the floor, and pitches the body about its leading support unless $\GravityCenterHeight/\LeadingSupportDistance \le$ `{python} BrakingLimits.cg_ratio_max_str`; neither length has been measured. (b) Each direct-drive hub wheel converts its `{python} BrakingLimits.tau_wheel_str` current-limited torque into a rim-equivalent braking effort $\DriveBrakingTorqueCeiling/\WheelRadius$, `{python} BrakingLimits.force_str` for the pair, which decelerates both the chassis and the spinning parts counted in $\EffectiveImpactMass$. The layout is schematic, not to scale." fig-alt="Two panels. Panel a: side view of a mobile base with a tote rack and an arm, a driven wheel between two casters, and a center of gravity marker. Arrows show the weight m g downward and the inertial load m a brake forward at the center of gravity, a total normal load of phi m g on the driven wheels and the remaining weight on the casters, and a friction force F at most mu phi m g at the driven wheel pointing against travel. Dimension lines mark the unmeasured height h cg and the unmeasured distance d lead to the front caster. A red curved arrow at the front caster reads tips if h cg over d lead exceeds `{python} BrakingLimits.cg_ratio_max_str`. A line below reads mu at least `{python} BrakingLimits.mu_min_str` at phi equals 1 and at least `{python} BrakingLimits.mu_min_rated_str` at the rated phi of `{python} BrakingLimits.phi_max_str`. Panel b: one hub wheel with a hub motor of ratio 1, a braking torque tau equals `{python} BrakingLimits.tau_wheel_alt_str` newton meters, radius `{python} BrakingLimits.r_wheel_alt_str` millimeters, and a rim-equivalent braking effort of `{python} BrakingLimits.force_per_wheel_alt_str` newtons; notes read `{python} BrakingLimits.wheel_count_word_str` wheels rim effort `{python} BrakingLimits.force_alt_str` newtons, m eff at most `{python} BrakingLimits.m_eff_alt_str` kilograms, and a ceiling of at least `{python} BrakingLimits.a_torque_alt_str` meters per second squared."}
 ![](images/svg/fig02_braking_fbd.svg){width="100%"}
 :::
 
@@ -1160,7 +1170,7 @@ The running machine brakes through `{python} BrakingLimits.wheel_count_word_str`
 :::
 
 ::: {.column-margin}
-![](images/svg/margin_braking_ceilings_envelope.svg){width="100%" fig-alt="Horizontal bars of deceleration ceilings in meters per second squared against a dashed line at the required 2.0: dry floor 4.80 and peak current 2.33 in amber extend past the line; inspected floor 1.18 and rated current 0.78 in red fall short; the tip-over row has no bar and reads unmeasured."}
+![](images/svg/margin_braking_ceilings_envelope.svg){width="100%" fig-alt="Horizontal bars of deceleration ceilings in meters per second squared against a dashed line at the required `{python} BrakingLimits.a_req_alt_str`: dry floor `{python} BrakingLimits.a_trac_dry_alt_str` and peak current `{python} BrakingLimits.a_torque_alt_str` in amber extend past the line; inspected floor `{python} BrakingLimits.a_insp_alt_str` and rated current `{python} BrakingLimits.a_torque_rated_alt_str` in red fall short; the tip-over row has no bar and reads unmeasured."}
 
 *A `{python} BrakingLimits.a_req_str` stop must clear every ceiling; two fall short and one is unmeasured.*
 :::
@@ -1181,10 +1191,8 @@ Current regulation also incurs electrical and switching losses. Any stator curre
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: the reflected-inertia paragraph in @sec-body-actuator-limits.
 # │ Goal:    Give N^2 J_rotor a physical size at the joint.
-# │ Show:    a 50 g rotor (5.6e-6 kg m^2) through 100:1 reflects 0.056 kg m^2,
-# │          the inertia of an 11.2 kg solid flywheel of 10 cm radius; with an
-# │          illustrative 8.5e-3 kg m^2 link, N* = 39, and 100:1 delivers 67.7
-# │          percent of the matched-ratio acceleration.
+# │ Show:    Equivalent flywheel mass, inertia-matching ratio, and acceleration
+# │          at the selected reduction relative to the optimum.
 # │ How:     J_ref = N^2 J_rotor; solid disk m = 2 J_ref / r^2;
 # │          N* = sqrt(J_load / J_rotor); qdd(N)/qdd(N*) = 2x / (1 + x^2), x = N/N*.
 # └─────────────────────────────────────────────────────────────────────────────
@@ -1217,10 +1225,12 @@ class ReflectedInertia:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(j_ref.magnitude - 0.056) < 1e-9, f"Reflected inertia must be 0.056 kg m^2: {j_ref}")
     check(abs(m_fly.magnitude - 11.2) < 1e-9, f"Equivalent flywheel must be 11.2 kg: {m_fly}")
+    # margin_reflected_rotor_inertia_knee.svg draws the selected ratio.
     check(n_gear == 100, f"Quoted joint reduction must be 100:1: {n_gear}")
     check(abs(m_rotor.to(gram).magnitude - 50.0) < 1e-9, f"Quoted rotor mass must be 50 g: {m_rotor}")
     check(abs(r_fly.to(meter).magnitude - 0.10) < 1e-12, f"Quoted flywheel radius must be 10 cm: {r_fly}")
     check(5.0 < k_gyr.magnitude < 20.0, f"Rotor inertia implausible for a 50 g rotor (k = {k_gyr})")
+    # margin_reflected_rotor_inertia_knee.svg draws the matching ratio.
     check(abs(n_star - 38.96) < 0.01, f"Inertia-matching ratio must be about 39 (margin figure peak): {n_star}")
     check(abs(accel_share - 0.677) < 1e-3, f"Unexpected acceleration share at 100:1: {accel_share}")
     check(strain_wave_low == 50 and strain_wave_high == 160, "Prose: strain-wave ratio endpoints")
@@ -1274,7 +1284,7 @@ Below $\InertiaMatchingRatio$, joint acceleration is torque-limited: increasing 
 The gear ratio also magnifies the mechanical resistance an external contact meets when attempting to move the link. This resistance to imposed motion constitutes the joint's mechanical impedance. Because link inertia, joint damping, torsional compliance, and seal friction all shape this response, the gear ratio alone does not establish contact forces or structural fracture limits. Transmission selection must balance delivered joint acceleration against the impedance presented to accidental impacts.
 
 ::: {.column-margin}
-![](images/svg/margin_reflected_rotor_inertia_knee.svg){width="100%" fig-alt="Curve of joint acceleration vs. gear ratio that rises in gray to a peak marked N star about 39, then falls in red through a shaded rotor-dominated region, with a red dot marking a 100 to 1 ratio."}
+![](images/svg/margin_reflected_rotor_inertia_knee.svg){width="100%" fig-alt="Curve of joint acceleration vs. gear ratio that rises in gray to a peak marked N star about `{python} ReflectedInertia.n_star_str`, then falls in red through a shaded rotor-dominated region, with a red dot marking a `{python} ReflectedInertia.n_gear_str` to 1 ratio."}
 
 *Past $\InertiaMatchingRatio \approx$ `{python} ReflectedInertia.n_star_str`, gearing chokes acceleration; `{python} ReflectedInertia.n_gear_str`:1 keeps `{python} ReflectedInertia.accel_share_pct_str`.*
 :::
@@ -1586,8 +1596,8 @@ Holding a load motionless at full reach places deceptive demands on an articulat
 # │ Context: @sec-body-thermal-capacity, the hot-spot paragraph and the
 # │          continuous-torque callout, before the thermal notebooks.
 # │ Goal:    Print the Class F hot-spot limit from MLSysIM, not by hand.
-# │ Show:    155 degC.
-# │ How:     mlsysim.INSULATION_CLASS_F_LIMIT (IEC 60085:2007, class 155).
+# │ Show:    The winding temperature limit.
+# │ How:     Read INSULATION_CLASS_F_LIMIT from MLSysIM (IEC 60085:2007).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
@@ -1603,7 +1613,7 @@ class InsulationClass:
     # No derived values: the output formats the sourced limit directly.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(t_limit.to(degC).magnitude - 155.0) < 1e-9, f"Class F limit drifted: {t_limit}")
+    check(t_limit == Scenarios.PandaClassJointBurst.limit, "The burst model must use the Class F insulation limit.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_limit_str = fmt_temperature(t_limit, unit=degC, precision=0)
@@ -1657,8 +1667,7 @@ Continuous torque is limited by thermal dissipation, not by the peak current rat
 # │ Context: the simulation-policy paragraph in @sec-body-thermal-duty-cycles.
 # │ Goal:    Price copper's temperature coefficient between the resistance
 # │          reference and the engineering ceiling of the thermal notebooks.
-# │ Show:    alpha_Cu = 0.00393 1/K; 20 C to 140 C raises R by 47.2 percent,
-# │          and I^2 R at fixed current by the same fraction.
+# │ Show:    Fractional rise in resistance and fixed-current loss at the ceiling.
 # │ How:     R(T)/R_0 - 1 = alpha_Cu (T - T_0).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
@@ -1666,7 +1675,7 @@ from mlsysim.core.units import *
 from mlsysim.fmt import fmt, fmt_math, fmt_temperature, fmt_percent, check
 
 class CopperResistanceRise:
-    """Fractional rise of winding resistance from 20 C to the 140 C engineering ceiling."""
+    """Fractional rise of winding resistance from 20 C to the engineering ceiling."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     alpha_cu = COPPER_TEMPERATURE_COEFFICIENT  # category: sourced (annealed copper, 100 percent IACS, at 20 C; NBS Handbook 100, Copper Wire Tables)
@@ -1707,25 +1716,24 @@ Because thermal capacity integrates power over time, a peak torque[^fn-motor-dut
 # │ Context: \ref{nbk-body-thermal-burst-limits}, the duty-cycle paragraph in
 # │          @sec-body-thermal-duty-cycles, and the ranking of margins in
 # │          @sec-body-archetype-matrix.
-# │ Goal:    Price a threefold current burst in the arm's Panda-class joint
+# │ Goal:    Price a current burst in the arm's Panda-class joint
 # │          (CSG-25-50 with a TQ ILM 70x18 motor) from a cold and a heat-soaked
 # │          start, then test the average-power duty screen against the
 # │          first-order periodic peak.
-# │ Show:    R = 0.495 Ohm, 6.7 A rated, 20.1 A burst; cold 78.4 s, hot 43.1 s
-# │          (45.1 percent less); duty <= 20.0 percent; 3 s on, 12.0 s off;
-# │          the periodic peak reaches 142.0 C > 140 C.
+# │ Show:    Cold and hot burst durations, duty limit, and periodic peak
+# │          temperature under the screened schedule.
 # │ How:     First-order lumped model, fixed R: T(t) = T_inf - (T_inf - T0)
 # │          exp(-t/tau); periodic peak rise P theta (1 - e^-ton/tau) /
 # │          (1 - e^-tcycle/tau), with the screened off-time rounded up to 0.1 s.
 # │ Note:    Reads t_ceiling from CopperResistanceRise (earlier cell) so the
-# │          140 C engineering ceiling is declared once. C_th and theta_JA stay
+# │          engineering ceiling is declared once. C_th and theta_JA stay
 # │          illustrative: the motor data sheet publishes no thermal values
 # │          because they depend on the installation.
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_word
+from mlsysim.fmt import fmt_magnitude, fmt_int, fmt_word
 from mlsysim.fmt import (
     fmt,
     fmt_heat_capacity,
@@ -1779,13 +1787,11 @@ class ThermalBurst:
     check(abs(p_cont.magnitude - 22.22) < 0.01 and abs(p_peak.magnitude - 199.98) < 0.01, "Unexpected dissipation.")
     check(abs(p_cont.magnitude - motor.rated_copper_loss.magnitude) < 1e-9, "Rated loss must match the data sheet's 22.2 W.")
     check(i_peak * motor.torque_constant < motor.peak_torque, "The burst must stay below the motor's peak torque.")
-    check(abs(t_equil.to(degC).magnitude - 95.55) < 0.01, f"Unexpected equilibrium: {t_equil}")
+    check(t_amb < t_equil < t_limit < t_inf and t_hot < t_cold, "Both curves must cross the limit, the warmer one first.")
     check(abs(t_inf.to(degC).magnitude - 539.96) < 0.01, f"Unexpected asymptote: {t_inf}")
-    check(abs(t_cold.magnitude - 78.42) < 0.01, f"Cold-start horizon must be 78.4 s: {t_cold}")
-    check(abs(t_hot.magnitude - 43.08) < 0.01, f"Hot-start horizon must be 43.1 s: {t_hot}")
     check(abs(duty - 0.20002) < 1e-4, f"Unexpected duty cycle: {duty}")
     check(abs(t_off_sched.magnitude - 12.0) < 1e-9, f"Screening off-time must be 12.0 s: {t_off_sched}")
-    check(t_peak > t_ceiling, "The screened schedule must overshoot the 140 C ceiling.")
+    check(t_peak > t_ceiling, "The screened schedule must overshoot the engineering ceiling.")
     check(abs(t_peak.to(degC).magnitude - 142.00) < 0.01, f"Periodic peak must be about 142.0 C: {t_peak}")
     check(burst_factor == 3 and math.isclose(loss_factor, 9), "Prose: threefold current raises dissipation ninefold")
     check(math.isclose(i_cont.to(ampere).magnitude, 6.7, rel_tol=1e-9), f"Unexpected rated current: {i_cont}")
@@ -1796,6 +1802,12 @@ class ThermalBurst:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    t_amb_alt_str = fmt_magnitude(t_amb, unit=degC, precision=0)
+    t_equil_alt_str = fmt_int(round(t_equil.to(degC).magnitude), commas=False)
+    t_limit_alt_str = fmt_magnitude(t_limit, unit=degC, precision=0)
+    t_ceiling_alt_str = fmt_magnitude(t_ceiling, unit=degC, precision=0)
+    t_cold_alt_str = fmt_int(round(t_cold.to(second).magnitude), commas=False)
+    t_hot_alt_str = fmt_int(round(t_hot.to(second).magnitude), commas=False)
     r_wind_str = fmt_resistance(r_wind, unit=ohm, precision=3)
     c_th_str = fmt_heat_capacity(c_th, unit=joule / K, precision=0)
     theta_ja_str = fmt_thermal_resistance(theta_ja, precision=1)
@@ -1859,8 +1871,8 @@ which here is `{python} ThermalBurst.duty_pct_str`, so a `{python} ThermalBurst.
 # │          @sec-body-torque-speed-envelopes.
 # │ Goal:    Show that torque is bounded by duty (S1 vs S3), by speed (back-EMF
 # │          plus resistive drop), and by thermal history (burst horizon).
-# │ Show:    (a) 1.25 / 4.05 N m, no-load 2,110 rpm, 1,942 rpm at rated and
-# │          1,566 rpm at peak current; (b) cold 78.4 s and hot 43.1 s to 155 C.
+# │ Show:    Speed limits at rated and peak torque and time to the insulation
+# │          limit from cold and warm starts.
 # │ How:     Line-to-line voltage limit V = K_e,LL w + (sqrt(3)/2) R_TT i with
 # │          K_e,LL = V_r / w_0 from the data sheet's no-load speed, i = tau/K_t
 # │          (amplitude-invariant current, so the line drop is sqrt(3) i R_TT/2);
@@ -1874,6 +1886,7 @@ import numpy as np
 from mlsysim import *
 from mlsysim import viz
 from mlsysim.core.units import *
+from mlsysim.fmt import fmt_magnitude
 from mlsysim.fmt import fmt_text, fmt_torque, fmt_voltage, fmt_int, check
 import matplotlib.pyplot as plt
 
@@ -1901,25 +1914,28 @@ class TorqueSpeedEnvelope:
     # Consistency: amplitude-invariant K_t implies K_e,LL = (2/sqrt(3)) K_t in SI
     k_e_from_kt = 2 / math.sqrt(3) * k_t.to(newton * meter / ampere).magnitude  # N m/A = V s/rad
 
+    peak_rpm_rounded = round(n_peak.to(rpm).magnitude, -1)
+
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(k_e.magnitude - k_e_from_kt) / k_e_from_kt < 0.01, f"Data-sheet no-load speed and K_t disagree: K_e {k_e} vs {k_e_from_kt:.4f}")
     check(abs(n_rated.magnitude - 1942) < 1, f"Rated-current speed limit drifted: {n_rated}")
-    check(abs(n_peak.magnitude - 1566) < 1, f"Peak-current speed limit drifted: {n_peak}")
-    check(round(tau_rated.to(newton * meter).magnitude, 2) == 1.25, "Alt: continuous torque boundary at 1.25 N m")
-    check(round(tau_peak.to(newton * meter).magnitude, 2) == 4.05, "Alt: intermittent torque boundary at 4.05 N m")
-    check(round(n0.to(rpm).magnitude) == 2110, "Alt: unloaded intercept is 2110 rpm")
+    check(0 * rpm < n_peak < n_rated < n0 and tau_peak > tau_rated, "Available speed must fall as torque rises.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tau_rated_alt_str = fmt_magnitude(tau_rated, unit=newton * meter, precision=2)
+    tau_peak_alt_str = fmt_magnitude(tau_peak, unit=newton * meter, precision=2)
     tau_rated_str = fmt_torque(tau_rated, precision=2)
     tau_peak_str = fmt_torque(tau_peak, precision=2)
+    n0_alt_str = fmt_int(n0.to(rpm).magnitude)
+    n_peak_alt_str = fmt_int(peak_rpm_rounded)
+    n0_str = fmt_text(n0_alt_str, " rpm")
+    n_peak_str = fmt_text(n_peak_alt_str, " rpm")
     v_bus_str = fmt_voltage(v_bus, unit=volt, precision=0)
-    n0_str = fmt_text(fmt_int(n0.magnitude), " rpm")
-    n_peak_str = fmt_text(fmt_int(round(n_peak.magnitude, -1)), " rpm")
 ```
 
 The burst calculation limits duration, while the back-EMF relation in @sec-body-electrical-time-constants limits torque at speed. A feasible maneuver must satisfy both. At low speed, the drive can supply the current needed for a burst, but the winding temperature limits how long it may do so. At higher speed, back-EMF consumes voltage headroom and can prevent that current from appearing at all. On the arm's stand-in joint motor, voltage headroom and thermal history bound the usable torque-speed region simultaneously (@fig-02-motor-torque-speed-envelope). Because steady-state operation at full supply voltage splits the bus voltage between the line-to-line resistive drop derived from the phase drop $\TorqueProducingCurrent \PhaseResistance$ and the line-to-line back-EMF $\MotorBackEmfConstant \RotorAngularSpeed$, rising torque demands more current, consumes a larger resistive voltage drop, and pulls the motor's voltage-limited speed linearly down from `{python} TorqueSpeedEnvelope.n0_str` at no load to `{python} TorqueSpeedEnvelope.n_peak_str` at peak torque. Even within that speed limit, the burst that a cold winding sustains for `{python} ThermalBurst.t_cold_str` reaches the insulation class in only `{python} ThermalBurst.t_hot_str` when started from continuous-duty equilibrium.
 
-::: {#fig-02-motor-torque-speed-envelope data-explore="original-v4-02-motor-torque-speed-envelope" data-explore-key="vol4:fig-02-motor-torque-speed-envelope" fig-env="figure" fig-pos="t" fig-cap="**Torque, speed, and time on one joint motor**: (a) The TQ-RoboDrive ILM 70x18 of the arm's stand-in joint on its `{python} TorqueSpeedEnvelope.v_bus_str` supply. Continuous duty S1 extends up to the `{python} TorqueSpeedEnvelope.tau_rated_str` rated torque; intermittent duty S3 extends to the `{python} TorqueSpeedEnvelope.tau_peak_str` peak. Both end where back-EMF plus the resistive drop uses up the supply, from the `{python} TorqueSpeedEnvelope.n0_str` no-load speed down to `{python} TorqueSpeedEnvelope.n_peak_str` at peak torque; winding inductance, neglected here, pulls that boundary lower. (b) The winding temperature of the threefold-current burst of napkin math \ref{nbk-body-thermal-burst-limits}, a first-order rise toward `{python} ThermalBurst.t_inf_str` with $\ThermalTimeConstant =$ `{python} ThermalBurst.tau_str`. From ambient the burst reaches the `{python} ThermalBurst.t_limit_str` insulation class after `{python} ThermalBurst.t_cold_str`; from the continuous-duty equilibrium it gets there after `{python} ThermalBurst.t_hot_str`. The thermal values are illustrative, because the data sheet leaves them to the installation." fig-alt="Two stacked panels. Top panel (a): torque against speed in revolutions per minute. A gray region below 1.25 newton meters is labeled S1 continuous, and an amber band from 1.25 to 4.05 newton meters is labeled S3 intermittent. A sloping line labeled voltage limit bounds both regions on the right, running from 2,110 revolutions per minute at zero torque down to about 1,570 at 4.05 newton meters. Bottom panel (b): winding temperature against time from 0 to 100 seconds. Two rising curves that bend over, one starting at 40 degrees Celsius and one at about 96 degrees, cross a red horizontal line at 155 degrees at about 78 and 43 seconds, marked with dots. A dashed gray line marks 140 degrees."}
+::: {#fig-02-motor-torque-speed-envelope data-explore="original-v4-02-motor-torque-speed-envelope" data-explore-key="vol4:fig-02-motor-torque-speed-envelope" fig-env="figure" fig-pos="t" fig-cap="**Torque, speed, and time on one joint motor**: (a) The TQ-RoboDrive ILM 70x18 of the arm's stand-in joint on its `{python} TorqueSpeedEnvelope.v_bus_str` supply. Continuous duty S1 extends up to the `{python} TorqueSpeedEnvelope.tau_rated_str` rated torque; intermittent duty S3 extends to the `{python} TorqueSpeedEnvelope.tau_peak_str` peak. Both end where back-EMF plus the resistive drop uses up the supply, from the `{python} TorqueSpeedEnvelope.n0_str` no-load speed down to `{python} TorqueSpeedEnvelope.n_peak_str` at peak torque; winding inductance, neglected here, pulls that boundary lower. (b) The winding temperature of the threefold-current burst of napkin math \ref{nbk-body-thermal-burst-limits}, a first-order rise toward `{python} ThermalBurst.t_inf_str` with $\ThermalTimeConstant =$ `{python} ThermalBurst.tau_str`. From ambient the burst reaches the `{python} ThermalBurst.t_limit_str` insulation class after `{python} ThermalBurst.t_cold_str`; from the continuous-duty equilibrium it gets there after `{python} ThermalBurst.t_hot_str`. The thermal values are illustrative, because the data sheet leaves them to the installation." fig-alt="Two stacked panels. Top panel (a): torque against speed in revolutions per minute. A gray region below `{python} TorqueSpeedEnvelope.tau_rated_alt_str` newton meters is labeled S1 continuous, and an amber band from `{python} TorqueSpeedEnvelope.tau_rated_alt_str` to `{python} TorqueSpeedEnvelope.tau_peak_alt_str` newton meters is labeled S3 intermittent. A sloping line labeled voltage limit bounds both regions on the right, running from `{python} TorqueSpeedEnvelope.n0_alt_str` revolutions per minute at zero torque down to about `{python} TorqueSpeedEnvelope.n_peak_alt_str` at `{python} TorqueSpeedEnvelope.tau_peak_alt_str` newton meters. Bottom panel (b): winding temperature against time from 0 to 100 seconds. Two rising curves that bend over, one starting at `{python} ThermalBurst.t_amb_alt_str` degrees Celsius and one at about `{python} ThermalBurst.t_equil_alt_str` degrees, cross a red horizontal line at `{python} ThermalBurst.t_limit_alt_str` degrees at about `{python} ThermalBurst.t_cold_alt_str` and `{python} ThermalBurst.t_hot_alt_str` seconds, marked with dots. A dashed gray line marks `{python} ThermalBurst.t_ceiling_alt_str` degrees."}
 
 ```{python}
 #| echo: false
@@ -1993,7 +2009,7 @@ t = np.linspace(0, 100, 400)
 for T0, t_hit, lab, xy in [
     (T.t_amb, T.t_cold, "from ambient", (3, 30)),
     (T.t_equil, T.t_hot, "from $S_1$ equilibrium", (52, 206)),
-]:  # label above-right along the warm curve, clear of the 155 C line and top border
+]:  # label above-right along the warm curve, clear of the insulation limit and top border
     T0c = T0.to(degC).magnitude
     curve = t_inf - (t_inf - T0c) * np.exp(-t / tau_s)
     bx.plot(t, curve, color=R["measured"], lw=1.8, ls="-" if xy[0] < 10 else (0, (5, 2)))
@@ -2237,9 +2253,7 @@ class SpringBrake:
 # │ Goal:    Locate the speed at which short-circuit braking torque peaks on
 # │          the running machine's hub motors and compare it with the drive
 # │          limit.
-# │ Show:    omega_e = R/L = 371 rad/s; with 20 pole pairs the wheel speed is
-# │          18.6 rad/s, about 177 rpm, above the 108 rpm of the 1.5 m/s drive
-# │          limit.
+# │ Show:    Electrical and wheel speeds at peak torque versus the drive limit.
 # │ How:     tau_short = K^2 omega R / (R^2 + (N_poles omega L)^2) peaks at
 # │          N_poles omega L = R; line R and L (same ratio as per phase).
 # └─────────────────────────────────────────────────────────────────────────────
@@ -2264,12 +2278,15 @@ class PhaseShortPeak:
     check(pole_pairs == 20, f"Unexpected pole-pair count: {pole_pairs}")
     check(abs(omega_e_peak.magnitude - 371.35) < 0.01, f"Unexpected electrical peak speed: {omega_e_peak}")
     check(abs(omega_m_peak_rads.magnitude - 18.57) < 0.01, f"Unexpected wheel rad/s at the peak: {omega_m_peak_rads}")
+    # margin_phase_short_braking_knee.svg draws the peak speed.
     check(abs(omega_m_peak.magnitude - 177.31) < 0.01, f"Unexpected wheel speed at the peak: {omega_m_peak}")
     check(omega_m_peak > omega_drive, "The peak must lie above the drive-limit wheel speed.")
-    # margin_phase_short_braking_knee.svg fig-alt hand-types 177 and 108 rpm
+    # margin_phase_short_braking_knee.svg draws both the peak and the drive limit.
     check(round(omega_drive.to(rpm).magnitude) == 108, f"Unexpected drive-limit wheel speed: {omega_drive}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    omega_drive_alt_str = fmt_int(round(omega_drive.to(rpm).magnitude), commas=False)
+    omega_m_peak_alt_str = fmt_int(round(omega_m_peak.to(rpm).magnitude), commas=False)
     pole_pairs_str = fmt_int(pole_pairs)
     omega_e_peak_str = fmt_angular_velocity(omega_e_peak, unit=radian / second, precision=1)
     omega_m_peak_rads_str = fmt_angular_velocity(omega_m_peak_rads, unit=radian / second, precision=1)
@@ -2284,7 +2301,7 @@ Phase-short dynamic braking generates a counter-torque that at low speed grows i
 [^fn-phase-short-peak]: **Phase-Short Braking Peak**\index{Phase-short braking!speed peak}: Shorting the terminals sets both rotating-frame voltages to zero in the stator equations of @sec-appendix-systems-actuators. For a non-salient motor with equal axis inductances $\PhaseInductance$ at steady electrical speed $\ElectricalAngularSpeed = \RotorPolePairCount \RotorAngularSpeed$, eliminating $\DirectAxisCurrent = (\ElectricalAngularSpeed \PhaseInductance/\PhaseResistance)\TorqueProducingCurrent$ gives braking torque $|\MotorTorque| = \frac{3}{2} \RotorPolePairCount \PermanentMagnetFluxLinkage^2 \frac{\ElectricalAngularSpeed \PhaseResistance}{\PhaseResistance^2 + \ElectricalAngularSpeed^2 \PhaseInductance^2}$. Differentiating with respect to $\ElectricalAngularSpeed$ locates the peak where inductive reactance matches resistance ($\ElectricalAngularSpeed \PhaseInductance = \PhaseResistance$), giving $\ElectricalAngularSpeed = \PhaseResistance/\PhaseInductance$ and wheel speed $\RotorAngularSpeed = \PhaseResistance/(\RotorPolePairCount \PhaseInductance)$.
 
 ::: {.column-margin}
-![](images/svg/margin_phase_short_braking_knee.svg){width="100%" fig-alt="Curve of phase-short braking torque against wheel speed that rises through a gray operating band, passes a hollow dot at the 108 rpm drive limit marked by a dashed drop line to the speed axis, peaks at a dot labeled peak 177 rpm, then falls in red through a shaded region labeled fades with speed."}
+![](images/svg/margin_phase_short_braking_knee.svg){width="100%" fig-alt="Curve of phase-short braking torque against wheel speed that rises through a gray operating band, passes a hollow dot at the `{python} PhaseShortPeak.omega_drive_alt_str` rpm drive limit marked by a dashed drop line to the speed axis, peaks at a dot labeled peak `{python} PhaseShortPeak.omega_m_peak_alt_str` rpm, then falls in red through a shaded region labeled fades with speed."}
 
 *Phase-short braking peaks at `{python} PhaseShortPeak.omega_m_peak_str`, above the base's `{python} PhaseShortPeak.omega_drive_str` limit.*
 :::
@@ -2320,11 +2337,8 @@ The capacitor-only endpoint is a screening calculation: if it exceeds a componen
 # │          48-to-24 V converter's undervoltage lockout, and regenerative
 # │          voltage during a stop from the drive limit; the transient minimum
 # │          requires separate qualification.
-# │ Show:    70 A through 60 mOhm drops 4.2 V: 54 -> 49.8 V full, 42 -> 37.8 V
-# │          depleted, 4.8 V above the 33 V lockout (150 A would cross it);
-# │          75 percent of 414 J = 310.5 J; capacitor-only endpoint from 54 V
-# │          about 176.5 V; 750 ms stop, 828 W peak; chopper resistor
-# │          <= 4.35 Ohm at the 60 V clamp; 100 V switches.
+# │ Show:    Sustained voltage at both charge states, lockout margin, recovered
+# │          energy, unclamped voltage, and the chopper resistance bound.
 # │ How:     calc_voltage_droop with RM.drive_bus_* and AISLE.i_rail_transient;
 # │          compute share from the Orin TDP through the converter efficiency;
 # │          E_k from MachineMomentum.e_k; capacitor energy balance from full
@@ -2332,6 +2346,7 @@ The capacitor-only endpoint is a screening calculation: if it exceeds a componen
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
+from mlsysim.fmt import fmt_magnitude
 from mlsysim.fmt import fmt, fmt_int
 from mlsysim.fmt import (
     fmt_mass,
@@ -2398,6 +2413,7 @@ class DriveBusIntegrity:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(dv.magnitude - 4.2) < 1e-9, f"Resistive drop must be 4.2 V: {dv}")
     check(abs(v_sustained.magnitude - 49.8) < 1e-9, f"Unexpected full-charge sustained voltage: {v_sustained}")
+    # margin_drive_bus_voltage_window.svg draws the lower operating voltage.
     check(abs(v_sag_low.magnitude - 37.8) < 1e-9, f"Unexpected depleted sustained voltage: {v_sag_low}")
     check(abs(margin_low.magnitude - 4.8) < 1e-9, f"Unexpected depleted margin: {margin_low}")
     check(v_sag_low > v_uvlo, "At 48 V the sustained screen must stay above the converter lockout even when depleted.")
@@ -2405,6 +2421,7 @@ class DriveBusIntegrity:
     check(i_compute < di, "The compute share must be part of the coincident step.")
     check(abs(e_k.magnitude - 414.0) < 1e-6, f"Unexpected kinetic energy: {e_k}")
     check(abs(e_regen.magnitude - 310.5) < 1e-6, f"Unexpected regenerated energy: {e_regen}")
+    # margin_drive_bus_voltage_window.svg draws the unclamped endpoint.
     check(abs(v_final.magnitude - 176.47) < 0.01, f"Unexpected capacitor-only endpoint: {v_final}")
     check(e_cap_to_clamp < e_regen, "The capacitor alone must not absorb the stop before the clamp.")
     check(abs(t_stop.magnitude - 750.0) < 1e-6, f"Unexpected stop duration: {t_stop}")
@@ -2416,16 +2433,23 @@ class DriveBusIntegrity:
     check(abs(r_max.magnitude - 4.3478) < 1e-3, f"Unexpected chopper resistance bound: {r_max}")
     check(r_candidate <= r_max and p_candidate >= p_peak, "The candidate resistor must meet both bounds.")
     check(v_full < v_clamp <= v_conv_max < v_breakdown, "Clamp above full charge, within the converter, below the switches.")
-    # margin_drive_bus_voltage_window.svg fig-alt hand-types 33, 37.8, 54, 60, 100, and 176.5 volts
+    # margin_drive_bus_voltage_window.svg draws the operating band, voltage limits and unclamped endpoint.
     check(
         [round(x.to(volt).magnitude, 1) for x in (v_uvlo, v_full, v_clamp, v_breakdown)] == [33.0, 54.0, 60.0, 100.0],
-        "Voltage-window fig-alt values drifted.",
+        "Voltage-window SVG labels drifted.",
     )
-    check(round(v_conv_max.to(volt).magnitude, 1) == 67.2, "Alt: converter upper tick is 67.2 V")
+    check(round(v_conv_max.to(volt).magnitude, 1) == 67.2, "SVG: converter upper tick is 67.2 V")
     check(v_bus_nom.to(volt).magnitude == 47.7, "Prose: nominal voltage of the 48 V class pack")
     check(v_control.to(volt).magnitude == 24, "Prose: converter feeds the 24 V rail")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    v_uvlo_alt_str = fmt_magnitude(v_uvlo, unit=volt, precision=0)
+    v_full_alt_str = fmt_magnitude(v_full, unit=volt, precision=0)
+    v_clamp_alt_str = fmt_magnitude(v_clamp, unit=volt, precision=0)
+    v_breakdown_alt_str = fmt_magnitude(v_breakdown, unit=volt, precision=0)
+    v_sag_low_alt_str = fmt_magnitude(v_sag_low, unit=volt, precision=1)
+    v_conv_max_alt_str = fmt_magnitude(v_conv_max, unit=volt, precision=1)
+    v_final_alt_str = fmt_magnitude(v_final, unit=volt, precision=1)
     m_str = fmt_mass(m, unit=kilogram, precision=0)
     v_str = fmt_velocity(v, unit=meter / second, precision=1)
     a_brake_str = fmt_acceleration(a_brake, unit=meter / second**2, precision=0)
@@ -2522,7 +2546,7 @@ The mobile manipulator's lithium-ion pack feeds a `{python} DriveBusIntegrity.v_
 :::
 
 ::: {.column-margin}
-![](images/svg/margin_drive_bus_voltage_window.svg){width="100%" fig-alt="Vertical voltage scale for the drive bus with labeled ticks: 33 volts converter lockout in red at the bottom, a gray operating band from 37.8 volts up to 54 volts, 60 volts chopper clamp, 67.2 volts converter max, 100 volts switch rating in red, and 176.5 volts unclamped stop in red at the top, with a dashed red arrow rising from the full pack to the unclamped endpoint."}
+![](images/svg/margin_drive_bus_voltage_window.svg){width="100%" fig-alt="Vertical voltage scale for the drive bus with labeled ticks: `{python} DriveBusIntegrity.v_uvlo_alt_str` volts converter lockout in red at the bottom, a gray operating band from `{python} DriveBusIntegrity.v_sag_low_alt_str` volts up to `{python} DriveBusIntegrity.v_full_alt_str` volts, `{python} DriveBusIntegrity.v_clamp_alt_str` volts chopper clamp, `{python} DriveBusIntegrity.v_conv_max_alt_str` volts converter max, `{python} DriveBusIntegrity.v_breakdown_alt_str` volts switch rating in red, and `{python} DriveBusIntegrity.v_final_alt_str` volts unclamped stop in red at the top, with a dashed red arrow rising from the full pack to the unclamped endpoint."}
 
 *The bus must stay between the `{python} DriveBusIntegrity.v_uvlo_str` lockout and the clamp; an unclamped stop reaches `{python} DriveBusIntegrity.v_final_str`.*
 :::

@@ -6,12 +6,11 @@ r"""Find math, and the symbols a volume or chapter declares. Shared by this topi
 
 from __future__ import annotations
 
-import json
 import re
 from bisect import bisect_right
 from dataclasses import dataclass
 from itertools import accumulate
-from typing import Any, Iterator
+from typing import Iterator
 
 from binder.topics.check import Page
 
@@ -47,14 +46,12 @@ class Math:
     column: int
     text: str
     display: bool
-    source: str = "body"  # or "caption", "fmt_math", "pseudocode", "quiz"
+    source: str = "body"  # or "caption", "fmt_math", "pseudocode"
     section: str = ""
 
 
 def page_math(page: Page) -> list[Math]:
-    """Return all the math on a chapter or in a quiz file."""
-    if page.path.endswith(".json"):
-        return quiz_math(page.text)
+    """Return all the math in a chapter."""
     return chapter_math(page.text) + cell_math(page.text) + pseudocode_math(page.text)
 
 
@@ -109,20 +106,6 @@ def pseudocode_math(text: str) -> list[Math]:
             for _, column, math, display in _between_dollars(line, line):
                 found.append(Math(number, column, math, display, "pseudocode", section))
     return found
-
-
-def quiz_math(text: str) -> list[Math]:
-    """Return the math in every string of a quiz file. ``section`` is the path to it."""
-
-    def walk(node: Any, path: str) -> Iterator[Math]:
-        if isinstance(node, (dict, list)):
-            for key, value in node.items() if isinstance(node, dict) else enumerate(node):
-                yield from walk(value, f"{path}/{key}")
-        elif isinstance(node, str):
-            for _, column, math, display in _between_dollars(node, node):
-                yield Math(0, column, math, display, "quiz", path[1:])
-
-    return list(walk(json.loads(text), ""))
 
 
 def sections(page: Page, level: int) -> list[str]:

@@ -200,3 +200,12 @@ def test_a_build_of_one_chapter_may_link_to_chapters_it_left_out(tmp_path, monke
     other = "../../../vol2/02_b/02_b.html#sec-b"
     assert broken(tmp_path / "_build" / "html-vol1" / "chapters" / "01_a") == [c, other]
     assert broken(tmp_path / "whole" / "html-vol1") == [b, c, other]
+
+
+def test_title_survives_a_computed_value_in_the_caption(tmp_path):
+    """Captions print values with `{python} ...`, whose brace must not end the attributes."""
+    chapter = tmp_path / "vol1" / "01_intro" / "01_intro.qmd"
+    chapter.parent.mkdir(parents=True)
+    chapter.write_text('::: {#fig-power fig-cap="**The Power Path**: Draws `{python} Rack.power_str` at peak."}\n:::\n')
+    _, titles = rcr.build_qmd_mapping([(tmp_path / "vol1", tmp_path)])
+    assert titles["fig-power"] == "The Power Path"

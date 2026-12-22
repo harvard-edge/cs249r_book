@@ -1,6 +1,5 @@
 ---
 number-offset: [3]
-quiz: data_storage_quizzes.json
 concepts: data_storage_concepts.yml
 engine: jupyter
 notation-local: [\DataLoaderWorkerCount, \DatasetShardCount, \HotTierHitProbability, \HotTierServiceTime, \InputPipelineServiceRate, \InputPipelineStageIndex, \InputStageServiceRate, \MinimumPrefetchBufferCount, \MissPathServiceTime, \RequiredInputBandwidth, \ShardReaderCount, \StorageIngestBandwidth, \TailStepIoTime, \TargetComputeTimeFraction, \TieredRequestServiceTime]
@@ -201,6 +200,7 @@ class StorageFuelLineContext:
     check(fp16_bytes == 2 * byte and fp32_bytes == 4 * byte, "Prose: FP16 and FP32 storage widths")
     check(ckpt_total.to(GB).magnitude > 1000, "175B checkpoint must be > 1 TB")
     check(checkpoint_count_val == 4320, "30 days at 10-min checkpoint interval should be 4320")
+    check(ckpt_epoch_ratio > 1000, "Checkpoint writes exceed a thousand epochs of input")
     check(ckpt_epoch_floor == 1000, f"Caption: checkpoint writes exceed one epoch by more than 1,000 times, got {ckpt_epoch_ratio:.0f}x")
     check(run_accels == 2 * ref_accels, "Running cluster is described as twice the reference cluster")
     check(
@@ -241,13 +241,15 @@ class StorageFuelLineContext:
     check(round(run_time.to(day).magnitude, 1) == 26.8, "Prose quotes a modeled epoch of about 26.8 days")
     check(run_time < training_window, "The modeled run must fit inside the 30-day training window")
     check({tp_degree, pp_degree, replica_gpus, run_replicas} <= set(_count_words), "Every layout count quoted in prose needs its spelled-out form")
-    check(round(ckpt_fleet_total.to("PB").magnitude, 1) == 10.6, 'Prose: 10.6 PB of checkpoint writes')
-    check(round(tokenized_text.to(TB).magnitude) == 6, 'Prose: 6 TB epoch')
+    check(round(ckpt_fleet_total.to("PB").magnitude, 1) == 10.6, 'data_storage_checkpoint_dominance.svg draws 10.6 PB of checkpoint writes')
+    check(round(tokenized_text.to(TB).magnitude) == 6, 'data_storage_checkpoint_dominance.svg draws 6 TB epoch')
     check(token_id_bytes.to(byte).magnitude == 4, 'Prose: 4-byte token IDs')
-    check(gpt3_params.to("Bparam").magnitude == 175, 'Prose: 175-billion parameter language model')
     check(compressed_text.to(TB).magnitude <= 4, 'Prose: 4 TB pool can hold the compressed corpus')
+    check(round(gpt3_params.to("Bparam").magnitude) == 175, "Title types this number.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    writes_pb_str = fmt(ckpt_fleet_total.to("PB").magnitude, precision=1)
+    epoch_tb_digits_str = fmt_int(tokenized_text.to(TB).magnitude)
     node_gpus_word_str = fmt_word(dgx_gpus)
     run_node_gpus_word_str = fmt_word(run_cluster.node.accelerators_per_node)
     gpt3_billion_str = fmt_int(gpt3_params.to("Bparam").magnitude)
@@ -311,7 +313,7 @@ The problem is deceptive because storage technology has improved substantially. 
 The storage problem joins physics with economics. Physics favors the memory closest to the accelerator, which offers the highest bandwidth in the smallest capacity; economics favors shared storage, which pools far more capacity at lower cost per byte behind additional interfaces and service queues. Device technology, interconnects, and contention then determine the rate a particular consumer actually receives. The engineering task is to place and move data so that the accelerator receives each batch before it is needed. The resulting design problem is quantitative. It asks how fast each tier must be, how deep the pipeline must run, and which bytes are worth keeping close to the accelerator. Improving arithmetic throughput alone does not improve input delivery or checkpoint persistence. Those paths require their own bandwidth and latency budgets.
 
 ::: {.column-margin}
-![](images/svg/data_storage_checkpoint_dominance.svg){width="100%" fig-alt="Two horizontal bars on a log scale: a long blue bar for 10.6 PB of checkpoint writes over the run's full planning window above a short bar for one 6 TB epoch of training data, showing checkpoints move over a thousand times more bytes."}
+![](images/svg/data_storage_checkpoint_dominance.svg){width="100%" fig-alt="Two horizontal bars on a log scale: a long blue bar for `{python} StorageFuelLineContext.writes_pb_str` PB of checkpoint writes over the run's full planning window above a short bar for one `{python} StorageFuelLineContext.epoch_tb_digits_str` TB epoch of training data, showing checkpoints move over a thousand times more bytes."}
 
 *Over the run, checkpoint writes exceed one epoch of training-data reads by more than `{python} StorageFuelLineContext.ckpt_epoch_floor_str` times.*
 :::
@@ -321,6 +323,45 @@ The canonical training-data footprint for this example is roughly `{python} Stor
 Checkpoint writes dwarf that input read. Each resumable mixed-precision Adaptive Moment Estimation (Adam) checkpoint stores FP16 model weights at `{python} StorageFuelLineContext.fp16_bytes_str` bytes per parameter, FP32 master weights at `{python} StorageFuelLineContext.fp32_bytes_str`, and two FP32 Adam moments at `{python} StorageFuelLineContext.fp32_bytes_str` each, totaling `{python} StorageFuelLineContext.ckpt_bpp_str` bytes per parameter. This is the `{python} StorageFuelLineContext.training_state_bpp_str`-byte training state of @sec-compute-node-memory without its `{python} StorageFuelLineContext.gradient_bpp_str`-byte FP16 gradients, which are recomputed after restore, while scheduler, random-number-generator, and data-loader metadata are negligible at this scale. The resulting checkpoint is `{python} StorageFuelLineContext.ckpt_total_gb_str` every `{python} StorageFuelLineContext.checkpoint_interval_str`. The storage plan budgets a `{python} StorageFuelLineContext.training_window_attr_str` training window, which the modeled `{python} StorageFuelLineContext.run_time_days_attr_str` epoch fits inside. Over that window on the `{python} StorageFuelLineContext.run_nodes_str`-node cluster, the storage system must deliver `{python} StorageFuelLineContext.tokenized_text_tb_str` of tokenized training data in the run's single epoch, absorb `{python} StorageFuelLineContext.ckpt_fleet_total_pb_str` of checkpoint writes, and stage model weights for evaluation runs. The sections that follow use this same contract for every checkpoint size, duration, retention total, and lifetime-write calculation.
 
 Those numbers force the storage path. ML access patterns first invert the assumptions behind conventional storage systems. That inversion forces a hierarchy from HBM to cold archive. The hierarchy then requires a pipeline equation that sizes delivery and direct data paths that remove host copies. It also requires a checkpoint protocol for the dominant write traffic, commit boundaries that keep every versioned artifact reproducible (generated training data included), and economics that decide which bytes belong at each tier. Serving-time model loading and retrieval indexes are variations on the same fuel-line problem, while new memory and storage devices shift the boundaries between tiers. In each workload, the storage system must place the right representation at the right distance before the accelerator asks for it.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE FUEL LINE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Fuel Line".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware
+from mlsysim.fmt import fmt_int
+
+class SelfCheckStorageFuelLine:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    drive = Hardware.Tech.Storage.NvmeGen4
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    drive_ratio = (StorageFuelLineContext.h100_bw / drive.bandwidth).to("").magnitude
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    drive_ratio_str = fmt_int(drive_ratio)
+```
+
+::: {.quiz type="mcq" answer="C"}
+An H100's HBM moves data about `{python} SelfCheckStorageFuelLine.drive_ratio_str` times faster than one NVMe drive. Why does this ratio not set the storage feed requirement?
+
+a. Faster tiers stage upcoming batches while the durable tier preserves data
+b. Checkpoint writes over the run move more bytes than input reads
+c. That bandwidth also serves repeated weight and activation traffic
+d. Training-token count grows in proportion to the model's parameter count
+
+::: {.answer}
+HBM bandwidth also serves weight, activation, and tensor traffic, so the feed rate is input-batch bytes per compute window instead. Staging batches in faster tiers is true, but explains why a hierarchy helps.
+
+*Learning Objective*: Explain why a tier bandwidth ratio is not a feed requirement.
+:::
+:::
 
 ## How ML Workloads Invert Storage Assumptions {#sec-storage-workload-inversion}
 
@@ -455,7 +496,6 @@ class StorageAccessPatternFacts:
     rollout_total = rollout.total_bytes
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(gpt3_params.to("Bparam").magnitude == 175, "Prose: 175B running model")
     check(abs(ckpt_burst.to(TB).magnitude - ckpt_total.to(TB).magnitude) < 0.01, "Burst write volume must equal checkpoint size")
     check(abs(rollout_total.to(TB).magnitude - 35) < 1e-6, "100 replicas of 350 GB FP16 weights should total 35 TB")
     check(compressed_text < tokenized_text, 'Prose: typically expands to')
@@ -514,6 +554,67 @@ Consider the storage subsystem for a new ML training cluster with 512 GPUs. The 
 :::
 
 Translating these five inversions into a concrete architecture requires separating how a dataset is packaged from how fast each storage tier must serve it. The required delivery rate depends on workload demand rather than parameter count alone. It equals the aggregate input bytes consumed during a delivery window divided by that window, a rate that representation, batch size, parallelism, and compute time jointly set (@sec-storage-pipeline-equation) and that prefetching alone cannot sustain when demand exceeds a tier's allocated share. In the running example, the `{python} StorageFuelLineContext.training_tokens_str` tokens of training data produce roughly `{python} StorageAccessPatternFacts.tokenized_text_tb_str` of sequential token-ID reads per epoch from a `{python} StorageAccessPatternFacts.compressed_text_tb_str` compressed source corpus. Stored as one file per sample, that corpus would spend its storage budget on file opens rather than payload bytes, the metadata bottleneck that @sec-storage-tier3-pfs develops as the small file problem. Preprocessing the corpus into large sequential shards [@aizman2019] amortizes open, seek, and close costs across many tokens without changing the payload byte rate (@sec-storage-data-formats). Where those shards should live, and how close to the accelerator, is the question the storage hierarchy answers.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: HOW ML WORKLOADS INVERT STORAGE ASSUMPTIONS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "How ML Workloads Invert Storage Assumptions".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_multiple
+
+class SelfCheckStorageWorkloadInversion:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    compute_gain = 16  # scenario assumption: quiz premise
+    delivery_fraction = 1 / 4  # scenario assumption: quiz premise
+    low_gain = 2  # distractor: no calculation behind it
+    high_gain = 8  # distractor: no calculation behind it
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    speedup = 1 / max(1 / compute_gain, delivery_fraction)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(delivery_fraction == 0.25, "Self-check: Delivery takes one quarter of the original compute time")
+    check(speedup < compute_gain, "Delivery limits the accelerated pipeline")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    low_mult_str = fmt_multiple(low_gain, precision=0)
+    high_mult_str = fmt_multiple(high_gain, precision=0)
+    speedup_mult_str = fmt_multiple(speedup, precision=0)
+    compute_gain_mult_str = fmt_multiple(compute_gain, precision=0)
+    compute_gain_str = fmt_int(compute_gain)
+    speedup_str = fmt_int(speedup)
+    normalized_batch_time_math = fmt_math(rf"\max(1/{compute_gain_str}, 1/{fmt_int(1 / delivery_fraction)}) = 1/{speedup_str}")
+```
+
+::: {.quiz type="tf"}
+True or False: An LRU cache holding 10 percent of a corpus serves about 10 percent of reads when a job scans that corpus cyclically.
+
+::: {.answer}
+False. In a cyclic scan larger than the cache, LRU evicts each sample before its next access, so the hit rate approaches 0 percent.
+
+*Learning Objective*: Explain why recency caching fails for full-corpus scans.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Input delivery takes one quarter of the original compute time and overlaps fully with compute. By how much does a `{python} SelfCheckStorageWorkloadInversion.compute_gain_str` times faster accelerator raise batch throughput?
+
+a. About `{python} SelfCheckStorageWorkloadInversion.low_mult_str`
+b. About `{python} SelfCheckStorageWorkloadInversion.speedup_mult_str`
+c. About `{python} SelfCheckStorageWorkloadInversion.high_mult_str`
+d. About `{python} SelfCheckStorageWorkloadInversion.compute_gain_mult_str`
+
+::: {.answer}
+Overlapped batch time is the longer of compute and delivery: `{python} SelfCheckStorageWorkloadInversion.normalized_batch_time_math` of the original, so throughput rises `{python} SelfCheckStorageWorkloadInversion.speedup_mult_str`. Expecting `{python} SelfCheckStorageWorkloadInversion.compute_gain_mult_str` ignores that delivery time stays fixed.
+
+*Learning Objective*: Calculate the throughput plateau that a fixed input path imposes.
+:::
+:::
 
 ## The ML Storage Hierarchy {#sec-storage-hierarchy}
 
@@ -655,13 +756,17 @@ class StoragePyramidContext:
         round(pfs_per_node_bw.to(GB / second).magnitude) == round(Systems.Storage.PfsPerNodeShare.bandwidth.to(GB / second).magnitude),
         "Computed per-node PFS share must round to the registry per-node share used later in the chapter",
     )
-    check(round(h100_bw.to("TB/s").magnitude, 2) == 3.35, 'Prose: H100 HBM bandwidth is 3.35 TB/s')
-    check(round(host_dram_bw.to("GB/s").magnitude) == 200, 'Prose: host DRAM bandwidth is 200 GB/s')
-    check(raid0_drive_count == 4, 'Prose: four-drive NVMe')
-    check(round(raid0_bw.to("GB/s").magnitude) == 28, 'Prose: NVMe 28 GB/s')
-    check(round(pfs_per_node_bw.to(GB / second).magnitude) == 4, 'Prose: about 4 GB/s')
+    check(round(h100_bw.to("TB/s").magnitude, 2) == 3.35, 'data_storage_bandwidth_cliff.svg draws H100 HBM at 3.35 TB/s')
+    check(round(host_dram_bw.to("GB/s").magnitude) == 200, 'data_storage_bandwidth_cliff.svg draws host DRAM at 200 GB/s')
+    check(raid0_drive_count == 4, 'data_storage_bandwidth_cliff.svg draws four-drive NVMe')
+    check(round(raid0_bw.to("GB/s").magnitude) == 28, 'data_storage_bandwidth_cliff.svg draws NVMe 28 GB/s')
+    check(round(pfs_per_node_bw.to(GB / second).magnitude) == 4, 'data_storage_bandwidth_cliff.svg draws about 4 GB/s')
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    stripe_gbps_str = fmt_int(raid0_bw.to("GB/s").magnitude)
+    share_gbps_str = fmt_int(pfs_per_node_bw.to("GB/s").magnitude)
+    hbm_tbps_str = fmt(h100_bw.to("TB/s").magnitude, precision=2)
+    dram_gbps_str = fmt_int(host_dram_bw.to("GB/s").magnitude)
     raid0_drives_word_str = fmt_word(raid0_drive_count)
     compressed_text_tb_str = fmt_memory(compressed_text, unit=TB, precision=0, commas=False)
     tokenized_text_tb_str = fmt_memory(tokenized_text, unit=TB, precision=0, commas=False)
@@ -680,7 +785,7 @@ class StoragePyramidContext:
 ```
 The rest of the chapter numbers the six tiers by distance from the accelerator, from Tier 0 (HBM) through Tier 1 (host DRAM), Tier 2 (local NVMe), Tier 3 (parallel file system), and Tier 4 (object storage) to Tier 5 (archive). Distance alone hides an important distinction, because each tier's bandwidth figure describes a different scope: per accelerator, per node, or a shared service divided among its clients (@fig-storage-pyramid).
 
-::: {#fig-storage-pyramid fig-env="figure" fig-pos="htb" fig-cap="**ML Storage Hierarchy**: The six tiers of @tbl-storage-hierarchy-merged stacked by distance from the accelerator, with band width showing schematically how capacity grows toward the base; the table carries the numbers. The left brackets give the scope of each tier's bandwidth figure, and each glyph shows what shares it: one accelerator, the accelerators of one node, or many nodes drawing on one aggregate shared service. The right column gives the physical path each byte travels to reach the accelerator. Blue memory tiers are bought per GB; green storage tiers are rented or provisioned per GB-month; the gray archive tier is offline media." fig-alt="A six-band pyramid, narrow at the top and wide at the base: GPU HBM, host DRAM, local NVMe, parallel file system, object storage, and archive. Brackets on the left group HBM as per accelerator, host DRAM and local NVMe as per node, and the bottom three as a shared service; beside them, small glyphs show a single accelerator chip, one node outline holding eight chips, and three stacked node outlines of the same eight chips, each tied to one vertical green shared bar. A right-hand column lists each tier's path: millimeters over a silicon interposer, centimeters over the host memory bus, centimeters over PCIe lanes, meters over a switched network, kilometers of data-center fiber, and offline media."}
+::: {#fig-storage-pyramid fig-env="figure" fig-pos="htb" fig-cap="**ML Storage Hierarchy**: The six tiers of @tbl-storage-hierarchy-merged stacked by distance from the accelerator, with band width showing schematically how capacity grows toward the base; the table carries the numbers. The left brackets give the scope of each tier's bandwidth figure, and each glyph shows what shares it: one accelerator, the accelerators of one node, or many nodes drawing on one aggregate shared service. The right column gives the physical path each byte travels to reach the accelerator. Blue memory tiers are bought per GB; green storage tiers are rented or provisioned per GB-month; the gray archive tier is offline media." fig-alt="A six-band pyramid, narrow at the top and wide at the base: GPU HBM, host DRAM, local NVMe, parallel file system, object storage, and archive. Brackets on the left group HBM as per accelerator, host DRAM and local NVMe as per node, and the bottom three as a shared service; beside them, small glyphs show a single accelerator chip, one node outline holding `{python} StorageFuelLineContext.node_gpus_word_str` chips, and three stacked node outlines of the same `{python} StorageFuelLineContext.node_gpus_word_str` chips, each tied to one vertical green shared bar. A right-hand column lists each tier's path: millimeters over a silicon interposer, centimeters over the host memory bus, centimeters over PCIe lanes, meters over a switched network, kilometers of data-center fiber, and offline media."}
 ![](images/svg/storage-hierarchy.svg)
 
 <!--
@@ -931,7 +1036,7 @@ The engineering challenge is to deliver each batch to HBM before the accelerator
 Which of those placement paths can keep an accelerator fed depends on how steeply bandwidth falls at each boundary in the hierarchy. Stepping down one level from a single accelerator's HBM (`{python} StoragePyramidContext.h100_bw_tb_per_s_str`) to the whole host's DRAM (~`{python} StoragePyramidContext.host_dram_bw_gb_per_s_str`) drops bandwidth by roughly `{python} StoragePyramidContext.hbm_host_dram_ratio_mult_str`, and that comparison still understates the cliff on an `{python} StorageFuelLineContext.node_gpus_word_str`-GPU node because all `{python} StorageFuelLineContext.node_gpus_word_str` accelerators share the same host-memory bandwidth. Comparing adjacent tiers requires making the scope of each rate explicit (per accelerator, per node, or across a shared service), as bracketed in @fig-storage-pyramid. Between host DRAM and NVMe, the ratio is roughly `{python} StoragePyramidContext.dram_nvme_ratio_mult_str` (`{python} StoragePyramidContext.host_dram_bw_gb_per_s_str` vs. ~`{python} StoragePyramidContext.raid0_bw_gb_per_s_str` from a `{python} StoragePyramidContext.raid0_drive_count_str`-drive RAID-0). Between NVMe and a parallel file system, the ratio depends on the per-node allocation. If a `{python} StoragePyramidContext.pfs_bw_tb_per_s_str` aggregate parallel file system (PFS) serves `{python} StoragePyramidContext.pfs_nodes_str` nodes, each node receives roughly `{python} StoragePyramidContext.pfs_per_node_bw_gb_per_s_str`, a `{python} StoragePyramidContext.raid0_pfs_ratio_mult_str` reduction from the local RAID-0 stripe. Object-storage throughput likewise depends on the client path and allocation; there is no fixed ratio to a parallel file system.
 
 ::: {.column-margin}
-![](images/svg/data_storage_bandwidth_cliff.svg){width="100%" fig-alt="Four horizontal violet bars on a log scale, longest at top: HBM 3.35 TB/s, host DRAM 200 GB/s, four-drive NVMe 28 GB/s, and a per-node parallel-file-system share of about 4 GB/s."}
+![](images/svg/data_storage_bandwidth_cliff.svg){width="100%" fig-alt="Four horizontal violet bars on a log scale, longest at top: HBM `{python} StoragePyramidContext.hbm_tbps_str` TB/s, host DRAM `{python} StoragePyramidContext.dram_gbps_str` GB/s, `{python} StoragePyramidContext.raid0_drives_word_str`-drive NVMe `{python} StoragePyramidContext.stripe_gbps_str` GB/s, and a per-node parallel-file-system share of about `{python} StoragePyramidContext.share_gbps_str` GB/s."}
 
 *Per-client bandwidth falls roughly `{python} StoragePyramidContext.tier_drop_low_str` to `{python} StoragePyramidContext.tier_drop_high_mult_str` at each step from HBM to a node's share of the parallel file system.*
 :::
@@ -1046,12 +1151,14 @@ class TextImageBandwidth:
     check(1500 < ratio_val < 2100, "Image/text bandwidth ratio should be about 1,800x")
     check(image.consumers == n_gpus and image.step_time == step, "Both jobs run on the same cluster and step time")
     check(pfs_share < 1 / 3 and round(1 / pfs_share) == 3, f"Prose: image job consumes nearly a third of the 1 TB/s PFS, got {pfs_share:.3f}")
-    check(round(image_bw_gb_s_val) == 303, 'Prose: 303 GB/s')
-    check(round(text_bw_mb_s_val) == 168, 'Prose: 168 MB/s')
+    check(round(image_bw_gb_s_val) == 303, 'vol2_data_storage_margin_001.svg draws 303 GB/s')
+    check(round(text_bw_mb_s_val) == 168, 'vol2_data_storage_margin_001.svg draws 168 MB/s')
     check(text_tokens_per_gpu == 4096, 'Prose: 4,096-token sequences')
     check(token_bytes.to("byte").magnitude == 4, 'Prose: 4 bytes per text token')
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    image_gbps_str = fmt_int(image_bw_gb_s_val)
+    text_mbps_str = fmt_int(text_bw_mb_s_val)
     width_str = fmt_int(width)
     height_str = fmt_int(height)
     channels_str = fmt_int(channels)
@@ -1086,7 +1193,7 @@ class TextImageBandwidth:
 ```
 
 ::: {.column-margin}
-![](images/svg/vol2_data_storage_margin_001.svg){width="100%" fig-alt="Two-bar log-scale ladder: a long violet bar for image training at 303 GB/s above a short bar for text training at 168 MB/s."}
+![](images/svg/vol2_data_storage_margin_001.svg){width="100%" fig-alt="Two-bar log-scale ladder: a long violet bar for image training at `{python} TextImageBandwidth.image_gbps_str` GB/s above a short bar for text training at `{python} TextImageBandwidth.text_mbps_str` MB/s."}
 
 *Image training demands `{python} TextImageBandwidth.ratio_rounded_mult_str` the storage bandwidth of text.*
 :::
@@ -2366,6 +2473,7 @@ class ObjectStorageCost:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     s3_annual_val = bill.result.storage_cost
     nvme_annual_val = (bill.dataset_bytes * Infrastructure.Pricing.Storage.NvmeLowPerTbMonth.rate * bill.billing_period).to(USD).magnitude
+    annual_thousands = s3_annual_val / 1000
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     from mlsysim.fmt import check, fmt_usd
@@ -2375,6 +2483,7 @@ class ObjectStorageCost:
     egress_once_val = bill.result.egress_per_read
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    annual_thousands_str = fmt_int(annual_thousands)
     s3_annual_usd_str = fmt_usd(s3_annual_val, precision=0)
     nvme_annual_usd_str = fmt_usd(nvme_annual_val, precision=0)
     s3_rate_gb_mo_usd_per_month_str = fmt_usd(cost_s3_gb_mo, precision=2, commas=False, per="GB/month")
@@ -2600,6 +2709,107 @@ class PipelineCalcs:
     tstep_pipe_display_math = fmt_display_math(f"\\TrainingStepTime = \\max({_comp_ms:.0f}, {_io_ms:.0f}) = {_pipe_ms:.0f} \\text{{ ms}}")
 ```
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE ML STORAGE HIERARCHY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The ML Storage Hierarchy".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math
+
+class SelfCheckStorageHierarchy:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    cluster = StorageFuelLineContext.run_cluster
+    pfs = StoragePyramidContext.pfs_bw
+    hit_pct = 99  # scenario assumption: quiz premise
+    miss_penalty = 100  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    gpu_share = pfs / cluster.total_accelerators
+    hit = hit_pct / 100
+    miss = 1 - hit
+    mean_service = hit + miss * miss_penalty
+    throughput = 1 / mean_service
+    throughput_pct = 100 * throughput
+    divided_by_node_gpus = pfs / cluster.node.accelerators_per_node
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(round(throughput, 2) == 0.5, "Self-check: The cache delivers about one-half of the all-hot rate")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    pfs_bw_tb_value_str = fmt_int(pfs.to("TB/s").magnitude)
+    divided_by_node_gpus_str = fmt_int(divided_by_node_gpus.to("GB/s").magnitude)
+    node_share_str = fmt(StoragePyramidContext.pfs_per_node_bw.to("GB/s").magnitude, precision=1)
+    gpu_share_str = fmt(gpu_share.to("GB/s").magnitude, precision=1)
+    pfs_gbps_str = fmt_int(pfs.to("GB/s").magnitude)
+    pfs_tex_str = MarkdownStr(pfs_gbps_str.replace(",", "{,}"))
+    hit_pct_str = fmt_int(hit_pct)
+    hit_str = fmt(hit, precision=2)
+    miss_str = fmt(miss, precision=2)
+    penalty_str = fmt_int(miss_penalty)
+    mean_str = fmt(mean_service, precision=2)
+    throughput_str = fmt(throughput, precision=1)
+    throughput_pct_str = fmt_int(throughput_pct)
+    fraction_str = fmt(throughput, precision=2)
+    per_node_bandwidth_math = fmt_math(rf"{pfs_tex_str}/{StorageFuelLineContext.run_nodes_str} \approx {node_share_str}")
+    mean_access_cost_math = fmt_math(rf"{hit_str} \times 1 + {miss_str} \times {penalty_str} = {mean_str}")
+    retained_throughput_math = fmt_math(rf"1/{mean_str} \approx {fraction_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+A `{python} SelfCheckStorageHierarchy.pfs_bw_tb_value_str` TB/s parallel file system serves `{python} StorageFuelLineContext.run_nodes_str` nodes of `{python} StorageFuelLineContext.run_node_gpus_word_str` GPUs each. What read rate should a planner compare against one node's local NVMe stripe?
+
+a. About `{python} SelfCheckStorageHierarchy.gpu_share_str` GB/s
+b. About `{python} StoragePyramidContext.share_gbps_str` GB/s
+c. About `{python} SelfCheckStorageHierarchy.divided_by_node_gpus_str` GB/s
+d. About `{python} SelfCheckStorageHierarchy.pfs_gbps_str` GB/s
+
+::: {.answer}
+A shared tier's bandwidth is an aggregate divided among active clients: `{python} SelfCheckStorageHierarchy.per_node_bandwidth_math` GB/s per node. About `{python} SelfCheckStorageHierarchy.gpu_share_str` GB/s divides by all `{python} StorageFuelLineContext.run_accels_str` GPUs, a per-GPU share.
+
+*Learning Objective*: Calculate a node's share of a shared tier's aggregate bandwidth.
+:::
+:::
+
+::: {.quiz type="fill"}
+A hot tier serves `{python} SelfCheckStorageHierarchy.hit_pct_str` percent of serial requests, and the miss path takes `{python} SelfCheckStorageHierarchy.penalty_str` times the hot-tier time. The request rate is about ____ of the all-hot rate.
+
+::: {.answer}
+one-half (also `{python} SelfCheckStorageHierarchy.throughput_str` or `{python} SelfCheckStorageHierarchy.throughput_pct_str` percent). Mean service time is `{python} SelfCheckStorageHierarchy.mean_access_cost_math` hot-tier times, and `{python} SelfCheckStorageHierarchy.retained_throughput_math`.
+
+*Learning Objective*: Calculate effective request rate from hit rate and miss penalty.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Millions of 10 KB images, one per file, starve 10,000 workers while the file system's data servers sit mostly idle. Which change addresses the limit?
+
+a. Adding OSS nodes to raise aggregate data bandwidth
+b. Widening striping so each file spans more servers
+c. Hedging slow reads to a replica in another rack
+d. Packing samples into large shards that amortize opens
+
+::: {.answer}
+Every open passes through the metadata server, whose finite operation rate serializes per-file requests; shards amortize one open over many samples. Wider striping does not reduce per-file metadata work, and files this small fit in one stripe.
+
+*Learning Objective*: Diagnose a metadata-bound loader and choose the packaging fix.
+:::
+:::
+
+::: {.quiz type="short"}
+A client hedges every storage read by sending a duplicate to another replica at the median response time. Explain why this can worsen tail latency.
+
+::: {.answer}
+A median trigger duplicates about half of all requests, and that extra load can deepen the congestion behind the tail. Hedges help when triggered in the measured tail with spare capacity. Check that you linked duplicates to load.
+
+*Learning Objective*: Explain how a hedge trigger trades tail latency against load.
+:::
+:::
+
 ## The Data Pipeline Equation {#sec-storage-pipeline-equation}
 
 Whether a training job streams from object storage or reads from local NVMe, each worker's next batch must reach HBM before the current compute step finishes; falling short starves the fleet's accelerators, while provisioning far above demand strands capital in idle storage bandwidth. Sizing the hierarchy therefore begins by turning the accelerator consumption rate into a required byte rate. The data pipeline throughput equation\index{Data pipeline!throughput equation} in @eq-pipeline-throughput quantifies the bandwidth the pipeline must sustain for a target training rate:
@@ -2673,6 +2883,7 @@ class StallMonitoringCost:
     stall_increase_pp = 100 * stall_increase
     idle_cost = (cluster_gpus * gpu_hour_rate * week_hours * hour * stall_increase).to(USD)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(2 * cluster_gpus == StorageFuelLineContext.run_accels, "The reference cluster is half the running cluster")
     check(15_000 < idle_cost.magnitude < 20_000, f"Weekly idle cost unexpected: {idle_cost}")
     check(week_hours == 7 * 24, 'Prose: just one week')
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -2715,7 +2926,8 @@ The terms in @eq-pipeline-throughput explain why the chapter's workloads place s
 import statistics
 from mlsysim import load_series
 from mlsysim.core.units import GB, second
-from mlsysim.fmt import check, fmt_bandwidth, fmt_int, fmt_multiple, fmt_multiple_range
+from mlsysim.core.units import MIB_TO_BYTES
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_multiple, fmt_multiple_range
 
 class StorageDemandMeasured:
     """Per-accelerator storage demand measured in MLPerf Storage v1.0."""
@@ -2728,6 +2940,11 @@ class StorageDemandMeasured:
     accels = ("A100", "H100")
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    decimal_gap_pct = 100 * (1 - 1e6 / MIB_TO_BYTES)
+    low_gbps = min(r["io_GBps"] for r in rows)
+    high_gbps = round(max(r["io_GBps"] for r in rows), -2)
+    min_accels = min(r["num_accelerators"] for r in rows)
+    max_accels = round(max(r["num_accelerators"] for r in rows), -2)
     medians = (
         lambda rows=rows, wids=_workload_ids, accs=accels: {
             (w, a): statistics.median(r["io_GBps"] / r["num_accelerators"] for r in rows if r["workload"] == w and r["accelerator"] == a)
@@ -2744,7 +2961,6 @@ class StorageDemandMeasured:
     )()
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(result_count == 130, f"Expected all 130 Closed passing MLPerf Storage v1.0 submissions across 13 submitters, got {result_count}.")
     check(10 <= workload_spread <= 20, f"Prose says per-accelerator demand differs ~15x across workloads, got {workload_spread:.1f}.")
     check(1.4 <= min(gen_ratios) and max(gen_ratios) <= 2.2, f"Prose says H100 emulation raises demand 1.6-2x, got {gen_ratios}.")
     check(
@@ -2756,24 +2972,25 @@ class StorageDemandMeasured:
     check({r["workload"] for r in rows} == set(_workload_ids), 'Prose: lightest of the three')
     check({r["accelerator"] for r in rows} == set(accels), 'Prose: circles for A100 and triangles for H100')
     check(medians["unet3d", "A100"] > medians["cosmoflow", "A100"] > medians["resnet50", "A100"], 'Prose: U-Net highest and ResNet-50 lowest')
-    check(round(min(r["io_GBps"] for r in rows), 1) == 0.2, 'Prose: lower end of about 0.2 to 700')
-    check(round(max(r["io_GBps"] for r in rows), -2) == 700, 'Prose: upper end of about 0.2 to 700')
-    check(min(r["num_accelerators"] for r in rows) == 1, 'Prose: lower end of 1 to about 2,100')
-    check(round(max(r["num_accelerators"] for r in rows), -2) == 2100, 'Prose: upper end of 1 to about 2,100')
     check(all(r["au_mean_pct"] >= 90 for r in rows if r["workload"] != "cosmoflow"), 'Prose: 90 percent busy')
     check(all(r["au_mean_pct"] >= 70 for r in rows if r["workload"] == "cosmoflow"), 'Prose: 70 percent for CosmoFlow')
-    check(round(medians["unet3d", "A100"], 1) == 1.4, 'Prose: unet3d, A100 median 1.4')
-    check(round(medians["unet3d", "H100"], 1) == 2.8, 'Prose: unet3d, H100 median 2.8')
-    check(round(medians["cosmoflow", "A100"], 2) == 0.35, 'Prose: cosmoflow, A100 median 0.35')
-    check(round(medians["cosmoflow", "H100"], 2) == 0.55, 'Prose: cosmoflow, H100 median 0.55')
-    check(round(medians["resnet50", "A100"], 3) == 0.092, 'Prose: resnet50, A100 median 0.092')
-    check(round(medians["resnet50", "H100"], 2) == 0.18, 'Prose: resnet50, H100 median 0.18')
     check(
         all(0.8 <= r["io_GBps"] / r["num_accelerators"] / m <= 1.2 for r, m in normalized_rows),
         'Prose: each workload forms a band rising in proportion to accelerator count',
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    resnet50_h100_median_str = fmt(medians["resnet50", "H100"], precision=2)
+    resnet50_a100_median_str = fmt(medians["resnet50", "A100"], precision=3)
+    cosmoflow_h100_median_str = fmt(medians["cosmoflow", "H100"], precision=2)
+    cosmoflow_a100_median_str = fmt(medians["cosmoflow", "A100"], precision=2)
+    unet3d_h100_median_str = fmt(medians["unet3d", "H100"], precision=1)
+    unet3d_a100_median_str = fmt(medians["unet3d", "A100"], precision=1)
+    decimal_gap_pct_str = fmt_int(decimal_gap_pct)
+    low_gbps_digits_str = fmt(low_gbps, precision=1)
+    high_gbps_str = fmt_int(high_gbps)
+    min_accels_str = fmt_int(min_accels)
+    max_accels_str = fmt_int(max_accels)
     result_count_str = fmt_int(result_count)
     unet_h100_str = fmt_bandwidth(round(medians[("unet3d", "H100")], 1) * GB / second, unit=GB / second, precision=1)
     cosmo_h100_str = fmt_bandwidth(round(medians[("cosmoflow", "H100")], 2) * GB / second, unit=GB / second, precision=2)
@@ -2786,7 +3003,7 @@ MLPerf Storage measures these profiles on production storage systems. Each submi
 
 Per accelerator, the median demand differs about `{python} StorageDemandMeasured.workload_spread_mult_str` across workloads. ResNet-50 is demanding by image-classification standards, yet it is the lightest of the three because its samples are small 2D images while 3D U-Net reads whole medical volumes. An emulated H100 needs about `{python} StorageDemandMeasured.unet_h100_str` for 3D U-Net on medical volumes, `{python} StorageDemandMeasured.cosmo_h100_str` for CosmoFlow, and `{python} StorageDemandMeasured.resnet_h100_str` for ResNet-50 (@fig-mlperf-storage-demand, panel b). Emulating H100s instead of A100s raises every workload's demand by `{python} StorageDemandMeasured.gen_ratio_mult_range_str`, because the faster accelerator shortens $\IronLawComputeTime$ while the bytes per batch stay the same. A storage tier sized for one accelerator generation is therefore undersized for the next, even when the dataset and the model do not change.
 
-::: {#fig-mlperf-storage-demand fig-env="figure" fig-pos="htb" fig-cap="**Measured Storage Demand per Accelerator**: (a) Read throughput sustained by each of the `{python} StorageDemandMeasured.result_count_str` passing closed-division MLPerf Storage v1.0 submissions against its number of emulated accelerators, on logarithmic axes, by workload (color) and emulated accelerator (marker); throughput grows in proportion to the accelerator count. (b) Median throughput per emulated accelerator for each workload and accelerator, on a logarithmic axis. Accelerators are emulated with a fixed per-sample compute time and must stay at least 90 percent busy (70 percent for CosmoFlow); the values measure storage systems under that load rather than physical GPUs. Following MLCommons' reporting convention, throughput equals DLIO's binary megabytes per second divided by 1,000 (about 5 percent below decimal GB/s). Data from @mlcommons2024storage." fig-alt="Two stacked panels. Top: log-log scatter of 130 passing closed-division storage throughput results from about 0.2 to 700 gigabytes per second against 1 to about 2,100 emulated accelerators, for 3D U-Net in blue, CosmoFlow in orange, and ResNet-50 in green, with circles for A100 and triangles for H100; each workload forms a band rising in proportion to accelerator count, U-Net highest and ResNet-50 lowest. Bottom: grouped bars on a logarithmic axis of median gigabytes per second per accelerator, A100 and H100 side by side for each workload: 3D U-Net about 1.4 and 2.8, CosmoFlow about 0.35 and 0.55, ResNet-50 about 0.092 and 0.18."}
+::: {#fig-mlperf-storage-demand fig-env="figure" fig-pos="htb" fig-cap="**Measured Storage Demand per Accelerator**: (a) Read throughput sustained by each of the `{python} StorageDemandMeasured.result_count_str` passing closed-division MLPerf Storage v1.0 submissions against its number of emulated accelerators, on logarithmic axes, by workload (color) and emulated accelerator (marker); throughput grows in proportion to the accelerator count. (b) Median throughput per emulated accelerator for each workload and accelerator, on a logarithmic axis. Accelerators are emulated with a fixed per-sample compute time and must stay at least 90 percent busy (70 percent for CosmoFlow); the values measure storage systems under that load rather than physical GPUs. Following MLCommons' reporting convention, throughput equals DLIO's binary megabytes per second divided by 1,000 (about `{python} StorageDemandMeasured.decimal_gap_pct_str` percent below decimal GB/s). Data from @mlcommons2024storage." fig-alt="Two stacked panels. Top: log-log scatter of `{python} StorageDemandMeasured.result_count_str` passing closed-division storage throughput results from about `{python} StorageDemandMeasured.low_gbps_digits_str` to `{python} StorageDemandMeasured.high_gbps_str` gigabytes per second against `{python} StorageDemandMeasured.min_accels_str` to about `{python} StorageDemandMeasured.max_accels_str` emulated accelerators, for 3D U-Net in blue, CosmoFlow in orange, and ResNet-50 in green, with circles for A100 and triangles for H100; each workload forms a band rising in proportion to accelerator count, U-Net highest and ResNet-50 lowest. Bottom: grouped bars on a logarithmic axis of median gigabytes per second per accelerator, A100 and H100 side by side for each workload: 3D U-Net about `{python} StorageDemandMeasured.unet3d_a100_median_str` and `{python} StorageDemandMeasured.unet3d_h100_median_str`, CosmoFlow about `{python} StorageDemandMeasured.cosmoflow_a100_median_str` and `{python} StorageDemandMeasured.cosmoflow_h100_median_str`, ResNet-50 about `{python} StorageDemandMeasured.resnet50_a100_median_str` and `{python} StorageDemandMeasured.resnet50_h100_median_str`."}
 
 ```{python}
 #| echo: false
@@ -2800,7 +3017,7 @@ Per accelerator, the median demand differs about `{python} StorageDemandMeasured
 # │ How: StorageDemandMeasured (above); book_style.setup_plot().
 # │ Provenance:
 # │   - Data (measured): vol2/04_data_storage/data/mlperf_storage_v1_training.csv
-# │     (@mlcommons2024storage; @devarajan2021dlio; 130 Closed passing training
+# │     (@mlcommons2024storage; @devarajan2021dlio; Closed passing training
 # │     submissions across 13 submitters, io_GBps = DLIO MiB/s / 1,000) via
 # │     StorageDemandMeasured.
 # │
@@ -2872,11 +3089,11 @@ In an ideal overlapped pipeline, the bandwidth-to-demand ratio bounds the comput
 # │
 # │ Goal: Place three of the chapter's worked workloads on the ideal overlapped
 # │       frontier, active fraction = min(1, supply / demand).
-# │ Show: text job ~6,000x headroom, image job ~3.3x, stall notebook 0.8.
+# │ Show: Headroom for the text and image jobs and the stalled active fraction.
 # │ How:  Supply = the 1 TB/s parallel file system (text, image jobs) or the
 # │       per-batch delivery rate (notebook); demand from earlier LEGO cells.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_bandwidth, fmt_multiple, fmt_percent
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_multiple, fmt_percent
 
 class StallFrontierPoints:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -2888,6 +3105,7 @@ class StallFrontierPoints:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     text_ratio = (pfs_bw / text_demand).to("").magnitude
+    rounded_text_ratio = round(text_ratio, -3)
     image_ratio = (pfs_bw / image_demand).to("").magnitude
     stall_ratio = (t_comp / t_io).to("").magnitude  # delivery rate / consumption rate
     stall_active = min(1.0, stall_ratio)
@@ -2896,17 +3114,18 @@ class StallFrontierPoints:
     check(text_ratio > 1000, "Text job should have three orders of magnitude of PFS headroom")
     check(1 < image_ratio < 10, "Image job should sit a few times above the knee")
     check(abs(stall_active - (1 - PipelineCalcs.data_stall_pct_val / 100)) < 1e-9, "Notebook point must match its 20% stall")
-    check(round(image_ratio, 1) == 3.3, 'Prose: 3.3 times for the image job')
-    check(round(text_ratio, -3) == 6000, 'Prose: 6,000 times for the text job')
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    active_fraction_str = fmt(stall_active, precision=1)
+    image_headroom_str = fmt(image_ratio, precision=1)
+    text_headroom_str = fmt_int(rounded_text_ratio)
     pfs_bw_tb_per_s_str = fmt_bandwidth(pfs_bw, unit=TB / second, precision=0, commas=False)
-    text_ratio_mult_str = fmt_multiple(round(text_ratio, -3), precision=0, commas=True)
+    text_ratio_mult_str = fmt_multiple(rounded_text_ratio, precision=0, commas=True)
     image_ratio_mult_str = fmt_multiple(image_ratio, precision=1, commas=False)
     stall_active_pct_str = fmt_percent(stall_active, precision=0, commas=False, style="prose")
 ```
 
-::: {#fig-data-stall-frontier fig-env="figure" fig-pos="htb" fig-cap="**The Data-Stall Frontier**: In the ideal overlapped pipeline, the compute active-time fraction is min(1, available bandwidth / input demand), plotted against a logarithmic bandwidth ratio. Markers place three of the chapter's workloads on the curve: the stalled pipeline of the data stall ratio example, whose delivery time exceeds its compute window, and the image and text jobs of the text-versus-image bandwidth comparison, each served by the whole parallel file system; arrows from the knee measure each fed job's bandwidth headroom. The curve is an ideal service-rate bound, not an empirical utilization curve or a claim about a storage technology." fig-alt="Piecewise curve of compute active-time fraction against bandwidth divided by demand on a log axis, rising to one at the matching point, where a knee dot and dashed dropline mark supply equal to demand. A light red band labeled starved shades the region left of the knee and a pale green band labeled fed shades the region to its right. A red marker labeled stalled pipeline sits at 0.8 on the rising segment, with a red bar showing the gap up to 1. Green image and text job markers sit on the flat segment, each with an arrow from the knee labeled with its headroom: 3.3 times for the image job and 6,000 times for the text job."}
+::: {#fig-data-stall-frontier fig-env="figure" fig-pos="htb" fig-cap="**The Data-Stall Frontier**: In the ideal overlapped pipeline, the compute active-time fraction is min(1, available bandwidth / input demand), plotted against a logarithmic bandwidth ratio. Markers place three of the chapter's workloads on the curve: the stalled pipeline of the data stall ratio example, whose delivery time exceeds its compute window, and the image and text jobs of the text-versus-image bandwidth comparison, each served by the whole parallel file system; arrows from the knee measure each fed job's bandwidth headroom. The curve is an ideal service-rate bound, not an empirical utilization curve or a claim about a storage technology." fig-alt="Piecewise curve of compute active-time fraction against bandwidth divided by demand on a log axis, rising to one at the matching point, where a knee dot and dashed dropline mark supply equal to demand. A light red band labeled starved shades the region left of the knee and a pale green band labeled fed shades the region to its right. A red marker labeled stalled pipeline sits at `{python} StallFrontierPoints.active_fraction_str` on the rising segment, with a red bar showing the gap up to 1. Green image and text job markers sit on the flat segment, each with an arrow from the knee labeled with its headroom: `{python} StallFrontierPoints.image_headroom_str` times for the image job and `{python} StallFrontierPoints.text_headroom_str` times for the text job."}
 
 ```{python}
 #| echo: false
@@ -3286,7 +3505,7 @@ The prefetch depth equation in @eq-prefetch-depth estimates how many ready batch
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Systems
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_math, fmt_memory, fmt_qty_int, fmt_time
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math, fmt_memory, fmt_qty_int, fmt_time, fmt_word
 
 class PrefetchDepth:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -3300,7 +3519,6 @@ class PrefetchDepth:
     obj_safety_depth = prefetch.safety_depth  # object-storage safety-margin depth
     decoded_image = TextImageBandwidth.decoded_image
     deep_depth = 8  # scenario: illustrative deep prefetch buffer
-    _number_words = {3: "three", 5: "five"}  # prose spells out small counts
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     nvme_depth = prefetch.result.depths["nvme"]
     decoded_batch = TextImageBandwidth.image_batch_per_gpu * decoded_image
@@ -3311,16 +3529,18 @@ class PrefetchDepth:
     min_buf_node = nvme_depth * batch * gpus_per_node
     deep_buf_gpu = deep_depth * decoded_batch
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(obj_p99_ms / compute_ms == 2.5, "The delay spans two and a half compute windows")
     check(decoded_batch.to(byte).magnitude == 38_535_168, "Prose: 256 decoded images occupy roughly 39 MB")
-    check(obj_depth == 3, "Object-storage minimum depth should be 3")
+    check(obj_depth == 3, "vol2_data_storage_margin_002.svg draws 3 batches")
     check(nvme_depth == 1 and pfs_depth == 1, "NVMe and PFS minimum depth should be 1")
     check(abs(decoded_batch.to(MB).magnitude - batch.to(MB).magnitude) < 2, "Scenario batch must round the decoded image batch")
-    check(obj_safety_depth in _number_words, "Spelled-out safety depth must exist for the prose")
-    check(obj_p99_ms == 500, 'Prose: 500 ms p99 I/O delay')
-    check(compute_ms == 200, 'Prose: 200 ms compute windows')
+    check(obj_p99_ms == 500, 'vol2_data_storage_margin_002.svg draws 500 ms p99 I/O delay')
+    check(compute_ms == 200, 'vol2_data_storage_margin_002.svg draws 200 ms compute windows')
     check(obj_safety_depth > obj_depth, 'Prose: provisioned batches add margin')
     check(pfs_p99_ms > nvme_p99_ms, 'Prose: p99 I/O latency rises')
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    object_delay_ms_digits_str = fmt_int(obj_p99_ms)
+    compute_digits_str = fmt_int(compute_ms)
     compute_ms_str = fmt_time(compute_ms, "millisecond", precision=0, commas=False)
     batch_mb_str = fmt_memory(batch, unit=MB, precision=0, commas=False)
     gpus_per_node_str = fmt(gpus_per_node, precision=0)
@@ -3334,8 +3554,9 @@ class PrefetchDepth:
     nvme_depth_str = fmt(nvme_depth, precision=0)
     obj_depth_math = fmt_math(rf"\MinimumPrefetchBufferCount = {obj_depth}")
     obj_safety_str = fmt(obj_safety_depth, precision=0)
-    obj_depth_words_str = MarkdownStr(_number_words[obj_depth])
-    obj_safety_words_str = MarkdownStr(_number_words[obj_safety_depth])
+    obj_depth_words_str = fmt_word(obj_depth)
+    obj_depth_phrase_str = MarkdownStr(f"depth of {obj_depth_words_str}")
+    obj_safety_words_str = fmt_word(obj_safety_depth)
     obj_buf_gpu_mb_str = fmt_memory(obj_buf_gpu, unit=MB, precision=0, commas=False)
     obj_buf_node_gb_str = fmt_memory(obj_buf_node, unit=GB, precision=1, commas=False)
     min_buf_node_mb_str = fmt_memory(min_buf_node, unit=MB, precision=0, commas=False)
@@ -3347,7 +3568,7 @@ class PrefetchDepth:
 If object-storage reads take `{python} PrefetchDepth.obj_p99_ms_str` at the 99th percentile and compute takes `{python} PrefetchDepth.compute_ms_str`, then `{python} PrefetchDepth.obj_depth_math` batches; provisioning `{python} PrefetchDepth.obj_safety_words_str` ready batches adds a margin. A data loader's configured work-ahead count (for example, a per-worker prefetch factor) is not a count of ready batches, because some of that work may still be loading or preprocessing. The quantity that protects the accelerator is completed-queue occupancy and its refill rate, measured against the delay window on whichever tier serves the reads.
 
 ::: {.column-margin}
-![](images/svg/vol2_data_storage_margin_002.svg){width="100%" fig-alt="Sequence strip showing a 500 ms p99 I/O delay spanning two and a half 200 ms compute windows, which rounds up to a prefetch depth of three batches."}
+![](images/svg/vol2_data_storage_margin_002.svg){width="100%" fig-alt="Sequence strip showing a `{python} PrefetchDepth.object_delay_ms_digits_str` ms p99 I/O delay spanning two and a half `{python} PrefetchDepth.compute_digits_str` ms compute windows, which rounds up to a prefetch `{python} PrefetchDepth.obj_depth_phrase_str` batches."}
 
 *A `{python} PrefetchDepth.obj_p99_ms_str` p99 read spans `{python} PrefetchDepth.obj_steps_str` steps of `{python} PrefetchDepth.compute_ms_str`, so `{python} PrefetchDepth.obj_depth_words_str` ready batches must cover it.*
 :::
@@ -3716,6 +3937,83 @@ class GDSLatency:
     n_gpus_str = fmt_count(Systems.Nodes.DGX_H100.accelerators_per_node, commas=False, label="GPU")
     per_gpu_images_per_s_str = fmt_rate(images_per_s_per_gpu, 'images/s', precision=0, commas=True)
 ```
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE DATA PIPELINE EQUATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Data Pipeline Equation".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckStoragePipelineEquation:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    read_ms = 700  # scenario assumption: quiz premise
+    stage_rates = (40, 25, 60)  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    windows = read_ms / PrefetchDepth.compute_ms
+    depth = math.ceil(windows)
+    delivered = min(stage_rates)
+    summed = sum(stage_rates)
+    averaged = summed / len(stage_rates)
+    fastest = max(stage_rates)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(windows < depth, "The queue depth rounds up to cover a partial window")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    read_str, decode_str, transfer_str = map(fmt_int, stage_rates)
+    delivered_str = fmt_int(delivered)
+    summed_str = fmt_int(summed)
+    averaged_str = fmt_int(round(averaged))
+    fastest_str = fmt_int(fastest)
+    read_ms_value_str = fmt_int(read_ms)
+    windows_str = fmt(windows, precision=1)
+    depth_str = fmt_int(depth)
+    prefetch_depth_math = fmt_math(
+        rf"\lceil {read_ms_value_str}/{PrefetchDepth.compute_digits_str} \rceil = \lceil {windows_str} \rceil = {depth_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="A"}
+An input pipeline's object-store read, decode, and host-to-device stages sustain `{python} SelfCheckStoragePipelineEquation.read_str`, `{python} SelfCheckStoragePipelineEquation.decode_str`, and `{python} SelfCheckStoragePipelineEquation.transfer_str` GB/s in output-equivalent bytes. What rate can it deliver?
+
+a. About `{python} SelfCheckStoragePipelineEquation.delivered_str` GB/s
+b. About `{python} SelfCheckStoragePipelineEquation.averaged_str` GB/s
+c. About `{python} SelfCheckStoragePipelineEquation.fastest_str` GB/s
+d. About `{python} SelfCheckStoragePipelineEquation.summed_str` GB/s
+
+::: {.answer}
+With bounded buffers, delivery is at most the slowest stage's rate, here the `{python} SelfCheckStoragePipelineEquation.delivered_str` GB/s decode stage. Averaging the stages gives about `{python} SelfCheckStoragePipelineEquation.averaged_str` GB/s, but surplus capacity elsewhere cannot offset the slowest stage.
+
+*Learning Objective*: Apply the service-chain minimum to find delivered rate.
+:::
+:::
+
+::: {.quiz type="fill"}
+Reads take `{python} SelfCheckStoragePipelineEquation.read_ms_value_str` ms at p99, and each batch computes for `{python} PrefetchDepth.compute_digits_str` ms. The prefetch queue needs at least ____ ready batches to cover that delay.
+
+::: {.answer}
+`{python} SelfCheckStoragePipelineEquation.depth_str`\. `{python} SelfCheckStoragePipelineEquation.prefetch_depth_math` batches; a queue sized to the mean delay can drain when a slow read arrives.
+
+*Learning Objective*: Calculate minimum prefetch depth from p99 delay and compute time.
+:::
+:::
+
+::: {.quiz type="short"}
+A distributed job's step time exceeds its uninterrupted compute time. Explain why that gap alone does not show a storage bottleneck.
+
+::: {.answer}
+In a distributed job the gap also holds exposed communication and synchronization, such as collectives and barrier waits. Storage is implicated only when input-queue wait is measured separately. Check that you separated input wait from collectives and barriers.
+
+*Learning Objective*: Analyze a step-time gap before attributing it to storage.
+:::
+:::
 
 ## GPUDirect Storage and the CPU Data-Copy Bypass {#sec-storage-gds}
 
@@ -4129,7 +4427,6 @@ class CheckpointModelIntro:
     ckpt_total = gpt3_params * CHECKPOINT_RESUME_BYTES_PER_PARAM
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(gpt3_params.to("Bparam").magnitude == 175, "Prose: 175B checkpoint model")
     check(weights_fp16 + master_weights_fp32 + adam_moments == ckpt_total, "Checkpoint component bytes must sum to total.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -4139,6 +4436,71 @@ class CheckpointModelIntro:
     master_weights_fp32_gb_str = fmt_memory(master_weights_fp32, unit=GB, precision=0, commas=False)
     adam_moments_gb_str = fmt_memory(adam_moments, unit=GB, precision=0, commas=True)
 ```
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: GPUDIRECT STORAGE AND THE CPU DATA-COPY BYPASS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "GPUDirect Storage and the CPU Data-Copy Bypass".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int
+
+class SelfCheckStorageGds:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    images_per_s = 40_000  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    host_load = images_per_s * GDSLatency.gds_trad_latency.to("s").magnitude
+    direct_load = images_per_s * GDSLatency.gds_bypass_latency.to("s").magnitude
+    freed = host_load - direct_load
+    added_load = host_load + direct_load
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(freed > 0, "Bypassing the host copy frees CPU time")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    added_load_str = MarkdownStr(f"{added_load:.1f}")
+    images_str = fmt_int(images_per_s)
+    host_us_str = fmt_int(GDSLatency.gds_trad_latency.to("us").magnitude)
+    direct_us_str = fmt_int(GDSLatency.gds_bypass_latency.to("us").magnitude)
+    freed_str = fmt(freed, precision=1)
+    host_load_str = fmt(host_load, precision=1)
+    direct_load_str = fmt(direct_load, precision=1)
+```
+
+::: {.quiz type="mcq" answer="A"}
+On a supported node, what does GPUDirect Storage remove from the conventional path between NVMe and GPU memory?
+
+a. The CPU payload copy through a host-DRAM bounce buffer
+b. The kernel driver's submission and completion of each read
+c. The DMA transfer that carries payload bytes over PCIe
+d. The media access time of each NVMe read
+
+::: {.answer}
+GDS moves payload by direct DMA from NVMe into GPU memory, skipping the host staging copy. The CPU and kernel drivers still submit and complete each I/O, so that control path remains.
+
+*Learning Objective*: Identify what GPUDirect Storage removes from the data path.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A node loads `{python} SelfCheckStorageGds.images_str` images/s. The buffered path costs `{python} SelfCheckStorageGds.host_us_str` μs of CPU time per image, and the direct path costs `{python} SelfCheckStorageGds.direct_us_str` μs. About how many cores does the bypass free?
+
+a. About `{python} SelfCheckStorageGds.direct_load_str` cores
+b. About `{python} SelfCheckStorageGds.freed_str` cores
+c. About `{python} SelfCheckStorageGds.host_load_str` cores
+d. About `{python} SelfCheckStorageGds.added_load_str` cores
+
+::: {.answer}
+Freed load is `{python} SelfCheckStorageGds.images_str`/s × (`{python} SelfCheckStorageGds.host_us_str` − `{python} SelfCheckStorageGds.direct_us_str`) μs = `{python} SelfCheckStorageGds.freed_str` core-seconds per second. About `{python} SelfCheckStorageGds.host_load_str` cores is the buffered path's whole load, not the difference between paths.
+
+*Learning Objective*: Calculate host CPU capacity freed by bypassing payload copies.
+:::
+:::
 
 ## Checkpoint Storage {#sec-storage-checkpointing}
 
@@ -4197,12 +4559,14 @@ class CheckpointStormDefinition:
     check(abs((weights + master_weights + adam_moments - resumable_state).to(GB).magnitude) < 1e-6, "Components must sum to the resumable state")
     check(abs(storm_ratio - replicas) < 1e-9, f"Caption: one copy per replica takes replica-count times longer, got {storm_ratio}")
     check(naive_write.to(second).magnitude > 10_000, "Naive full-state write at 100 GB/s should exceed 10,000 s for Training_1K replicas")
-    check(round(naive_write_min.magnitude, 1) == 167.3, 'Prose: 167.3 minutes')
-    check(round(zero3_write.to(second).magnitude, 1) == 9.8, 'Prose: 9.8 seconds')
-    check(round(storm_ratio) == 1024, 'Prose: 1,024 times')
+    check(round(naive_write_min.magnitude, 1) == 167.3, 'data_storage_checkpoint_storm_write_time.svg draws 167.3 minutes')
+    check(round(zero3_write.to(second).magnitude, 1) == 9.8, 'data_storage_checkpoint_storm_write_time.svg draws 9.8 seconds')
+    check(round(storm_ratio) == 1024, 'data_storage_checkpoint_storm_write_time.svg draws 1,024 times')
     check(fabric_bw.to("GB/s").magnitude == 100, 'Prose: 100 GB/s of aggregate storage ingest bandwidth')
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    storm_minutes_str = fmt(naive_write_min.magnitude, precision=1)
+    single_seconds_str = fmt(zero3_write.to(second).magnitude, precision=1)
     ingest_bw_str = fmt_bandwidth(fabric_bw, unit=GB / second, precision=0, commas=False)
     params_b_str = fmt_params(params, scale="B", precision=0, commas=False)
     weights_gb_str = fmt_memory(weights, unit=GB, precision=0, commas=False)
@@ -4218,7 +4582,7 @@ class CheckpointStormDefinition:
 ```
 
 ::: {.column-margin}
-![](images/svg/data_storage_checkpoint_storm_write_time.svg){width="100%" fig-alt="Two-bar log-scale ladder: a long slate bar for every replica writing its full state, 167.3 minutes, above a short bar for one coordinated copy, 9.8 seconds, with a double arrow labeled 1,024 times."}
+![](images/svg/data_storage_checkpoint_storm_write_time.svg){width="100%" fig-alt="Two-bar log-scale ladder: a long slate bar for every replica writing its full state, `{python} CheckpointStormDefinition.storm_minutes_str` minutes, above a short bar for one coordinated copy, `{python} CheckpointStormDefinition.single_seconds_str` seconds, with a double arrow labeled `{python} CheckpointStormDefinition.storm_ratio_str` times."}
 
 *Writing one copy per replica takes `{python} CheckpointStormDefinition.storm_ratio_str` times longer than writing each unique byte once.*
 :::
@@ -4573,6 +4937,72 @@ The storage plan budgets `{python} StorageFootprintTable.saves_str` totaling `{p
 
 Checkpoints therefore set the run's write budget, while the far smaller training corpus poses a reproducibility problem rather than a bandwidth one.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: CHECKPOINT STORAGE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Checkpoint Storage".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int
+
+class SelfCheckStorageCheckpointing:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    pfs = StoragePyramidContext.pfs_bw
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    single_save = StorageFuelLineContext.ckpt_total / pfs
+    repeated_save = single_save * StorageFuelLineContext.run_replicas
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(repeated_save > single_save, "Replica writes increase save time")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    pfs_bw_tb_value_str = fmt_int(pfs.to("TB/s").magnitude)
+    pfs_gbps_str = fmt_int(pfs.to("GB/s").magnitude)
+    checkpoint_gb_value_str = fmt_int(StorageFuelLineContext.ckpt_total.to("GB").magnitude)
+    single_save_str = fmt(single_save.to("s").magnitude, precision=2)
+    repeated_save_str = fmt(repeated_save.to("s").magnitude, precision=1)
+```
+
+::: {.quiz type="mcq" answer="C"}
+With tiered checkpoint staging, which step sets the exposed training pause?
+
+a. Coordinator publication of the manifest after checksum checks
+b. Copy of the shards to the parallel file system
+c. Each node's write of its own shard to local NVMe
+d. Transfer of retained generations to object storage
+
+::: {.answer}
+Training resumes once every node's local NVMe write finishes, so the slowest local writer sets the pause. The parallel-file-system copy overlaps later training steps and mainly delays durability.
+
+*Learning Objective*: Identify which checkpoint phase lies on the training critical path.
+:::
+:::
+
+::: {.quiz type="fill"}
+If each of the running layout's `{python} StorageFuelLineContext.run_replicas_digits_str` replicas wrote the full `{python} SelfCheckStorageCheckpointing.checkpoint_gb_value_str` GB checkpoint to a `{python} SelfCheckStorageCheckpointing.pfs_bw_tb_value_str` TB/s parallel file system, the save would take about ____ seconds.
+
+::: {.answer}
+`{python} SelfCheckStorageCheckpointing.repeated_save_str`\. `{python} StorageFuelLineContext.run_replicas_digits_str` × `{python} SelfCheckStorageCheckpointing.checkpoint_gb_value_str` GB ÷ `{python} SelfCheckStorageCheckpointing.pfs_gbps_str` GB/s = `{python} SelfCheckStorageCheckpointing.repeated_save_str` s, versus `{python} SelfCheckStorageCheckpointing.single_save_str` s when each unique byte is written once.
+
+*Learning Objective*: Calculate the cost of violating the write-once rule.
+:::
+:::
+
+::: {.quiz type="short"}
+Training resumes after the local NVMe write, before the parallel-file-system copy completes. Why must the previous checkpoint generation stay restorable until then?
+
+::: {.answer}
+A node failure before its copy finishes can destroy a required shard, leaving the new generation unrestorable. The previous generation stays the restore point until the new one is durable and published. Check that you named the durability boundary.
+
+*Learning Objective*: Explain why staged shards are not yet a restorable checkpoint.
+:::
+:::
+
 ## Versioned Data and Commit Boundaries {#sec-storage-data-versioning-orchestration}
 
 If a multi-week training run suffers a sudden loss spike or a deployed model regresses, an engineering team that did not record which shard versions, preprocessing code, and shuffle seeds fed each step cannot tell a model bug from a silent change in the input data. A checkpoint manifest provides one commit boundary per save. The data pipeline that built the training corpus has many, one at every stage that turns raw inputs into processed shards. The storage system must record both the exact bytes read and the preprocessing code, shuffle seed, schema, and integrity checks that produced them before the run began.
@@ -4726,6 +5156,72 @@ class SyntheticStorage:
 
 Generated data therefore makes lineage part of the payload, so the store must budget retained provenance and verification traffic alongside the samples themselves.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: VERSIONED DATA AND COMMIT BOUNDARIES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Versioned Data and Commit Boundaries".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, MarkdownStr, fmt, fmt_int, fmt_word, fmt_math
+
+class SelfCheckStorageDataVersioning:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    payload_tb = 2  # scenario assumption: quiz premise
+    metadata_pct = 40  # scenario assumption: quiz premise
+    passes = 4  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    metadata_tb = payload_tb * metadata_pct / 100
+    persistent_tb = payload_tb + metadata_tb
+    reads_tb = passes * payload_tb
+    traffic_tb = persistent_tb + reads_tb
+    omitted_metadata_tb = payload_tb + reads_tb
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(traffic_tb > omitted_metadata_tb, "The write includes provenance metadata")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    omitted_metadata_str = MarkdownStr(f"{omitted_metadata_tb:.1f}")
+    payload_str = fmt_int(payload_tb)
+    metadata_pct_str = fmt_int(metadata_pct)
+    passes_str = fmt_int(passes)
+    passes_word_str = fmt_word(passes)
+    metadata_str = fmt(metadata_tb, precision=1)
+    persistent_str = fmt(persistent_tb, precision=1)
+    reads_str = MarkdownStr(f"{reads_tb:.1f}")
+    traffic_str = fmt(traffic_tb, precision=1)
+    total_storage_traffic_math = fmt_math(rf"{payload_str} + {metadata_str} + {passes_str} \times {payload_str} = {traffic_str}")
+```
+
+::: {.quiz type="short"}
+A worker writes the feature row for click event e42, then crashes before recording the commit. Explain how keying the write makes replaying e42 safe.
+
+::: {.answer}
+Writing under a stable key such as (feature_version, e42) makes the replay overwrite the same row instead of appending a duplicate, so at-least-once replay gives an effectively exactly-once result. Check that you linked the key to idempotence.
+
+*Learning Objective*: Explain how keyed idempotent writes make replay safe.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A `{python} SelfCheckStorageDataVersioning.payload_str` TB synthetic dataset carries `{python} SelfCheckStorageDataVersioning.metadata_pct_str` percent provenance overhead and gets `{python} SelfCheckStorageDataVersioning.passes_word_str` verifier read passes. Counting one write of payload and metadata, how many terabytes move?
+
+a. About `{python} SelfCheckStorageDataVersioning.persistent_str` TB
+b. About `{python} SelfCheckStorageDataVersioning.reads_str` TB
+c. About `{python} SelfCheckStorageDataVersioning.omitted_metadata_str` TB
+d. About `{python} SelfCheckStorageDataVersioning.traffic_str` TB
+
+::: {.answer}
+Traffic is payload and metadata written once plus `{python} SelfCheckStorageDataVersioning.passes_word_str` payload reads: `{python} SelfCheckStorageDataVersioning.total_storage_traffic_math` TB. About `{python} SelfCheckStorageDataVersioning.persistent_str` TB is the persistent capacity, a separate budget from bytes moved.
+
+*Learning Objective*: Calculate synthetic-data traffic separately from retained capacity.
+:::
+:::
+
 ## Storage Economics {#sec-storage-economics}
 
 Checkpoints, training shards, and the lineage that binds them now each have a place in the hierarchy, and every placement carries a price set by the tier that holds the bytes and by how often they cross a billing boundary. ML storage economics\index{Storage economics!cost components} is therefore not simply about choosing the cheapest capacity tier; the design objective is to minimize total cost of data delivery\index{Total cost of data delivery!cost components}, which combines recurring storage charges, cross-boundary transfer fees, request and retrieval fees, and the opportunity cost of idle accelerators.
@@ -4771,18 +5267,21 @@ class StorageIcebergCosts:
     small_corpus = file_count * small_file_size
     small_storage_monthly = (small_corpus * s3_rate * month).to(USD)
     glacier_retrieval = bill.result.archive_retrieval_cost * USD
+    egress_thousands = egress_10epoch.to(USD).magnitude / 1000
+
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(egress_10epoch.magnitude > storage_monthly.magnitude, "Egress should dwarf monthly storage")
     check(abs(dataset.to(TB).magnitude - ObjectStorageCost.dataset_size_tb) < 1e-9, "Iceberg and tier-cost cells must price the same dataset")
     check(abs(small_corpus.to(TB).magnitude - 1) < 1e-9, "100M 10-KB files should total 1 TB")
     check(abs((get_request_cost / small_storage_monthly).to("").magnitude - 2) < 1e-9, "One GET pass on 100M 10-KB files must double monthly storage")
     check(get_request_10epoch.magnitude > 12 * small_storage_monthly.magnitude, "Ten GET passes on 100M 10-KB files must exceed annual storage")
-    check(round(12 * storage_monthly.to(USD).magnitude / 1000) == 24, 'Prose: 24K dollars')
-    check(round(egress_10epoch.to(USD).magnitude / 1000) == 90, 'Prose: 90K dollars')
+    check(round(12 * storage_monthly.to(USD).magnitude / 1000) == 24, 'vol2_data_storage_margin_003.svg draws 24K dollars')
+    check(round(egress_10epoch.to(USD).magnitude / 1000) == 90, 'vol2_data_storage_margin_003.svg draws 90K dollars')
     check(epochs == 10, 'Prose: ten-epoch egress charge')
     check(egress_10epoch > 12 * storage_monthly, 'Prose: already exceeds a year of storage')
     check(dataset.to(TB).magnitude == 100, 'Prose: 100 TB dataset')
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    egress_thousands_str = fmt_int(egress_thousands)
     egress_10epoch_usd_str = fmt_usd(egress_10epoch.magnitude, precision=0)
     get_request_usd_str = fmt_usd(get_request_cost.to(USD).magnitude, precision=0)
     get_request_10epoch_usd_str = fmt_usd(get_request_10epoch.to(USD).magnitude, precision=0)
@@ -4831,6 +5330,7 @@ class StorageCostExtremes:
     idle_loss_daily = idle.result.loss_per_day * USD
     idle_loss_run = idle.result.loss_total * USD
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(2 * cluster_size == StorageFuelLineContext.run_accels, "The reference cluster is half the running cluster")
     check(abs(hbm_storage.to(USD).magnitude - 1_500_000) < 1, "HBM-as-storage should be 1.5M for 100 TB")
     check(util_low < util_high, 'Prose: input stalls reduce its compute-active fraction')
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -4851,7 +5351,7 @@ Applied to one `{python} ObjectStorageCost.dataset_tb_str` training dataset, the
 The `{python} ObjectStorageCost.nvme_s3_ratio_mult_str` cost difference between local NVMe and object storage motivates placing data on the least expensive tier that meets its delivery and recovery requirements. Device technology contributes to the cost gradient. HBM uses 3D-stacked silicon with through-silicon vias, and accelerator-adjacent capacity is constrained by packaging and node design. Shared storage pools capacity across clients but introduces network and service dependencies. The cost comparison must include those dependencies rather than infer the cheapest usable path from capacity price alone.
 
 ::: {.column-margin}
-![](images/svg/vol2_data_storage_margin_003.svg){width="100%" fig-alt="One cost bar: a short gray one-year storage segment labeled 24K dollars beside a long violet ten-epoch egress segment labeled 90K dollars."}
+![](images/svg/vol2_data_storage_margin_003.svg){width="100%" fig-alt="One cost bar: a short gray one-year storage segment labeled `{python} ObjectStorageCost.annual_thousands_str`K dollars beside a long violet ten-epoch egress segment labeled `{python} StorageIcebergCosts.egress_thousands_str`K dollars."}
 
 *Repeated cross-boundary egress, not storage, dominates cloud cost.*
 :::
@@ -5155,6 +5655,70 @@ class PfsTieringSavings:
 
 The economic benefit of automated tiering compounds over time. An organization retaining `{python} PfsTieringSavings.n_jobs_str` training datasets of `{python} PfsTieringSavings.job_data_tb_str` each would need `{python} PfsTieringSavings.inplace_tb_str` of parallel file system capacity if all data were left in place. If ten datasets are active concurrently and the other `{python} PfsTieringSavings.demoted_jobs_word_str` can be demoted after their jobs finish, automated tiering reduces the dataset capacity required on the parallel file system to `{python} PfsTieringSavings.steady_state_tb_str`, saving `{python} PfsTieringSavings.savings_usd_str` per year at the parallel file system's per-TB rate. These savings are invisible in any single experiment but substantial when accumulated across the fleet. Tiering and staging thus settle where training data and checkpoints live and what each placement costs; serving reuses the same hierarchy for a different objective, governed by the time to bring a model into HBM and the latency of serving-time state rather than epoch throughput.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: STORAGE ECONOMICS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Storage Economics".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Infrastructure, TB
+from mlsysim.fmt import check, fmt, fmt_int
+
+class SelfCheckStorageEconomics:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    rate = Infrastructure.Pricing.Cloud.EgressPerGB.rate
+    dataset = 50 * TB  # scenario assumption: quiz premise
+    epochs = 8  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    one_pass = dataset * rate
+    run_cost = epochs * one_pass
+    tb_as_gb = dataset.to("TB").magnitude * epochs * rate.to("USD/GB").magnitude
+    missed_zero = dataset.to("GB").magnitude / 10 * epochs * rate.to("USD/GB").magnitude  # Drop a zero converting TB to GB.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(run_cost > one_pass, "Streaming repeats the egress charge")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    tb_as_gb_str = fmt_int(tb_as_gb)
+    missed_zero_str = fmt_int(missed_zero)
+    dataset_tb_value_str = fmt_int(dataset.to("TB").magnitude)
+    dataset_gb_value_str = fmt_int(dataset.to("GB").magnitude)
+    epochs_str = fmt_int(epochs)
+    rate_str = fmt(rate.to("USD/GB").magnitude, precision=2)
+    one_pass_str = fmt_int(one_pass.to("USD").magnitude)
+    run_cost_str = fmt_int(run_cost.to("USD").magnitude)
+```
+
+::: {.quiz type="mcq" answer="D"}
+A `{python} SelfCheckStorageEconomics.dataset_tb_value_str` TB dataset sits in another region, and egress costs \$`{python} SelfCheckStorageEconomics.rate_str`/GB. What does streaming it for `{python} SelfCheckStorageEconomics.epochs_str` epochs cost in egress per run?
+
+a. About \$`{python} SelfCheckStorageEconomics.tb_as_gb_str`
+b. About \$`{python} SelfCheckStorageEconomics.missed_zero_str`
+c. About \$`{python} SelfCheckStorageEconomics.one_pass_str`
+d. About \$`{python} SelfCheckStorageEconomics.run_cost_str`
+
+::: {.answer}
+Egress scales with bytes read: `{python} SelfCheckStorageEconomics.dataset_gb_value_str` GB × `{python} SelfCheckStorageEconomics.epochs_str` × \$`{python} SelfCheckStorageEconomics.rate_str`/GB = \$`{python} SelfCheckStorageEconomics.run_cost_str`. About \$`{python} SelfCheckStorageEconomics.one_pass_str` is one pass, the cost of staging once rather than streaming every epoch.
+
+*Learning Objective*: Calculate egress cost for repeated cross-region dataset reads.
+:::
+:::
+
+::: {.quiz type="short"}
+The running example reads its corpus only once, so staging saves no egress. Explain why it still stages the shards on local NVMe.
+
+::: {.answer}
+Local reads keep rare, correlated object-store latency tails out of every training step, delays that a p99-sized prefetch buffer does not cover. Check that you cited latency tails, not transfer fees.
+
+*Learning Objective*: Analyze a staging choice driven by latency rather than cost.
+:::
+:::
+
 ## Storage for Serving {#sec-storage-inference}
 
 Where full-corpus training streams datasets for weeks and writes checkpoints in bursts, the weight-resident serving baseline of @sec-storage-workload-inversion reads the model weights once when a replica starts or recovers and then answers requests out of HBM, before KV-cache offload and retrieval indexes add serving-time I/O of their own.
@@ -5367,6 +5931,52 @@ How often a hop misses DRAM depends on how much of the index fits there. A `{pyt
 
 Graph-based retrieval therefore spends storage budget on index levels that keep random traversal inside the serving latency service-level objective. A disk-backed graph is economical only if the extra SSD accesses do not erase the quality gain from searching a larger corpus. The same hierarchy now supports bulk model loading, request-scoped KV state, and retrieval, each with a distinct service-rate contract. Every design so far also assumes today's six tiers, and the boundaries between those tiers are themselves moving.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: STORAGE FOR SERVING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Storage for Serving".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware
+from mlsysim.fmt import fmt_int
+
+class SelfCheckStorageInference:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    drive = Hardware.Tech.Storage.NvmeGen4
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    latency_str = fmt_int(drive.latency.to("us").magnitude)
+```
+
+::: {.quiz type="mcq" answer="C"}
+A serving replica keeps its whole model resident in HBM after startup. Which storage demand primarily sizes its storage path?
+
+a. Sustained throughput for streaming the corpus each epoch
+b. Burst write bandwidth for periodic checkpoint saves
+c. Read time for loading the weights at cold start
+d. Random-read IOPS for each token the model generates
+
+::: {.answer}
+A weight-resident replica reads its weights once at startup or recovery, then serves from HBM, so cold-start load time is the metric. Per-token weight reads would apply only if weights stayed on storage.
+
+*Learning Objective*: Identify the storage metric for weight-resident inference.
+:::
+:::
+
+::: {.quiz type="short"}
+Explain why a disk-resident graph index for retrieval is limited by random-read latency rather than read bandwidth.
+
+::: {.answer}
+Each hop that misses DRAM costs a dependent SSD read of about `{python} SelfCheckStorageInference.latency_str` μs, and the next hop waits for it, while each read moves only a few kilobytes. Check that you linked dependent hops to latency.
+
+*Learning Objective*: Explain why graph retrieval is bound by random-read latency.
+:::
+:::
+
 ## Storage Technologies That Move Tiers {#sec-storage-emerging}
 
 Today's six-tier hierarchy leaves a `{python} StorageHierarchyTable.dram_to_nvme_latency_mult_str` latency cliff between host DRAM (~`{python} StorageHierarchyTable.host_dram_latency_ns_str`) and local NVMe (~`{python} StorageHierarchyTable.nvme_latency_us_str`), forces the host CPU to spend cycles decoding and staging payload bytes, and pauses training while synchronous checkpoints reach flash. Compute Express Link (CXL)\index{Compute Express Link!memory expansion}, the coherent capacity tier of @sec-compute-cxl, targets the DRAM-to-NVMe gap first. Seen from storage, CXL-attached memory is a "Tier 1.5," slower than host DRAM but byte-addressable, with access latencies of roughly 200 to 500 ns against the roughly `{python} StorageHierarchyTable.nvme_latency_us_str` of an NVMe read. It offers a capacity pool for the structures that the Tier 1 discussion showed competing for host DRAM. For the running example, CXL-attached memory could expand the effective host memory tier from `{python} DRAMInterconnect.node_dram_gb_str` to over 4 TB per node. That pool could hold deeper prefetch queues, embedding-table spillover, or a local shard cache as large as the `{python} StorageFuelLineContext.compressed_text_tb_str` compressed source corpus without paying NVMe access latency on every read, though it still falls short of the full `{python} StorageFuelLineContext.tokenized_text_tb_str` tokenized training copy on one node.
@@ -5532,6 +6142,84 @@ Compression reduces stored and transferred bytes but adds decoding work. If deco
 
 These fallacies and pitfalls all return to the same accounting exercise: where each byte lives, how often it moves, and which tier pays the cost.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math
+
+class SelfCheckStorageFallacies:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    ready = 4  # scenario assumption: quiz premise
+    batch_ms = 250  # scenario assumption: quiz premise
+    outage_s = 1.5  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    batch_s = batch_ms / 1000
+    coverage = ready * batch_s
+    stall = outage_s - coverage
+    reversed_stall = max(0, coverage - outage_s)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(stall > 0, "The outage lasts longer than the buffered compute")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    reversed_stall_str = fmt_int(reversed_stall)
+    ready_str = fmt_int(ready)
+    batch_ms_value_str = fmt_int(batch_ms)
+    batch_s_digits_str = fmt(batch_s, precision=2)
+    coverage_str = MarkdownStr(f"{coverage:.1f}")
+    outage_str = fmt(outage_s, precision=1)
+    stall_str = fmt(stall, precision=1)
+    buffer_time_coverage_math = fmt_math(rf"{ready_str} \times {batch_s_digits_str} = {coverage_str}")
+```
+
+::: {.quiz type="tf"}
+True or False: If a storage pipeline just keeps pace on A100s, upgrading to H100s shortens training time in proportion to the compute speedup.
+
+::: {.answer}
+False. The upgrade shortens compute time but not input time, so the data stall ratio rises and the job meets the I/O wall sooner.
+
+*Learning Objective*: Analyze how an accelerator upgrade exposes a marginal input pipeline.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A worker holds `{python} SelfCheckStorageFallacies.ready_str` ready batches, each taking `{python} SelfCheckStorageFallacies.batch_ms_value_str` ms to compute. Object storage then delivers nothing for `{python} SelfCheckStorageFallacies.outage_str` seconds. How long does the accelerator stall?
+
+a. About `{python} SelfCheckStorageFallacies.reversed_stall_str` seconds
+b. About `{python} SelfCheckStorageFallacies.stall_str` seconds
+c. About `{python} SelfCheckStorageFallacies.coverage_str` seconds
+d. About `{python} SelfCheckStorageFallacies.outage_str` seconds
+
+::: {.answer}
+Ready batches cover `{python} SelfCheckStorageFallacies.buffer_time_coverage_math` s of compute, so the remaining `{python} SelfCheckStorageFallacies.stall_str` s of the outage is exposed. Zero stall assumes prefetching hides any interruption, but a queue covers only its depth.
+
+*Learning Objective*: Calculate the stall when an outage outlasts the prefetch queue.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A team considers a denser but slower-decoding compression codec for its training corpus. Under which condition can it raise training throughput?
+
+a. Network transfer limits delivery and decoders have spare capacity
+b. Decoding limits delivery and network transfer has spare capacity
+c. Capacity charges dominate the bill and the data is rarely read
+d. Compute limits each step and input delivery has spare headroom
+
+::: {.answer}
+Compression trades bytes moved for decode work, so it helps only when transfer limits delivery and decoding has headroom. When decoding already limits delivery, denser compression adds work to that bottleneck.
+
+*Learning Objective*: Evaluate when compression improves end-to-end delivery.
+:::
+:::
+
 ## Summary {#sec-storage-summary}
 
 Storage becomes an invisible bottleneck because accelerator benchmarks begin with data already in place, whereas a training fleet must deliver every batch before the current step ends. Faster accelerators shorten the window in which each batch must arrive, and adding independent input consumers raises demand on shared tiers whose service rate stays fixed, so accelerators can idle even when the model fits in memory and the network has capacity to spare. Storage in ML systems is therefore an active, multi-tiered pipeline that supplies accelerator inputs, preserves restorable state, and records the lineage of training and serving artifacts.
@@ -5579,9 +6267,6 @@ Compute silicon, network fabrics, and storage hierarchies complete Part I's Infr
 \index{CXL|see{Compute Express Link}}
 \index{GCS|see{Google Cloud Storage}}
 \index{S3|see{Amazon S3}}
-
-::: { .quiz-end }
-:::
 
 ```{=latex}
 \part{key:vol2_distributed}

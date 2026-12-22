@@ -48,7 +48,7 @@ Conventions used here follow the book-wide notation (for example, $\BatchSize$ i
 # │ Goal:    Compute the durable reference ratios and sizing rules that a
 # │          reader memorizes; dated per-chip values live in System
 # │          Assumptions.
-# │ Show:    A 45 nm reference energy ratio (~580$\times$ for a 32-bit DRAM
+# │ Show:    A reference energy ratio (~580$\times$ for a 32-bit DRAM
 # │          read vs. a 16-bit floating-point multiply), 16 bytes/param
 # │          training state, sizing-rule examples for Llama 3 8B, speed of
 # │          light in fiber.
@@ -96,7 +96,7 @@ class NumbersToKnow:
     speed_of_light = SPEED_OF_LIGHT_FIBER_KM_S.to(km / ms)
 
     # Step 2: Reference energy ratios. DRAM and arithmetic use Horowitz's
-    # 45 nm measurements; L1/register is an illustrative hierarchy anchor.
+    # Horowitz measurements; L1/register is an illustrative hierarchy anchor.
     dram_vs_compute = (ENERGY_DRAM_ACCESS_PJ / (ENERGY_FLOP_FP16_PJ * flop)).to("").magnitude
     fp32_vs_int8 = int((ENERGY_FLOP_FP32_PJ / ENERGY_OP_INT8_PJ).to_base_units().magnitude)
     fp32_vs_fp16 = round((ENERGY_FLOP_FP32_PJ / ENERGY_FLOP_FP16_PJ).to_base_units().magnitude, 1)
@@ -115,17 +115,14 @@ class NumbersToKnow:
     training_flops = calc_transformer_training_flops(sizing_model_params, sizing_training_tokens).to(flop)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check((decode_factor, training_factor) == (2, 6), "Prose: inference and training use two and six FLOPs per parameter per token")
-    check(int8_bits == 8, "Prose: INT8 activations move at eight bits")
     check(round(dram_vs_compute) == 582, f"Expected the DRAM to FP16 energy ratio to round to 582, got {dram_vs_compute}")
     check(training_state_bytes_per_param == 16, f"Expected 16 bytes/param training state, got {training_state_bytes_per_param}")
     check(round(training_state_footprint.to(GB).magnitude) == 128, f"Expected 128 GB training state footprint, got {training_state_footprint}")
     check(round(inference_fp16_footprint.to(GB).magnitude) == 16, f"Expected 16 GB FP16 weights, got {inference_fp16_footprint}")
     check(40 < gpu_bw_vs_pcie < 60, f"Expected HBM/PCIe bandwidth ratio near 50x, got {gpu_bw_vs_pcie}")
-    check(horowitz_node_nm == 45, "Prose: 45 nm reference")
     check(
         {op.process_node.to("nm").magnitude for op in (Hardware.Tech.Op.FlopFp16, Hardware.Tech.Op.OpInt8)} == {horowitz_node_nm},
-        "Prose: every multiply row is at the 45 nm reference",
+        "Prose: every multiply row is at the reference node",
     )
     check(training_state_footprint > h_h100.memory.capacity, "Prose: training state exceeds H100 memory")
     check(round(speed_of_light.to(km / ms).magnitude) == 200, "Prose: fiber speed rounds to 200 km/ms")
@@ -785,7 +782,7 @@ Weak scaling explains why large training runs grow the dataset rather than shrin
 # │ Note:    Scenario: training a 1B model on 20B tokens using 1 H100.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.physics import calc_transformer_training_flops
-from mlsysim.fmt import fmt_int, fmt_flop_rate, fmt, check, fmt_math, sci_latex, MarkdownStr, fmt_percent, fmt_count, fmt_time
+from mlsysim.fmt import fmt_int, fmt_flop_rate, fmt, check, fmt_math, sci_latex, MarkdownStr, fmt_percent, fmt_count, fmt_time, fmt_display_math
 
 class TrainingTimeRef:
     """
@@ -822,9 +819,9 @@ class TrainingTimeRef:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check((mfu_low, mfu_high) == (0.30, 0.50), "Prose: typical training MFU spans 30 to 50 percent")
-    check(backward_factor == 2 * forward_factor == 4, "Prose: each backward gradient costs as much as the forward pass")
+    check(backward_factor == 2 * forward_factor, "Prose: each backward gradient costs as much as the forward pass")
     check(3 < t_days_value < 4, f"Expected a 3-4 day single-H100 run, got {t_days_value:.2f} days")
-    check(total_flops == 6 * p_params * d_tokens * flop, "Prose: six FLOPs per parameter per token")
+    check(total_flops == training_factor * p_params * d_tokens * flop, "Training work must match the training factor")
     check(float(f"{p_params:.0e}") == p_params, "Prose: printed parameter factor equals the model size")
     check(float(f"{d_tokens:.0e}") == d_tokens, "Prose: printed token factor equals the token budget")
 
@@ -834,6 +831,9 @@ class TrainingTimeRef:
     forward_math = fmt_math(rf"{fmt_int(forward_factor)}\Parameters\text{{ FLOP/token}}")
     backward_math = fmt_math(rf"{fmt_int(backward_factor)}\Parameters\text{{ FLOP/token}}")
     gradient_math = fmt_math(rf"{fmt_int(forward_factor)}\Parameters")
+    training_time_equation_math = fmt_display_math(
+        rf" \TrainingTime \approx \frac{{{NumbersToKnow.training_factor_str} \cdot \Parameters \cdot \DatasetSize}}{{\AcceleratorCount \cdot \PeakRate \cdot \EfficiencyHw}} "
+    )
     training_math = fmt_math(rf"{fmt_int(training_factor)}\Parameters \DatasetSize\text{{ FLOPs}}")
     algorithm_math = fmt_math(rf"{fmt_int(training_factor)}\Parameters\text{{ FLOPs/token}}")
     T_days_str = fmt_time(t_seconds, "day", precision=1, commas=False, style="word")
@@ -859,7 +859,7 @@ class TrainingTimeRef:
 **Problem**: How long does dense-transformer training take for a stated model size, token count, accelerator count, peak rate, and utilization?
 
 **Math**:
-$$ \TrainingTime \approx \frac{6 \cdot \Parameters \cdot \DatasetSize}{\AcceleratorCount \cdot \PeakRate \cdot \EfficiencyHw} $$
+`{python} TrainingTimeRef.training_time_equation_math`
 
 **Variables**:
 
@@ -1027,7 +1027,7 @@ node[align=center,left]{Larger Capacity\\ Lower Cost}(L);
 # │
 # │ Goal: Energy per 32-bit access by tier and its multiple of a register access.
 # │ Show: 0.1 / 0.5 / 2 / 640 pJ per access; register multiples.
-# │ How: Tech-class energies from Hardware.Tech (45 nm reference).
+# │ How: Tech-class energies from Hardware.Tech.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
@@ -1035,7 +1035,7 @@ from mlsysim.core.units import pJ
 from mlsysim.fmt import fmt_energy, fmt_multiple, check
 
 class HierarchyEnergy:
-    """Energy per access across the memory hierarchy (45 nm reference technology)."""
+    """Energy per access across the memory hierarchy."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ENERGY_REG_PJ = Hardware.Tech.Memory.Register.energy_per_access
@@ -1384,7 +1384,7 @@ class Fp32DynamicRange:
     e5m2 = FP8_FORMAT_BITS["e5m2"]
     int8_storage_bits = BYTES_INT8.to("bit").magnitude
     int8_width = NumbersToKnow.int8_bits
-    fp32_bits = FLOAT_FORMAT_BITS["fp32"]  # (exponent, fraction) = (8, 23)
+    fp32_bits = FLOAT_FORMAT_BITS["fp32"]  # (exponent, fraction)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     extra_exp_bits = bf16_bits[0] - fp16_bits[0]
@@ -1400,17 +1400,22 @@ class Fp32DynamicRange:
     max_order = math.floor(math.log10(fp32_max))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # The float-format TikZ drawing fixes the field widths.
     check((fp32_width, fp32_bytes) == (32, 4), "Prose: FP32 occupies 32 bits or four bytes")
-    check(fp16_bytes == bf16_bytes == 2, "Prose: FP16 and BF16 each occupy two bytes")
     check(bf16_bits == (fp32_bits[0], 7), "Prose: BF16 retains the FP32 exponent and seven mantissa bits")
     check(fp16_bits == (5, 10) and extra_exp_bits == 3, "Prose: FP16 trades three exponent bits for mantissa bits")
+    check(fp32_bits == (8, 23), f"Table lists 8 exponent and 23 mantissa bits for FP32, got {fp32_bits}.")
+    check(fp32_width == BYTES_FP32.to("bit").magnitude == 1 + sum(fp32_bits), "FP32 fields must fill the stored word")
+    check(fp32_bytes == 2 * fp16_bytes == 2 * bf16_bytes, "FP16 and BF16 halve FP32 data volume")
+    check(fp16_bytes == bf16_bytes == 2, "Prose: FP16 and BF16 each occupy two bytes")
+    check(bf16_bits[0] == fp32_bits[0], "BF16 retains the FP32 exponent")
+    check(extra_exp_bits > 0 and fp16_bits[1] - bf16_bits[1] == extra_exp_bits, "Prose: FP16 trades exponent bits for mantissa bits")
     check(fp8_width == 8 and (e4m3, e5m2) == ((4, 3), (5, 2)), "Prose: FP8 uses E4M3 or E5M2")
     check((fp16_min_order, fp16_max_order) == (-5, 4), "Prose: FP16 normal limits have decimal exponents -5 and 4")
     check(fp16_min == 2**-14 and fp16_max == 65504, "IEEE binary16 normal magnitudes span 2^-14 through 65504")
     check(int8_storage_bits == int8_width, "INT8 storage width must match INT8_BITS")
     check((signed_min, signed_max) == (-128, 127), "Prose: signed INT8 spans [-128, 127]")
     check((codes, intervals) == (256, 255), "Prose: affine quantization uses 256 codes and 255 intervals")
-    check(fp32_bits == (8, 23), f"Table lists 8 exponent and 23 mantissa bits for FP32, got {fp32_bits}.")
     check((min_order, max_order) == (-38, 38), f"Table says ~10^-38 to 10^38, got 10^{min_order} to 10^{max_order}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1454,7 +1459,7 @@ A gradient of magnitude $10^{-6}$ is an ordinary normal value in 16-bit brain fl
 
 : **Numerical Format Comparison**: Each format trades off precision, dynamic range, memory footprint, and compute throughput. {#tbl-numerical-formats tbl-colwidths="[8,8,11,9,20,44]"}
 
-::: {#fig-float-formats fig-env="figure" fig-pos="htb" fig-cap="**Numerical Format Bit Layouts**: A visual comparison of how FP32, BF16, FP16, and INT8 allocate their bits." fig-alt="Stacked horizontal bars showing bit breakdown. FP32: 1 Sign, 8 Exp, 23 Mantissa. BF16: 1 Sign, 8 Exp, 7 Mantissa. FP16: 1 Sign, 5 Exp, 10 Mantissa. INT8: 8 Integer bits."}
+::: {#fig-float-formats fig-env="figure" fig-pos="htb" fig-cap="**Numerical Format Bit Layouts**: A visual comparison of how FP32, BF16, FP16, and INT8 allocate their bits." fig-alt="Stacked horizontal bars showing bit breakdown. FP32: 1 Sign, `{python} Fp32DynamicRange.fp32_exp_str` Exp, `{python} Fp32DynamicRange.fp32_mant_str` Mantissa. BF16: 1 Sign, `{python} Fp32DynamicRange.bf16_exp_str` Exp, `{python} Fp32DynamicRange.bf16_mant_str` Mantissa. FP16: 1 Sign, `{python} Fp32DynamicRange.fp16_exp_str` Exp, `{python} Fp32DynamicRange.fp16_mant_str` Mantissa. INT8: `{python} NumbersToKnow.int8_bits_str` Integer bits."}
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily, scale=0.9, every node/.append style={scale=0.9}]
   \tikzset{

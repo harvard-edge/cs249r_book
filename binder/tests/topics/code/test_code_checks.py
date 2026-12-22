@@ -308,5 +308,5 @@ def test_unit_repeated_in_prose():
 
 def test_every_check_has_a_failing_and_a_passing_case():
     outcomes = {(name, bool(expected)) for name, _, expected in CASES.values()}
-    tested_above = {"lego-units", "lego-prose-units"}
+    tested_above = {"lego-units", "lego-prose-units", "quiz-choices"}  # some in other files
     assert outcomes == {(n, o) for n in CHECK_BY_NAME.keys() - tested_above for o in (True, False)}

@@ -1,6 +1,6 @@
 import {needsReview, withProgressLock} from './ledger.mjs';
 
-// Enhance inject_quizzes.lua's HTML in place so print and no-script readers
+// Enhance quizzes.lua's HTML in place so print and no-script readers
 // keep the same ordered choices, answer disclosures and deep links.
 const mounted = new WeakMap();
 let groupNumber = 0;
@@ -19,6 +19,7 @@ function installStyles() {
     .quiz-item .sq-choice:has(input:enabled):hover {border-color:currentColor}
     .quiz-item .sq-choice:has(input:checked) {background:color-mix(in srgb,var(--sq-ink) 7%,transparent);border-color:var(--sq-ink)}
     .quiz-item:has(.sq-check[data-result=correct]) .sq-choice:has(input:checked) {border-color:var(--sq-positive);background:color-mix(in srgb,var(--sq-positive) 8%,transparent)}
+    .quiz-item:has(.sq-check[data-result=missed]) .sq-choice:has(input:checked) {border-color:var(--sq-review);background:color-mix(in srgb,var(--sq-review) 10%,transparent)}
     .quiz-item > ol[role=radiogroup] {padding-inline-start:1.25em}
     .quiz-item > ol[role=radiogroup] > li {margin:.4rem 0}
     .sq-check {display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.7rem 0;font:normal .9rem/1.45 system-ui,sans-serif}

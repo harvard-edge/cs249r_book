@@ -12,6 +12,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from mlsysim import Scenarios as SC
+from mlsysim.fmt import check
 
 
 def fx(x, nd):
@@ -90,9 +91,11 @@ def numbers() -> dict:
         n.update({f"slowcap{w}": fx(cap, 0), f"slowtotal{w}": fx(cap + rec, 0)})
     assert min(t2, key=lambda k: sum(t2[k])) == 25
     k_slow = math.sqrt(2 * pause2 / (rate * rebuild))
-    near(k_slow / k_log, math.sqrt(pause2 / pause), 1e-9)                # quadrupling the pause doubles it
+    stride_ratio = k_slow / k_log
+    near(stride_ratio, math.sqrt(pause2 / pause), 1e-9)
+    check(math.isclose(stride_ratio, 2), "The study sheet says the longer pause doubles the optimal stride.")
     n.update(slowpause=fx(pause2, 0), kslow=fx(k_slow, 0), slowinside=fx(2 * pause2 / (rate * rebuild), 0),
-             pausefactor=fx(pause2 / pause, 0), strideratio=fx(k_slow / k_log, 0))
+             pausefactor=fx(pause2 / pause, 0), strideratio=fx(stride_ratio, 0))
 
     # ---- Q1. ASSUMED: a 3 ms batch timer, a 5 ms quorum flush, 25 intents per batch
     # (method as the chapter's GroupCommit: first waits timer + flush, last waits the flush, work = flush / batch)

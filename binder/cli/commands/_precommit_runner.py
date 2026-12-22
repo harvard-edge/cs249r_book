@@ -211,7 +211,6 @@ class StagedPartition:
     raw_book_qmds: tuple[Path, ...]
     notation_qmds: tuple[Path, ...]
     concept_ymls: tuple[Path, ...]
-    quiz_jsons: tuple[Path, ...]
     book_jsons: tuple[Path, ...]
     raster_images: tuple[Path, ...]
     svg_files: tuple[Path, ...]
@@ -227,11 +226,6 @@ class StagedPartition:
             for trigger in triggers
             for path in self.changed
         )
-
-    @property
-    def chapters_and_quizzes(self) -> list[Path]:
-        """The files whose math the notation checks read."""
-        return [*self.raw_book_qmds, *self.quiz_jsons]
 
     @classmethod
     def from_inputs(
@@ -265,7 +259,6 @@ class StagedPartition:
         raw_book_qmds: list[Path] = []
         notation_qmds: list[Path] = []
         concept_ymls: list[Path] = []
-        quiz_jsons: list[Path] = []
         book_jsons: list[Path] = []
         raster_images: list[Path] = []
         svg_files: list[Path] = []
@@ -316,10 +309,6 @@ class StagedPartition:
                 concept_ymls.append(path)
                 if vol in _VOLUME_SET:
                     touched_vols.add(vol)
-            elif path.name.endswith("_quizzes.json"):
-                quiz_jsons.append(path)
-                if vol in _VOLUME_SET:
-                    touched_vols.add(vol)
             elif suffix == ".json":
                 # Exclude machine-readable manifests and books/config/ files
                 if (
@@ -342,7 +331,6 @@ class StagedPartition:
             raw_book_qmds=tuple(raw_book_qmds),
             notation_qmds=tuple(notation_qmds),
             concept_ymls=tuple(concept_ymls),
-            quiz_jsons=tuple(quiz_jsons),
             book_jsons=tuple(book_jsons),
             raster_images=tuple(raster_images),
             svg_files=tuple(svg_files),
@@ -539,9 +527,9 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("structure", "concept-maps", Locality.VOLUME_LOCAL, "concept_maps"),
         _spec("refs", "margin-pointers", Locality.VOLUME_LOCAL, "raw_book_qmds"),
         _spec("notation", "registry", Locality.CORPUS_GLOBAL, "notation_qmds"),
-        _spec("notation", "strict", Locality.VOLUME_LOCAL, "chapters_and_quizzes"),
-        _spec("notation", "collisions", Locality.FILE_LOCAL, "chapters_and_quizzes"),
-        _spec("notation", "conventions", Locality.CORPUS_GLOBAL, "chapters_and_quizzes"),
+        _spec("notation", "strict", Locality.VOLUME_LOCAL, "raw_book_qmds"),
+        _spec("notation", "collisions", Locality.FILE_LOCAL, "raw_book_qmds"),
+        _spec("notation", "conventions", Locality.CORPUS_GLOBAL, "raw_book_qmds"),
     ]
 )
 
@@ -617,8 +605,8 @@ def _should_run_corpus_global(spec: ScopeSpec, partition: StagedPartition) -> bo
         return bool(partition.chapter_qmds)
     if kind == "notation_qmds":
         return bool(partition.notation_qmds)
-    if kind == "chapters_and_quizzes":
-        return bool(partition.chapters_and_quizzes)
+    if kind == "raw_book_qmds":
+        return bool(partition.raw_book_qmds)
     return True
 
 
@@ -630,8 +618,6 @@ def _should_run_volume_local(spec: ScopeSpec, partition: StagedPartition) -> boo
     kind = spec.target_kind
     if kind == "concept_maps":
         return bool(partition.raw_book_qmds or partition.concept_ymls)
-    if kind == "chapters_and_quizzes":
-        return bool(partition.chapters_and_quizzes)
     if kind == "raw_book_qmds":
         return bool(partition.raw_book_qmds)
     if kind == "chapter_qmds":
@@ -816,9 +802,7 @@ class PreCommitRunner:
         if kind == "chapters_and_datasets":
             files = [*pages, *partition.dataset_files]
             return self._run_on(spec, whole_book, target_files=files)
-        if kind == "chapters_and_quizzes":
-            return self._run_on(spec, whole_book, target_files=partition.chapters_and_quizzes)
         if kind == "currency_files":
-            files = [*pages, *partition.quiz_jsons, *partition.book_jsons, *partition.svg_files]
+            files = [*pages, *partition.book_jsons, *partition.svg_files]
             return self._run_on(spec, whole_book, target_files=files)
         raise ValueError(f"Unsupported target_kind {kind!r} for {spec.group}:{spec.scope}")

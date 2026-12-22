@@ -10,6 +10,7 @@ import math
 from pathlib import Path
 
 from mlsysim import Embodied, Scenarios
+from mlsysim.fmt import fmt_int
 from mlsysim.physics import calc_conjunctive_confidence
 
 
@@ -107,7 +108,9 @@ def numbers() -> dict:
              vrestricted=f(restricted.speed.to("m/s").magnitude, 1))
 
     # ---- Mistake 1: the exposure wall at 95 percent confidence (chapter prose: ln 20, 1e-9 per hour)
-    wall = math.log(1 / (1 - 0.95))
+    confidence = Scenarios.HazardExposureWall.confidence
+    n["wallconfidence"] = fmt_int(100 * confidence, commas=False)
+    wall = math.log(1 / (1 - confidence))
     lam_exp = -9
     hours = round(wall, 1) * 10 ** (-lam_exp)
     n.update(wall=f(wall, 1), lamexp=f"{lam_exp}", wallbillion=f(hours / 1e9, 1))

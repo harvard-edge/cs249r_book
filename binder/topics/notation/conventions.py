@@ -1,6 +1,6 @@
 r"""Registry entries are well formed, used by the book, and compiled for LaTeX.
 
-Bad: an entry with a missing field, one that no chapter or quiz uses, or an entry
+Bad: an entry with a missing field, one that no chapter uses, or an entry
 added without running ``python3 tools/build_notation.py``.
 
 The last two need the whole book, so a run on part of it reports only the first.
@@ -25,7 +25,7 @@ COMPILED = "shared/_includes/_macros.tex"
 
 
 def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
-    """Report problems with the registry, given the chapters and quizzes that use it."""
+    """Report problems with the registry, given the chapters that use it."""
     notation = notation_class()
     from mlsysim.notation.types import convention_problems
 
@@ -46,7 +46,7 @@ def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
 
 
 def _unused(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
-    """Report the symbols that no chapter or quiz uses."""
+    """Report the symbols that no chapter uses."""
     known, used = registry(), set(IRON_LAW)
     for page in pages:
         if not page.path.endswith((NOTATION_PAGE, COMPILED)):
@@ -60,7 +60,7 @@ def _unused(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
                 Finding(
                     line=1,
                     code="notation-registry-unused",
-                    message=f"\\{name} is registered but no chapter or quiz uses it",
+                    message=f"\\{name} is registered but no chapter uses it",
                     suggestion=f"Remove \\{name} from {page.path} and run `python3 tools/build_notation.py`",
                 ),
             )
@@ -102,6 +102,6 @@ CHECK = Check(
     find_across=find_across,
     note="every registry entry follows the naming rules, is used, and is compiled",
     guide=GUIDE,
-    suffix=(".qmd", "_quizzes.json", "_macros.tex"),
+    suffix=(".qmd", "_macros.tex"),
     skip=("/_build/",),
 )

@@ -167,10 +167,7 @@ A path that keeps the tool inside its speed limit and clear of obstacles in work
 # │
 # │ Goal:    Show that a tool-speed limit does not bound joint speed near a
 # │          singularity, using the arm's published link lengths.
-# │ Show:    l1 = 0.316 m, l2 = 0.384 m, reach 0.700 m; det J = l1 l2 sin q2;
-# │          1.0 m/s in the weakest direction needs |qdot| = 4.90 rad/s at a
-# │          90 degree elbow (one joint >= 3.46 rad/s > 2.175 rad/s) and
-# │          37.8 rad/s at a 10 degree elbow.
+# │ Show:    Arm reach, Jacobian determinant, and joint rates along the weakest direction at both elbow angles.
 # │ How:     Franka FER kinematic chain (d3, d5) and joint velocity limit from
 # │          the registry (franka2023robot); smallest singular value of the
 # │          2x2 Jacobian from Scenarios.WarehouseArmRightAngleElbow and
@@ -179,7 +176,7 @@ A path that keeps the tool inside its speed limit and clear of obstacles in work
 import numpy as np
 from mlsysim import *
 from mlsysim.core.units import meter, radian, second
-from mlsysim.fmt import check, fmt, fmt_length, fmt_angular_velocity, fmt_velocity, fmt_int, fmt_word
+from mlsysim.fmt import fmt_magnitude, check, fmt, fmt_length, fmt_angular_velocity, fmt_velocity, fmt_int, fmt_word
 
 ELBOW_GOOD = Scenarios.WarehouseArmRightAngleElbow
 ELBOW_BAD = Scenarios.WarehouseArmNearStraightElbow
@@ -209,12 +206,16 @@ class PlanningTwoLinkArm:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(arm_joints == 7, "Prose: the warehouse arm has seven joints")
     check(abs(reach.magnitude - 0.700) < 1e-12, "planar reach changed")
+    # margin_dls_joint_rate_knee.svg draws both undamped rates.
     check(abs(qd_norm_good.magnitude - 4.8968) < 1e-3, "right-angle joint-rate norm changed")
     check(abs(qd_norm_bad.magnitude - 37.760) < 1e-2, "near-singular joint-rate norm changed")
     check(qd_one_good > qd_max, "right-angle weakest direction no longer exceeds the joint limit")
     check(qd_max == RM.arm.joint_velocity_limits[3], "Prose: shoulder and elbow share a speed ceiling")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    v_tool_value_str = fmt_magnitude(v_tool, "m/s", precision=0)
+    qd_norm_good_value_str = fmt_magnitude(qd_norm_good, "rad/s", precision=1)
+    qd_norm_bad_value_str = fmt_magnitude(qd_norm_bad, "rad/s", precision=1)
     arm_joints_word_str = fmt_word(arm_joints)
     l1_str = fmt_length(l1, unit=meter, precision=3)
     l2_str = fmt_length(l2, unit=meter, precision=3)
@@ -244,7 +245,7 @@ Straightening the arm makes that joint-rate demand far worse. The image of a uni
 ↪ Forward kinematics, the manipulator Jacobian, singularities, and the damped least-squares inverse are developed for $\JointCount$ joints in @sec-appendix-control-kinematics.
 :::
 
-::: {#fig-11-two-link-singularity data-explore="original-v4-two-link-singularity" data-explore-key="vol4:fig-11-two-link-singularity" fig-env="figure" fig-pos="t" fig-cap="**The same tool speed, two elbows**: The planar two-link arm drawn to scale with its `{python} PlanningTwoLinkArm.l1_str` and `{python} PlanningTwoLinkArm.l2_str` links. Each ellipse is the set of tool velocities that a unit joint-rate vector can produce, drawn at one scale in both panels; its short axis is the weakest direction (arrow). At a right-angle elbow the ellipse is round enough that `{python} PlanningTwoLinkArm.v_tool_str` in that direction needs `{python} PlanningTwoLinkArm.qd_norm_good_str` of joint rate. Near the straight elbow the ellipse collapses toward a line across the arm, and the same tool speed along the arm needs `{python} PlanningTwoLinkArm.qd_norm_bad_str`." fig-alt="Two panels, each showing a two-link arm drawn from a shoulder joint through an elbow joint to a tool point, with a dashed arc marking the arm's reach. In the left panel the elbow is bent at a right angle and a wide shaded ellipse surrounds the tool point, with a double arrow along its short axis. In the right panel the arm is nearly straight, the tool sits near the reach arc, and the ellipse is a thin sliver across the arm with the double arrow pointing along the arm. Text in each panel gives the joint rate needed for 1 meter per second along the arrow: 4.9 and 37.8 radians per second."}
+::: {#fig-11-two-link-singularity data-explore="original-v4-two-link-singularity" data-explore-key="vol4:fig-11-two-link-singularity" fig-env="figure" fig-pos="t" fig-cap="**The same tool speed, two elbows**: The planar two-link arm drawn to scale with its `{python} PlanningTwoLinkArm.l1_str` and `{python} PlanningTwoLinkArm.l2_str` links. Each ellipse is the set of tool velocities that a unit joint-rate vector can produce, drawn at one scale in both panels; its short axis is the weakest direction (arrow). At a right-angle elbow the ellipse is round enough that `{python} PlanningTwoLinkArm.v_tool_str` in that direction needs `{python} PlanningTwoLinkArm.qd_norm_good_str` of joint rate. Near the straight elbow the ellipse collapses toward a line across the arm, and the same tool speed along the arm needs `{python} PlanningTwoLinkArm.qd_norm_bad_str`." fig-alt="Two panels, each showing a two-link arm drawn from a shoulder joint through an elbow joint to a tool point, with a dashed arc marking the arm's reach. In the left panel the elbow is bent at a right angle and a wide shaded ellipse surrounds the tool point, with a double arrow along its short axis. In the right panel the arm is nearly straight, the tool sits near the reach arc, and the ellipse is a thin sliver across the arm with the double arrow pointing along the arm. Text in each panel gives the joint rate needed for `{python} PlanningTwoLinkArm.v_tool_value_str` meter per second along the arrow: `{python} PlanningTwoLinkArm.qd_norm_good_value_str` and `{python} PlanningTwoLinkArm.qd_norm_bad_value_str` radians per second."}
 
 ```{python}
 #| echo: false
@@ -258,8 +259,7 @@ Straightening the arm makes that joint-rate demand far worse. The image of a uni
 # │
 # │ Goal:    Make the Jacobian's conditioning visible: the same tool speed costs
 # │          little joint rate at a right-angle elbow and much more near straight.
-# │ Show:    the arm to scale at q2 = 90 and 10 degrees; the tool-velocity
-# │          ellipse J * (unit joint-rate circle); the weakest direction.
+# │ Show:    Tool velocity ellipses at the right-angle and near-straight elbows.
 # │ How:     PlanningTwoLinkArm link lengths, elbow angles, TCP limit, and
 # │          joint-rate norms; the guard ties the drawn ellipses to the cell.
 # │ Provenance: Modeled planar two-link Jacobian velocity manipulability
@@ -360,10 +360,7 @@ plt.show()
 # │
 # │ Goal:    Show that damping bounds the joint command near the singularity
 # │          the figure shows, and what it costs in tool motion.
-# │ Show:    lambda = 50 mm; weakest-direction 1.0 m/s request needs 4.6 rad/s
-# │          (was 4.9) at a 90 degree elbow, 94.3 percent of the request realized;
-# │          8.3 rad/s (was 37.8) at a 10 degree elbow, 21.9 percent realized;
-# │          bound v / (2 lambda) = 10 rad/s at any configuration.
+# │ Show:    Damped joint rates, realized tool speeds, and the rate ceiling at both elbows.
 # │ How:     Per singular direction the DLS gain is sigma / (sigma^2 + lambda^2)
 # │          and the realized fraction sigma^2 / (sigma^2 + lambda^2)
 # │          (wampler1986manipulator; nakamura1986inverse), computed by
@@ -371,7 +368,7 @@ plt.show()
 # │          calc-planning-two-link-arm reads.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import dimensionless, meter, millimeter, radian, second
-from mlsysim.fmt import check, fmt_length, fmt_angular_velocity, fmt_percent
+from mlsysim.fmt import fmt_magnitude, check, fmt_length, fmt_angular_velocity, fmt_percent
 
 class PlanningDLSStep:
     """Damped-least-squares IK gain and realized tool motion in the arm's weakest direction."""
@@ -393,10 +390,11 @@ class PlanningDLSStep:
     check(qd_dls_good < PlanningTwoLinkArm.qd_norm_good, "damping must not raise the joint command")
     check(qd_dls_bad < PlanningTwoLinkArm.qd_norm_bad / 4, "damping no longer cuts the near-singular command by 4x")
     check(qd_dls_bad <= qd_bound and qd_dls_good <= qd_bound, "DLS gain exceeded its 1/(2 lambda) bound")
+    # margin_dls_joint_rate_knee.svg draws the rate ceiling.
     check(abs(qd_bound.magnitude - 10.0) < 1e-9, "DLS joint-rate bound changed")
     check(frac_good > 0.9 and frac_bad < 0.3, "damping no longer spares the good pose and taxes the bad one")
     check(qd_dls_bad > qd_max, "damped command now within the joint limit; revise the feasibility sentence")
-    # margin_dls_joint_rate_knee.svg fig-alt hand-types 4.9, 37.8, 4.6, 8.3 and 10 rad/s.
+    # margin_dls_joint_rate_knee.svg draws these labels.
     check(
         [
             round(PlanningTwoLinkArm.qd_norm_good.magnitude, 1),
@@ -405,10 +403,13 @@ class PlanningDLSStep:
             round(qd_dls_bad.magnitude, 1),
         ]
         == [4.9, 37.8, 4.6, 8.3],
-        "DLS knee margin fig-alt values are stale",
+        "DLS knee margin SVG labels are stale",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    qd_bound_value_str = fmt_magnitude(qd_bound, "rad/s", precision=0)
+    qd_dls_good_value_str = fmt_magnitude(qd_dls_good, "rad/s", precision=1)
+    qd_dls_bad_value_str = fmt_magnitude(qd_dls_bad, "rad/s", precision=1)
     lam_str = fmt_length(lam, unit=millimeter)
     qd_dls_good_str = fmt_angular_velocity(qd_dls_good, precision=1)
     qd_dls_bad_str = fmt_angular_velocity(qd_dls_bad, precision=1)
@@ -428,7 +429,7 @@ A reader who has trained a model will recognize ridge regression, with $\Inverse
 With an illustrative $\InverseKinematicsDamping$ of `{python} PlanningDLSStep.lam_str`, the weakest-direction request at the `{python} PlanningTwoLinkArm.v_tool_str` TCP limit needs `{python} PlanningDLSStep.qd_dls_good_str` of joint rate at the `{python} PlanningTwoLinkArm.q2_good_str`° elbow, against `{python} PlanningTwoLinkArm.qd_norm_good_str` undamped, and the tool still realizes `{python} PlanningDLSStep.frac_good_pct_str` of the requested motion. At the `{python} PlanningTwoLinkArm.q2_bad_str`° elbow the damped command is `{python} PlanningDLSStep.qd_dls_bad_str` instead of `{python} PlanningTwoLinkArm.qd_norm_bad_str`, and no pose can demand more than `{python} PlanningDLSStep.qd_bound_str`. The price is paid where the damping acts: the tool realizes only `{python} PlanningDLSStep.frac_bad_pct_str` of the requested motion along the arm, so the step lags its target in exactly the direction the arm cannot move well. That residual is a tracking error the planner must carry into the trajectory's timing and clearance checks rather than discard. A larger $\InverseKinematicsDamping$ lowers the ceiling and enlarges the error everywhere, which is why practical solvers raise the damping only as $\SmallestJacobianSingularNumber$ approaches it.
 
 ::: {.column-margin}
-![](images/svg/margin_dls_joint_rate_knee.svg){width="100%" fig-alt="Joint-rate norm needed for 1 meter per second in the weakest direction, plotted on a log scale against elbow angle from 90 degrees down to near straight. The exact-inverse curve climbs steeply from 4.9 at 90 degrees to 37.8 radians per second at 10 degrees. The damped curve stays below a dashed ceiling at 10 radians per second, reading 4.6 and 8.3 at the same two elbows."}
+![](images/svg/margin_dls_joint_rate_knee.svg){width="100%" fig-alt="Joint-rate norm needed for `{python} PlanningTwoLinkArm.v_tool_value_str` meter per second in the weakest direction, plotted on a log scale against elbow angle from `{python} PlanningTwoLinkArm.q2_good_str` degrees down to near straight. The exact-inverse curve climbs steeply from `{python} PlanningTwoLinkArm.qd_norm_good_value_str` at `{python} PlanningTwoLinkArm.q2_good_str` degrees to `{python} PlanningTwoLinkArm.qd_norm_bad_value_str` radians per second at `{python} PlanningTwoLinkArm.q2_bad_str` degrees. The damped curve stays below a dashed ceiling at `{python} PlanningDLSStep.qd_bound_value_str` radians per second, reading `{python} PlanningDLSStep.qd_dls_good_value_str` and `{python} PlanningDLSStep.qd_dls_bad_value_str` at the same two elbows."}
 
 *As the elbow straightens, the exact inverse climbs from `{python} PlanningTwoLinkArm.qd_norm_good_str` to `{python} PlanningTwoLinkArm.qd_norm_bad_str`; damping caps it at `{python} PlanningDLSStep.qd_bound_str`.*
 :::
@@ -451,11 +452,7 @@ Damping bounds the inverse-kinematics step; it does not make the step feasible. 
 # │
 # │ Goal:    Charge the arm's stop from the last admitted chunk when the
 # │          shared chunk lease lapses; separately derive the alternate cutoff.
-# │ Show:    60 ms lease, renewed every 50 ms; lease path 60 + 1 + 1 + 20 =
-# │          82 ms, 82 mm at 1.0 m/s; with the 137.5 mm S-curve stop (275 ms),
-# │          219.5 mm of 300 mm, leaving 80.5 mm; alternate path leaves
-# │          102.5 mm from its later epoch; alternate admission cutoff
-# │          300 - 22 = 278 ms from schedule origin.
+# │ Show:    Lease and renewal timing, stopping travel, and clearance margins for both schedules.
 # │ How:     Scenarios.WarehouseArmStallStop (JerkLimitedStopModel): AISLE
 # │          lease, tick, bus, and brake onset (charged as the arm's onset,
 # │          conservative); RM TCP limit; the arm's jerk bound is the peak jerk
@@ -467,7 +464,7 @@ Damping bounds the inverse-kinematics step; it does not make the step feasible. 
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import millisecond, meter, millimeter, second
-from mlsysim.fmt import check, fmt_latency, fmt_length, fmt_velocity
+from mlsysim.fmt import fmt_magnitude, check, fmt_latency, fmt_length, fmt_velocity
 
 ARM_STOP = Scenarios.WarehouseArmStallStop
 ARM_SCHEDULE = Scenarios.WarehouseArmCommitmentSchedule
@@ -505,6 +502,7 @@ class PlanningLeaseRule:
     t_alt_admission_cutoff = _sched.admission_cutoff.to(millisecond)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # fig11_seam_timeline_fallback.svg draws the lease and stop budgets.
     check(abs(t_lease.to(millisecond).magnitude - 60.0) < 1e-9, "chunk lease changed")
     check(abs(t_renew.magnitude - 50.0) < 1e-9, "renewal period changed")
     check(t_renew < t_lease, "lease no longer outlasts one renewal period")
@@ -520,9 +518,17 @@ class PlanningLeaseRule:
     check(abs(t_dispatch.magnitude - 22.0) < 1e-9, "tick + bus + onset changed")
     check(abs((t_lease_path - t_lease - t_dispatch).to(millisecond).magnitude) < 1e-9, "lease path is not lease + tick + bus + onset")
     check(abs(t_alt_admission_cutoff.magnitude - 278.0) < 1e-9, "alternate admission cutoff changed")
-    check(lease_total <= d_arm_clear, "running lease-path stop exceeds illustrative clearance")
+    check(lease_total < d_arm_clear, "running lease-path stop exceeds illustrative clearance")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    t_renew_value_str = fmt_magnitude(t_renew, "ms", precision=0)
+    t_lease_value_str = fmt_magnitude(t_lease, "ms", precision=0)
+    t_lease_path_value_str = fmt_magnitude(t_lease_path, "ms", precision=0)
+    t_alt_admission_cutoff_value_str = fmt_magnitude(t_alt_admission_cutoff, "ms", precision=0)
+    t_commit_value_str = fmt_magnitude(t_commit, "ms", precision=0)
+    t_blend_value_str = fmt_magnitude(t_blend, "ms", precision=0)
+    lease_total_value_str = fmt_magnitude(lease_total, "mm", precision=1)
+    d_arm_clear_value_str = fmt_magnitude(d_arm_clear, "mm", precision=0)
     t_lease_str = fmt_latency(t_lease, unit=millisecond)
     t_renew_str = fmt_latency(t_renew, unit=millisecond)
     t_lease_slack_str = fmt_latency(t_lease_slack, unit=millisecond)
@@ -586,8 +592,7 @@ Suppose the camera captures the next frame when the active chunk is admitted and
 # │
 # │ Goal:    Read replacement latency L as capture to admission from the
 # │          shared timing table, not from a stage list of this chapter's own.
-# │ Show:    L = t_age 51.6 + Delta_da 63.3 = 114.9 ms; inside Delta_da the
-# │          40 ms inference and the 18 ms whole-plan validation.
+# │ Show:    Capture-to-admission latency and its components relative to renewal and lease deadlines.
 # │ How:     AISLE.perception_age (Ch8), AISLE.t_dispatch_to_admission (Ch13),
 # │          AISLE.t_capture_to_admission (MLSysIM), summed by
 # │          Scenarios.WarehouseArmChunkReplacement. 2026-09-29: replaced the
@@ -596,7 +601,7 @@ Suppose the camera captures the next frame when the active chunk is admitted and
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import millisecond
-from mlsysim.fmt import check, fmt_latency
+from mlsysim.fmt import fmt_magnitude, check, fmt_latency
 
 class PlanningReplacementBudget:
     """Replacement latency L: capture to admission, from the two registry intervals."""
@@ -616,21 +621,27 @@ class PlanningReplacementBudget:
     check(abs(t_infer.to(millisecond).magnitude - 40.0) < 1e-9, "chunk inference latency changed")
     check(abs((AISLE.t_capture_to_admission - t_sum).to(millisecond).magnitude) < 1e-9, "L disagrees with the registry capture-to-admission interval")
     check(abs((t_age + t_da - t_sum).to(millisecond).magnitude) < 1e-9, "L must be capture-to-dispatch plus dispatch-to-admission")
+    # margin_replacement_latency_envelope.svg draws the total latency.
     check(abs(t_sum.magnitude - 114.91072) < 1e-6, "replacement latency changed")
+    check(t_sum > PlanningLeaseRule.t_lease, "Replacement must run past both renewal and lease markers")
     check(t_validate < t_da, "validation is counted once, inside Delta_da")
-    # margin_replacement_latency_envelope.svg fig-alt hand-types 51.6, 114.9, 50 and 60 ms.
+    # margin_replacement_latency_envelope.svg draws these labels.
     check(
         [
             round(t_age.to(millisecond).magnitude, 1),
+            round(t_da.to(millisecond).magnitude, 1),
             round(t_sum.magnitude, 1),
             round(PlanningLeaseRule.t_renew.magnitude),
             round(PlanningLeaseRule.t_lease.to(millisecond).magnitude),
         ]
-        == [51.6, 114.9, 50, 60],
-        "replacement-latency margin fig-alt values are stale",
+        == [51.6, 63.3, 114.9, 50, 60],
+        "replacement-latency margin SVG labels are stale",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    t_age_value_str = fmt_magnitude(t_age, "ms", precision=1)
+    t_da_value_str = fmt_magnitude(t_da, "ms", precision=1)
+    t_sum_value_str = fmt_magnitude(t_sum, "ms", precision=1)
     t_age_str = fmt_latency(t_age.to(millisecond), unit=millisecond, precision=1)
     t_da_str = fmt_latency(t_da.to(millisecond), unit=millisecond, precision=1)
     t_infer_str = fmt_latency(t_infer, unit=millisecond)
@@ -643,7 +654,7 @@ $$\ReplacementLatency = \underbrace{\DispatchObservationAge}_{\text{capture}\,\t
 On the physical machine, sensor data is already `{python} PlanningReplacementBudget.t_age_str` old at dispatch, and the illustrative `{python} PlanningReplacementBudget.t_da_str` dispatch-to-admission allocation—dominated by `{python} PlanningReplacementBudget.t_infer_str` of policy inference and `{python} PlanningReplacementBudget.t_validate_str` of whole-plan validation—brings overall replacement latency $\ReplacementLatency$ to `{python} PlanningReplacementBudget.t_sum_str`. $\ReplacementLatency$ is a latency, not a period: it exceeds both the `{python} PlanningLeaseRule.t_renew_str` renewal period and the `{python} PlanningLeaseRule.t_lease_str` lease, so the renewal cadence can be sustained only by overlapping requests, several in flight at once.
 
 ::: {.column-margin}
-![](images/svg/margin_replacement_latency_envelope.svg){width="100%" fig-alt="One stacked bar on a millisecond scale: 51.6 milliseconds from capture to dispatch plus 63.3 from dispatch to admission, 114.9 in all. The bar runs past a dashed line for the 50 millisecond renewal period and a dotted line for the 60 millisecond lease."}
+![](images/svg/margin_replacement_latency_envelope.svg){width="100%" fig-alt="One stacked bar on a millisecond scale: `{python} PlanningReplacementBudget.t_age_value_str` milliseconds from capture to dispatch plus `{python} PlanningReplacementBudget.t_da_value_str` from dispatch to admission, `{python} PlanningReplacementBudget.t_sum_value_str` in all. The bar runs past a dashed line for the `{python} PlanningLeaseRule.t_renew_value_str` millisecond renewal period and a dotted line for the `{python} PlanningLeaseRule.t_lease_value_str` millisecond lease."}
 
 *A `{python} PlanningReplacementBudget.t_sum_str` replacement path outlasts the `{python} PlanningLeaseRule.t_renew_str` renewal, so requests must overlap.*
 :::
@@ -677,14 +688,14 @@ When the resident fallback works as certified, a late replacement costs availabi
 # │
 # │ Goal:    Show why a per-handoff P99 budget says little about a mission, and
 # │          derive the per-handoff design-tail target by the union bound.
-# │ Show:    K = 600 s x 5 Hz = 3000; 30 late; 0.99^3000 ~ 8e-14;
-# │          1e-3 / 3000 ~ 3.3e-7, i.e. P99.99997.
+# │ Show:    Expected late handoffs, all-on-time probability, and the per-handoff mission budget.
 # │ How:     Scenarios.GenericReplannerMissionExposure (HandoffExposureModel):
 # │          a generic replanner (not the machine's 20 Hz chunk renewal);
 # │          independence assumed, as the prose states.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import second, hertz
+import math
 from mlsysim.fmt import check, fmt, fmt_int, fmt_frequency, fmt_math, sci_latex, fmt_word
 
 class PlanningMissionExposure:
@@ -704,19 +715,28 @@ class PlanningMissionExposure:
     n_late = _m.expected_late
     p_all = _m.all_on_time
     eps_handoff = _m.per_handoff_budget
+    handoff_exponent = math.floor(math.log10(eps_handoff))
+    handoff_mantissa = eps_handoff / 10**handoff_exponent
+    gap_decades = math.log10(p_late / eps_handoff)
     q_pct = 100 * _m.design_quantile
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(mission_minutes == 10, "Prose: mission exposure spans ten minutes")
-    check(n_handoff == 3000, "handoff count changed")
+    check(handoff_exponent < 0, "The handoff budget uses a negative exponent")
+    check(round(gap_decades, 1) == 4.5, "The handoff budget sits about four and a half orders below p99")
+    check(n_handoff == 3000, "margin_handoff_exceedance_ladder.svg draws the mission handoff count")
     check(abs(n_late - 30) < 1e-9, "expected late handoffs changed")
     check(7e-14 < p_all < 9e-14, "all-on-time probability changed")
-    check(abs(eps_handoff - eps_mission / 3000) < 1e-15, "per-handoff target changed")
-    # margin_handoff_exceedance_ladder.svg fig-alt hand-types 0.01, 0.001 and 3.3e-7.
-    check(p_late == 0.01 and eps_mission == 1e-3 and f"{eps_handoff:.1e}" == "3.3e-07", "exceedance-ladder margin fig-alt values are stale")
+    check(abs(eps_handoff - eps_mission / n_handoff) < 1e-15, "per-handoff target changed")
+    # margin_handoff_exceedance_ladder.svg draws these labels.
+    check(p_late == 0.01 and eps_mission == 1e-3 and f"{eps_handoff:.1e}" == "3.3e-07", "exceedance-ladder margin SVG labels are stale")
     check(f"{q_pct:.5f}" == "99.99997", "exceedance-ladder caption quantile P99.99997 out of date")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    p_late_str = fmt(p_late, precision=2)
+    eps_mission_str = fmt(eps_mission, precision=3)
+    handoff_mantissa_str = fmt(handoff_mantissa, precision=1)
+    handoff_exponent_str = fmt_int(abs(handoff_exponent), prefix="minus ", commas=False)
     mission_minutes_word_str = fmt_word(mission_minutes)
     f_replan_str = fmt_frequency(f_replan)
     t_mission_str = fmt_latency(t_mission, unit=second)
@@ -763,7 +783,7 @@ $$\HandoffExceedanceProbability \le \frac{\MissionExceedanceBudget}{\MissionHand
 This per-handoff quantile functions as a **design quantile target**\index{Design quantile target!definition}, a risk allocation across the software stack rather than an observed tail latency. In practice, resource contention across shared memory, PCIe buses, and hardware accelerators introduces temporal correlation, clustering deadline misses and violating independent-failure assumptions. Hardware-in-the-loop stress testing under maximum bus and memory saturation can expose deadline misses, but establishing this deep quantile requires a stated statistical model, sufficient observations, and evidence that the operating conditions match. The mission architecture must tolerate fallback frequencies that the available evidence cannot rule out without requiring human intervention.
 
 ::: {.column-margin}
-![](images/svg/margin_handoff_exceedance_ladder.svg){width="100%" fig-alt="Three bars measured from probability 1 on a log scale of exceedance probability, so a rarer target draws a longer bar: the p99 per-handoff budget at 0.01, the whole-mission target at 0.001, and the per-handoff design target, 0.001 divided across 3000 handoffs, at 3.3 times 10 to the minus 7, about four and a half orders of magnitude below p99."}
+![](images/svg/margin_handoff_exceedance_ladder.svg){width="100%" fig-alt="Three bars measured from probability 1 on a log scale of exceedance probability, so a rarer target draws a longer bar: the p99 per-handoff budget at `{python} PlanningMissionExposure.p_late_str`, the whole-mission target at `{python} PlanningMissionExposure.eps_mission_str`, and the per-handoff design target, `{python} PlanningMissionExposure.eps_mission_str` divided across `{python} PlanningMissionExposure.n_handoff_str` handoffs, at `{python} PlanningMissionExposure.handoff_mantissa_str` times 10 to the `{python} PlanningMissionExposure.handoff_exponent_str`, about four and a half orders of magnitude below p99."}
 
 *Spread over `{python} PlanningMissionExposure.n_handoff_str` handoffs, a mission target demands a `{python} PlanningMissionExposure.q_math` deadline, far past p99.*
 :::
@@ -786,20 +806,14 @@ $$\TrajectoryRecordDuration\ge \ReplanRequestOffset+\DesignLatencyQuantile(\Repl
 # │ Goal:    Hold the arm's timeline inputs in one place so the horizon bound,
 # │          the evidence-age check, the C2 arm case, and the trajectory record
 # │          read the same values.
-# │ Show:    25 ms setpoint period; 60 ms request delay vs. the 50 ms chunk
-# │          renewal period; 575 ms motion-and-stop window (the 275 ms
-# │          S-curve stop after 300 ms onset); 240 ms preferred admission;
-# │          20 ms scheduling slack plus 22 ms response = 42 ms full reserve;
-# │          262 ms sufficient minimum onset; selected onset 300 ms
-# │          (60 ms after preferred admission); 278 ms latest admission;
-# │          400 ms nominal end (H = 16 setpoints).
+# │ Show:    Chunk timing, admission deadlines, and the reserve for a matched stop.
 # │ How:     RM chunk step and horizon; the rest are the scenario
 # │          assumptions of Scenarios.WarehouseArmCommitmentSchedule
 # │          (TrajectoryDeadlinesModel); eq-plan-action-chunk-horizon.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import millisecond
-from mlsysim.fmt import check, fmt, fmt_frequency, fmt_latency, fmt_int, fmt_math
+from mlsysim.fmt import fmt_magnitude, check, fmt, fmt_frequency, fmt_latency, fmt_int, fmt_math
 
 class PlanningArmTimeline:
     """Replacement and stop timeline for the conveyor-tracking arm."""
@@ -836,6 +850,7 @@ class PlanningArmTimeline:
     check(push_t_horizon == 16, "Prose: the Push-T policy predicts 16 steps")
     check(abs(t_period.to(millisecond).magnitude - 25.0) < 1e-9, "chunk setpoint period changed")
     check(n_horizon == 16, "chunk horizon changed")
+    # fig11_seam_timeline_fallback.svg draws the admission and stop deadlines.
     check(abs(t_plan_exp.magnitude - 400.0) < 1e-9, "nominal end changed")
     check(q_latency > PlanningReplacementBudget.t_sum > t_chunk, "design-tail target no longer beyond the stage budget")
     check(abs(t_replace_min.to(millisecond).magnitude - 240.0) < 1e-9, "replacement deadline changed")
@@ -853,6 +868,8 @@ class PlanningArmTimeline:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    t_plan_exp_value_str = fmt_magnitude(t_plan_exp, "ms", precision=0)
+    t_stop_end_value_str = fmt_magnitude(t_stop_end, "ms", precision=0)
     push_t_horizon_math = fmt_math(rf"\ActionChunkHorizon = {fmt_int(push_t_horizon)}")
     t_period_str = fmt_latency(t_period, unit=millisecond)
     f_step_str = fmt_frequency(f_step)
@@ -894,14 +911,12 @@ The alternate schedule spans `{python} PlanningArmTimeline.n_window_str` setpoin
 # │ Context: @fig-11-seam-timeline-fallback (SVG labels are hand-typed).
 # │
 # │ Goal:    Fail the build if a cell value the figure draws changes.
-# │ Show:    running 50 / 60 / 82 / 357 ms, 82 + 137.5 = 219.5 mm, 80.5 mm;
-# │          alternate 240 / 278 / 300 / 400 / 575 ms, 60 + 137.5 = 197.5 mm,
-# │          102.5 mm; 300 mm clearance.
+# │ Show:    Deadlines, stopping distances, and remaining clearance for both schedules.
 # │ How:     Reads PlanningLeaseRule and PlanningArmTimeline; the alternate
 # │          cruise is Scenarios.WarehouseArmCommitmentSchedule's blend cruise.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import millisecond, millimeter
-from mlsysim.fmt import check
+from mlsysim.fmt import fmt_magnitude, check
 
 class PlanningTimelineFigure:
     """Values drawn in fig11_seam_timeline_fallback.svg."""
@@ -913,11 +928,13 @@ class PlanningTimelineFigure:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_run_stop_end = ARM_STOP.result.rest_time.to(millisecond)
     alt_cruise = ARM_SCHEDULE.result.blend_cruise.to(millimeter)
+    alt_total = alt_cruise + LR.arm_stop_dist
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     def _ms(q):
         return q.to(millisecond).magnitude
 
+    # fig11_seam_timeline_fallback.svg draws both schedules and their travel budgets.
     for _v, _drawn in (
         (LR.t_renew, 50),
         (LR.t_lease, 60),
@@ -933,15 +950,17 @@ class PlanningTimelineFigure:
     check(abs(LR.arm_stop_dist.to(millimeter).magnitude - 137.5) < 1e-9, "figure stop distance is stale")
     check(abs(LR.lease_total.to(millimeter).magnitude - 219.5) < 1e-9, "figure running travel is stale")
     check(abs(LR.lease_margin.to(millimeter).magnitude - 80.5) < 1e-9, "figure running margin is stale")
+    check(abs(alt_total.magnitude - 197.5) < 1e-9, "figure alternate travel is stale")
     check(abs(alt_cruise.magnitude - 60.0) < 1e-9, "figure alternate cruise is stale")
     check(abs(LR.commit_margin.to(millimeter).magnitude - 102.5) < 1e-9, "figure alternate margin is stale")
     check(abs(LR.d_arm_clear.to(millimeter).magnitude - 300.0) < 1e-9, "figure clearance is stale")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    # No prose outputs: this cell only guards the labels hand-typed in the SVG figure.
+    t_run_stop_end_value_str = fmt_magnitude(t_run_stop_end, "ms", precision=0)
+    alt_total_value_str = fmt_magnitude(alt_total, "mm", precision=1)
 ```
 
-::: {#fig-11-seam-timeline-fallback fig-env="figure" fig-pos="t" fig-cap="**Two lease schedules for the arm**: On the running lease (top), a stalled proposer lapses the lease 60 ms after the last admission, and the tick, bus, and onset allowance (amber) delays the resident stop to 82 ms. On the alternate schedule (bottom), admission must close by 278 ms so the matched stop begins at the 300 ms commitment; the unused nominal setpoints run to 400 ms. Each margin is charged against its own clearance check and still excludes sensing and model reserves." fig-alt="Two horizontal timelines on a shared axis from 0 to 600 milliseconds. Top: tracking until the lease lapses at 60 ms, a response interval to stop onset at 82 ms, and an S-curve stop at rest by 357 ms, using 219.5 of 300 millimeters of clearance. Bottom: tracking until commitment at 300 ms with preferred admission at 240 and cutoff at 278, nominal end at 400, and a matched stop at rest by 575 ms, using 197.5 of 300 millimeters."}
+::: {#fig-11-seam-timeline-fallback fig-env="figure" fig-pos="t" fig-cap="**Two lease schedules for the arm**: On the running lease (top), a stalled proposer lapses the lease `{python} PlanningLeaseRule.t_lease_value_str` ms after the last admission, and the tick, bus, and onset allowance (amber) delays the resident stop to `{python} PlanningLeaseRule.t_lease_path_value_str` ms. On the alternate schedule (bottom), admission must close by `{python} PlanningLeaseRule.t_alt_admission_cutoff_value_str` ms so the matched stop begins at the `{python} PlanningLeaseRule.t_commit_value_str` ms commitment; the unused nominal setpoints run to `{python} PlanningArmTimeline.t_plan_exp_value_str` ms. Each margin is charged against its own clearance check and still excludes sensing and model reserves." fig-alt="Two horizontal timelines on a shared axis from 0 to 600 milliseconds. Top: tracking until the lease lapses at `{python} PlanningLeaseRule.t_lease_value_str` ms, a response interval to stop onset at `{python} PlanningLeaseRule.t_lease_path_value_str` ms, and an S-curve stop at rest by `{python} PlanningTimelineFigure.t_run_stop_end_value_str` ms, using `{python} PlanningLeaseRule.lease_total_value_str` of `{python} PlanningLeaseRule.d_arm_clear_value_str` millimeters of clearance. Bottom: tracking until commitment at `{python} PlanningLeaseRule.t_commit_value_str` ms with preferred admission at `{python} PlanningLeaseRule.t_blend_value_str` and cutoff at `{python} PlanningLeaseRule.t_alt_admission_cutoff_value_str`, nominal end at `{python} PlanningArmTimeline.t_plan_exp_value_str`, and a matched stop at rest by `{python} PlanningArmTimeline.t_stop_end_value_str` ms, using `{python} PlanningTimelineFigure.alt_total_value_str` of `{python} PlanningLeaseRule.d_arm_clear_value_str` millimeters."}
 ![](images/svg/fig11_seam_timeline_fallback.svg){width="100%"}
 :::
 
@@ -1183,7 +1202,7 @@ where $\EffectiveJointInertia = \LoadInertia + \GearReductionRatio^2 \RotorInert
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_torque, fmt_multiple, fmt_angular_velocity, fmt_inertia, fmt_latency, check, fmt_int, fmt_math
+from mlsysim.fmt import fmt_magnitude, fmt_word, fmt_torque, fmt_multiple, fmt_angular_velocity, fmt_inertia, fmt_latency, check, fmt_int, fmt_math
 
 class PlanningSeamInertia:
     """Illustrative one-tick velocity request vs. symmetric C2 blend."""
@@ -1217,15 +1236,21 @@ class PlanningSeamInertia:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ratio_low == 50 and ratio_high == 100, "Prose: gear ratios range from 50 to 100")
     check(factor_low == 2500 and factor_high == 10000, "Prose: rotor inertia factors range from 2,500 to 10,000")
-    check(abs(tau_step.magnitude - 36.7) < 0.01, "one-tick request changed")
     check(abs(tau_blend_mean.magnitude - 0.734) < 0.001, "blend mean changed")
-    check(abs(tau_blend_peak.magnitude - 1.101) < 0.001, "blend peak changed")
     check(abs(peak_reduction - 50 / 1.5) < 0.01, "peak ratio changed")
     check(abs(dq_ceiling.magnitude - 0.6921) < 1e-4, "one-tick velocity ceiling changed")
     check(delta_omega < dq_ceiling, "notebook velocity gap no longer below the one-tick ceiling")
+    check(dt_tick.to("ms").magnitude == 1, "The pulse lasts one millisecond")
     check(tau_step < tau_rated, "one-tick request no longer below the rated torque")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    delta_omega_value_str = fmt_magnitude(delta_omega, "rad/s", precision=1)
+    tick_ms_word_str = fmt_word(dt_tick.to("ms").magnitude)
+    t_blend_value_str = fmt_magnitude(t_blend, "ms", precision=0)
+    tau_step_value_str = fmt_magnitude(tau_step, "N*m", precision=1)
+    tau_blend_peak_value_str = fmt_magnitude(tau_blend_peak, "N*m", precision=1)
+    tau_rated_value_str = fmt_magnitude(tau_rated, "N*m", precision=0)
+    tau_peak_rated_value_str = fmt_magnitude(tau_peak_rated, "N*m", precision=0)
     ratio_range_math = fmt_math(rf"\GearReductionRatio = {fmt_int(ratio_low)}\text{{--}}{fmt_int(ratio_high)}")
     factor_low_math = fmt_math(fmt_int(factor_low).replace(",", "{,}"))
     factor_high_math = fmt_math(fmt_int(factor_high).replace(",", "{,}"))
@@ -1426,7 +1451,7 @@ class PlanningQuinticBridge:
 
 As the torque-rate calculation shows, the `{python} PlanningSeamInertia.t_blend_str` quintic bridge keeps inertial torque well below the gear's rated torque and torque slew well below the arm's torque-rate limit, whereas the unbridged step fails on slew by more than an order of magnitude (@fig-11-action-chunk-seam-continuity).
 
-::: {#fig-11-action-chunk-seam-continuity fig-env="figure" fig-pos="t" fig-cap="**Seam demand and checked bridge**: Both columns close the same `{python} PlanningSeamInertia.delta_omega_str` reference velocity gap on the strain-wave joint of napkin math \ref{nbk-planning-seam-acceleration-jump-reflected-inertia-torque}, with torque drawn to one scale against its datasheet ratings. The one-tick step (left) asks the reflected rotor inertia for `{python} PlanningSeamInertia.tau_step_str`, below the `{python} PlanningSeamInertia.tau_rated_str` rating, so the torque-magnitude check alone passes. The torque-rate check rejects the transition, and the drive also rejects its discontinuity. The `{python} PlanningSeamInertia.t_blend_str` $\DifferentiabilityClass^2$ bridge (right) peaks at `{python} PlanningSeamInertia.tau_peak_str`, but its interior jerk, full joint torque, and response still require checking." fig-alt="Two columns of stacked plots against time in milliseconds around a trajectory seam. Top row: reference velocity relative to chunk A. On the left it steps from zero to 0.2 radians per second within one millisecond; on the right an S-shaped bridge rises over 50 milliseconds before chunk B continues. Bottom row: inertial torque request on a shared scale with dashed lines for the rated torque of 51 and the repeated peak of 127 newton-meters. On the left a one-millisecond pulse reaches 36.7 newton-meters; on the right a low hump peaks at 1.1 newton-meters."}
+::: {#fig-11-action-chunk-seam-continuity fig-env="figure" fig-pos="t" fig-cap="**Seam demand and checked bridge**: Both columns close the same `{python} PlanningSeamInertia.delta_omega_str` reference velocity gap on the strain-wave joint of napkin math \ref{nbk-planning-seam-acceleration-jump-reflected-inertia-torque}, with torque drawn to one scale against its datasheet ratings. The one-tick step (left) asks the reflected rotor inertia for `{python} PlanningSeamInertia.tau_step_str`, below the `{python} PlanningSeamInertia.tau_rated_str` rating, so the torque-magnitude check alone passes. The torque-rate check rejects the transition, and the drive also rejects its discontinuity. The `{python} PlanningSeamInertia.t_blend_str` $\DifferentiabilityClass^2$ bridge (right) peaks at `{python} PlanningSeamInertia.tau_peak_str`, but its interior jerk, full joint torque, and response still require checking." fig-alt="Two columns of stacked plots against time in milliseconds around a trajectory seam. Top row: reference velocity relative to chunk A. On the left it steps from zero to `{python} PlanningSeamInertia.delta_omega_value_str` radians per second within `{python} PlanningSeamInertia.tick_ms_word_str` millisecond; on the right an S-shaped bridge rises over `{python} PlanningSeamInertia.t_blend_value_str` milliseconds before chunk B continues. Bottom row: inertial torque request on a shared scale with dashed lines for the rated torque of `{python} PlanningSeamInertia.tau_rated_value_str` and the repeated peak of `{python} PlanningSeamInertia.tau_peak_rated_value_str` newton-meters. On the left a one-millisecond pulse reaches `{python} PlanningSeamInertia.tau_step_value_str` newton-meters; on the right a low hump peaks at `{python} PlanningSeamInertia.tau_blend_peak_value_str` newton-meters."}
 
 ```{python}
 #| echo: false
@@ -1440,8 +1465,7 @@ As the torque-rate calculation shows, the `{python} PlanningSeamInertia.t_blend_
 # │
 # │ Goal:    Show the one-tick seam request and the C2 bridge on one torque
 # │          scale against the joint's datasheet ratings.
-# │ Show:    0.2 rad/s gap; 36.7 N m for one 1 ms tick vs. 1.1 N m peak over a
-# │          50 ms bridge; 51 N m rated and 127 N m repeated peak.
+# │ Show:    Step and bridge torque demands against the rated and repeated peak torques.
 # │ How:     PlanningSeamInertia values only; the bridge is the cell's
 # │          symmetric profile a(u) = 6 dw u (1 - u) / T, tau = J_refl a.
 # │ Provenance: Modeled reflected-rotor inertial torque demand across a seam
@@ -1591,6 +1615,7 @@ import math
 from mlsysim import *
 from mlsysim.core.units import millisecond, microsecond, meter, newton, radian, second, rad
 from mlsysim.fmt import (
+    fmt_magnitude,
     check,
     fmt,
     fmt_int,
@@ -1657,10 +1682,12 @@ class PlanningTimeParam:
     check(min(tool_peak, tool_peak_jerk) > RM.tcp_speed_limit, "both profiles must exceed the tool speed limit at full reach")
     check(abs((_swing.effective_inertia - j_eff).to(kilogram * meter**2).magnitude) < 1e-12, "swing inertia disagrees with the one-joint cell")
     check(ruckig_worst < 1 * millisecond, "online generator worst case no longer inside a 1 ms cycle")
-    check(round(qd_max.to(radian / second).magnitude, 1) == 2.2, "Alt text: shoulder speed ceiling rounds to 2.2 rad/s")
     check(ruckig_mean <= ruckig_worst, "Prose: Ruckig worst case covers the reported mean")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    v_peak_value_str = fmt_magnitude(v_peak, "rad/s", precision=1)
+    d_q_value_str = fmt_magnitude(d_q, "rad", precision=1)
+    qd_max_value_str = fmt_magnitude(qd_max, "rad/s", precision=1)
     d_q_str = fmt_angle(d_q, precision=1)
     a_up_str = fmt_angular_acceleration(a_up, precision=1)
     a_dn_str = fmt_angular_acceleration(a_dn, precision=1)
@@ -1709,7 +1736,7 @@ class PlanningTimeParam:
 
 In the phase plane the two profiles differ only near their corners (@fig-11-phase-plane-swing). The torque limits alone would permit steeper accelerating and braking parabolas, but the published `{python} PlanningTimeParam.qdd_max_str` acceleration limit contracts both arcs, and the bang-bang path rides them to its `{python} PlanningTimeParam.v_peak_str` switch point, well below the velocity limit. The jerk-limited path rounds the start, the apex, and the finish just inside those arcs. That rounding is where its extra `{python} PlanningTimeParam.extra_pct_str` of duration goes, and it is what removes the `{python} PlanningTimeParam.tau_step_str` torque step at the switch point.
 
-::: {#fig-11-phase-plane-swing fig-env="figure" fig-pos="t" fig-cap="**Phase plane of the shoulder swing**: Path speed $\PathVelocity$ against path position $\PathCoordinate$ for the `{python} PlanningTimeParam.d_q_str` rest-to-rest swing. The joint's `{python} PlanningTimeParam.qdd_max_str` acceleration limit, tighter than either torque-derived bound, sets both the accelerating and braking curves; the bang-bang path follows both curves, switches at `{python} PlanningTimeParam.v_peak_str` below the velocity limit, and completes the swing in `{python} PlanningTimeParam.t_opt_str`. The jerk-limited path stays inside it and takes `{python} PlanningTimeParam.t_jerk_str`, `{python} PlanningTimeParam.extra_pct_str` longer, with no torque step at the switch." fig-alt="A plot of path speed in radians per second against path position in radians from 0 to 0.5. A horizontal dashed line marks the velocity limit near 2.2. Two dashed gray parabolas rise steeply from each end. Two solid parabolas, one rising from the left and one falling to the right, meet at a peak near 1.9 radians per second at mid-swing, marked as the switch point. A second solid curve with rounded start and peak lies just inside them."}
+::: {#fig-11-phase-plane-swing fig-env="figure" fig-pos="t" fig-cap="**Phase plane of the shoulder swing**: Path speed $\PathVelocity$ against path position $\PathCoordinate$ for the `{python} PlanningTimeParam.d_q_str` rest-to-rest swing. The joint's `{python} PlanningTimeParam.qdd_max_str` acceleration limit, tighter than either torque-derived bound, sets both the accelerating and braking curves; the bang-bang path follows both curves, switches at `{python} PlanningTimeParam.v_peak_str` below the velocity limit, and completes the swing in `{python} PlanningTimeParam.t_opt_str`. The jerk-limited path stays inside it and takes `{python} PlanningTimeParam.t_jerk_str`, `{python} PlanningTimeParam.extra_pct_str` longer, with no torque step at the switch." fig-alt="A plot of path speed in radians per second against path position in radians from 0 to `{python} PlanningTimeParam.d_q_value_str`. A horizontal dashed line marks the velocity limit near `{python} PlanningTimeParam.qd_max_value_str`. Two dashed gray parabolas rise steeply from each end. Two solid parabolas, one rising from the left and one falling to the right, meet at a peak near `{python} PlanningTimeParam.v_peak_value_str` radians per second at mid-swing, marked as the switch point. A second solid curve with rounded start and peak lies just inside them."}
 
 ```{python}
 #| echo: false
@@ -1876,12 +1903,7 @@ The stop is also a slowdown along the admitted path, not a new path. The planner
 # │
 # │ Goal:    Size the jerk-limited S-curve suffix for the arm and the base and
 # │          add its term to the base's stopping budget.
-# │ Show:    Arm 137.5 mm / 275 ms suffix and 102.5 mm margin; a lease run
-# │          200 ms past commitment breaches the 300 mm clearance by 97.5 mm;
-# │          base jerk bound 7.11 m/s^3 (the reference polynomial's peak at
-# │          1.5 m/s and 2 m/s^2); base S-curve 1031.25 ms / 773.44 mm at
-# │          1.5 m/s vs. 843.75 mm for the polynomial; +210.94 mm, running
-# │          total 1123.84 mm, 23.84 mm past 1.10 m.
+# │ Show:    Arm stopping margins and base stopping distances for the competing profiles.
 # │ How:     RM/AISLE registry fields through Scenarios.WarehouseArmStallStop,
 # │          WarehouseArmCommitmentSchedule, and WarehouseBaseJerkLimitedStop
 # │          (JerkLimitedStopModel: the reference polynomial's peak jerk,
@@ -1893,7 +1915,7 @@ The stop is also a slowdown along the admitted path, not a new path. The planner
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import millisecond, meter, millimeter, second
-from mlsysim.fmt import check, fmt_latency, fmt_length, fmt_velocity, fmt_acceleration, fmt_jerk
+from mlsysim.fmt import fmt_int, fmt_magnitude, check, fmt_latency, fmt_length, fmt_velocity, fmt_acceleration, fmt_jerk
 
 class PlanningC2Stop:
     """Jerk-limited stop suffix for the machine's arm and base, and the budget row it adds."""
@@ -1935,6 +1957,7 @@ class PlanningC2Stop:
     v_plateau = _base.jerk_plateau_speed.to(meter / second)
     s_drive_time = _base.stop_time.to(millisecond)
     s_drive_dist = _base.scurve_travel.to(millimeter)
+    poly_drive_time = _base.polynomial_time.to(millisecond)
     poly_drive_dist = _base.polynomial_distance.to(millimeter)
     brake_const = _base.braking_travel.to(millimeter)
     ramp_delay = _base.ramp_delay.to(millisecond)
@@ -1966,11 +1989,9 @@ class PlanningC2Stop:
     check(abs(late_breach_arm.magnitude - 97.5) < 1e-9, "late-commitment arm breach changed")
     check(abs(j_base.magnitude - 64.0 / 9.0) < 1e-9, "base jerk bound changed")
     check(v_drive >= v_plateau, "drive-limit stop no longer reaches the deceleration bound")
-    check(abs(s_drive_time.magnitude - 1031.25) < 1e-9, "S-curve duration at drive limit changed")
     check(abs(s_drive_dist.magnitude - 773.4375) < 1e-9, "S-curve distance at drive limit changed")
     check(abs(poly_drive_dist.magnitude - 843.75) < 1e-9, "reference polynomial distance at drive limit changed")
     check(abs(brake_const.magnitude - 562.5) < 1e-9, "constant-deceleration braking changed")
-    check(abs(t_const_drive.magnitude - 750.0) < 1e-9, "constant-deceleration stop time changed")
     check(abs(c2_increment.magnitude - 210.9375) < 1e-9, "S-curve budget increment changed")
     check(abs(total_prev.magnitude - 912.9) < 5e-3, "Ch8 running total changed")
     check(abs(total_new.magnitude - 1123.8375) < 5e-3, "Ch11 running total changed")
@@ -1983,6 +2004,11 @@ class PlanningC2Stop:
     check(BASE_STOP.speed == v_drive and BASE_STOP.deceleration == a_brake, "base stop scenario no longer at the drive limit and a_brake")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    v_drive_value_str = fmt_magnitude(v_drive, "m/s", precision=1)
+    d_clear_value_str = fmt_magnitude(d_clear, "m", precision=2)
+    t_const_drive_value_str = fmt_magnitude(t_const_drive, "ms", precision=0)
+    s_drive_time_value_str = fmt_int(s_drive_time.to("ms").magnitude)
+    poly_drive_time_value_str = fmt_magnitude(poly_drive_time, "ms", precision=0, commas=True)
     v_arm_str = fmt_velocity(v_arm)
     t_blend_str = fmt_latency(t_blend, unit=millisecond)
     t_commit_str = fmt_latency(t_commit, unit=millisecond)
@@ -2033,10 +2059,7 @@ On the running machine, as the alternate schedule's introduction noted, a stall 
 # │
 # │ Goal:    Put the arm's stall arithmetic on the page: response path, the
 # │          S-curve branch test and its two terms, and the remaining margin.
-# │ Show:    60 + 1 + 1 + 20 = 82 ms, 82 mm; a^2/j = 0.375 m/s < 1.0 m/s;
-# │          100 + 37.5 = 137.5 mm in 200 + 75 = 275 ms; 219.5 of 300 mm,
-# │          80.5 mm left; response path 59.6 percent of the stop; the margin
-# │          equals 80.5 ms of further lease at the TCP limit.
+# │ Show:    Lease-path travel and the runway needed for the jerk-limited stop.
 # │ How:     Reads PlanningLeaseRule and Scenarios.WarehouseArmStallStop; the
 # │          two S-curve terms are eq-plan-c2-stopping-suffix and are guarded
 # │          against the scenario's S-curve distance and time.
@@ -2125,10 +2148,7 @@ While hardware qualification must establish the arm's actual response in place o
 # │
 # │ Goal:    Check the free-space arm stop against the quasi-static tilt of a
 # │          liquid surface, and size the carry speed that fits the lease path.
-# │ Show:    5 m/s^2 raises the liquid 20.4 mm at a 40 mm radius (> 10 mm
-# │          freeboard); a <= g h_f / R = 2.45 m/s^2; stop from 1.0 m/s at that
-# │          bound 280.4 mm; with 82 mm lease path 362.4 mm > 300 mm; fitting
-# │          carry speed 0.885 m/s.
+# │ Show:    Liquid rise, spill-limited deceleration, stopping distance, and feasible carry speed.
 # │ How:     Scenarios.WarehouseArmOpenMugStop (SpillLimitedStopModel):
 # │          calc_quasistatic_spill_acceleration (free surface normal to
 # │          effective gravity, tan theta = a / g); illustrative mug geometry;
@@ -2138,7 +2158,7 @@ While hardware qualification must establish the arm's actual response in place o
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import millisecond, meter, millimeter, second, standard_gravity
-from mlsysim.fmt import check, fmt_length, fmt_acceleration, fmt_velocity
+from mlsysim.fmt import fmt_magnitude, check, fmt_length, fmt_acceleration, fmt_velocity
 
 class PlanningMugSpill:
     """Quasi-static spill bound for an open mug and the carry speed it implies."""
@@ -2167,7 +2187,7 @@ class PlanningMugSpill:
     check(abs(d_mug.magnitude - 280.42) < 0.01, "mug-limited stop distance changed")
     check(d_mug_total > d_clear, "mug-limited stop now fits at the TCP limit")
     check(abs(v_carry.magnitude - 0.885) < 1e-3, "fitting carry speed changed")
-    # margin_mug_carry_clearance_envelope.svg fig-alt hand-types 219.5, 362.4 and 300 mm.
+    # margin_mug_carry_clearance_envelope.svg draws these labels.
     check(
         [
             round(PlanningLeaseRule.lease_total.to(millimeter).magnitude, 1),
@@ -2175,10 +2195,11 @@ class PlanningMugSpill:
             round(d_clear.to(millimeter).magnitude),
         ]
         == [219.5, 362.4, 300],
-        "mug-carry margin fig-alt values are stale",
+        "mug-carry margin SVG labels are stale",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    d_mug_total_value_str = fmt_magnitude(d_mug_total, "mm", precision=1)
     r_mug_str = fmt_length(r_mug, unit=millimeter)
     h_free_str = fmt_length(h_free, unit=millimeter)
     a_free_str = fmt_acceleration(a_free)
@@ -2194,7 +2215,7 @@ Although the free-space deceleration bound suits the empty-gripper reach toward 
 At that gentler bound, with the jerk the polynomial reaches at the same peak, the stop from the `{python} PlanningLeaseRule.v_arm_str` TCP limit lengthens to `{python} PlanningMugSpill.d_mug_str` and, together with the running lease path, demands `{python} PlanningMugSpill.d_mug_total_str` of the `{python} PlanningLeaseRule.d_arm_clear_str` clearance. The loaded carry must therefore run slower than the empty reach. Before sensing and model reserves are deducted, the highest speed whose lease path and stop fit that clearance is `{python} PlanningMugSpill.v_carry_str`. The trajectory record's assumption sidecar must declare which payload regime and measured slosh limit (or lid) the record assumes.
 
 ::: {.column-margin}
-![](images/svg/margin_mug_carry_clearance_envelope.svg){width="100%" fig-alt="Two horizontal distance bars against a red line at the 300 millimeter clearance: the empty-gripper lease path and stop at 219.5 millimeters, inside the line, and the open-mug lease path and gentler stop at 362.4 millimeters, past it."}
+![](images/svg/margin_mug_carry_clearance_envelope.svg){width="100%" fig-alt="Two horizontal distance bars against a red line at the `{python} PlanningLeaseRule.d_arm_clear_value_str` millimeter clearance: the empty-gripper lease path and stop at `{python} PlanningLeaseRule.lease_total_value_str` millimeters, inside the line, and the open-mug lease path and gentler stop at `{python} PlanningMugSpill.d_mug_total_value_str` millimeters, past it."}
 
 *At the TCP limit, the open mug's gentler stop overruns the clearance the empty reach fits.*
 :::
@@ -2233,7 +2254,7 @@ On the mobile base approaching the rack end at its `{python} PlanningC2Stop.v_dr
 
 Plotted as velocity against time, the area under each curve is its stopping distance, and the jerk ramps appear as the rounded start and finish that stretch the S-curve and the polynomial past the constant-deceleration line (@fig-11-stopping-profiles). Stacked onto the budget's other terms, only the constant-deceleration stop, which no drive can execute, ends inside the `{python} PlanningC2Stop.d_clear_str` rack-end clearance.
 
-::: {#fig-11-stopping-profiles fig-env="figure" fig-pos="t" fig-cap="**Three stops from the drive limit**: Velocity against time for the base's stop from `{python} PlanningC2Stop.v_drive_str` under the same `{python} PlanningC2Stop.a_brake_str` deceleration bound (a), and each stop added to the budget's other terms against the `{python} PlanningC2Stop.d_clear_str` rack-end clearance (b). The area under each velocity curve is its stopping distance. Constant deceleration, which no drive can execute, fits with `{python} PlanningC2Stop.brake_const_str` of braking; the jerk-limited S-curve, the shortest stop under the stipulated bounds, needs `{python} PlanningC2Stop.s_drive_dist_str` and passes the clearance by `{python} PlanningC2Stop.excess_str`; the polynomial with the same peaks needs `{python} PlanningC2Stop.poly_drive_dist_str`." fig-alt="Two stacked panels. Top panel a: three velocity curves falling from 1.5 meters per second to zero. A straight line reaches zero at 750 milliseconds, an S-shaped curve with a straight middle at about 1,031 milliseconds, and a smooth curve at 1,125 milliseconds. Bottom panel b: three horizontal stacked bars, each with a gray segment for the other budget terms and a colored segment for the stop, against a dashed vertical line at 1.10 meters. The constant-deceleration bar ends before the line; the S-curve and polynomial bars cross it, with the overrun hatched."}
+::: {#fig-11-stopping-profiles fig-env="figure" fig-pos="t" fig-cap="**Three stops from the drive limit**: Velocity against time for the base's stop from `{python} PlanningC2Stop.v_drive_str` under the same `{python} PlanningC2Stop.a_brake_str` deceleration bound (a), and each stop added to the budget's other terms against the `{python} PlanningC2Stop.d_clear_str` rack-end clearance (b). The area under each velocity curve is its stopping distance. Constant deceleration, which no drive can execute, fits with `{python} PlanningC2Stop.brake_const_str` of braking; the jerk-limited S-curve, the shortest stop under the stipulated bounds, needs `{python} PlanningC2Stop.s_drive_dist_str` and passes the clearance by `{python} PlanningC2Stop.excess_str`; the polynomial with the same peaks needs `{python} PlanningC2Stop.poly_drive_dist_str`." fig-alt="Two stacked panels. Top panel a: three velocity curves falling from `{python} PlanningC2Stop.v_drive_value_str` meters per second to zero. A straight line reaches zero at `{python} PlanningC2Stop.t_const_drive_value_str` milliseconds, an S-shaped curve with a straight middle at about `{python} PlanningC2Stop.s_drive_time_value_str` milliseconds, and a smooth curve at `{python} PlanningC2Stop.poly_drive_time_value_str` milliseconds. Bottom panel b: three horizontal stacked bars, each with a gray segment for the other budget terms and a colored segment for the stop, against a dashed vertical line at `{python} PlanningC2Stop.d_clear_value_str` meters. The constant-deceleration bar ends before the line; the S-curve and polynomial bars cross it, with the overrun hatched."}
 
 ```{python}
 #| echo: false
@@ -2247,9 +2268,7 @@ Plotted as velocity against time, the area under each curve is its stopping dist
 # │
 # │ Goal:    Show why the stop's shape sets its distance and how the chosen
 # │          S-curve pushes the rack-end budget past the clearance.
-# │ Show:    1.5 m/s, 2 m/s^2, j = 7.11 m/s^3; 750 / 1031.25 / 1125 ms;
-# │          562.5 / 773.44 / 843.75 mm; totals 912.9 / 1123.84 / 1194.15 mm
-# │          against 1.10 m.
+# │ Show:    Stopping times and distances for each profile against the rack-end clearance.
 # │ How:     PlanningC2Stop values; velocity curves from the closed forms of
 # │          eq-plan-c2-polynomial-stop and the double-S suffix, guarded to
 # │          integrate to the cell's distances.
@@ -2272,7 +2291,7 @@ _other = _mm(CS.total_prev) - _mm(CS.brake_const)  # delay travel, localization,
 
 _T_c = _v / _a
 _T_s = CS.s_drive_time.to(second).magnitude
-_T_p = 1.5 * _v / _a
+_T_p = CS.poly_drive_time.to(second).magnitude
 t = np.linspace(0, 1.2, 6001)
 v_const = np.clip(_v - _a * t, 0, None)
 _tj = _a / _j
@@ -2733,7 +2752,7 @@ Both the variable-length setpoint sequence and the immutable assumption sidecar 
 # │
 # │ Goal:    Gather the worked record's field values from the cells that own
 # │          them and add the one sidecar value no earlier cell holds.
-# │ Show:    3 kg payload bound; 16 x 25 ms = 400 ms nominal end.
+# │ Show:    Payload bound and nominal end of the admitted chunk.
 # │ How:     RM arm payload capacity; the other fields read
 # │          PlanningLeaseRule, PlanningArmTimeline, and PlanningC2Stop.
 # └─────────────────────────────────────────────────────────────────────────────

@@ -1,6 +1,5 @@
 ---
 number-offset: [10]
-quiz: edge_intelligence_quizzes.json
 concepts: edge_intelligence_concepts.yml
 engine: jupyter
 notation-local: [\AdaptationEnergyAllowance, \AdaptationLatencyIncrease, \AdaptationPeakMemory, \AdaptationPowerIncrement, \AdaptationWindowEnergy, \AdaptedHiddenActivation, \AdapterActivationFunction, \CandidateClientCount, \ClientLocalDataset, \ClientObjectiveWeight, \ClientSampleCount, \ClusterCount, \CompletedRoundIndex, \DictionaryCoefficientMatrix, \FederatedRoundIndex, \FewShotStepCount, \FewShotSupportSet, \FirstClientMaskedUpdate, \FirstClientModelParameters, \ForegroundLatency, \FrozenFeatureEncoder, \GlobalDeviationPenalty, \GlobalModelParameters, \LayerSelectionIndex, \LocalEpochCount, \OperatorWorkspaceMemory, \PersonalizationPenaltyWeight, \PredictionHeadFunction, \ReplayBuffer, \ReservedDeviceMemory, \ResidentWeightMemory, \ResidualAdapterFunction, \RoundCommunicationVolume, \RoundDownloadVolume, \RoundDuration, \RoundProtocolVolume, \RoundRetryVolume, \RoundSampleCount, \RoundUploadVolume, \SecondClientMaskedUpdate, \SecondClientModelParameters, \SelectedLayerSet, \SensorPatternDictionary, \SensorTraceMatrix, \StoredEmbedding, \SupportSetSize, \TargetUpdateCount, \ThermalPowerLimit, \TimeToTarget, \TrainableStateMemory, \UpdatedParameterSubset, \ZeroMatrix]
@@ -103,6 +102,7 @@ from mlsysim.fmt import (
     check,
     fmt_magnitude,
     fmt_memory,
+    fmt_memory_capacity,
     fmt_multiple,
 )
 
@@ -121,11 +121,16 @@ class EdgeDeviceSpectrum:
     memory_ratio = (flagship_ram / mcu_sram).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        (flagship_ram.magnitude, profile.IotDeviceRamHigh.to(GiB).magnitude, mcu_sram.magnitude) == (16, 1, 256),
+        "edge_intelligence_device_memory_ladder.svg draws the phone, IoT and microcontroller capacities.",
+    )
     check(arduino_flash.to(MB).magnitude == 1, "Prose: about 1 MB of flash")
     check(mcu_sram < mcu_sram_high < flagship_ram, "Device memory endpoints should be ordered.")
     check(memory_ratio == 62_500, f"Expected the decimal nameplate ratio, got {memory_ratio:.0f}x")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    iot_ram_high_str = fmt_memory_capacity(profile.IotDeviceRamHigh, unit=GiB, precision=0, commas=False)
     mcu_sram_kb_str = fmt_memory(mcu_sram, unit=KB, precision=0, commas=False)
     flash_capacity_value_str = fmt_magnitude(arduino_flash, unit=MB, precision=0)
     arduino_flash_mb_str = fmt_memory(arduino_flash, unit=MB, precision=0, commas=False)
@@ -211,17 +216,18 @@ class EdgeAdaptationTierProfile:
         keyboard_background_budget_low < keyboard_background_budget_example <= keyboard_background_budget_high,
         "Keyboard background-budget example should sit inside its memory range.",
     )
-    check(round(keyboard_background_budget_example.to(MB).magnitude) == 300, "Prose: 300 MB allowance")
-    check(round(keyboard_gradient_example.to(MB).magnitude) == 75, "Prose: 75 MB update")
-    check(round(100 * keyboard_memory_share) == 25, "Prose: one quarter of the allowance")
-    check(keyboard_background_budget_high < 360 * MB, "Prose: 360 MB stack exceeds the maximum allowance")
-    check(360 * MB <= wearable_memory < 2 * (360 * MB), "Prose: 360 MB fits and consumes most watch memory")
+    check(round(keyboard_background_budget_example.to(MB).magnitude) == 300, "vol2_edge_intelligence_margin_001.svg draws 300 MB allowance")
+    check(round(keyboard_gradient_example.to(MB).magnitude) == 75, "vol2_edge_intelligence_margin_001.svg draws 75 MB update")
+    check(100 * keyboard_memory_share == 25, "vol2_edge_intelligence_margin_001.svg draws one quarter of the allowance")
     check(1 <= budget_phone_ram.to(GiB).magnitude < smartphone_ram.to(GiB).magnitude, "Prose: installed budget RAM in Tier 2")
     check(budget_device_memory_limit.to(GiB).magnitude <= 1, "Prose: under this limit stays below the Tier 3 cutoff")
     check(smartphone_ram.to("GB").magnitude < 13, "Prose: phone RAM below the guarded FP16 footprint range")
     check(fleet_devices >= 2_000_000, "Prose: fleet numbers in the millions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    keyboard_allowance_str = fmt_memory(keyboard_background_budget_example, unit=MB, precision=0, commas=False)
+    keyboard_update_str = fmt_memory(keyboard_gradient_example, unit=MB, precision=0, commas=False)
+    keyboard_low_value_str = fmt_magnitude(keyboard_background_budget_low, unit=MB, precision=0)
     wearable_system_memory_mb_str = fmt_memory_capacity(wearable_memory, unit=MiB, precision=0, commas=False)
     tiny_wearable_ram_mb_str = fmt_memory_capacity(tiny_wearable_ram, unit=MiB, precision=0, commas=False)
     smartphone_ram_gb_str = fmt_memory_capacity(smartphone_ram, unit=GiB, precision=0, commas=False)
@@ -294,6 +300,21 @@ Keeping raw examples local reduces one source of exposure, but an update can sti
 [^fn-dp-federated-privacy]: **Differential privacy**\index{Differential privacy!federated learning}: A mathematical framework that bounds information leakage by adding calibrated noise to computations. In edge learning, that noise becomes a systems cost because noisier updates usually require more rounds or more data to reach the same utility.
 
 Whether a deployment uses federated rounds or purely local updates, a smartphone predicting user text input, a smart home device responding to household routines, and an autonomous vehicle interpreting local driving conditions can all encounter variation that centralized training data underrepresents. The smartphone meets user-specific phrasing. The home device observes seasonal shifts in household routines. The vehicle faces local road conditions, weather patterns, and traffic habits that differ from its training environment. Such gaps make a case for on-device learning (definition \ref{dfn-edge-intelligence-device-learning}), moving machine learning from centralized training to distributed learning across heterogeneous devices that operate under tight power, memory, and thermal limits. Because local training spends those scarce device budgets, a distribution gap is a case for adaptation rather than a verdict; an engineering analysis must first establish when local learning is necessary and whether a given update measurably improves behavior.
+
+::: {.quiz type="mcq" answer="B"}
+Why is a federated round's Fleet Law compute term set by the slowest awaited device instead of being divided across devices?
+
+a. The uplink carries each update over a slow wide-area network
+b. Each selected device trains its own copy on its own data
+c. The round waits until enough selected participants have reported
+d. Downloading and local training can overlap on each device
+
+::: {.answer}
+A data center splits one job's work across devices, but each federated client runs its full local training, so nothing is divided. The slow uplink is real but belongs to the communication term.
+
+*Learning Objective*: Explain why the federated compute term is not divided across devices.
+:::
+:::
 
 ## Why Learn on the Device {#sec-edge-intelligence-motivations-benefits-37c3}
 
@@ -403,6 +424,58 @@ Because those local observations are often non-IID[^fn-noniid-federated-distribu
 :::
 
 Moving models and updates across that boundary also turns device variability into a protocol problem. Because hardware, software, power, and connectivity vary across the learning population, an operator must coordinate model versions and evaluate updates from intermittently participating clients [@bonawitz2019towards]. A returning device may hold an old model or fail to apply a release, so signed updates, functional checks, deployment telemetry, and rollback form part of the learning protocol [@bonawitz2019towards]. At the same time, the choice of shared and personal state must fit the devices that execute it. Managed data centers can provision capacity and schedule training across dedicated resources, whereas edge devices share limited power, memory, and cooling with foreground applications. Those local budgets determine which adaptation and coordination choices remain feasible.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: WHY LEARN ON THE DEVICE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Why Learn on the Device".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class SelfCheckWhyLearnOnDevice:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    low, high = EdgeDeadlines.rtt_low, EdgeDeadlines.rtt_high
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    deadline = EdgeDeadlines.camera.to(millisecond).magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(deadline < low < high, "Self-check: Both round trips must exceed the frame deadline.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    low_str = fmt_int(low, commas=False)
+    high_str = fmt_int(high, commas=False)
+```
+
+::: {.quiz type="mcq" answer="C"}
+A camera pipeline must finish each frame within `{python} EdgeDeadlines.camera_str`, while network round trips take `{python} SelfCheckWhyLearnOnDevice.low_str` to `{python} SelfCheckWhyLearnOnDevice.high_str` ms. What does that deadline establish?
+
+a. The model must also be trained on the device
+b. Raw camera frames must remain on the device
+c. Inference must run locally rather than in the cloud
+d. Federated rounds must finish within the frame deadline
+
+::: {.answer}
+A deadline shorter than the round trip makes cloud inference infeasible. A fixed model also runs offline, so the deadline settles where the model runs, not where it learns; local training still needs a measured gain.
+
+*Learning Objective*: Distinguish where a model must run from where it must learn.
+:::
+:::
+
+::: {.quiz type="short"}
+A news app wants per-user topic personalization. What simpler alternative should be tested before shipping on-device gradient training?
+
+::: {.answer}
+Feature-based personalization: keep topic preferences locally and feed them to a static model. It avoids training's memory, battery, and rollback costs, so local training must show a measured gain over it. Check that you named a static-model alternative.
+
+*Learning Objective*: Select a simpler alternative before adopting on-device training.
+:::
+:::
 
 ## Design Constraints {#sec-edge-intelligence-design-constraints-c776}
 
@@ -515,6 +588,7 @@ class EdgeTrainingMemoryStack:
     stack = Scenarios.PhoneFullUpdateWorkingSet  # 10M FP32 parameters, Adam, activations 5x weights
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    watch = EdgeAdaptationTierProfile.wearable_memory
     weights = stack.weights
     gradients = stack.gradients
     optimizer_state = stack.optimizer_state
@@ -525,12 +599,17 @@ class EdgeTrainingMemoryStack:
     ceiling = stack.ceiling
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(weights.magnitude - 40) < 1e-6, f"10M FP32 weights drifted: {weights}")
-    check(abs(total.magnitude - 360) < 1e-6, f"Training stack drifted: {total}")
-    check(abs(amplification - 9) < 1e-9, f"Amplification drifted: {amplification}")
+    check(gradients == weights and optimizer_state == 2 * weights, "Gradients match weights and Adam doubles them.")
+    check(activations > weights + gradients + optimizer_state, "Activations dominate the training stack.")
+    check(total > EdgeAdaptationTierProfile.keyboard_background_budget_high, "Training exceeds the background allowance.")
+    check(total <= watch < 2 * total, "Training fits and consumes most watch memory.")
     check(floor == 4 and ceiling == 12, f"Range drifted: {floor}-{ceiling}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    weights_value_str = fmt_magnitude(weights, unit=MB, precision=0)
+    gradients_value_str = fmt_magnitude(gradients, unit=MB, precision=0)
+    optimizer_value_str = fmt_magnitude(optimizer_state, unit=MB, precision=0)
+    amplification_str = fmt_int(amplification, commas=False)
     weights_mb_str = fmt_memory(weights, unit=MB, precision=0, commas=False)
     gradients_mb_str = fmt_memory(gradients, unit=MB, precision=0, commas=False)
     optimizer_mb_str = fmt_memory(optimizer_state, unit=MB, precision=0, commas=False)
@@ -563,7 +642,7 @@ Panel (b) holds the `{python} EdgeTrainingMemoryStack.amplification_mult_str` pr
 ↪ The bytes per parameter that weights, gradients, and optimizer state occupy in mixed-precision Adam training are developed in @sec-appdx-dam-taxonomy-training-memory.
 :::
 
-::: {#fig-training-memory-amplifier fig-env="figure" fig-pos="htb" fig-cap="**The Training Memory Amplifier**: (a) On a linear axis, the training stack for a 10M-parameter FP32 model shows what fills memory: gradients match the weights, Adam state doubles them, and activations dominate. (b) On a log axis, inference weights and training totals keep the same ratio from 1M to 100M parameters. The configuration is illustrative (activations assumed at 5$\times$ the weights), producing a representative `{python} EdgeTrainingMemoryStack.amplification_mult_str` amplification." fig-alt="Two panels. Left: linear stacked bar for a 10M-parameter model, inference 40 MB against training 360 MB made of weights 40, gradients 40, Adam state 80, and activations 200 MB, with activations in dark blue and the rest in gray or light blue. Right: log-log plot of memory against parameters at 1M, 10M, and 100M, with a solid training-total line above a dashed inference line; the shaded band between them has the same height at every point, and a double arrow at each point is labeled 9 times."}
+::: {#fig-training-memory-amplifier fig-env="figure" fig-pos="htb" fig-cap="**The Training Memory Amplifier**: (a) On a linear axis, the training stack for a 10M-parameter FP32 model shows what fills memory: gradients match the weights, Adam state doubles them, and activations dominate. (b) On a log axis, inference weights and training totals keep the same ratio from 1M to 100M parameters. The configuration is illustrative (activations assumed at 5$\times$ the weights), producing a representative `{python} EdgeTrainingMemoryStack.amplification_mult_str` amplification." fig-alt="Two panels. Left: linear stacked bar for a 10M-parameter model, inference `{python} EdgeTrainingMemoryStack.weights_mb_str` against training `{python} EdgeTrainingMemoryStack.total_mb_str` made of weights `{python} EdgeTrainingMemoryStack.weights_value_str`, gradients `{python} EdgeTrainingMemoryStack.gradients_value_str`, Adam state `{python} EdgeTrainingMemoryStack.optimizer_value_str`, and activations `{python} EdgeTrainingMemoryStack.activations_mb_str`, with activations in dark blue and the rest in gray or light blue. Right: log-log plot of memory against parameters at 1M, 10M, and 100M, with a solid training-total line above a dashed inference line; the shaded band between them has the same height at every point, and a double arrow at each point is labeled `{python} EdgeTrainingMemoryStack.amplification_str` times."}
 
 ```{python}
 #| echo: false
@@ -709,7 +788,7 @@ class EdgeSmartphoneRamRecap:
 ```{=latex}
 \vspace*{7mm}
 ```
-![](images/svg/vol2_edge_intelligence_margin_001.svg){width="100%" fig-alt="Memory budget bar for a 300 MB background allowance, with a 75 MB gradient update filling one quarter and the rest left empty."}
+![](images/svg/vol2_edge_intelligence_margin_001.svg){width="100%" fig-alt="Memory budget bar for a `{python} EdgeAdaptationTierProfile.keyboard_allowance_str` background allowance, with a `{python} EdgeAdaptationTierProfile.keyboard_update_str` gradient update filling one quarter and the rest left empty."}
 
 *One gradient update claims a quarter of the background-memory allowance.*
 :::
@@ -934,8 +1013,8 @@ class EdgeFedNpuRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1000 < compute_ratio < 2000, f"Flagship-to-IoT compute ratio unexpected: {compute_ratio:.0f}x")
-    check(mobile_npu_tops == a17_row["tops"] == 35, "Prose: A17 Pro near 35 TOPS")
-    check(release_year == a17_row["year"] == 2023, "Prose: A17 Pro step in 2023")
+    check(mobile_npu_tops == a17_row["tops"], "The A17 rating must agree with the plotted series.")
+    check(release_year == a17_row["year"], "The A17 release year must agree with the plotted series.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     release_year_str = fmt_int(release_year, commas=False)
@@ -946,7 +1025,7 @@ class EdgeFedNpuRecap:
 
 Hardware capability contributes to on-device adaptation\index{On-device adaptation!hardware acceleration} feasibility alongside the algorithm and runtime. The mobile accelerator scaling tracked in @fig-edge-npu-tops shows Apple's stated rating climbing from under 1 TOPS on the A11 Bionic to nearly `{python} EdgeFedNpuRecap.mobile_npu_tops_str` on the A17 Pro, a step in `{python} EdgeFedNpuRecap.release_year_str` that may partly reflect a change in rating precision rather than in the hardware alone. These peak ratings concern forward inference. A training budget must also account for backward operators and the runtime that dispatches them.
 
-::: {#fig-edge-npu-tops fig-env="figure" fig-pos="htb" fig-cap="**Mobile NPU Performance Scaling**: Apple's stated peak Neural Engine rating by chip, rising from 0.6 TOPS on the A11 Bionic in 2017 to nearly 35 TOPS on the A17 Pro in 2023. The hollow A13 point is derived from Apple's stated speedups rather than a stated figure. The points are not joined because Apple does not state the rating precision; the 2023 step may partly reflect a change in number format rather than in the hardware alone. These inference-oriented peak ratings do not establish training throughput or backward-operator support. Ratings from @apple2017iphonex, @apple2018iphonexs, @apple2020a14, @apple2021iphone13pro, @apple2022iphone14pro, and @apple2023iphone15pro." fig-alt="Scatter plot of Apple Neural Engine peak ratings in TOPS against release year from 2017 to 2023. Each point is labeled with its chip. Filled markers denote stated ratings; the A13 marker is hollow because it is derived from stated speedups. No line connects the points. A dotted vertical line before the A17 Pro marks a possible change of rating precision."}
+::: {#fig-edge-npu-tops fig-env="figure" fig-pos="htb" fig-cap="**Mobile NPU Performance Scaling**: Apple's stated peak Neural Engine rating by chip, rising from 0.6 TOPS on the A11 Bionic in 2017 to nearly `{python} EdgeFedNpuRecap.mobile_npu_tops_str` on the A17 Pro in `{python} EdgeFedNpuRecap.release_year_str`. The hollow A13 point is derived from Apple's stated speedups rather than a stated figure. The points are not joined because Apple does not state the rating precision; the `{python} EdgeFedNpuRecap.release_year_str` step may partly reflect a change in number format rather than in the hardware alone. These inference-oriented peak ratings do not establish training throughput or backward-operator support. Ratings from @apple2017iphonex, @apple2018iphonexs, @apple2020a14, @apple2021iphone13pro, @apple2022iphone14pro, and @apple2023iphone15pro." fig-alt="Scatter plot of Apple Neural Engine peak ratings in TOPS against release year from 2017 to `{python} EdgeFedNpuRecap.release_year_str`. Each point is labeled with its chip. Filled markers denote stated ratings; the A13 marker is hollow because it is derived from stated speedups. No line connects the points. A dotted vertical line before the A17 Pro marks a possible change of rating precision."}
 
 ```{python}
 #| echo: false
@@ -1068,7 +1147,7 @@ class EdgeNpuSpeedup:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     m = Models.Vision.MobileNetV2
 
-    # Hardware.Mobile.iPhone15Pro models the 35 TOPS A17 Pro NPU; derive a
+    # Hardware.Mobile.iPhone15Pro models the A17 Pro NPU; derive a
     # compute-bound mobile CPU baseline on the same memory/dispatch envelope
     # (80 GFLOP/s FP32 SIMD peak at 20% sustained efficiency -> 16 GFLOP/s).
     h_npu = Hardware.Mobile.iPhone15Pro
@@ -1366,8 +1445,8 @@ class EdgeH100BwRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(a17_mem_bw < sd8g3_mem_bw < h100_mem_bw, "Mobile DRAM bandwidth should sit below HBM.")
     check(30 < ratio_vs_sd8g3 < ratio_vs_a17 < 80, f"HBM-to-mobile ratio drifted: {ratio_vs_sd8g3:.0f}-{ratio_vs_a17:.0f}x")
-    check(round(h100_mem_bw.to("GB/s").magnitude) == 3350, "Prose: 3,350 GB/s")
-    check(round(sd8g3_mem_bw.to("GB/s").magnitude) == 77, "Prose: 77 GB/s")
+    check(round(h100_mem_bw.to("GB/s").magnitude) == 3350, "edge_intelligence_bandwidth_ladder.svg draws 3,350 GB/s")
+    check(round(sd8g3_mem_bw.to("GB/s").magnitude) == 77, "edge_intelligence_bandwidth_ladder.svg draws 77 GB/s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_mem_bw_gb_per_s_str = fmt_qty_int(h100_mem_bw, GB / second)
@@ -1412,8 +1491,6 @@ class EdgeUpdateTraffic:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(int4_reduction == 8, "Prose: INT4 stores weights in one eighth of the FP32 bytes")
-    check(abs(step_traffic.magnitude - 800) < 1, f"Update traffic drifted: {step_traffic}")
-    check(abs(traffic_ratio - 20) < 0.01, f"Traffic ratio drifted: {traffic_ratio}")
     check(5 < step_floor.magnitude < 40, f"Step floor drifted: {step_floor}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1433,7 +1510,7 @@ Mobile language-model decode, the case already met as the autoregressive bottlen
 :::
 
 ::: {.column-margin}
-![](images/svg/edge_intelligence_bandwidth_ladder.svg){width="100%" fig-alt="Two-rung violet bandwidth ladder on a log scale. Top rung, data-center HBM3 at 3,350 GB/s. Bottom rung, mobile memory at 77 GB/s."}
+![](images/svg/edge_intelligence_bandwidth_ladder.svg){width="100%" fig-alt="Two-rung violet bandwidth ladder on a log scale. Top rung, data-center HBM3 at `{python} EdgeH100BwRecap.h100_mem_bw_gb_per_s_str`. Bottom rung, mobile memory at `{python} EdgeH100BwRecap.sd8g3_mem_bw_gb_per_s_str`."}
 
 *Data-center high-bandwidth memory (HBM) outruns flagship mobile memory bandwidth by about `{python} EdgeH100BwRecap.ratio_low_str` times.*
 :::
@@ -1449,7 +1526,7 @@ Small-batch decode is the familiar memory-bound case. Each token rereads weights
 #### Memory hierarchy optimization {#sec-edge-intelligence-memory-hierarchy-optimization-8396}
 
 ::: {.column-margin}
-![](images/svg/edge_intelligence_device_memory_ladder.svg){width="100%" fig-alt="Vertical ladder of three blue bars on a log scale showing device-class memory: phone 16 GB, IoT device up to 1 GB, microcontroller 256 KB."}
+![](images/svg/edge_intelligence_device_memory_ladder.svg){width="100%" fig-alt="Vertical ladder of three blue bars on a log scale showing device-class memory: phone `{python} EdgeDeviceSpectrum.flagship_ram_gb_str`, IoT device up to `{python} EdgeDeviceSpectrum.iot_ram_high_str`, microcontroller `{python} EdgeDeviceSpectrum.mcu_sram_kb_str`."}
 
 *Device memory spans more than four orders of magnitude, phone to microcontroller.*
 :::
@@ -1566,6 +1643,83 @@ Memory, data, compute, and admission constraints act on the same update window a
 : **Constraint-Solution Mapping**: The three fundamental constraint categories in on-device learning each drive corresponding solution approaches through direct necessity. {#tbl-constraint-solution-mapping tbl-colwidths="[24,34,42]"}
 
 The three constraint categories set the operating envelope for every on-device update. Among the three pillars that answer them, model adaptation comes first because shrinking trainable state and saved activations determines whether an update can fit in memory at all, before data efficiency or federated coordination can act.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: DESIGN CONSTRAINTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Design Constraints".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_magnitude, fmt_time, fmt_math
+
+class SelfCheckDesignConstraints:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    parameters = EdgeTrainingMemoryStack.stack.parameters
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    millions = parameters / 1_000_000
+    bandwidth = round(EdgeH100BwRecap.a17_mem_bw.to("GB/s").magnitude) * GB / second
+    rounded_step = EdgeUpdateTraffic.step_traffic / bandwidth
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(millions.is_integer(), "Self-check: The model size must print exactly in whole millions.")
+    check(
+        bandwidth == round(EdgeUpdateTraffic.stack.bandwidth.to("GB/s").magnitude) * GB / second,
+        "Both step estimates use the same phone bandwidth before rounding.",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    millions_str = fmt_int(millions, commas=False)
+    rounded_step_str = fmt_time(rounded_step, millisecond, precision=1, commas=False)
+    traffic_str = fmt_magnitude(EdgeUpdateTraffic.step_traffic, unit=MB, precision=0)
+    traffic_ratio_str = fmt_int(EdgeUpdateTraffic.traffic_ratio, commas=False)
+    update_traffic_ratio_math = fmt_math(rf"{traffic_ratio_str}\times")
+    update_memory_traffic_math = fmt_math(rf"{EdgeTrainingMemoryStack.weights_value_str} \times {traffic_ratio_str} = {traffic_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+A `{python} SelfCheckDesignConstraints.millions_str`M-parameter model's update needs a `{python} EdgeTrainingMemoryStack.total_mb_str` working set on a phone with `{python} EdgeAdaptationTierProfile.smartphone_ram_gb_str` of RAM. Which limit decides whether it fits?
+
+a. The `{python} EdgeAdaptationTierProfile.smartphone_ram_gb_str` of RAM installed in the phone
+b. The `{python} EdgeAdaptationTierProfile.keyboard_low_value_str` to `{python} EdgeAdaptationTierProfile.keyboard_background_budget_high_mb_str` background-task allowance
+c. The `{python} EdgeTrainingMemoryStack.weights_mb_str` occupied by the model's FP32 weights
+d. The flash storage holding the frozen model weights
+
+::: {.answer}
+The update must fit the memory the OS grants a background task after itself and foreground apps, and `{python} EdgeTrainingMemoryStack.total_mb_str` exceeds it. Installed RAM overstates what background learning can use.
+
+*Learning Objective*: Identify the memory ceiling that governs on-device background training.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A charging phone's predicted sustained power already exceeds its thermal limit. Which admission test does charging relax?
+
+a. Energy: predicted window energy against the allowance
+b. Thermal: sustained power against the thermal limit
+c. Latency: foreground latency against its deadline
+d. Memory: working set against the background allowance
+
+::: {.answer}
+Charging enlarges only the energy allowance. Sustained power still exceeds the thermal limit, so the phone fails the thermal test and the window is refused.
+
+*Learning Objective*: Apply the three-part admission test to a charging device.
+:::
+:::
+
+::: {.quiz type="fill"}
+An inference reads `{python} EdgeTrainingMemoryStack.weights_mb_str` of weights, and one update step moves `{python} SelfCheckDesignConstraints.update_traffic_ratio_math` those bytes. At `{python} EdgeH100BwRecap.a17_mem_bw_gb_per_s_str` peak bandwidth, the step's traffic alone takes about ____ ms.
+
+::: {.answer}
+`{python} EdgeUpdateTraffic.step_floor_ms_str` (`{python} SelfCheckDesignConstraints.rounded_step_str` also accepted). The step moves `{python} SelfCheckDesignConstraints.update_memory_traffic_math` MB, and `{python} EdgeUpdateTraffic.step_traffic_mb_str` / `{python} EdgeH100BwRecap.a17_mem_bw_gb_per_s_str` ≈ `{python} SelfCheckDesignConstraints.rounded_step_str`.
+
+*Learning Objective*: Calculate bandwidth-bound update time from bytes moved per step.
+:::
+:::
 
 ## Model Adaptation {#sec-edge-intelligence-model-adaptation-6a82}
 
@@ -1727,8 +1881,7 @@ Another efficient strategy is to constrain the weight update itself to low rank.
 # │ Goal:    Compare the parameters of a rank-4 update with full fine-tuning of
 # │          one transformer weight.
 # │ Show:    The full and rank-4 parameter counts and the percentage reduction.
-# │ How:     Read Scenarios.TransformerLayerRank4Update (rank 4 on a 768 x 768
-# │          weight).
+# │ How:     Read Scenarios.TransformerLayerRank4Update.
 # │ Note:    Scope: local; backs the rank-4 vs. full fine-tuning prose
 # │          comparison.
 # └─────────────────────────────────────────────────────────────────────────────
@@ -1736,7 +1889,7 @@ from mlsysim.fmt import check, fmt_int, fmt_math, fmt_percent
 
 class EdgeLowRankParams:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    update = Scenarios.TransformerLayerRank4Update  # rank 4 on a 768 x 768 transformer weight
+    update = Scenarios.TransformerLayerRank4Update
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     full_params = update.full_params
@@ -1745,9 +1898,8 @@ class EdgeLowRankParams:
     lora_reduction = update.reduction
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(update.in_dim == update.out_dim == 768, "Prose: square projection with 768 inputs and outputs")
+    check(update.in_dim == update.out_dim, "The projection is square.")
     check(update.rank == 4 and adapter_count == 2, "Prose: two rank-four adapter matrices")
-    check(full_params == 589_824, f"Full param count {full_params} unexpected")
     check(lora_params == 6_144, f"LoRA param count {lora_params} unexpected")
     check(0.98 < lora_reduction < 0.99, f"Reduction {lora_reduction:.3f} unexpected")
 
@@ -1884,10 +2036,10 @@ class StorageWall:
     per_context_savings = wall.per_context_savings
     total_storage_savings = wall.total_savings
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(per_context_savings == 200, f"Ratio {per_context_savings} unexpected")
+    check(per_context_savings == 200, "vol2_edge_intelligence_margin_002.svg draws a 200× span.")
     check(9 < total_storage_savings < 10, f"Total savings {total_storage_savings:.1f} unexpected")
-    check(round(size_full.to("MB").magnitude, 0) == 40, "Prose: 40 MB full model copy")
-    check(round(size_adapter.to("MB").magnitude, 1) == 0.2, "Prose: 0.2 MB adapter")
+    check(round(size_full.to("MB").magnitude, 0) == 40, "vol2_edge_intelligence_margin_002.svg draws 40 MB full model copy")
+    check(round(size_adapter.to("MB").magnitude, 1) == 0.2, "vol2_edge_intelligence_margin_002.svg draws 0.2 MB adapter")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ls_contexts_str = fmt_int(n_contexts, commas=False)
     ls_full_mb_str = fmt_qty_int(size_full, MB, commas=False)
@@ -1900,7 +2052,7 @@ class StorageWall:
 ```
 
 ::: {.column-margin}
-![](images/svg/vol2_edge_intelligence_margin_002.svg){width="100%" fig-alt="Blue memory ladder on a log scale comparing a 40 MB full model copy with a 0.2 MB adapter, with a 200× span marked between them."}
+![](images/svg/vol2_edge_intelligence_margin_002.svg){width="100%" fig-alt="Blue memory ladder on a log scale comparing a `{python} StorageWall.ls_full_mb_str` full model copy with a `{python} StorageWall.ls_adapter_mb_str` adapter, with a `{python} StorageWall.ls_savings_ratio_mult_str` span marked between them."}
 
 *Each new context costs an adapter, not a full model copy.*
 :::
@@ -2026,6 +2178,74 @@ The design target is the smallest update space that captures the local change. W
 : **Adaptation Strategy Trade-Offs**: Six approaches to model adaptation compared by trainable parameters, the term of the peak-memory budget (@eq-edge-adaptation-peak-memory) they shrink, expressivity, suitability, and system requirements. Methods that shrink only the trainable state $\TrainableStateMemory$ still keep the activations their backward pass needs, while head-only training also removes most of the activation term by stopping the backward pass at the classifier. {#tbl-adaptation-strategies}
 
 Once an adaptation mechanism fits the device's memory and execution budget, it must still learn from the available examples. Reducing trainable state does not create labels or ensure that a user's recent observations represent future use. The next constraint is therefore statistical: extracting reliable learning signal from sparse local data while retaining useful prior behavior.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MODEL ADAPTATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Model Adaptation".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_int, fmt_math
+
+class SelfCheckModelAdaptation:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    rank = 8  # scenario assumption: quiz premise
+    layer = EdgeLowRankParams.update
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    trainable = rank * (layer.in_dim + layer.out_dim)
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    dimension_str = fmt_int(layer.in_dim, commas=False)
+    rank_str = fmt_int(rank, commas=False)
+    trainable_str = fmt_int(trainable)
+    dense_parameter_count_math = fmt_math(rf"{dimension_str} \times {dimension_str}")
+    lora_parameter_count_math = fmt_math(rf"{rank_str} \times ({dimension_str} + {dimension_str})")
+```
+
+::: {.quiz type="mcq" answer="A"}
+Bias-only adaptation freezes every weight matrix. Why must the backward pass still keep some saved activation state?
+
+a. Gradients to earlier biases pass through later nonlinearities
+b. Frozen linear layers still need inputs for weight gradients
+c. Frozen weights still keep their optimizer moment arrays
+d. Each bias gradient needs its own layer's saved input
+
+::: {.answer}
+Reaching an earlier bias crosses every later layer, and each nonlinearity or normalization keeps its own state. Frozen linear layers drop their inputs, since only weight gradients needed them.
+
+*Learning Objective*: Explain why freezing weights does not remove all activation state.
+:::
+:::
+
+::: {.quiz type="fill"}
+A frozen `{python} SelfCheckModelAdaptation.dense_parameter_count_math` weight matrix receives a rank-`{python} SelfCheckModelAdaptation.rank_str` LoRA update. The update trains ____ parameters.
+
+::: {.answer}
+`{python} SelfCheckModelAdaptation.trainable_str`\. LoRA trains `{python} SelfCheckModelAdaptation.lora_parameter_count_math` parameters in its two factors, versus `{python} EdgeLowRankParams.full_params_str` for the full matrix.
+
+*Learning Objective*: Calculate LoRA trainable parameters from rank and matrix dimensions.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A flagship-phone app keeps one adaptation per user on a latency-sensitive path. Which mechanism fits that workload best?
+
+a. Residual adapters kept as separately switchable modules
+b. LoRA merged into the base weights before inference
+c. Bias-only updates held under a tight memory limit
+d. Full fine-tuning of every layer in the backbone
+
+::: {.answer}
+With no contexts to switch, folding the low-rank update into the base removes added inference arithmetic. Switchable residual adapters earn their place when one device moves among several contexts.
+
+*Learning Objective*: Choose an adaptation mechanism from workload shape and device tier.
+:::
+:::
 
 ## Data Efficiency {#sec-edge-intelligence-data-efficiency-c701}
 
@@ -2210,6 +2430,31 @@ These methods are complementary rather than mutually exclusive, and production s
 
 Together, model adaptation and data efficiency establish how a single device can learn reliably from its user. Yet anything one device learns in isolation stays confined to that device; pooling improvements across a population within wide-area bandwidth and privacy constraints requires a distributed coordination protocol.
 
+::: {.quiz type="tf"}
+True or False: Storing replay entries as low-dimensional embeddings instead of raw audio removes the need for retention and deletion controls.
+
+::: {.answer}
+False. Lower dimension is not anonymization: an embedding can preserve identity, attributes, or structure enabling inversion, so it needs the same access, retention, and deletion analysis.
+
+*Learning Objective*: Explain why compressed embeddings still need raw-data privacy controls.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A device's small replay buffer keeps aggregate held-out accuracy steady during streaming updates. Which measurement would reveal forgetting the aggregate hides?
+
+a. Accuracy measured separately per class or cohort
+b. Accuracy on the newest streaming examples
+c. Training loss on the replayed buffer batches
+d. Aggregate accuracy on a larger held-out set
+
+::: {.answer}
+A small buffer can sample rare classes too seldom, so they erode while the aggregate holds; only per-class or per-cohort accuracy exposes that. A larger held-out set still averages the rare classes away.
+
+*Learning Objective*: Diagnose forgetting that aggregate accuracy hides under a small replay buffer.
+:::
+:::
+
 ## Federated Learning Algorithms {#sec-edge-intelligence-federated-learning-6e7e}
 
 The voice assistant of the chapter's opening, now deployed to millions of homes whose intermittently available devices contribute updates when local conditions permit, shows what local adaptation alone cannot do. One household pronounces "data" as "DAY-tuh" and another as "DA-tuh"; a third, a technical household, says "machine learning" every day, while a fourth never has. Local adaptation can specialize each model to its own household, but nothing it learns travels. If the fourth household starts using the phrase, its model must learn it from scratch, even though millions of other devices already handle it. Federation offers that transfer when the observations support a common objective. The system must decide which changes improve shared representations and which should remain personal, then evaluate whether aggregation helps the intended users.
@@ -2329,8 +2574,8 @@ class EdgeRoundUploadTime:
     upload_fast = (payload / uplink_high).to(second)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(payload.to(MB).magnitude - 50) < 1e-9, f"Expected 50 MB payload, got {payload}")
-    check(abs(upload_slow.to(second).magnitude - 400) < 1e-6, f"Slow upload drifted: {upload_slow}")
+    check(payload == EdgeAdaptationTierProfile.federated_lora_update, "Self-check: the adapter payload")
+    check(upload_slow > upload_fast, "The slow uplink must take longer.")
     check(abs(upload_fast.to(second).magnitude - 40) < 1e-6, f"Fast upload drifted: {upload_fast}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -2351,9 +2596,48 @@ A useful experiment log records local epochs, completed clients, rounds to targe
 ![](images/svg/federated-round-timeline.svg)
 :::
 
-The operating point depends on the deployment. Larger local updates can amortize transfer overhead, but they also change drift, completion time, and which clients finish. The network alone can move the optimum, as a cost model in relative units shows (@fig-fl-communication-computation). Its minimum $\LocalEpochCount^*$ shifts from $\LocalEpochCount=10$ on the fast-network curve to $\LocalEpochCount=40$ on the slow-network curve because amortizing expensive transfers justifies more local work. These curves are not measured convergence results. A deployment must establish whether additional local work actually reduces time to target after drift and client completion are counted, and adaptive epoch policies need the same outcome and coverage checks as fixed settings.
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LOCAL EPOCH OPTIMA
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-fl-communication-computation
+# │
+# │ Goal: Locate the minimum cost on each network.
+# │ Show: Epoch counts at the plotted minima.
+# │ How: Sample the same cost curves used in the figure.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+import numpy as np
+from mlsysim.fmt import check, fmt_int, fmt_math
 
-::: {#fig-fl-communication-computation fig-env="figure" fig-pos="htb" fig-cap="**Communication-Computation Trade-Off in Federated Learning**: As network bandwidth decreases from fast to slow, the time-minimizing number of local epochs shifts rightward because additional local computation amortizes more communication. The curves come from an illustrative cost model in relative units, not measurements; its growing local-work term stands in for the longer rounds and added drift that make excessive local work counterproductive." fig-alt="Log-scale plot of total training time in relative units against local epochs per round, with three violet curves labeled at their right ends: fast network dotted, medium network dashed, slow network solid. Each curve has a marked minimum with a dropline to the horizontal axis, labeled E star equals 10, 20, and 40 for the fast, medium, and slow networks. An arrow in a band beneath the plotting area, under the feet of the droplines, runs from E star equals 10 to E star equals 40 and is labeled slower network, larger E star."}
+class EdgeEpochCost:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    communication = (100, 400, 1600)  # scenario assumption: relative network costs
+    scales = (0.1, 0.12, 0.15)  # scenario assumption: curve scales
+    overhead = 5  # scenario assumption: fixed cost
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    epochs = np.linspace(1, 50, 200)
+    curves = []
+    for cost, scale in zip(communication, scales):
+        curves.append((cost / epochs + epochs + overhead) * scale)
+    fast, medium, slow = (round(float(x)) for x in epochs[np.argmin(curves, axis=1)])
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(fast < medium < slow, "Slower networks favor more local epochs.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fast_str = fmt_int(fast, commas=False)
+    medium_str = fmt_int(medium, commas=False)
+    slow_str = fmt_int(slow, commas=False)
+    fast_math = fmt_math(rf"\LocalEpochCount={fast_str}")
+    slow_math = fmt_math(rf"\LocalEpochCount={slow_str}")
+```
+
+The operating point depends on the deployment. Larger local updates can amortize transfer overhead, but they also change drift, completion time, and which clients finish. The network alone can move the optimum, as a cost model in relative units shows (@fig-fl-communication-computation). Its minimum $\LocalEpochCount^*$ shifts from `{python} EdgeEpochCost.fast_math` on the fast-network curve to `{python} EdgeEpochCost.slow_math` on the slow-network curve because amortizing expensive transfers justifies more local work. These curves are not measured convergence results. A deployment must establish whether additional local work actually reduces time to target after drift and client completion are counted, and adaptive epoch policies need the same outcome and coverage checks as fixed settings.
+
+::: {#fig-fl-communication-computation fig-env="figure" fig-pos="htb" fig-cap="**Communication-Computation Trade-Off in Federated Learning**: As network bandwidth decreases from fast to slow, the time-minimizing number of local epochs shifts rightward because additional local computation amortizes more communication. The curves come from an illustrative cost model in relative units, not measurements; its growing local-work term stands in for the longer rounds and added drift that make excessive local work counterproductive." fig-alt="Log-scale plot of total training time in relative units against local epochs per round, with three violet curves labeled at their right ends: fast network dotted, medium network dashed, slow network solid. Each curve has a marked minimum with a dropline to the horizontal axis, labeled E star equals `{python} EdgeEpochCost.fast_str`, `{python} EdgeEpochCost.medium_str`, and `{python} EdgeEpochCost.slow_str` for the fast, medium, and slow networks. An arrow in a band beneath the plotting area, under the feet of the droplines, runs from E star equals `{python} EdgeEpochCost.fast_str` to E star equals `{python} EdgeEpochCost.slow_str` and is labeled slower network, larger E star."}
 
 ```{python}
 #| echo: false
@@ -2380,16 +2664,8 @@ import numpy as np
 fig, ax, COLORS, plt = book_style.setup_plot(figsize=(5.3, 3.6))
 
 # ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
-E = np.linspace(1, 50, 200)
-
-y_fast = (100 / E) + (1.0 * E) + 5
-y_fast = y_fast * 0.1
-
-y_med = (400 / E) + (1.0 * E) + 5
-y_med = y_med * 0.12
-
-y_slow = (1600 / E) + (1.0 * E) + 5
-y_slow = y_slow * 0.15
+E = EdgeEpochCost.epochs
+y_fast, y_med, y_slow = EdgeEpochCost.curves
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
 # Network speed is one quantity (violet, the network role); line style separates
@@ -2417,7 +2693,7 @@ for name, y, ls, nudge in curves:
     ax.scatter(E[idx], y[idx], color=COLORS['VioletLine'], s=55, zorder=5, edgecolor='white', linewidth=1.2)
     # Every label sits above-right of its dot, where no dropline runs; the fast
     # label is lifted a little more to clear its own rising curve and ends well
-    # short of the E = 20 dropline.
+    # short of the medium-network dropline.
     ax.text(
         E[idx] + 0.6,
         y[idx] * (1.22 if name == 'Fast network' else 1.14),
@@ -2486,6 +2762,78 @@ Federated convergence results depend on the update rule, objective, sampling pol
 When a configuration misses that target, the measured failure guides the next experiment. Conflicting local updates motivate testing less local work, adding proximal regularization (FedProx), incorporating control variates (SCAFFOLD), or switching to personalization. Long waits motivate scheduling or asynchronous alternatives, subject to privacy-protocol compatibility. Sparse local evidence motivates bounded adaptation and stronger validation. None of these changes replaces observations from absent cohorts; each must be reevaluated for quality, resource cost, and population coverage.
 
 The aggregation rule specifies how compatible local models produce a shared model. The measured time to target establishes whether a configuration reaches its objective within budget. A controlled lab can hold participant availability and network conditions steady. A phone fleet cannot, so the implementation must define how selection, deadlines, and failures change the set of updates that actually enters each aggregate. These protocol decisions connect learning behavior to fleet orchestration.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FEDERATED LEARNING ALGORITHMS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Federated Learning Algorithms".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import BITS_PER_BYTE
+from mlsysim.fmt import check, fmt_int, fmt_magnitude, fmt_time
+
+class SelfCheckFederatedLearning:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    initial_rounds = 40  # scenario assumption: quiz premise
+    final_rounds = 20  # scenario assumption: quiz premise
+    upload = EdgeRoundUploadTime.upload_slow
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    removed = initial_rounds - final_rounds
+    saved = removed * upload
+    forgot_bits_per_byte = saved / BITS_PER_BYTE
+    baseline = initial_rounds * upload
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(removed > 0, "More local epochs must save rounds.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    initial_rounds_str = fmt_int(initial_rounds, commas=False)
+    final_rounds_str = fmt_int(final_rounds, commas=False)
+    removed_str = fmt_int(removed, commas=False)
+    bits_str = fmt_int(BITS_PER_BYTE, commas=False)
+    uplink_str = fmt_magnitude(EdgeRoundUploadTime.uplink_low, unit=megabit / second, precision=0)
+    upload_str = fmt_time(upload, second, precision=0, commas=False)
+    saved_seconds_str = fmt_time(saved, second, precision=0, commas=True)
+    single_round_str = fmt_time(upload, hour, precision=2, commas=False)
+    forgot_bits_per_byte_str = fmt_time(forgot_bits_per_byte, hour, precision=2, commas=False)
+    saved_hours_str = fmt_time(saved, hour, precision=1, commas=False)
+    baseline_str = fmt_time(baseline, hour, precision=1, commas=False)
+```
+
+::: {.quiz type="mcq" answer="C"}
+On non-IID clients, raising FedAvg's local epochs can increase the rounds needed to reach the quality target. Why?
+
+a. Each round's upload grows with the number of local epochs
+b. Example weighting gives clients with more data more influence
+c. Each client moves toward the optimum of its own shard
+d. Clients start each round from different shared model versions
+
+::: {.answer}
+Local steps pull each client toward its shard's optimum, so the weighted average can miss the population optimum (client drift). Upload size does not grow with epochs; each client sends one update per round.
+
+*Learning Objective*: Explain how client drift offsets the savings of more local epochs.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A `{python} EdgeAdaptationTierProfile.federated_lora_update_mb_str` adapter update crosses a `{python} SelfCheckFederatedLearning.uplink_str` Mb/s uplink each round. Raising local epochs cuts rounds to target from `{python} SelfCheckFederatedLearning.initial_rounds_str` to `{python} SelfCheckFederatedLearning.final_rounds_str`. How much cumulative upload time is removed?
+
+a. `{python} SelfCheckFederatedLearning.single_round_str`
+b. `{python} SelfCheckFederatedLearning.forgot_bits_per_byte_str`
+c. `{python} SelfCheckFederatedLearning.saved_hours_str`
+d. `{python} SelfCheckFederatedLearning.baseline_str`
+
+::: {.answer}
+Each upload takes `{python} EdgeAdaptationTierProfile.federated_lora_update_mb_str` × `{python} SelfCheckFederatedLearning.bits_str` / `{python} SelfCheckFederatedLearning.uplink_str` Mb/s = `{python} SelfCheckFederatedLearning.upload_str`, and `{python} SelfCheckFederatedLearning.removed_str` removed rounds save `{python} SelfCheckFederatedLearning.saved_seconds_str` ≈ `{python} SelfCheckFederatedLearning.saved_hours_str`. The `{python} SelfCheckFederatedLearning.baseline_str` choice counts all `{python} SelfCheckFederatedLearning.initial_rounds_str` rounds rather than the `{python} SelfCheckFederatedLearning.removed_str` removed.
+
+*Learning Objective*: Calculate cumulative upload time saved by fewer federated rounds.
+:::
+:::
 
 ## Federated Learning Systems at Scale {#sec-edge-intelligence-federated-systems}
 
@@ -2620,9 +2968,9 @@ class FederatedSavings:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(break_even == round(break_even) and break_even * update == raw_data, "The stated whole number of updates must equal the weekly raw upload.")
     check(daily < break_even < hourly, "Only the daily schedule saves uplink traffic.")
-    check(round(raw_data.to("MB").magnitude, 0) == 200, "Prose: 200 MB raw-image upload")
-    check(round(update.to("MB").magnitude, 1) == 2.5, "Prose: 2.5 MB federated update")
-    check(round(reduction, 0) == 80, "Prose: 80× span")
+    check(round(raw_data.to("MB").magnitude, 0) == 200, "vol2_edge_intelligence_margin_004.svg draws 200 MB raw-image upload")
+    check(round(update.to("MB").magnitude, 1) == 2.5, "vol2_edge_intelligence_margin_004.svg draws 2.5 MB federated update")
+    check(round(reduction, 0) == 80, "vol2_edge_intelligence_margin_004.svg draws 80× span")
     check(2 * daily * update < raw_data, "Prose: daily saves most traffic")
     check(daily == 7, "Prose: one round per day")
     check(hourly == 168, "Prose: a round every hour")
@@ -2638,7 +2986,7 @@ class FederatedSavings:
 ```
 
 ::: {.column-margin}
-![](images/svg/vol2_edge_intelligence_margin_004.svg){width="100%" fig-alt="Violet network ladder on a log scale comparing a 200 MB raw-image upload with a 2.5 MB federated update, with an 80× span marked between them."}
+![](images/svg/vol2_edge_intelligence_margin_004.svg){width="100%" fig-alt="Violet network ladder on a log scale comparing a `{python} FederatedSavings.fs_raw_data_mb_str` raw-image upload with a `{python} FederatedSavings.fs_update_mb_str` federated update, with an `{python} FederatedSavings.fs_reduction_mult_str` span marked between them."}
 
 *One compressed update is `{python} FederatedSavings.fs_reduction_mult_str` smaller than a week's raw-image upload.*
 :::
@@ -2846,8 +3194,8 @@ Illustrative peak compute ratings differ by about `{python} EdgeFedNpuRecap.comp
 # │ Context: Paragraph after the heterogeneity paragraph and @fig-mobile-ai-spread.
 # │
 # │ Goal: Replace a rated-compute contrast with a measured spread among phones.
-# │ Show: SoCs released 2020+ span ~400× in measured AI score; same-generation
-# │       flagships (2024-2025) still differ ~14×.
+# │ Show: Compare the fleet score spread with the spread among flagships
+# │       from the same generation.
 # │ How: Max/min ai_score over windows of data/ai_benchmark_socs.csv.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -2878,7 +3226,7 @@ class MobileAISpread:
     _leaders = sorted(_gen_rows, key=lambda r: r["ai_score"], reverse=True)[:2]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(300 <= fleet_spread <= 500, f"Prose says roughly 400x across the fleet window, got {fleet_spread:.0f}.")
+    check(abs(fleet_spread - 400) <= 100, f"Prose says roughly 400x across the fleet window, got {fleet_spread:.0f}.")
     check(10 <= gen_spread <= 18, f"Prose says ~14x within one generation, got {gen_spread:.1f}.")
     check("Tensor" in gen_lo["processor"], "Caption alt text names Google Tensor as the low same-generation flagship.")
     check("snapshot 2026-10-" in _source, "Prose: October 2026 snapshot")
@@ -2889,9 +3237,6 @@ class MobileAISpread:
     check(round(min(_scores)) == 1, "Prose: score floor about 1")
     check(round(max(_scores), -3) == 23000, "Prose: score ceiling about 23000")
     check(max(_scores) > 10**4 * min(_scores), "Prose: more than four orders of magnitude")
-    check(round(fleet_lo["ai_score"]) == 55, "Prose: fleet low about 55")
-    check(round(fleet_hi["ai_score"], -2) == 22600, "Prose: fleet high about 22600")
-    check(round(fleet_spread, -2) == 400, "Prose: bracket reads roughly 400 times")
     check((gen_lo["processor"], gen_lo["year"]) == ("Google Tensor G4", 2024), "Prose: low endpoint is Google Tensor G4 in 2024")
     check(gen_lo["lib"] == "nn", "Prose: Tensor G4 uses generic NN interface")
     check(
@@ -2907,6 +3252,10 @@ class MobileAISpread:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fleet_low_str = fmt_int(round(fleet_lo["ai_score"]))
+    fleet_high_str = fmt_int(round(fleet_hi["ai_score"], -2))
+    fleet_ratio_str = fmt_int(round(fleet_spread, -2))
+    last_year_str = fmt_int(last, commas=False)
     row_count_str = fmt_int(len(rows))
     fleet_first_str = fmt_int(fleet_first, commas=False)
     fleet_spread_mult_str = fmt_multiple(round(fleet_spread, -2))
@@ -2923,7 +3272,7 @@ class MobileAISpread:
 
 Measured scores show a spread of the same order among phones alone, without counting microcontrollers. The AI Benchmark from ETH Zurich runs a fixed suite of quantized and floating-point inference workloads on each phone processor through its Android acceleration path [@ignatov2019aibenchmark; @ethz2026aibenchmark]. Among processors released from `{python} MobileAISpread.fleet_first_str` on, which a client fleet can still contain, the scores span about `{python} MobileAISpread.fleet_spread_mult_str`, from the `{python} MobileAISpread.fleet_lo_name_str` (`{python} MobileAISpread.fleet_lo_year_str`) to the `{python} MobileAISpread.fleet_hi_name_str` (`{python} MobileAISpread.fleet_hi_year_str`), and @fig-mobile-ai-spread plots all `{python} MobileAISpread.row_count_str` processor-delegate configurations in the October 2026 ranking snapshot. Even recent 2024--2025 flagships differ by `{python} MobileAISpread.gen_spread_mult_str`, with the `{python} MobileAISpread.gen_lo_year_str` `{python} MobileAISpread.gen_lo_name_str` scoring that far below the `{python} MobileAISpread.gen_hi_year_str` `{python} MobileAISpread.gen_hi_name_str`, largely because each score reflects the processor's software path as well as its silicon. The Tensor G4 result runs through Android's generic neural-network interface, while the leaders use their vendors' own runtimes. These inference scores cannot tell a scheduler how long a local training update will take. A common work quota may leave faster clients idle or cause slower clients to miss the round deadline. To choose a quota, the scheduler needs timings for representative training updates on each device tier.
 
-::: {#fig-mobile-ai-spread fig-env="figure" fig-pos="htb" fig-cap="**Measured AI Performance across Phone Processors**: Aggregate AI Benchmark score of mobile systems-on-chip by release year on a logarithmic axis, colored by processor family. The shaded window marks processors from 2020 onward that a client fleet can still contain; the bracket gives the spread of scores within it. Scores measure inference through each processor's software acceleration path, not training speed. Data from @ethz2026aibenchmark, method of @ignatov2019aibenchmark." fig-alt="Log-scale scatter of AI Benchmark score from about 1 to 23,000 against release years 2010 to 2026, colored by family: Snapdragon, MediaTek Dimensity, Exynos, Google Tensor, Kirin, and others. Scores rise by more than four orders of magnitude over the period. A shaded window from 2020 to 2026 contains scores from about 55 to about 22,600, labeled as roughly 400 times. Google Tensor G4 in 2024 sits far below the Snapdragon and Dimensity flagships of the same years."}
+::: {#fig-mobile-ai-spread fig-env="figure" fig-pos="htb" fig-cap="**Measured AI Performance across Phone Processors**: Aggregate AI Benchmark score of mobile systems-on-chip by release year on a logarithmic axis, colored by processor family. The shaded window marks processors from `{python} MobileAISpread.fleet_first_str` onward that a client fleet can still contain; the bracket gives the spread of scores within it. Scores measure inference through each processor's software acceleration path, not training speed. Data from @ethz2026aibenchmark, method of @ignatov2019aibenchmark." fig-alt="Log-scale scatter of AI Benchmark score from about 1 to 23,000 against release years 2010 to `{python} MobileAISpread.last_year_str`, colored by family: Snapdragon, MediaTek Dimensity, Exynos, Google Tensor, Kirin, and others. Scores rise by more than four orders of magnitude over the period. A shaded window from `{python} MobileAISpread.fleet_first_str` to `{python} MobileAISpread.last_year_str` contains scores from about `{python} MobileAISpread.fleet_low_str` to about `{python} MobileAISpread.fleet_high_str`, labeled as roughly `{python} MobileAISpread.fleet_ratio_str` times. Google Tensor G4 in 2024 sits far below the Snapdragon and Dimensity flagships of the same years."}
 
 ```{python}
 #| echo: false
@@ -2998,6 +3347,71 @@ Tiering interacts with the participation bias analyzed under client scheduling (
 
 Orchestration brings client scheduling, update compression, personalization, privacy, and tiering into a coherent policy for a single federated round. Deployed systems, however, do not stop after one round, and their devices keep applying local and federated updates week after week.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FEDERATED LEARNING SYSTEMS AT SCALE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Federated Learning Systems at Scale".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_percent
+
+class SelfCheckFederatedSystems:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    completed_share = 0.05  # scenario assumption: quiz premise
+    fleet_share = EdgeAdaptationTierProfile.budget_share
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    coverage = completed_share / fleet_share
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(coverage == 1 / 4, "Self-check: Budget phones receive a quarter of their population weight.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    completed_pct_str = fmt_percent(completed_share, precision=0, commas=False, style="prose")
+    completed_str = fmt(completed_share, precision=2, commas=False)
+    fleet_str = fmt(fleet_share, precision=2, commas=False)
+    coverage_str = fmt(coverage, precision=2, commas=False)
+```
+
+::: {.quiz type="fill"}
+Budget phones are `{python} EdgeAdaptationTierProfile.budget_share_pct_str` of the deployed fleet but supply `{python} SelfCheckFederatedSystems.completed_pct_str` of completed updates. Their coverage ratio is ____.
+
+::: {.answer}
+`{python} SelfCheckFederatedSystems.coverage_str`\. Completed-update share over population share is `{python} SelfCheckFederatedSystems.completed_str` / `{python} SelfCheckFederatedSystems.fleet_str` = `{python} SelfCheckFederatedSystems.coverage_str`, a quarter of the cohort's population weight.
+
+*Learning Objective*: Calculate a cohort's participation coverage ratio.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+In secure aggregation, a client completes key agreement and then drops out before uploading. What must the round do?
+
+a. Average the masked uploads from the clients that arrived
+b. Restart key agreement among the clients that remain
+c. Ask the server to subtract that client's own update
+d. Rebuild its masks from survivors' shares of its seeds
+
+::: {.answer}
+The dropped client's pairwise masks no longer cancel. Survivors send shares of its seeds; if at least the threshold survive, the server regenerates and subtracts those masks, otherwise the round is abandoned.
+
+*Learning Objective*: Explain how secure aggregation recovers from a client dropout.
+:::
+:::
+
+::: {.quiz type="short"}
+A coordinator over-selects devices and keeps the first reports to arrive. How can this worsen participation bias?
+
+::: {.answer}
+The slowest selected devices are disproportionately constrained cohorts that admission already thinned. Discarding their late reports shifts completed updates further toward capable phones. Check that you linked report speed to device cohort.
+
+*Learning Objective*: Analyze how over-selection with deadlines concentrates participation bias.
+:::
+:::
+
 ## Continual Adaptation Under Edge Budgets {#sec-edge-intelligence-bioinspired-learning-efficiency-55ad}
 
 A keyboard model that adapts each night for a year passes through hundreds of admitted update windows, and each window moves it a little further from the version that was validated at release. Every update the chapter has built so far was judged one at a time, by whether it fit the memory budget, passed the admission test, and improved a local metric. Repeated across a deployment's lifetime, those individually acceptable updates compound. Earlier changes alter what later updates start from, the replay buffer decides which old observations still count, and participation decides which devices shape the next shared version.
@@ -3063,6 +3477,16 @@ Once the update footprint is bounded, the runtime must decide when the update ca
 
 Stability over months of operation then depends on lightweight local validation and recoverable baselines. Confidence scoring, drift detection heuristics [@gama2014], and shadow comparisons that score incoming inputs against a frozen reference checkpoint (@sec-edge-intelligence-validation-strategy-adaptation-ab3d) monitor adaptation dynamics and can hold an update for review before severe degradation accumulates. Rollback procedures in turn require a trusted baseline checkpoint that can be restored rapidly, while the local-state security, retention, and regulatory erasure controls developed at the end of @sec-edge-intelligence-production-deployment-risk-assessment-db49 govern the stored buffers and logs themselves. Because a fleet applies these rules across flagship phones, budget handsets, and microcontroller sensors simultaneously, the pillars and their stability controls must be assembled into one per-tier policy.
 
+::: {.quiz type="short"}
+A keyboard adapts nightly with head-only updates on a frozen backbone. Why must each window still check retained capability?
+
+::: {.answer}
+Even one small head update can alter predictions on earlier tasks, and a year of individually small updates can accumulate into significant drift from the validated release. Check that you described accumulation across windows.
+
+*Learning Objective*: Explain why bounded updates still require retained-capability checks.
+:::
+:::
+
 ## Integrating the Edge Intelligence Pillars {#sec-edge-intelligence-pillar-integration-7e21}
 
 Consider the voice assistant from the opening of this chapter, now deployed across `{python} EdgeAdaptationTierProfile.fleet_devices_million_str` that range from flagship phones to budget handsets. The chapter built model adaptation, data efficiency, and federated coordination as separate pillars, and treated separately, each solves its own constraint while leaving the others free to misbehave. An adapter rank chosen without regard to replay memory can crowd out the buffer that protects earlier behavior, and an update format chosen without regard to aggregation can produce arrays no coordinator can combine. The integration that works makes one per-tier policy decide how much a device may adapt, how much it may remember, and how it may participate in the fleet, because all three draw on the same memory, energy, and connectivity budget.
@@ -3109,6 +3533,16 @@ The chapter built three pillars for on-device learning: model adaptation (bias-o
 The hardest edge-learning failures appear when the pillars interact rather than when any one fails alone. An adapter can fit memory yet overfit sparse local data, a replay buffer can stabilize learning yet leak sensitive history, and a federated round can improve the global model while amplifying participation bias. These interactions decide when on-device learning is appropriate and when a simpler strategy is safer.
 
 Centralized training can standardize hardware, curate data, and validate a model before release; a tiered policy instead ships to millions of devices whose runtimes, update histories, and connectivity differ, and it keeps changing the model after release. Shipping it turns each tier assignment into a release artifact that must be versioned, validated without central labels, and rolled back when an adapted model degrades.
+
+::: {.quiz type="short"}
+Clients train equal-rank LoRA up-projections $\AdapterUpProjectionMatrix_{\ClientIndex}$ and down-projections $\AdapterDownProjectionMatrix_{\ClientIndex}$. Why does averaging each factor separately misstate the mean update?
+
+::: {.answer}
+Each client's update is its own product $\AdapterUpProjectionMatrix_{\ClientIndex} \AdapterDownProjectionMatrix_{\ClientIndex}$. Multiplying averaged factors creates cross-terms pairing one client's up-projection with another's down-projection, which no device trained. Check that you named these cross-terms.
+
+*Learning Objective*: Explain why separate LoRA factor averaging introduces untrained cross-terms.
+:::
+:::
 
 ## Production Integration {#sec-edge-intelligence-production-integration-beb5}
 
@@ -3252,6 +3686,31 @@ When devices coordinate through the federated protocols examined in @sec-edge-in
 
 A system that infers quickly but adapts slowly, or adapts efficiently but ends at poor accuracy, still fails its deployment, so these training metrics and operational controls extend inference benchmarks and established MLOps practice to distributed, heterogeneous learning. Together they detect, hold, and reverse observed regressions, though subtler cohort failures and coordinated attacks can still slip inside routine operational bounds.
 
+::: {.quiz type="mcq" answer="B"}
+On a device without labels, the adapted model disagrees with its frozen baseline above tolerance. What should the shadow gate do?
+
+a. Roll back to the frozen baseline at once
+b. Hold the candidate until outcome evidence arrives
+c. Keep serving the candidate while logging the disagreement
+d. Report the divergence to trigger cloud retraining
+
+::: {.answer}
+Without labels, disagreement shows change, not which model is right, so the comparator is a gate, not a judge. Immediate rollback is tempting but requires validated evidence of a regression or a violated safety invariant.
+
+*Learning Objective*: Apply the shadow-comparison gate when labels are unavailable.
+:::
+:::
+
+::: {.quiz type="short"}
+A staged edge rollout's health dashboard looks clean, but older, thermally constrained phones rarely report. Why should promotion wait?
+
+::: {.answer}
+Reporting requires passing admission and having connectivity, so the dashboard describes newer, well-charged devices while the phones most likely to fail report least. Check that you linked who reports to who fails.
+
+*Learning Objective*: Justify holding promotion when a cohort's reporting coverage is low.
+:::
+:::
+
 ## Engineering Challenges and Mitigations {#sec-edge-intelligence-systems-integration-production-deployment-c6bb}
 
 A billion-user predictive text model that learns from live keyboard inputs can be poisoned if a coordinated group of malicious users repeatedly types a specific slur and those local updates enter the global federated aggregate. The release gates and runtime monitors of @sec-edge-intelligence-production-integration-beb5 bound resource contention and flag gross regressions, and the tiered integration policy bounds where each pillar may act, yet neither erases the field conditions that let an adapting fleet degrade or conceal an attack. Those failure surfaces form a coupled chain across the deployment. Hardware and software fragmentation changes which devices can participate, skewed participation distorts the non-IID data distribution the fleet learns from, implicit feedback loops let local models drift silently between audits, and post-release weight changes strain regulatory traceability and safety fallbacks. Because each blind spot hides the next, engineering mitigations must progress from device and data heterogeneity through silent drift and compliance recovery to the combined control path that defends against coordinated poisoning (@sec-edge-intelligence-foundations-robust-ai-systems-3fde).
@@ -3337,6 +3796,21 @@ Traced through the slur attack, each control acts at a different point. Bounded 
 
 [^fn-byzantine-federated-resilience]: **Byzantine fault tolerance in federated learning (FL)**\index{Byzantine fault tolerance!federated aggregation}: Named after the Byzantine Generals Problem [@lamport1982byzantine], this property enables useful aggregation despite malicious or faulty participants; how many faulty participants a rule such as Krum or trimmed mean tolerates depends on that rule's own conditions, which @sec-fault-tolerance-reliability-reliability-byzantine-failures-8a24 states. These defenses can increase communication and compute overhead because they require extra validation, robust statistics, or redundant participation.
 
+::: {.quiz type="mcq" answer="D"}
+Coordinated users push poisoned updates through secure aggregation. Why can no per-client filter on the server remove them?
+
+a. Bounded local updates cap how far each device pushes
+b. Shadow comparison misses shifts below its disagreement tolerance
+c. Attestation proves code identity but not benign local data
+d. Masking hides each individual update from inspection
+
+::: {.answer}
+The server recovers only the sum of the masked updates, so it cannot single out attackers, and per-client checks must run before masking. Bounding updates limits each push, but many bounded pushes still add up.
+
+*Learning Objective*: Explain why secure aggregation blocks per-client poisoning filters.
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-edge-intelligence-fallacies-pitfalls-6c6d}
 
 Each stage of that control path exists because edge learning fails whenever a team treats on-device adaptation as a drop-in extension of cloud inference or centralized training. For example, a team that ports a cloud-trained recommendation model to a mobile app and assumes that successful inference also permits local fine-tuning quickly hits the training amplification wall. The first update can exceed the app's memory allowance as gradients and saved activations accumulate; a configuration that fits can still consume more energy than the background policy permits. These distinct failures motivate the following fallacies and pitfalls:
@@ -3389,6 +3863,80 @@ Many teams focus on individual device optimization and treat coordination as a s
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_magnitude, fmt_multiple, fmt_math
+
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    update = FederatedSavings.update
+    raw = FederatedSavings.raw_data
+    days_per_week = FederatedSavings.daily  # One round per day.
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    weekly = FederatedSavings.hourly * update
+    ratio = (weekly / raw).to("").magnitude
+    single_update = (update / raw).to("").magnitude
+    one_day = ratio / days_per_week
+    inverse = 1 / ratio
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(single_update < one_day < 1 < ratio, "One day of hourly uploads must fall below the raw volume and one week above it.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    update_str = fmt_magnitude(update, unit=MB, precision=1)
+    weekly_str = fmt_magnitude(weekly, unit=MB, precision=0)
+    raw_str = fmt_magnitude(raw, unit=MB, precision=0)
+    single_update_mult_str = fmt_multiple(single_update, precision=4, commas=False)
+    one_day_mult_str = fmt_multiple(one_day, precision=1, commas=False)
+    ratio_mult_str = fmt_multiple(ratio, precision=1, commas=False)
+    inverse_mult_str = fmt_multiple(inverse, precision=2, commas=False)
+    weekly_update_upload_math = fmt_math(rf"{FederatedSavings.fs_hourly_str} \times {update_str}")
+```
+
+::: {.quiz type="tf"}
+True or False: A flagship phone rated at `{python} EdgeFedNpuRecap.mobile_npu_tops_str` and a `{python} EdgeFedNpuRecap.iot_compute_tops_str` microcontroller differ in local training speed by about the same `{python} EdgeFedNpuRecap.compute_ratio_mult_str` ratio.
+
+::: {.answer}
+False. Peak ratings measure forward inference; precision support, backward operators, memory traffic, and sustained execution set update time, so schedulers need measured training timings per tier.
+
+*Learning Objective*: Evaluate whether peak inference ratings predict on-device training speed.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A federated camera update is `{python} FederatedSavings.fs_update_mb_str`, and the raw images it replaces total `{python} FederatedSavings.fs_raw_data_mb_str` per week. With hourly rounds, weekly uploads are what multiple of the raw upload?
+
+a. `{python} SelfCheckFallaciesPitfalls.single_update_mult_str`
+b. `{python} SelfCheckFallaciesPitfalls.one_day_mult_str`
+c. `{python} SelfCheckFallaciesPitfalls.inverse_mult_str`
+d. `{python} SelfCheckFallaciesPitfalls.ratio_mult_str`
+
+::: {.answer}
+Hourly rounds send `{python} SelfCheckFallaciesPitfalls.weekly_update_upload_math` MB = `{python} SelfCheckFallaciesPitfalls.weekly_str` MB, and `{python} SelfCheckFallaciesPitfalls.weekly_str` / `{python} SelfCheckFallaciesPitfalls.raw_str` = `{python} SelfCheckFallaciesPitfalls.ratio_mult_str`, before downloads, protocol traffic, and retries. The `{python} SelfCheckFallaciesPitfalls.inverse_mult_str` choice inverts the ratio.
+
+*Learning Objective*: Analyze when cumulative federated uploads exceed raw-data uploads.
+:::
+:::
+
+::: {.quiz type="short"}
+A wearable adapts from a few noisy local labels and ends up less accurate than the generic model. What safeguard was missing?
+
+::: {.answer}
+A check that local adaptation beats the generic model, with fallback to it when local data is too sparse or noisy, since adapting to noise harms generalization. Check that you included the fallback.
+
+*Learning Objective*: Evaluate when local adaptation should fall back to a generic model.
+:::
+:::
+
 ## Summary {#sec-edge-intelligence-summary-0af9}
 
 Learning needs to move onto the device only when a measured adaptation gain justifies its added resource and operational costs. Local execution can meet latency, data-locality, and offline requirements, but those requirements alone do not justify local training. A fixed model also executes offline. Pairing a static model with local features or a lookup table often meets a personalization requirement with far lower operational overhead, as does central fine-tuning on data authorized for transfer. Adaptation must improve a validated outcome within its resource budget.
@@ -3419,7 +3967,4 @@ Once a model continues learning after release, what the fleet ships is no longer
 
 ::: {.column-margin .margin-pointer}
 ↪ The control plane that versions, releases, monitors, and rolls back a portfolio of models is developed in @sec-ops-scale.
-:::
-
-::: { .quiz-end }
 :::

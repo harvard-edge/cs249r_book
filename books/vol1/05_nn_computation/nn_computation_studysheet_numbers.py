@@ -128,7 +128,7 @@ def numbers() -> dict:
     n.update(trainratio=f"{r.training_flops_ratio:.1f}")
 
     # ---- Mistake 3: the 1989 ZIP-code reader, as reported in the chapter (tbl-usps-numbers, LeCun 1989)
-    zip_err, zip_rej = 0.01, 0.121           # reported: 1% error on accepted digits, 12.1% rejected
+    zip_err, zip_rej = 0.01, 0.121           # reported error among accepted digits and rejection rate
     n.update(ziperr=f"{zip_err * 100:.0f}", ziprej=f"{zip_rej * 100:.1f}",
              zipacc=f"{(1 - zip_rej) * 100:.1f}", zipwrong=f"{(1 - zip_rej) * zip_err * 100:.2f}")
 

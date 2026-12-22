@@ -1,6 +1,5 @@
 ---
 number-offset: [13]
-quiz: robust_ai_quizzes.json
 concepts: robust_ai_concepts.yml
 engine: jupyter
 notation-local: [\AcceptedInputSet, \AlternateModelInput, \AutoencoderReconstructionError, \BaselineFeatureMean, \BaselineFeatureStandardDeviation, \CalibrationExampleCount, \CertifiedRadius, \ComparisonSampleEmpiricalCdf, \ComparisonSampleSize, \ConformalQuantileRank, \ConformalScoreQuantile, \CorruptedModelWeight, \CurrentFeatureMean, \CurrentFeatureStandardDeviation, \DeviceSilentCorruptionProbability, \ExpectedCategoryFrequency, \ExponentBitIndex, \FeatureCategoryCount, \FeatureCategoryIndex, \InfluenceFunction, \InputCoordinateCount, \KsCriticalCoefficient, \LipschitzConstant, \NonconformityScore, \ObservedCategoryCount, \ParameterizedPredictor, \PearsonFitStatistic, \PerturbationNormOrder, \PopulationStabilitySmoothingConstant, \PositiveClassInput, \RandomizedSmoothingNoise, \ReferenceSampleEmpiricalCdf, \SelectiveAcceptanceScore, \SelfConsistencySampleCount, \SmoothedClassifier, \SmoothedRunnerUpProbability, \SmoothedTopClassProbability, \SmoothingNoiseStandardDeviation, \TestExample, \TrainingExample, \WeightRangeBound]
@@ -102,6 +101,31 @@ The appropriate defense depends on where the system runs and which failures it m
 
 Each protection consumes resources in the path where it operates. Error correction\index{Fault tolerance!resource overhead} adds storage and checking work, redundant processing repeats computation, and monitoring uses compute and telemetry capacity. Their effects on bandwidth, energy, and response time depend on the implementation and workload. The robustness decision compares those measured costs with the failures detected or contained and the consequences of errors that remain. Because every layer of the pipeline, from input validation and training through drift detection and fault isolation, carries part of this cost, robustness constrains the architecture rather than wrapping a finished system, and ignoring that constraint has produced severe failures across cloud, edge, and embedded deployments.
 
+::: {.quiz type="mcq" answer="B"}
+A perception model runs on 1,000 healthy replicas. Snow makes it misread stop signs. Why does replication fail to contain this failure?
+
+a. Replicas synchronize gradients, so one replica's error reaches all
+b. Every replica runs the same weights and shares the weakness
+c. Snow pushes inference latency past the failover deadline
+d. The load balancer concentrates snowy frames on a few replicas
+
+::: {.answer}
+Replication protects against independent machine failures, but every copy carries the same learned weakness and misreads the same sign. Gradient synchronization spreads errors during training, not while replicas serve fixed weights.
+
+*Learning Objective*: Explain why replicating a model does not remove a shared weakness.
+:::
+:::
+
+::: {.quiz type="short"}
+Two classifiers label every clean input correctly. No allowed perturbation flips the first, but a small one flips the second. What distinguishes them?
+
+::: {.answer}
+The second classifier's decision boundary passes within the allowed perturbation radius of an input, so a small displacement crosses it; the first keeps every allowed change on the correct side. Check that you tied robustness to distance from the boundary.
+
+*Learning Objective*: Distinguish clean accuracy from robustness within a perturbation radius.
+:::
+:::
+
 ## Real-World Robustness Failures {#sec-robust-ai-realworld-robustness-failures-c119}
 
 A shared storage outage stops a service outright, whereas a perception or classification error leaves it running with an unsafe result. Separating those two outcomes ensures that a successful request or an operational processor is never mistaken for evidence of a valid prediction. While deliberate input-level attacks are best documented through the controlled field studies of @sec-robust-ai-inputlevel-attacks-model-robustness-d6ea, operational failures in the field expose the other pillars across three deployment tiers. Cloud fleets reveal silent hardware corruption during training and harmful errors on population slices, subsets of inputs such as a demographic group or an operating condition, hidden inside aggregate accuracy. Edge vehicles show perception failing outside its validated operating envelope with no time for a remote fallback. Embedded controllers show the hazard a learned component inherits when a false sensor signal drives an irreversible physical action. Even in a healthy cloud service, a model can fail silently on a critical population slice while its aggregate benchmark metrics look strong.
@@ -152,6 +176,21 @@ Commercial aviation shows the same inherited hazard. A 2015 FAA airworthiness di
 
 [^fn-asil-ml-certification]: **ASIL (automotive safety integrity levels)**\index{Automotive safety integrity level!ML certification}: ISO 26262 uses automotive safety integrity levels to scale functional-safety obligations according to the hazard analysis. ASIL D is the most stringent level, but it is not a universal component-reliability percentage. An ML perception component complicates the resulting safety case because its behavior depends on the operational distribution and cannot be justified by aggregate test accuracy alone.
 
+::: {.quiz type="mcq" answer="D"}
+Three checkpoints ago, a defective accelerator silently returned a wrong gradient in synchronous data-parallel training. Which recovery does this require?
+
+a. Replace the defective worker and resume from the latest checkpoint
+b. Restart only the defective worker and replay its last step
+c. Rerun the corrupted step's AllReduce over a verified ring
+d. Roll every replica back to the last checkpoint before corruption
+
+::: {.answer}
+Gradient synchronization copied the corrupted update into every replica's weights and optimizer state, and the later checkpoints saved it. Replacing the worker and resuming from the latest checkpoint restores state that already contains the corruption.
+
+*Learning Objective*: Determine the rollback point after silent gradient corruption spreads.
+:::
+:::
+
 ## A Unified Framework for Robust AI {#sec-robust-ai-unified-framework-robust-ai-b25d}
 
 ```{python}
@@ -165,14 +204,15 @@ Commercial aviation shows the same inherited hazard. A 2015 FAA airworthiness di
 # │
 # │ Goal: Show that one flipped exponent bit turns a modest weight into a
 # │       finite outlier that NaN and infinity checks never see.
-# │ Show: w = 0.042 -> w' ~ 1.4e37 after flipping bit 30 (factor 2^128).
-# │ How: Scenarios.Fp32WeightExponentFlip flips bit 30 of the IEEE-754 FP32
+# │ Show: The original weight, flipped bit, and resulting scale change.
+# │ How: Scenarios.Fp32WeightExponentFlip flips the high exponent bit of the IEEE-754 FP32
 # │      encoding; the weight value is an illustrative scenario input.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 import math
+import struct
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt, fmt_math, sci_latex
+from mlsysim.fmt import MarkdownStr, fmt_int, fmt_word, check, fmt, fmt_math, sci_latex
 
 class BitFlipWeight:
     """One exponent-bit flip in an FP32 weight."""
@@ -187,19 +227,48 @@ class BitFlipWeight:
     stored = _s.stored
     corrupted = _s.corrupted
     scale_log2 = _s.scale_log2
+    exponent = math.frexp(stored)[1] - 1
+    flipped_exponent = math.frexp(corrupted)[1] - 1
+    significand = stored / 2**exponent
+    decimal_exp = math.floor(math.log10(corrupted))
+    coefficient = corrupted / 10**decimal_exp
+    exponent_bits = _s.exponent_bits
+    word = int.from_bytes(struct.pack(">f", stored), "big")
+    flipped_word = int.from_bytes(struct.pack(">f", corrupted), "big")
+    original_bit = (word >> flipped_bit) & 1
+    changed_bit = (flipped_word >> flipped_bit) & 1
+    exponent_field = (word >> (flipped_bit + 1 - exponent_bits)) & ((1 << exponent_bits) - 1)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(math.isfinite(corrupted), "Flipped weight must stay finite (evades NaN/inf checks)")
-    check(scale_log2 == 128, f"Bit 30 flip should scale by 2^128, got 2^{scale_log2}")
-    check(1.3e37 < corrupted < 1.5e37, "Prose quotes about 1.4e37")
-    check(round(weight, 3) == 0.042, "Caption weight 0.042")
-    check(round(stored * 2**5, 2) == 1.34, "Caption significand 1.34 at exponent -5")
-    check(round(corrupted / 1e37, 1) == 1.4, "Alt text: about 1.4e37 corrupted values")
+    check(scale_log2 == 128, "weight-corruption.svg draws the scale factor")
+    check(1.3e37 < corrupted < 1.5e37, "weight-corruption.svg draws the corrupted weight")
+    check(round(weight, 3) == 0.042, "weight-corruption.svg draws the original weight")
+    check(round(stored * 2**5, 2) == 1.34, "weight-corruption.svg draws the original significand and exponent")
+    check(round(corrupted / 1e37, 1) == 1.4, "weight-corruption.svg draws the rounded decimal coefficient")
+    check(exponent_bits == 8 and exponent_field == 0b01111010, "weight-corruption.svg draws the original exponent field")
+    check(struct.calcsize(">f") * 8 == 32, "weight-corruption.svg draws FP32 words")
+    check(flipped_bit == 30 and original_bit == 0 and changed_bit == 1, "weight-corruption.svg draws the high exponent bit changing from zero to one")
+    check(
+        exponent == -5 and flipped_exponent == 123 and decimal_exp == 37, "weight-corruption.svg draws both binary exponents and the decimal exponent"
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weight_str = fmt(weight, precision=3, commas=False)
     corrupted_math = fmt_math(sci_latex(corrupted, precision=1))
     scale_math = fmt_math(rf"2^{{{scale_log2}}}")
+    stored_math = fmt_math(rf"\ModelWeight = {weight_str} \approx {significand:.2f} \times 2^{{{exponent}}}")
+    original_power_math = fmt_math(rf"2^{{{exponent}}}")
+    flipped_power_math = fmt_math(rf"2^{{{flipped_exponent}}}")
+    flipped_weight_math = fmt_math(rf"\CorruptedModelWeight \approx {coefficient:.1f} \times 10^{{{decimal_exp}}}")
+    coefficient_str = fmt(coefficient, precision=1, commas=False)
+    decimal_exp_str = fmt_int(decimal_exp, commas=False)
+    flipped_bit_str = fmt_int(flipped_bit, commas=False)
+    original_bit_str = fmt_int(original_bit, commas=False)
+    changed_bit_str = fmt_int(changed_bit, commas=False)
+    scale_log2_str = fmt_int(scale_log2, commas=False)
+    exponent_width_str = fmt_word(exponent_bits)
+    exponent_field_str = MarkdownStr(f"{exponent_field:0{exponent_bits}b}")
 ```
 
 As those incidents show, a low-level fault and an environmental change can produce the same silent degradation. One flipped exponent bit in accelerator memory scales the stored value by a power of two and can turn a trained weight of `{python} BitFlipWeight.weight_str` into a finite value near `{python} BitFlipWeight.corrupted_math` that passes every NaN check (@sec-robust-ai-behavioral-fault-checks), while a gradual shift in user demographics erodes recommendation quality with latency and uptime flat. Production ML systems cannot treat these as isolated bugs. A unified framework must map how low-level hardware faults, software bugs, data drift, and adversarial inputs propagate upward into the model's output, starting with how distributed state sharing amplifies a single local failure across the fleet.
@@ -366,6 +435,31 @@ The unified framework requires identifying which of the three pillars produced a
 
 :::
 
+::: {.quiz type="mcq" answer="D"}
+A model passes evaluation on time- and geography-held-out data. Which robustness claim does this evidence support?
+
+a. Robust accuracy against inputs crafted to force errors
+b. Resistance to poisoned records in the training data
+c. Correct outputs after silent accelerator memory corruption
+d. Acceptable accuracy under natural distribution shift
+
+::: {.answer}
+Each failure class needs its own evidence, and time- and geography-held-out data probe natural shift. Crafted-input robustness needs an attack evaluation matched to a threat model, which a shift test never runs.
+
+*Learning Objective*: Match an evaluation result to the failure class it supports.
+:::
+:::
+
+::: {.quiz type="short"}
+Why does a per-device silent-corruption probability that is negligible on one machine become a design constraint on tens of thousands of accelerators?
+
+::: {.answer}
+When device errors are independent, the chance of at least one silent error, $1-(1-\DeviceSilentCorruptionProbability)^{\DeviceCount}$, approaches one as $\DeviceCount$ grows, so corruption becomes likely once the fleet is large enough. Operators must then agree which replicas and checkpoints remain trustworthy. Check that you linked device count to coordination cost.
+
+*Learning Objective*: Explain how fleet size makes rare silent corruption routine.
+:::
+:::
+
 ## Environmental Shifts {#sec-robust-ai-environmental-shifts-a2cf}
 
 A credit-scoring or recommendation model trained on last quarter's user behavior can lose accuracy as seasonal demand, demographics, or economic conditions move, because training data freezes a past world while production traffic keeps changing. Environmental shifts arise whenever data distributions, user behavior, or deployment contexts depart from the training population, and a shift becomes a robustness failure when model behavior no longer meets the service contract. Changed conditions can also expose latent software defects or alter the effectiveness of an adversarial defense, so choosing the right intervention requires first separating which statistical component of the data-generating process has moved.
@@ -399,8 +493,8 @@ Because the labeling rule stays fixed under covariate shift, the remedy can rewe
 # │          @fig-imagenet-v2-shift.
 # │
 # │ Goal: Show that even a shift meant to be none at all costs every model.
-# │ Show: 212 ImageNet models (>= 55% val) all lose 7-14 points on
-# │       ImageNet-V2, median 12. Some model pairs reverse order.
+# │ Show: The accuracy gap on ImageNet-V2 across qualifying models
+# │       and reversals in their rankings.
 # │ How: Gaps and a least-squares fit over
 # │      data/imagenet_testbed_shift.csv, models above the val floor.
 # │
@@ -424,6 +518,9 @@ class ImageNetV2Shift:
     _gap_median = float(np.median(_gaps))
     _model_count = len(rows)
     _pairs = sorted((r["val"], r["imagenet_v2"]) for r in rows)
+    val_min, val_max = _pairs[0][0], _pairs[-1][0]
+    v2_min = min(r["imagenet_v2"] for r in rows)
+    v2_max = max(r["imagenet_v2"] for r in rows)
     fit_slope, fit_intercept = (float(x) for x in np.polyfit([r["val"] for r in rows], [r["imagenet_v2"] for r in rows], 1))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
@@ -432,16 +529,10 @@ class ImageNetV2Shift:
         any(a[0] < b[0] and a[1] > b[1] for a, b in zip(_pairs, _pairs[1:])),
         "The text identifies reversals in the ranking of individual model pairs.",
     )
-    check(6 <= _gap_min and _gap_max <= 15 and 11 <= _gap_median <= 13, "Prose quotes 7 to 14 points, median 12.")
+    check(_gap_min > 0, "Every qualifying model loses accuracy on ImageNet-V2")
     check(_model_count >= 200, "Prose quotes about 200 models.")
     check(val_floor == 55, "Caption cutoff 55 percent")
     check(len(rows) == np.count_nonzero(np.array([r["val"] for r in _all_rows]) >= val_floor), "Prose includes every qualifying model")
-    check(round(_gap_min) == 7, "Alt minimum gap 7 points")
-    check(round(_gap_max) == 14, "Alt maximum gap 14 points")
-    check(round(min(r["val"] for r in rows), 1) == 56.5, "Alt original minimum 56.5")
-    check(round(max(r["val"] for r in rows)) == 88, "Alt original maximum 88")
-    check(round(min(r["imagenet_v2"] for r in rows)) == 43, "Alt V2 minimum 43")
-    check(round(max(r["imagenet_v2"] for r in rows)) == 81, "Alt V2 maximum 81")
     check([(round(r["val"], 1), round(r["imagenet_v2"])) for r in rows if r["model"] == "alexnet"] == [(56.5, 43)], "Alt labeled AlexNet point")
     check([(round(r["val"]), round(r["imagenet_v2"])) for r in rows if r["model"] == "vgg16"] == [(72, 59)], "Alt labeled VGG-16 point")
     check([(round(r["val"]), round(r["imagenet_v2"])) for r in rows if r["model"] == "resnet50"] == [(76, 63)], "Alt labeled ResNet-50 point")
@@ -456,11 +547,15 @@ class ImageNetV2Shift:
     gap_min_str = fmt_int(round(_gap_min))
     gap_max_str = fmt_int(round(_gap_max))
     gap_median_str = fmt_int(round(_gap_median))
+    val_min_str = fmt(val_min, precision=1, commas=False)
+    val_max_str = fmt_int(round(val_max))
+    v2_min_str = fmt_int(round(v2_min))
+    v2_max_str = fmt_int(round(v2_max))
 ```
 
 Even a shift that was designed to be no shift at all costs accuracy. @recht2019imagenet rebuilt the ImageNet validation set a decade after the original by following the original collection and labeling protocol, then evaluated existing models on the new images. In the larger testbed of @taori2020measuring, every one of the `{python} ImageNetV2Shift.model_count_str` models that reach at least `{python} ImageNetV2Shift.val_floor_str` percent on the original set scores lower on the new one, by `{python} ImageNetV2Shift.gap_min_str` to `{python} ImageNetV2Shift.gap_max_str` points with a median of `{python} ImageNetV2Shift.gap_median_str` (@fig-imagenet-v2-shift). Models with higher original accuracy generally score higher on ImageNet-V2, but some pairs reverse order. A fleet team choosing between two models therefore needs to compare them on inputs representative of the deployment population.
 
-::: {#fig-imagenet-v2-shift fig-env="figure" fig-pos="htb" fig-cap="**Accuracy on a Fresh Test Set from the Same Recipe**: Top-1 accuracy on ImageNet-V2, a test set rebuilt by following the original ImageNet collection protocol, against accuracy on the original ImageNet validation set, for testbed models that reach at least 55 percent on the original. Every point lies below the dashed line of equal accuracy, and the red line shows the least-squares fit of ImageNet-V2 accuracy against original accuracy. ImageNet-V2 is from @recht2019imagenet; model evaluations from the testbed of @taori2020measuring." fig-alt="Scatter plot of ImageNet-V2 top-1 accuracy from about 43 to 81 percent against original ImageNet accuracy from about 56.5 to 88 percent. A dashed diagonal marks equal accuracy; all points lie 7 to 14 points below it. A red fitted line runs through the points. AlexNet near 56.5 and 43, VGG-16 near 72 and 59, ResNet-50 near 76 and 63, and EfficientNet-L2 Noisy Student near 88 and 81 are labeled."}
+::: {#fig-imagenet-v2-shift fig-env="figure" fig-pos="htb" fig-cap="**Accuracy on a Fresh Test Set from the Same Recipe**: Top-1 accuracy on ImageNet-V2, a test set rebuilt by following the original ImageNet collection protocol, against accuracy on the original ImageNet validation set, for testbed models that reach at least 55 percent on the original. Every point lies below the dashed line of equal accuracy, and the red line shows the least-squares fit of ImageNet-V2 accuracy against original accuracy. ImageNet-V2 is from @recht2019imagenet; model evaluations from the testbed of @taori2020measuring." fig-alt="Scatter plot of ImageNet-V2 top-1 accuracy from about `{python} ImageNetV2Shift.v2_min_str` to `{python} ImageNetV2Shift.v2_max_str` percent against original ImageNet accuracy from about `{python} ImageNetV2Shift.val_min_str` to `{python} ImageNetV2Shift.val_max_str` percent. A dashed diagonal marks equal accuracy; all points lie `{python} ImageNetV2Shift.gap_min_str` to `{python} ImageNetV2Shift.gap_max_str` points below it. A red fitted line runs through the points. AlexNet near 56.5 and 43, VGG-16 near 72 and 59, ResNet-50 near 76 and 63, and EfficientNet-L2 Noisy Student near 88 and 81 are labeled."}
 
 ```{python}
 #| echo: false
@@ -563,7 +658,7 @@ Binning and the treatment of empty bins change what PSI can see, so the bin boun
 # │
 # │ Goal:    Generate the synthetic weekly PSI trace once and locate the
 # │          escalation week and the approved reference change.
-# │ Show:    Escalation at week 32; reference change at week 41.
+# │ Show:    Escalation and the later reference change.
 # │ How:     Seeded (42) Gaussian and linear-drift segments; first week at or
 # │          above the critical threshold, then the first later week below the
 # │          warning threshold.
@@ -599,9 +694,7 @@ class PsiShiftTrace:
     check(w_shift < w_restore, "The reference change follows the escalation")
     check(list(weeks) == list(range(1, 53)), "Alt weeks 1 through 52")
     check(psi_values[0] < thresh_warning <= max(psi_values[:shift_idx]), "Prose starts stable and enters warning before escalation")
-    check(w_shift == 32, "Alt escalation week 32")
     check(thresh_warning == 0.1, "Prose: PSI warning threshold is 0.1")
-    check(w_restore == 41, "Prose and alt reference change week 41")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     w_shift_str = fmt(w_shift, precision=0, commas=False)
@@ -612,7 +705,7 @@ class PsiShiftTrace:
 
 Monitoring population stability index over time as plotted in @fig-distribution-shift-detector reveals when the input population moves from the stable band into the warning band and then the major-shift band. That movement triggers an escalation path that may lead to retraining after performance correlation. At week `{python} PsiShiftTrace.w_restore_str`, the service approves and versions a new input reference after validating the changed operating population. The lower PSI thereafter compares traffic with that new reference, not the original one. Changing model weights alone would not reduce input PSI against a fixed reference, and the discontinuity does not establish improved predictions.
 
-::: {#fig-distribution-shift-detector fig-env="figure" fig-pos="htb" fig-cap="**A Calibrated Distribution-Shift Workflow**: In this synthetic service, PSI enters the warning zone as user behavior shifts and crosses the service's escalation threshold at week `{python} PsiShiftTrace.w_shift_str`. Following investigation and validation of the changed operating population, the service versions a new input reference at week `{python} PsiShiftTrace.w_restore_str`. Values on either side of that reference change use different comparison populations; the drop is not evidence of model recovery." fig-alt="Line plot of weekly PSI over 52 weeks with service-calibrated green, orange, and red alert zones labeled stable, warning, and major shift. Drift crosses the escalation threshold at week 32. A gray band from week 32 to week 41 is labeled investigation and validation, and a discontinuity at week 41 is labeled approved reference change, after which PSI uses the new reference."}
+::: {#fig-distribution-shift-detector fig-env="figure" fig-pos="htb" fig-cap="**A Calibrated Distribution-Shift Workflow**: In this synthetic service, PSI enters the warning zone as user behavior shifts and crosses the service's escalation threshold at week `{python} PsiShiftTrace.w_shift_str`. Following investigation and validation of the changed operating population, the service versions a new input reference at week `{python} PsiShiftTrace.w_restore_str`. Values on either side of that reference change use different comparison populations; the drop is not evidence of model recovery." fig-alt="Line plot of weekly PSI over 52 weeks with service-calibrated green, orange, and red alert zones labeled stable, warning, and major shift. Drift crosses the escalation threshold at week `{python} PsiShiftTrace.w_shift_str`. A gray band from week `{python} PsiShiftTrace.w_shift_str` to week `{python} PsiShiftTrace.w_restore_str` is labeled investigation and validation, and a discontinuity at week `{python} PsiShiftTrace.w_restore_str` is labeled approved reference change, after which PSI uses the new reference."}
 
 ```{python}
 #| echo: false
@@ -1261,6 +1354,90 @@ Environmental shifts split into distinct types, and the chapter's drift framewor
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: ENVIRONMENTAL SHIFTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Environmental Shifts".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_math
+
+class SelfCheckEnvironmentalShifts:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    baseline, current = CountryPSIDecomposition.other
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    increase = current - baseline
+    ratio = current / baseline
+    log_ratio = math.log(ratio)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(ratio, 1.8), "Self-check: revisit near-doubling if the Other share ratio changes")
+    check(math.isclose(increase * log_ratio, CountryPSIDecomposition.other_contrib), "The quiz and table must agree on the Other contribution")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    contribution_str = fmt(CountryPSIDecomposition.other_contrib, precision=3, commas=False)
+    increase_str = fmt(increase, precision=2, commas=False)
+    log_ratio_str = fmt(log_ratio, precision=3, commas=False)
+    psi_bin_contribution_math = fmt_math(
+        rf"= ({CountryPSIDecomposition.other_curr_str}-{CountryPSIDecomposition.other_base_str})\ln({CountryPSIDecomposition.other_curr_str}/{CountryPSIDecomposition.other_base_str}) = {increase_str} \times {log_ratio_str} \approx {contribution_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="C"}
+During an epidemic, a hospital sees far more respiratory illness, but each diagnosis looks the same on X-rays. Which shift is this?
+
+a. Covariate shift
+b. Concept drift
+c. Label shift
+d. Domain shift
+
+::: {.answer}
+Label shift changes class frequencies while each class's input distribution stays fixed. Concept drift would change the input-to-label rule in a way that correcting for the new prevalences could not undo.
+
+*Learning Objective*: Classify a prevalence change with stable class appearance.
+:::
+:::
+
+::: {.quiz type="fill"}
+A fraud model's Other-country bucket grows from `{python} CountryPSIDecomposition.other_base_str` to `{python} CountryPSIDecomposition.other_curr_str` of traffic. That bin contributes about ____ to the feature's PSI.
+
+::: {.answer}
+`{python} SelfCheckEnvironmentalShifts.contribution_str`\. Contribution `{python} SelfCheckEnvironmentalShifts.psi_bin_contribution_math`; the log factor rewards the near-doubling, not just the rise.
+
+*Learning Objective*: Calculate one bin's contribution to the population stability index.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Which serving-time condition most directly undermines a conformal predictor's coverage guarantee?
+
+a. Calibration examples collected six months before serving
+b. Prediction sets that often contain two or more classes
+c. Serving traffic distributed differently from calibration traffic
+d. Softmax scores that are poorly calibrated as probabilities
+
+::: {.answer}
+The guarantee rests on exchangeability between calibration and test examples, which a distribution change breaks. Calibration age alone does not establish such a change, and the guarantee assumes exchangeability, not calibrated scores.
+
+*Learning Objective*: Identify the assumption behind a conformal coverage guarantee.
+:::
+:::
+
+::: {.quiz type="short"}
+A high-importance feature's PSI enters the major-shift band while precision and recall stay flat. What response does this evidence justify?
+
+::: {.answer}
+Keep serving under elevated monitoring and investigate the drift source. The alert shows the inputs moved, but stable performance gives no outcome evidence that a model update would address a cause. Check that you separated a fired metric from retraining.
+
+*Learning Objective*: Select a drift response from combined drift and performance evidence.
+:::
+:::
+
 ## Adversarial Attacks {#sec-robust-ai-inputlevel-attacks-model-robustness-d6ea}
 
 For a classifier that labels skin-lesion images, an attacker who modifies an image of a benign lesion can induce a malignant prediction while preserving its apparent clinical content. Whether that manipulation succeeds depends on the classifier, the allowed modifications, and the evaluation conditions. The high-dimensional decision boundaries\index{Adversarial perturbation!decision boundary geometry} learned by deep neural networks possess counterintuitive blind spots, and adversarial attacks expose them by testing what an adversary can force when controlling gradients, queries, physical sensors, or training data.
@@ -1342,10 +1519,7 @@ class RobustnessTaxAnalysis:
     check(standard_clean_acc == 76.1300048828125, "Standard accuracy changed in the ImageNet testbed")
     check(robust_clean_acc == 62.42400360107422, "Robust accuracy changed in the ImageNet testbed")
     check(cross_condition_gap > 20, "Illustrative cross-condition gap should exceed 20 points")
-    check(fgsm_epsilon == 0.007, "Prose: FGSM perturbation 0.007")
-    check(fgsm_panda_pct == 57.7, "Prose: Panda confidence 57.7 percent")
-    check(fgsm_gibbon_pct == 99.3, "Prose: Gibbon confidence 99.3 percent")
-    check(sticker_field_pct == 84.8, "Prose: Field frames 84.8 percent")
+    check(fgsm_gibbon_pct > fgsm_panda_pct, "The attack increases confidence in the predicted label")
     check(0.45 <= clean_penalty / cross_condition_gap <= 0.55, "Prose about half the mixed comparison")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1366,7 +1540,7 @@ class RobustnessTaxAnalysis:
 
 When an attacker can inspect a model's gradients directly, a change no person can see is enough to fool an image classifier. A perturbation that follows the sign of the loss gradient (`{python} RobustnessTaxAnalysis.fgsm_math`), using the fast gradient sign method defined in @sec-robust-ai-attack-categories-mechanisms-fed5, flips GoogLeNet's prediction (@fig-adversarial-googlenet) from panda (`{python} RobustnessTaxAnalysis.panda_pct_str` confidence) to gibbon (`{python} RobustnessTaxAnalysis.gibbon_pct_str` confidence). The classifier is left paradoxically more confident in the erroneous label than in the ground truth.
 
-::: {#fig-adversarial-googlenet fig-env="figure" fig-pos="htb" fig-cap="**Imperceptible Misclassification in GoogLeNet**: Adding a perturbation of $\AdversarialPerturbationBudget = 0.007$ in the sign direction of the loss gradient changes GoogLeNet's prediction from panda (57.7 percent confidence) to gibbon (99.3 percent confidence), although the two images look identical to a person. The attack does not merely flip the label; it leaves the model more confident in the wrong answer than it was in the right one. Source: [@goodfellow2015explaining]." fig-alt="Three-panel demonstration: a panda photograph labeled panda, plus a faint noise pattern scaled by 0.007, equals a visually identical photograph that GoogLeNet labels gibbon."}
+::: {#fig-adversarial-googlenet fig-env="figure" fig-pos="htb" fig-cap="**Imperceptible Misclassification in GoogLeNet**: Adding a perturbation of `{python} RobustnessTaxAnalysis.fgsm_math` in the sign direction of the loss gradient changes GoogLeNet's prediction from panda (`{python} RobustnessTaxAnalysis.panda_pct_str` confidence) to gibbon (`{python} RobustnessTaxAnalysis.gibbon_pct_str` confidence), although the two images look identical to a person. The attack does not merely flip the label; it leaves the model more confident in the wrong answer than it was in the right one. Source: [@goodfellow2015explaining]." fig-alt="Three-panel demonstration: a panda photograph labeled panda, plus a faint noise pattern scaled by `{python} RobustnessTaxAnalysis.fgsm_str`, equals a visually identical photograph that GoogLeNet labels gibbon."}
 
 ![](./images/png/adversarial_googlenet.png)
 
@@ -1440,7 +1614,7 @@ White-box and black-box digital attacks modify pixel tensors directly in memory,
 ↩ The road-sign sticker attack is established as a security threat in @sec-security-privacy-modelspecific-attack-vectors-0575.
 :::
 
-::: {#fig-adversarial-stickers fig-env="figure" fig-pos="htb" fig-cap="**Physical Perturbations on Stop Signs**: Example stop signs bearing rectangular black-and-white stickers photographed indoors (top row) and graffiti-style markings photographed outdoors (bottom row) across changing distances and viewing angles. In the cited study, the signs with stickers achieved targeted misclassification on all tested laboratory images and 84.8 percent of moving-vehicle field-test frames, showing why physical attacks must be evaluated across the actual sensing path. Source: [@eykholt2018]." fig-alt="Two-by-five grid of photographs of modified stop signs viewed across changing distances and angles. The top row shows indoor stop signs with small rectangular black-and-white stickers applied, and the bottom row shows outdoor stop signs with graffiti-style LOVE and HATE markings. The signs remain recognizable as stop signs to a person but cause the evaluated classifier to predict a targeted speed-limit class."}
+::: {#fig-adversarial-stickers fig-env="figure" fig-pos="htb" fig-cap="**Physical Perturbations on Stop Signs**: Example stop signs bearing rectangular black-and-white stickers photographed indoors (top row) and graffiti-style markings photographed outdoors (bottom row) across changing distances and viewing angles. In the cited study, the signs with stickers achieved targeted misclassification on all tested laboratory images and `{python} RobustnessTaxAnalysis.field_pct_str` of moving-vehicle field-test frames, showing why physical attacks must be evaluated across the actual sensing path. Source: [@eykholt2018]." fig-alt="Two-by-five grid of photographs of modified stop signs viewed across changing distances and angles. The top row shows indoor stop signs with small rectangular black-and-white stickers applied, and the bottom row shows outdoor stop signs with graffiti-style LOVE and HATE markings. The signs remain recognizable as stop signs to a person but cause the evaluated classifier to predict a targeted speed-limit class."}
 
 ![](./images/png/stop_signs.png)
 
@@ -1463,6 +1637,36 @@ The attacker's access determines the evaluation a defense must survive. Gradient
 : **Adversarial Attack Categories**: Attack mechanisms determine defense selection: gradient and optimization attacks require robustness against explicit decision-boundary crossing, transfer attacks test black-box exposure, and physical attacks require evaluation through the deployed sensor loop. {#tbl-attack_types tbl-colwidths="[15,18,67]"}
 
 Across those access regimes, medical-imaging attacks can cause misdiagnosis [@tsai2023], while fraud and trading models face analogous manipulation risks. The common vulnerability is reliance on features that remain predictive on clean data but fail under crafted perturbations [@goodfellow2015explaining; @madry2018towards]. Defending against them shifts the resource cost, because adversarial training adds training work [@bai2021] while runtime detection such as feature squeezing adds inference evaluations [@xu2018]. Choosing where in the pipeline to spend that defense budget, and proving that the defense holds under adaptive evaluation, is the engineering problem of adversarial defense.
+
+::: {.quiz type="mcq" answer="A"}
+Why can a perturbation too small to notice in any single pixel still flip an image classifier's decision?
+
+a. Many small weight-aligned changes sum across input dimensions
+b. Nonlinear activations sharply amplify each small pixel change
+c. The perturbation overwrites weights that the decision depends on
+d. Training stopped before the loss reached its global minimum
+
+::: {.answer}
+Moving every coordinate by the budget in its weight's sign direction shifts a linear score by the budget times the summed absolute weights, which grows with dimension for weights of typical size. Nonlinearity alone does not explain it, since linear models are vulnerable too.
+
+*Learning Objective*: Explain how small per-coordinate perturbations accumulate into large score changes.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+An attacker sees only labels from a rate-limited API. Which route crafts adversarial examples without querying the target at every step?
+
+a. Run FGSM using the deployed model's input gradients
+b. Craft examples offline on a local surrogate model
+c. Walk the decision boundary with a decision-based attack
+d. Optimize a C&W objective against the deployed model's scores
+
+::: {.answer}
+Transferability lets examples crafted offline on a surrogate for the same task fool the target without its gradients. A decision-based attack also needs only labels, but walking the boundary costs a query per step.
+
+*Learning Objective*: Select an attack route that matches query-limited black-box access.
+:::
+:::
 
 ## Adversarial Defenses {#sec-robust-ai-input-attack-detection-defense-19d3}
 
@@ -1524,7 +1728,7 @@ The robustness compute penalty (principle \ref{pri-robustness-compute-penalty}) 
 # │ Context: "The Cost of Defense" .callout-notebook
 # │
 # │ Goal: Quantify the compute overhead of adversarial training.
-# │ Show: training_slowdown ≈ 8x—inline in notebook result.
+# │ Show: Training slowdown relative to a standard update.
 # │ How: Scenarios.PgdSevenTraining: total time = standard time + PGD steps ×
 # │      standard time.
 # │
@@ -1536,16 +1740,14 @@ class AdversarialPayback:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _s = Scenarios.PgdSevenTraining
     std_passes = _s.update_passes
-    n_pgd_steps = _s.attack_passes  # Illustrative PGD-7 adversarial-training scenario
+    n_pgd_steps = _s.attack_passes
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Each training step requires generating an attack (7 forward/backward passes)
-    # total steps per batch = 1 (std) + 7 (attack) = 8
+    # Each batch combines attack passes with the weight update.
     slowdown = _s.passes
     fgsm_passes = 1 + 2 * std_passes
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_pgd_steps == 7, "Prose: PGD uses seven attack steps")
     check(fgsm_passes == 3 and slowdown > 2 * fgsm_passes, "Prose: FGSM costs three passes and PGD costs more than twice that")
-    check(slowdown == 8, f"Slowdown {slowdown} unexpected")
     check(_s.standard_passes == 1, "Prose uses a single baseline pass for the slowdown")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     steps_word_str = fmt_word(n_pgd_steps)
@@ -1615,7 +1817,7 @@ class RandomizedSmoothingRadius:
     from mlsysim.fmt import check
 
     check(COLOR_DEPTH_8BIT == 256, "Prose: feature squeezing starts with 256 levels")
-    check(_s.linf_levels == 8 and pixel_max == 255, "Prose: CIFAR-10 uses an 8/255 budget")
+    check(0 < _s.linf_levels < pixel_max, "The perturbation uses a fraction of the pixel range")
     check(1.54 < radius < 1.55, f"Unexpected smoothing radius: {radius}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1672,14 +1874,14 @@ Empirical attack evaluation must be adaptive to the defense\index{Adaptive evalu
 # │
 # │ Goal: Show measured progress and residual cost of adversarial defenses
 # │       under one standardized attack.
-# │ Show: Best AutoAttack accuracy 44% (2018) -> 75% (2024) at clean ~94%;
-# │       four published defenses fall to ~0% under the standardized attack.
+# │ Show: The rise in best AutoAttack accuracy and the defenses
+# │       that fall to near zero under the standardized attack.
 # │ How: Year maxima and filters over
 # │      data/robustbench_cifar10_linf.csv.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import load_series
-from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_word
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_percent, fmt_word
 
 class RobustBenchProgress:
     """Best robust accuracy by year and defenses broken by AutoAttack."""
@@ -1697,6 +1899,9 @@ class RobustBenchProgress:
     best_last = (lambda rows=rows, y1=last_year: max((r for r in rows if int(r["year"]) == y1), key=lambda r: r["autoattack_acc"]))()
     broken = (lambda rows=rows, bf=broken_floor: [r for r in rows if r["autoattack_acc"] < bf])()
     entry_count = len(rows)
+    best_through_2020 = max(r["autoattack_acc"] for r in rows if r["year"] <= 2020)
+    local_count = len(cifar_only_rows)
+    extra_count = len(extra_data_rows)
     annual_scores = (
         lambda extra, local: [
             ([r["autoattack_acc"] for r in extra if r["year"] == y], [r["autoattack_acc"] for r in local if r["year"] == y])
@@ -1705,20 +1910,16 @@ class RobustBenchProgress:
     )(extra_data_rows, cifar_only_rows)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(40 <= best_first["autoattack_acc"] <= 48 and 70 <= best_last["autoattack_acc"] <= 80, "Prose quotes ~44% (2018) and ~75% (2024).")
+    check(70 <= best_last["autoattack_acc"] <= 80, "The upper edge of the robust scores is near three quarters")
     check(best_last["clean_acc"] - best_last["autoattack_acc"] > 15, "Prose says a large clean-robust gap remains.")
-    check(len(broken) == 4, f"Prose says four defenses fall to near zero, got {len(broken)}.")
     check(all(r["clean_acc"] > 85 for r in broken), "Prose says the broken defenses kept high clean accuracy.")
+    check(local_count + extra_count == entry_count, "Training data groups cover the plotted defenses")
     check(
-        len(cifar_only_rows) == 66 and len(extra_data_rows) == 25,
-        f"Expected 66 CIFAR-10-only and 25 extra-data rows, got {len(cifar_only_rows)} and {len(extra_data_rows)}.",
+        best_first["autoattack_acc"] < best_through_2020 < best_last["autoattack_acc"], "The best robust accuracy rises across the highlighted years"
     )
     check(
         (first_year, last_year) == (2018, 2024) == (min(r["year"] for r in rows), max(r["year"] for r in rows)), "Alt publication window 2018 to 2024"
     )
-    check(round(best_first["autoattack_acc"]) == 44, "Alt 2018 best 44 percent")
-    check(round(max(r["autoattack_acc"] for r in rows if r["year"] <= 2020)) == 66, "Alt best through 2020 about 66 percent")
-    check(round(best_last["autoattack_acc"]) == 75, "Alt 2024 best 75 percent")
     check(best_last["autoattack_acc"] > sorted(r["autoattack_acc"] for r in rows)[-2], "Prose unique strongest defense in 2024")
     check(
         all(extra and extra.count(max(extra)) == 1 and max(extra) > max(local, default=-1) for extra, local in annual_scores),
@@ -1731,6 +1932,10 @@ class RobustBenchProgress:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     broken_word_str = fmt_word(len(broken))
     entry_count_str = fmt_int(entry_count)
+    local_count_str = fmt_int(local_count)
+    extra_count_str = fmt_int(extra_count)
+    best_through_2020_str = fmt_percent(round(best_through_2020) / 100, precision=0, style="prose")
+    broken_cap_str = MarkdownStr(broken_word_str.capitalize())
     best_first_pct_str = fmt_percent(round(best_first["autoattack_acc"] / 100, 2), precision=0, style="prose")
     best_last_pct_str = fmt_percent(round(best_last["autoattack_acc"] / 100, 2), precision=0, style="prose")
     best_last_clean_pct_str = fmt_percent(round(best_last["clean_acc"] / 100, 2), precision=0, style="prose")
@@ -1740,7 +1945,7 @@ class RobustBenchProgress:
 
 RobustBench approximates that discipline at scale with one standardized, parameter-free attack ensemble, AutoAttack, applied to every published defense under one fixed threat model, which for CIFAR-10 is a perturbation of at most `{python} RandomizedSmoothingRadius.linf_str` per pixel in the $\ell_\infty$ norm [@croce2021robustbench; @croce2020autoattack]. Across the `{python} RobustBenchProgress.entry_count_str` dated entries not flagged as unreliable (@fig-robustbench-progress), the best accuracy under attack rose from `{python} RobustBenchProgress.best_first_pct_str` in 2018 to `{python} RobustBenchProgress.best_last_pct_str` in 2024, while the same model kept `{python} RobustBenchProgress.best_last_clean_pct_str` accuracy on clean images. Even the strongest defense therefore still fails on about `{python} RobustBenchProgress.best_last_fail_pct_str` of attacked inputs. The `{python} RobustBenchProgress.broken_word_str` entries at the bottom of the plot are published defenses that keep high clean accuracy yet fall below `{python} RobustBenchProgress.broken_floor_pct_str` accuracy under the standardized attack, the result an evaluation that is not adaptive to the defense can miss.
 
-::: {#fig-robustbench-progress fig-env="figure" fig-pos="htb" fig-cap="**Standardized Robustness Evaluation of Published Defenses**: Clean accuracy (gray) and accuracy under AutoAttack (red) for CIFAR-10 defenses on the RobustBench leaderboard by publication year, at a perturbation budget of 8/255 in the $\ell_\infty$ norm. Filled red points trained only on CIFAR-10; hollow points used additional data. The line tracks the best robust accuracy published by each year. Points near zero are defenses that do not withstand the standardized attack. Data from @croce2021robustbench." fig-alt="Scatter plot of CIFAR-10 accuracy from 0 to 100 percent against publication years 2018 to 2024 across 91 defenses. Gray clean-accuracy points cluster between about 80 and 95 percent. Red robust-accuracy points spread lower, between about 30 and 75 percent, with 66 filled circles for CIFAR-10-only training and 25 hollow circles for defenses using additional data, including the 2019 through 2022 and 2024 annual leaders. A stepped line for the best so far rises from 44 percent in 2018 to about 66 percent in 2020 and 75 percent in 2024. Four filled red points sit near zero in 2019 and 2020."}
+::: {#fig-robustbench-progress fig-env="figure" fig-pos="htb" fig-cap="**Standardized Robustness Evaluation of Published Defenses**: Clean accuracy (gray) and accuracy under AutoAttack (red) for CIFAR-10 defenses on the RobustBench leaderboard by publication year, at a perturbation budget of `{python} RandomizedSmoothingRadius.linf_str` in the $\ell_\infty$ norm. Filled red points trained only on CIFAR-10; hollow points used additional data. The line tracks the best robust accuracy published by each year. Points near zero are defenses that do not withstand the standardized attack. Data from @croce2021robustbench." fig-alt="Scatter plot of CIFAR-10 accuracy from 0 to 100 percent against publication years 2018 to 2024 across `{python} RobustBenchProgress.entry_count_str` defenses. Gray clean-accuracy points cluster between about 80 and 95 percent. Red robust-accuracy points spread lower, between about 30 and 75 percent, with `{python} RobustBenchProgress.local_count_str` filled circles for CIFAR-10-only training and `{python} RobustBenchProgress.extra_count_str` hollow circles for defenses using additional data, including the 2019 through 2022 and 2024 annual leaders. A stepped line for the best so far rises from `{python} RobustBenchProgress.best_first_pct_str` in 2018 to about `{python} RobustBenchProgress.best_through_2020_str` in 2020 and `{python} RobustBenchProgress.best_last_pct_str` in 2024. `{python} RobustBenchProgress.broken_cap_str` filled red points sit near zero in 2019 and 2020."}
 
 ```{python}
 #| echo: false
@@ -1754,9 +1959,9 @@ RobustBench approximates that discipline at scale with one standardized, paramet
 # │ How: RobustBenchProgress (above); book_style.setup_plot().
 # │ Provenance: vol2/14_robust_ai/data/robustbench_cifar10_linf.csv
 # │             (@croce2021robustbench; @croce2020autoattack) via
-# │             RobustBenchProgress; measured AutoAttack Linf eps=8/255 robust
-# │             and clean CIFAR-10 accuracies across 66 CIFAR-10-only and 25
-# │             additional-data defenses.
+# │             RobustBenchProgress; measured AutoAttack Linf robust
+# │             and clean accuracies for defenses trained on CIFAR-10
+# │             alone or with additional data.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 import numpy as np
@@ -1820,6 +2025,87 @@ An adversarial defense is a budgeted response to a specific threat model. Strong
 - [ ] **Certified vs. empirical**: explain when randomized smoothing's sampling cost favors asynchronous auditing or a selective serving path rather than assuming that every certified deployment has the same latency constraint.
 - [ ] **Defense budget**: compare input detection with intrinsic model robustness for a low-risk component using measured clean accuracy, robust accuracy, compute, latency, and coverage rather than assuming a fixed clean-accuracy penalty.
 
+:::
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: ADVERSARIAL DEFENSES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Adversarial Defenses".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_word, fmt_math
+
+class SelfCheckInputAttackDetection:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    training = AdversarialPayback
+    tax = RobustnessTaxAnalysis
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    work_ratio = training.slowdown / training.std_passes
+    relative_drop_pct = 100 * round(tax.clean_penalty) / round(tax.standard_clean_acc)
+    robust_error_pct = 100 - round(tax.robust_clean_acc)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(training.std_passes == training._s.standard_passes, "One update costs a standard training pass")
+    check(tax._digits == 0, "The quiz subtracts whole percentage points without rounding discrepancies")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    work_ratio_str = fmt(work_ratio, precision=0, commas=False)
+    attack_word_str = MarkdownStr(training.steps_word_str.capitalize())
+    update_word_str = fmt_word(training.std_passes)
+    standard_str = fmt_int(round(tax.standard_clean_acc), commas=False)
+    robust_clean_str = fmt_int(round(tax.robust_clean_acc), commas=False)
+    attacked_str = fmt_int(round(tax.robust_model_attacked_acc), commas=False)
+    penalty_str = fmt_int(round(tax.clean_penalty), commas=False)
+    relative_drop_str = fmt_int(round(relative_drop_pct), commas=False)
+    robust_error_str = fmt_int(robust_error_pct, commas=False)
+    gap_str = fmt_int(round(tax.cross_condition_gap), commas=False)
+    adversarial_training_passes_math = fmt_math(
+        rf"{AdversarialPayback.ap_std_passes_str} + {AdversarialPayback.ap_n_pgd_steps_str} = {AdversarialPayback.ap_total_passes_str}"
+    )
+    adversarial_work_ratio_math = fmt_math(rf"{work_ratio_str}\times")
+    attack_step_multiplier_math = fmt_math(rf"{AdversarialPayback.ap_n_pgd_steps_str}\times")
+    clean_accuracy_penalty_math = fmt_math(rf"{standard_str} - {robust_clean_str} = {penalty_str}")
+    attacked_accuracy_gap_math = fmt_math(rf"{standard_str} - {attacked_str} = {gap_str}")
+```
+
+::: {.quiz type="fill"}
+Treating each attack step as costing one standard forward-backward pass, PGD-`{python} AdversarialPayback.ap_n_pgd_steps_str` adversarial training needs about ____ times the work of standard training.
+
+::: {.answer}
+`{python} SelfCheckInputAttackDetection.work_ratio_str`\. `{python} SelfCheckInputAttackDetection.attack_word_str` attack passes precede the `{python} SelfCheckInputAttackDetection.update_word_str` weight-update pass: `{python} SelfCheckInputAttackDetection.adversarial_training_passes_math` passes per batch, so about `{python} SelfCheckInputAttackDetection.adversarial_work_ratio_math` standard work, not `{python} SelfCheckInputAttackDetection.attack_step_multiplier_math`.
+
+*Learning Objective*: Calculate the training-work multiplier of PGD-`{python} AdversarialPayback.ap_n_pgd_steps_str` adversarial training.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A standard ResNet-50 scores `{python} RobustnessTaxAnalysis.clean_acc_pct_str` clean. An adversarially trained one scores `{python} RobustnessTaxAnalysis.robust_clean_pct_str` clean and `{python} RobustnessTaxAnalysis.robust_acc_pct_str` under attack. What is the clean-accuracy penalty?
+
+a. `{python} SelfCheckInputAttackDetection.penalty_str` percentage points
+b. `{python} SelfCheckInputAttackDetection.relative_drop_str` percentage points
+c. `{python} SelfCheckInputAttackDetection.gap_str` percentage points
+d. `{python} SelfCheckInputAttackDetection.robust_error_str` percentage points
+
+::: {.answer}
+The penalty compares both models on the same clean test set: `{python} SelfCheckInputAttackDetection.clean_accuracy_penalty_math` points. Subtracting attacked accuracy, `{python} SelfCheckInputAttackDetection.attacked_accuracy_gap_math`, mixes a model change with an evaluation-condition change.
+
+*Learning Objective*: Calculate a like-for-like clean-accuracy penalty for robustness.
+:::
+:::
+
+::: {.quiz type="short"}
+A new defense makes PGD fail to find adversarial examples. Why is this not yet evidence of robustness?
+
+::: {.answer}
+The defense may mask gradients, leaving adversarial inputs in place while making gradients uninformative; defensive distillation failed this way. An empirical test needs an adaptive attack on the full pipeline. Check that you separated optimizer failure from absent adversarial inputs.
+
+*Learning Objective*: Explain why attack failure can reflect gradient masking.
+:::
 :::
 
 ## Data Poisoning Defenses {#sec-robust-ai-data-poisoning-defenses-d070}
@@ -2053,6 +2339,31 @@ The operating rule is layered: authenticate and govern sources before ingestion,
 
 That supply-chain discipline applies equally to large foundation models built with self-supervised pretraining\index{Self-supervised learning!robustness}. Pretraining can reduce a downstream model's reliance on narrow task-label shortcuts and improve shift transfer, yet it offers no robustness guarantee. The broad uncurated corpora behind those models widen the poisoning ingress surface and demand the same four-layer controls, beginning with provenance and sanitization. When those models generate open-ended text rather than discrete class labels, the robustness contract itself must expand beyond label stability.
 
+::: {.quiz type="mcq" answer="A"}
+A poisoned record survives filtering with a residual far larger than normal. What does switching from squared error to Huber loss do?
+
+a. Down-weights the record's pull on the gradient during training
+b. Removes the record from the training set before optimization
+c. Authenticates the record's source before it enters storage
+d. Reweights the record using its source's provenance history
+
+::: {.answer}
+Robust losses such as Huber down-weight abnormal instances, so one extreme residual pulls the gradient far less than under squared error. It neither removes the record nor judges its source.
+
+*Learning Objective*: Explain how a robust objective limits a surviving poisoned outlier.
+:::
+:::
+
+::: {.quiz type="short"}
+A released model begins assigning an attacker's label to one narrow class of inputs. How does data lineage support the response?
+
+::: {.answer}
+Lineage records each datum's source and transformations, so operators can trace the model's dependencies back to candidate source batches and investigate which contributions caused the behavior. Check that you linked lineage to tracing the compromised source.
+
+*Learning Objective*: Explain how data lineage traces a poisoning symptom to its sources.
+:::
+:::
+
 ## Robustness of Generative Models {#sec-robust-ai-robustness-generative-ai-941b}
 
 An aligned language model of the Archetype A (GPT-4/Llama-3) class can pass its safety evaluations and still comply with a harmful request once an automatically optimized suffix is appended to the prompt, and suffixes optimized against open models transfer to other models [@zou2023]. That suffix is an adversarial example in token space, found by gradient-guided search over discrete tokens rather than continuous pixels. Generative models also fail without any attacker. Their output is open-ended text rather than a label, so the robustness question changes from whether a label flips under perturbation to whether the generated content preserves factuality, policy constraints, and task intent across prompt variations. A fluent answer can be factually baseless while latency and uptime stay healthy, which makes hallucination\index{Hallucination!generative AI} the generative form of silent failure.
@@ -2096,9 +2407,9 @@ Running that guardrail in production adds latency and assurance obligations of i
 # │ Goal: Quantify K-sample self-consistency compute overhead (with shared KV
 # │       prefill) and output-guardrail diverted fallback load against a fixed
 # │       verifier capacity budget.
-# │ Show: Selective 20% K=5 routing cuts the all-traffic 4.2x cost to 1.64x;
-# │       an aggressive 4% FPR guardrail floods a 20 req/s verifier at 44.3 req/s
-# │       (nearly 90% false flags), while 1% FPR fits at 14.0 req/s.
+# │ Show: How selective sampling reduces shared-prefill costs and
+# │       how false positives can overwhelm the fallback verifier
+# │       when violations are rare.
 # │ How: Illustrative serving-fleet budget using shared-prefill decode scaling
 # │      and base-rate Bayes/diverted-load arithmetic.
 # │
@@ -2144,7 +2455,6 @@ class GenerativeRoutingBudget:
     cap_util_b = diverted_b / verifier_cap
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(k_mult - 4.2) < 1e-6, f"Expected 4.2x shared-prefill multiplier, got {k_mult}")
     check(abs(selective_mult - 1.64) < 1e-6, f"Expected 1.64x selective multiplier, got {selective_mult}")
     check(abs(fp_cap_demand_a - 1.99) < 1e-6, f"Expected 199% verifier capacity demand from false flags, got {fp_cap_demand_a}")
     check(diverted_a > verifier_cap and diverted_b < verifier_cap, "Threshold A must exceed and B must fit verifier capacity")
@@ -2197,15 +2507,93 @@ class GenerativeRoutingBudget:
 
 For generative models, robustness moves beyond label stability to test answers against a named evidence source across prompt variations and domain slices. Grounded retrieval, uncertainty routing, and output guardrails enforce that contract only within explicit compute and fallback-capacity budgets. Yet every routing signal and verification check still depends on the serving runtime and hardware to compute its scores faithfully.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: ROBUSTNESS OF GENERATIVE MODELS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Robustness of Generative Models".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_magnitude, fmt_percent, fmt_math, fmt_word
+
+class SelfCheckRobustnessGenerativeAi:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    routing = GenerativeRoutingBudget
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    false_share = round(routing.fp_share_a, 2)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(routing.fp_a > routing.tp_a, "False flags dominate diverted load")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    samples_word_str = fmt_word(routing.k_samples, capitalize=True)
+    recall_pct_str = routing.tpr_a_pct_str
+    false_rate_pct_str = routing.fpr_a_pct_str
+    request_rate_str = routing.qps_str
+    violation_pct_str = routing.violation_pct_str
+    prefill_str = fmt_magnitude(routing.prefill_t, ms, precision=0)
+    decode_str = fmt_magnitude(routing.decode_t, ms, precision=0)
+    sampled_str = fmt_magnitude(routing.k_req_t, ms, precision=0)
+    multiplier_str = fmt(routing.k_mult, precision=1, commas=False)
+    recall_str = fmt(routing.tpr_a, precision=1, commas=False)
+    false_rate_str = fmt(routing.fpr_a, precision=2, commas=False)
+    violations_str = fmt(routing.viol_qps, precision=0, commas=False)
+    legitimate_str = fmt(routing.legit_qps, precision=0, commas=False)
+    false_share_str = fmt_percent(false_share, precision=0, style="prose")
+    sampled_inference_cost_math = fmt_math(rf"{prefill_str} + {GenerativeRoutingBudget.k_samples_str} \times {decode_str} = {sampled_str}")
+    sampling_cost_multiplier_math = fmt_math(rf"{multiplier_str}\times")
+    true_positive_count_math = fmt_math(rf"{recall_str} \times {violations_str} = {GenerativeRoutingBudget.tp_a_str}")
+    false_positive_count_math = fmt_math(rf"{false_rate_str} \times {legitimate_str} = {GenerativeRoutingBudget.fp_a_str}")
+```
+
+::: {.quiz type="mcq" answer="D"}
+A team reports a 3 percent hallucination rate for its assistant. What must the report state for the number to be meaningful?
+
+a. The model's parameter count and pretraining corpus size
+b. The serving latency and token throughput during measurement
+c. The token-entropy threshold that routes requests to review
+d. The evidence source, prompt set, and decoding settings used
+
+::: {.answer}
+A hallucination counts claims that a named reference does not support, and the rate shifts with prompts and sampling temperature. A routing threshold describes the serving policy, not the reference that defines a hallucination.
+
+*Learning Objective*: Identify what a hallucination rate must state to be interpretable.
+:::
+:::
+
+::: {.quiz type="fill"}
+A response spends `{python} SelfCheckRobustnessGenerativeAi.prefill_str` ms in prefill and `{python} SelfCheckRobustnessGenerativeAi.decode_str` ms in decode. `{python} SelfCheckRobustnessGenerativeAi.samples_word_str`-sample self-consistency with shared prefill costs about ____ ms per checked request.
+
+::: {.answer}
+`{python} SelfCheckRobustnessGenerativeAi.sampled_str`\. Prefill runs once and decode repeats per sample: `{python} SelfCheckRobustnessGenerativeAi.sampled_inference_cost_math` ms, `{python} SelfCheckRobustnessGenerativeAi.sampling_cost_multiplier_math` the `{python} GenerativeRoutingBudget.base_ms_str` baseline.
+
+*Learning Objective*: Calculate the per-request cost of self-consistency with shared prefill.
+:::
+:::
+
+::: {.quiz type="short"}
+A guardrail with `{python} SelfCheckRobustnessGenerativeAi.recall_pct_str` recall and a `{python} SelfCheckRobustnessGenerativeAi.false_rate_pct_str` false-positive rate screens `{python} SelfCheckRobustnessGenerativeAi.request_rate_str` requests per second, `{python} SelfCheckRobustnessGenerativeAi.violation_pct_str` of them violations. Why does the false-positive rate dominate fallback load?
+
+::: {.answer}
+Violations are rare, so true flags are `{python} SelfCheckRobustnessGenerativeAi.true_positive_count_math` per second while false flags are `{python} SelfCheckRobustnessGenerativeAi.false_positive_count_math` per second, about `{python} SelfCheckRobustnessGenerativeAi.false_share_str` of diverted load. Check that you weighed each rate by its base rate.
+
+*Learning Objective*: Analyze why false positives dominate guardrail load at low base rates.
+:::
+:::
+
 ## System-Level Faults {#sec-robust-ai-diagnosing-the-masquerade-9f21}
 
 A preprocessing bug that silently rescales an input feature or an accelerator bit flip that corrupts a stored weight can make a healthy replica emit wrong predictions while triggering the exact same alarms as distribution drift or an adversarial attack. Every defense in the two preceding pillars reads evidence produced by the system it protects: drift monitors read preprocessed features, adversarial detectors read model scores, and poisoning filters read learned representations. The third pillar asks what happens when that machinery is itself wrong. Execution-level detection and recovery belong to fault tolerance. Robustness adds two obligations on top of them: behavioral checks that run on the model's own values and outputs, and a diagnosis that decides whether a behavioral alarm came from a fault at all.
 
 ### Behavioral checks for silent faults {#sec-robust-ai-behavioral-fault-checks}
 
-The exponent bit flip introduced in @sec-robust-ai-unified-framework-robust-ai-b25d shows how a single physical upset cascades through neural inference (@fig-weight-corruption). In panel (b), flipping bit 30 of an FP32 weight scales its magnitude by `{python} BitFlipWeight.scale_math`, transforming a modest weight $\ModelWeight$ of `{python} BitFlipWeight.weight_str` into an extreme outlier $\CorruptedModelWeight$ of about `{python} BitFlipWeight.corrupted_math`. Panel (a) traces the affected path through hidden unit $\HiddenUnitOutput_2$ to output logits ($\NetworkOutput_1, \NetworkOutput_2$). The corrupted weight is finite and can evade NaN or infinity checks; whether it dominates those outputs depends on the input, activation function, and downstream weights. Targeted bit-flip attacks deliberately select vulnerable weight bits, so their results should not be interpreted as the effect of one random hardware upset. Memory subsystem failures during training can likewise corrupt gradient updates and prevent model convergence. Scale turns one corrupted value into a persistent exposure. Every forward pass of a dense GPT-3-class model reads all `{python} RobustAISetup.gpt3_params_b_str` of its parameters, so a corrupted weight resident in memory participates in every request that replica serves until something detects it.
+The exponent bit flip introduced in @sec-robust-ai-unified-framework-robust-ai-b25d shows how a single physical upset cascades through neural inference (@fig-weight-corruption). In panel (b), flipping bit `{python} BitFlipWeight.flipped_bit_str` of an FP32 weight scales its magnitude by `{python} BitFlipWeight.scale_math`, transforming a modest weight $\ModelWeight$ of `{python} BitFlipWeight.weight_str` into an extreme outlier $\CorruptedModelWeight$ of about `{python} BitFlipWeight.corrupted_math`. Panel (a) traces the affected path through hidden unit $\HiddenUnitOutput_2$ to output logits ($\NetworkOutput_1, \NetworkOutput_2$). The corrupted weight is finite and can evade NaN or infinity checks; whether it dominates those outputs depends on the input, activation function, and downstream weights. Targeted bit-flip attacks deliberately select vulnerable weight bits, so their results should not be interpreted as the effect of one random hardware upset. Memory subsystem failures during training can likewise corrupt gradient updates and prevent model convergence. Scale turns one corrupted value into a persistent exposure. Every forward pass of a dense GPT-3-class model reads all `{python} RobustAISetup.gpt3_params_b_str` of its parameters, so a corrupted weight resident in memory participates in every request that replica serves until something detects it.
 
-::: {#fig-weight-corruption fig-env="figure" fig-pos="htb" fig-cap="**Weight Corruption via Bit Flip**: (a) One corrupted weight $\CorruptedModelWeight$ drives hidden unit $\HiddenUnitOutput_2$, whose output feeds every downstream logit. (b) For an illustrative trained weight $\ModelWeight = 0.042 \approx 1.34 \times 2^{-5}$, flipping bit 30, the most significant exponent bit of the FP32 word, raises the power-of-two scale factor from $2^{-5}$ to $2^{123}$. In general, flipping an exponent bit with place value $2^{\ExponentBitIndex}$ scales the value by $2^{\pm 2^{\ExponentBitIndex}}$; here the factor is $2^{128}$, giving $\CorruptedModelWeight \approx 1.4 \times 10^{37}$. The result is still finite, so NaN and infinity checks never fire, yet it can produce extreme downstream activations, depending on the input, activation function, and downstream weights. A range check $|\ModelWeight| \le \WeightRangeBound$ against the trained weight distribution catches it cheaply." fig-alt="Left: a small network with four inputs, three hidden units, and two outputs; one input-to-hidden weight is drawn thick and red, and dashed red arrows run from the affected hidden unit to both outputs. Right: two FP32 bit rows showing sign, eight exponent bits, and a collapsed mantissa. The top row encodes w = 0.042 with exponent bits 01111010; an arrow labeled bit 30 flips 0 to 1, value times 2 to the 128 leads to the bottom row, whose first exponent bit is red and set to 1, labeled w prime approximately 1.4 times 10 to the 37."}
+::: {#fig-weight-corruption fig-env="figure" fig-pos="htb" fig-cap="**Weight Corruption via Bit Flip**: (a) One corrupted weight $\CorruptedModelWeight$ drives hidden unit $\HiddenUnitOutput_2$, whose output feeds every downstream logit. (b) For an illustrative trained weight `{python} BitFlipWeight.stored_math`, flipping bit `{python} BitFlipWeight.flipped_bit_str`, the most significant exponent bit of the FP32 word, raises the power-of-two scale factor from `{python} BitFlipWeight.original_power_math` to `{python} BitFlipWeight.flipped_power_math`. In general, flipping an exponent bit with place value $2^{\ExponentBitIndex}$ scales the value by $2^{\pm 2^{\ExponentBitIndex}}$; here the factor is `{python} BitFlipWeight.scale_math`, giving `{python} BitFlipWeight.flipped_weight_math`. The result is still finite, so NaN and infinity checks never fire, yet it can produce extreme downstream activations, depending on the input, activation function, and downstream weights. A range check $|\ModelWeight| \le \WeightRangeBound$ against the trained weight distribution catches it cheaply." fig-alt="Left: a small network with four inputs, three hidden units, and two outputs; one input-to-hidden weight is drawn thick and red, and dashed red arrows run from the affected hidden unit to both outputs. Right: two FP32 bit rows showing sign, `{python} BitFlipWeight.exponent_width_str` exponent bits, and a collapsed mantissa. The top row encodes w = `{python} BitFlipWeight.weight_str` with exponent bits `{python} BitFlipWeight.exponent_field_str`; an arrow labeled bit `{python} BitFlipWeight.flipped_bit_str` flips `{python} BitFlipWeight.original_bit_str` to `{python} BitFlipWeight.changed_bit_str`, value times 2 to the `{python} BitFlipWeight.scale_log2_str` leads to the bottom row, whose first exponent bit is red and set to `{python} BitFlipWeight.changed_bit_str`, labeled w prime approximately `{python} BitFlipWeight.coefficient_str` times 10 to the `{python} BitFlipWeight.decimal_exp_str`."}
 ![](images/svg/weight-corruption.svg)
 :::
 
@@ -2254,6 +2642,53 @@ These checks verify the end-to-end operating contracts across poisoning defense,
 - [ ] **Layered poisoning defense**: identify which of the four poisoning defense layers (ingress provenance, sanitization, robust objectives, post-training behavioral tests) catches a clean-label backdoor whose trigger preserves aggregate validation accuracy.
 - [ ] **Fault-versus-shift triage**: describe how release-boundary timing, version-pinned golden-input tensor replay, and infrastructure telemetry separate a preprocessing library bug from environmental covariate shift before triggering retraining.
 
+:::
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: SYSTEM-LEVEL FAULTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "System-Level Faults".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The equations the answers below print.
+# │ How: Reuse the values this section already computed.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckSystemLevelFaults:
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    corrupted_weight_value_math = fmt_math(rf"{BitFlipWeight.coefficient_str} \times 10^{{{BitFlipWeight.decimal_exp_str}}}")
+```
+
+::: {.quiz type="mcq" answer="A"}
+A bit flip turns an FP32 weight of `{python} BitFlipWeight.weight_str` into about `{python} SelfCheckSystemLevelFaults.corrupted_weight_value_math` in accelerator memory. Which check catches it cheaply?
+
+a. A range check against the trained weight distribution
+b. A NaN and infinity check on each layer's outputs
+c. A checksum of the weight file stored on disk
+d. A readiness probe confirming the replica answers requests
+
+::: {.answer}
+One comparison per stored value flags a weight far outside its trained range. The corrupted value is finite, so NaN and infinity checks can miss it, and the file on disk was never altered.
+
+*Learning Objective*: Select an invariant check that detects a finite corrupted weight.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A golden-input replay reproduces a wrong output on one replica, but a second device running the same artifact answers correctly. What is the likeliest cause?
+
+a. A deterministic bug in the pinned preprocessing pipeline
+b. A covariate shift in the live request population
+c. A corrupted value resident in accelerator memory
+d. A transient upset during one earlier computation
+
+::: {.answer}
+A corrupted value in memory reproduces on the same replica and vanishes on another device. A deterministic software bug would be expected to fail on both devices, while a transient upset would vanish on replay even on the same replica.
+
+*Learning Objective*: Diagnose a fault's location from replay results across devices.
+:::
 :::
 
 ## Fallacies and Pitfalls {#sec-robust-ai-fallacies-pitfalls-087e}
@@ -2324,6 +2759,41 @@ Robustness work can concentrate on adversarial training, certified radii, or poi
 
 :::
 
+::: {.quiz type="tf"}
+True or False: A model adversarially trained against $\ell_\infty$ attacks can be treated as robust to $\ell_2$ attacks without separate evaluation.
+
+::: {.answer}
+False. The training threat model sets what the model was trained to resist. Perturbation sets overlap, so some resistance may carry over, but only an $\ell_2$ evaluation measures how much.
+
+*Learning Objective*: Evaluate whether adversarial robustness transfers across perturbation norms.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A road-sign detector shows strong PGD robust accuracy on saved digital images. What evidence does a claim against sticker attacks still need?
+
+a. PGD results at a larger budget on the saved images
+b. Evaluation through real camera captures in the field
+c. Clean accuracy on a larger i.i.d. road-sign test set
+d. A certified $\ell_2$ radius from randomized smoothing
+
+::: {.answer}
+A physical attack must survive distance, angle, lighting, and motion, so evaluation runs through the full sensor loop. A larger PGD budget on saved images still never tests real captures.
+
+*Learning Objective*: Evaluate what evidence a physical-attack robustness claim requires.
+:::
+:::
+
+::: {.quiz type="short"}
+A team spends its robustness budget on adversarial training and certified radii but never replays golden requests across pipeline versions. Which failure class stays untested?
+
+::: {.answer}
+Ordinary pipeline faults, such as a changed preprocessing default. Model hardening resists crafted inputs, while a replay comparing preprocessed tensors catches intact data transformed wrongly. Check that you named pipeline faults, not another attack.
+
+*Learning Objective*: Analyze which failure class a model-only robustness budget leaves untested.
+:::
+:::
+
 ## Summary {#sec-robust-ai-summary-a274}
 
 Robust AI makes prediction quality an explicit engineering obligation alongside uptime and latency. A credit service can return every score on time even when a preprocessing fault has silently rescaled applicants' incomes, so health signals alone cannot show that its answers remain valid. Fleet scale compounds that blindness rather than diluting it. Every replica inherits the model's weaknesses, and aggregate accuracy can hide a serious failure on one population slice. During training, gradient synchronization can spread a corrupted update to every worker, and across enough devices even rare hardware faults become routine. A restored checkpoint or a successful retry shows only that the service answers, so fleet recovery mechanisms must be paired with behavioral acceptance tests.
@@ -2361,6 +2831,3 @@ Even when a fleet is secure and robust, it can still be bounded by the electrica
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
-
-::: { .quiz-end }
-:::

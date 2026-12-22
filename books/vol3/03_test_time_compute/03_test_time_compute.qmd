@@ -495,9 +495,14 @@ class CoverageVsSelection:
     def _at(rows, model, dataset, k, field):
         return next(r[field] for r in rows if r["model"] == model and r["dataset"] == dataset and r["k"] == k)
 
+    k_min = min(r["k"] for r in _maj_rows if r["dataset"] == "MATH")
+    start_small = _at(_maj_rows, _small_model, _dataset, k_min, "coverage")
+    start_large = _at(_maj_rows, _large_model, _dataset, k_min, "coverage")
+    cov_large = _at(_maj_rows, _large_model, _dataset, k_max, "coverage")
     cov_small = _at(_maj_rows, _small_model, _dataset, k_max, "coverage")
     vote_small = _at(_maj_rows, _small_model, _dataset, k_max, "majority_vote_accuracy")
     vote_large = _at(_maj_rows, _large_model, _dataset, k_max, "majority_vote_accuracy")
+    vote_plateau = round(100 * vote_large, -1)
     _gains = (
         lambda fn=_at, mr=_maj_rows, ds=_dataset, km=k_max, kk=k_knee, sm=_small_model, lm=_large_model: [
             fn(mr, m, ds, km, "majority_vote_accuracy") - fn(mr, m, ds, kk, "majority_vote_accuracy") for m in (sm, lm)
@@ -509,12 +514,11 @@ class CoverageVsSelection:
     repair_k_cov = _at(_cov_rows, _repair_system, _repair_dataset, repair_k, "coverage")
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(100 * cov_small) == round(100 * cov_large), "Both coverage curves end at the same rounded percentage")
+    check(abs(100 * vote_large - vote_plateau) < 1, "Large-model voting ends within a point of the stated plateau")
     check(cov_small > 0.95 and vote_small < 0.5 and vote_large < 0.65, "Prose contrasts near-complete coverage with sub-60% voting")
     check(vote_gain_after_knee < 0.01 < 0.05 < cov_gain_after_knee, "Prose says voting stalls after 256 samples while coverage keeps rising")
     check(repair_k_cov > 3 * repair_1, "Prose says repository-repair coverage more than triples")
-    check(abs(100 * _at(_maj_rows, _small_model, _dataset, 1, "coverage") - 27) <= 1, "Prose: 8B coverage near 27% at k=1")
-    check(abs(100 * cov_small - 98) <= 1, "Prose: 8B coverage near 98% at k=10000")
-    check(abs(100 * vote_small - 43) <= 1, "Prose: 8B vote ends near 43%")
     check(
         all(
             a[1] < b[1]
@@ -531,9 +535,6 @@ class CoverageVsSelection:
         < 0.01,
         "Prose: 8B vote never gains a point past the knee",
     )
-    check(abs(100 * _at(_maj_rows, _large_model, _dataset, 1, "coverage") - 48) <= 1, "Prose: 70B coverage near 48% at k=1")
-    check(abs(100 * _at(_maj_rows, _large_model, _dataset, 10000, "coverage") - 98) <= 1, "Prose: 70B coverage near 98% at k=10000")
-    check(abs(100 * vote_large - 60) <= 1, "Prose: 70B vote ends near 60%")
     check(
         all(
             a[1] < b[1]
@@ -550,15 +551,24 @@ class CoverageVsSelection:
         < 0.01,
         "Prose: 70B vote never gains a point past the knee",
     )
-    check(abs(100 * repair_1 - 16) <= 1, "Prose: repair starts near 16%")
-    check(round(100 * repair_k_cov) == 56, "Prose: repair ends at 56%")
-    check(max(r["k"] for r in _cov_rows if r["dataset"] == "SWE-bench Lite (all 300)") == repair_k == 250, "Prose: repair stops at k=250")
+    check(
+        max(r["k"] for r in _cov_rows if r["dataset"] == "SWE-bench Lite (all 300)") == repair_k,
+        "Repair coverage ends at the last recorded sample size",
+    )
     check(
         max(r["k"] for r in _maj_rows if r["dataset"] == "MATH" and r["model"] in ("Llama-3-8B-Instruct", "Llama-3-70B-Instruct")) == k_max == 10_000,
         "Prose: math chart ends at ten thousand samples",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    k_min_str = fmt_int(k_min)
+    start_small_value_str = fmt_int(round(100 * start_small))
+    start_large_value_str = fmt_int(round(100 * start_large))
+    cov_small_value_str = fmt_int(round(100 * cov_small))
+    vote_small_value_str = fmt_int(round(100 * vote_small))
+    vote_plateau_str = fmt_int(vote_plateau)
+    repair_start_value_str = fmt_int(round(100 * repair_1))
+    repair_end_value_str = fmt_int(round(100 * repair_k_cov))
     k_max_str, k_knee_str, repair_k_str = fmt_int(k_max), fmt_int(k_knee), fmt_int(repair_k)
     cov_small_pct_str = fmt_percent(round(cov_small, 2), precision=0, style="prose")
     vote_small_pct_str = fmt_percent(round(vote_small, 2), precision=0, style="prose")
@@ -568,7 +578,7 @@ class CoverageVsSelection:
     repair_cov_pct_str = fmt_percent(round(repair_k_cov, 2), precision=0, style="prose")
 ```
 
-::: {#fig-vol3-coverage-vs-selection fig-env="figure" fig-pos="htb" fig-cap="**Availability Outruns Selection**: Coverage (solid), the share of problems whose pool holds a correct candidate, and majority-vote accuracy (dashed) on competition mathematics for two model sizes, against pool size on a logarithmic axis; the dotted line is coverage for a repository-repair agent whose candidates are checked by tests. Coverage keeps climbing for four orders of magnitude while voting flattens after a few hundred samples, so larger pools contain correct answers for more problems without a comparable gain in selected-output accuracy. Recomputed from the per-sample labels released by @brown2024monkeys." fig-alt="Line chart of percent of problems from 0 to 100 against samples per problem from 1 to 10,000 on a logarithmic axis. Two solid lines, blue and violet, rise from about 27 and 48 percent to about 98 percent. Two dashed lines in the same colors rise briefly and flatten near 43 and 60 percent. A dotted green line rises from about 16 percent to 56 percent at 250 samples and stops."}
+::: {#fig-vol3-coverage-vs-selection fig-env="figure" fig-pos="htb" fig-cap="**Availability Outruns Selection**: Coverage (solid), the share of problems whose pool holds a correct candidate, and majority-vote accuracy (dashed) on competition mathematics for two model sizes, against pool size on a logarithmic axis; the dotted line is coverage for a repository-repair agent whose candidates are checked by tests. Coverage keeps climbing for four orders of magnitude while voting flattens after a few hundred samples, so larger pools contain correct answers for more problems without a comparable gain in selected-output accuracy. Recomputed from the per-sample labels released by @brown2024monkeys." fig-alt="Line chart of percent of problems from 0 to 100 against samples per problem from `{python} CoverageVsSelection.k_min_str` to `{python} CoverageVsSelection.k_max_str` on a logarithmic axis. Two solid lines, blue and violet, rise from about `{python} CoverageVsSelection.start_small_value_str` and `{python} CoverageVsSelection.start_large_value_str` percent to about `{python} CoverageVsSelection.cov_small_value_str` percent. Two dashed lines in the same colors rise briefly and flatten near `{python} CoverageVsSelection.vote_small_value_str` and `{python} CoverageVsSelection.vote_plateau_str` percent. A dotted green line rises from about `{python} CoverageVsSelection.repair_start_value_str` percent to `{python} CoverageVsSelection.repair_end_value_str` percent at `{python} CoverageVsSelection.repair_k_str` samples and stops."}
 
 ```{python}
 #| echo: false
@@ -627,14 +637,6 @@ At `{python} CoverageVsSelection.k_max_str` samples, the smaller model's pools h
 ↪ The distinction between pass@$\IndependentAttemptCount$ over a candidate pool and consistency over repeated system runs is developed in @sec-vol3-evaluation-pass-k.
 :::
 
-::: {.column-margin}
-![](images/svg/vol3_ttc_margin_pass_at_n.svg){width="100%" fig-alt="Four horizontal green bars for candidate pools, from top: 8, 4, 2, and 1 candidates, labeled 94, 76, 51, and 30 percent."}
-
-*Each doubling squares the chance that all candidates fail, so the bars approach certainty.*
-:::
-
-Breadth has a price that pass@$\IndependentAttemptCount$ makes easy to compute. In **best-of-$\CandidatePoolSize$ sampling**\index{Best-of-N sampling!definition}, the runtime generates $\CandidatePoolSize$ candidates for one decision and returns one that its selector admits. The pool is the same object pass@$\IndependentAttemptCount$ describes, so its availability is pass@$\IndependentAttemptCount$ with $\IndependentAttemptCount = \CandidatePoolSize$, written pass@$\CandidatePoolSize$ from here on. Even in the best case for selection, where the verifier is the acceptance check itself, generating all $\CandidatePoolSize$ candidates in parallel spends more work per accepted repair than generating candidates one at a time and stopping at the first pass (napkin math \ref{nbk-03-best-of-n-pool-price}).
-
 ```{python}
 #| echo: false
 #| label: calc-vol3-best-of-n-price
@@ -678,14 +680,18 @@ class BestOfN:
     check(cost_ratio > 2, "Parallel pool costs over twice as much per success")
     check(abs(p_mix - p) < 1e-12, "Mixed workload has the same average rate")
     check(true_mix < naive_mix - 0.3, "Averaging p overstates mixed-workload pass@N")
-    check(pools == (1, 2, 4, 8), "Prose: four plotted pools double from one to eight")
-    check(tuple(round(100 * p_i) for p_i in reversed(pass_at)) == (94, 76, 51, 30), "Prose: rounded bar labels match the four probabilities")
+    check(pools == (1, 2, 4, 8), "vol3_ttc_margin_pass_at_n.svg draws pools doubling from one to eight")
+    check(
+        tuple(round(100 * p_i) for p_i in reversed(pass_at)) == (94, 76, 51, 30), "vol3_ttc_margin_pass_at_n.svg draws the rounded pass probabilities"
+    )
     check(p_hard == 0, "Prose: hard tasks cannot pass")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     p_pct_str = fmt_percent(p, precision=0, style="prose")
     n_max_str = fmt_int(n_max)
     pools_str = MarkdownStr(", ".join(str(n) for n in pools[:-1]) + ", and " + str(pools[-1]))
+    descending_pools_str = MarkdownStr(", ".join(map(str, pools[:0:-1])) + ", and " + str(pools[0]))
+    pass_max_value_str = fmt_int(round(100 * pass_max))
     pass_1_str = fmt_int(round(100 * pass_at[0]))
     pass_2_str = fmt_int(round(100 * pass_at[1]))
     pass_4_str = fmt_int(round(100 * pass_at[2]))
@@ -699,6 +705,14 @@ class BestOfN:
     naive_mix_pct_str = fmt_percent(naive_mix, precision=1, style="prose")
     true_mix_pct_str = fmt_percent(true_mix, precision=1, style="prose")
 ```
+
+::: {.column-margin}
+![](images/svg/vol3_ttc_margin_pass_at_n.svg){width="100%" fig-alt="Four horizontal green bars for candidate pools, from top: `{python} BestOfN.descending_pools_str` candidates, labeled `{python} BestOfN.pass_max_value_str`, `{python} BestOfN.pass_4_str`, `{python} BestOfN.pass_2_str`, and `{python} BestOfN.pass_1_str` percent."}
+
+*Each doubling squares the chance that all candidates fail, so the bars approach certainty.*
+:::
+
+Breadth has a price that pass@$\IndependentAttemptCount$ makes easy to compute. In **best-of-$\CandidatePoolSize$ sampling**\index{Best-of-N sampling!definition}, the runtime generates $\CandidatePoolSize$ candidates for one decision and returns one that its selector admits. The pool is the same object pass@$\IndependentAttemptCount$ describes, so its availability is pass@$\IndependentAttemptCount$ with $\IndependentAttemptCount = \CandidatePoolSize$, written pass@$\CandidatePoolSize$ from here on. Even in the best case for selection, where the verifier is the acceptance check itself, generating all $\CandidatePoolSize$ candidates in parallel spends more work per accepted repair than generating candidates one at a time and stopping at the first pass (napkin math \ref{nbk-03-best-of-n-pool-price}).
 
 ::: {#nbk-03-best-of-n-pool-price .callout-notebook title="The price of a larger pool"}
 
@@ -857,6 +871,7 @@ class CheckYield:
     loss_to_bill = result.loss_to_bill
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(100 * p) == 5 and round(100 * precision) == 70, "vol3_ttc_margin_precision_base_rate.svg draws the valid rate and precision")
     check((p, eps_fa, eps_fr) == (0.05, 0.02, 0.10), "Prose: valid, false acceptance and false rejection rates are 5, 2 and 10 percent")
     check(
         math.isclose(defect_given_selection, 0.296875) and defect_given_selection < 1 / 3, "Prose: nearly a third of passing candidates are defective"
@@ -928,6 +943,8 @@ class CheckYield:
     valid_passes_str = fmt(expected_valid_passes, precision=2)
     invalid_passes_str = fmt(expected_invalid_passes, precision=3)
     passes_str = fmt(expected_passes, precision=3)
+    valid_rate_value_str = fmt_int(round(100 * p))
+    precision_value_str = fmt_int(round(100 * precision))
     precision_pct_str = fmt_percent(precision, precision=2, style="prose")
     defect_pct_str = fmt_percent(defect_given_selection, precision=2, style="prose")
     coverage_pct_str = fmt_percent(any_selection, precision=2, style="prose")
@@ -952,7 +969,7 @@ $$
 $$ {#eq-vol3-verifier-precision}
 
 ::: {.column-margin}
-![](images/svg/vol3_ttc_margin_precision_base_rate.svg){width="100%" fig-alt="A dark curve of the valid share among passing candidates plotted against the valid-candidate rate. It rises steeply at low rates and flattens near the top. The low-rate region is shaded red, and a red dot is labeled 5 percent valid, 70 percent of passes."}
+![](images/svg/vol3_ttc_margin_precision_base_rate.svg){width="100%" fig-alt="A dark curve of the valid share among passing candidates plotted against the valid-candidate rate. It rises steeply at low rates and flattens near the top. The low-rate region is shaded red, and a red dot is labeled `{python} CheckYield.valid_rate_value_str` percent valid, `{python} CheckYield.precision_value_str` percent of passes."}
 
 *At a low valid rate, even a strict check passes many invalid candidates.*
 :::
@@ -1282,6 +1299,8 @@ class PrunedTree:
     unpruned_leaves = result.unpruned_leaves
     pruned_leaves = result.pruned_leaves
     generated_saving = result.node_saving
+    flat_share = 1 - p_prune
+    flat_nodes = unpruned_generated * flat_share
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(wide_leaves > 1_000_000, "Unpruned illustration exceeds a million leaves")
@@ -1290,15 +1309,18 @@ class PrunedTree:
     check(pruned_generated < unpruned_generated, "Pruning reduces generated nodes")
     check(generated_saving > p_prune, "Node saving exceeds the per-child rejection rate")
     check(depth == 3, "Prose: worked tree spans three steps")
-    check(unpruned_generated == 155, "Prose: full tree generates 155 nodes")
-    check(round(100 * p_prune) == 68, "Prose: reference cut rounds to 68%")
-    check(round(pruned_generated, 1) == 25.8, "Prose: pruned count rounds to 25.8")
+    check(abs(flat_share - 1 / 3) < 0.04, "Flat cut retains about one third of the nodes")
+    check(abs(pruned_generated / flat_nodes - 0.5) < 0.05, "Pruned bar is about half the flat reference")
+    check(unpruned_generated == 155, "vol3_ttc_margin_pruned_nodes.svg draws 155 nodes")
+    check(round(100 * p_prune) == 68, "vol3_ttc_margin_pruned_nodes.svg draws a flat cut rounding to 68%")
+    check(round(pruned_generated, 1) == 25.8, "vol3_ttc_margin_pruned_nodes.svg draws a pruned count rounding to 25.8")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     wide_b_str = fmt_int(wide_b)
     wide_depth_str = fmt_int(wide_depth)
     wide_leaves_str = fmt_int(wide_leaves)
     b_str = fmt_int(b)
+    prune_value_str = fmt_int(round(100 * p_prune))
     p_prune_pct_str = fmt_percent(p_prune, precision=0, style="prose")
     depth_str = fmt_int(depth)
     b_eff_str = fmt(b_eff, precision=1)
@@ -1323,7 +1345,7 @@ Under @eq-vol3-effective-branching, the expected frontier width at depth $\Searc
 Suppose each node proposes `{python} PrunedTree.b_str` extensions, the step check rejects `{python} PrunedTree.p_prune_pct_str` of them, and the search runs to depth `{python} PrunedTree.depth_str`. The effective branching factor is `{python} PrunedTree.b_eff_str`. Because the `{python} PrunedTree.p_prune_pct_str` rejection rate sits below the critical rate of `{python} PrunedTree.critical_prune_pct_str` for $\SearchBranchingFactor =$ `{python} PrunedTree.b_str`, the tree remains supercritical ($\EffectiveBranchingFactor > 1$). Even so, an unpruned tree across three steps generates `{python} PrunedTree.unpruned_generated_str` nodes and ends with `{python} PrunedTree.unpruned_leaves_str` leaves. The pruned tree generates an expected `{python} PrunedTree.pruned_generated_str` nodes and ends with `{python} PrunedTree.pruned_leaves_str` leaves, cutting node generations by `{python} PrunedTree.generated_saving_pct_str`. The total saving beats the `{python} PrunedTree.p_prune_pct_str` single-step rejection rate because rejecting a parent also removes the entire subtree beneath it. With equal-sized steps, generated tokens drop by the same fraction, though each rejected node still pays for its own generation and step check.
 
 ::: {.column-margin}
-![](images/svg/vol3_ttc_margin_pruned_nodes.svg){width="100%" fig-alt="Three horizontal orange bars of nodes generated. Unpruned: 155. A dashed, lightly filled reference bar for a flat 68 percent cut is about one third as long. Pruned: 25.8, about half the length of the reference bar."}
+![](images/svg/vol3_ttc_margin_pruned_nodes.svg){width="100%" fig-alt="Three horizontal orange bars of nodes generated. Unpruned: `{python} PrunedTree.unpruned_generated_str`. A dashed, lightly filled reference bar for a flat `{python} PrunedTree.prune_value_str` percent cut is about one third as long. Pruned: `{python} PrunedTree.pruned_generated_str`, about half the length of the reference bar."}
 
 *Each rejected child also removes the subtree it would have grown.*
 :::

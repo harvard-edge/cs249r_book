@@ -330,6 +330,14 @@ def test_disambiguated_state_and_interconnect_constants():
     assert NVLINK3_BANDWIDTH_BIDIRECTIONAL.to(GB / second).magnitude == 600.0
     assert NVLINK5_BANDWIDTH_UNIDIRECTIONAL.to(GB / second).magnitude == 900.0
     assert NVLINK5_BANDWIDTH_BIDIRECTIONAL.to(GB / second).magnitude == 1800.0
+    # Kept for outside users; they must not drift from the devices.
+    for device, one_way, both_ways in (
+        (Hardware.Cloud.A100, NVLINK3_BANDWIDTH_UNIDIRECTIONAL, NVLINK3_BANDWIDTH_BIDIRECTIONAL),
+        (Hardware.Cloud.H100, NVLINK4_BANDWIDTH_UNIDIRECTIONAL, NVLINK4_BANDWIDTH_BIDIRECTIONAL),
+        (Hardware.Cloud.B200, NVLINK5_BANDWIDTH_UNIDIRECTIONAL, NVLINK5_BANDWIDTH_BIDIRECTIONAL),
+    ):
+        assert device.nvlink.bandwidth_per_direction == one_way
+        assert device.nvlink.bandwidth == both_ways
 
     # Accelerators precision FLOPs (dense vs sparse)
     a100 = Hardware.Cloud.A100

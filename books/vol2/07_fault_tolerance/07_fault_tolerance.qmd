@@ -1,6 +1,5 @@
 ---
 number-offset: [6]
-quiz: fault_tolerance_quizzes.json
 concepts: fault_tolerance_concepts.yml
 engine: jupyter
 notation-local: [\BaseTrainingComputeCost, \ByzantineClientCount, \CheckpointExtraPauseTime, \CheckpointOverheadFraction, \ComponentHazardRate, \DegradedStepTime, \FailureEventCost, \FaultToleranceCost, \FaultToleranceInvestment, \FirstRankComputeTime, \GpuAvailability, \GpuFailureRate, \HammingDataBitCount, \HealthyStepTime, \HeartbeatInterval, \HourlyComponentFailureRate, \KrumClientCount, \LastRankComputeTime, \NetworkDelayStandardDeviation, \PcieLinkFailureRate, \PerGpuNetworkFailureRate, \PerGpuPowerFailureRate, \PerGpuTotalFailureRate, \RecoveryWarmupTime, \RedundantComponentCount, \SecondRankComputeTime, \SlowdownPersistenceUpdateCount, \StragglerStepTime, \SystemFailureRate, \TimeoutSafetyMultiplier, \TotalTrainingRunCost, \TrainingFailureCount]
@@ -109,9 +108,12 @@ class FleetReliabilityRates:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpu_mttf_h = float(Systems.Reliability.Gpu.mttf_hours)
     fleet_gpus = Systems.Clusters.Training_10K.total_accelerators
+    single_gpu = 1  # scenario assumption: ladder baseline
+    ladder_gpus = Scenarios.GpuFailureLadder.sizes[3]
     failed_gpus = 1  # scenario assumption: one failed AllReduce participant
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    ladder_hours = gpu_mttf_h / ladder_gpus
     lambda_gpu = 1 / gpu_mttf_h  # per-GPU failure rate (per hour)
     waiting_gpus = fleet_gpus - failed_gpus
     gpu_fit = BILLION / gpu_mttf_h  # failures per 10^9 device-hours
@@ -123,11 +125,14 @@ class FleetReliabilityRates:
     check(abs(gpu_fit * gpu_mttf_h - BILLION) < 1, "FIT definition: FIT x MTTF must equal 10^9")
     check(abs(hours_between * fleet_rate_per_h - 1) < 1e-9, "interval must be reciprocal of fleet rate")
     check(0 < fleet_rate_per_h < fleet_gpus, "fleet failure rate must be positive and below the GPU count")
-    check(gpu_mttf_h == 50_000, "Prose: ladder single GPU hours")
-    check(fleet_gpus == 10_000, "Prose: ladder fleet size")
+    check(gpu_mttf_h == 50_000, "fault_tolerance_mtbf_ladder.svg draws 50K h for one GPU")
+    check(single_gpu == 1 and ladder_gpus == 1_000 and fleet_gpus == 10_000, "fault_tolerance_mtbf_ladder.svg draws 1, 1K and 10K GPUs")
     check(failed_gpus == 1 and waiting_gpus == 9_999, "Prose: one failed GPU leaves 9,999 waiting")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    single_gpu_str = fmt_count(single_gpu, label="GPU")
+    ladder_gpus_str = fmt_count(ladder_gpus, label="GPU")
+    ladder_hours_str = fmt_time(ladder_hours, "hour", precision=0, style="word")
     _fleet_tex = fmt(fleet_gpus, precision=0).replace(",", "{,}")
     _mttf_tex = fmt(gpu_mttf_h, precision=0).replace(",", "{,}")
     _fit_tex = fmt(gpu_fit, precision=0).replace(",", "{,}")
@@ -235,9 +240,24 @@ Because failures cannot be eliminated at this scale, fault-tolerant systems veri
 ```{=latex}
 \vspace*{6mm}
 ```
-![](images/svg/fault_tolerance_mtbf_ladder.svg){width="100%" fig-alt="Time ladder showing system mean time between failures collapsing as fleet size grows: 1 GPU at 50,000 hours, 1,000 GPUs at 50 hours, 10,000 GPUs at 5 hours."}
+![](images/svg/fault_tolerance_mtbf_ladder.svg){width="100%" fig-alt="Time ladder showing system mean time between failures collapsing as fleet size grows: `{python} FleetReliabilityRates.single_gpu_str` at `{python} FleetReliabilityRates.gpu_mttf_str`, `{python} FleetReliabilityRates.ladder_gpus_str` at `{python} FleetReliabilityRates.ladder_hours_str`, `{python} FleetReliabilityRates.fleet_gpus_str` at `{python} FleetReliabilityRates.hours_between_str`."}
 
 *Fleet mean time between failures (MTBF) collapses from `{python} FleetReliabilityRates.gpu_mttf_sym_str` to `{python} FleetReliabilityRates.hours_between_sym_str` as GPUs multiply.*
+:::
+
+::: {.quiz type="mcq" answer="A"}
+In a `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU synchronous training job, one GPU hangs. Why does the whole job stop making progress?
+
+a. Each collective waits for every rank in its process group
+b. Every other worker must recompute the hung GPU's gradients
+c. The remaining ranks must repeat their backward passes
+d. Gradient traffic crosses the fabric's bisection on every step
+
+::: {.answer}
+A synchronous collective cannot complete until every rank contributes, so one stalled device idles all its peers. Nobody recomputes or repeats work; its peers simply wait at the collective.
+
+*Learning Objective*: Explain why one stalled device halts a synchronous training group.
+:::
 :::
 
 ## The Mathematics of Inevitable Failure {#sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef}
@@ -606,14 +626,20 @@ class ClusterMtbfScaling:
         failures_per_day.append(scn.failures_per_day[_n])
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(cluster_mtbf_h[3] - 50.0) < 1e-9 and abs(cluster_mtbf_h[5] - 5.0) < 1e-9, "1,000-GPU MTBF must be 50h and 10,000-GPU MTBF must be 5h")
+    check(abs(cluster_mtbf_h[3] - 50.0) < 1e-9 and abs(cluster_mtbf_h[5] - 5.0) < 1e-9, "fault_tolerance_mtbf_ladder.svg draws 50 h and 5 h")
     check(abs(failures_per_day[5] - 4.8) < 0.01, "10,000-GPU failure rate must be 4.8 failures/day")
     check(sizes[0] == 8, "Prose: first row is the eight-GPU job")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpu_mttf_hrs_str = fmt_time(round(gpu_mttf_h) * hour, hour, precision=0, commas=True, style="word")
     n0_word_str = fmt_word(sizes[0])
-    n0_str, n1_str, n2_str, n3_str, n4_str, n5_str, n6_str = [fmt_int(_n) for _n in sizes]
+    n0_str = fmt_int(sizes[0])
+    n1_str = fmt_int(sizes[1])
+    n2_str = fmt_int(sizes[2])
+    n3_str = fmt_int(sizes[3])
+    n4_str = fmt_int(sizes[4])
+    n5_str = fmt_int(sizes[5])
+    n6_str = fmt_int(sizes[6])
     mtbf0_str, mtbf1_str, mtbf2_str, mtbf3_str, mtbf4_str, mtbf5_str, mtbf6_str = [_mtbf_cell(_v) for _v in cluster_mtbf_h]
     fpd0_str, fpd1_str, fpd2_str, fpd3_str, fpd4_str, fpd5_str, fpd6_str = [_fpd_cell(_v) for _v in failures_per_day]
 ```
@@ -663,14 +689,13 @@ class PublishedFailureRates:
         abs(16384.0 - llama_gpus) < 1, "Kokolis projection and Llama 3 run must share a job size"
     )  # Kokolis et al. (2025), Revisiting Reliability in Large-Scale Machin...
     check(1.5 < kokolis_16k_mttf_h < 2.0 and 2.5 < llama_mttf_h < 3.5, "prose brackets the cadence at 'roughly two to three hours'")
-    check(round(kokolis_16k_mttf_h, 1) == 1.8, "Prose: Kokolis band starts at 1.8 hours")
-    check(round(llama_mttf_h, 1) == 3.1, "Prose: Llama band ends at 3.1 hours")
-    check(llama_mttf_h >= 50_000 / llama_gpus, "Prose: Llama measurement not below the stated 50000 h per N curve")
-    check(abs(llama_mttf_h * llama_gpus / 50_000 - 1) < 0.10, "Prose: close to plotted line within ten percent")
+    check(llama_mttf_h >= FleetReliabilityRates.gpu_mttf_h / llama_gpus, "Prose: Llama measurement not below the theoretical curve")
+    check(abs(llama_mttf_h * llama_gpus / FleetReliabilityRates.gpu_mttf_h - 1) < 0.10, "Prose: close to plotted line within ten percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kokolis_16k_mttf_attr_str = fmt_time(kokolis_16k_mttf_h, "hour", precision=1, style="word", attributive=True)
     llama_mttf_attr_str = fmt_time(llama_mttf_h, "hour", precision=1, style="word", attributive=True)
+    kokolis_hours_str = fmt(kokolis_16k_mttf_h, precision=1)
     llama_mttf_str = fmt_time(llama_mttf_h, "hour", precision=1, style="word")
     llama_gpus_str = fmt(llama_gpus, precision=0)
     llama_interruptions_str = fmt(llama_interruptions, precision=0)
@@ -681,7 +706,7 @@ Production measurements confirm the $1/\AcceleratorCount$ trend of @tbl-cluster-
 
 Together, the measured Llama run and Kokolis projection put `{python} PublishedFailureRates.llama_gpus_str`-GPU training on a failure cadence of roughly two to three hours, bracketed by the `{python} PublishedFailureRates.kokolis_16k_mttf_attr_str` projection and the `{python} PublishedFailureRates.llama_mttf_attr_str` measurement. This evidence turns the idealized $1/\AcceleratorCount$ relation into an engineering constraint that determines checkpoint frequency, recovery architecture, and infrastructure investment.
 
-::: {#fig-published-failure-rates fig-env="figure" fig-pos="htb" fig-cap="**Published Failure Rates from Production Clusters**: Measured MTTF values and fitted projections from Meta's RSC clusters [@kokolis2025] plotted with Llama 3 training measurements [@dubey2024llama] against the theoretical $1/\AcceleratorCount$ curve. At 16,384 GPUs, the Kokolis projection and the Llama 3 empirical measurement bracket a failure cadence of roughly two to three hours (the `{python} PublishedFailureRates.kokolis_16k_mttf_attr_str` projection and the `{python} PublishedFailureRates.llama_mttf_attr_str` measurement), confirming that fault tolerance is a mathematical necessity, not an edge case. Data sources: Kokolis et al., arXiv:2410.21680; Meta, arXiv:2407.21783." fig-alt="Log-log scatter plot of mean time to failure in hours versus GPU count with a dashed theoretical 50,000 hours over N line. Filled blue dots mark measured Meta RSC values at 8 and 1,024 GPUs, hollow blue dots mark projections at 16,384 and 131K GPUs, and a dark diamond marks the Llama 3 measurement of 3.1 hours. A short light red band at 16,384 GPUs spans 1.8 to 3.1 hours, labeled failure every 2 to 3 h. Dotted gray reference lines mark 1 day, 1 week, and 3 months."}
+::: {#fig-published-failure-rates fig-env="figure" fig-pos="htb" fig-cap="**Published Failure Rates from Production Clusters**: Measured MTTF values and fitted projections from Meta's RSC clusters [@kokolis2025] plotted with Llama 3 training measurements [@dubey2024llama] against the theoretical $1/\AcceleratorCount$ curve. At `{python} PublishedFailureRates.llama_gpus_str` GPUs, the Kokolis projection and the Llama 3 empirical measurement bracket a failure cadence of roughly two to three hours (the `{python} PublishedFailureRates.kokolis_16k_mttf_attr_str` projection and the `{python} PublishedFailureRates.llama_mttf_attr_str` measurement), confirming that fault tolerance is a mathematical necessity, not an edge case. Data sources: Kokolis et al., arXiv:2410.21680; Meta, arXiv:2407.21783." fig-alt="Log-log scatter plot of mean time to failure in hours versus GPU count with a dashed theoretical `{python} FleetReliabilityRates.gpu_mttf_str` over N line. Filled blue dots mark measured Meta RSC values at 8 and 1,024 GPUs, hollow blue dots mark projections at `{python} PublishedFailureRates.llama_gpus_str` and 131K GPUs, and a dark diamond marks the Llama 3 measurement of `{python} PublishedFailureRates.llama_mttf_str`. A short light red band at `{python} PublishedFailureRates.llama_gpus_str` GPUs spans `{python} PublishedFailureRates.kokolis_hours_str` to `{python} PublishedFailureRates.llama_mttf_str`, labeled failure every 2 to 3 h. Dotted gray reference lines mark 1 day, 1 week, and 3 months."}
 
 ```{python}
 #| echo: false
@@ -856,6 +881,56 @@ plt.close()
 :::
 
 The additive failure-rate model and the fleet measurements in @fig-published-failure-rates establish how often interruptions arrive as clusters grow. Arrival rate alone, however, does not determine how a fleet responds, because recovery depends on the nature of the fault rather than its frequency.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE MATHEMATICS OF INEVITABLE FAILURE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Mathematics of Inevitable Failure".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_word
+
+class SelfCheckReliabilityMathematicsInevitable:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    cascade = FailureCascadeExample
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(cascade.psu_mttf > FleetReliabilityRates.gpu_mttf_h, "Supply MTTF exceeds GPU MTTF")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    supplies_word_str = fmt_word(cascade.psus_per_node)
+    redundant_word_str = fmt_word(cascade.psu_redundancy)
+    ladder_hours_str = fmt_int(round(ClusterMtbfScaling.cluster_mtbf_h[3]))
+```
+
+::: {.quiz type="fill"}
+Under the GPU-only model, each GPU has a `{python} FleetReliabilityRates.gpu_mttf_attr_str` MTTF. A `{python} ClusterMtbfScaling.n3_str`-GPU synchronous job has a system MTBF of about ____ hours.
+
+::: {.answer}
+`{python} SelfCheckReliabilityMathematicsInevitable.ladder_hours_str`\. System MTBF is component MTTF divided by the number of required components: `{python} FleetReliabilityRates.gpu_mttf_sym_str` / `{python} ClusterMtbfScaling.n3_str` = `{python} SelfCheckReliabilityMathematicsInevitable.ladder_hours_str` h.
+
+*Learning Objective*: Calculate GPU-only system MTBF from component MTTF and count.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+In the `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cascade, each node's `{python} SelfCheckReliabilityMathematicsInevitable.supplies_word_str` power supplies run in `{python} FailureCascadeExample.psus_required_str`+`{python} FailureCascadeExample.psu_redundancy_str` redundancy. Why do the supplies add nothing to the per-GPU failure rate?
+
+a. The `{python} SelfCheckReliabilityMathematicsInevitable.supplies_word_str` supplies share the node's electrical load
+b. No single supply failure can stop the node
+c. Shared node rates are divided across the node's `{python} FailureCascadeExample.gpus_per_node_word_str` GPUs
+d. Supply MTTF exceeds the GPU's `{python} FleetReliabilityRates.gpu_mttf_attr_str` MTTF
+
+::: {.answer}
+Only components whose single failure stops the node enter the series sum, and the `{python} FailureCascadeExample.psus_required_str`+`{python} FailureCascadeExample.psu_redundancy_str` set tolerates any `{python} SelfCheckReliabilityMathematicsInevitable.redundant_word_str` lost supplies. Dividing a shared rate across `{python} FailureCascadeExample.gpus_per_node_word_str` GPUs shrinks the per-GPU term but never makes it zero.
+
+*Learning Objective*: Explain why redundant components drop out of a series failure sum.
+:::
+:::
 
 ## Failure Taxonomy {#sec-fault-tolerance-reliability-reliability-failure-taxonomy-e78c}
 
@@ -1181,6 +1256,36 @@ Verify your understanding of correlated hazards and domain-aligned mitigation:
 
 :::
 
+::: {.quiz type="mcq" answer="D"}
+A worker runs at normal speed and sends every gradient on schedule, but its gradients are wrong. On the manifestation axis, what failure is this?
+
+a. Fail-stop
+b. Degraded (gray failure)
+c. Correlated
+d. Value-corrupting
+
+::: {.answer}
+A value-corrupting worker keeps participating while sending wrong results, so it passes every liveness check; Byzantine failure is the broader model of arbitrary behavior. A gray failure also passes liveness checks, but it shows up as slowness.
+
+*Learning Objective*: Classify a live worker that sends wrong values by manifestation.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Three serving replicas run in three different racks under one shared power feed. Which single fault does this placement survive?
+
+a. An outage of their shared power domain
+b. A bug in their shared driver version
+c. A top-of-rack switch failure
+d. A full data center region outage
+
+::: {.answer}
+A top-of-rack switch isolates only its own rack, so the other two replicas keep serving. A power-domain outage takes all three down, because redundancy protects only against hazards whose domains the replicas span independently.
+
+*Learning Objective*: Identify which fault a given replica placement survives.
+:::
+:::
+
 ## Hardware Faults at Fleet Scale {#sec-fault-tolerance-hardware-fault-taxonomy}
 
 A cosmic ray that flips one bit in a GPU's high-bandwidth memory and a solder joint that cracks under thermal cycling are physical events, but the recovery system never observes them directly. It observes symptoms: a gradient spike with no process crash, a rank that disappears from the collective, or a node that fails only after it heats under sustained load. The failure taxonomy of @sec-fault-tolerance-reliability-reliability-failure-taxonomy-e78c already classifies such events by persistence, manifestation, and scope. For hardware, persistence carries most of the operational weight because it decides whether the fleet should retry, quarantine, or replace a component, while manifestation decides whether the fleet notices the fault at all.
@@ -1230,7 +1335,7 @@ As components age, they enter the wear-out\index{Bathtub curve!wear-out} phase, 
 
 The practical implication for ML systems is that fleet-wide failure rates can depend on age distribution. Under the bathtub model, a new cohort passes through elevated early-life risk, a relatively stable period, and eventual wear-out. Screening, operating conditions, and replacement policy determine how much of that pattern appears in field data. Mixed-age fleets combine cohorts at different stages, so their aggregate hazard need not follow the curve of a single cohort.
 
-::: {#fig-bathtub-curve fig-env="figure" fig-pos="htb" fig-cap="**The Bathtub Curve**: Hardware failure rates $\ComponentHazardRate(\TimeInstant)$ vary over time. (1) Infant mortality: high failure rate initially due to manufacturing defects. (2) Useful life: constant, low failure rate where random failures dominate. (3) Wear-out: increasing failure rate as components age. Burn-in testing aims to filter out infant mortality failures before deployment." fig-alt="Line graph of failure rate versus component age from days to end of life, showing a bathtub shape across three shaded regions separated by dashed lines: (1) infant mortality in red with a falling rate from manufacturing defects screened by burn-in, (2) useful life in green with a constant rate whose flat floor is highlighted and labeled h equals 1 over MTTF, with MTTF about 50,000 hours, and (3) wear-out in red with a rising rate from electromigration and thermal fatigue."}
+::: {#fig-bathtub-curve fig-env="figure" fig-pos="htb" fig-cap="**The Bathtub Curve**: Hardware failure rates $\ComponentHazardRate(\TimeInstant)$ vary over time. (1) Infant mortality: high failure rate initially due to manufacturing defects. (2) Useful life: constant, low failure rate where random failures dominate. (3) Wear-out: increasing failure rate as components age. Burn-in testing aims to filter out infant mortality failures before deployment." fig-alt="Line graph of failure rate versus component age from days to end of life, showing a bathtub shape across three shaded regions separated by dashed lines: (1) infant mortality in red with a falling rate from manufacturing defects screened by burn-in, (2) useful life in green with a constant rate whose flat floor is highlighted and labeled h equals 1 over MTTF, with MTTF about `{python} FleetReliabilityRates.gpu_mttf_str`, and (3) wear-out in red with a rising rate from electromigration and thermal fatigue."}
 
 ```{python}
 #| echo: false
@@ -1344,6 +1449,21 @@ Verify your understanding of the transient, permanent, and intermittent fault ca
 - [ ] **Fault-error-failure chain**: trace a single bit flip through the fault, error, failure chain, identifying where error correction codes and checkpoint-restart each intervene.
 - [ ] **Silent corruption**: explain why silent corruption sits apart from the other fault manifestations even when its underlying fault is an ordinary transient bit flip.
 
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A node crashes a job, passes a reboot test, then fails again under the next job's sustained load. What should the fleet do?
+
+a. Drain it and readmit only after it passes stress screening
+b. Retry the failed step and keep the node in service
+c. Replace the component and restore from a pre-fault checkpoint
+d. Retire it as a wear-out failure at end of life
+
+::: {.answer}
+A fault that returns under a specific load is intermittent, so the node stays suspect until it passes stress tests under that load. Replacement fits a permanent fault that repeats on every retry, which this node did not do.
+
+*Learning Objective*: Choose the fleet response that matches an intermittent hardware fault.
+:::
 :::
 
 ## Check-and-Verify Defenses Against Silent Data Corruption {#sec-ft-sdc-verification}
@@ -1517,6 +1637,31 @@ Verify your understanding of Byzantine failures and SDC:
 
 :::
 
+::: {.quiz type="mcq" answer="A"}
+A rank computes a wrong local gradient, and AllReduce delivers it to every rank with no link error. Why does no transport check flag it?
+
+a. CRCs verify transmitted bytes, not the arithmetic that produced them
+b. AllReduce averaging dilutes one rank's error across all ranks
+c. ECC corrects the flipped bit before the gradient leaves memory
+d. Gradient clipping bounds the update a bad value can cause
+
+::: {.answer}
+Link CRCs and ECC protect stored and transmitted bits, so wrong values computed before transmission arrive intact and pass. Averaging does not remove the error; the corrupted contribution still enters every rank's reduced gradient.
+
+*Learning Objective*: Explain why transport checksums miss arithmetic corruption.
+:::
+:::
+
+::: {.quiz type="short"}
+Why do training fleets use a reactive hot spare with replay rather than dual modular redundancy against silent corruption?
+
+::: {.answer}
+Dual modular redundancy runs every computation twice, adding 100 percent compute. A hot spare costs one idle device per pool but catches only corruption that monitors and replay flag. Check that you named both overhead and coverage.
+
+*Learning Objective*: Compare hot-spare verification with dual modular redundancy.
+:::
+:::
+
 ## Software Faults {#sec-ft-software-faults}
 
 A team spends three months testing a large language model (LLM) against complex prompt-level failure cases, only to realize that its preprocessing script kept only the last 512 tokens of each input, silently discarding the system prompt on long requests. The example exposes an ordinary source of ML failure that algorithmic testing can miss. A logic error in a data loader or prompt assembler can preserve valid tensor shapes while changing the computation's meaning, allowing the pipeline to continue without a crash.
@@ -1547,6 +1692,21 @@ Several of these checks also test the recovery machinery itself before an incide
 : **Reliability Evidence and Recovery Decisions**: Tests earn operational value when each one establishes an invariant and authorizes a specific rejection, rollback, isolation, or restore decision. {#tbl-software-faults-summary-ft}
 
 These safeguards matter only when each check targets a concrete corruption path. A test that checks only whether the tokenizer runs is too weak; it must assert that system prompts, labels, masks, and sequence-length metadata survive preprocessing with the intended semantics. Integration replay then follows one recorded batch through loading, sharding, collation, and model input construction. Fault injection tests whether the detector fires before the protected commit and whether recovery stays within the named bounds on lost work and recovery time for the injected fault. Restore drills, stale-writer rejection, and corrupted-shard rejection therefore provide evidence that generic build success cannot supply, and @sec-ft-fault-injection-tools-frameworks exercises those claims directly once the recovery paths themselves have been built. Before building those paths, however, a fleet must decide how much protection each workload is worth.
+
+::: {.quiz type="mcq" answer="C"}
+A loss spike appears mid-run. Which reliability test shows whether it comes from the data and code or from the device?
+
+a. A boundary unit test of tokenizer limits
+b. A checkpoint restore drill against the committed manifest
+c. Deterministic replay of the batch on known-good hardware
+d. A dependency rollback to the last known-good runtime
+
+::: {.answer}
+Replaying the recorded batch on hardware known to be good shows whether the spike follows the input and code or the device. A boundary unit test can expose an input defect but cannot tell a software fault from a device fault.
+
+*Learning Objective*: Select the test that separates software defects from hardware faults.
+:::
+:::
 
 ## The Cost of Failure {#sec-fault-tolerance-reliability-reliability-economic-framework-fault-tolerance-investment-e032}
 
@@ -1643,6 +1803,47 @@ One investment worked through the criterion shows what it decides. Let $\FaultTo
 :::
 
 These three rules organize the rest of the chapter. Rules 1 and 2 govern long-running training jobs that must protect accumulated progress, rule 3 governs low-latency serving fleets that must protect live requests, and observability and fault injection verify that both recovery paths work under fire. Training resilience begins with the durable state that every restart or resize falls back on.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE COST OF FAILURE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Cost of Failure".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int
+
+class SelfCheckReliabilityEconomicFramework:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    cascade = FailureCascadeExample
+    ladder = ClusterMtbfScaling.scn
+    spare = HotSpareBreakeven
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    small_days = ladder.intervals[ladder.sizes[0]].to(day).magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(cascade.psu_mttf > FleetReliabilityRates.gpu_mttf_h, "Supply MTTF exceeds GPU MTTF")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    small_days_str = fmt_int(round(small_days))
+    spare_cost_str = fmt_int(round(spare.spare_cost_day))
+    minute_savings_str = fmt_int(round(spare.value_per_min_day, -2))
+    failures_daily_str = fmt(cascade.per_day, precision=1)
+```
+
+::: {.quiz type="short"}
+An idle hot-spare node costs about \$`{python} SelfCheckReliabilityEconomicFramework.spare_cost_str` per day. Why does it pay for itself beside the `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster but not beside an `{python} FleetReliabilityRates.node_gpus_str`-GPU job?
+
+::: {.answer}
+At `{python} SelfCheckReliabilityEconomicFramework.failures_daily_str` failures per day, each minute cut from every recovery saves about \$`{python} SelfCheckReliabilityEconomicFramework.minute_savings_str` daily, so about `{python} HotSpareBreakeven.breakeven_s_str` per recovery covers the spare. An `{python} ClusterMtbfScaling.n0_str`-GPU job fails about once in `{python} SelfCheckReliabilityEconomicFramework.small_days_str` days from GPU failures alone. Check that you weighed cost against failure frequency.
+
+*Learning Objective*: Apply the investment criterion to a hot spare at two scales.
+:::
+:::
 
 ## Checkpointing and Progress Preservation {#sec-fault-tolerance-reliability-reliability-checkpoint-restart-fundamentals-0ac2}
 
@@ -1790,19 +1991,20 @@ class CheckpointTradeoffInputs:
     t_write_h = r.write_time.to(hour).magnitude
     mtbf_h = r.mtbf.to(hour).magnitude
     tau_opt_h = r.interval.to(hour).magnitude
+    minimum_waste_pct = 100 * (t_write_h / tau_opt_h + tau_opt_h / (2 * mtbf_h))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(22 < t_write_h * 3600 < 27, "175B checkpoint write should be ~24.5 s")
     check(3.5 < mtbf_h < 4.2, "full-system MTBF should match the worked cascade (~3.87 h)")
     check(12 < tau_opt_h * 60 < 15, "tau_opt should match the Young-Daly notebook (~13.8 min)")
-    check(round(tau_opt_h * 60) == 14, "Prose: figure optimum 14 minutes")
-    check(round(100 * (t_write_h / tau_opt_h + tau_opt_h / (2 * mtbf_h)), 1) == 5.9, "Prose: figure minimum waste 5.9 percent")
-    check(round(scn.workload.parameters.magnitude / 1e9) == 175, "Prose: tradeoff workload 175B")
+    check(scn.workload.parameters == FaultToleranceIntroRecap.m.parameters, "Tradeoff uses the running model")
     check(round(mtbf_h, 2) == round(1 / round(Scenarios.FullSystemFailures10K.result.system_rate, 4), 2), "Prose: same MTBF as worked cascade")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_write_s_str = fmt_time(t_write_h * 3600, "second", precision=1, commas=False)
     mtbf_h_str = fmt_time(mtbf_h, "hour", precision=1, commas=False)
+    optimum_minutes_str = fmt_time(round(tau_opt_h * 60), "minute", precision=0, style="word")
+    minimum_waste_str = fmt(minimum_waste_pct, precision=1)
     tau_opt_min_str = fmt_time(round(tau_opt_h * 60), "minute", precision=0, commas=False)
     n_gpus_str = fmt(n_gpus, precision=0)
 ```
@@ -1869,7 +2071,7 @@ Apply the Young-Daly interval of @eq-ft-young-daly-interval (principle \ref{pri-
 
 The result connects measured or estimated interruption rates to checkpoint policy. At this interval, saving and expected replay together consume approximately `{python} YoungDalyOptimal.overhead_pct_str` of training time in the first-order model, half from writes and half from replay, because at the square-root optimum the two terms of @eq-ft-checkpoint-waste are equal. Plotting those two terms for this cluster shows how forgiving the optimum is (@fig-checkpoint-tradeoff). Write overhead falls hyperbolically and expected rework climbs linearly, so their sum has a shallow floor around `{python} CheckpointTradeoffInputs.tau_opt_min_str`. An interval slightly off the optimum costs little, while one several times too short or too long costs far more, which is why a rough MTBF estimate still yields a usable schedule. How far the estimate itself can be trusted depends on the simplifying assumptions behind it.
 
-::: {#fig-checkpoint-tradeoff fig-env="figure" fig-pos="htb" fig-cap="**The Checkpoint Trade-Off**: Checkpoint save overhead (dashed blue) falls as the interval lengthens, while expected rework after a failure (dashed red) rises; their sum (solid) is minimized at the Young-Daly interval. The curves use this chapter's 175B running example on its `{python} CheckpointTradeoffInputs.n_gpus_str`-GPU cluster, with a `{python} CheckpointTradeoffInputs.t_write_s_str` checkpoint write and a `{python} CheckpointTradeoffInputs.mtbf_h_str` full-system MTBF, which put the optimum near `{python} CheckpointTradeoffInputs.tau_opt_min_str`. The minimum is shallow, so an interval somewhat off the optimum costs little, while a far shorter or far longer one costs a great deal." fig-alt="Plot of share of wall time wasted against checkpoint interval in minutes. A dashed blue save-overhead curve falls hyperbolically, a dashed red expected-rework line rises linearly, and a solid dark total curve has a shallow minimum marked with a green dot at about 14 minutes and 5.9 percent wasted. A dotted dropline from the minimum passes through an open circle where the two dashed terms cross, labeled terms equal. The background left of the optimum is tinted blue and labeled writes dominate; the background to the right is tinted red and labeled rework dominates. Each curve carries a direct label."}
+::: {#fig-checkpoint-tradeoff fig-env="figure" fig-pos="htb" fig-cap="**The Checkpoint Trade-Off**: Checkpoint save overhead (dashed blue) falls as the interval lengthens, while expected rework after a failure (dashed red) rises; their sum (solid) is minimized at the Young-Daly interval. The curves use this chapter's `{python} FaultToleranceIntroRecap.gpt3_params_b_str`B running example on its `{python} CheckpointTradeoffInputs.n_gpus_str`-GPU cluster, with a `{python} CheckpointTradeoffInputs.t_write_s_str` checkpoint write and a `{python} CheckpointTradeoffInputs.mtbf_h_str` full-system MTBF, which put the optimum near `{python} CheckpointTradeoffInputs.tau_opt_min_str`. The minimum is shallow, so an interval somewhat off the optimum costs little, while a far shorter or far longer one costs a great deal." fig-alt="Plot of share of wall time wasted against checkpoint interval in minutes. A dashed blue save-overhead curve falls hyperbolically, a dashed red expected-rework line rises linearly, and a solid dark total curve has a shallow minimum marked with a green dot at about `{python} CheckpointTradeoffInputs.optimum_minutes_str` and `{python} CheckpointTradeoffInputs.minimum_waste_str` percent wasted. A dotted dropline from the minimum passes through an open circle where the two dashed terms cross, labeled terms equal. The background left of the optimum is tinted blue and labeled writes dominate; the background to the right is tinted red and labeled rework dominates. Each curve carries a direct label."}
 
 ```{python}
 #| echo: false
@@ -2331,6 +2533,65 @@ Verify your understanding of how failure rate and checkpoint cost set the optima
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: CHECKPOINTING AND PROGRESS PRESERVATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Checkpointing and Progress Preservation".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_math
+
+class SelfCheckReliabilityCheckpointRestart:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    checkpoint = YoungDalyOptimal
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    mtbf_s = checkpoint.mtbf.to(second).magnitude
+    interval_min = checkpoint.tau_opt.to(minute).magnitude
+    interval_s = checkpoint.tau_opt.to(second).magnitude
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    write_seconds_str = fmt(checkpoint.t_write.to(second).magnitude, precision=1)
+    mtbf_seconds_str = fmt_int(round(mtbf_s))
+    mtbf_seconds_tex_str = MarkdownStr(mtbf_seconds_str.replace(",", "{,}"))
+    interval_minutes_str = fmt(interval_min, precision=1)
+    accepted_minutes_str = fmt_int(round(interval_min))
+    interval_seconds_str = fmt_int(round(interval_s))
+    optimal_checkpoint_interval_math = fmt_math(
+        rf"\sqrt{{2 \times {write_seconds_str} \text{{ s}} \times {mtbf_seconds_tex_str} \text{{ s}}}} \approx {interval_seconds_str}"
+    )
+```
+
+::: {.quiz type="fill"}
+A cluster has a full-system MTBF of `{python} YoungDalyOptimal.mtbf_h_str` (`{python} SelfCheckReliabilityCheckpointRestart.mtbf_seconds_str` s) and a `{python} CheckpointTradeoffInputs.t_write_s_str` checkpoint write. The Young-Daly interval is about ____ minutes.
+
+::: {.answer}
+`{python} SelfCheckReliabilityCheckpointRestart.interval_minutes_str` (accept `{python} SelfCheckReliabilityCheckpointRestart.accepted_minutes_str`). `{python} SelfCheckReliabilityCheckpointRestart.optimal_checkpoint_interval_math` s, or about `{python} YoungDalyOptimal.tau_opt_min_str`, where write overhead and expected rework are equal.
+
+*Learning Objective*: Calculate the Young-Daly interval from write time and MTBF.
+:::
+:::
+
+::: {.quiz type="order"}
+The coordinator has broadcast a checkpoint request. Order the remaining steps of the synchronous protocol:
+
+1. Coordinator publishes the manifest naming every shard
+2. Workers reach a consistent step at a barrier
+3. Each worker writes its shard with a digest
+4. Each worker confirms its durable write
+5. Coordinator broadcasts completion; training resumes
+
+::: {.answer}
+The correct order is: 2, 3, 4, 1, 5. Writing and confirming shards is the prepare phase of two-phase commit; publishing the manifest last is the commit, so a crash before it leaves only the previous generation restorable.
+
+*Learning Objective*: Sequence the coordinated checkpoint protocol with the manifest last.
+:::
+:::
+
 ## Failure Detection and Recovery {#sec-fault-tolerance-reliability-reliability-failure-detection-recovery-0f54}
 
 A GPU silently hangs, dropping its utilization to zero while its peer GPUs wait indefinitely at an AllReduce barrier. On the chapter's `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU cluster, every minute the system takes to notice this hung rank and reboot the node costs about `{python} FaultToleranceIntroRecap.idle_cost_per_min_usd_str` in idle compute. Checkpoints preserve state, but the recovery process itself determines how much compute a failure wastes. In the accounting of the Fleet Law (@eq-fleet-law), that waiting belongs to the synchronization term $\SynchronizationTime(\DeviceCount)$. Every surviving rank idles at the barrier until the group is whole again, so detection, restart, and reload add directly to step time averaged over the run. The goodput accounting of @sec-performance-engineering-goodput-boundaries charges the same time to runtime goodput, the share of a job's held allocation spent on steps a checkpoint retains.
@@ -2780,7 +3041,7 @@ $$ \StragglerStepTime(\DeviceCount) = \max(\FirstRankComputeTime, \SecondRankCom
 
 Many stragglers are gray failures\index{Gray failure!silent degradation}\index{Gray failure!straggler cause}\index{Straggler!gray failure cause}, the silent degradations named in the failure taxonomy, seen from inside a synchronous job, and none of their common causes raises an explicit error. Thermal throttling reduces clock speed, degrading interconnect cables increase communication latency, OS background processes (memory scrubbing, log rotation) consume CPU cycles, and data loading from a congested network filesystem introduces variable I/O delays. A slow worker can continue meeting a liveness timeout while reducing training throughput, or become slow enough to trigger the same timeout as a failed worker.
 
-Progress measurements are therefore needed alongside liveness checks. A common detector records each rank's step time, or the time its contribution reaches each collective, and compares it with the median across ranks, so a rank that is persistently slower than its peers stands out even while it answers every heartbeat. It flags a rank once its time exceeds the median by a set margin over several consecutive steps. A tight margin or a short window catches a degrading device sooner but also flags ranks slowed by transient jitter, while a loose margin leaves the whole job running at the slow rank's pace for longer.
+Progress measurements are therefore needed alongside liveness checks. A common detector records each rank's own compute time per step, or the time its contribution reaches each collective, and compares it with the median across ranks, so a rank that is persistently slower than its peers stands out even while it answers every heartbeat. It flags a rank once its time exceeds the median by a set margin over several consecutive steps. A tight margin or a short window catches a degrading device sooner but also flags ranks slowed by transient jitter, while a loose margin leaves the whole job running at the slow rank's pace for longer.
 
 Timeout policy governs where the system draws the line between *mitigation* (redistributing work or replacing the slow node) and *recovery* (checkpoint-restart). Aggressive timeouts treat transient stragglers as fail-stop crashes, causing unnecessary job restarts that waste more compute than the slowdown itself, whereas conservative timeouts leave thousands of healthy GPUs waiting on a degraded node that will never speed up. A slow rank that stays in the job lowers program goodput, the ratio of a step's ideal execution time to its actual time, on every step, while replacing it spends runtime goodput on the interruption. The goodput accounting of @sec-performance-engineering-goodput-boundaries records these as separate losses. The replacement decision therefore weighs one loss against the other.
 
@@ -2875,6 +3136,73 @@ Verify your understanding of how detection latency and recovery strategy trade a
 - [ ] **Hot spare cost**: explain why a hot spare cuts recovery latency relative to detect-then-restart, including the standing cost the cluster pays to keep that spare available.
 - [ ] **Straggler decision**: determine what governs whether to wait out a slowed node or kill it and recover onto healthy hardware.
 
+:::
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FAILURE DETECTION AND RECOVERY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Failure Detection and Recovery".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_word
+
+class SelfCheckReliabilityFailureDetection:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    job = StragglerTax
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    slow_gpus = job.n_gpus - job.healthy_gpus
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(job.throttle_factor == 0.5, "Self-check: the slow GPU runs at half speed")
+    check(slow_gpus == 1, "Self-check: a single GPU throttles")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    slow_gpus_word_str = fmt_word(slow_gpus)
+```
+
+::: {.quiz type="mcq" answer="C"}
+A worker paused by a partition resumes after its replacement has started writing. What stops its stale checkpoint write?
+
+a. Its expired lease tells the worker to stop writing
+b. A heartbeat timeout terminates its process on the node
+c. The store rejects writes carrying an older epoch token
+d. Restore discards shards that do not match their digests
+
+::: {.answer}
+Recovery advances the epoch each protected resource enforces, so any write stamped with the old token is rejected. Lease expiry changes the coordinator's ownership decision, but a paused worker never learns it and can still reach storage.
+
+*Learning Objective*: Explain how epoch fencing blocks writes from a stale worker.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+In a `{python} StragglerTax.n_gpus_str`-GPU synchronous job, `{python} SelfCheckReliabilityFailureDetection.slow_gpus_word_str` GPU throttles to half speed but answers every heartbeat. Which signal exposes it?
+
+a. Heartbeat arrival within the timeout window
+b. A loss-spike check on the global training loss
+c. A checksum of its gradient buffer in transit
+d. Its compute time per step against the median across ranks
+
+::: {.answer}
+A gray failure stays alive while every peer waits at the barrier, so only a progress metric compared across ranks isolates it. The global loss can look normal, because the slow rank still computes correct gradients.
+
+*Learning Objective*: Identify the progress signal that exposes a slow but live rank.
+:::
+:::
+
+::: {.quiz type="short"}
+With a fixed recovery time per failure, why does recovery eventually cost more than optimized checkpointing as a cluster grows?
+
+::: {.answer}
+Failures arrive in proportion to GPU count, so fixed-cost recovery overhead grows linearly with cluster size. Optimized checkpoint waste grows only with its square root, because the interval adapts. Check that you contrasted linear with square-root growth.
+
+*Learning Objective*: Compare how recovery and checkpoint overheads scale with cluster size.
+:::
 :::
 
 ## Elastic Recovery {#sec-fault-tolerance-reliability-reliability-elastic-training-4f87}
@@ -3191,6 +3519,16 @@ Vision and scientific workloads push the recovery boundary beyond parameter tens
 
 [^fn-recsys-model-freshness]: **RecSys freshness**\index{Recommendation system!freshness fault tolerance}: Freshness makes recovery delay part of the model-quality budget. Its importance depends on how quickly useful user and item signals change and how strongly predictions depend on them. Comparing quality at different state ages establishes the permitted staleness; that measured limit determines how much checkpoint and replication overhead is justified.
 
+::: {.quiz type="short"}
+A fully sharded ZeRO job with no replication loses one worker. Why can the survivors not simply take over ownership of the lost shard?
+
+::: {.answer}
+The lost worker held the only live copy of its parameters and optimizer state, and reassigning ownership cannot recreate missing values. The job must reload a durable checkpoint generation, then reshard across survivors. Check that you separated ownership from data.
+
+*Learning Objective*: Explain why resharding requires recovering the lost shard's values first.
+:::
+:::
+
 ## Serving Fault Tolerance {#sec-fault-tolerance-reliability-reliability-serving-fault-tolerance-5375}
 
 When users ask a voice assistant to turn off the lights, they will not tolerate a five-minute pause while the inference server reloads from a checkpoint. Serving presents a different challenge, because users expect millisecond-level responsiveness even when backend GPUs crash. The C³ budget for fault tolerance shifts accordingly. Training pays for coordination in synchronization time so that a failure does not erase completed compute, while serving pays in standing redundant compute and in routing coordination so that a failure does not break a latency contract.
@@ -3257,11 +3595,14 @@ class ReplicaAvailability:
     down3_h = scn3.replicated_downtime_per_year.to(hour).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(52.5 < down2_h * 60 < 52.7 and 31.4 < down3_h * 3600 < 31.6, "margin ladder shows 52.6 minutes and 31.5 s for two and three replicas")
-    check(3.6 < down1_h / 24 < 3.7, "margin ladder shows 3.65 days for one replica")
-    check(round(down1_h / 24, 2) == 3.65, "Prose: one replica 3.65 days")
-    check(round(down2_h * 60, 1) == 52.6, "Prose: two replicas 52.6 minutes")
-    check(round(down3_h * 3600, 1) == 31.5, "Prose: three replicas 31.5 seconds")
+    check(
+        52.5 < down2_h * 60 < 52.7 and 31.4 < down3_h * 3600 < 31.6,
+        "vol2_fault_tolerance_margin_004.svg draws 52.6 minutes and 31.5 s for two and three replicas",
+    )
+    check(3.6 < down1_h / 24 < 3.7, "vol2_fault_tolerance_margin_004.svg draws 3.65 days for one replica")
+    check(round(down1_h / 24, 2) == 3.65, "vol2_fault_tolerance_margin_004.svg draws one replica 3.65 days")
+    check(round(down2_h * 60, 1) == 52.6, "vol2_fault_tolerance_margin_004.svg draws two replicas 52.6 minutes")
+    check(round(down3_h * 3600, 1) == 31.5, "vol2_fault_tolerance_margin_004.svg draws three replicas 31.5 seconds")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a1_pct_str = fmt_percent(a_single, precision=0, commas=False, style="prose")
@@ -3281,7 +3622,7 @@ where $\RedundantReplicaCount$ is the number of replicas.
 For a single replica, availability of `{python} ReplicaAvailability.a1_pct_str` corresponds to `{python} ReplicaAvailability.down1_str` of downtime per year. Adding independent replicas changes the tail of the failure distribution quickly. Two replicas give `{python} ReplicaAvailability.a2_pct_str`, or `{python} ReplicaAvailability.down2_str` of downtime per year, and three replicas give `{python} ReplicaAvailability.a3_pct_str`, or `{python} ReplicaAvailability.down3_str`. The arithmetic assumes independent failures and enough capacity on any surviving replica to meet the service target; shared power, shared networking, and shared software bugs reduce actual availability below these theoretical values.
 
 ::: {.column-margin}
-![](images/svg/vol2_fault_tolerance_margin_004.svg){width="100%" fig-alt="Time ladder showing annual downtime dropping from 3.65 days with one replica to 52.6 minutes with two and 31.5 seconds with three."}
+![](images/svg/vol2_fault_tolerance_margin_004.svg){width="100%" fig-alt="Time ladder showing annual downtime dropping from `{python} ReplicaAvailability.down1_str` with one replica to `{python} ReplicaAvailability.down2_str` with two and `{python} ReplicaAvailability.down3_str` with three."}
 
 *Redundancy turns days of downtime into seconds.*
 :::
@@ -3420,7 +3761,7 @@ class KvCacheLiveState:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(40 < kv_gqa.to(GB).magnitude < 45, "footnote quotes about 43 GB per conversation")
-    check(round(kv_gqa.to(GB).magnitude) == 43, "Prose: KV ladder 43 GB")
+    check(round(kv_gqa.to(GB).magnitude) == 43, "fault_tolerance_kv_live_state_ladder.svg draws 43 GB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     context_k_str = fmt_text(fmt_int(m.context_length // 1024), "K")
@@ -3432,7 +3773,7 @@ In the first of those regimes, multi-turn LLM serving, the KV cache[^fn-kv-cache
 [^fn-kv-cache-resilience]: [offset=-34mm] **KV cache**\index{KV cache!serving fault tolerance}: Stores key and value projections for all previous tokens across all attention layers, with a per-token size derived in @sec-inference-scale-kv-cache-wall. For a Llama-family 70B model at its `{python} KvCacheLiveState.context_k_str` context in BF16, the KV cache is about `{python} KvCacheLiveState.kv_gqa_str` per conversation. Reconstruction can exceed serving latency SLOs even when a replacement replica is already available.
 
 ::: {.column-margin}
-![](images/svg/fault_tolerance_kv_live_state_ladder.svg){width="100%" fig-alt="Two rows. An image retry shows only a thin baseline mark labeled no state lost. An LLM conversation shows a full-width blue bar labeled 43 GB."}
+![](images/svg/fault_tolerance_kv_live_state_ladder.svg){width="100%" fig-alt="Two rows. An image retry shows only a thin baseline mark labeled no state lost. An LLM conversation shows a full-width blue bar labeled `{python} KvCacheLiveState.kv_gqa_str`."}
 
 *A retried image loses nothing; a lost conversation loses `{python} KvCacheLiveState.kv_gqa_str` of KV cache.*
 :::
@@ -3444,6 +3785,65 @@ Recommendation serving protects freshness rather than conversational continuity.
 Vision serving is usually closer to the stateless end of the spectrum because each image or frame can be retried on another replica. That simplicity changes where the checks belong. Thermal throttling threatens latency, while uncorrected memory errors threaten numerical validity; health policy must distinguish those consequences. Preprocessing checks must also prevent invalid resize, crop, color conversion, or normalization from producing apparently valid predictions. When a preprocessing or accelerator-health check fails, the service fails closed, withholding the prediction rather than returning one it cannot trust. At the edge, disconnection can require a validated smaller local model, delayed nonurgent work, or abstention when the available computation cannot meet the prediction contract.
 
 When redundancy cannot preserve full service, the remaining choice depends on the application contract. A validated reduced-capability response can preserve useful availability; if no such response is acceptable, the system must reject or defer the work. Graceful degradation makes the permitted reduction explicit before failure occurs.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: SERVING FAULT TOLERANCE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Serving Fault Tolerance".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_word
+
+class SelfCheckReliabilityServingFault:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    replicas = ReplicaAvailability.scn2
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    both_down = 1 - replicas.any_up
+    available_pct = replicas.any_up * 100
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(replicas.availability == ReplicaAvailability.a_single, "Replicas share the stated availability")
+    check(replicas.replicas == 2, "Either of two replicas can serve alone")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    available_pct_str = fmt(available_pct, precision=2)
+    single_up_str = fmt(replicas.availability, precision=2)
+    replicas_word_str = fmt_word(replicas.replicas, capitalize=True)
+    replicas_str = fmt_int(replicas.replicas)
+    both_down_str = fmt(both_down, precision=4)
+    any_up_str = fmt(replicas.any_up, precision=4)
+    replicated_availability_math = fmt_math(rf"1 - (1 - {single_up_str})^{replicas_str} = 1 - {both_down_str} = {any_up_str}")
+```
+
+::: {.quiz type="fill"}
+`{python} SelfCheckReliabilityServingFault.replicas_word_str` independent replicas each have `{python} ReplicaAvailability.a1_pct_str` availability, and either can meet the service target alone. Service availability is ____ percent.
+
+::: {.answer}
+`{python} SelfCheckReliabilityServingFault.available_pct_str`\. `{python} SelfCheckReliabilityServingFault.replicated_availability_math`, assuming no shared power, network, or software fault.
+
+*Learning Objective*: Calculate service availability from independent replica availability.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A multi-turn LLM replica crashes; the conversation transcript lives in a durable external store. What must the replacement do before serving the next turn?
+
+a. Reload model weights and answer from the new turn alone
+b. Rebuild the KV cache by reprocessing the retained history
+c. Copy the KV cache out of the crashed replica's memory
+d. Wait for the crashed replica to pass readiness again
+
+::: {.answer}
+The KV cache is derived state, so a replacement can recompute it from the token history while that history survives. Answering from the new turn alone is a stateless retry, which drops the conversation's context.
+
+*Learning Objective*: Explain how stateful failover reconstructs a lost KV cache.
+:::
+:::
 
 ## Graceful Degradation {#sec-fault-tolerance-reliability-reliability-graceful-degradation-9122}
 
@@ -3586,6 +3986,16 @@ Because graceful degradation trades quality for availability, monitoring must ma
 : **Degradation Monitoring Action Map**: Graceful degradation is safe only when the quality trade is observable. Each signal ties a degraded serving mode to the escalation and postincident question that prevent silent quality loss. {#tbl-degradation-monitoring-action-map}
 
 After the event, postincident analysis should identify the root cause, evaluate fallback effectiveness, measure user and business impact, and define improvements that prevent recurrence. Implementing these fallback mechanisms safely requires deep visibility into the system's runtime state. When a complex recommendation pipeline begins degrading, operators must rapidly determine which microservice is failing, and that diagnosis depends on distributed debugging and observability.
+
+::: {.quiz type="short"}
+A service flips between its primary and fallback models every few seconds as p99 latency hovers near the trigger. What fixes this, and why?
+
+::: {.answer}
+Add hysteresis: require sustained improvement before traffic returns to the primary path. Separate entry and exit conditions keep a signal hovering near one threshold from causing oscillation. Check that you named different conditions for entering and leaving fallback.
+
+*Learning Objective*: Apply hysteresis to stop oscillation between serving modes.
+:::
+:::
 
 ## Distributed Debugging and Observability {#sec-fault-tolerance-reliability-reliability-distributed-debugging-observability-1a7f}
 
@@ -3742,6 +4152,21 @@ Among those four patterns, cascade failures are hardest to diagnose because seco
 
 Health checks, outlier isolation, GPU-event timing, and symptom maps help operators isolate and contain a serving fault once live traffic exposes it. Passive telemetry, however, only observes failures that have already occurred; it cannot confirm ahead of an incident whether an unexercised timeout, circuit breaker, or checkpoint recovery path works as designed.
 
+::: {.quiz type="mcq" answer="B"}
+p99 latency jumps from 80 ms to 800 ms, and traces show the feature-service span at 700 ms. Which evidence shows what happened inside that service?
+
+a. Its p99 latency metric over the incident window
+b. Its structured log entries during the incident
+c. Its 700 ms span in the request trace
+d. Its readiness probe reporting the service healthy
+
+::: {.answer}
+Logs record events inside a service, here repeated timeouts to the user embedding cache. The 700 ms span locates the delay but cannot say what caused it; the p99 metric only shows when and by how much.
+
+*Learning Objective*: Match each observability pillar to the evidence it supplies.
+:::
+:::
+
 ## Fault Injection Tools and Frameworks {#sec-ft-fault-injection-tools-frameworks}
 
 A multi-node training cluster that claims to tolerate network partitions should have that connection severed in a staging environment so engineers can observe what the orchestration layer actually does. Fault injection\index{Fault injection!testing discipline}\index{Fault injection!tools and frameworks} turns that test into an engineering discipline by deliberately perturbing a system to verify empirically that its robustness mechanisms hold under controlled conditions. Fault-injection tools for tensors and accelerators cover bit flips, corrupted tensor values, and accelerator-oriented failures [@chen2020tensorfi; @tsai2021; @grafe2023], while network partitions, latency injection, dependency termination, and API-response faults belong to chaos and distributed-systems testing practice [@basiri2016].
@@ -3749,6 +4174,21 @@ A multi-node training cluster that claims to tolerate network partitions should 
 An injected failure yields useful evidence only when the level where it injects matches the production failure the system must survive. Its fault model\index{Fault model!abstraction} names the originating disturbance, such as a transient single-bit upset or a permanent multi-bit defect, and its error model\index{Error model!propagation} names the corrupted state that results. Results for transient single-bit faults therefore do not establish resilience to permanent multi-bit defects [@sangchoolie2017]. The injection level also decides which masking the experiment includes. Hardware absorbs many physical disturbances before software sees them, in unused units, overwritten values, and dead instructions [@mohanram2003; @ko2021]. Hardware-based injection through field-programmable gate array (FPGA) emulation or particle-beam exposure [@velazco2010] passes through that masking, while software tools such as PyTorchFI\index{PyTorchFI!fault injection} [@mahmoud2020] perturb weights, activations, and gradients directly. They cover many model states quickly, but by skipping the masking they can overstate how often a physical fault corrupts the model. Frameworks such as Fidelity\index{Fidelity!fault injection framework} [@he2020fidelity] narrow that abstraction gap\index{Fault injection!abstraction gap} by mapping hardware faults to the software-visible errors they produce. A tensor mutation still tests how the software responds to a corrupted value; on its own, it does not estimate production vulnerability.
 
 For fleet recovery, the most valuable experiments inject faults at the level where recovery decisions are made. Killing a rank in the middle of a collective or delaying its heartbeat past the timeout exercises the detection layers of @sec-fault-tolerance-reliability-reliability-failure-detection-mechanisms-efed. Partitioning a node from the rendezvous service exercises the membership and fencing rules of @sec-fault-tolerance-reliability-reliability-recovery-procedures-002d. Corrupting one checkpoint shard exercises the manifest check of @sec-fault-tolerance-reliability-reliability-distributed-checkpointing-5dcc. Each of these experiments tests one row of @tbl-software-faults-summary-ft. Running these experiments continuously in staging, and in controlled form in production, keeps rarely executed recovery code from decaying between real incidents [@basiri2016]. A recovery path is trustworthy only for the fault model it has been exercised against, which is why the case studies that follow report both the failures production fleets met and the machinery that absorbed them.
+
+::: {.quiz type="mcq" answer="D"}
+A team wants evidence that a stale worker cannot write after replacement. Which injected fault exercises that recovery decision?
+
+a. Corrupt the bytes of one checkpoint shard
+b. Flip bits in one layer's activations
+c. Delay one rank's heartbeat without passing the timeout
+d. Partition a worker from the rendezvous service
+
+::: {.answer}
+Partitioning a worker from rendezvous forces a membership change, which exercises the epoch and fencing rules. Corrupting a shard is also a useful injection, but it tests the manifest digest check, not stale-writer rejection.
+
+*Learning Objective*: Choose an injection that exercises a specific recovery decision.
+:::
+:::
 
 ## Case Studies {#sec-fault-tolerance-reliability-reliability-case-studies-927f}
 
@@ -4046,6 +4486,81 @@ Capacity plans typically account for Amdahl's Law and AllReduce overhead but tre
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_math
+
+class SelfCheckReliabilityFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    fast = YoungDalyIntuitionFallacy
+    mtbf_hours = fast.fast.mtbf.to(hour).magnitude
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    factor = fast.arg_fast / (fast.write_fast_min * fast.mtbf_min)  # the 2 in the Young-Daly radicand
+    mixed_units_min = math.sqrt(factor * fast.write_fast_min * mtbf_hours)
+    missing_factor_min = math.sqrt(fast.write_fast_min * fast.mtbf_min)
+    factor_outside_root_min = factor * missing_factor_min
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(missing_factor_min < fast.tau_fast_min, "Omitting the factor shortens the interval")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    factor_str = fmt_int(factor)
+    hourly_ratio_word_str = fast.hourly_ratio_word_str
+    fast_minutes_str = fmt_int(round(fast.tau_fast_min))
+    fast_mtbf_tex_str = MarkdownStr(fmt_int(fast.mtbf_min).replace(",", "{,}"))
+    fast_write_str = fmt_int(fast.write_fast_min)
+    mixed_units_str = fmt_int(round(mixed_units_min))
+    missing_factor_str = fmt_int(round(missing_factor_min))
+    factor_outside_root_str = fmt_int(round(factor_outside_root_min))
+    fast_checkpoint_interval_math = fmt_math(
+        rf"\sqrt{{{factor_str} \times {fast_write_str} \text{{ min}} \times {fast_mtbf_tex_str} \text{{ min}}}} \approx {fast_minutes_str}"
+    )
+```
+
+::: {.quiz type="tf"}
+True or False: Because GPU memory has ECC and links have CRCs, silent data corruption is negligible for a `{python} FaultToleranceIntroRecap.gpus_example_str`-GPU training run.
+
+::: {.answer}
+False. ECC and CRCs protect stored and transmitted bits, not arithmetic, so rare per-device corruption becomes an operating condition at fleet scale.
+
+*Learning Objective*: Explain why ECC does not make silent corruption negligible.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A `{python} ClusterMtbfScaling.n3_str`-GPU cluster has a GPU-only MTBF of `{python} YoungDalyIntuitionFallacy.mtbf_h_str`, and one checkpoint takes `{python} YoungDalyIntuitionFallacy.write_fast_str` to write. What is the Young-Daly interval?
+
+a. About `{python} SelfCheckReliabilityFallaciesPitfalls.mixed_units_str` minutes
+b. About `{python} SelfCheckReliabilityFallaciesPitfalls.missing_factor_str` minutes
+c. About `{python} SelfCheckReliabilityFallaciesPitfalls.fast_minutes_str` minutes
+d. About `{python} SelfCheckReliabilityFallaciesPitfalls.factor_outside_root_str` minutes
+
+::: {.answer}
+`{python} SelfCheckReliabilityFallaciesPitfalls.fast_checkpoint_interval_math` min, so hourly saves run nearly `{python} SelfCheckReliabilityFallaciesPitfalls.hourly_ratio_word_str` times too often. About `{python} SelfCheckReliabilityFallaciesPitfalls.missing_factor_str` minutes drops the factor of `{python} SelfCheckReliabilityFallaciesPitfalls.factor_str` inside the square root.
+
+*Learning Objective*: Calculate an optimal interval to test an intuitive checkpoint policy.
+:::
+:::
+
+::: {.quiz type="short"}
+A team adds elastic resizing and proposes checkpointing less often. Evaluate the proposal.
+
+::: {.answer}
+Reject it. Resizing still needs a consistent recovery state to rebuild lost shards, optimizer state, and data position. Checkpoint frequency stays set by failure rate, write cost, and the recovery contract. Check that you called elasticity complementary.
+
+*Learning Objective*: Evaluate a proposal to trade checkpoint frequency for elasticity.
+:::
+:::
+
 ## Summary {#sec-fault-tolerance-reliability-reliability-summary-48b0}
 
 Scale makes hardware failure routine without making any device less reliable. Individual component reliability compounds across thousands of devices, driving system-level MTBF from years down to hours, well below the length of a long training run. In synchronous training, the loss of one required participant can interrupt the entire job. An AllReduce cannot complete until every rank contributes, so one stalled device halts its whole group. At fleet scale, systems must bound lost work and recovery delay through recovery that is automatic, fast, and minimally disruptive to training or serving.
@@ -4081,6 +4596,3 @@ Keeping the fleet running despite inevitable hardware failures requires three la
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
-
-::: { .quiz-end }
-:::

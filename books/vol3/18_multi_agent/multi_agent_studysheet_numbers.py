@@ -12,6 +12,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from mlsysim import Scenarios as SC
+from mlsysim.fmt import fmt_word
 
 
 def fx(x, nd):
@@ -43,6 +44,7 @@ def numbers() -> dict:
     # ---- Worked example: the chapter's screen (DelegationScreen, Scenarios.RepairPartitionScreen)
     sc = SC.RepairPartitionScreen
     f, g, top = sc.parallel_fraction, sc.overhead_per_extra_worker, sc.max_workers
+    assert top == 16, "The TikZ axis and plot domain end at sixteen workers"
     times = {m: elapsed(f, g, m) for m in range(1, top + 1)}
     for m in times:
         near(times[m], sc.elapsed[m], 1e-12)
@@ -87,11 +89,13 @@ def numbers() -> dict:
 
     # ---- Mistake: clean merge (WriteCollision, Scenarios.ThousandFileSharedWrites)
     ws = SC.ThousandFileSharedWrites
+    n.update(smallfleetword=fmt_word(ws.small_fleet).capitalize())
     n.update(files=f"{ws.files:,}", writes=f"{ws.writes_per_worker}",
              evenodds=f"{ws.even_odds_fleet}")
-    # the sheet prints the front card's approximation exp(-N(N-1)w^2/(2n)) at N = 2, so a student can check it
-    disjoint_two = math.exp(-2 * 1 * ws.writes_per_worker ** 2 / (2 * ws.files))
-    near(disjoint_two, 1 - ws.collision[2], 0.002)
+    # Use the same fleet size for the approximation and the exact probability.
+    fleet = ws.small_fleet
+    disjoint_two = math.exp(-fleet * (fleet - 1) * ws.writes_per_worker ** 2 / (2 * ws.files))
+    near(disjoint_two, 1 - ws.collision[fleet], 0.002)
     n.update(disjointtwo=pct(disjoint_two, 1))
 
     # ---- Mistake: reviewer agreement (ReviewCorrelation, ReviewFloor; Scenarios.FiveCorrelatedReviewers)
@@ -100,6 +104,7 @@ def numbers() -> dict:
     mix5 = pn.correlated_majority(pn.reviewers)
     mixl = pn.correlated_majority(pn.large_ensemble)
     assert ind5 < pn.floor < mixl < mix5 < pn.false_approval
+    n.update(reviewersword=fmt_word(pn.reviewers))
     n.update(revn=f"{pn.reviewers}", revp=pct(pn.false_approval), revrho=fx(pn.correlation, 2),
              indfive=pct(ind5, 1), mixfive=pct(mix5, 1), revlarge=f"{pn.large_ensemble}",
              mixlarge=pct(mixl, 1), revfloor=pct(pn.floor, 1))

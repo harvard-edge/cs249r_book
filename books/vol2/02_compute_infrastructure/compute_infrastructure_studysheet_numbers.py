@@ -8,7 +8,8 @@ Capacities: the H100 is 80 GiB, which is 85.9 GB in decimal bytes; every GB on t
 import math
 from pathlib import Path
 
-from mlsysim import Hardware, Infrastructure, Models, ReferenceStats, Systems
+from mlsysim.fmt import fmt_word
+from mlsysim import BYTES_FP16, Literature, Hardware, Infrastructure, Models, ReferenceStats, Systems
 from mlsysim.engine.scenarios import Scenarios
 
 BYTES_PER_PARAM_ADAM = 16  # FP16 weights 2 + FP16 gradients 2 + FP32 master 4 + two FP32 moments 8 (chapter tbl-memory-breakdown)
@@ -77,6 +78,10 @@ def numbers() -> dict:
     e1k = Scenarios.DenseLLMPretrainingStep.result.scaling_efficiency
     e8k = Scenarios.DenseLLMPretrainingStep8K.result.scaling_efficiency  # as the chapter: the NDR 8,192-GPU step
     hw = Systems.Clusters.Frontier_8K.total_accelerators / Scenarios.DenseLLMPretrainingStep.fleet.total_accelerators
+    n.update(scaleinitial=f"{fmt_word(hw).capitalize()} times", scaleword=f"{fmt_word(hw)} times",
+             decodeops=c(Literature.Chinchilla.DecodeConstant), fpbytes=c(BYTES_FP16.to("byte").magnitude),
+             modelbillions=c(Models.Language.GPT3.parameters.to("param").magnitude / 1e9),
+             trainops=c(Literature.Chinchilla.ComputeConstant), tpword=fmt_word(step0.tensor_parallel))
     n.update(effone=f"{e1k:.2f}", effeight=f"{e8k:.2f}", hwratio=c(hw), speedup=f"{hw * e8k / e1k:.1f}",
              lost=c((1 - e8k) * 100), gpusone=c(Scenarios.DenseLLMPretrainingStep.fleet.total_accelerators),
              gpuseight=c(Systems.Clusters.Frontier_8K.total_accelerators))

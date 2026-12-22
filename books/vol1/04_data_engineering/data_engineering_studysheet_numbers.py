@@ -6,6 +6,8 @@ Inputs the sheet chooses for its own questions are marked ASSUMED.
 """
 from pathlib import Path
 
+from mlsysim import Ops
+from mlsysim.fmt import fmt_word
 from mlsysim.engine.scenarios import Scenarios as SC
 
 
@@ -52,6 +54,8 @@ def numbers() -> dict:
     ev = SC.KeywordSpotterFalseWakeEvidence
     hrs = ev.exposure_needed.to("hour").magnitude                # ~ 3 / (1 per 720 h)
     mant, ex = f"{fpr:.1e}".split("e")
+    n.update(fwbudgetword=fmt_word(fw.budget).capitalize(), fwbudget=c(fw.budget),
+             fwwindowword=fmt_word(fw.window.to("second").magnitude) + "-second")
     n.update(fwwin=c(win), fwfpr=f"{mant}\\times 10^{{{int(ex)}}}", fwhours=c(round(hrs, -1)),
              fwmonthh=c(ev.horizon.to("hour").magnitude), fwthree=f"{ev.events_bound:.0f}",
              fwconf=f"{ev.confidence * 100:.0f}")
@@ -74,7 +78,9 @@ def numbers() -> dict:
     n.update(labratlo=c(round(run.ratio_low, -2)), labrathi=c(round(run.ratio_high, -2)))
 
     # ---- Q4: PSI bands (chapter conventions, tbl-data-debt-metrics) and an ASSUMED observed PSI
-    psi_warn, psi_crit, psi_obs = 0.1, 0.25, 0.31
+    psi_warn = Ops.Monitoring.PsiWarnThreshold
+    psi_crit = Ops.Monitoring.PsiCriticalThreshold
+    psi_obs = 0.31
     n.update(psiwarn=g(psi_warn), psicrit=g(psi_crit), psiobs=g(psi_obs))
     return n
 

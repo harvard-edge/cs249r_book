@@ -6,7 +6,7 @@ import pytest
 
 from binder.topics.check import Page
 from binder.topics.notation import markdown
-from binder.topics.notation.markdown import cell_math, chapter_math, pseudocode_math, quiz_math
+from binder.topics.notation.markdown import cell_math, chapter_math, pseudocode_math
 
 # name: (reader, text, the math it must find)
 CASES = {
@@ -27,7 +27,6 @@ CASES = {
     "escaped quotes": (cell_math, 'x = fmt_math("say \\"hi\\"")\n', ['say \\"hi\\"']),
     "no closing quote": (cell_math, 'x = fmt_math(r"x\\")\n', []),
     "pseudocode": (pseudocode_math, "```pseudocode\n\\Require $N$ workers\n```\n$M$\n", ["N"]),
-    "quiz": (quiz_math, '{"q": [{"a": "Find $p$ when $N=4$"}]}', ["p", "N=4"]),
 }
 
 
@@ -39,8 +38,6 @@ def test_math_found(read, text, expected):
 def test_math_knows_its_place():
     [math] = chapter_math("# One\n\nSee $$x$$.\n")
     assert (math.line, math.column, math.display, math.section) == (3, 5, True, "# One")
-    [math] = quiz_math('{"q": [{"a": "$p$"}]}')
-    assert math.section == "q/0/a"
 
 
 def test_an_unclosed_string_does_not_take_exponential_time():

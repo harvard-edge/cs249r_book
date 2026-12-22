@@ -11,7 +11,7 @@ from binder.topics.notation import conventions, coverage, strict
 from binder.topics.notation.symbols import IRON_LAW, registry
 
 CHECK_BY_NAME = {check.name: check for check in notation.CHECKS}
-CHAPTER, QUIZ = "vol1/01_a/a.qmd", "vol1/01_a/a_quizzes.json"
+CHAPTER = "vol1/01_a/a.qmd"
 PAGE_1, PAGE_2 = "vol1/frontmatter/notation.qmd", "vol2/frontmatter/notation.qmd"
 
 
@@ -60,8 +60,9 @@ CASES = {
     "raw letter": (
         "strict", {PAGE_1: LAW, CHAPTER: "Use $N$ and $N$.\n"},
         [(CHAPTER, 1, "notation-strict-new-raw-symbol")]),
-    "raw letter in a quiz": (
-        "strict", {QUIZ: '{"q": "Find $p$."}'}, [(QUIZ, 0, "notation-strict-new-raw-symbol")]),
+    "raw letter in a self-check question": (
+        "strict", {PAGE_1: LAW, CHAPTER: '::: {.quiz type="short"}\nFind $p$.\n:::\n'},
+        [(CHAPTER, 2, "notation-strict-new-raw-symbol")]),
     "undeclared": (
         "strict", {PAGE_1: LAW, CHAPTER: "$\\Time$\n"},
         [(CHAPTER, 1, "notation-strict-new-raw-symbol")]),

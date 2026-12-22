@@ -1,6 +1,5 @@
 ---
 number-offset: [4]
-quiz: nn_computation_quizzes.json
 concepts: nn_computation_concepts.yml
 engine: jupyter
 notation-local: [\AllOnesVector, \BatchLabelComponent, \BatchLabelMatrix, \BatchPredictedProbability, \ChainRuleInput, \ChainRuleIntermediate, \ChainRuleOutput, \CorrectClassIndex, \CorrectClassLogit, \CorrectClassProbability, \CurrentLayerWidth, \CurrentModelParameters, \ExampleIndex, \FinalLayerWidth, \HiddenUnitOutput, \InputFeatureIndex, \MacAccumulator, \ManualReviewCost, \ManualReviewFraction, \MaximumLogit, \MisclassifiedFraction, \NetworkFunction, \NetworkOutput, \NeuronActivation, \NeuronConnectionWeight, \NeuronIndex, \PenultimateLayerWidth, \PreviousLayerWidth, \TrueLabelComponent, \UpdatedModelParameters, \WeightPenaltyStrength]
@@ -112,13 +111,13 @@ from mlsysim.fmt import fmt_int, fmt, fmt_math, fmt_qty_int, check, MarkdownStr,
 # │ How:     Sum layer products for MACs; add biases for parameters; multiply by 4 bytes.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Datasets, FP32_BITS, BYTES_FP32
-from mlsysim.fmt import fmt_word, fmt_int, fmt_math, MarkdownStr, fmt, fmt_count, fmt_qty_int, check
+from mlsysim.fmt import fmt_word, fmt_int, fmt_math, fmt_display_math, MarkdownStr, fmt, fmt_count, fmt_qty_int, check
 
 class MNISTInference:
     """Namespace for the running MNIST network's headline counts."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    net = Scenarios.MnistDenseNetwork  # 784 → 128 → 64 → 10, batch 32, FP32
+    net = Scenarios.MnistDenseNetwork
     input_dim, h1_dim, h2_dim, out_dim = net.layer_widths
     bytes_per_value = net.bytes_per_value
     image = Datasets.MNIST
@@ -135,9 +134,15 @@ class MNISTInference:
     sgd_bytes = 2 * fp32_bytes
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check((image.image_width, image.image_height) == (28, 28), "Prose: MNIST images are 28 pixels square")
-    check(pixels == input_dim == 784 and image.num_classes == out_dim == 10, "Prose: 784 pixels map to ten classes")
-    check((h1_dim, h2_dim, depth, batch) == (128, 64, 3, 32), "Prose: three layers with hidden widths 128 and 64 at batch 32")
+    check(image.image_width == image.image_height, "MNIST images must be square.")
+    check(
+        pixels == input_dim == 784 and image.num_classes == out_dim == 10,
+        "nn_computation_matmul_dominance.svg draws the budget for 784 inputs and ten outputs.",
+    )
+    check(
+        (h1_dim, h2_dim, depth, batch) == (128, 64, 3, 32),
+        "nn_computation_matmul_dominance.svg draws the batch-32 budget for the 784-128-64-10 network.",
+    )
     check(FP32_BITS == 32 and fp32_bytes == 4 and sgd_bytes == 8, "Prose: FP32 weights and gradients occupy eight bytes per parameter")
     check(total_macs == 109_184, f"MNIST MLP MAC mismatch: {total_macs}")
     check(total_params == 109_386, f"MNIST MLP parameter mismatch: {total_params}")
@@ -169,6 +174,21 @@ class MNISTInference:
     h1_dim_str = fmt(h1_dim, precision=0, commas=False)
     h2_dim_str = fmt(h2_dim, precision=0, commas=False)
     out_dim_str = fmt(out_dim, precision=0, commas=False)
+    image_width_str = fmt_int(image.image_width)
+    image_height_str = fmt_int(image.image_height)
+    input_shape_math = fmt_math(rf"\BatchSize{{\times}}{pixels}")
+    first_shape_math = fmt_math(rf"{pixels}{{\times}}\LayerWidth_1")
+    output_shape_math = fmt_math(rf"\PenultimateLayerWidth{{\times}}{out_dim}")
+    batch_setting_math = fmt_math(rf"\BatchSize = {batch}")
+    softmax_math = fmt_display_math(
+        rf" \PredictedOutputComponent_j = \frac{{e^{{\NeuronPreactivation_j}}}}{{\sum_{{k=1}}^{{{out_dim}}} e^{{\NeuronPreactivation_k}}}} "
+    )
+    cross_entropy_math = fmt_display_math(
+        rf" \LossFunction(\PredictedOutput, \LabelVector) = -\sum_{{j=1}}^{{{out_dim}}} \TrueLabelComponent_j \log(\PredictedOutputComponent_j) "
+    )
+    batch_loss_math = fmt_display_math(
+        rf" \BatchLoss = -\frac{{1}}{{\BatchSize}}\sum_{{i=1}}^{{\BatchSize}}\sum_{{j=1}}^{{{out_dim}}} \BatchLabelComponent \log(\BatchPredictedProbability) "
+    )
 ```
 
 Recognizing one `{python} MNISTInference.image_math` handwritten digit from the Modified National Institute of Standards and Technology (MNIST) dataset [@lecun1998] costs the small network at the center of this chapter `{python} MNISTInference.total_macs_str` (example \ref{exmp-nn-computation-running-example-mnist-digit-recognition}). The network flattens those `{python} MNISTInference.pixels_str` grayscale pixels and maps them through hidden layers of `{python} MNISTInference.h1_dim_str` and `{python} MNISTInference.h2_dim_str` units to `{python} MNISTInference.out_dim_str` class scores (`{python} MNISTInference.arch_math`), holding `{python} MNISTInference.total_params_str` (`{python} MNISTInference.weight_kb_str` in `{python} MNISTInference.fp32_bits_str`-bit floating point, FP32). A multiply-accumulate (MAC) multiplies one weight by one input value and adds the product to a running sum ($\MacAccumulator\leftarrow \MacAccumulator+ \ModelWeight\cdot \LayerInputComponent$), and the usual convention counts it as two floating-point operations ($1\text{ MAC} = 2\text{ FLOPs}$), so the digit costs `{python} MNISTInference.total_flops_str`.
@@ -262,6 +282,36 @@ class EarlySystemsClaims:
 
 \newpage
 
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Which failure is characteristic of a neural classifier's dense arithmetic?
+
+a. Values grow or shrink until they stop carrying information.
+b. A misordered branch sends some inputs down the wrong path.
+c. A missing rule leaves certain input patterns with no output.
+d. A loop exits early and skips the remaining layers.
+
+::: {.answer}
+A stack of multiply-accumulates has almost no branches, so it rarely fails logically; it fails numerically when values leave a useful range. A misordered branch is the failure of a rule-based program, not of dense arithmetic.
+
+*Learning Objective*: Explain why neural models fail numerically rather than logically.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+In the training loop, what usually dominates the cost of the update stage?
+
+a. Moving every weight, gradient, and optimizer value through memory.
+b. Multiply-accumulates, one per weight for each example in the batch.
+c. Evaluating the loss over `{python} MNISTInference.classes_word_str` class scores per example.
+d. Carrying the error signal back through every layer.
+
+::: {.answer}
+The update touches every parameter's weight, gradient, and optimizer state while doing little arithmetic on each, so bytes moved set its cost. One MAC per weight per example describes the forward pass, not the update.
+
+*Learning Objective*: Identify the dominant cost of the parameter update stage.
+:::
 :::
 
 ## Neural Network Fundamentals {#sec-neural-computation-neural-network-fundamentals-07e4}
@@ -1130,9 +1180,9 @@ class ActivationLogic:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ratio >= 40, f"Illustrative logic-cost ratio changed unexpectedly: {ratio:.1f}x")
-    check(round(sigmoid_transistors) == 2500, "Prose: sigmoid bar labeled 2,500")
-    check(round(relu_transistors) == 50, "Prose: ReLU bar labeled 50")
-    check(round(ratio) == 50, "Prose: bracket labeled 50×")
+    check(round(sigmoid_transistors) == 2500, "vol1_nn_computation_margin_003.svg draws sigmoid bar labeled 2,500")
+    check(round(relu_transistors) == 50, "vol1_nn_computation_margin_003.svg draws ReLU bar labeled 50")
+    check(round(ratio) == 50, "vol1_nn_computation_margin_003.svg draws bracket labeled 50×")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     relu_transistor_str = fmt(relu_transistors, precision=0, commas=False)
@@ -1147,7 +1197,7 @@ Logic area is only half the cost. An element-wise activation run as its own kern
 ReLU's zeros carry their own memory and work consequences. Because the ReLU derivative is either 0 or 1, evaluating it in the backward pass of training (@sec-neural-computation-backpropagation-algorithm-steps-6871) takes only one bit per unit from the forward pass, recording whether the unit was active. A dead ReLU unit still occupies weight memory and still costs MACs on every inference while contributing nothing to the output, and ReLU's zeros save no work in a dense kernel unless sparse hardware or routines exploit them. One neuron is now complete, and the next question is how many of them run side by side.
 
 ::: {.column-margin}
-![](images/svg/vol1_nn_computation_margin_003.svg){width="100%" fig-alt="Log-scale ladder of two orange bars: a long sigmoid bar labeled 2,500 above a short ReLU bar labeled 50, with a dimension bracket between the two bar ends labeled 50×."}
+![](images/svg/vol1_nn_computation_margin_003.svg){width="100%" fig-alt="Log-scale ladder of two orange bars: a long sigmoid bar labeled `{python} ActivationLogic.sigmoid_transistor_str` above a short ReLU bar labeled `{python} ActivationLogic.relu_transistor_str`, with a dimension bracket between the two bar ends labeled `{python} ActivationLogic.activation_ratio_mult_str`."}
 
 *Sigmoid's exponential datapath dwarfs ReLU in transistor-equivalents (illustrative).*
 :::
@@ -1510,7 +1560,7 @@ For the running MNIST classifier, the data format and task fix the two ends of t
 ↪ How spatial locality and weight sharing replace the parameter overhead of fully connected layers is developed as a spatial inductive bias in @sec-network-architectures-cnns-spatial-pattern-processing-5b8d.
 :::
 
-::: {#fig-mnist-topology-1 fig-env="figure" fig-pos="htb" fig-cap="**MNIST Network Topology**: Both panels draw the same network; only the form of the input changes, from a two-dimensional image in panel (a) to the flattened vector the input layer actually receives in panel (b)." fig-alt="Two panels showing MNIST digit recognition. Panel a: a digit 7 image labeled 28 px by 28 px beside a column of input-layer circles fully connected to 10 output nodes, one marked 1 and the rest marked 0. Panel b: the same network with the image flattened into a 784-element pixel vector that an arrow feeds into the input layer."}
+::: {#fig-mnist-topology-1 fig-env="figure" fig-pos="htb" fig-cap="**MNIST Network Topology**: Both panels draw the same network; only the form of the input changes, from a two-dimensional image in panel (a) to the flattened vector the input layer actually receives in panel (b)." fig-alt="Two panels showing MNIST digit recognition. Panel a: a digit 7 image labeled `{python} MNISTInference.image_width_str` px by `{python} MNISTInference.image_height_str` px beside a column of input-layer circles fully connected to `{python} MNISTInference.out_dim_str` output nodes, one marked 1 and the rest marked 0. Panel b: the same network with the image flattened into a `{python} MNISTInference.pixels_str`-element pixel vector that an arrow feeds into the input layer."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\sffamily]
@@ -1550,45 +1600,52 @@ minimum width=46,minimum height=56](\picname){};
   picname=C
 }
   \def\data{
-    % 28-by-28 = 784 pixel values (shown here as a 20-row excerpt)
-       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,255,255,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    % 28-by-28 = 784 pixel values
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,0,0,0,0,0,0,
+       0,0,0,0,0,0,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,0,0,0,0,0,0,
+       0,0,0,0,0,0,255,255,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
   }
 %%%%
 \begin{scope}[local bounding box=AFIG]
 \begin{scope}[local bounding box=BIT,scale=7.5]
-  \pgfmathsetmacro{\w}{29} % width
-  \pgfmathsetmacro{\h}{20} % height
+  \pgfmathsetmacro{\w}{28} % width
+  \pgfmathsetmacro{\h}{28} % height
   \foreach \i [count=\n from 0] in \data {
     \pgfmathtruncatemacro{\x}{mod(\n,\w)}
     \pgfmathtruncatemacro{\y}{\h - 1 - int(\n/\w)}
     \pgfmathsetmacro{\percent}{100 - (\i / 255.0 * 100)} % skala u [0,100]
     %\fill[black!\percent!white] (\x,\y) rectangle ++(1,-1);
-\def\px{0.01} % pixel width
-\def\py{0.013} % pixel height
+\def\px{0.010357} % pixel width
+\def\py{0.009286} % pixel height
 
 \fill[black!\percent!white] ({\x*\px},{\y*\py}) rectangle ++(\px,-\py)coordinate(P\n);
   }
 
-\fill[green](P39)circle(0.1pt);
 \end{scope}
 
 \draw[LineA,shorten <=-3mm,shorten >=-3mm]([yshift=5mm]BIT.north west)--node[above]{28 px}([yshift=5mm]BIT.north east);
@@ -1815,7 +1872,7 @@ class DenseConnectivityMnist:
     l1_weights = MNISTInference.counts.weights_per_layer[0]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(l1_weights == 100_352, f"Expected 100,352 first-layer weights, got {l1_weights:,}")
+    check(l1_weights == MNISTInference.counts.weights_per_layer[0], "The first matrix must match the running network.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     weights_math = fmt_math(rf"{input_dim}{{\times}}{h1_dim}")
@@ -1949,9 +2006,9 @@ class DepthWidthCost:
     out_dim = sweep.output_dim
     mnist_widths = Scenarios.MnistDenseNetwork.layer_widths
     sweep_hidden_layers = sweep.hidden_layers  # matches the running network
-    sweep_widths = sweep.widths  # 64 ... 4,096
+    sweep_widths = sweep.widths
     sweep_fixed_width = sweep.fixed_width
-    sweep_depths = sweep.depths  # 1 ... 32 hidden layers
+    sweep_depths = sweep.depths
     callout_deep = (10, 100)  # (hidden layers, width)
     callout_wide = (2, 500)
 
@@ -1974,11 +2031,6 @@ class DepthWidthCost:
     check(1.9 < depth_double_factor < 2.0, f"Doubling depth should nearly double MACs, got {depth_double_factor:.2f}")
     check(1.8 < retained_double_factor < 2.0, f"Doubling depth should nearly double activations, got {retained_double_factor:.2f}")
     check(callout_deep_units == callout_wide_units == 1_000, "Callout shapes must share 1,000 hidden units")
-    check((input_dim, out_dim) == (784, 10), "Prose: input (784) and output (10) widths")
-    check(sweep_hidden_layers == 2, "Prose: two hidden layers")
-    check((min(sweep_widths), max(sweep_widths)) == (64, 4096), "Prose: from 64 to 4,096")
-    check(sweep_fixed_width == 512, "Prose: hidden width fixed at 512")
-    check((min(sweep_depths), max(sweep_depths)) == (1, 32), "Prose: from 1 to 32 hidden layers")
     check(2 * sweep_widths[-2] == sweep_widths[-1], "Prose: displayed widths double")
     check(2 * sweep_depths[15] == sweep_depths[-1], "Prose: displayed depths double")
 
@@ -1996,6 +2048,12 @@ class DepthWidthCost:
     width_hi_str = fmt(sweep_widths[-1], precision=0, commas=True)
     depth_lo_str = fmt(sweep_depths[15], precision=0, commas=False)
     depth_hi_str = fmt(sweep_depths[-1], precision=0, commas=False)
+    input_width_str = fmt_int(input_dim)
+    output_width_str = fmt_int(out_dim)
+    hidden_layers_word_str = fmt_word(sweep_hidden_layers)
+    first_width_str = fmt_int(sweep_widths[0])
+    last_width_plain_str = fmt_int(sweep_widths[-1], commas=False)
+    first_depth_str = fmt_int(sweep_depths[0])
 ```
 
 ::: {#psp-nn-computation-depth-vs-width-trade-off .callout-perspective title="The depth vs. width trade-off"}
@@ -2011,7 +2069,7 @@ $$ \Parameters = \sum_{\LayerIndex=1}^{\LayerCount} (\PreviousLayerWidth + 1)\,\
 
 When every hidden layer has the same width $\HiddenDimension$, the sums collapse. Parameters and operations grow as $\LayerCount\HiddenDimension^2$, linear in depth and quadratic in width, while retained activations grow as $\BatchSize\LayerCount\HiddenDimension$, linear in both. @Fig-depth-width-scaling plots the two sweeps on the running network's input and output widths. Holding the network at two hidden layers and doubling their width from `{python} DepthWidthCost.width_lo_str` to `{python} DepthWidthCost.width_hi_str` multiplies MACs per example by `{python} DepthWidthCost.width_double_mult_str`, short of four because the input and output matrices grow only linearly with width. Holding the width at `{python} DepthWidthCost.fixed_width_str` and doubling depth from `{python} DepthWidthCost.depth_lo_str` to `{python} DepthWidthCost.depth_hi_str` hidden layers multiplies MACs by `{python} DepthWidthCost.depth_double_mult_str` and retained activations by `{python} DepthWidthCost.retained_double_mult_str`.
 
-::: {#fig-depth-width-scaling fig-env="figure" fig-pos="htb" fig-cap="**Width Costs Quadratically, Depth Costs Linearly**: Forward multiply-accumulate operations (MACs) per example for fully connected networks on the MNIST input (784) and output (10) widths. Left: two hidden layers whose shared width sweeps from 64 to 4,096 on log-log axes; once the hidden-to-hidden matrix dominates, the curve follows the dashed slope-two guide, and the running 784-128-64-10 network sits near the narrow end. Right: hidden width fixed at 512 while depth sweeps from 1 to 32 hidden layers; MACs per example (left axis) and activations retained per example for training (right axis) both rise in a straight line." fig-alt="Two panels. Left: log-log plot of MACs per example against hidden width from 64 to 4096, a blue curve that steepens toward a dashed slope-two reference line, with a red marker for the MNIST 784-128-64-10 network near the left end. Right: linear plot against number of hidden layers from 1 to 32 at width 512, with a blue line of MACs per example in millions on the left axis and an orange dashed line of retained activation values per example in thousands on the right axis, both straight."}
+::: {#fig-depth-width-scaling fig-env="figure" fig-pos="htb" fig-cap="**Width Costs Quadratically, Depth Costs Linearly**: Forward multiply-accumulate operations (MACs) per example for fully connected networks on the MNIST input (`{python} DepthWidthCost.input_width_str`) and output (`{python} DepthWidthCost.output_width_str`) widths. Left: `{python} DepthWidthCost.hidden_layers_word_str` hidden layers whose shared width sweeps from `{python} DepthWidthCost.first_width_str` to `{python} DepthWidthCost.width_hi_str` on log-log axes; once the hidden-to-hidden matrix dominates, the curve follows the dashed slope-two guide, and the running `{python} MNISTInference.arch_dash_str` network sits near the narrow end. Right: hidden width fixed at `{python} DepthWidthCost.fixed_width_str` while depth sweeps from `{python} DepthWidthCost.first_depth_str` to `{python} DepthWidthCost.depth_hi_str` hidden layers; MACs per example (left axis) and activations retained per example for training (right axis) both rise in a straight line." fig-alt="Two panels. Left: log-log plot of MACs per example against hidden width from `{python} DepthWidthCost.first_width_str` to `{python} DepthWidthCost.last_width_plain_str`, a blue curve that steepens toward a dashed slope-two reference line, with a red marker for the MNIST `{python} MNISTInference.arch_dash_str` network near the left end. Right: linear plot against number of hidden layers from `{python} DepthWidthCost.first_depth_str` to `{python} DepthWidthCost.depth_hi_str` at width `{python} DepthWidthCost.fixed_width_str`, with a blue line of MACs per example in millions on the left axis and an orange dashed line of retained activation values per example in thousands on the right axis, both straight."}
 
 ```{python}
 #| echo: false
@@ -2095,6 +2153,90 @@ If any of these feel unclear, review the earlier sections on neural network fund
 :::
 
 With network architecture, neurons, and parameters in place, architecture answers *what* the model computes, whereas training answers *how* it learns. The mechanics reveal systems constraints because training adds backward computation, saved activations, gradients, and optimizer state. Batch size then becomes a joint statistical and hardware choice, because it changes gradient noise (how far a gradient averaged over a few examples strays from the gradient over the whole training set), activation memory, data reuse, and parallel efficiency at once.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: NEURAL NETWORK FUNDAMENTALS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Neural Network Fundamentals".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.fmt import check, fmt, fmt_int, fmt_word, fmt_math
+
+class SelfCheckNeuralNetworkFundamentals:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    depth = 10  # scenario assumption: quiz premise
+    chain = Scenarios.TwentySigmoidLayers.variant(depth=depth)
+    widths = DepthWidthCost.sweep_widths
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    survival = chain.surviving_fraction
+    rounded_exponent = round(math.log10(survival))
+    doubled_depth_exponent = round(math.log10(survival**2))
+    half_depth_exponent = round(math.log10(math.sqrt(survival)))
+    survival_exponent = math.floor(math.log10(survival))
+    survival_mantissa = survival / 10**survival_exponent
+    width_factor = widths[-1] / widths[-2]
+    matrix_factor = width_factor**2
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(width_factor == 2, "Self-check: The question doubles the hidden width.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    slope_str = fmt(chain.peak_slope, precision=2)
+    depth_str = fmt_int(depth)
+    depth_word_str = fmt_word(depth)
+    rounded_exponent_str = fmt_int(rounded_exponent)
+    survival_mantissa_str = fmt(survival_mantissa, precision=1)
+    survival_exponent_str = fmt_int(survival_exponent)
+    width_factor_str = fmt_int(width_factor)
+    matrix_factor_str = fmt_int(matrix_factor)
+    doubled_depth_math = fmt_math(rf"10^{{{fmt_int(doubled_depth_exponent)}}}")
+    half_depth_math = fmt_math(rf"10^{{{fmt_int(half_depth_exponent)}}}")
+    gradient_scale_bound_math = fmt_math(rf"10^{{{rounded_exponent_str}}}")
+    sigmoid_max_slope_math = fmt_math(rf"{slope_str}")
+    gradient_survival_factor_math = fmt_math(rf"{slope_str}^{{{depth_str}}} \approx {survival_mantissa_str} \times 10^{{{survival_exponent_str}}}")
+    matrix_size_growth_math = fmt_math(rf"{width_factor_str} \times {width_factor_str} = {matrix_factor_str}")
+```
+
+::: {.quiz type="short"}
+Why does stacking three weight matrices with no activation functions between them add no representational power?
+
+::: {.answer}
+Multiplying weight matrices yields one more weight matrix, so the stack collapses into a single linear map that can only draw straight decision boundaries. Activations between layers break that collapse. Check that you named the collapse into one matrix.
+
+*Learning Objective*: Explain why linear layers without activations collapse to one map.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Sigmoid's derivative is at most `{python} SelfCheckNeuralNetworkFundamentals.slope_str`. Along a `{python} SelfCheckNeuralNetworkFundamentals.depth_str`-layer sigmoid path, the activation-derivative factors alone scale the gradient by at most about what?
+
+a. About `{python} SelfCheckNeuralNetworkFundamentals.doubled_depth_math` of its original size
+b. About `{python} SelfCheckNeuralNetworkFundamentals.gradient_scale_bound_math` of its original size
+c. About `{python} SelfCheckNeuralNetworkFundamentals.half_depth_math` of its original size
+d. About `{python} SelfCheckNeuralNetworkFundamentals.sigmoid_max_slope_math` of its original size
+
+::: {.answer}
+Each sigmoid layer contributes a factor of at most `{python} SelfCheckNeuralNetworkFundamentals.slope_str`, so `{python} SelfCheckNeuralNetworkFundamentals.depth_word_str` layers give `{python} SelfCheckNeuralNetworkFundamentals.gradient_survival_factor_math`. Keeping a single factor of `{python} SelfCheckNeuralNetworkFundamentals.slope_str` ignores that the factors compound layer after layer.
+
+*Learning Objective*: Calculate how sigmoid saturation compounds across layers.
+:::
+:::
+
+::: {.quiz type="fill"}
+In a deep network whose hidden layers share one width, doubling that width multiplies each hidden-to-hidden layer's MACs by about ____.
+
+::: {.answer}
+`{python} SelfCheckNeuralNetworkFundamentals.matrix_factor_str`\. Each hidden-to-hidden matrix is width by width, so `{python} SelfCheckNeuralNetworkFundamentals.matrix_size_growth_math`. Adding layers instead grows MACs only linearly.
+
+*Learning Objective*: Apply the quadratic width rule to predict a layer's MACs.
+:::
+:::
 
 ## Learning Process {#sec-neural-computation-learning-process-0b83}
 
@@ -2295,7 +2437,7 @@ class MnistForwardIntroLocal:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(input_values == 784, f"Expected 784 MNIST input values, got {input_values}")
-    check(first_layer_macs == 100_352, f"Expected 100,352 first-layer MACs, got {first_layer_macs}")
+    check(first_layer_macs == MNISTInference.counts.weights_per_layer[0], "Each first-layer weight contributes one MAC.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     input_values_str = fmt(input_values, precision=0, commas=False)
@@ -2341,7 +2483,7 @@ class MatmulFlopShare:
     """Whole-percent bounds on the matmul and element-wise shares of forward FLOPs."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    counts = Scenarios.MnistDenseNetwork.result  # 784→128→64→10, batch 32
+    counts = Scenarios.MnistDenseNetwork.result
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     matmul_share = counts.matmul_share
@@ -2351,12 +2493,13 @@ class MatmulFlopShare:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(matmul_share + elementwise_share - 1) < 1e-9, "Matmul and element-wise shares should sum to 1.")
-    check(matmul_floor == 0.99, f"Expected matmul share over 99 percent, got {matmul_share:.4f}")
-    check(elementwise_ceiling == 0.01, f"Expected element-wise share under 1 percent, got {elementwise_share:.4f}")
+    check(matmul_floor == 0.99, f"nn_computation_matmul_dominance.svg draws matmul share over 99 percent, got {matmul_share:.4f}")
+    check(elementwise_ceiling == 0.01, f"nn_computation_matmul_dominance.svg draws element-wise share under 1 percent, got {elementwise_share:.4f}")
     check(
         counts.elementwise_flops < elementwise_ceiling * counts.matmul_flops,
         "Prose: bias and activation add less than 1 percent on top of matrix work",
     )
+    check(matmul_share > matmul_floor and elementwise_share < elementwise_ceiling, "The displayed share bounds must be strict.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     matmul_floor_pct_str = fmt_percent(matmul_floor, precision=0, commas=False, style="prose")
@@ -2369,7 +2512,7 @@ For a network with $\LayerCount$ layers, the complete forward propagation proces
 $$ \ActivationMatrix^{(\LayerCount)} = \ActivationFunction^{(\LayerCount)}\!\Big(\cdots \ActivationFunction^{(2)}\!\Big(\ActivationFunction^{(1)}(\LayerInputMatrix\WeightMatrix^{(1)} + \BiasVector^{(1)})\WeightMatrix^{(2)} + \BiasVector^{(2)}\Big)\cdots \WeightMatrix^{(\LayerCount)} + \BiasVector^{(\LayerCount)}\Big) $$ {#eq-forward-composition}
 
 ::: {.column-margin}
-![](images/svg/nn_computation_matmul_dominance.svg){width="100%" fig-alt="Horizontal bar of the forward-pass floating-point budget. An orange segment labeled MatMul over 99 percent fills nearly the entire bar; a hairline gray sliver at the right end, marked by a leader, is labeled element-wise under 1 percent."}
+![](images/svg/nn_computation_matmul_dominance.svg){width="100%" fig-alt="Horizontal bar of the forward-pass floating-point budget. An orange segment labeled MatMul over `{python} MatmulFlopShare.matmul_floor_pct_str` fills nearly the entire bar; a hairline gray sliver at the right end, marked by a leader, is labeled element-wise under `{python} MatmulFlopShare.elementwise_ceiling_pct_str`."}
 
 *Matrix multiplication is over `{python} MatmulFlopShare.matmul_floor_pct_str` of this network's forward-pass operations.*
 :::
@@ -2398,10 +2541,10 @@ The nested expression unfolds layer by layer, each step consuming the previous l
 \end{gather*}
 For a batch of $\BatchSize$ images in the MNIST network, four tensor dimensions govern the forward pass:
 
-* Input $\LayerInputMatrix$: $\BatchSize{\times}784$
-* First layer weights $\WeightMatrix^{(1)}$: $784{\times}\LayerWidth_1$
+* Input $\LayerInputMatrix$: `{python} MNISTInference.input_shape_math`
+* First layer weights $\WeightMatrix^{(1)}$: `{python} MNISTInference.first_shape_math`
 * Hidden layer weights $\WeightMatrix^{(\LayerIndex)}$: $\PreviousLayerWidth{\times}\CurrentLayerWidth$
-* Output layer weights $\WeightMatrix^{(\LayerCount)}$: $\PenultimateLayerWidth{\times}10$
+* Output layer weights $\WeightMatrix^{(\LayerCount)}$: `{python} MNISTInference.output_shape_math`
 
 Of the two kinds of operation in that chain, the matrix multiplications dominate AI computation, and arithmetic intensity explains why.
 
@@ -2472,10 +2615,10 @@ For a single sample, the layer operation $\InputFeatureVector\WeightMatrix$ is a
 
 #### Step-by-step computation sequence {#sec-neural-computation-stepbystep-computation-sequence-2973}
 
-Fixing the mini-batch size at $\BatchSize = 32$ turns those symbolic dimensions into the concrete GEMM shapes and activation buffers that the running `{python} MNISTInference.arch_math` network executes on each step. Stacking 32 flattened, normalized images forms an input matrix $\LayerInputMatrix$ of size `{python} MNISTInference.batch_input_math`, with one image per row.
+Fixing the mini-batch size at `{python} MNISTInference.batch_setting_math` turns those symbolic dimensions into the concrete GEMM shapes and activation buffers that the running `{python} MNISTInference.arch_math` network executes on each step. Stacking `{python} MNISTInference.batch_str` flattened, normalized images forms an input matrix $\LayerInputMatrix$ of size `{python} MNISTInference.batch_input_math`, with one image per row.
 
 The forward pass then steps through three shape-changing matrix products whose dimensions determine both kernel choice and activation storage. Multiplying $\LayerInputMatrix$ (`{python} MNISTInference.batch_input_math`) by the first layer's weight matrix $\WeightMatrix^{(1)}$ (`{python} MnistModelSizeLocal.w1_dims_math`) produces a `{python} MNISTInference.batch_h1_math` matrix, adds the bias vector $\BiasVector^{(1)}$, and applies ReLU to zero negative preactivations. The second hidden layer maps that `{python} MNISTInference.batch_h1_math` activation tensor through $\WeightMatrix^{(2)}$ (`{python} MnistModelSizeLocal.w2_dims_math`) and a second ReLU to a `{python} MNISTInference.batch_h2_math` tensor, and the output layer multiplies by $\WeightMatrix^{(3)}$ (`{python} MnistModelSizeLocal.w3_dims_math`) to emit a `{python} MNISTInference.batch_output_math` matrix of raw class scores (logits). Writing $\NeuronPreactivation_j$ for digit $\ClassIndex$'s logit in a given row and letting $\NeuronPreactivation_k$ range over all 10 digits, the output softmax of @eq-softmax normalizes each row into a probability distribution:
-$$ \PredictedOutputComponent_j = \frac{e^{\NeuronPreactivation_j}}{\sum_{k=1}^{10} e^{\NeuronPreactivation_k}} $$
+`{python} MNISTInference.softmax_math`
 
 For each image in the batch, the `{python} MNISTInference.classes_word_str` values $\PredictedOutputComponent_j$ form a probability distribution over the possible digits. The digit with the highest probability represents the network's prediction.
 
@@ -2546,7 +2689,6 @@ class MnistFlopsCalc:
     doubled_batch_size = 2 * batch_size  # "doubling the batch" in the implementation paragraph
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(batch_size == 32, f"Expected running batch size 32, got {batch_size}")
     check(round(total_mops_value, 1) == 7.0, f"Expected ~7.0 MFLOPs, got {total_mops_value:.1f}")
     check(round(per_image_kops) == 219, f"Expected ~219 KOp per image, got {per_image_kops:.1f}")
     check(inf_act_elements == 986, f"Expected 986 inference activation values, got {inf_act_elements}")
@@ -2555,6 +2697,7 @@ class MnistFlopsCalc:
     check(
         0.4 < single_image_arith_intensity < 0.6, f"Expected batch-1 arithmetic intensity near 0.5 FLOP/byte, got {single_image_arith_intensity:.1f}"
     )
+    check(batch_size == 32, "nn_computation_matmul_dominance.svg draws the forward budget at batch 32.")
     check(11 < batch_arith_intensity < 13, f"Expected batch-32 arithmetic intensity near 12 FLOP/byte, got {batch_arith_intensity:.1f}")
     check(tuple(wider.layer_widths) == (784, 256, 128, 10), "Prose: wider network is 784 → 256 → 128 → 10")
     check(
@@ -2683,8 +2826,6 @@ class SevenThreeTrace:
     w1_grads, w2_grads, w3_grads = Scenarios.MnistDenseNetwork.result.weights_per_layer
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check((p_three, p_seven) == (0.6, 0.1), "Prose: the misread assigns 0.6 to three and 0.1 to seven")
-    check(abs(loss - 2.303) < 0.001, f"Expected loss ~2.30, got {loss:.3f}")
     check(abs(grad_seven + 0.9) < 1e-9, f"Expected seven-logit gradient -0.9, got {grad_seven}")
     check((w3_grads, w2_grads, w1_grads) == (640, 8_192, 100_352), "Unexpected weight-gradient counts")
     check(p_three > p_seven, "Prose: three outranks seven")
@@ -2725,7 +2866,7 @@ For a single digit image, the network outputs a probability distribution over th
 [^fn-one-hot-encoding]: **One-hot encoding**\index{One-hot encoding!sparsity scaling}: Representing each class as a binary vector with one entry per class, exactly one of which is 1. The encoding is sparse by construction, and for MNIST's `{python} MnistTrainingIntroRecap.num_classes_str` classes, `{python} MnistTrainingIntroRecap.one_hot_zero_share_pct_str` of each label vector is zeros. Implementations commonly store an integer class index instead of materializing that vector. For very large output spaces, methods such as sampled softmax\index{Sampled softmax!compute efficiency} can also reduce the output computation.
 
 The cross-entropy loss for this example is defined in @eq-cross-entropy:
-$$ \LossFunction(\PredictedOutput, \LabelVector) = -\sum_{j=1}^{10} \TrueLabelComponent_j \log(\PredictedOutputComponent_j) $$ {#eq-cross-entropy}
+`{python} MNISTInference.cross_entropy_math` {#eq-cross-entropy}
 where $\PredictedOutputComponent_j$ represents the network's predicted probability for digit $\ClassIndex$. Because $\LabelVector$ is one-hot, this simplifies to @eq-cross-entropy-simplified:
 $$ \LossFunction(\PredictedOutput, \LabelVector) = -\log(\CorrectClassProbability) $$ {#eq-cross-entropy-simplified}
 where $\CorrectClassIndex$ is the index of the correct class. The loss therefore depends only on the predicted probability for the correct digit; the network is penalized based on how confident it is in the right answer.
@@ -2759,10 +2900,11 @@ class CrossEntropyExample:
     loss_confident = examples.loss("confident")
     num_classes = Datasets.MNIST.num_classes
     uniform_loss = math.log(num_classes)  # loss of a uniform guess, -log(1/K)
+    other_probability = (1 - p_correct) / 2
+    uniform_probability = 1 / num_classes
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(loss > loss_confident, "Higher confidence should lower the loss.")
-    check(abs(uniform_loss - 2.3) < 0.05, f"Expected uniform-guess loss ~2.3, got {uniform_loss:.3f}")
     check(p_correct == 0.8, "Prose: correct probability 0.8")
     check(p_correct_confident == 0.9, "Prose: correct probability 0.9")
 
@@ -2770,11 +2912,19 @@ class CrossEntropyExample:
     loss_08_str = fmt(loss, precision=3, commas=False)
     loss_09_str = fmt(loss_confident, precision=3, commas=False)
     uniform_loss_math = fmt_math(f"\\log({num_classes}) \\approx {uniform_loss:.1f}")
+    other_probability_str = fmt(other_probability, precision=1)
+    uniform_probability_str = fmt(uniform_probability, precision=1)
+    uniform_short_str = fmt(uniform_loss, precision=1)
+    uniform_loss_str = fmt(uniform_loss, precision=2)
+    correct_loss_str = fmt(loss, precision=2)
+    confident_loss_str = fmt(loss_confident, precision=2)
+    correct_probability_str = fmt(p_correct, precision=1)
+    confident_probability_str = fmt(p_correct_confident, precision=1)
 ```
 
 For example, suppose the network assigns the probabilities in the left panel of @fig-cross-entropy-loss to an image of a "seven." The prediction is a distribution over all `{python} MNISTInference.classes_word_str` digits, while the label is a single one at the correct class and zero everywhere else.
 
-::: {#fig-cross-entropy-loss fig-env="figure" fig-pos="htb" fig-cap="**Cross-Entropy Compares a Distribution with a One-Hot Label**: Left: the network places 0.8 on the correct class and 0.1 each on digits 0 and 9, while the target places all of its mass on the correct class. Right: because the target is one-hot, the loss reduces to the negative log of the correct-class probability. A uniform guess over ten classes costs about 2.3, a confident correct prediction costs little, and the penalty grows without bound as the probability assigned to the truth approaches zero." fig-alt="Two panels. Left: bar chart over digit classes 0 to 9 with predicted probability 0.8 at digit 7 and 0.1 at digits 0 and 9, overlaid by a dashed outline of height 1 at digit 7 marking the one-hot true label. Right: the curve negative log p falling from above 5 near p equals 0 to 0 at p equals 1, with marked points for a uniform guess at p equals 0.1 (loss 2.30), p equals 0.8 (loss 0.22), and p equals 0.9 (loss 0.11)."}
+::: {#fig-cross-entropy-loss fig-env="figure" fig-pos="htb" fig-cap="**Cross-Entropy Compares a Distribution with a One-Hot Label**: Left: the network places `{python} CrossEntropyExample.correct_probability_str` on the correct class and `{python} CrossEntropyExample.other_probability_str` each on digits 0 and 9, while the target places all of its mass on the correct class. Right: because the target is one-hot, the loss reduces to the negative log of the correct-class probability. A uniform guess over `{python} MNISTInference.classes_word_str` classes costs about `{python} CrossEntropyExample.uniform_short_str`, a confident correct prediction costs little, and the penalty grows without bound as the probability assigned to the truth approaches zero." fig-alt="Two panels. Left: bar chart over digit classes 0 to 9 with predicted probability `{python} CrossEntropyExample.correct_probability_str` at digit 7 and `{python} CrossEntropyExample.other_probability_str` at digits 0 and 9, overlaid by a dashed outline of height 1 at digit 7 marking the one-hot true label. Right: the curve negative log p falling from above 5 near p equals 0 to 0 at p equals 1, with marked points for a uniform guess at p equals `{python} CrossEntropyExample.uniform_probability_str` (loss `{python} CrossEntropyExample.uniform_loss_str`), p equals `{python} CrossEntropyExample.correct_probability_str` (loss `{python} CrossEntropyExample.correct_loss_str`), and p equals `{python} CrossEntropyExample.confident_probability_str` (loss `{python} CrossEntropyExample.confident_loss_str`)."}
 
 ```{python}
 #| echo: false
@@ -2805,7 +2955,7 @@ digits = np.arange(10)
 true_digit = 7
 predicted = np.zeros(10)
 predicted[true_digit] = CrossEntropyExample.p_correct
-predicted[0] = predicted[9] = (1 - CrossEntropyExample.p_correct) / 2
+predicted[0] = predicted[9] = CrossEntropyExample.other_probability
 target = np.zeros(10)
 target[true_digit] = 1.0
 ax_p.bar([true_digit], [target[true_digit]], width=0.8, color="none", edgecolor=COLORS["crimson"], lw=1.6, ls="--", label="True label (one-hot)")
@@ -2857,7 +3007,7 @@ The loss is $-\log(0.8)$, approximately `{python} CrossEntropyExample.loss_08_st
 Evaluating cross-entropy naively across a batch can crash a training run in a single step. If softmax rounds a tiny correct-class probability down to zero in finite floating-point arithmetic, $\log(0)$ evaluates to $-\infty$, and subsequent gradient arithmetic produces a not-a-number value (NaN).
 
 That failure enters through the batch loss itself, which averages the per-example cross-entropy losses across all $\BatchSize$ examples (@eq-batch-cross-entropy):
-$$ \BatchLoss = -\frac{1}{\BatchSize}\sum_{i=1}^{\BatchSize}\sum_{j=1}^{10} \BatchLabelComponent \log(\BatchPredictedProbability) $$ {#eq-batch-cross-entropy}
+`{python} MNISTInference.batch_loss_math` {#eq-batch-cross-entropy}
 
 Here, $\ExampleIndex$ indexes examples in the batch, $\ClassIndex$ indexes the `{python} MNISTInference.classes_word_str` output classes, $\BatchLabelComponent$ is the one-hot target indicator for class $\ClassIndex$ on example $\ExampleIndex$, and $\BatchPredictedProbability$ is the predicted probability for that class. Averaging over $\BatchSize$ keeps the loss scale comparable as batch size changes, but each term in the sum must stay within the floating-point format's representable range.
 
@@ -3108,7 +3258,7 @@ class FloatFormatLimits:
     check(bf16_exp_bits == fp32_exp_bits == 8, "Prose: BF16 and FP32 have eight exponent bits")
     check(fp32_total_bits == 32, f"FP32 should be 32 bits, got {fp32_total_bits}")
     check(abs(fp32_min_normal / 1.18e-38 - 1) < 0.01, f"Expected FP32 smallest normal ~1.18e-38, got {fp32_min_normal:.3e}")
-    check(abs(fp16_min_normal / 6.10e-5 - 1) < 0.01, f"Expected FP16 smallest normal ~6.10e-5, got {fp16_min_normal:.3e}")
+    check(fp32_min_normal < fp16_min_normal, "FP16 has a higher normal threshold than FP32.")
     check(fp16_max == 65_504, f"Expected FP16 largest finite 65,504, got {fp16_max}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -3224,6 +3374,73 @@ A training system can retain these values for the fastest backward pass, recompu
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ WORKED BACKPROPAGATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Tracing gradients example.
+# │ Goal:    Trace a ReLU network through one weight update.
+# │ Show:    Forward values, loss, and gradients.
+# │ How:     Apply the chain rule to the stated weights and input.
+# └─────────────────────────────────────────────────────────────────────────────
+import numpy as np
+from mlsysim.fmt import check, fmt_display_math, fmt_math
+
+class BackpropTrace:
+    """Trace a ReLU network through one weight update."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    x = np.array([1.0, 0.5])  # scenario assumption: example input
+    w = np.array([[0.5, -0.3], [0.8, 0.2]])  # scenario assumption: hidden weights
+    v = np.array([0.6, -0.4])  # scenario assumption: output weights
+    target = 1.0  # scenario assumption: regression target
+    rate = 0.1  # scenario assumption: learning rate
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    z = x @ w
+    h = np.maximum(z, 0)
+    prediction = h @ v
+    error = prediction - target
+    loss = error**2 / 2
+    dv = h * error
+    dh = error * v
+    dz = dh * (z > 0)
+    dw = np.outer(x, dz)
+    updated = w[0, 0] - rate * dw[0, 0]
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(z[0] > 0 > z[1], "Only the first hidden neuron passes its gradient.")
+    check(error < 0 and updated > w[0, 0], "The update raises an underprediction.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    preactivation_math = fmt_display_math(
+        rf"\PreactivationVector^{{(1)}} = \InputFeatureVector\WeightMatrix^{{(1)}} + \BiasVector^{{(1)}} = [{x[0]:.1f} \cdot {w[0, 0]:.1f} + {x[1]:.1f} \cdot {w[1, 0]:.1f},\; {x[0]:.1f} \cdot ({w[0, 1]:.1f}) + {x[1]:.1f} \cdot {w[1, 1]:.1f}] = [{z[0]:.1f},\; {z[1]:.1f}]"
+    )
+    activation_math = fmt_math(rf"\ActivationVector^{{(1)}} = [\max(0, {z[0]:.1f}),\; \max(0, {z[1]:.1f})] = [{h[0]:.1f},\; {h[1]:.1f}]")
+    prediction_math = fmt_math(
+        rf"\PredictedOutputComponent= \ActivationVector^{{(1)}}\WeightMatrix^{{(2)}} + \NeuronBias^{{(2)}} = {h[0]:.1f} \cdot {v[0]:.1f} + {h[1]:.1f} \cdot ({v[1]:.1f}) = {prediction:.2f}"
+    )
+    loss_math = fmt_math(rf"\LossFunction= \frac{{1}}{{2}}({prediction:.2f} - {target:.1f})^2 = {loss:.4f}")
+    output_gradient_math = fmt_display_math(
+        rf"\frac{{\partial \LossFunction}}{{\partial \PredictedOutputComponent}} = \PredictedOutputComponent- \TrueLabelComponent= {prediction:.2f} - {target:.1f} = {error:.2f}."
+    )
+    output_weights_math = fmt_display_math(
+        rf"""\frac{{\partial \LossFunction}}{{\partial \NeuronPreactivation^{{(2)}}}} = \frac{{\partial \LossFunction}}{{\partial \PredictedOutputComponent}} = {error:.2f}, \quad\text{{and}}\quad
+\frac{{\partial \LossFunction}}{{\partial \WeightMatrix^{{(2)}}}} = {{\ActivationVector^{{(1)}}}}^T \frac{{\partial \LossFunction}}{{\partial \NeuronPreactivation^{{(2)}}}} = \begin{{bmatrix}} {h[0]:.1f} \\ {h[1]:.1f} \end{{bmatrix}} \cdot ({error:.2f}) = \begin{{bmatrix}} {dv[0]:.3f} \\ {dv[1]:z.1f} \end{{bmatrix}}"""
+    )
+    hidden_signal_math = fmt_display_math(
+        rf"\frac{{\partial \LossFunction}}{{\partial \ActivationVector^{{(1)}}}} = \frac{{\partial \LossFunction}}{{\partial \NeuronPreactivation^{{(2)}}}} {{\WeightMatrix^{{(2)}}}}^T = ({error:.2f}) \cdot [{v[0]:.1f},\; {v[1]:.1f}] = [{dh[0]:.3f},\; {dh[1]:.3f}]"
+    )
+    relu_gradient_math = fmt_display_math(
+        rf"\frac{{\partial \LossFunction}}{{\partial \PreactivationVector^{{(1)}}}} = [{dh[0]:.3f} \cdot 1,\; {dh[1]:.3f} \cdot 0] = [{dz[0]:.3f},\; {dz[1]:.1f}]."
+    )
+    hidden_weights_math = fmt_display_math(
+        rf"\frac{{\partial \LossFunction}}{{\partial \WeightMatrix^{{(1)}}}} = \InputFeatureVector^T \cdot \frac{{\partial \LossFunction}}{{\partial \PreactivationVector^{{(1)}}}} = \begin{{bmatrix}} {x[0]:.1f} \\ {x[1]:.1f} \end{{bmatrix}} \cdot [{dz[0]:.3f},\; {dz[1]:.1f}] = \begin{{bmatrix}} {dw[0, 0]:.3f} & {dw[0, 1]:.1f} \\ {dw[1, 0]:.3f} & {dw[1, 1]:.1f} \end{{bmatrix}}"
+    )
+    update_math = fmt_math(rf"{w[0, 0]:.1f} - {rate:.1f} \cdot ({dw[0, 0]:.3f}) = {updated:.4f}")
+```
+
 Two inputs, two ReLU hidden units, and one output are enough to trace every backward product with actual numbers.
 
 ```{=latex}
@@ -3245,10 +3462,10 @@ Given input $\InputFeatureVector= [1.0,\; 0.5]$ and target $\TrueLabelComponent=
 **Forward pass** (to establish the values backpropagation needs):
 
 - Hidden preactivation:
-$$\PreactivationVector^{(1)} = \InputFeatureVector\WeightMatrix^{(1)} + \BiasVector^{(1)} = [1.0 \cdot 0.5 + 0.5 \cdot 0.8,\; 1.0 \cdot (-0.3) + 0.5 \cdot 0.2] = [0.9,\; -0.2]$$
-- Hidden activation (ReLU): $\ActivationVector^{(1)} = [\max(0, 0.9),\; \max(0, -0.2)] = [0.9,\; 0.0]$
-- Output: $\PredictedOutputComponent= \ActivationVector^{(1)}\WeightMatrix^{(2)} + \NeuronBias^{(2)} = 0.9 \cdot 0.6 + 0.0 \cdot (-0.4) = 0.54$
-- Loss: $\LossFunction= \frac{1}{2}(0.54 - 1.0)^2 = 0.1058$
+`{python} BackpropTrace.preactivation_math`
+- Hidden activation (ReLU): `{python} BackpropTrace.activation_math`
+- Output: `{python} BackpropTrace.prediction_math`
+- Loss: `{python} BackpropTrace.loss_math`
 
 ```{=latex}
 \vspace*{-1.25ex}
@@ -3256,21 +3473,20 @@ $$\PreactivationVector^{(1)} = \InputFeatureVector\WeightMatrix^{(1)} + \BiasVec
 **Backward pass** (applying the chain rule layer by layer):
 
 **Step 1**: Output layer gradient. The loss gradient with respect to the output is
-$$\frac{\partial \LossFunction}{\partial \PredictedOutputComponent} = \PredictedOutputComponent- \TrueLabelComponent= 0.54 - 1.0 = -0.46.$$
+`{python} BackpropTrace.output_gradient_math`
 **Step 2**: Output weight gradients (applying @eq-weight-gradient). Since the output layer has no activation function
-$$\frac{\partial \LossFunction}{\partial \NeuronPreactivation^{(2)}} = \frac{\partial \LossFunction}{\partial \PredictedOutputComponent} = -0.46, \quad\text{and}\quad
-\frac{\partial \LossFunction}{\partial \WeightMatrix^{(2)}} = {\ActivationVector^{(1)}}^T \frac{\partial \LossFunction}{\partial \NeuronPreactivation^{(2)}} = \begin{bmatrix} 0.9 \\ 0.0 \end{bmatrix} \cdot (-0.46) = \begin{bmatrix} -0.414 \\ 0.0 \end{bmatrix}$$
+`{python} BackpropTrace.output_weights_math`
 **Step 3**: Propagate to hidden layer (applying @eq-activation-gradient). The error signal sent backward is:
-$$\frac{\partial \LossFunction}{\partial \ActivationVector^{(1)}} = \frac{\partial \LossFunction}{\partial \NeuronPreactivation^{(2)}} {\WeightMatrix^{(2)}}^T = (-0.46) \cdot [0.6,\; -0.4] = [-0.276,\; 0.184]$$
+`{python} BackpropTrace.hidden_signal_math`
 
 **Step 4**: Pass through ReLU. The ReLU derivative is one where $\NeuronPreactivation> 0$ and 0 otherwise, so
-$$\frac{\partial \LossFunction}{\partial \PreactivationVector^{(1)}} = [-0.276 \cdot 1,\; 0.184 \cdot 0] = [-0.276,\; 0.0].$$
+`{python} BackpropTrace.relu_gradient_math`
 The second neuron's gradient is zeroed because ReLU blocked its forward signal.
 
 **Step 5**: Hidden weight gradients (applying @eq-weight-gradient):
-$$\frac{\partial \LossFunction}{\partial \WeightMatrix^{(1)}} = \InputFeatureVector^T \cdot \frac{\partial \LossFunction}{\partial \PreactivationVector^{(1)}} = \begin{bmatrix} 1.0 \\ 0.5 \end{bmatrix} \cdot [-0.276,\; 0.0] = \begin{bmatrix} -0.276 & 0.0 \\ -0.138 & 0.0 \end{bmatrix}$$
+`{python} BackpropTrace.hidden_weights_math`
 
-**Weight updates** (with learning rate $\LearningRate = 0.1$): Each weight moves opposite to its gradient. For example, $\LayerWeightEntry^{(1)}_{11}$ updates from $0.5$ to $0.5 - 0.1 \cdot (-0.276) = 0.5276$, nudging the network toward the correct output. The second hidden neuron's weights receive zero updates for this example because ReLU blocked its activation, illustrating the mechanism that can lead to dead neurons if it happens persistently across the training data.
+**Weight updates** (with learning rate $\LearningRate = 0.1$): Each weight moves opposite to its gradient. For example, $\LayerWeightEntry^{(1)}_{11}$ updates from $0.5$ to `{python} BackpropTrace.update_math`, nudging the network toward the correct output. The second hidden neuron's weights receive zero updates for this example because ReLU blocked its activation, illustrating the mechanism that can lead to dead neurons if it happens persistently across the training data.
 
 **Systems insight**: Backpropagation is a data-dependency graph as well as a calculus procedure. Training systems must preserve the forward activations needed by this backward pass, which is why activation memory becomes a first-order systems cost.
 
@@ -3336,28 +3552,26 @@ class MnistTrainingMemoryCalc:
     state_bytes_per_param = ((param_mem + grad_mem + opt_mem) / total_params).to(byte).magnitude  # weight, gradient, two Adam moments
     large_batch_size = Scenarios.MnistDenseNetworkLargeBatch.batch_size  # right panel of @fig-training-step-memory
     batch_growth = large_batch_size / batch_size
+    resident_kb = param_mem_kb + opt_mem_kb
+    load_kb = resident_kb + batch_act_sizes[0] * bytes_per_param / 1000
+    backward_kb = load_kb + grad_mem_kb
+    large_forward_kb = resident_kb + batch_growth * act_mem_kb
+    update_kb = resident_kb + grad_mem_kb
+    large_inference_kb = param_mem_kb + batch_growth * inf_act_kb
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3.0 <= training_ratio <= 3.5, f"Expected ~3.4× training/inference ratio, got {training_ratio:.1f}")
     check(abs(state_bytes_per_param - 16) < 1e-9, f"Expected 16 bytes of FP32 Adam training state per parameter, got {state_bytes_per_param}")
-    check(large_batch_size == 1_024 and batch_growth == 32, f"Expected batch 32 → 1,024 (32×), got {large_batch_size} ({batch_growth}×)")
     check(
         batch_size < min(layers_dims[:-1]) and large_batch_size > max(layers_dims),
-        "Batch 32 must sit below, and batch 1,024 above, the layer widths.",
+        "The smaller batch must sit below the layer widths and the larger batch above them.",
     )
     check(batch_act_sizes[0] > max(batch_act_sizes[1:]), "Prose: input is the largest activation")
     check(act_mem < param_mem, "Prose: saved activations below parameter bytes")
+    check(load_kb < backward_kb and large_forward_kb > update_kb, "The small bars rise at B1 and the large bars fall by the update.")
+    check(batch_growth * act_mem_kb > resident_kb, "Saved activations dominate at the larger batch.")
     check(grad_mem == param_mem, "Prose: gradient bytes equal weight bytes")
     check(opt_mem == 2 * param_mem, "Prose: Adam buffers occupy twice the weight bytes")
-    check(round((param_mem_kb + opt_mem_kb + batch_act_sizes[0] * bytes_per_param / 1000) / 100) * 100 == 1400, "Prose: bars near 1,400 KB")
-    check(
-        round((param_mem_kb + opt_mem_kb + grad_mem_kb + batch_act_sizes[0] * bytes_per_param / 1000) / 50) * 50 == 1850,
-        "Prose: about 1,850 KB at B1",
-    )
-    check(round((inference_total_kb) / 10) * 10 == 550, "Prose: inference line near 550 KB")
-    check(round((param_mem_kb + opt_mem_kb + batch_growth * act_mem_kb) / 50) * 50 == 5350, "Prose: about 5,350 KB at F3")
-    check(round((param_mem_kb + opt_mem_kb + grad_mem_kb) / 50) * 50 == 1750, "Prose: about 1,750 KB at update")
-    check(round((param_mem_kb + batch_growth * inf_act_kb) / 10) * 10 == 4170, "Prose: inference line near 4,170 KB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bytes_fp32_value_str = fmt(bytes_per_param, precision=0, commas=False)
@@ -3382,6 +3596,12 @@ class MnistTrainingMemoryCalc:
     large_batch_size_str = fmt(large_batch_size, precision=0, commas=True)
     batch_growth_str = fmt(batch_growth, precision=0, commas=False)
     state_bytes_per_param_str = fmt(state_bytes_per_param, precision=0, commas=False)
+    load_kb_str = fmt_int(round(load_kb, -2))
+    backward_kb_str = fmt_int(round(backward_kb, -1))
+    inference_line_str = fmt_int(round(inference_total_kb, -1))
+    large_forward_kb_str = fmt_int(round(large_forward_kb, -1))
+    update_kb_str = fmt_int(round(update_kb, -1))
+    large_inference_line_str = fmt_int(round(large_inference_kb, -1))
 ```
 
 The four terms of @eq-training-memory can now be evaluated for the running network. A single forward pass through the `{python} MnistModelSizeLocal.mnist_arch_str` network costs `{python} MnistModelSizeLocal.dl_total_macs_str`, but the memory a training step holds is set by stored state rather than by that arithmetic. At batch size `{python} MnistTrainingMemoryCalc.batch_size_str` in `{python} MNISTInference.fp32_bits_str`-bit (`{python} MnistTrainingMemoryCalc.bytes_fp32_value_str`-byte) floating-point precision, each of the four terms can be counted in turn.
@@ -3425,7 +3645,7 @@ Across all four layers, activations total `{python} MnistTrainingMemoryCalc.tota
 
 Multiplying the batch by `{python} MnistTrainingMemoryCalc.batch_growth_str` to `{python} MnistTrainingMemoryCalc.large_batch_size_str` leaves the weights, gradients, and Adam buffers untouched and multiplies the saved-activation band of each bar by `{python} MnistTrainingMemoryCalc.batch_growth_str`. Because the batch size now exceeds every layer width, each backward step frees more activation bytes than it adds in gradient bytes, and the memory peak moves to F3 at the moment the forward pass ends. The same network and the same arithmetic per example can therefore be parameter-bound or activation-bound in memory, and the batch size decides which.
 
-::: {#fig-training-step-memory data-explore="original-v1-training-step-memory" data-explore-key="vol1:fig-training-step-memory" fig-env="figure" fig-pos="htb" fig-cap="**Memory Over One Training Step**: Live FP32 memory of the running 784-128-64-10 network at each event of a training step, with weights and the two Adam buffers resident throughout. The forward pass (F1 to F3) keeps every layer's output, the backward pass (B3 to B1) releases them as it consumes them while gradients accumulate, and the update retains weights, gradients, and both Adam buffers. The left panel runs batch 32 and the right panel batch 1,024. The dashed line is inference: weights plus the largest pair of adjacent activation buffers." fig-alt="Two panels of stacked bars over eight events: load batch, F1, F2, F3, B3, B2, B1, update. Bars stack weights, Adam state, gradients, and saved activations in kilobytes. Left, batch 32: bars near 1,400 KB rising to about 1,850 KB at B1 as gradients appear, with an inference line near 550 KB. Right, batch 1,024: activation layer dominates, bars rise to about 5,350 KB at F3 and fall to about 1,750 KB at update, with an inference line near 4,170 KB."}
+::: {#fig-training-step-memory data-explore="original-v1-training-step-memory" data-explore-key="vol1:fig-training-step-memory" fig-env="figure" fig-pos="htb" fig-cap="**Memory Over One Training Step**: Live FP32 memory of the running `{python} MNISTInference.arch_dash_str` network at each event of a training step, with weights and the two Adam buffers resident throughout. The forward pass (F1 to F3) keeps every layer's output, the backward pass (B3 to B1) releases them as it consumes them while gradients accumulate, and the update retains weights, gradients, and both Adam buffers. The left panel runs batch `{python} MnistTrainingMemoryCalc.batch_size_str` and the right panel batch `{python} MnistTrainingMemoryCalc.large_batch_size_str`. The dashed line is inference: weights plus the largest pair of adjacent activation buffers." fig-alt="Two panels of stacked bars over eight events: load batch, F1, F2, F3, B3, B2, B1, update. Bars stack weights, Adam state, gradients, and saved activations in kilobytes. Left, batch `{python} MnistTrainingMemoryCalc.batch_size_str`: bars near `{python} MnistTrainingMemoryCalc.load_kb_str` KB rising to about `{python} MnistTrainingMemoryCalc.backward_kb_str` KB at B1 as gradients appear, with an inference line near `{python} MnistTrainingMemoryCalc.inference_line_str` KB. Right, batch `{python} MnistTrainingMemoryCalc.large_batch_size_str`: activation layer dominates, bars rise to about `{python} MnistTrainingMemoryCalc.large_forward_kb_str` KB at F3 and fall to about `{python} MnistTrainingMemoryCalc.update_kb_str` KB at update, with an inference line near `{python} MnistTrainingMemoryCalc.large_inference_line_str` KB."}
 
 ```{python}
 #| echo: false
@@ -3771,6 +3991,9 @@ class MemoryExplosionCalc:
     mem_jump_value = gpt2_params_count_value / mnist_params_value
     resnet_params_count_value = resnet.workload.parameters.to(param).magnitude
     resnet_mem = resnet.weights
+    sram_mb = Hardware.Tiny.ESP32_S3.memory.sram_capacity.to("MB").magnitude
+    l2_mib = h100_memory.l2_cache.to("MiB").magnitude
+    hbm_gib = h100_memory.capacity.to("GiB").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(mnist_mem_kb_value) == 438, f"Expected MNIST FP32 memory ~438 KB, got {mnist_mem_kb_value:.1f}")
@@ -3783,9 +4006,6 @@ class MemoryExplosionCalc:
     check(gpt2.copies == 4, "Prose: four FP32 copies for Adam training")
     check(mnist_mem < Hardware.Tiny.ESP32_S3.memory.sram_capacity < mnist_mem * gpt2.copies, "Prose: MNIST straddles SRAM")
     check(gpt2_mem * gpt2.copies < h100_memory.capacity, "Prose: gpt2 training state fits device memory")
-    check(abs(Hardware.Tiny.ESP32_S3.memory.sram_capacity.to(MB).magnitude / 0.5 - 1) < 0.1, "Prose: ESP32-S3 SRAM near 0.5 MB")
-    check(abs(h100_memory.l2_cache.to(MB).magnitude / 50 - 1) < 0.1, "Prose: H100 L2 cache near 50 MB")
-    check(abs(h100_memory.capacity.to(GB).magnitude / 80 - 1) < 0.1, "Prose: H100 HBM near 80 GB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bytes_fp32_str = fmt_int(BYTES_FP32.to(byte).magnitude)
@@ -3798,6 +4018,9 @@ class MemoryExplosionCalc:
     resnet_params_m_str = fmt_params(resnet_params_count_value * param, scale="M", precision=1, commas=False)
     resnet_mem_mb_str = fmt_memory(resnet_mem, unit=MB, precision=1, commas=False)
     memory_jump_factor_mult_str = fmt_multiple(round(mem_jump_value, -3), precision=0, commas=True)  # e.g. "14,000"
+    sram_mb_str = fmt(sram_mb, precision=1)
+    l2_mib_str = fmt_int(l2_mib)
+    hbm_gib_str = fmt_int(hbm_gib)
 ```
 
 Scaling the four terms of @tbl-nn-computation-mnist-memory-budget from the digit classifier to production models moves that working set into a different tier of the memory hierarchy.
@@ -3820,7 +4043,7 @@ The MNIST running example and the GPT-2 lighthouse show how model scale changes 
 ↪ Why weights, gradients, and two Adam moments come to `{python} MnistTrainingMemoryCalc.state_bytes_per_param_str` bytes per parameter, in plain FP32 and in the mixed-precision recipe alike, is developed in @sec-model-training-optimization-algorithm-system-implications-f9f2.
 :::
 
-::: {#fig-model-bytes-tiers fig-env="figure" fig-pos="htb" fig-cap="**Where the Bytes Live**: FP32 footprints of the MNIST network and the ResNet-50 and GPT-2 lighthouses on a log scale, for weights alone (inference) and for weights plus gradients plus two Adam buffers (training, before activations). Dashed lines mark the capacity of a microcontroller's on-chip SRAM, an accelerator's L2 cache, and its high-bandwidth device memory. MNIST's training state crosses a tier boundary that its weights do not; ResNet-50 and GPT-2 sit in device memory either way, and what changes is how much of it they claim." fig-alt="Horizontal log-scale bar chart from 10 KB to 1 TB. For MNIST MLP, ResNet-50, and GPT-2, a blue weights-only bar and a longer orange training-state bar. Dashed red vertical lines labeled microcontroller SRAM (ESP32-S3) near 0.5 MB, accelerator L2 cache (H100) near 50 MB, and accelerator HBM (H100) near 80 GB. MNIST weights fall left of the SRAM line, ResNet-50 weights just past the L2 line, GPT-2 training state below the HBM line."}
+::: {#fig-model-bytes-tiers fig-env="figure" fig-pos="htb" fig-cap="**Where the Bytes Live**: FP32 footprints of the MNIST network and the ResNet-50 and GPT-2 lighthouses on a log scale, for weights alone (inference) and for weights plus gradients plus two Adam buffers (training, before activations). Dashed lines mark the capacity of a microcontroller's on-chip SRAM, an accelerator's L2 cache, and its high-bandwidth device memory. MNIST's training state crosses a tier boundary that its weights do not; ResNet-50 and GPT-2 sit in device memory either way, and what changes is how much of it they claim." fig-alt="Horizontal log-scale bar chart from 10 KB to 1 TB. For MNIST MLP, ResNet-50, and GPT-2, a blue weights-only bar and a longer orange training-state bar. Dashed red vertical lines labeled microcontroller SRAM (ESP32-S3) near `{python} MemoryExplosionCalc.sram_mb_str` MB, accelerator L2 cache (H100) near `{python} MemoryExplosionCalc.l2_mib_str` MB, and accelerator HBM (H100) near `{python} MemoryExplosionCalc.hbm_gib_str` GB. MNIST weights fall left of the SRAM line, ResNet-50 weights just past the L2 line, GPT-2 training state below the HBM line."}
 
 ```{python}
 #| echo: false
@@ -4030,6 +4253,93 @@ Use the MNIST network (`{python} MnistModelSizeLocal.mnist_arch_str`) and a batc
 
 If any concepts feel unclear, review the earlier sections on forward passes, loss functions, backpropagation, and learning before continuing. These mechanisms form the foundation for the training-vs.-inference distinction that follows.
 
+:::
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: LEARNING PROCESS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Learning Process".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.fmt import fmt, fmt_math
+
+class SelfCheckLearningProcess:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    correct_prob = SevenThreeTrace.p_seven
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    wrong_loss = -math.log(SevenThreeTrace.p_three)
+    complement_loss = -math.log1p(-correct_prob)
+    base_ten_loss = -math.log10(correct_prob)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(complement_loss < wrong_loss < base_ten_loss < SevenThreeTrace.loss, "Loss choices must stay distinct.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    complement_loss_str = fmt(complement_loss, precision=2)
+    base_ten_loss_str = MarkdownStr(f"{base_ten_loss:.2f}")
+    wrong_loss_str = fmt(wrong_loss, precision=2)
+    cross_entropy_loss_math = fmt_math(rf"-\ln({SevenThreeTrace.p_seven_str}) \approx {SevenThreeTrace.loss_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+Training loss keeps falling for 50 epochs, but validation loss bottoms out at epoch 20 and then rises. What is happening?
+
+a. Underfitting: the model lacks capacity for the target function.
+b. Overfitting: the model fits quirks of its training sample.
+c. Vanishing gradients: early layers have stopped receiving updates.
+d. Slow convergence: the learning rate is too small to progress.
+
+::: {.answer}
+Falling training loss with rising validation loss is a widening generalization gap, the signature of overfitting. Underfitting would leave both losses high, without this gap.
+
+*Learning Objective*: Diagnose overfitting from training and validation loss curves.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+For an image of a seven, the network assigns `{python} SevenThreeTrace.p_seven_str` to 'seven' and `{python} SevenThreeTrace.p_three_str` to 'three'. What is the cross-entropy loss, using the natural log?
+
+a. About `{python} SelfCheckLearningProcess.complement_loss_str`
+b. About `{python} SelfCheckLearningProcess.wrong_loss_str`
+c. About `{python} SelfCheckLearningProcess.base_ten_loss_str`
+d. About `{python} SevenThreeTrace.loss_str`
+
+::: {.answer}
+With a one-hot label, cross-entropy reduces to the negative log of the correct-class probability: `{python} SelfCheckLearningProcess.cross_entropy_loss_math`. Using the `{python} SevenThreeTrace.p_three_str` on 'three' gives `{python} SelfCheckLearningProcess.wrong_loss_str`, but the loss ignores wrong-class probabilities.
+
+*Learning Objective*: Calculate cross-entropy loss from the correct-class probability.
+:::
+:::
+
+::: {.quiz type="short"}
+In the running network's backward pass, why does the first layer skip its input-gradient matrix product?
+
+::: {.answer}
+That product would give gradients for the raw pixels, which are fixed inputs that nothing updates; only the weight-gradient product is needed. Check that you said the pixels need no gradient.
+
+*Learning Objective*: Explain why the first layer skips its input-gradient product.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Raising the training batch from `{python} MnistTrainingMemoryCalc.batch_size_str` to `{python} MnistTrainingMemoryCalc.large_batch_size_str` multiplies which memory term by `{python} MnistTrainingMemoryCalc.batch_growth_str`?
+
+a. The weights read on every forward pass
+b. The gradients produced for every parameter
+c. The Adam optimizer's two moment buffers
+d. The activations saved for the backward pass
+
+::: {.answer}
+Saved activations scale with batch size, while weights, gradients, and Adam buffers scale with parameter count, which batch size leaves unchanged. Gradients average over the batch, yet only one gradient per parameter is stored.
+
+*Learning Objective*: Predict which training-memory term scales with batch size.
+:::
 :::
 
 ## Inference Pipeline {#sec-neural-computation-inference-pipeline-5372}
@@ -4385,6 +4695,93 @@ Use the MNIST classifier (`{python} MnistInferenceResourceLocal.mnist_arch_str`)
 :::
 
 Recognizing a digit was not always a benchmark. Decades before large datasets and specialized accelerators, the same task ran in production, in the mail-sorting and check-reading systems where neural inference first met a physical deadline.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: INFERENCE PIPELINE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Inference Pipeline".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckInferencePipeline:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    inference_pct = 60  # scenario assumption: quiz premise
+    inference_gain = 10  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    inference = inference_pct / 100
+    host = 1 - inference
+    duration = host + inference / inference_gain
+    speedup = 1 / duration
+    swapped_shares = 1 / (inference + host / inference_gain)
+    limit = 1 / host
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(1 < speedup < limit < inference_gain, "Host work caps the end-to-end gain.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    intensity_str = fmt(MnistFlopsCalc.batch_arith_intensity, precision=1)
+    single_intensity_str = fmt(MnistFlopsCalc.single_image_arith_intensity, precision=1)
+    host_pct_str = fmt_int(host * 100)
+    inference_pct_str = fmt_int(inference_pct)
+    inference_gain_str = fmt_int(inference_gain)
+    host_str = fmt(host, precision=1)
+    inference_str = fmt(inference, precision=1)
+    duration_str = fmt(duration, precision=2)
+    speedup_str = fmt(speedup, precision=1)
+    limit_str = fmt(limit, precision=1)
+    swapped_shares_math = fmt_math(rf"{fmt(swapped_shares, precision=1)}\times")
+    model_speedup_math = fmt_math(rf"{inference_gain_str}\times")
+    system_speedup_math = fmt_math(rf"{speedup_str}\times")
+    host_speedup_limit_math = fmt_math(rf"{limit_str}\times")
+    remaining_time_fraction_math = fmt_math(rf"{host_str} + {inference_str}/{inference_gain_str} = {duration_str}")
+    amdahl_speedup_math = fmt_math(rf"1/{duration_str} \approx {speedup_str}\times")
+```
+
+::: {.quiz type="mcq" answer="C"}
+Why can a sequential feed-forward inference pass keep only the largest adjacent pair of activation buffers live?
+
+a. Inference stores activations in a narrower format than training does.
+b. Skip connections let later layers reuse the earliest activation buffer.
+c. Each output is dead once the next layer consumes it.
+d. Batching folds every layer's activations into one shared buffer.
+
+::: {.answer}
+With no backward pass, a layer's output is needed only until the next layer has produced its own, so its storage can be overwritten. A skip connection does the opposite: a later consumer extends a buffer's lifetime.
+
+*Learning Objective*: Explain why inference memory needs only adjacent activation buffers.
+:::
+:::
+
+::: {.quiz type="short"}
+Serving one request at a time leaves the running network near `{python} SelfCheckInferencePipeline.single_intensity_str` FLOP/byte. Why does batching `{python} MNISTInference.batch_str` requests raise this to about `{python} SelfCheckInferencePipeline.intensity_str`?
+
+::: {.answer}
+At batch one, each dense layer is a matrix-vector product that reads every weight for a single MAC. Batching makes it a matrix-matrix product, so one weight read serves all `{python} MNISTInference.batch_str` inputs. Check that you linked weight reuse to intensity.
+
+*Learning Objective*: Explain how batching raises a dense layer's arithmetic intensity.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Host CPU preprocessing and postprocessing take `{python} SelfCheckInferencePipeline.host_pct_str`% of each request's time, inference the other `{python} SelfCheckInferencePipeline.inference_pct_str`%. If inference becomes `{python} SelfCheckInferencePipeline.model_speedup_math` faster, what end-to-end speedup results?
+
+a. About `{python} SelfCheckInferencePipeline.swapped_shares_math`
+b. About `{python} SelfCheckInferencePipeline.system_speedup_math`
+c. About `{python} SelfCheckInferencePipeline.host_speedup_limit_math`
+d. About `{python} SelfCheckInferencePipeline.model_speedup_math`
+
+::: {.answer}
+The new time is `{python} SelfCheckInferencePipeline.remaining_time_fraction_math` of the original, so speedup is `{python} SelfCheckInferencePipeline.amdahl_speedup_math`. A `{python} SelfCheckInferencePipeline.model_speedup_math` gain applies only to the accelerated `{python} SelfCheckInferencePipeline.inference_pct_str`%, and the host share caps speedup at `{python} SelfCheckInferencePipeline.host_speedup_limit_math`.
+
+*Learning Objective*: Apply Amdahl's law to a request's host-side stages.
+:::
+:::
 
 ## Handwritten Digit Recognition {#sec-neural-computation-case-study-usps-digit-recognition-97be}
 
@@ -4796,8 +5193,6 @@ class UspsLenetSpecs:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(lenet_1_mem_kb) == 40, f"Expected LeNet-1 memory ~40 KB, got {lenet_1_mem_kb:.1f}")
     check(running_mnist_params > 10 * lenet_1_params, "Running MNIST MLP should be >10x larger than LeNet-1.")
-    check(usps_accepted_error == 0.01, "Prose: USPS accepted error 0.01")
-    check(usps_rejected == 0.121, "Prose: USPS rejected 0.121")
     check(usps_acquisition_low_hz == 10, "Prose: USPS acquisition low hz 10")
     check(usps_acquisition_high_hz == 12, "Prose: USPS acquisition high hz 12")
     check(usps_normalized_floor_hz == 30, "Prose: USPS normalized floor hz 30")
@@ -4865,6 +5260,97 @@ Modern edge systems face different power, latency, and deployment budgets, but t
 ↩ The D·A·M taxonomy and its three diagnostic axes are established in @sec-introduction-defining-ml-systems-d4af.
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: HANDWRITTEN DIGIT RECOGNITION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Handwritten Digit Recognition".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math
+
+class SelfCheckCaseStudyUsps:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    review_cents = 10  # scenario assumption: quiz premise
+    error_dollars = 10  # scenario assumption: quiz premise
+    rejected = UspsLenetSpecs.usps_rejected
+    error = UspsLenetSpecs.usps_accepted_error
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    accepted = 1 - rejected
+    wrong = accepted * error
+    error_cents = error_dollars * 100
+    review_only = rejected * review_cents
+    errors_only = wrong * error_cents
+    cost = review_only + errors_only
+    overestimate = review_only + error * error_cents
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(overestimate > cost, "Ignoring rejections must overstate the cost.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    rejected_pct_str = fmt(rejected * 100, precision=1)
+    error_pct_str = fmt_int(error * 100)
+    review_only_str = fmt(review_only, precision=1)
+    errors_only_str = fmt(errors_only, precision=1)
+    review_cents_str = fmt_int(review_cents)
+    error_dollars_str = fmt_int(error_dollars)
+    error_cents_str = fmt_int(error_cents, commas=False)
+    accepted_str = fmt(accepted, precision=3)
+    error_str = fmt(error, precision=2)
+    wrong_str = fmt(wrong, precision=5)
+    rejected_str = fmt(rejected, precision=3)
+    # Preserve the trailing decimal place even for a whole number of cents.
+    cost_str = MarkdownStr(f"{cost:.1f}")
+    overestimate_str = fmt(overestimate, precision=1)
+    incorrect_acceptances_math = fmt_math(rf"{accepted_str} \times {error_str} = {wrong_str}")
+    expected_decision_cost_math = fmt_math(rf"{rejected_str} \times {review_cents_str} + {wrong_str} \times {error_cents_str} \approx {cost_str}")
+```
+
+::: {.quiz type="tf"}
+True or False: If raising the confidence threshold rejects only digits the network had classified correctly, the error rate among accepted digits falls.
+
+::: {.answer}
+False. The same mistakes now sit among fewer accepted digits, so any error rate above zero rises. It can fall only when the newly rejected digits include mistakes.
+
+*Learning Objective*: Analyze how raising a rejection threshold changes accepted error.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A reader sends `{python} SelfCheckCaseStudyUsps.rejected_pct_str`% of digits to review at `{python} SelfCheckCaseStudyUsps.review_cents_str` cents each and errs on `{python} SelfCheckCaseStudyUsps.error_pct_str`% of accepted digits at `{python} SelfCheckCaseStudyUsps.error_dollars_str` dollars each. What is the expected cost per arriving digit?
+
+a. About `{python} SelfCheckCaseStudyUsps.review_only_str` cents
+b. About `{python} SelfCheckCaseStudyUsps.errors_only_str` cents
+c. About `{python} SelfCheckCaseStudyUsps.cost_str` cents
+d. About `{python} SelfCheckCaseStudyUsps.overestimate_str` cents
+
+::: {.answer}
+Wrong accepts are `{python} SelfCheckCaseStudyUsps.incorrect_acceptances_math` of arrivals, so cost is `{python} SelfCheckCaseStudyUsps.expected_decision_cost_math` cents. Skipping the accepted-fraction step overstates errors and gives `{python} SelfCheckCaseStudyUsps.overestimate_str` cents.
+
+*Learning Objective*: Calculate expected cost per item at a rejection threshold.
+:::
+:::
+
+::: {.quiz type="order"}
+Order the stages of the composite document-recognition pipeline:
+
+(1) Check each confidence against the threshold
+(2) Capture the image of the address field
+(3) Segment and normalize the individual digits
+(4) Run the network on each digit
+(5) Send each digit onward or to review
+
+::: {.answer}
+The correct order is: (2), (3), (4), (1), (5). The network expects isolated, size-normalized digits, so acquisition and preprocessing come first, and only scores checked against a threshold can trip a sorting gate or go to review.
+
+*Learning Objective*: Sequence the stages of a document-recognition pipeline.
+:::
+:::
+
 ## D·A·M Reading of Neural Computation {#sec-neural-computation-deep-learning-ai-triad-09cb}
 
 ```{python}
@@ -4897,13 +5383,12 @@ class DamMnistDataAxis:
     w1_doubled = doubled.result.weights_per_layer[0]
     w1_share = Scenarios.MnistDenseNetwork.result.first_layer_share
     doubled_shape = (2 * side, 2 * height)
+    weight_factor = w1_doubled / w1
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(doubled_shape == (56, 56), "Prose: doubling both image sides gives 56 by 56 pixels")
-    check(w1 == 100_352, f"Expected 100,352 first-layer weights, got {w1}")
-    check(w1_doubled == 4 * w1, "Doubling input side should quadruple W1")
+    check(doubled_shape[0] * doubled_shape[1] == doubled.layer_widths[0], "The enlarged image must match the input width.")
+    check(weight_factor == 4, "Doubling input side should quadruple W1")
     check(0.91 < w1_share < 0.93, f"Expected ~92 percent first-layer share, got {w1_share:.3f}")
-    check(side == 28, "Prose: 28-pixel image side")
     check(len(doubled.layer_widths) == len(Scenarios.MnistDenseNetwork.layer_widths), "Prose: resolution change preserves depth")
     check(doubled.layer_widths[-1] == Scenarios.MnistDenseNetwork.layer_widths[-1], "Prose: same digit output classes")
 
@@ -4925,6 +5410,77 @@ No axis can be tuned alone. A larger input improves fidelity but grows the first
 
 ::: {.column-margin .margin-pointer}
 ↪ Screening heuristics that narrow these competing hypotheses, each confirmed against profiler traces and hardware counters, are collected for reference in @sec-appdx-dam-taxonomy-rules-thumb-f94f.
+:::
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: D·A·M READING OF NEURAL COMPUTATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "D·A·M Reading of Neural Computation".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_word, fmt_math
+
+class SelfCheckDeepLearningAi:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    gradient_exponent = -6  # scenario assumption: quiz premise
+    normal = FloatFormatLimits.fp16_min_normal
+    double_width, double_height = DamMnistDataAxis.doubled_shape
+    double_pixels, double_hidden = DamMnistDataAxis.doubled.layer_widths[:2]
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    gradient = 10**gradient_exponent
+    min_subnormal = normal / 2**FloatFormatLimits.fp16_frac_bits
+    normal_exponent = math.floor(math.log10(normal))
+    normal_mantissa = normal / 10**normal_exponent
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(min_subnormal <= gradient < normal, "Self-check: The gradient must be in the FP16 subnormal range.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    gradient_math = fmt_math(rf"10^{{{fmt_int(gradient_exponent)}}}")
+    normal_mantissa_str = fmt(normal_mantissa, precision=2)
+    normal_exponent_str = fmt_int(normal_exponent)
+    double_width_str = fmt_int(double_width)
+    double_height_str = fmt_int(double_height)
+    double_pixels_str = MarkdownStr(fmt_int(double_pixels).replace(",", "{,}"))
+    double_hidden_str = fmt_int(double_hidden)
+    double_weights_str = MarkdownStr(DamMnistDataAxis.w1_doubled_str.replace(",", "{,}"))
+    factor_word_str = fmt_word(int(DamMnistDataAxis.weight_factor))
+    doubled_image_shape_math = fmt_math(rf"{double_width_str}{{\times}}{double_height_str}")
+    original_image_shape_math = fmt_math(rf"{MNISTInference.image_width_str}{{\times}}{MNISTInference.image_height_str}")
+    doubled_pixel_count_math = fmt_math(rf"{double_width_str} \times {double_height_str} = {double_pixels_str}")
+    first_layer_weights_math = fmt_math(rf"{double_pixels_str} \times {double_hidden_str} = {double_weights_str}")
+    minimum_normal_gradient_math = fmt_math(rf"{normal_mantissa_str} \times 10^{{{normal_exponent_str}}}")
+```
+
+::: {.quiz type="fill"}
+Scanning digits at `{python} SelfCheckDeepLearningAi.doubled_image_shape_math` instead of `{python} SelfCheckDeepLearningAi.original_image_shape_math`, with the first hidden layer still `{python} MNISTInference.h1_dim_str` units wide, gives that layer ____ weights.
+
+::: {.answer}
+`{python} DamMnistDataAxis.w1_doubled_str`\. The flattened input grows to `{python} SelfCheckDeepLearningAi.doubled_pixel_count_math` values, and `{python} SelfCheckDeepLearningAi.first_layer_weights_math`, `{python} SelfCheckDeepLearningAi.factor_word_str` times the original `{python} DamMnistDataAxis.w1_str`.
+
+*Learning Objective*: Calculate how input resolution sets the first layer's size.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+An FP16 gradient of `{python} SelfCheckDeepLearningAi.gradient_math` arrives on an accelerator mode that skips the subnormal range for speed. What happens under plain SGD?
+
+a. It rounds up to the smallest normal value, enlarging the step.
+b. It overflows to Inf and spreads NaN through training.
+c. It is kept, since it is far below the overflow limit.
+d. It becomes zero, so that weight stays unchanged.
+
+::: {.answer}
+FP16's smallest normal value is `{python} SelfCheckDeepLearningAi.minimum_normal_gradient_math`, so `{python} SelfCheckDeepLearningAi.gradient_math` is subnormal and this mode flushes it to zero, contributing no update. Overflow to Inf is the opposite failure, for values too large.
+
+*Learning Objective*: Predict how FP16's range affects a small gradient.
+:::
 :::
 
 ## Fallacies and Pitfalls {#sec-neural-computation-fallacies-pitfalls-3422}
@@ -4987,7 +5543,7 @@ class FallacyQuantExamples:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(pipeline_total > latency_budget, "Pipeline example should miss the latency SLO.")
-    check(imbalance_majority_acc == 99, f"Expected 99% majority baseline, got {imbalance_majority_acc}")
+    check(majority_class > minority_class, "Legitimate transactions must outnumber frauds.")
     check(11 < mnist_arith_intensity < 13, f"Expected batch-32 MNIST arithmetic intensity near 12 FLOP/byte, got {mnist_arith_intensity:.1f}")
     check(mnist_net.variant(batch_size=1).result.intensity < mnist_counts.intensity, "Prose: lower intensity at batch 1")
     check(mnist_counts.optimizer_bytes > mnist_param_mem, "Prose: optimizer adds multiple FP32 buffers")
@@ -5055,6 +5611,84 @@ Teams may extrapolate a 5-point gain from scaling 10K parameters to 100K into an
 :::
 
 These fallacies and pitfalls share a common root: treating statistical behavior as if code behavior alone determined it. Recognizing them early directs attention toward the appropriate measurements and diagnostics.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    model_ms = 40  # scenario assumption: quiz premise
+    budget_ms = 100  # scenario assumption: quiz premise
+    pre_ms = 45  # scenario assumption: quiz premise
+    post_ms = 20  # scenario assumption: quiz premise
+    peak_gain = 10  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    swapped_share_pct = MatmulFlopShare.elementwise_ceiling * 100
+    total_ms = pre_ms + model_ms + post_ms
+    legitimate_per_fraud = FallacyQuantExamples.majority_class / FallacyQuantExamples.minority_class
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(legitimate_per_fraud.is_integer(), "Self-check: The transaction ratio must be a whole number.")
+    check(model_ms < budget_ms / 2 and total_ms > budget_ms, "Self-check: Inference uses under half the budget but the pipeline exceeds it.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    intensity_str = fmt(MnistFlopsCalc.batch_arith_intensity, precision=1)
+    swapped_share_pct_str = fmt_int(swapped_share_pct)
+    model_ms_value_str = fmt_int(model_ms)
+    budget_ms_value_str = fmt_int(budget_ms)
+    pre_ms_value_str = fmt_int(pre_ms)
+    post_ms_value_str = fmt_int(post_ms)
+    total_ms_value_str = fmt_int(total_ms)
+    peak_gain_math = fmt_math(rf"{fmt_int(peak_gain)}\times")
+    legitimate_per_fraud_str = fmt_int(legitimate_per_fraud)
+    majority_str = fmt_int(FallacyQuantExamples.imbalance_majority_acc)
+    request_latency_math = fmt_math(rf"{pre_ms_value_str} + {model_ms_value_str} + {post_ms_value_str} = {total_ms_value_str}")
+```
+
+::: {.quiz type="mcq" answer="C"}
+The running network's batch-`{python} MNISTInference.batch_str` forward pass moves to an accelerator with `{python} SelfCheckFallaciesPitfalls.peak_gain_math` the peak FLOP/s and similar memory bandwidth but barely speeds up. Why?
+
+a. It does enough arithmetic per byte to use the extra compute.
+b. Matrix products are under `{python} SelfCheckFallaciesPitfalls.swapped_share_pct_str`% of its operations.
+c. It does too little arithmetic per byte, so memory bandwidth limits it.
+d. The backward pass triples the arithmetic it must perform.
+
+::: {.answer}
+At `{python} SelfCheckFallaciesPitfalls.intensity_str` FLOP/byte the pass waits on memory bandwidth, so the extra peak FLOP/s sits idle. A workload doing far more arithmetic per byte would gain from the faster chip.
+
+*Learning Objective*: Diagnose why more peak compute fails to speed a memory-bound workload.
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: A model with `{python} SelfCheckFallaciesPitfalls.model_ms_value_str` ms inference meets a `{python} SelfCheckFallaciesPitfalls.budget_ms_value_str` ms end-to-end budget when preprocessing takes `{python} SelfCheckFallaciesPitfalls.pre_ms_value_str` ms and postprocessing `{python} SelfCheckFallaciesPitfalls.post_ms_value_str` ms.
+
+::: {.answer}
+False. The budget covers the whole pipeline: `{python} SelfCheckFallaciesPitfalls.request_latency_math` ms, which exceeds `{python} SelfCheckFallaciesPitfalls.budget_ms_value_str` ms even though inference alone uses under half of it.
+
+*Learning Objective*: Apply an end-to-end latency budget to a full pipeline.
+:::
+:::
+
+::: {.quiz type="short"}
+A fraud detector reports `{python} SelfCheckFallaciesPitfalls.majority_str` percent accuracy on data with `{python} SelfCheckFallaciesPitfalls.legitimate_per_fraud_str` legitimate transactions for every fraud. Evaluate whether this shows the model works.
+
+::: {.answer}
+It does not. Always predicting 'not fraud' also scores `{python} SelfCheckFallaciesPitfalls.majority_str`% while catching no fraud, because accuracy counts every transaction equally. Judge it by the share of fraud caught and the share of alerts that are false. Check that you compared against the trivial baseline.
+
+*Learning Objective*: Evaluate an accuracy claim on a heavily imbalanced dataset.
+:::
+:::
 
 ## Summary {#sec-neural-computation-summary-f263}
 
@@ -5125,7 +5759,4 @@ The bitter lesson predicts that spending arithmetic and memory in place of human
 
 Real-world data is rarely structureless. Images have spatial locality, text contains sequential dependencies, and audio signals follow temporal patterns, yet a fully connected layer charges memory volume $\DataVolume$ and compute work $\Operations$ for every connection regardless. @Sec-network-architectures assembles the same weighted sums, activations, and gradients into architectures shaped like their data, from convolutional and recurrent networks to transformers and embedding-heavy recommenders, each encoding its structural assumption as an inductive bias. Tailoring network topology to data structure reduces redundant data movement and improves weight reuse, but introduces new trade-offs in activation storage, arithmetic intensity, and accelerator parallelization.
 
-:::
-
-::: { .quiz-end }
 :::

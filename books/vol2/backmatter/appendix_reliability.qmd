@@ -88,7 +88,7 @@ class ReliabilityFoundations:
         Systems.Clusters.Training_1K.total_accelerators,  # 1,024
         Systems.Clusters.Production_2K.total_accelerators,  # 2,048
         Systems.Clusters.Frontier_8K.total_accelerators,  # 8,192
-        Systems.Clusters.Training_10K.total_accelerators,  # 10,000
+        Systems.Clusters.Training_10K.total_accelerators,
         Systems.Clusters.Mega_100K.total_accelerators,  # 100K
     ]
 
@@ -126,13 +126,13 @@ class ReliabilityFoundations:
     cable_fit = BILLION / cable_mttf
     tor_fit = BILLION / tor_mttf
 
-    # Step 3: Canonical 10K-GPU cluster (rail-optimized 8-GPU + 8-NIC DGX H100 node)
+    # Step 3: Canonical cluster (rail-optimized 8-GPU + 8-NIC DGX H100 node)
     nodes_10k = Systems.Clusters.Training_10K.count
     cluster_mtbf_10k = node_mtbf / nodes_10k
     # Contrast anchor: Chapter 7's 4-subsystem shared-network-path node model (8 GPUs + 8 PCIe + 1 shared NIC)
     ch7_cluster_mtbf_10k = Scenarios.FullSystemFailures10K.result.mtbf.to(hour)
 
-    # Step 4: Young-Daly (10K cluster, 175B model)
+    # Step 4: Young-Daly for GPT-3 on the canonical cluster
     ckpt_175b_bytes = calc_checkpoint_size(Models.Language.GPT3.parameters, ckpt_bpp)
     ckpt_175b_gb = ckpt_175b_bytes.to(GB)
     ckpt_write_time_s = (ckpt_175b_bytes / ckpt_write_bw).to(second)
@@ -177,7 +177,6 @@ class ReliabilityFoundations:
         Systems.Clusters.Training_10K.total_accelerators > Systems.Clusters.Training_1K.total_accelerators,
         "Prose: training fleet exceeds the reference fleet",
     )
-    check(Systems.Clusters.Training_10K.total_accelerators == 10_000, "Prose: the daily survival example uses ten thousand GPUs")
     check(n_gpus_per_node == 8, "Prose: eight accelerators in the rail node")
     check(n_nics_per_node == 8, "Prose: eight rail interfaces per node")
     check(
@@ -195,12 +194,12 @@ class ReliabilityFoundations:
     check(model_sizes_params[0] < min(model_sizes_params[1:]), "Prose: first checkpoint row is the unique minimum")
     check(model_sizes_params[4] > max(model_sizes_params[:4] + model_sizes_params[5:]), "Prose: fifth checkpoint row is the unique maximum")
     check(ckpt_175b_gb >= 2 * TB, "Prose: the worked checkpoint spans multiple terabytes")
-    check(round(Models.Language.GPT3.parameters.to(param).magnitude / BILLION) == 175, "Prose: callout names a 175 billion parameter model")
     check(calc_checkpoint_size(model_sizes_params[4], ckpt_bpp) >= 2 * TB, "Prose: the fifth checkpoint spans multiple terabytes")
     check(
         calc_checkpoint_size(model_sizes_params[4], ckpt_bpp) / ckpt_write_bw >= 0.05 * node_mtbf / (cluster_sizes[5] // n_gpus_per_node),
         "Prose: mega-fleet write costs at least five percent of MTBF",
     )
+    check(round(Models.Language.GPT3.parameters.to("Bparam").magnitude) == 175, "Title types this number.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bf16_bytes_str = fmt_int(bf16_bytes)
@@ -223,6 +222,7 @@ class ReliabilityFoundations:
     clocks_per_node_str = fmt(n_clocks_per_node, precision=0, commas=False)
     mtbf_256_days_str = fmt(mtbf_256_days.magnitude, precision=1, commas=False)
     ckpt_bpp_str = fmt(ckpt_bpp_value, precision=0, commas=False)
+    checkpoint_size_eq_math = fmt_display_math(rf" \text{{Checkpoint Size}} = \Parameters\times {ckpt_bpp_str} \text{{ bytes/parameter}} ")
     device_daily_survival_pct_str = fmt_percent(device_daily_survival, precision=2, commas=False, style='prose')
     devices_10k_str = fmt(devices_10k, precision=0, commas=True)
     p_day_uninterrupted_pct_str = fmt_percent(p_day_uninterrupted, precision=1, commas=False, style='prose')
@@ -293,7 +293,7 @@ class FailureHorizons:
     monthly_failure = R.p_failure(fleet, month_hours)
 
     # ┌── 3. GUARD (Invariants) ─────────────────────────────────────────────────────
-    check(days == weeks == 1 and month_days == 30, "Prose: the horizons are one day, one week and thirty days")
+    check(max(abs(days - 1), abs(weeks - 1)) < 1e-9 and month_days == 30, "Prose: the horizons are one day, one week and thirty days")
     check((day_hours, week_hours, month_hours) == (24, 168, 720), "Prose: failure horizons span 24, 168 and 720 hours")
     check(math.isclose(monthly_failure, 1), "Prose: a monthly failure is effectively certain")
 
@@ -439,7 +439,7 @@ $$ \SystemMtbf = \frac{\NodeMtbf}{\ClusterNodeCount} $$ {#eq-mtbf-cluster}
 # │ Context: @sec-appdx-reliability-foundations-mtbf-cascade (node and
 # │          10K-cluster MTBF prose) and
 # │          @sec-appdx-reliability-foundations-worked-example.
-# │ Goal:    Format the node MTBF, the 10K-GPU cluster MTBF, and the Young-Daly
+# │ Goal:    Format the node MTBF, the canonical cluster MTBF, and the Young-Daly
 # │          intervals for the MTBF cascade prose.
 # │ Show:    Node MTBF in hours, the 10K-cluster node count and MTBF (with the
 # │          shared-network-path node model as contrast), and both optimal
@@ -618,7 +618,7 @@ Resuming a mixed-precision training run after a node failure requires restoring 
 
 @Eq-checkpoint-size aggregates these per-parameter costs into the total checkpoint footprint. The resulting byte volume scales linearly with model parameter count:
 
-$$ \text{Checkpoint Size} = \Parameters\times 14 \text{ bytes/parameter} $$ {#eq-checkpoint-size}
+`{python} ReliabilityFoundations.checkpoint_size_eq_math` {#eq-checkpoint-size}
 
 Here, $\Parameters$ is the number of trainable model parameters whose persistent optimizer and weight state must be serialized. Transient activation buffers and unsharded temporary workspaces are excluded because they are recomputed after restore.
 
@@ -700,16 +700,17 @@ Combining the checkpoint write time with the `{python} ReliabilityFoundations.ca
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-appdx-reliability-foundations-worked-example callout
 # │
-# │ Goal: Compute optimal checkpoint interval τ_opt for 175B model on 10K-GPU cluster;
-# │       show scaling to 20K GPUs.
-# │ Show: ~14 min optimal interval, the checkpoint overhead percentage, shorter interval at 20K GPUs.
+# │ Goal: Compute the optimal checkpoint interval for GPT-3 on the canonical
+# │       cluster and show how it changes when the fleet doubles.
+# │ Show: Optimal interval, checkpoint overhead, and the shorter interval
+# │       on the larger fleet.
 # │ How: calc_young_daly_interval(T_write_s, MTBF_system_s) from R.ckpt_write_time_s and R.cluster_mtbf_10k_s.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt_bandwidth, fmt_memory, fmt_time
 
 class WorkedExampleYoungDaly:
-    """Young-Daly optimal checkpoint interval for 175B model on 10K-GPU cluster."""
+    """Young-Daly optimal checkpoint interval for GPT-3 on the canonical cluster."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     n_gpus = Systems.Clusters.Training_10K.total_accelerators
@@ -732,9 +733,10 @@ class WorkedExampleYoungDaly:
     tau_20k_min = tau_20k_s.to(minute)  # Quantity[minute]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No new invariant: ReliabilityFoundations (R) already guards the 10K-GPU MTBF and the Young-Daly interval.
+    # No new invariant: ReliabilityFoundations (R) already guards the canonical cluster MTBF and the Young-Daly interval.
     check(math.isclose((2 * mtbf_20k_h / yd_mtbf_h).to_base_units().magnitude, 1), "Prose: doubling the fleet halves the failure interval")
     check(tau_20k_s < yd_tau_s, "Prose: expanded fleet checkpoints more frequently")
+    check(n_gpus == 10000, "Title types this number.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     yd_mtbf_h_str = fmt_time(yd_mtbf_h, hour, precision=2, commas=True, style='word')
@@ -1133,7 +1135,7 @@ This is a conditional saturation limit, not an inevitable consequence of a bit f
 # │ Context: ## Summary (unnumbered), cross-section recap strings in the summary
 # │          callout.
 # │ Goal:    Recap GPU MTTF and 10K cluster MTBF for the summary callout.
-# │ Show:    The GPU MTTF in years and the 10K-GPU cluster MTBF in hours.
+# │ Show:    The GPU MTTF in years and the canonical cluster MTBF in hours.
 # │ How:     Recompute the DGX H100 node MTBF with calc_mtbf_node from
 # │          Systems.Reliability MTTFs and divide by the Training_10K node
 # │          count.
@@ -1157,7 +1159,7 @@ class ReliabilitySummaryRecap:
     cluster_mtbf_10k = node_mtbf / Systems.Clusters.Training_10K.count
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No invariant: this recap recomputes the master cell's 10K-GPU MTBF, which that cell already guards.
+    # No invariant: this recap recomputes the master cell's canonical cluster MTBF, which that cell already guards.
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpu_mttf_yr_str = fmt_time(Systems.Reliability.Gpu.mttf_hours / HOURS_PER_YEAR, 'year', precision=1, commas=False, style='word')
     cluster_mtbf_10k_hours_str = fmt_time(cluster_mtbf_10k.to(hour).magnitude, 'hour', precision=2, commas=True, style='word')

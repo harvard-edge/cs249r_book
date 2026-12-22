@@ -1,6 +1,5 @@
 ---
 number-offset: [5]
-quiz: distributed_training_quizzes.json
 concepts: distributed_training_concepts.yml
 engine: jupyter
 notation-local: [\ActivationPayloadSize, \BatchScalingFactor, \BspLearningRate, \ColumnParallelWeightMatrix, \CombinedBatch, \ContextChunkTokenCount, \ContextParallelDegree, \ContextParallelRankIndex, \CriticModel, \CriticalBatchSize, \EmbeddingShardCount, \EntityEmbedding, \ExposedCommunicationTime, \GlobalBatchGradient, \GradientCovarianceMatrix, \GradientPayload, \InterNodeContextParallelDegree, \IntraNodeContextParallelDegree, \KlPenaltyCoefficient, \LarsGlobalLearningRate, \LayerParameterPayload, \LayerWeights, \LocalBatchSize, \LocalUpdateCount, \LossLowerBound, \MiniBatchSet, \MinibatchGradient, \OptimizerUpdateCount, \ParameterPayload, \PerDeviceComputeTime, \PipelineTimeSlot, \RankContribution, \ResponseReward, \RowParallelOutputMatrix, \RowParallelWeightMatrix, \SampleGradientStandardDeviation, \ShardIndex, \SingleDeviceContextLength, \SmoothnessConstant, \StalenessAdjustedLearningRate, \StalenessBound, \TotalOptimizerStateBytes, \TrainingDataset, \TrainingStepOperations, \WarmupStepCount, \WorkerIndex, \ZeroFullShardStateBytes]
@@ -283,7 +282,7 @@ import math
 import pandas as pd
 from mlsysim import Hardware, Models, load_series
 from mlsysim.core.units import Mparam
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_multiple, fmt_word
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_memory_capacity, fmt_multiple, fmt_word
 
 class MemoryWallTrend:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -343,6 +342,8 @@ class MemoryWallTrend:
         )
     )()
     crossover_year = _cross["Year"]
+    crossing_index = _demand_rows.index(_cross)
+    previous_model = _demand_rows[crossing_index - 1]
     _crossover_name = _cross["Name"]
     # How far the crossover model's training state overshot that year's largest GPU.
     crossover_gap = (lambda cross=_cross, grows=_gpu_rows: cross["Memory_GB"] / max(g["Memory_GB"] for g in grows if g["Year"] <= cross["Year"]))()
@@ -356,28 +357,31 @@ class MemoryWallTrend:
             _difference == 0 * param or _difference < _half_unit,
             f"{_label} historical parameter count must agree with MLSysIM at the reported precision",
         )
-    check(crossover_year == 2020 and _crossover_name == 'GPT-3', "First plotted crossover should be GPT-3 in 2020")
+    check(_crossover_name == "GPT-3" and crossover_year == Models.Language.GPT3.release_year, "GPT-3 must be the first crossing in its release year")
     check(30 < crossover_gap < 40, f"GPT-3 state should overshoot an 80 GB GPU by about 35x, got {crossover_gap:.1f}")
     check(all(a['Memory_GB'] <= b['Memory_GB'] for a, b in zip(_gpu_rows, _gpu_rows[1:])), "Prose: capacity never declines")
-    check(_bytes_per_param == 16 * byte, "Prose: 16 bytes per parameter")
     check(min(r['Year'] for r in _rows) == 2012, "Prose: plot starts in 2012")
-    check((_gpu_rows[0]['Name'], _gpu_rows[0]['Memory_GB']) == ('K80', 12), "Prose: K80 starting point")
-    check((_gpu_rows[-1]['Name'], _gpu_rows[-1]['Year'], _gpu_rows[-1]['Memory_GB']) == ('B300', 2025, 288), "Prose: B300 endpoint")
-    check([(r['Name'], r['Year']) for r in _demand_rows if r['Year'] < 2020][-1:] == [('GPT-2', 2019)], "Prose: GPT-2 precedes crossing")
-    check((_demand_rows[-1]['Name'].startswith('Llama 3'), _demand_rows[-1]['Year']) == (True, 2024), "Prose: last demand point is Llama 3 in 2024")
+    check(_gpu_rows[0]["Name"] == "K80" and _gpu_rows[-1]["Name"] == "B300", "Capacity endpoints must be K80 and B300")
+    check(previous_model["Name"] == "GPT-2", "GPT-2 precedes the crossing")
+    check(_demand_rows[-1]["Name"].startswith("Llama 3"), "Demand ends at Llama 3")
     check(
         all(
             r['Memory_GB'] > 10 * max(g['Memory_GB'] for g in gs if g['Year'] <= r['Year'])
-            for r, gs in zip(_demand_rows, [_gpu_rows] * len(_demand_rows))
-            if r['Year'] > 2020
+            for r, gs in zip(_demand_rows[crossing_index + 1 :], [_gpu_rows] * len(_demand_rows))
         ),
         "Prose: later gaps retain the stated order of magnitude",
     )
-    check(round(crossover_gap) == 35, "Prose: 35 times at crossing")
-    check(round(gpu_growth) == 24, "Prose: 24 times capacity")
-    check(round(demand_orders) == 4, "Prose: four orders of demand")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    first_capacity_str = fmt_memory_capacity(Hardware.Cloud.K80.memory.capacity, unit=GiB, precision=0)
+    last_capacity_str = fmt_memory_capacity(Hardware.Cloud.B300.memory.capacity, unit=GiB, precision=0)
+    last_gpu_year_str = fmt_int(_gpu_rows[-1]["Year"], commas=False)
+    previous_year_str = fmt_int(previous_model["Year"], commas=False)
+    gpt3_year_str = fmt_int(Models.Language.GPT3.release_year, commas=False)
+    last_model_year_str = fmt_int(_demand_rows[-1]["Year"], commas=False)
+    crossover_gap_str = fmt_int(round(crossover_gap))
+    gpu_growth_str = fmt_int(round(gpu_growth))
+    demand_orders_str = fmt_int(round(demand_orders))
     gpu_growth_mult_str = fmt_multiple(round(gpu_growth), precision=0, commas=False)
     demand_orders_word_str = fmt_word(round(demand_orders))
     crossover_year_str = fmt(crossover_year, precision=0, commas=False)
@@ -388,7 +392,7 @@ class MemoryWallTrend:
 
 The first signal, memory exhaustion, has a long history, traced in @fig-memory-wall-trend. Over the plotted span, single-accelerator memory grew about `{python} MemoryWallTrend.gpu_growth_mult_str` from the `{python} MemoryWallTrend.first_gpu_str` to the `{python} MemoryWallTrend.last_gpu_str`, while the memory needed to train a state-of-the-art model grew by roughly `{python} MemoryWallTrend.demand_orders_word_str` orders of magnitude. Among the plotted models, the curves cross in `{python} MemoryWallTrend.crossover_year_str` at GPT-3, whose training state exceeded the largest single-accelerator memory capacity shown through that year by about `{python} MemoryWallTrend.crossover_gap_mult_str`. GPT-3 marks where the gap passed an order of magnitude, and every later plotted frontier model also sits far above the capacity curve. For those models, spreading state beyond one device's memory is a precondition for training at all rather than a way to train faster.
 
-::: {#fig-memory-wall-trend fig-env="figure" fig-pos="htb" fig-cap="**The Memory Wall**: Accelerator memory capacity plotted against the memory a state-of-the-art model needs to train. Capacity climbs steadily while demand climbs faster, and the widening gap is why weights, gradients, and optimizer state must be split across devices rather than merely compressed. Training memory assumes 16 bytes per parameter for mixed-precision Adam state; parameter counts are from @epochai2026notable and capacities are vendor specifications." fig-alt="Log-scale line chart from 2012 to 2025. A dashed blue series of single-accelerator memory rises from 12 GB (K80) to 288 GB (B300, 2025). A red series of the memory needed to train frontier models rises far faster, crossing above accelerator memory between GPT-2 (2019) and GPT-3 (2020), and a light red band labeled split across devices shades the gap through Llama 3 in 2024. GPT-3 is circled and annotated as the first plotted model beyond one accelerator, about 35 times the largest of its year. Arrows at the right span the growth of each series, about 24 times in capacity and about 4 orders of magnitude in demand. The two series are labeled directly rather than with a legend."}
+::: {#fig-memory-wall-trend fig-env="figure" fig-pos="htb" fig-cap="**The Memory Wall**: Accelerator memory capacity plotted against the memory a state-of-the-art model needs to train. Capacity climbs steadily while demand climbs faster, and the widening gap is why weights, gradients, and optimizer state must be split across devices rather than merely compressed. Training memory assumes `{python} DenseLLMReferenceFacts.bytes_per_param_str` bytes per parameter for mixed-precision Adam state; parameter counts are from @epochai2026notable and capacities are vendor specifications." fig-alt="Log-scale line chart from 2012 to `{python} MemoryWallTrend.last_gpu_year_str`. A dashed blue series of single-accelerator memory rises from `{python} MemoryWallTrend.first_capacity_str` (K80) to `{python} MemoryWallTrend.last_capacity_str` (B300, `{python} MemoryWallTrend.last_gpu_year_str`). A red series of the memory needed to train frontier models rises far faster, crossing above accelerator memory between GPT-2 (`{python} MemoryWallTrend.previous_year_str`) and GPT-3 (`{python} MemoryWallTrend.gpt3_year_str`), and a light red band labeled split across devices shades the gap through Llama 3 in `{python} MemoryWallTrend.last_model_year_str`. GPT-3 is circled and annotated as the first plotted model beyond one accelerator, about `{python} MemoryWallTrend.crossover_gap_str` times the largest of its year. Arrows at the right span the growth of each series, about `{python} MemoryWallTrend.gpu_growth_str` times in capacity and about `{python} MemoryWallTrend.demand_orders_str` orders of magnitude in demand. The two series are labeled directly rather than with a legend."}
 
 ```{python}
 #| echo: false
@@ -578,6 +582,74 @@ Workload examples such as ResNet, LLMs, and DLRM mark typical operating points r
 
 ::: {.column-margin .margin-pointer}
 ↪ The optimizations that help, and the ones that are wasted, for a compute-bound, communication-bound, or coordination-bound fleet are collected for reference in @sec-appdx-c3-taxonomy-bottleneck-table.
+:::
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: WHY DISTRIBUTION IS NECESSARY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Why Distribution Is Necessary".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_magnitude, fmt_memory, fmt_math
+
+class SelfCheckSystemsMultimachineScaling:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    reference = DenseLLMReferenceFacts
+    budget_gb = reference.h100_mem_budget.to(GB).magnitude
+    master_bytes = BYTES_FP32.to(byte).magnitude
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    weights_and_gradients = 2 * reference.fp16_bytes
+    forgot_moments = budget_gb / (weights_and_gradients + master_bytes)
+    forgot_fp32_state = budget_gb / weights_and_gradients
+    weights_only = budget_gb / reference.fp16_bytes
+    layer = Scenarios.Gpt3TensorParallelLayerTp8.result
+    nvlink_share = (layer.transfer_times["NVLink"] / layer.compute_time).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(abs(nvlink_share - 1 / 5) < 0.03, "NVLink takes about a fifth of layer compute time")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    capacity_budget_str = fmt_memory(reference.h100_mem_budget, unit=GB, precision=0)
+    crossover_str = fmt_magnitude(reference.crossover_params, Bparam, precision=0)
+    forgot_moments_str = fmt_int(forgot_moments)
+    forgot_fp32_state_str = fmt_int(forgot_fp32_state)
+    weights_only_str = fmt_int(weights_only)
+    parameter_capacity_math = fmt_math(rf"{crossover_str} \times 10^{{9}}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+A job keeps its workload and links but moves to accelerators with twice the sustained throughput. How does its communication-computation ratio change?
+
+a. It roughly halves, since each device finishes its compute sooner
+b. It roughly doubles, since compute time halves but bytes do not
+c. It stays the same, since bytes per operation are unchanged
+d. It roughly halves, since compute now hides more of each exchange
+
+::: {.answer}
+The ratio scales as communication intensity times sustained compute rate over link bandwidth. Bytes per operation stay fixed, but the compute window they must fit inside halves, so the same workload becomes more communication-bound.
+
+*Learning Objective*: Predict how faster accelerators shift the communication-computation ratio.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Mixed-precision Adam keeps `{python} DenseLLMReferenceFacts.bytes_per_param_str` bytes of state per parameter. Roughly how many parameters fill an `{python} DenseLLMReferenceFacts.h100_mem_gb_str` accelerator before activations?
+
+a. `{python} DenseLLMReferenceFacts.crossover_params_str` parameters
+b. `{python} SelfCheckSystemsMultimachineScaling.forgot_moments_str` billion parameters
+c. `{python} SelfCheckSystemsMultimachineScaling.forgot_fp32_state_str` billion parameters
+d. `{python} SelfCheckSystemsMultimachineScaling.weights_only_str` billion parameters
+
+::: {.answer}
+Capacity divided by state per parameter: `{python} SelfCheckSystemsMultimachineScaling.capacity_budget_str` ÷ `{python} DenseLLMReferenceFacts.bytes_per_param_str` B = `{python} SelfCheckSystemsMultimachineScaling.parameter_capacity_math` parameters. The `{python} SelfCheckSystemsMultimachineScaling.weights_only_str` billion figure counts only `{python} DenseLLMReferenceFacts.fp16_bytes_str`-byte FP16 weights and ignores gradients, the FP32 master copy, and both Adam moments.
+
+*Learning Objective*: Calculate the parameter count at which training state fills one accelerator.
+:::
 :::
 
 ## The Parallelism Design Space {#sec-distributed-training-systems-systems-singlemachine-distributed-transition-1ee4}
@@ -897,6 +969,70 @@ On NVLink the exchange is a fraction of the layer's compute; across InfiniBand i
 :::
 
 The communication costs in @tbl-parallelism-tradeoffs already narrow the choice before any mechanism has been developed, because a strategy is viable only when its traffic fits the tier that must carry it. What each formula implies in practice depends on the mechanics of data, tensor, and pipeline parallelism developed over the rest of the chapter, and @sec-distributed-training-systems-systems-parallelism-strategy-comparison-d92a turns the same constraints into a decision procedure once those mechanics are in place.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE PARALLELISM DESIGN SPACE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Parallelism Design Space".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class SelfCheckSystemsSinglemachineDistributed:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    job = Scenarios.DenseLLMPretrainingStep
+    n_gpus = job.fleet.total_accelerators
+    tp, pp, dp = job.tensor_parallel, job.pipeline_depth, job.data_parallel
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    model_group = tp * pp
+    dp_without_pipeline = n_gpus // tp
+    subtracted_degrees = n_gpus - tp - pp
+    exchange_share = (BandwidthFeasibilityNapkin.nvlink_time / BandwidthFeasibilityNapkin.compute_time).to_base_units().magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(model_group == Scenarios.Gpt3Zero3On64.n_devices, "The model partition must match the memory example")
+    check(model_group * dp == n_gpus, "The parallel degrees must fill the cluster")
+    check(0.17 < exchange_share < 0.23, "Self-check: the NVLink exchange is about a fifth of the layer's compute")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    n_gpus_str = fmt_int(n_gpus)
+    tp_str = fmt_int(tp)
+    pp_str = fmt_int(pp)
+    dp_str = fmt_int(dp)
+    dp_without_pipeline_str = fmt_int(dp_without_pipeline)
+    subtracted_degrees_str = fmt_int(subtracted_degrees)
+    model_group_str = fmt_int(model_group)
+```
+
+::: {.quiz type="mcq" answer="A"}
+A `{python} SelfCheckSystemsSinglemachineDistributed.n_gpus_str`-GPU cluster runs tensor parallelism of degree `{python} SelfCheckSystemsSinglemachineDistributed.tp_str` and pipeline parallelism of degree `{python} SelfCheckSystemsSinglemachineDistributed.pp_str`. What data-parallel degree fills the cluster?
+
+a. `{python} SelfCheckSystemsSinglemachineDistributed.dp_str`
+b. `{python} SelfCheckSystemsSinglemachineDistributed.model_group_str`
+c. `{python} SelfCheckSystemsSinglemachineDistributed.dp_without_pipeline_str`
+d. `{python} SelfCheckSystemsSinglemachineDistributed.subtracted_degrees_str`
+
+::: {.answer}
+The degrees multiply, $\DeviceCount = \DataParallelDegree \times \PipelineParallelDegree \times \TensorParallelDegree$, so $\DataParallelDegree$ = `{python} SelfCheckSystemsSinglemachineDistributed.n_gpus_str` / (`{python} SelfCheckSystemsSinglemachineDistributed.pp_str` × `{python} SelfCheckSystemsSinglemachineDistributed.tp_str`) = `{python} SelfCheckSystemsSinglemachineDistributed.dp_str`. The value `{python} SelfCheckSystemsSinglemachineDistributed.dp_without_pipeline_str` divides by the tensor degree alone and forgets the pipeline axis.
+
+*Learning Objective*: Apply the multiplicative 3D parallelism identity to size one axis.
+:::
+:::
+
+::: {.quiz type="short"}
+One GPT-3 layer split `{python} BandwidthFeasibilityNapkin.tp_str` ways computes in about `{python} BandwidthFeasibilityNapkin.compute_ms_str`. Its tensor-parallel exchange takes about `{python} BandwidthFeasibilityNapkin.nvlink_ms_str` on NVLink and `{python} BandwidthFeasibilityNapkin.ib_ms_str` on one NDR port. Where should that group sit?
+
+::: {.answer}
+Inside the NVLink domain. There the exchange is about a fifth of the layer's compute and can hide where independent work exists; over NDR it would outlast the compute it serves. Check that you compared transfer time with layer compute time.
+
+*Learning Objective*: Apply the bandwidth feasibility check to place a tensor-parallel group.
+:::
+:::
 
 ## Data Parallelism {#sec-distributed-training-systems-systems-data-parallelism-6132}
 
@@ -2038,6 +2174,7 @@ from mlsysim.fmt import (
     fmt,
     fmt_display_math,
     fmt_int,
+    fmt_magnitude,
     fmt_memory,
     fmt_memory_capacity,
     fmt_params,
@@ -2070,6 +2207,8 @@ class DistTrainA100Memory:
     a100_mem_budget = a100_mem.to(GiB) * (GB / GiB)
     _r = scenario.result
     total_state = _r.stage_state["DDP"]
+    zero1 = _r.stage_state["ZeRO-1"]
+    zero2 = _r.stage_state["ZeRO-2"]
     zero3_per_gpu = _r.stage_state["ZeRO-3"]
     activation_headroom = a100_mem_budget - zero3_per_gpu
     weights_mem = _r.weights  # also the FP16 gradient buffer
@@ -2080,16 +2219,17 @@ class DistTrainA100Memory:
     check(optimizer_share == 0.75, "Prose: optimizer state accounts for three quarters")
     check(bytes_optimizer_val == BYTES_ADAM_TOTAL.to(byte).magnitude == 12, "Prose: Adam includes master weights and two moments")
     check(zero1_reduction == 4 and zero2_reduction == 8, "Prose: limiting ZeRO memory reductions")
-    check(model.parameters == Models.Language.Llama2_7B.parameters == 7 * Bparam, "Prose: seven billion parameters")
+    check(model.parameters == Models.Language.Llama2_7B.parameters, "The ZeRO example uses Llama 2 7B")
     check(bytes_fp16_val + bytes_fp16_val + bytes_optimizer_val == bytes_per_param_val, "2 + 2 + 12 must equal 16 B/param")
     check(3 * bytes_fp32_val == bytes_optimizer_val, "Optimizer state is three FP32 words per parameter")
-    check(total_state == 112 * GB, f"7B ZeRO state ({total_state})")
-    check(abs((zero3_per_gpu - 1.75 * GB).to(GB).magnitude) < 0.01, f"ZeRO-3 per GPU ({zero3_per_gpu})")
-    check(a100_mem_budget == 80 * GB, "Prose: 80 GB line")
-    check(round(_r.stage_state['ZeRO-1'].to(GB).magnitude, 1) == 29.3, "Prose: ZeRO-1 total")
-    check(round(_r.stage_state['ZeRO-2'].to(GB).magnitude, 1) == 15.5, "Prose: ZeRO-2 total")
+
+    check(total_state > a100_mem_budget > zero1 > zero2 > zero3_per_gpu, "Only DDP exceeds capacity and each stage reduces memory")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    zero1_gb_str = fmt_memory(zero1, unit=GB, precision=1)
+    zero2_gb_str = fmt_memory(zero2, unit=GB, precision=1)
+    zero1_value_str = fmt_magnitude(zero1, GB, precision=1)
+    zero2_value_str = fmt_magnitude(zero2, GB, precision=1)
     optimizer_quarters_word_str = fmt_word(optimizer_share * 4)
     zero1_mult_str = fmt_multiple(zero1_reduction, precision=0)
     zero2_mult_str = fmt_multiple(zero2_reduction, precision=0)
@@ -2179,7 +2319,7 @@ Per-GPU Memory:
 
 ZeRO reaches that result in stages, and the intermediate stages matter because each one buys memory with a different communication pattern. Optimizer sharding alone (ZeRO-1) already brings the replicated footprint of the same model under the accelerator ceiling, because optimizer state is `{python} DistTrainA100Memory.optimizer_quarters_word_str`-quarters of it. Gradient sharding (ZeRO-2) and parameter sharding (ZeRO-3/FSDP) continue toward the fully sharded figure (@fig-zero-memory).
 
-::: {#fig-zero-memory fig-env="figure" fig-pos="htb" fig-cap="**ZeRO Memory Reduction**: Standard data parallelism (DDP) replicates all model states across every GPU. ZeRO progressively partitions these states: ZeRO-1 shards optimizer states, ZeRO-2 adds gradient sharding, and ZeRO-3 shards the parameters themselves; each dashed outline marks the replicated stack a stage no longer holds. ZeRO-3 achieves linear memory scaling, enabling models with 100B+ parameters to fit on accelerators that could not hold the replicated state." fig-alt="Stacked bar chart of per-GPU memory for optimizer state, gradients, and weights, shaded from darker to lighter blue, under DDP, ZeRO-1, ZeRO-2, and ZeRO-3. Totals fall from 112 GB to 29.3, 15.5, and 1.75 GB; a red dashed line at 80 GB accelerator memory, with the region above it washed light red, shows that only DDP exceeds it. Behind each ZeRO bar a dashed gray outline at the 112 GB DDP height marks the replicated state that stage no longer holds on the GPU."}
+::: {#fig-zero-memory fig-env="figure" fig-pos="htb" fig-cap="**ZeRO Memory Reduction**: Standard data parallelism (DDP) replicates all model states across every GPU. ZeRO progressively partitions these states: ZeRO-1 shards optimizer states, ZeRO-2 adds gradient sharding, and ZeRO-3 shards the parameters themselves; each dashed outline marks the replicated stack a stage no longer holds. ZeRO-3 achieves linear memory scaling, enabling models with 100B+ parameters to fit on accelerators that could not hold the replicated state." fig-alt="Stacked bar chart of per-GPU memory for optimizer state, gradients, and weights, shaded from darker to lighter blue, under DDP, ZeRO-1, ZeRO-2, and ZeRO-3. Totals fall from `{python} DistTrainA100Memory.total_state_gb_str` to `{python} DistTrainA100Memory.zero1_value_str`, `{python} DistTrainA100Memory.zero2_value_str`, and `{python} DistTrainA100Memory.zero3_per_gpu_gb_str`; a red dashed line at `{python} DistTrainA100Memory.a100_mem_gb_str` accelerator memory, with the region above it washed light red, shows that only DDP exceeds it. Behind each ZeRO bar a dashed gray outline at the `{python} DistTrainA100Memory.total_state_gb_str` DDP height marks the replicated state that stage no longer holds on the GPU."}
 ```{python}
 #| echo: false
 #| warning: false
@@ -2334,7 +2474,7 @@ plt.tight_layout()
 # │       accumulation regathers for every microbatch.
 # └─────────────────────────────────────────────────────────────────────────────
 from fractions import Fraction
-from mlsysim.fmt import check, fmt_memory, fmt_multiple, fmt_percent, fmt_time, fmt_int, fmt_math
+from mlsysim.fmt import check, fmt, fmt_memory, fmt_multiple, fmt_percent, fmt_time, fmt_int, fmt_math
 from mlsysim.physics import calc_hierarchical_allreduce_time
 
 class Zero3GatherCost:
@@ -2364,7 +2504,7 @@ class Zero3GatherCost:
     hier_share = (hier_time / t_compute).to_base_units().magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(hier_ddp_factor == 3 / 2, "Prose: three phases versus two for DDP")
+    check(hier_ddp_factor == 3 / 2, "zero-partitioning.svg draws the ZeRO-3 traffic multiplier")
     check(scenario.n_devices == 64, "Prose: ZeRO group size")
     nonlocal_bytes = _weights * (scenario.n_devices - 1) / scenario.n_devices
     check(abs((traffic - 3 * nonlocal_bytes).to("byte").magnitude) < 1, "Two gathers and one ReduceScatter each transfer the nonlocal shard bytes")
@@ -2373,6 +2513,7 @@ class Zero3GatherCost:
     check(0.60 < hier_share < 0.70, f"Hierarchical ZeRO-3 pass should be about 64% of compute, got {hier_share:.2f}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    communication_ratio_str = fmt(hier_ddp_factor, precision=1)
     extra_traffic_pct_str = fmt_percent(hier_ddp_factor - 1, precision=0, style="prose")
     group_size_str = fmt_int(scenario.n_devices)
     traffic_tb_str = fmt_memory(traffic, unit=TB, precision=2, commas=False)
@@ -2406,7 +2547,7 @@ Building on that owner-update contract, ZeRO-2\index{ZeRO-2!gradient sharding} e
 
 At the deepest stage, ZeRO-3\index{ZeRO-3!parameter sharding} and FSDP\index{FSDP!parameter sharding} partition the parameters as well, leaving each GPU with a $1/\DeviceCount$ persistent slice of all three training states. Because workers no longer hold full parameter replicas between steps, the post-update parameter AllGather disappears and is replaced by two on-demand parameter AllGathers during computation. Each sharded unit gathers its parameters before the forward pass and immediately releases the non-local slices, then gathers them a second time before the backward pass and releases them again once local gradients are computed, and finally runs a ReduceScatter to deliver the completed gradients to each shard's owner for the local optimizer update. Across four ranks (@fig-zero-partitioning) and under matching communication widths, ZeRO-1 ($\OptimizerStateMemory/4$) and ZeRO-2 ($\OptimizerStateMemory/4, \GradientMemory/4$) each execute `{python} Zero3GatherCost.baseline_phases_word_str` collective phases per step and retain the baseline $1\times$ communication volume. ZeRO-3 ($\WeightMemory/4, \GradientMemory/4, \OptimizerStateMemory/4$) executes `{python} Zero3GatherCost.phases_word_str` collective phases of one parameter-equivalent payload each (forward AllGather, backward AllGather, and gradient ReduceScatter), which yields `{python} Zero3GatherCost.phase_ratio_math` the baseline `{python} Zero3GatherCost.baseline_phases_word_str`-phase volume in this accounting.
 
-::: {#fig-zero-partitioning fig-env="figure" fig-pos="htb" fig-cap="**ZeRO State Partitioning across GPU Ranks**: Which copy of each training state every GPU holds, for 4 workers. A filled full-width tile is a replicated copy; a quarter-width segment inside a dashed outline is that GPU's shard, stepping one quarter per rank. ZeRO-1 shards optimizer state ($\OptimizerStateMemory/4$), ZeRO-2 adds gradients ($\GradientMemory/4$), and ZeRO-3 shards parameters too ($\WeightMemory/4$). The footers give per-worker communication volume relative to DDP: only ZeRO-3 pays more, for the parameter AllGathers." fig-alt="Four panels, DDP, ZeRO-1, ZeRO-2, and ZeRO-3 / FSDP, each with four GPU rows and three columns, W, G, and O, drawn in light to darker blue. A replicated state is a filled full-width tile; a sharded state is a dashed outline with only one quarter filled, at the first quarter for GPU 0 through the last quarter for GPU 3, forming a staircase down the rows. DDP fills every tile; ZeRO-1 shards O; ZeRO-2 shards G and O; ZeRO-3 shards W, G, and O. Footers read communication volume 1, 1, 1, and 1.5 times."}
+::: {#fig-zero-partitioning fig-env="figure" fig-pos="htb" fig-cap="**ZeRO State Partitioning across GPU Ranks**: Which copy of each training state every GPU holds, for 4 workers. A filled full-width tile is a replicated copy; a quarter-width segment inside a dashed outline is that GPU's shard, stepping one quarter per rank. ZeRO-1 shards optimizer state ($\OptimizerStateMemory/4$), ZeRO-2 adds gradients ($\GradientMemory/4$), and ZeRO-3 shards parameters too ($\WeightMemory/4$). The footers give per-worker communication volume relative to DDP: only ZeRO-3 pays more, for the parameter AllGathers." fig-alt="Four panels, DDP, ZeRO-1, ZeRO-2, and ZeRO-3 / FSDP, each with four GPU rows and three columns, W, G, and O, drawn in light to darker blue. A replicated state is a filled full-width tile; a sharded state is a dashed outline with only one quarter filled, at the first quarter for GPU 0 through the last quarter for GPU 3, forming a staircase down the rows. DDP fills every tile; ZeRO-1 shards O; ZeRO-2 shards G and O; ZeRO-3 shards W, G, and O. Footers read communication volume 1, 1, 1, and `{python} Zero3GatherCost.communication_ratio_str` times."}
 ![](images/svg/zero-partitioning.svg){width="100%"}
 
 <!--
@@ -2571,6 +2712,77 @@ A model fits only when all simultaneously live allocations fit. The persistent s
 The choice between FSDP and DDP\index{FSDP!trade-offs with DDP}\index{DDP!comparison with FSDP} begins with peak memory. If replicated state, activations, and working buffers fit, DDP avoids repeated parameter gathers. When optimizer and gradient storage are the obstacle, ZeRO-2 offers savings while leaving parameters replicated. If parameters themselves do not fit, ZeRO-3/FSDP, offload, or partitioned computation must address that remaining constraint. For a 70B+ model on `{python} DistTrainA100Memory.a100_mem_gb_str` devices, the need for tensor parallelism depends on the gathered layer size, activation budget, and throughput target; parameter count alone does not decide it.
 
 Memory-efficient data parallelism requires careful tuning of sharding strategy\index{Sharded data parallelism!sharding granularity} (by layer, by transformer block, or flat) and mixed precision settings. Finer sharding reduces per-GPU memory but increases communication frequency, because more AllGather and ReduceScatter operations must execute per training step. Replicated or sharded, a data-parallel design earns its added workers only when they turn into faster progress toward target quality, and scaling efficiency measures that conversion.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: DATA PARALLELISM
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Data Parallelism".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_int, fmt_math
+
+class SelfCheckSystemsDataParallelism:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    odds = StragglerOdds
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    clean_pct = 100 * odds.p_clean
+    exponent = math.floor(math.log10(odds.p_clean))
+    mantissa = odds.p_clean / 10**exponent
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    clean_pct_str = fmt(clean_pct, precision=4)
+    clean_rounded_str = fmt(clean_pct, precision=3)
+    availability_str = fmt(odds.scenario.availability, precision=2)
+    workers_str = fmt_int(odds.workers, commas=False)
+    mantissa_str = fmt(mantissa, precision=1)
+    exponent_str = fmt_int(exponent, commas=False)
+    worker_group_availability_math = fmt_math(rf"{availability_str}^{{{workers_str}}} \approx {mantissa_str} \times 10^{{{exponent_str}}}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+Data-parallel workers hold different numbers of valid tokens in a step. Which reduction reproduces the global-batch gradient?
+
+a. Average the workers' local mean gradients with equal weight
+b. Sum local gradient sums, then divide by total valid tokens
+c. Average local means after padding every worker to equal token count
+d. Sum local mean gradients, then divide by total valid tokens
+
+::: {.answer}
+The global estimator divides summed per-token gradients by the aggregate valid-token count, so the AllReduce carries sums and counts. Summing local means instead scales each worker's tokens wrongly before that division.
+
+*Learning Objective*: Identify the reduction that preserves the global-batch gradient estimator.
+:::
+:::
+
+::: {.quiz type="fill"}
+Under BSP, each of `{python} StragglerOdds.workers_str` GPUs independently straggles with probability `{python} StragglerOdds.p_straggle_pct_str` per step. The chance that a step has no straggler is about ____ percent.
+
+::: {.answer}
+`{python} SelfCheckSystemsDataParallelism.clean_rounded_str` (about `{python} SelfCheckSystemsDataParallelism.clean_pct_str`). `{python} SelfCheckSystemsDataParallelism.worker_group_availability_math`, which is `{python} SelfCheckSystemsDataParallelism.clean_pct_str` percent, so nearly every step waits on a slow worker.
+
+*Learning Objective*: Calculate the chance of a straggler-free synchronous step.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A `{python} DistTrainA100Memory.params_b_str`-parameter model needs `{python} DistTrainA100Memory.bytes_per_param_value_str` bytes per parameter of training state. Under ZeRO-3 across `{python} DistTrainA100Memory.n_gpus_zero_str`, how much persistent state does each GPU hold?
+
+a. `{python} DistTrainA100Memory.zero3_per_gpu_gb_str`
+b. `{python} DistTrainA100Memory.zero2_gb_str`
+c. `{python} DistTrainA100Memory.zero1_gb_str`
+d. `{python} DistTrainA100Memory.total_state_gb_str`
+
+::: {.answer}
+ZeRO-3 shards weights, gradients, and optimizer state: `{python} DistTrainA100Memory.params_b_str` × `{python} DistTrainA100Memory.bytes_per_param_value_str` B ÷ `{python} DistTrainA100Memory.n_gpus_zero_count_str` = `{python} DistTrainA100Memory.zero3_per_gpu_gb_str`. The `{python} DistTrainA100Memory.zero1_gb_str` value shards only optimizer state, as ZeRO-1 does, leaving full weights and gradients on every GPU.
+
+*Learning Objective*: Calculate per-device training state under full ZeRO-3 sharding.
+:::
+:::
 
 ## Scaling Efficiency and Convergence {#sec-distributed-training-systems-systems-distributed-training-efficiency-metrics-9488}
 
@@ -2890,6 +3102,10 @@ scenarios = [
     {'r': 0.10, 'name': '$r$ = 10%\nceiling 1/$r$ = 10', 'color': '#92400e', 'style': '-', 'marker': '^'},
 ]
 
+check(N[-1] == 512 and [s["r"] for s in scenarios[1:3]] == [0.001, 0.01], "Caption identifies the endpoint and residual fractions")
+check(abs(calc_strong_scaling_speedup(N[-1], scenarios[1]["r"]) / N[-1] - 2 / 3) < 0.01, "Low residual retains about two-thirds of ideal speedup")
+check(abs(calc_strong_scaling_speedup(N[-1], scenarios[2]["r"]) / N[-1] - 1 / 6) < 0.005, "Higher residual retains about one-sixth of ideal speedup")
+
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
 for sc in scenarios:
     speedup = np.vectorize(calc_strong_scaling_speedup)(N, sc['r'])
@@ -2957,8 +3173,8 @@ plt.close()
 # │ Context: Paragraph after @fig-scaling-tax and @fig-mlperf-training-scaling.
 # │
 # │ Goal: Show the scaling shortfall in end-to-end benchmark runs.
-# │ Show: Eos GPT-3 512 -> 10,752 H100 (21×) cut time 14.9× (71% efficiency);
-# │       five same-round series keep 71-84% of ideal at their largest size.
+# │ Show: Eos GPT-3 speedup relative to device growth and the efficiency
+# │       range across the largest configurations of the same-round series.
 # │ How: Relative scaling efficiency (T0·N0)/(T·N) between the smallest and
 # │      largest configuration of each series in
 # │      data/mlperf_training_llm_scaling.csv.
@@ -3012,17 +3228,14 @@ class MLPerfScaling:
         "Prose: Eos matches keyed GPT-3 v3.1 selection",
     )
     check(all(p['system'].startswith('eos') for p in eos), "Prose: Eos only")
-    check(round(eos[0]['score_minutes']) == 58, "Prose: 58 minutes")
-    check(eos[0]['accelerators'] == 512, "Prose: 512 GPUs")
-    check(round(eos[-1]['score_minutes'], 1) == 3.9, "Prose: 3.9 minutes")
-    check(eos[-1]['accelerators'] == 10752, "Prose: 10752 GPUs")
-    check(round(100 * effs[0]) == 71, "Prose: 71 percent Eos")
-    check(all(73 <= round(100 * e) <= 84 for e in effs[1:]), "Prose: other endpoint labels between 73 and 84 percent")
     check(all(a['score_minutes'] > b['score_minutes'] for _, pts in series for a, b in zip(pts, pts[1:])), "Prose: all plotted times decrease")
     check(all(p[-1]['global_batch_size'] > p[0]['global_batch_size'] for _, p in series), "Prose: larger endpoint batches")
     check(all(a['accelerators'] < b['accelerators'] for _, pts in series for a, b in zip(pts, pts[1:])), "Prose: one plotted result per size")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    eos_start_count_str = fmt_int(eos[0]["accelerators"])
+    other_min_str = fmt_int(round(100 * min(effs[1:])))
+    other_max_str = fmt_int(round(100 * max(effs[1:])))
     eos_n0_str = fmt_count(eos[0]["accelerators"], label="H100 GPU", plural_label="H100 GPUs")
     eos_n1_str = fmt_int(eos[-1]["accelerators"])
     eos_t0_str = fmt_int(eos[0]["score_minutes"])
@@ -3036,7 +3249,7 @@ class MLPerfScaling:
 
 Published benchmark runs show the same shortfall in practice. MLPerf Training times complete runs to a fixed quality target, and several submitters report the same system at several sizes within one round [@mattson2020mlperf; @mlcommons2025training]. In each of the `{python} MLPerfScaling.series_count_str` GPT-3 and Llama 3.1 405B series, the largest configuration takes longer than ideal scaling from the smallest configuration predicts. Its point therefore sits above the dashed line in @fig-mlperf-training-scaling. On NVIDIA's Eos cluster, GPT-3 trained in about `{python} MLPerfScaling.eos_t0_str` minutes on `{python} MLPerfScaling.eos_n0_str` and `{python} MLPerfScaling.eos_t1_str` minutes on `{python} MLPerfScaling.eos_n1_str`. A `{python} MLPerfScaling.eos_n_mult_str` increase in accelerators therefore cut the time `{python} MLPerfScaling.eos_t_mult_str`, a scaling efficiency (@eq-distributed-training-scaling-efficiency, measured relative to the smallest configuration rather than one device) of `{python} MLPerfScaling.eos_eff_pct_str`. Across the series, the largest configuration keeps `{python} MLPerfScaling.eff_range_str` of ideal. Two effects compound in these numbers. Communication and coordination grow with worker count, and the larger configurations also train with larger global batches, which can require more samples to reach the target (@sec-distributed-training-systems-systems-critical-batch-size-parallelism-hurt-4961). Separating the two requires the step-level accounting of @eq-distributed-training-scaling-efficiency-fleet.
 
-::: {#fig-mlperf-training-scaling fig-env="figure" fig-pos="htb" fig-cap="**Measured Scaling in MLPerf Training**: Time to train against accelerator count on logarithmic axes for five same-round series of the GPT-3 175B and Llama 3.1 405B benchmarks. Each dashed line is ideal scaling from that series' smallest configuration, and the label gives the scaling efficiency of its largest configuration relative to its smallest. Global batch size grows with scale in several series, so the gap from ideal includes batch-dependent convergence as well as communication and coordination. Times are recomputed from the published run logs and can differ slightly from official scores. Data from @mlcommons2025training." fig-alt="Log-log line chart of time to train in minutes from about 3 to 250 against accelerators from about 500 to 11,000. Five solid lines with markers fall from left to right, each beside a dashed ideal line that starts at its first point and ends below its last point. GPT-3 on NVIDIA H100 runs from 58 minutes at 512 GPUs to 3.9 minutes at 10,752, labeled 71 percent. The other series, GPT-3 on TPU v5p and Trillium and Llama 3.1 405B on H100 and GB200, end between 73 and 84 percent."}
+::: {#fig-mlperf-training-scaling fig-env="figure" fig-pos="htb" fig-cap="**Measured Scaling in MLPerf Training**: Time to train against accelerator count on logarithmic axes for five same-round series of the GPT-3 175B and Llama 3.1 405B benchmarks. Each dashed line is ideal scaling from that series' smallest configuration, and the label gives the scaling efficiency of its largest configuration relative to its smallest. Global batch size grows with scale in several series, so the gap from ideal includes batch-dependent convergence as well as communication and coordination. Times are recomputed from the published run logs and can differ slightly from official scores. Data from @mlcommons2025training." fig-alt="Log-log line chart of time to train in minutes from about 3 to 250 against accelerators from about 500 to 11,000. Five solid lines with markers fall from left to right, each beside a dashed ideal line that starts at its first point and ends below its last point. GPT-3 on NVIDIA H100 runs from `{python} MLPerfScaling.eos_t0_str` minutes at `{python} MLPerfScaling.eos_start_count_str` GPUs to `{python} MLPerfScaling.eos_t1_str` minutes at `{python} MLPerfScaling.eos_n1_str`, labeled `{python} MLPerfScaling.eos_eff_pct_str`. The other series, GPT-3 on TPU v5p and Trillium and Llama 3.1 405B on H100 and GB200, end between `{python} MLPerfScaling.other_min_str` and `{python} MLPerfScaling.other_max_str` percent."}
 
 ```{python}
 #| echo: false
@@ -3695,6 +3908,91 @@ The two FP8 formats trade precision against range. E4M3 keeps an extra mantissa 
 
 An FP8 training contract\index{FP8!mixed-precision training} pairs FP32 master or optimizer state and FP8 GEMM operands with higher-precision accumulation, and it can approach FP16 training quality on suitable workloads [@micikevicius2022fp8]. FP8 halves bytes only for tensors actually stored or transmitted in FP8, so a collective that reduces FP16 gradients still moves FP16 bytes even when every preceding GEMM ran in FP8. FP8 therefore earns its place in distributed training when lower-precision compute shortens the local critical path, or when an explicit communication cast shrinks payloads while the accumulation and scaling policy protects convergence. It changes representation, not the parallelization axis. Compression, local updates, and narrower formats all make each data-parallel step cheaper, yet none of them partitions an individual layer or its activations; that remaining capacity constraint motivates model parallelism.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: SCALING EFFICIENCY AND CONVERGENCE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Scaling Efficiency and Convergence".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_percent
+
+class SelfCheckSystemsDistributedTraining:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    speedup = MLPerfScaling.eos_t_mult
+    growth = MLPerfScaling.eos_n_mult
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    efficiency = speedup / growth
+    inverse = 1 / efficiency
+    time_remaining = 1 / speedup
+    efficiency_loss = 1 - efficiency
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(0 < time_remaining < efficiency_loss < efficiency < 1, "Scaling choices must stay distinct and ordered")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    speedup_str = fmt(speedup, precision=1)
+    growth_str = fmt_int(growth)
+    time_remaining_value_str = fmt_percent(time_remaining, precision=1)
+    efficiency_loss_value_str = fmt_percent(round(efficiency_loss, 2), precision=0)
+    efficiency_value_str = fmt_percent(round(efficiency, 2), precision=0)
+    inverse_value_str = fmt_percent(round(inverse, 2), precision=0)
+```
+
+::: {.quiz type="mcq" answer="C"}
+GPT-3 trained in `{python} MLPerfScaling.eos_t0_str` minutes on `{python} MLPerfScaling.eos_start_count_str` GPUs and in `{python} MLPerfScaling.eos_t1_str` minutes on `{python} MLPerfScaling.eos_n1_str` GPUs. What scaling efficiency does the larger run reach relative to the smaller?
+
+a. `{python} SelfCheckSystemsDistributedTraining.time_remaining_value_str`%
+b. `{python} SelfCheckSystemsDistributedTraining.efficiency_loss_value_str`%
+c. `{python} SelfCheckSystemsDistributedTraining.efficiency_value_str`%
+d. `{python} SelfCheckSystemsDistributedTraining.inverse_value_str`%
+
+::: {.answer}
+Efficiency is speedup over device growth: (`{python} MLPerfScaling.eos_t0_str` / `{python} MLPerfScaling.eos_t1_str`) / (`{python} MLPerfScaling.eos_n1_str` / `{python} MLPerfScaling.eos_start_count_str`) = `{python} SelfCheckSystemsDistributedTraining.speedup_str` / `{python} SelfCheckSystemsDistributedTraining.growth_str` $\approx$ `{python} SelfCheckSystemsDistributedTraining.efficiency_value_str`%. The `{python} SelfCheckSystemsDistributedTraining.inverse_value_str`% value inverts the ratio, dividing device growth by speedup.
+
+*Learning Objective*: Calculate scaling efficiency from measured times at two cluster sizes.
+:::
+:::
+
+::: {.quiz type="short"}
+Why does strong scaling reach the data-parallel scaling wall sooner than weak scaling?
+
+::: {.answer}
+Strong scaling fixes the global batch, so per-worker compute shrinks as 1/N while the ring AllReduce term stays near twice the gradient bytes over link bandwidth. Weak scaling holds per-worker compute level. Check that you named both terms.
+
+*Learning Objective*: Explain why strong scaling exposes communication sooner than weak scaling.
+:::
+:::
+
+::: {.quiz type="fill"}
+With a critical batch near `{python} ScalingWorkers.critical_batch_str` and a local batch of `{python} ScalingWorkers.base_batch_str`, the global batch reaches the critical batch at about ____ workers.
+
+::: {.answer}
+`{python} ScalingWorkers.useful_workers_str`\. The crossover width is the critical batch over the local batch: `{python} ScalingWorkers.critical_batch_str` / `{python} ScalingWorkers.base_batch_str` = `{python} ScalingWorkers.useful_workers_str`.
+
+*Learning Objective*: Calculate the crossover data-parallel width from the critical batch.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A data-parallel job moves its GEMMs to FP8 but still AllReduces FP16 gradients. What happens to its communication-computation ratio?
+
+a. It falls, because FP8 halves the gradient bytes on the wire
+b. It rises, because compute shrinks while wire bytes stay the same
+c. It stays flat, because compute and wire bytes both halve
+d. It falls, because faster GEMMs leave more time for overlap
+
+::: {.answer}
+Compute precision and wire precision are separate choices. FP8 shortens local compute, but an FP16 collective still moves FP16 bytes; payloads halve only when the collective itself transmits FP8.
+
+*Learning Objective*: Predict how FP8 compute alone shifts a job's communication balance.
+:::
+:::
+
 ## Model Parallelism {#sec-distributed-training-systems-systems-model-parallelism-7437}
 
 Sharded data parallelism distributes stored state but still asks each worker to execute every layer on its local examples. If one layer's gathered parameters and working memory exceed device capacity, or its execution is too slow for the target schedule, splitting that computation becomes a candidate. Model parallelism addresses this form of the memory capacity gap (principle \ref{pri-memory-capacity-gap}) by assigning different computations to different devices. Its value must be compared with offload, recomputation, and smaller local batches under the same throughput and quality requirements.
@@ -3717,7 +4015,7 @@ Sharded data parallelism distributes stored state but still asks each worker to 
 # │ Context: @sec-distributed-training-systems-systems-model-parallelism-7437
 # │
 # │ Goal: Compute 175B mixed-precision Adam state before model-parallelism prose.
-# │ Show: 350 GB weights; 2,800 GB full state; 43.8 GB/GPU across 64 GPUs.
+# │ Show: Replicated weights and full state versus sharded state per GPU.
 # │ How: full state = weights + gradients + Adam FP32 master/moments.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -3742,12 +4040,17 @@ class ModelParallelMemoryFacts:
     full_state_per_gpu_mem = _r.stage_state["ZeRO-3"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(weight_mem == 350 * GB, "175B FP16 weights should be 350 GB")
+    check(
+        weight_mem == gradient_mem == 350 * GB and optimizer_mem == 2100 * GB,
+        "distributed_training_memory_budget.svg draws 350 GB weights and gradients and 2,100 GB optimizer state",
+    )
     check(full_state_mem == 2800 * GB, "Full mixed-precision Adam state should be 2,800 GB")
     check(43 * GB < full_state_per_gpu_mem < 44 * GB, "64-way sharded state should be about 43.8 GB/GPU")
     check(cluster_fraction_denominator == 16, "Prose calls the 64-GPU group one-sixteenth of the reference cluster")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    optimizer_gb_str = fmt_memory(optimizer_mem, unit=GB, precision=0, commas=True)
+    gradient_gb_str = fmt_memory(gradient_mem, unit=GB, precision=0, commas=False)
     weight_gb_str = fmt_memory(weight_mem, unit=GB, precision=0, commas=False)
     weight_per_gpu_gb_str = fmt_memory(weight_per_gpu_mem, unit=GB, precision=1, commas=False)
     full_state_gb_str = fmt_memory(full_state_mem, unit=GB, precision=0, commas=True)
@@ -3757,7 +4060,7 @@ class ModelParallelMemoryFacts:
 ```
 
 ::: {.column-margin}
-![](images/svg/distributed_training_memory_budget.svg){width="100%" fig-alt="Ladder of three blue memory rungs for a 175B-parameter mixed-precision Adam training state: optimizer 2,100 GB (longest), gradients 350 GB, and weights 350 GB."}
+![](images/svg/distributed_training_memory_budget.svg){width="100%" fig-alt="Ladder of three blue memory rungs for a `{python} DenseLLMReferenceFacts.params_b_str`-parameter mixed-precision Adam training state: optimizer `{python} ModelParallelMemoryFacts.optimizer_gb_str` (longest), gradients `{python} ModelParallelMemoryFacts.gradient_gb_str`, and weights `{python} ModelParallelMemoryFacts.weight_gb_str`."}
 
 *Weights are only a small slice of the full Adam training state.*
 :::
@@ -4279,6 +4582,7 @@ class PipelineBoundaryPayload:
     seq_len_str = fmt(seq_len, precision=0, commas=True)
     micro_batch_str = fmt(micro_batch, precision=0, commas=False)
     dtype_bytes_str = fmt(dtype_bytes.to(byte).magnitude, precision=0, commas=False)
+    payload_math = fmt_math(rf"\MicrobatchSize \times \SequenceLength\times \HiddenDimension\times {dtype_bytes_str}")
     payload_mb_str = fmt_int(payload.to(MB).magnitude, commas=False)
     ib_gb_per_s_str = fmt_bandwidth(ib_bw, unit=GB / second, precision=0, commas=False)
 ```
@@ -4311,10 +4615,11 @@ class PipelineBubble:
     bubble_pct = bubble_fraction * 100
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(17 < bubble_pct < 19, f"Bubble {bubble_pct:.1f}% unexpected")
-    check(p_stages == 8, "Prose: eight stages")
-    check(m_microbatches == 32, "Prose: 32 microbatches")
-    check(round(bubble_pct) == 18, "Prose: 18 percent idle")
+    check(p_stages == 8, "distributed_training_pipeline_bubble_tax.svg draws eight stages")
+    check(m_microbatches == 32, "distributed_training_pipeline_bubble_tax.svg draws 32 microbatches")
+    check(round(bubble_pct) == 18, "distributed_training_pipeline_bubble_tax.svg draws 18 percent idle")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    stages_str = fmt_int(p_stages)
     pb_stages_str = fmt_count(p_stages, commas=False, label="stage")
     pb_microbatches_str = fmt(m_microbatches, precision=0, commas=False)
     pb_p_minus_1_str = fmt(p_minus_1, precision=0, commas=False)
@@ -4326,7 +4631,7 @@ class PipelineBubble:
 
 ***Pipeline parallelism***\index{Pipeline parallelism!definition} is a model parallelism technique that partitions a neural network's layers into sequential stages assigned to different devices, passing activations forward and gradients backward between stages while overlapping computation across stages using microbatches to maintain throughput.
 
-1.  **Significance**: Each boundary transfers forward activations and backward activation gradients. A forward tensor contains $\MicrobatchSize \times \SequenceLength\times \HiddenDimension\times 2$ bytes at BF16, where $\MicrobatchSize$ is the microbatch size. For a hidden dimension of `{python} PipelineBoundaryPayload.hidden_dim_str` with microbatch size `{python} PipelineBoundaryPayload.micro_batch_str` and a `{python} PipelineBoundaryPayload.seq_len_str`-token sequence, the forward payload is approximately `{python} PipelineBoundaryPayload.hidden_dim_str` $\times$ `{python} PipelineBoundaryPayload.seq_len_str` $\times$ `{python} PipelineBoundaryPayload.dtype_bytes_str` $\approx$ `{python} PipelineBoundaryPayload.payload_mb_str` MB per microbatch per boundary. Backward traffic and all microbatches must be counted before comparing this with a per-update gradient AllReduce or sizing a `{python} PipelineBoundaryPayload.ib_gb_per_s_str` InfiniBand link. In a balanced noninterleaved schedule with ideal transfers, the idle fraction is approximately $(\PipelineParallelDegree-1)/(\MicrobatchCount+\PipelineParallelDegree-1)$, where $\PipelineParallelDegree$ is the stage count and $\MicrobatchCount$ the microbatch count.
+1.  **Significance**: Each boundary transfers forward activations and backward activation gradients. A forward tensor contains `{python} PipelineBoundaryPayload.payload_math` bytes at BF16, where $\MicrobatchSize$ is the microbatch size. For a hidden dimension of `{python} PipelineBoundaryPayload.hidden_dim_str` with microbatch size `{python} PipelineBoundaryPayload.micro_batch_str` and a `{python} PipelineBoundaryPayload.seq_len_str`-token sequence, the forward payload is approximately `{python} PipelineBoundaryPayload.hidden_dim_str` $\times$ `{python} PipelineBoundaryPayload.seq_len_str` $\times$ `{python} PipelineBoundaryPayload.dtype_bytes_str` $\approx$ `{python} PipelineBoundaryPayload.payload_mb_str` MB per microbatch per boundary. Backward traffic and all microbatches must be counted before comparing this with a per-update gradient AllReduce or sizing a `{python} PipelineBoundaryPayload.ib_gb_per_s_str` InfiniBand link. In a balanced noninterleaved schedule with ideal transfers, the idle fraction is approximately $(\PipelineParallelDegree-1)/(\MicrobatchCount+\PipelineParallelDegree-1)$, where $\PipelineParallelDegree$ is the stage count and $\MicrobatchCount$ the microbatch count.
 2.  **Distinction**: Tensor parallelism partitions operations within a layer and introduces communication among their participants. Pipeline parallelism instead transfers activations and their gradients between sequential stages. This coarser exchange can suit slower links when the transfer fits within the stage schedule; the interconnect name alone does not establish feasibility.
 3.  **Common pitfall**: A frequent misconception is that adding pipeline stages always improves throughput. Each additional stage increases the pipeline bubble fraction $(\PipelineParallelDegree-1)/(\MicrobatchCount+\PipelineParallelDegree-1)$ unless the number of microbatches $\MicrobatchCount$ scales proportionally, causing hardware to idle and erasing the benefit of deeper partitioning.
 
@@ -4357,17 +4662,22 @@ class FourStagePipelineWalkthrough:
     idle_fraction = Fraction(longer.idle_slots, longer.slots)
     slots = scenario.slots
     idle_slots = scenario.idle_slots
+    busy_slots = 2 * microbatches
     bubble = scenario.bubble
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check((idle_slots, slots) == (6, 14), "Prose: four-microbatch idle and total slots")
-    check((longer.idle_slots, longer.slots) == (6, 22), "Prose: eight-microbatch idle and total slots")
+    check((idle_slots, slots) == (6, 14), "pipeline-parallelism.svg draws 6 of 14 slots idle")
+    check((longer.idle_slots, longer.slots) == (6, 22), "pipeline-1f1b-schedule.svg draws 6 of 22 slots idle")
+    check(busy_slots + idle_slots == slots, "Busy and idle slots fill the schedule")
+    check(round(100 * bubble) == 43, "distributed_training_pipeline_bubble_tax.svg draws 43 percent idle")
     check(longer.bubble == float(idle_fraction), "Prose: idle share matches the longer schedule")
     check(abs(idle_slots / slots - bubble) < 1e-12, "Idle share of the slot grid must equal (p-1)/(m+p-1)")
-    check(stages == 4, "Prose: four stages")
-    check(microbatches == 4, "Prose: four microbatches")
+    check(stages == 4, "distributed_training_pipeline_bubble_tax.svg draws four stages")
+    check(microbatches == 4, "distributed_training_pipeline_bubble_tax.svg draws four microbatches")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    busy_slots_str = fmt_int(busy_slots)
+    microbatches_str = fmt_int(microbatches)
     longer_slots_str = fmt_int(longer.slots)
     longer_idle_slots_str = fmt_int(longer.idle_slots)
     _idle_num = fmt_int(idle_fraction.numerator)
@@ -4386,7 +4696,7 @@ class FourStagePipelineWalkthrough:
 
 In the GPipe schedule of @fig-pipeline-parallelism, a `{python} FourStagePipelineWalkthrough.stages_word_str`-stage pipeline processes `{python} FourStagePipelineWalkthrough.microbatches_word_str` microbatches ($\PipelineParallelDegree=4, \MicrobatchCount=4$). Dividing the global batch into discrete microbatches allows forward passes to overlap diagonally across stages before backward passes unfold in reverse order. While microbatching raises hardware utilization above naive sequential placement, pipeline fill ($\PipelineTimeSlot_1$--$\PipelineTimeSlot_3$) and drain ($\PipelineTimeSlot_{12}$--$\PipelineTimeSlot_{14}$) bubbles still leave each device idle for `{python} FourStagePipelineWalkthrough.idle_slots_str` of `{python} FourStagePipelineWalkthrough.slots_str` time slots.
 
-::: {#fig-pipeline-parallelism data-explore="original-v2-pipeline-parallelism" data-explore-key="vol2:fig-pipeline-parallelism" fig-env="figure" fig-pos="htb" fig-cap="**Pipeline Parallelism Schedule**: A 4-stage pipeline processes 4 microbatches with all forward passes (F) before any backward pass (B), as in GPipe. Rows are pipeline stages and columns are equal time slots. Each backward pass enters a stage only after the next stage has produced that microbatch's gradient, so every stage idles $\PipelineParallelDegree-1$ slots in the forward phase and $\PipelineParallelDegree-1$ in the backward phase, 6 of 14 slots in all." fig-alt="Pipeline schedule grid with four GPU rows and fourteen time slots. Light blue forward cells for microbatches 1 to 4 step diagonally down and right; darker blue backward cells in reverse microbatch order step diagonally up and right from the last stage; the idle bubble cells that fill the rest of the grid are hatched red, forming triangles at the start and end of the schedule and a diamond in the middle, with the fill slots t1 to t3 and drain slots t12 to t14 bracketed below. At the right, a small bar per stage splits into 8 busy and 6 idle segments, labeled 6 of 14 idle. A legend identifies forward, backward, and idle cells."}
+::: {#fig-pipeline-parallelism data-explore="original-v2-pipeline-parallelism" data-explore-key="vol2:fig-pipeline-parallelism" fig-env="figure" fig-pos="htb" fig-cap="**Pipeline Parallelism Schedule**: A 4-stage pipeline processes 4 microbatches with all forward passes (F) before any backward pass (B), as in GPipe. Rows are pipeline stages and columns are equal time slots. Each backward pass enters a stage only after the next stage has produced that microbatch's gradient, so every stage idles $\PipelineParallelDegree-1$ slots in the forward phase and $\PipelineParallelDegree-1$ in the backward phase, `{python} FourStagePipelineWalkthrough.idle_slots_str` of `{python} FourStagePipelineWalkthrough.slots_str` slots in all." fig-alt="Pipeline schedule grid with four GPU rows and fourteen time slots. Light blue forward cells for microbatches 1 to 4 step diagonally down and right; darker blue backward cells in reverse microbatch order step diagonally up and right from the last stage; the idle bubble cells that fill the rest of the grid are hatched red, forming triangles at the start and end of the schedule and a diamond in the middle, with the fill slots t1 to t3 and drain slots t12 to t14 bracketed below. At the right, a small bar per stage splits into `{python} FourStagePipelineWalkthrough.busy_slots_str` busy and `{python} FourStagePipelineWalkthrough.idle_slots_str` idle segments, labeled `{python} FourStagePipelineWalkthrough.idle_slots_str` of `{python} FourStagePipelineWalkthrough.slots_str` idle. A legend identifies forward, backward, and idle cells."}
 ![](images/svg/pipeline-parallelism.svg)
 
 <!--
@@ -4589,7 +4899,7 @@ In the GPipe schedule of @fig-pipeline-parallelism, a `{python} FourStagePipelin
 Tracing the schedule grid in @fig-pipeline-parallelism column by column reveals how the fill and drain bubbles arise. In the first slot only stage 0 has work, the forward pass of microbatch 1. In the second, stage 0 starts microbatch 2 while stage 1 receives microbatch 1's activations, and by the fourth slot every stage holds a different microbatch. The last stage then turns microbatch 4 around into its backward pass, and gradients travel upstream in reverse microbatch order, so stage 0 waits until the eleventh slot for its first gradient. Each stage therefore idles `{python} FourStagePipelineWalkthrough.fill_slots_str` slots in the forward phase and `{python} FourStagePipelineWalkthrough.fill_slots_str` more in the backward phase, `{python} FourStagePipelineWalkthrough.idle_slots_str` of the `{python} FourStagePipelineWalkthrough.slots_str` slots in the step. Those idle slots may fall at the start of its row, the middle, or the end. That share, about `{python} FourStagePipelineWalkthrough.bubble_pct_str`, is the bubble fraction $(\PipelineParallelDegree-1)/(\MicrobatchCount+\PipelineParallelDegree-1)$ at $\PipelineParallelDegree=\MicrobatchCount=$ `{python} FourStagePipelineWalkthrough.stages_str`. Adding microbatches lengthens the busy diagonal without lengthening fill and drain in this balanced schedule. Increasing $\MicrobatchCount$ is therefore one way to reduce the idle fraction; later schedules also change which work can occupy the gaps.
 
 ::: {.column-margin}
-![](images/svg/distributed_training_pipeline_bubble_tax.svg){width="100%" fig-alt="Two bars split time into orange busy and red idle segments. Idle time is 43 percent for N_PP = 4, m = 4 and 18 percent for N_PP = 8, m = 32."}
+![](images/svg/distributed_training_pipeline_bubble_tax.svg){width="100%" fig-alt="Two bars split time into orange busy and red idle segments. Idle time is `{python} FourStagePipelineWalkthrough.bubble_pct_str` for N_PP = `{python} FourStagePipelineWalkthrough.stages_str`, m = `{python} FourStagePipelineWalkthrough.microbatches_str` and `{python} PipelineBubble.pb_bubble_pct_round_str` for N_PP = `{python} PipelineBubble.stages_str`, m = `{python} PipelineBubble.pb_microbatches_str`."}
 
 *Enough microbatches shrink the bubble even as stages double.*
 :::
@@ -4647,7 +4957,7 @@ At the schedule level, 1F1B is a warmup, steady-state, and drain loop\index{1F1B
 
 Run on `{python} FourStagePipelineWalkthrough.stages_word_str` stages with `{python} FourStagePipelineWalkthrough.longer_microbatches_word_str` microbatches, the schedule gives each stage a short warm-up of forward passes, a steady state that alternates one backward with one forward, and a drain of the remaining backward passes (@fig-pipeline-1f1b). The warm-up and drain phases still leave a bubble of roughly $(\PipelineParallelDegree-1)/(\MicrobatchCount+\PipelineParallelDegree-1)$, `{python} FourStagePipelineWalkthrough.longer_idle_slots_str` of `{python} FourStagePipelineWalkthrough.longer_slots_str` slots here. Interleaving backward work in the steady state, however, frees each activation as soon as its backward consumes it. Stage 0 never holds more than `{python} FourStagePipelineWalkthrough.stages_word_str` microbatches' activations where an all-forwards-first schedule would hold all `{python} FourStagePipelineWalkthrough.longer_microbatches_word_str`, so peak activation memory grows with the stage count rather than the microbatch count. That stage-bounded memory footprint is the gain over GPipe-style all-forward-then-all-backward scheduling\index{GPipe!bubble overhead}, and it lets the system raise $\MicrobatchCount$ until activation memory, recomputation, or the global-batch constraint becomes the next limit.
 
-::: {#fig-pipeline-1f1b data-explore="original-v2-pipeline-1f1b" data-explore-key="vol2:fig-pipeline-1f1b" fig-env="figure" fig-pos="htb" fig-cap="**One-Forward-One-Backward (1F1B) Pipeline Schedule**: Four stages process eight microbatches in equal schematic slots. After a warm-up of forward passes, each stage alternates one backward pass with one forward pass, then drains its remaining backward passes. Fill and drain still idle every stage for 6 of 22 slots, the bubble fraction $(\PipelineParallelDegree-1)/(\MicrobatchCount+\PipelineParallelDegree-1)$, but each stage releases a microbatch's activations as soon as that microbatch's backward pass runs. The bars at the right count the most microbatches whose activations a stage holds at once, four at stage 0 and one at the last stage, against the eight an all-forwards-first schedule would hold (dashed)." fig-alt="Schedule grid with four GPU rows and twenty-two equal time slots. Light blue forward cells and darker blue backward cells are numbered by microbatch, 1 to 8. GPU 0 runs forwards 1 to 4, idles three slots, then alternates backward 1, forward 5, backward 2, and so on, ending with backwards 6, 7, and 8 separated by idle slots. Each lower stage starts one slot later and begins alternating sooner, and GPU 3 alternates forward and backward from its first microbatch. Idle slots are hatched red, and a red note reads each stage idle 6 of 22 slots. At the right, a row of eight small boxes per stage, headed peak live activations, fills 4, 3, 2, and 1 boxes in blue for 1F1B from GPU 0 down to GPU 3, with the remaining boxes dashed for GPipe."}
+::: {#fig-pipeline-1f1b data-explore="original-v2-pipeline-1f1b" data-explore-key="vol2:fig-pipeline-1f1b" fig-env="figure" fig-pos="htb" fig-cap="**One-Forward-One-Backward (1F1B) Pipeline Schedule**: Four stages process eight microbatches in equal schematic slots. After a warm-up of forward passes, each stage alternates one backward pass with one forward pass, then drains its remaining backward passes. Fill and drain still idle every stage for `{python} FourStagePipelineWalkthrough.longer_idle_slots_str` of `{python} FourStagePipelineWalkthrough.longer_slots_str` slots, the bubble fraction $(\PipelineParallelDegree-1)/(\MicrobatchCount+\PipelineParallelDegree-1)$, but each stage releases a microbatch's activations as soon as that microbatch's backward pass runs. The bars at the right count the most microbatches whose activations a stage holds at once, four at stage 0 and one at the last stage, against the eight an all-forwards-first schedule would hold (dashed)." fig-alt="Schedule grid with four GPU rows and twenty-two equal time slots. Light blue forward cells and darker blue backward cells are numbered by microbatch, 1 to 8. GPU 0 runs forwards 1 to 4, idles three slots, then alternates backward 1, forward 5, backward 2, and so on, ending with backwards 6, 7, and 8 separated by idle slots. Each lower stage starts one slot later and begins alternating sooner, and GPU 3 alternates forward and backward from its first microbatch. Idle slots are hatched red, and a red note reads each stage idle `{python} FourStagePipelineWalkthrough.longer_idle_slots_str` of `{python} FourStagePipelineWalkthrough.longer_slots_str` slots. At the right, a row of eight small boxes per stage, headed peak live activations, fills 4, 3, 2, and 1 boxes in blue for 1F1B from GPU 0 down to GPU 3, with the remaining boxes dashed for GPipe."}
 ![](images/svg/pipeline-1f1b-schedule.svg){width=100%}
 
 :::
@@ -4713,7 +5023,8 @@ class TensorParallelBandwidth:
     fwd_ib_ms_hi = ib_ms_hi * _collectives_fwd
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(_nvlink_ib_gap == 9, "Prose: NVLink per direction relative to one NDR port")
+    check(_nvlink == 450 * (GB / second) and _ib == 50 * (GB / second), "vol2_distributed_training_margin_004.svg draws 450 and 50 GB/s")
+    check(_nvlink_ib_gap == 9, "vol2_distributed_training_margin_004.svg draws a 9× bandwidth gap")
     check(ib_ms_lo > nvlink_ms_hi, "Even the smallest IB collective should outlast the largest NVLink one")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -4740,7 +5051,7 @@ Frequent intra-layer exchanges favor placing tensor-parallel groups within the f
 ```{=latex}
 \vspace*{-4mm}
 ```
-![](images/svg/vol2_distributed_training_margin_004.svg){width="100%" fig-alt="Two violet bars: NVLink at 450 GB/s per direction and InfiniBand NDR at 50 GB/s, with a 9× arrow between their ends."}
+![](images/svg/vol2_distributed_training_margin_004.svg){width="100%" fig-alt="Two violet bars: NVLink at `{python} TensorParallelBandwidth.nvlink_h100_perdir_gb_per_s_str` per direction and InfiniBand NDR at `{python} TensorParallelBandwidth.ib_ndr_gb_per_s_str`, with a `{python} TensorParallelBandwidth.nvlink_ib_gap_mult_str` arrow between their ends."}
 
 *Tensor-parallel exchanges belong on the fast tier, about `{python} TensorParallelBandwidth.nvlink_ib_gap_mult_str` an NDR port.*
 :::
@@ -5469,6 +5780,7 @@ class MoEAllToAllTraffic:
     check(60 * MB < dispatch < 70 * MB, "Dispatch payload should be about 67 MB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    payload_math = fmt_math(rf"\BatchSize\cdot \SequenceLength\cdot \HiddenDimension\cdot {DenseLLMReferenceFacts.fp16_bytes_str}")
     active_experts_str = fmt_int(active_experts)
     experts_str = fmt(experts, precision=0, commas=False)
     batch_str = fmt(batch, precision=0, commas=False)
@@ -5479,7 +5791,7 @@ class MoEAllToAllTraffic:
     switch_max_experts_str = fmt(switch_max_experts, precision=0, commas=True)
 ```
 
-AllToAll dispatch routes token activations to their assigned experts. Consider $\ExpertCount=$ `{python} MoEAllToAllTraffic.experts_str` experts across `{python} MoEAllToAllTraffic.experts_str` GPUs, processing a routing-group batch of $\BatchSize=$ `{python} MoEAllToAllTraffic.batch_str` sequences of length $\SequenceLength=$ `{python} MoEAllToAllTraffic.seq_len_str` and hidden dimension $\HiddenDimension=$ `{python} MoEAllToAllTraffic.hidden_dim_str`. Under top-1 routing, $\BatchSize\times \SequenceLength$ tokens each contribute one activation vector. At FP16, the logical dispatch payload is $\BatchSize\cdot \SequenceLength\cdot \HiddenDimension\cdot 2$ bytes, approximately `{python} MoEAllToAllTraffic.dispatch_mb_str`; returning expert outputs doubles the forward payload to about `{python} MoEAllToAllTraffic.per_block_mb_str` per block. Local destinations reduce bytes crossing the network, multiple selected experts increase routes, and backward adds gradient transfers. The resulting service time depends on placement and load balance, including in Switch Transformer\index{Switch Transformer!expert scale} [@fedus2022switch] (up to `{python} MoEAllToAllTraffic.switch_max_experts_str` experts) and GShard\index{GShard!expert parallelism} [@lepikhin2021gshard].
+AllToAll dispatch routes token activations to their assigned experts. Consider $\ExpertCount=$ `{python} MoEAllToAllTraffic.experts_str` experts across `{python} MoEAllToAllTraffic.experts_str` GPUs, processing a routing-group batch of $\BatchSize=$ `{python} MoEAllToAllTraffic.batch_str` sequences of length $\SequenceLength=$ `{python} MoEAllToAllTraffic.seq_len_str` and hidden dimension $\HiddenDimension=$ `{python} MoEAllToAllTraffic.hidden_dim_str`. Under top-1 routing, $\BatchSize\times \SequenceLength$ tokens each contribute one activation vector. At FP16, the logical dispatch payload is `{python} MoEAllToAllTraffic.payload_math` bytes, approximately `{python} MoEAllToAllTraffic.dispatch_mb_str`; returning expert outputs doubles the forward payload to about `{python} MoEAllToAllTraffic.per_block_mb_str` per block. Local destinations reduce bytes crossing the network, multiple selected experts increase routes, and backward adds gradient transfers. The resulting service time depends on placement and load balance, including in Switch Transformer\index{Switch Transformer!expert scale} [@fedus2022switch] (up to `{python} MoEAllToAllTraffic.switch_max_experts_str` experts) and GShard\index{GShard!expert parallelism} [@lepikhin2021gshard].
 
 That load balance rarely stays uniform across experts, so uniform routing is a useful capacity baseline rather than a guarantee. An expert receiving several times its uniform share, the hot expert of the expert-parallelism definition, needs correspondingly more token processing and activation storage. The actual skew depends on the learned router and batch. A hot expert can exhaust its buffer or delay the step while other experts remain underused, coupling memory feasibility to load balance.
 
@@ -5530,6 +5842,91 @@ Each workload scales through a distinct mechanism and is limited by a different 
 :::
 
 Each model-parallel axis relieves a different memory or execution limit: pipeline stages divide deep layer stacks, tensor shards split wide weight matrices across fast local links, sequence and context partitioning distribute long-context activations, and expert or embedding sharding places sparse parameters across devices. Every split buys capacity at the price of its own collective or bubble cost, however, and no single axis resolves memory capacity, link bandwidth, and training throughput at once.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MODEL PARALLELISM
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Model Parallelism".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_percent
+
+class SelfCheckSystemsModelParallelism:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    context_k = 32  # scenario assumption: quiz premise
+    ring_gpus = 8  # scenario assumption: quiz premise
+    pipeline = PipelineBubble
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    context = context_k * 1024
+    chunk = context // ring_gpus
+    pipeline_slots = pipeline.p_minus_1 + pipeline.m_microbatches
+    extra_slot = pipeline.p_stages / (pipeline.m_microbatches + pipeline.p_stages)
+    stages_to_work = pipeline.p_stages / pipeline.m_microbatches
+    idle_to_work = pipeline.p_minus_1 / pipeline.m_microbatches
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(
+        context % ring_gpus == 0 and RingAttentionThreshold.n_nvlink < chunk < RingAttentionThreshold.n_ib,
+        "Only NVLink hides the transfer for equal chunks",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    context_k_str = fmt_int(context_k)
+    ring_gpus_str = fmt_int(ring_gpus)
+    ring_gpus_cap_str = fmt_word(ring_gpus, capitalize=True)
+    context_str = fmt_int(context)
+    chunk_str = fmt_int(chunk)
+    extra_slot_value_str = fmt(extra_slot * 100, precision=0, suffix=".0")
+    stages_to_work_value_str = fmt(stages_to_work * 100, precision=0, suffix=".0")
+    bubble_value_str = fmt_percent(pipeline.bubble_fraction, precision=1)
+    idle_to_work_value_str = fmt_percent(idle_to_work, precision=1)
+    pipeline_slots_str = fmt_int(pipeline_slots)
+```
+
+::: {.quiz type="mcq" answer="A"}
+A balanced, noninterleaved pipeline has `{python} PipelineBubble.pb_stages_str` and `{python} PipelineBubble.pb_microbatches_str` microbatches. What fraction of each GPU's time does the bubble leave idle?
+
+a. `{python} SelfCheckSystemsModelParallelism.bubble_value_str`%
+b. `{python} SelfCheckSystemsModelParallelism.extra_slot_value_str`%
+c. `{python} SelfCheckSystemsModelParallelism.idle_to_work_value_str`%
+d. `{python} SelfCheckSystemsModelParallelism.stages_to_work_value_str`%
+
+::: {.answer}
+The bubble fraction is $(\PipelineParallelDegree-1)/(\MicrobatchCount+\PipelineParallelDegree-1)$ = `{python} PipelineBubble.pb_p_minus_1_str`/`{python} SelfCheckSystemsModelParallelism.pipeline_slots_str` $\approx$ `{python} SelfCheckSystemsModelParallelism.bubble_value_str`%. The `{python} SelfCheckSystemsModelParallelism.idle_to_work_value_str`% value divides by the microbatch count alone, leaving the fill and drain slots out of the step length.
+
+*Learning Objective*: Calculate the pipeline bubble fraction for a given schedule.
+:::
+:::
+
+::: {.quiz type="short"}
+In Megatron's column-then-row split, why does each layer pair need only one AllReduce in the forward pass?
+
+::: {.answer}
+Each GPU's column-parallel output slice feeds its matching row-parallel shard locally, so the intermediate never moves. Only the row layer's partial sums need one AllReduce; backward adds a symmetric one. Check that you explained why the intermediate stays local.
+
+*Learning Objective*: Explain how paired column and row splits confine tensor-parallel communication.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Ring attention splits a `{python} SelfCheckSystemsModelParallelism.context_k_str`K-token context across `{python} SelfCheckSystemsModelParallelism.ring_gpus_str` GPUs. Transfers hide only if each chunk exceeds about `{python} RingAttentionThreshold.n_nvlink_str` tokens on NVLink or `{python} RingAttentionThreshold.n_ib_str` on NDR. Which placement can hide them?
+
+a. `{python} SelfCheckSystemsModelParallelism.ring_gpus_cap_str` nodes, each linked by one NDR port
+b. Either placement, since tile compute grows quadratically
+c. Neither placement, since both thresholds exceed the chunk
+d. `{python} SelfCheckSystemsModelParallelism.ring_gpus_cap_str` GPUs inside one NVLink domain
+
+::: {.answer}
+Each chunk holds `{python} SelfCheckSystemsModelParallelism.context_str` / `{python} SelfCheckSystemsModelParallelism.ring_gpus_str` = `{python} SelfCheckSystemsModelParallelism.chunk_str` tokens, above NVLink's `{python} RingAttentionThreshold.n_nvlink_str` but below NDR's `{python} RingAttentionThreshold.n_ib_str`. Tile compute grows quadratically and transfer linearly, yet NDR's slower link still needs longer chunks before compute covers each transfer.
+
+*Learning Objective*: Apply the ring-attention overlap condition to choose a placement.
+:::
+:::
 
 ## Hybrid Parallelism {#sec-distributed-training-systems-systems-hybrid-parallelism-12a0}
 
@@ -5638,6 +6035,7 @@ class HybridConfigFeasibility:
     config_a_exposed = _ra.step_latency_total - _ra.node_profile.latency - _ra.tp_communication_latency - _ra.pipeline_bubble_latency
     config_b_shard = gradient_bytes / tp
     config_c_shard = gradient_bytes / (tp_c * pp_c)
+    config_d_shard = gradient_bytes / (tp * pp_d)
     tp_comm = _rd.tp_communication_latency
     config_b_comm, config_c_comm, config_d_comm = (_rb.dp_communication_latency, _rc.dp_communication_latency, _rd.dp_communication_latency)
     bubble_c, bubble_d = _rc.bubble_fraction, _rd.bubble_fraction
@@ -5651,6 +6049,10 @@ class HybridConfigFeasibility:
     check(
         (tp, pp_d, dp_d, global_batch, m_d) == (8, 8, 16, 1536, 96),
         "Reference step should be TP8 x PP8 x DP16, 1,536 sequences, 96 microbatches per replica",
+    )
+    check(config_c_shard == 2 * config_d_shard, "Doubling pipeline depth halves the gradient shard")
+    check(
+        config_d_comm < config_c_comm and bubble_d_time > bubble_c_time and step_d < step_c, "D saves more transfer time than the added bubble costs"
     )
     check(pp_c * 2 == pp_d, "C's pipeline should be half as deep as the reference job's")
     check(
@@ -6133,6 +6535,68 @@ Verify your understanding of how parallelism strategies combine:
 
 The four configurations and the worked layout tell one story. Pure data parallelism would replicate `{python} HybridConfigFeasibility.state_gb_str` of training state on every GPU, which no fabric can repair. Keeping tensor parallelism inside the NVLink domain cuts each rank's state and gradient shard by the tensor-parallel degree at the price of tensor-parallel exchanges, and pipeline stages cut them again at the price of a bubble. Communication alone does not make a layout feasible, however. Each layout must also hold the full training state, which is why configuration B would need gradient and optimizer sharding across its data-parallel group, why configuration C needs ZeRO-1, and why the reference job's TP-`{python} HybridConfigFeasibility.tp_value_str`, PP-`{python} HybridConfigFeasibility.pp_d_value_str`, DP-`{python} HybridConfigFeasibility.dp_d_value_str` layout deepens the pipeline until unsharded state fits, at a modeled `{python} HybridConfigFeasibility.config_d_efficiency_pct_str` scaling efficiency. The worked layout at `{python} TensorParallel3DTraffic.fleet_ratio_mult_str` that scale goes deeper still, until the persistent state falls to about `{python} HybridMemoryAccounting.full_adam_hybrid_static_gb_str` per device. Hybrid parallelism is therefore the joint solution of a memory constraint, a bandwidth hierarchy, and a batch-size limit, and every axis added to satisfy one of them tightens another. Alignment training tests that joint solution hardest, because it asks one fleet to host several models with different memory and compute profiles at the same time.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: HYBRID PARALLELISM
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Hybrid Parallelism".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_magnitude, fmt_time
+
+class SelfCheckSystemsHybridParallelism:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    hybrid = HybridConfigFeasibility
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    model_group = hybrid.tp * hybrid.pp_d
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(
+        hybrid.pp_d == 2 * hybrid.pp_c and hybrid.config_c_shard == 2 * hybrid.config_d_shard,
+        "Self-check: Doubling pipeline depth must halve each gradient shard",
+    )
+    check(model_group == ModelParallelMemoryFacts.n_gpus, "The model partition must match the memory example")
+    check(model_group * hybrid.dp_d == hybrid.n_gpus, "The parallel degrees must fill the cluster")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    tp_c_value_str = fmt_int(hybrid.tp_c)
+    model_group_str = fmt_int(model_group)
+    state_total_str = fmt_magnitude(ModelParallelMemoryFacts.full_state_mem, GB, precision=0, commas=True)
+    transfer_c_str = fmt_magnitude(hybrid.config_c_comm, second, precision=2)
+    transfer_d_str = fmt_time(hybrid.config_d_comm, second, precision=2)
+    bubble_c_str = fmt_magnitude(hybrid.bubble_c_time, second, precision=2)
+    bubble_d_str = fmt_time(hybrid.bubble_d_time, second, precision=2)
+```
+
+::: {.quiz type="mcq" answer="C"}
+A `{python} DenseLLMReferenceFacts.params_b_str` model needs `{python} HybridConfigFeasibility.bytes_per_param_str` bytes per parameter of training state. Under TP-`{python} HybridConfigFeasibility.tp_value_str` and PP-`{python} HybridConfigFeasibility.pp_d_value_str` with no sharding, how much state does each GPU hold?
+
+a. `{python} ModelParallelMemoryFacts.weight_per_gpu_gb_str`
+b. `{python} HybridMemoryAccounting.full_adam_hybrid_static_gb_str`
+c. `{python} ModelParallelMemoryFacts.full_state_per_gpu_gb_str`
+d. `{python} ModelParallelMemoryFacts.weight_gb_str`
+
+::: {.answer}
+Tensor and pipeline degrees divide the state: `{python} DenseLLMReferenceFacts.params_b_str` × `{python} HybridConfigFeasibility.bytes_per_param_str` B = `{python} ModelParallelMemoryFacts.full_state_gb_str`, and `{python} SelfCheckSystemsHybridParallelism.state_total_str` / `{python} SelfCheckSystemsHybridParallelism.model_group_str` $\approx$ `{python} ModelParallelMemoryFacts.full_state_per_gpu_gb_str`. The `{python} ModelParallelMemoryFacts.weight_per_gpu_gb_str` value divides only the `{python} ModelParallelMemoryFacts.weight_gb_str` of FP16 weights.
+
+*Learning Objective*: Calculate per-GPU training state for a tensor-and-pipeline layout.
+:::
+:::
+
+::: {.quiz type="short"}
+Configuration D (TP-`{python} HybridConfigFeasibility.tp_value_str`, PP-`{python} HybridConfigFeasibility.pp_d_value_str`, DP-`{python} HybridConfigFeasibility.dp_d_value_str`) has a larger bubble than C (TP-`{python} SelfCheckSystemsHybridParallelism.tp_c_value_str`, PP-`{python} HybridConfigFeasibility.pp_c_value_str`, DP-`{python} HybridConfigFeasibility.dp_c_value_str`), with ZeRO-1, yet a shorter modeled step. What cost offsets its bigger bubble?
+
+::: {.answer}
+Exposed data-parallel transfer. Doubling pipeline depth halves each gradient shard, so its transfer falls from `{python} SelfCheckSystemsHybridParallelism.transfer_c_str` to `{python} SelfCheckSystemsHybridParallelism.transfer_d_str`, and the exposed part shrinks more than the bubble grows (`{python} SelfCheckSystemsHybridParallelism.bubble_c_str` to `{python} SelfCheckSystemsHybridParallelism.bubble_d_str`). Check both changes.
+
+*Learning Objective*: Analyze why a deeper pipeline can shorten the hybrid step.
+:::
+:::
+
 ## Multi-Model Training for Alignment and RLHF {#sec-distributed-training-rlhf}
 
 A cluster partitioned to train a single model cannot run post-training alignment in place, because reinforcement learning from human feedback (RLHF)\index{Reinforcement learning from human feedback!multi-model coordination}\index{RLHF|see{Reinforcement learning from human feedback}} coordinates up to four distinct models inside a single training step. In proximal policy optimization (PPO), an active policy generates responses token by token, a preference-trained reward model scores them, a frozen reference copy constrains policy drift, and a learned value model estimates expected returns to guide the gradient update. Those roles carry sharply different memory footprints and alternate between memory-bandwidth-bound autoregressive generation and compute-bound backward passes. Direct preference optimization (DPO) sidesteps online generation and drops the separate reward and value models, trading live exploration for a simpler two-model loop. Designing an alignment cluster therefore starts by tallying which models, states, and execution phases must coexist on the fleet.
@@ -6222,7 +6686,7 @@ class DistTrainH100Capacity:
 
 Holding four models in accelerator memory at once multiplies the static state budget before a single prompt is even decoded, and only two of those models ever run a backward pass. In PPO\index{Proximal policy optimization!model asymmetry}\index{PPO|see{Proximal policy optimization}} [@schulman2017proximal], as used in InstructGPT-style systems [@ouyang2022instructgpt], one step coordinates generation, scoring, and parameter updates across all four models (@fig-rlhf-ppo-step). The policy $\Policy$ generates responses for scoring by the frozen reference and reward models and evaluation by the value model $\CriticModel$. The penalized reward ($\ResponseReward- \KlPenaltyCoefficient\,\KlDivergence$) subtracts a Kullback–Leibler divergence penalty, weighted by a coefficient $\KlPenaltyCoefficient$, to discourage drift from the reference. Generalized advantage estimation (GAE) combines rewards and value estimates to judge how much better a response was than expected. Those estimates guide policy updates, while the value model learns to predict returns, the cumulative discounted reward that follows each generated token.
 
-::: {#fig-rlhf-ppo-step fig-env="figure" fig-pos="htb" fig-cap="**One PPO-Style RLHF Step**: The policy generates responses to a batch of prompts. The frozen reference model supplies log-probabilities for the KL penalty, the frozen reward model supplies a scalar score, and the trained value model supplies value estimates. The penalized reward and value estimates form advantages, which update the policy and value models. Blue cards carry gradients and optimizer state; slate cards run forward passes only and hold weights alone, as each card's weight, gradient, and optimizer-state strip shows; strip widths follow the 2, 2, and 12 bytes per parameter of mixed-precision Adam, unlike the equal-width columns of @fig-zero-partitioning. That asymmetry drives placement." fig-alt="Flow diagram. Prompts feed a blue Policy card, whose responses fan out to three cards: Reference (slate, log-probs for KL), Reward model (slate, scalar score r), and Value model M_value (blue, value estimates). Each card carries a strip of weight, gradient, and optimizer-state tiles sized 2 to 2 to 12: the blue Policy and Value cards fill all three tiles, while the slate Reference and Reward cards fill only the weight tile and show gradients and optimizer state as dashed empty outlines. The three scoring outputs merge into an Advantages box labeled r minus beta_KL KL, GAE, and a blue return line labeled PPO update feeds gradients back to the Policy and Value cards only."}
+::: {#fig-rlhf-ppo-step fig-env="figure" fig-pos="htb" fig-cap="**One PPO-Style RLHF Step**: The policy generates responses to a batch of prompts. The frozen reference model supplies log-probabilities for the KL penalty, the frozen reward model supplies a scalar score, and the trained value model supplies value estimates. The penalized reward and value estimates form advantages, which update the policy and value models. Blue cards carry gradients and optimizer state; slate cards run forward passes only and hold weights alone, as each card's weight, gradient, and optimizer-state strip shows; strip widths follow the `{python} DistTrainA100Memory.bytes_fp16_str`, `{python} DistTrainA100Memory.bytes_fp16_str`, and `{python} DistTrainA100Memory.bytes_optimizer_str` bytes per parameter of mixed-precision Adam, unlike the equal-width columns of @fig-zero-partitioning. That asymmetry drives placement." fig-alt="Flow diagram. Prompts feed a blue Policy card, whose responses fan out to three cards: Reference (slate, log-probs for KL), Reward model (slate, scalar score r), and Value model M_value (blue, value estimates). Each card carries a strip of weight, gradient, and optimizer-state tiles sized `{python} DistTrainA100Memory.bytes_fp16_str` to `{python} DistTrainA100Memory.bytes_fp16_str` to `{python} DistTrainA100Memory.bytes_optimizer_str`: the blue Policy and Value cards fill all three tiles, while the slate Reference and Reward cards fill only the weight tile and show gradients and optimizer state as dashed empty outlines. The three scoring outputs merge into an Advantages box labeled r minus beta_KL KL, GAE, and a blue return line labeled PPO update feeds gradients back to the Policy and Value cards only."}
 ![](images/svg/rlhf-ppo-coordination.svg)
 
 :::
@@ -6641,6 +7105,78 @@ class CriticFreeRLBudget:
 
 RLHF shows why no single parallelism strategy is sufficient by itself. The policy model may need tensor and pipeline parallelism, the reference and reward models behave like inference services, the value model may require training state, critic-free methods trade that state for a longer rollout tail, and the rollout data pipeline changes shape from step to step. The procedure that handles this case is the general one, which identifies the limiting constraint first and then chooses the parallelism pattern that moves the least data while fitting the required state.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MULTI-MODEL TRAINING FOR ALIGNMENT AND RLHF
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Multi-Model Training for Alignment and RLHF".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_memory
+
+class SelfCheckRlhf:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    rl = CriticFreeRLBudget
+    sync_limit_pct = 1  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    # The question scales the rounded base footprint supplied to the reader.
+    kv_scaled = round(rl.kv_base.to(GB).magnitude, 1) * GB * rl.max_tokens / rl.base_tokens
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(100 * rl.sync_share < sync_limit_pct, "Self-check: Weight sync must stay below the stated limit")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    sync_limit_pct_value_str = fmt_int(sync_limit_pct)
+    base_length_str = fmt_int(rl.base_tokens)
+    max_length_str = fmt_int(rl.max_tokens)
+    kv_scaled_str = fmt_memory(kv_scaled, unit=GB, precision=1)
+    kv_rounded_str = fmt_int(kv_scaled.to(GB).magnitude)
+```
+
+::: {.quiz type="mcq" answer="C"}
+Relative to PPO-style RLHF, what does offline DPO eliminate from its training updates?
+
+a. Log-probability ratios against the frozen reference
+b. Gradient updates to the trainable policy
+c. Online generation and scoring of new responses
+d. Length-aware batching of variable-length responses
+
+::: {.answer}
+DPO learns from fixed preference pairs, so updates need no rollouts, reward or value models, or advantage estimation. Its loss still uses log-probability ratios against the reference, even when the reference log-probabilities are precomputed.
+
+*Learning Objective*: Identify which phase DPO removes from PPO-style training.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+In synchronous GRPO with a verifier, the update waits for every rollout in the batch, and generation dominates the step. Which change most directly shortens it?
+
+a. Doubling the link bandwidth used for weight sync
+b. Sharding the value model across more GPUs
+c. Precomputing reference log-probabilities before training
+d. Capping the maximum response length per prompt
+
+::: {.answer}
+Generation lasts as long as the longest response; in the `{python} DistTrainH100Capacity.policy_params_b_str` example decoding takes at least `{python} CriticFreeRLBudget.gen_phase_s_str` while weight sync takes `{python} CriticFreeRLBudget.sync_time_s_str`. Faster sync trims under `{python} SelfCheckRlhf.sync_limit_pct_value_str` percent of the step.
+
+*Learning Objective*: Diagnose which phase bounds a synchronous critic-free RL step.
+:::
+:::
+
+::: {.quiz type="fill"}
+Generated-token KV for `{python} CriticFreeRLBudget.rollout_seqs_str` of `{python} CriticFreeRLBudget.base_tokens_str` is `{python} CriticFreeRLBudget.kv_base_gb_str`. Reserving every sequence at an `{python} SelfCheckRlhf.max_length_str`-token cap needs about ____ GB.
+
+::: {.answer}
+`{python} SelfCheckRlhf.kv_rounded_str`\. KV grows linearly with response length: `{python} CriticFreeRLBudget.kv_base_gb_str` × (`{python} SelfCheckRlhf.max_length_str` / `{python} SelfCheckRlhf.base_length_str`) = `{python} SelfCheckRlhf.kv_scaled_str`.
+
+*Learning Objective*: Calculate rollout KV reservation at a response-length cap.
+:::
+:::
+
 ## Parallelism Strategy Comparison {#sec-distributed-training-systems-systems-parallelism-strategy-comparison-d92a}
 
 A parallelism strategy is useful only if it moves the limiting constraint without creating a larger one. Assembling data, tensor, pipeline, and hybrid partitioning into a coherent decision procedure requires evaluating where each strategy relocates overhead across the cluster's memory and interconnect hierarchy. For a new model, the decisive questions are which memory state fits, how often communication occurs, where the pipeline bubble appears, and which abstraction cost the engineering team can tolerate. Sequence, context, and expert parallelism sit beside the 3D core in @tbl-parallelism-compare, and they remain subject to the same batch, memory, and topology constraints.
@@ -6740,7 +7276,7 @@ class DecisionPathReference:
 
 A decision path condenses the table, starting from memory fit and then asking which structure breaks the budget (@fig-parallelism-flowchart). Under the equal-layer assumption, each layer of the `{python} FrontierTrainingContext.frontier_params_b_str` reference model holds about `{python} DecisionPathReference.layer_state_gb_str` of training state, which fits one `{python} DecisionPathReference.hbm_gb_str` GPU. The stack as a whole exceeds that budget, so we first consider pipeline parallelism. Without tensor parallelism, however, even layer partitioning hits divisibility, capacity, and bubble limits together. The largest power-of-two divisor of the model's `{python} DecisionPathReference.layers_str` layers is `{python} DecisionPathReference.pp_pow2_str` stages (`{python} DecisionPathReference.layers_pow2_str` layers per stage), which leaves `{python} DecisionPathReference.state_pow2_gb_str` of unsharded static state per GPU and still exceeds HBM before activations. The shallowest layer-dividing pipeline whose static state fits is `{python} DecisionPathReference.pp_fit_str` stages (`{python} DecisionPathReference.layers_fit_str` layers per stage, `{python} DecisionPathReference.state_fit_gb_str` of static state per GPU), which fails to divide the `{python} DecisionPathReference.n_gpus_str`-GPU cluster, carries deep 1F1B activation pressure, and at the reference job's `{python} DecisionPathReference.m_ref_str` microbatches per replica idles `{python} DecisionPathReference.bubble_fit_pct_str` of each pipelined step rather than configuration D's `{python} DecisionPathReference.bubble_ref_pct_str` across `{python} DecisionPathReference.pp_ref_str` stages. Tensor parallelism inside the NVLink node is what keeps the pipeline shallow and balanced across the cluster, and because its `{python} DecisionPathReference.tp_shard_gb_str` shards still exceed one GPU, the path ends at combining axes. Before accepting any branch, check peak memory, global batch, communication service time, and load balance together; bandwidth is a feasibility constraint throughout the decision, not an afterthought.
 
-::: {#fig-parallelism-flowchart fig-env="figure" fig-pos="htb" fig-cap="**Parallelism Strategy Decision Framework**: A selection guide that begins with memory fit. For a model that fits on one device, evaluate data parallelism against the throughput target and input-delivery budget; the complete dataset need not fit in accelerator memory. A model that does not fit first asks whether a single layer is too large or too slow for one device. If so, tensor parallelism splits each layer inside one node, and a model whose tensor-parallel shards still exceed device memory combines tensor, pipeline, and data parallelism. The 175B reference model reaches that combination only after the pipeline-only branch fails its memory, divisibility, and bubble checks. A model whose layers fit is routed by depth, with a deep stack leading to pipeline parallelism and otherwise sharded data parallelism (FSDP/ZeRO). Any outcome can add data parallelism for throughput, and peak memory, global batch, bandwidth, and workload imbalance constrain every candidate." fig-alt="Decision tree flowchart. From the workload profile, a diamond asks whether the model fits on one GPU. If yes, a second diamond asks whether one GPU meets the target: yes leads to single device, no to data parallel. If the model does not fit, a diamond asks whether one layer is too large or too slow. If yes, a diamond asks whether the model fits with tensor parallelism in one node: yes leads to tensor parallel, no to combine axes, TP times PP times DP. If no layer is too large or slow, a diamond asks whether the layer stack is deep: yes leads to pipeline parallel, no to sharded data parallel (FSDP, ZeRO). Each outcome carries a small glyph of layer bars inside GPU frames: one full stack for a single device, three full copies for data parallel, two frames each holding one half of every layer for tensor parallel, four frames in which two GPUs split the halves of the upper layers and two split the halves of the lower layers for combine axes, two frames holding upper and lower layer groups for pipeline parallel, and three frames each holding a different one-third slice of every layer, the rest dashed, for sharded data parallel."}
+::: {#fig-parallelism-flowchart fig-env="figure" fig-pos="htb" fig-cap="**Parallelism Strategy Decision Framework**: A selection guide that begins with memory fit. For a model that fits on one device, evaluate data parallelism against the throughput target and input-delivery budget; the complete dataset need not fit in accelerator memory. A model that does not fit first asks whether a single layer is too large or too slow for one device. If so, tensor parallelism splits each layer inside one node, and a model whose tensor-parallel shards still exceed device memory combines tensor, pipeline, and data parallelism. The `{python} DenseLLMReferenceFacts.params_b_str` reference model reaches that combination only after the pipeline-only branch fails its memory, divisibility, and bubble checks. A model whose layers fit is routed by depth, with a deep stack leading to pipeline parallelism and otherwise sharded data parallelism (FSDP/ZeRO). Any outcome can add data parallelism for throughput, and peak memory, global batch, bandwidth, and workload imbalance constrain every candidate." fig-alt="Decision tree flowchart. From the workload profile, a diamond asks whether the model fits on one GPU. If yes, a second diamond asks whether one GPU meets the target: yes leads to single device, no to data parallel. If the model does not fit, a diamond asks whether one layer is too large or too slow. If yes, a diamond asks whether the model fits with tensor parallelism in one node: yes leads to tensor parallel, no to combine axes, TP times PP times DP. If no layer is too large or slow, a diamond asks whether the layer stack is deep: yes leads to pipeline parallel, no to sharded data parallel (FSDP, ZeRO). Each outcome carries a small glyph of layer bars inside GPU frames: one full stack for a single device, three full copies for data parallel, two frames each holding one half of every layer for tensor parallel, four frames in which two GPUs split the halves of the upper layers and two split the halves of the lower layers for combine axes, two frames holding upper and lower layer groups for pipeline parallel, and three frames each holding a different one-third slice of every layer, the rest dashed, for sharded data parallel."}
 ![](images/svg/parallelism-flowchart.svg){width=100%}
 
 <!--
@@ -6924,6 +7460,63 @@ Partitioning and coordination choices differ with the system's primary bottlenec
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: PARALLELISM STRATEGY COMPARISON
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Parallelism Strategy Comparison".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class SelfCheckSystemsParallelismStrategy:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    plan = DecisionPathReference
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    fit_idle = plan.pp_fit - 1
+    ref_idle = plan._step.pipeline_depth - 1
+    fit_slots = fit_idle + plan.m_ref
+    ref_slots = ref_idle + plan.m_ref
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(plan.bubble_fit > plan.bubble_ref, "The deeper pipeline must increase idle time")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    fit_idle_str = fmt_int(fit_idle)
+    fit_slots_str = fmt_int(fit_slots)
+    ref_idle_str = fmt_int(ref_idle)
+    ref_slots_str = fmt_int(ref_slots)
+```
+
+::: {.quiz type="mcq" answer="D"}
+Training state exceeds one accelerator, yet each layer fits and runs fast enough in a shallow stack. Which strategy does the decision path pick?
+
+a. Tensor parallelism within one node
+b. Pipeline parallelism across nodes
+c. Replicated data parallelism (DDP)
+d. Sharded data parallelism (ZeRO)
+
+::: {.answer}
+No layer is too large or slow and depth does not call for stages, so sharding state across data-parallel workers restores fit without splitting layers. DDP fails because it replicates the overflowing state.
+
+*Learning Objective*: Apply the parallelism decision path to a memory-bound model.
+:::
+:::
+
+::: {.quiz type="short"}
+A `{python} DecisionPathReference.pp_fit_str`-stage pipeline fits the `{python} DenseLLMReferenceFacts.params_b_str` model's static state. Judged by pipeline bubble at `{python} DecisionPathReference.m_ref_str` microbatches, why does the plan prefer TP-`{python} HybridConfigFeasibility.tp_value_str` with `{python} DecisionPathReference.pp_ref_str` stages?
+
+::: {.answer}
+The bubble grows with stage count: `{python} SelfCheckSystemsParallelismStrategy.fit_idle_str`/`{python} SelfCheckSystemsParallelismStrategy.fit_slots_str` $\approx$ `{python} DecisionPathReference.bubble_fit_pct_str` idle at `{python} DecisionPathReference.pp_fit_str` stages versus `{python} SelfCheckSystemsParallelismStrategy.ref_idle_str`/`{python} SelfCheckSystemsParallelismStrategy.ref_slots_str` $\approx$ `{python} DecisionPathReference.bubble_ref_pct_str` at `{python} DecisionPathReference.pp_ref_str`. TP-`{python} HybridConfigFeasibility.tp_value_str` splits layers inside a node without adding stages. Check that you compared both bubbles.
+
+*Learning Objective*: Analyze why tensor parallelism beats a deeper pipeline here.
+:::
+:::
+
 ## Frameworks and Runtime Contracts {#sec-distributed-training-systems-systems-framework-integration-cf71}
 
 A TP-8, PP-16, DP-128 layout that passes every feasibility check on paper can still hang at its first collective if two ranks disagree on the membership of their communication group, or run slowly if gradient buckets become ready in an order the collective runtime cannot overlap. Choosing DDP, FSDP/ZeRO-style sharding, tensor parallelism, or pipeline parallelism is therefore also a decision about which constraints the runtime owns and which constraints the engineer must manage directly. Sparse workloads add another contract, the parameter-server push/pull interface\index{Parameter server!push-pull model} [@li2014] developed for Archetype B in @sec-distributed-training-systems-systems-parameter-servers-embedding-sharding-8821.
@@ -7002,9 +7595,6 @@ class MfuScalingPitfall:
         _r.tp_communication_latency.to("s").magnitude > 0 and _r.pipeline_bubble_latency.to("s").magnitude > 0,
         "The reference step must charge tensor-parallel time and the pipeline bubble",
     )
-    check(round(local_mfu * 100) == 45, "Prose says 45 percent local MFU")
-    check(round(eta * 100) == 81, "Prose says 81 percent scaling efficiency")
-    check(round(fleet_mfu * 100) == 37, "Prose says about 37 percent fleet MFU")
     check(round(double_counted * 100) == 30, "Prose says about 30 percent when eta is applied twice")
     check(double_counted < fleet_mfu < local_mfu, "Each multiplication by eta must lower the estimate")
 
@@ -7109,6 +7699,71 @@ Gradient accumulation can reduce synchronization from every microstep to once pe
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_percent
+
+class SelfCheckSystemsFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    mfu = MfuScalingPitfall
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    fleet_rounded = round(mfu.fleet_mfu, 2)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(mfu.double_counted < fleet_rounded < mfu.local_mfu, "Scaling twice understates fleet MFU")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    local_mfu_value_str = fmt_percent(mfu.local_mfu, precision=0)
+    eta_value_str = fmt_percent(mfu.eta, precision=1)
+    fleet_mfu_value_str = fmt_percent(mfu.fleet_mfu, precision=1)
+    fleet_rounded_value_str = fmt_percent(fleet_rounded, precision=0)
+    double_counted_value_str = fmt_percent(mfu.double_counted, precision=1)
+```
+
+::: {.quiz type="mcq" answer="B"}
+A team measures `{python} MfuScalingPitfall.fleet_mfu_pct_str` MFU on the full `{python} HybridConfigFeasibility.n_gpus_str`-GPU cluster, then multiplies by the job's `{python} MfuScalingPitfall.eta_pct_str` scaling efficiency to budget capacity. What is wrong?
+
+a. It should divide by scaling efficiency to undo communication losses
+b. It counts communication and synchronization losses twice
+c. It omits the pipeline bubble from the measured MFU
+d. It should use hardware FLOPs utilization instead of MFU
+
+::: {.answer}
+A fleet-wide MFU already includes scaling losses, since the single-node `{python} SelfCheckSystemsFallaciesPitfalls.local_mfu_value_str`% × `{python} SelfCheckSystemsFallaciesPitfalls.eta_value_str`% $\approx$ `{python} SelfCheckSystemsFallaciesPitfalls.fleet_mfu_value_str`%, about `{python} SelfCheckSystemsFallaciesPitfalls.fleet_rounded_value_str`%. Scaling again gives `{python} SelfCheckSystemsFallaciesPitfalls.fleet_mfu_value_str`% × `{python} SelfCheckSystemsFallaciesPitfalls.eta_value_str`% $\approx$ `{python} SelfCheckSystemsFallaciesPitfalls.double_counted_value_str`% and overbuys capacity.
+
+*Learning Objective*: Diagnose double-counting when combining MFU with scaling efficiency.
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: At fixed tokens per update, a larger dense transformer scales better under data parallelism because each step carries more computation.
+
+::: {.answer}
+False. Computation and gradient bytes both grow roughly in proportion to parameter count, so model size alone does not improve the computation-to-communication ratio.
+
+*Learning Objective*: Explain why model size alone does not improve scaling.
+:::
+:::
+
+::: {.quiz type="short"}
+A vendor reports 85 percent scaling efficiency at 1,024 GPUs on a dense LLM. A team plans DLRM capacity with that figure. Evaluate the plan.
+
+::: {.answer}
+Unsound. Scaling efficiency depends jointly on workload, strategy, topology, and software. DLRM's AllToAll embedding exchanges and small random lookups load the fabric unlike dense AllReduce, so measure the target workload. Check that you named workload dependence.
+
+*Learning Objective*: Evaluate reuse of a benchmark scaling efficiency across workloads.
+:::
+:::
+
 ## Summary {#sec-distributed-training-systems-summary}
 
 Adding accelerators can make training slower. For a fixed global batch, the compute term of the Fleet Law shrinks as the number of workers increases, while the communication and synchronization terms can remain constant or grow. Distributed training therefore confronts the scaling wall\index{Scaling wall!hardware ceiling}, the workload-dependent operating point beyond which communication and coordination can consume the compute time saved by adding accelerators. Strong scaling, which holds the global batch fixed, reaches that wall sooner because each worker has less computation available to hide its exchanges. Weak scaling delays the wall but expands the global batch toward the critical batch size, past which larger batches yield diminishing reductions in optimizer steps. In the GPT-2 example, moving from one NVLink node to four Ethernet-connected nodes quadrupled the GPU count but cut parallel efficiency from `{python} Scaling8GPU.efficiency_8gpu_pct_str` to `{python} Scaling32GPU.efficiency_32gpu_pct_str`.
@@ -7135,7 +7790,4 @@ The displacement of overhead\index{Displacement of overhead!parallelism trade-of
 
 The fleet now has its traffic patterns (communication) and its logic (parallelism). Every configuration in this chapter, however, assumed that every rank delivers its contribution on time and with correct data. A collective is not a barrier, but no dependent consumer can proceed until every contribution arrives, so one crashed node, failed link, or GPU that slows down without failing stalls the whole synchronous group. A contribution corrupted in transit is reduced into every replica's update. Across thousands of accelerators such events stop being rare. @Sec-fault-tolerance-reliability begins by computing how often they arrive, then builds the checkpointing, recovery, and elastic training that keep the computation making progress on imperfect hardware.
 
-:::
-
-::: { .quiz-end }
 :::

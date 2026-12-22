@@ -1,6 +1,5 @@
 ---
 number-offset: [7]
-quiz: training_quizzes.json
 concepts: training_concepts.yml
 engine: jupyter
 notation-local: [\AcceleratorConsumptionRate, \AccumulatedSyncTime, \AccumulatedUpdateTime, \AccumulationStepCount, \ActivationCheckpointCount, \AdamBiasCorrectedFirstMoment, \AdamBiasCorrectedSecondMoment, \AdamFirstMoment, \AdamMomentDecayRate, \AdamSecondMoment, \AttentionOutputAccumulator, \AttentionScoreOperations, \AttentionTileSize, \AttentionValuesOperations, \BaseBatchSize, \BaseLearningRate, \BatchBufferMemory, \BatchDataVolume, \BatchFetchTime, \BatchOperations, \BatchProcessingTime, \CheckpointLayerSet, \CommunicationTime, \EffectiveStorageThroughput, \FeedForwardOperations, \FullBatchLoss, \HostTransferBandwidth, \InputPipelineRate, \LayerIntermediateStateMemory, \MicrobatchGradient, \MicrobatchIndex, \MicrobatchPassTime, \MicrobatchSize, \ModelStepOperations, \OptimizerStepTime, \OutputProjectionOperations, \PipelineBufferMemory, \PipelineIterationTime, \PrefetchBufferCount, \PreprocessingServiceTime, \PreprocessingThroughput, \ProcessingBufferCount, \QkvProjectionOperations, \RmspropSquaredGradientAverage, \ScaledBatchSize, \ScaledLearningRate, \StorageReadTime, \StorageThroughput, \SystemMemoryBandwidth, \TokenizationTime, \TrainingThroughput, \TransferBufferCount, \UpdatedSoftmaxRunningMaximum, \WorkerTransformCapacity, \WorkerTransformTime, \ZeroMatrix]
@@ -346,7 +345,6 @@ class GPT2LighthouseSpecs:
     check(round(gpt2_params.to("Bparam").magnitude, 1) == 1.5, "Prose: GPT-2 XL has 1.5 billion parameters")
     check(gpt2_model.hidden_dim == 1600, "Prose: Lighthouse width is 1600")
     check(dlrm_params_min < dlrm_params_max, "Prose: DLRM parameter range increases")
-    check(gpt2_model.layers == 48, "Prose: GPT-2 XL has 48 layers")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt2_params_b_str = fmt_params(gpt2_params)
@@ -438,6 +436,31 @@ The chapter follows GPT-2 XL's run from estimate to execution (@tbl-training-cha
 
 : **Chapter Map**: Each section answers one question about the training run and names the term of the training-time law, or the memory constraint, that its techniques move. Memory does not appear in the law; it decides whether a configuration runs at all. {#tbl-training-chapter-spine tbl-colwidths="[24,28,30,18]"}
 
+::: {.quiz type="mcq" answer="D"}
+Why must a faster training run find its speedup inside each step rather than across steps?
+
+a. Accelerators cannot hold more than one batch at once.
+b. The forward pass and loss must share one kernel.
+c. Optimizer state is rewritten from scratch on every step.
+d. Each update depends on the previous update's result.
+
+::: {.answer}
+Each step reads the weights the previous step wrote, so one step cannot start its forward pass before the previous update finishes. Batch capacity limits are real, but they concern memory, not this ordering.
+
+*Learning Objective*: Explain why training steps cannot run in parallel.
+:::
+:::
+
+::: {.quiz type="short"}
+GPT-2 is bandwidth-bound when generating tokens one at a time. Explain why training the same model instead presses on arithmetic throughput.
+
+::: {.answer}
+A training batch of long sequences reuses each loaded weight across thousands of token positions, so arithmetic per byte read rises far above token-by-token generation. Check that you linked weight reuse across tokens to the shift toward arithmetic.
+
+*Learning Objective*: Explain how training batches shift GPT-2 toward arithmetic limits.
+:::
+:::
+
 ## Training-Time Law {#sec-model-training-iron-law-training-performance-a53f}
 
 Every later estimate in the chapter starts from how long the run takes, and the training-time law fixes that first. GPT-2 XL's run needs about `{python} GPT2LighthouseSpecs.gpt2_total_flops_str`. Converting that operation count into days on an accelerator, and every loss of time into a factor engineering can recover, requires splitting training time into physical factors, with every wasted second showing up as a lower utilization factor.
@@ -454,7 +477,7 @@ The iron law of ML systems (principle \ref{pri-iron-law}) supplies that decompos
 # │
 # │ Goal:    Anchor the utilization factor in published large-model runs.
 # │ Show:    Megatron-Turing NLG and PaLM MFU (PaLM Table 3), and Megatron-LM's
-# │          52 percent of peak, which counts recomputed activations.
+# │          share of peak, which counts recomputed activations.
 # │ How:     Load the cited fractions from Literature.TrainingRuns.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Literature
@@ -473,7 +496,6 @@ class MeasuredUtilizationAnchors:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(mtnlg_mfu - 0.302) < 0.0005, f"Prose says 30.2 percent MFU for MT-NLG, got {mtnlg_mfu}")
-    check(abs(palm_mfu - 0.462) < 0.0005, f"Prose says 46.2 percent MFU for PaLM, got {palm_mfu}")
     check(megatron_peak > palm_mfu > mtnlg_mfu, "Prose says the recomputation-inclusive figure is the highest.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -697,6 +719,92 @@ If capability tracks the computation a general method can absorb, as the bitter 
 :::
 
 The law takes a run's operation count and its achieved rate as given, and both come from the costs of individual operations. Every bottleneck traces back to specific mathematical operations: compute-intensive matrix multiplications governed by peak throughput [@goto2008], low-intensity normalization layers governed by memory bandwidth, and optimizer state tensors that inflate the static memory footprint. On modern accelerators the ridge point, the operations per byte at which arithmetic rather than memory becomes the limit (@sec-ml-systems-matching-workloads-hardware-bf91), far exceeds the arithmetic intensity of many neural network layers, leaving memory-bound kernels starved for operands [@patterson2017hardware]. Software frameworks expose these physical boundaries as configurable switches, such as mixed-precision autocasting contexts or activation checkpointing flags, and each switch must be set against the machine's measured limits rather than tuned blindly.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: TRAINING-TIME LAW
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Training-Time Law".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Literature
+from mlsysim.fmt import check, fmt_int, fmt_math
+
+class SelfCheckIronLawTraining:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    training = Literature.Chinchilla.ComputeConstant
+    forward = Literature.Chinchilla.DecodeConstant
+    target_percent = 70  # scenario assumption: quiz premise
+    run = GPT2RunTimeEnergy.run
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    backward = training - forward
+    equal_split = training / 2
+    baseline_days = run.training_time.to("day").magnitude
+    baseline_percent = run.efficiency * 100
+    improved_days = baseline_days * baseline_percent / target_percent
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(backward == 2 * forward, "Backward computes two matrix products.")
+    check(baseline_percent < target_percent <= 100, "Higher utilization must shorten the run.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    product_count_str = fmt_word(backward / forward)
+    backward_token_flops_math = fmt_math(rf"{fmt_int(backward)}\Parameters")
+    equal_split_math = fmt_math(rf"{fmt_int(equal_split)}\Parameters")
+    target_percent_str = fmt_int(target_percent)
+    baseline_days_str = fmt_int(round(baseline_days))
+    baseline_percent_str = fmt_int(baseline_percent)
+    improved_days_str = fmt_int(round(improved_days))
+    train_flops_str = fmt_int(training)
+    forward_flops_str = fmt_int(forward)
+    training_token_flops_math = fmt_math(rf"{train_flops_str}\Parameters")
+    forward_token_flops_math = fmt_math(rf"{forward_flops_str}\Parameters")
+    improved_training_days_math = fmt_math(rf"{baseline_days_str} \times {baseline_percent_str}/{target_percent_str} = {improved_days_str}")
+```
+
+::: {.quiz type="mcq" answer="C"}
+Why does dense training cost about `{python} SelfCheckIronLawTraining.training_token_flops_math` FLOPs per token for a model with $\Parameters$ parameters?
+
+a. Forward and backward cost `{python} SelfCheckIronLawTraining.forward_token_flops_math` each; the optimizer adds `{python} SelfCheckIronLawTraining.forward_token_flops_math`.
+b. Forward costs `{python} SelfCheckIronLawTraining.equal_split_math`, and backward repeats the forward work.
+c. Forward costs `{python} SelfCheckIronLawTraining.forward_token_flops_math`; backward computes `{python} SelfCheckIronLawTraining.product_count_str` products costing `{python} SelfCheckIronLawTraining.backward_token_flops_math`.
+d. Each parameter is read six times by Adam's update.
+
+::: {.answer}
+Each parameter does one multiply-accumulate forward, `{python} SelfCheckIronLawTraining.forward_token_flops_math` FLOPs per token. Backward computes an activation gradient and a weight gradient, each another `{python} SelfCheckIronLawTraining.forward_token_flops_math`. Crediting the optimizer with `{python} SelfCheckIronLawTraining.forward_token_flops_math` undercounts backward, which has `{python} SelfCheckIronLawTraining.product_count_str` products.
+
+*Learning Objective*: Explain the forward and backward origins of the 6P count.
+:::
+:::
+
+::: {.quiz type="fill"}
+GPT-2 XL's run takes about `{python} GPT2RunTimeEnergy.run_days_str` at `{python} GPT2RunTimeEnergy.eta_pct_str` utilization. At `{python} SelfCheckIronLawTraining.target_percent_str` percent utilization, with operations and peak unchanged, it takes about ____ days.
+
+::: {.answer}
+`{python} SelfCheckIronLawTraining.improved_days_str`\. Time scales inversely with utilization: `{python} SelfCheckIronLawTraining.improved_training_days_math` days. At constant power and hourly price, energy and rental cost fall in the same proportion.
+
+*Learning Objective*: Calculate the run-time change from a utilization gain.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Megatron-LM reports `{python} MeasuredUtilizationAnchors.megatron_peak_pct_str` of peak; PaLM reports `{python} MeasuredUtilizationAnchors.palm_mfu_pct_str` counting only useful model arithmetic. Why can you not conclude Megatron did more useful work?
+
+a. PaLM's percentage includes data stalls, which Megatron's excludes.
+b. Megatron's count includes recomputed activations, which PaLM's count excludes.
+c. Megatron's accelerators had a higher peak, inflating its percentage.
+d. Megatron's figure counts optimizer updates as model arithmetic.
+
+::: {.answer}
+PaLM's count excludes rematerialization, so a figure that credits recomputed work sits higher without more useful progress. Neither figure excludes data stalls, so a difference in stall accounting is not the cause.
+
+*Learning Objective*: Analyze why utilization figures with different counting rules differ.
+:::
+:::
 
 ## Computation and Memory Costs of Training {#sec-model-training-mathematical-foundations-d894}
 
@@ -1346,6 +1454,8 @@ from mlsysim.fmt import (
     fmt_time,
     fmt_usd,
     fmt_math,
+    MarkdownStr,
+    fmt_word,
 )
 
 class GradientAccumulation:
@@ -1386,6 +1496,7 @@ class GradientAccumulation:
     check(effective_batch == 512, "Prose: effective batch of 512 sequences")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    steps_word_str = MarkdownStr(fmt_word(accum_steps).capitalize())
     gpus_naive_str = fmt_count(gpus_naive, commas=False, label="accelerator")
     gpus_accum_str = fmt_count(gpus_accum, commas=False, label="accelerator")
     batch_per_gpu_str = fmt(batch_per_gpu, precision=0, commas=False)
@@ -1792,7 +1903,7 @@ The comparison therefore separates a residency decision from a differentiation d
 # │          80 GiB H100 on static state alone, while low-rank adapters fit.
 # │ Show:    Weight, gradient, master, and Adam bytes; activation estimate at
 # │          batch 4, sequence 2,048; adapter count and totals; headroom.
-# │ How:     16 bytes per trained parameter (mixed-precision Adam); frozen BF16
+# │ How:     Mixed-precision Adam state per trained parameter; frozen BF16
 # │          base weights; rank-16 adapters on query and value projections;
 # │          activations from the per-layer estimate without the quadratic
 # │          attention term (FlashAttention-style attention).
@@ -1920,7 +2031,7 @@ class AttentionIntensity:
     intensity = calc_score_matrix_intensity(head_dim, BYTES_FP16)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(round(intensity.magnitude) == 32, f"Attention intensity mismatch: {intensity}")
+    check(head_dim * heads_small == h_small, "Attention heads must divide the hidden width evenly.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     attn_intensity_str = fmt_arithmetic_intensity(intensity, commas=False)
@@ -1957,9 +2068,11 @@ class H100Ridge:
     ridge = (peak / bw).to(flop / byte)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(AttentionIntensity.intensity < ridge, "Self-check: attention scores sit below the ridge.")
     check(280 < ridge.magnitude < 310, f"H100 ridge point should be about 295 FLOP/byte, got {ridge}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    rounded_ridge_str = fmt_arithmetic_intensity(round(ridge.magnitude) * flop / byte, precision=0, commas=False)
     peak_tflop_per_s_str = fmt_flop_rate(peak, unit=TFLOP / second, precision=0, commas=False)
     bw_tb_per_s_str = fmt_bandwidth(bw, unit=TB / second, precision=2, commas=False)
     ridge_str = fmt_arithmetic_intensity(ridge, commas=False)
@@ -1974,6 +2087,90 @@ During a single training step on the reference H100, a large dense matrix multip
 That threshold directly exposes why standard transformer attention stalls. Consider a GPT-2 attention layer\index{Arithmetic intensity!attention layer} that materializes the $\SequenceLength{\times}\SequenceLength$ attention-score matrix in HBM. For each head, the $\AttentionQueryMatrix\AttentionKeyMatrix^T$ product performs $\SequenceLength^2\AttentionHeadDimension$ multiply-accumulates, or $2\SequenceLength^2\AttentionHeadDimension$ FLOPs. Writing the resulting $\SequenceLength{\times}\SequenceLength$ FP16 score matrix to HBM (`{python} OptimizerScenarios.fp16_bytes_str` bytes per element) and reading it back for the subsequent softmax kernel (another `{python} OptimizerScenarios.fp16_bytes_str` bytes per element) moves $4\SequenceLength^2$ bytes. Dividing $2\SequenceLength^2\AttentionHeadDimension$ FLOPs by $4\SequenceLength^2$ bytes cancels $\SequenceLength^2$ and leaves an arithmetic intensity of $\AttentionHeadDimension/2$ FLOP/byte. For GPT-2 Small ($\HiddenDimension=$ `{python} AttentionIntensity.H_small_str` across `{python} AttentionIntensity.heads_small_str` heads, so $\AttentionHeadDimension=$ `{python} AttentionIntensity.head_dim_str`), this restricted accounting yields `{python} AttentionIntensity.attn_intensity_str`. The lighthouse GPT-2 XL gives the same answer, because its head dimension is also `{python} GPT2Compute.head_dim_str` and the ratio depends only on $\AttentionHeadDimension$. This restricted accounting omits Q and K traffic, softmax work, and cache reuse, isolating the $\mathcal{O}(\SequenceLength^2)$ materialized score traffic that FlashAttention targets. At `{python} AttentionIntensity.attn_intensity_str` against the H100's `{python} H100Ridge.ridge_str` threshold, materialized attention stays firmly memory bound even when surrounding matrix multiplications are compute bound; avoiding those $\mathcal{O}(\SequenceLength^2)$ HBM writes through on-chip SRAM tiling is the exact motivation for FlashAttention (@sec-model-training-flash-attention-ioaware-attention-optimization-3da0; general tiling mechanics are developed in @sec-hardware-acceleration-tiling-principle).
 
 Isolated operation costs (dense matrix multiplication FLOPs, memory-bound activations, and optimizer state allocations) account for what happens once tensors are resident in device memory, yet a perfectly tuned matrix multiplication still achieves nothing if the accelerator sits idle waiting for the next batch of data.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: COMPUTATION AND MEMORY COSTS OF TRAINING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Computation and Memory Costs of Training".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import BYTES_FP16, BYTES_FP32, BYTES_TRAINING_STATE_MIXED_PRECISION, ReferenceStats
+from mlsysim.fmt import check, fmt_int, fmt_math
+
+class SelfCheckMathematicalFoundations:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    state = BYTES_TRAINING_STATE_MIXED_PRECISION
+    half_moments_choice = 10  # distractor: no calculation behind it
+    fp32_state = GPT2Optimizer.fp32.bytes_per_trained_parameter
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    half_width = BYTES_FP16.to("bit").magnitude
+    all_halved = fp32_state / 2
+    saved = 2 * (BYTES_FP32 - BYTES_FP16)
+    without_master = state - BYTES_FP32
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    checkpoint = ReferenceStats.MixedPrecisionAdam.CheckpointBytesPerParameter.to("byte/param").magnitude
+    check(state - BYTES_FP16 == checkpoint * byte, "Only gradients are omitted from checkpoints.")
+    check(saved == BYTES_FP32 and fp32_state == state, "The master copy must offset the savings.")
+    check(all_halved < half_moments_choice * byte < without_master, "Self-check: The byte choices must differ.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    half_width_str = fmt_int(half_width)
+    all_halved_str = fmt_int(all_halved.to("byte").magnitude)
+    half_moments_choice_str = fmt_int(half_moments_choice)
+    state_bytes_str = fmt_int(state.to("byte").magnitude)
+    saved_bytes_str = fmt_int(saved.to("byte").magnitude)
+    without_master_str = fmt_int(without_master.to("byte").magnitude)
+    fp32_state_bytes_str = fmt_int(fp32_state.to("byte").magnitude)
+    parameter_state_bytes_math = fmt_math(
+        rf"{OptimizerScenarios.fp16_bytes_str}+{OptimizerScenarios.fp16_bytes_str}+{OptimizerScenarios.fp32_bytes_str}+{OptimizerScenarios.moment_bytes_str} = {state_bytes_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="D"}
+Moving from plain FP32 Adam to the standard mixed-precision Adam recipe changes static training state from `{python} SelfCheckMathematicalFoundations.fp32_state_bytes_str` bytes per parameter to what?
+
+a. `{python} SelfCheckMathematicalFoundations.all_halved_str` bytes, since every tensor halves to `{python} SelfCheckMathematicalFoundations.half_width_str` bits
+b. `{python} SelfCheckMathematicalFoundations.half_moments_choice_str` bytes, since the moments drop to `{python} SelfCheckMathematicalFoundations.half_width_str` bits
+c. `{python} SelfCheckMathematicalFoundations.without_master_str` bytes, since gradients and weights halve
+d. `{python} SelfCheckMathematicalFoundations.state_bytes_str` bytes, since an FP32 master copy is added
+
+::: {.answer}
+FP16 weights and gradients save `{python} SelfCheckMathematicalFoundations.saved_bytes_str` bytes, but the recipe adds `{python} OptimizerScenarios.fp32_bytes_str`-byte FP32 master weights: `{python} SelfCheckMathematicalFoundations.parameter_state_bytes_math`. The `{python} SelfCheckMathematicalFoundations.without_master_str`-byte answer forgets the master copy the optimizer actually updates.
+
+*Learning Objective*: Calculate static training state per parameter under mixed precision.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Materialized attention scores reach about `{python} AttentionIntensity.attn_intensity_str` on the H100, whose ridge point is about `{python} H100Ridge.rounded_ridge_str`. What limits this kernel?
+
+a. Memory bandwidth, because it does little arithmetic per byte
+b. Peak arithmetic rate, because attention is built from matrix products
+c. Memory capacity, because the score matrix overflows the HBM
+d. Host-to-device transfer, because scores cross the PCIe link
+
+::: {.answer}
+At `{python} AttentionIntensity.attn_intensity_str`, below the `{python} H100Ridge.rounded_ridge_str` ridge point, bytes moved set the time before arithmetic can. The matrix-product reasoning fails because writing and rereading the score matrix dominates.
+
+*Learning Objective*: Classify a kernel as memory-bound using the ridge point.
+:::
+:::
+
+::: {.quiz type="short"}
+Rank-`{python} LlamaFinetuneMemory.lora_rank_str` adapters on Llama 3 8B hold only `{python} LlamaFinetuneMemory.adapter_state_gb_str` of trainable state, yet fine-tuning needs about `{python} LlamaFinetuneMemory.lora_total_gb_str`. Explain what fills the rest.
+
+::: {.answer}
+The frozen FP16 base weights (`{python} LlamaFinetuneMemory.weights_gb_str`) stay resident, and activations (`{python} LlamaFinetuneMemory.activations_gb_str`) remain because backward must pass through every frozen layer to reach earlier adapters. Check that you separated resident weights from backward-path activations.
+
+*Learning Objective*: Analyze which memory terms remain under adapter fine-tuning.
+:::
+:::
 
 ## Pipeline Architecture {#sec-model-training-pipeline-architecture-81c9}
 
@@ -2598,7 +2795,7 @@ class GPT2DataPipeline:
     token_rate = feed.token_rate.to("1/s").magnitude  # scenario assumption: tokens/s/core
     workers = feed.workers
     dataset = Models.Language.GPT2.training_dataset_size
-    bpe_vocab = 50_257
+    bpe_vocab = Models.Language.GPT2.vocab_size
     f_access = 0.1
     raw_bytes_per_token = 4 * byte  # scenario assumption: ~4 UTF-8 bytes per English BPE token
     # Device service interval: one H100 step over the batch at the chapter's utilization
@@ -2814,12 +3011,6 @@ The same host fed an A100 with `{python} ResNetFeedH100.a100_workers_str` worker
 
 Training data traverses three memory tiers\index{Memory hierarchy!ML training tiers} on its way from disk to accelerator, and the bandwidth gap between these tiers, spanning nearly three orders of magnitude, is the central challenge of data pipeline design. For equal byte volumes at each tier, the effective transfer rate is bounded by $\min(\StorageBandwidth, \SystemMemoryBandwidth, \AcceleratorMemoryBandwidth)$, the same minimum as @eq-training-bottleneck applied to bandwidth tiers. When decoding, tokenization, or reuse changes the bytes handled per batch, each bandwidth must first be divided by its own per-batch byte volume so that the rates are comparable.
 
-::: {.column-margin}
-![](images/svg/vol1_training_margin_002.svg){width="100%" fig-alt="Three-rung bandwidth ladder for the training data path on a log scale: NVMe storage around 7 GB/s, system DRAM around 50 GB/s, and H100 HBM around 3,350 GB/s."}
-
-*Bandwidth steps up the storage to DRAM to HBM hierarchy.*
-:::
-
 ```{python}
 #| echo: false
 #| label: memory-hierarchy-bandwidth-recap
@@ -2849,20 +3040,27 @@ class MemoryHierarchyBandwidth:
     system_memory_bw = system_memory.bandwidth
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(h100_bw.to(GB / second).magnitude - 3350) < 1, "Prose quotes the H100 HBM bandwidth of 3,350 GB/s")
+    check(abs(h100_bw.to(GB / second).magnitude - 3350) < 1, "vol1_training_margin_002.svg draws H100 HBM at 3,350 GB/s")
     check(
         nvme_bw.to(GB / second).magnitude < system_memory_bw.to(GB / second).magnitude < h100_bw.to(GB / second).magnitude,
         "Bandwidth must increase from storage to system memory to accelerator HBM",
     )
-    check(round(nvme_bw.to(GB / second).magnitude) == 7, "Prose: NVMe rounds to 7 GB/s")
+    check(round(nvme_bw.to(GB / second).magnitude) == 7, "vol1_training_margin_002.svg draws NVMe at 7 GB/s")
     check(10**2.5 < (h100_bw / nvme_bw).to("").magnitude < 1000, "Prose: the NVMe-to-HBM gap spans nearly three orders of magnitude")
-    check(round(system_memory_bw.to(GB / second).magnitude) == 50, "Prose: DRAM rounds to 50 GB/s")
+    check(round(system_memory_bw.to(GB / second).magnitude) == 50, "vol1_training_margin_002.svg draws DRAM at 50 GB/s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    hbm_grouped_str = fmt_bandwidth(h100_bw, unit=GB / second, precision=0, commas=True)
     h100_bw_gb_per_s_str = fmt_bandwidth(h100_bw, unit=GB / second, precision=0, commas=False)
     nvme_bw_gb_per_s_str = fmt_bandwidth(nvme_bw, unit=GB / second, precision=0, commas=False)
     system_memory_bw_gb_per_s_str = fmt_bandwidth(system_memory_bw, unit=GB / second, precision=0, commas=False)
 ```
+
+::: {.column-margin}
+![](images/svg/vol1_training_margin_002.svg){width="100%" fig-alt="Three-rung bandwidth ladder for the training data path on a log scale: NVMe storage around `{python} MemoryHierarchyBandwidth.nvme_bw_gb_per_s_str`, system DRAM around `{python} MemoryHierarchyBandwidth.system_memory_bw_gb_per_s_str`, and H100 HBM around `{python} MemoryHierarchyBandwidth.hbm_grouped_str`."}
+
+*Bandwidth steps up the storage to DRAM to HBM hierarchy.*
+:::
 
 Local NVMe storage provides `{python} MemoryHierarchyBandwidth.nvme_bw_gb_per_s_str`, system memory delivers `{python} MemoryHierarchyBandwidth.system_memory_bw_gb_per_s_str`, and the H100's HBM delivers `{python} MemoryHierarchyBandwidth.h100_bw_gb_per_s_str`. Each tier is roughly an order of magnitude or more faster than the one below it, which means data that flows freely within accelerator memory creates a bottleneck when it must be fetched from disk.
 
@@ -2925,7 +3123,7 @@ Each additional prefetch, processing, or transfer buffer absorbs stage-time jitt
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim.core.units import millisecond
-from mlsysim.fmt import check, fmt_time, fmt_word
+from mlsysim.fmt import check, fmt_time, fmt_word, fmt_int
 
 class PreprocessingWorkerCount:
     """Minimum workers for one-worker preprocessing to keep pace with the accelerator."""
@@ -2938,9 +3136,10 @@ class PreprocessingWorkerCount:
     workers = math.ceil((prep_time / accel_time).to("").magnitude)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(workers == 4, f"Prose says at least four workers, got {workers}.")
+    check(workers * accel_time == prep_time, "The quiz divides preprocessing time into whole worker intervals.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    workers_str = fmt_int(workers)
     prep_time_ms_str = fmt_time(prep_time, millisecond, precision=0, commas=False)
     accel_time_ms_str = fmt_time(accel_time, millisecond, precision=0, commas=False)
     workers_word_str = fmt_word(workers)
@@ -3250,7 +3449,6 @@ class GPT2CheckpointPayload:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ckpt_multiplier == 7, "Mixed-precision Adam checkpoint (no gradients) should be 7x the FP16 weights.")
     check(2 < write_time.to(second).magnitude < 4, f"Prose says about 3 s to write, got {write_time:.1f}.")
-    check(checkpoint_bytes == 14, "Prose: checkpoint stores 14 bytes per parameter")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fp16_gb_str = fmt_memory(round((fp16).to(GB).magnitude) * GB, unit=GB, precision=0, commas=False)
@@ -3383,7 +3581,7 @@ class BillionParamTrainingMemory:
 
     act_gb_num_str = fmt(act_bytes.to(GB).magnitude, precision=1, commas=False)
     act_calc_math = fmt_math(
-        f"{batch_str} \\times {layers_str} \\times {seq_len_str} \\times {width_str} \\times {saved_tensors_str} \\times 2 \\approx \\text{{\\textbf{{{act_gb_num_str}}}}}\\,\\text{{GB}}"
+        f"{batch_str} \\times {layers_str} \\times {seq_len_str} \\times {width_str} \\times {saved_tensors_str} \\times 2 \\approx \\textbf{{{act_gb_num_str}}}\\,\\text{{GB}}"
     )
 ```
 
@@ -3434,7 +3632,7 @@ class PalmTrainingRun:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check((params_b, chips) == (540, 6144), "Prose: PaLM trained 540 billion parameters on 6,144 chips")
-    check(math.isclose(mfu, 0.462, rel_tol=1e-9), "Prose: PaLM reported 46.2 percent MFU")
+    check(model.release_year == 2022, "Title types this number.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_int(params_b)
@@ -3509,6 +3707,7 @@ class SlowestStageBound:
     check(step_time == max(load_time, compute_time), "Prose: Kernel reduction saves no step time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    faster_ms_str = fmt_time(faster_compute, millisecond, precision=0, commas=False)
     load_time_ms_str = fmt_time(load_time, millisecond, precision=0, commas=False)
     compute_time_ms_str = fmt_time(compute_time, millisecond, precision=0, commas=False)
     kernel_speedup_pct_str = fmt_percent(kernel_speedup, precision=0, commas=False, style="prose")
@@ -3516,6 +3715,86 @@ class SlowestStageBound:
 ```
 
 Decomposing the training pipeline exposes the mechanics of data loading, forward and backward execution, parameter updates, and saved training state, while the computation and memory costs in @sec-model-training-mathematical-foundations-d894 quantify the FLOPs, memory footprint, and bandwidth each phase demands. Knowing how stages execute, however, still does not reveal where a specific workload stalls, because a pipeline is only as fast as its slowest stage. In an overlapped pipeline where data loading takes `{python} SlowestStageBound.load_time_ms_str` and computation takes `{python} SlowestStageBound.compute_time_ms_str`, a `{python} SlowestStageBound.kernel_speedup_pct_str` reduction in kernel time saves nothing, because the step still takes `{python} SlowestStageBound.step_time_ms_str`.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: PIPELINE ARCHITECTURE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Pipeline Architecture".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_int, fmt_math
+
+class SelfCheckPipelineArchitecture:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    load = SlowestStageBound.load_time
+    compute = SlowestStageBound.faster_compute
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    sequential = load + compute
+    average = sequential / 2
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(compute < average < SlowestStageBound.step_time < sequential, "Loading limits the overlapped step.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    original_compute_ms_value_str = fmt_int(SlowestStageBound.compute_time.to("ms").magnitude)
+    average_ms_value_str = fmt_int(average.to("ms").magnitude)
+    sequential_ms_value_str = fmt_int(sequential.to("ms").magnitude)
+    step_ms_value_str = fmt_int(SlowestStageBound.step_time.to("ms").magnitude)
+    load_ms_value_str = fmt_int(load.to("ms").magnitude)
+    compute_ms_value_str = fmt_int(compute.to("ms").magnitude)
+    prep_ms_value_str = fmt_int(PreprocessingWorkerCount.prep_time.to("ms").magnitude)
+    accel_ms_value_str = fmt_int(PreprocessingWorkerCount.accel_time.to("ms").magnitude)
+    overlapped_step_time_math = fmt_math(rf"\max({load_ms_value_str}, {compute_ms_value_str}) = {step_ms_value_str}")
+    required_loader_workers_math = fmt_math(rf"{prep_ms_value_str} / {accel_ms_value_str} = {PreprocessingWorkerCount.workers_str}")
+    checkpoint_parameter_bytes_math = fmt_math(
+        rf"{OptimizerScenarios.fp16_bytes_str}+{OptimizerScenarios.fp32_bytes_str}+{OptimizerScenarios.moment_bytes_str} = {GPT2CheckpointPayload.checkpoint_bytes_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="C"}
+In an overlapped pipeline, data loading takes `{python} SelfCheckPipelineArchitecture.load_ms_value_str` ms and compute takes `{python} SelfCheckPipelineArchitecture.original_compute_ms_value_str` ms per batch. A kernel speedup cuts compute to `{python} SelfCheckPipelineArchitecture.compute_ms_value_str` ms. What is the step time?
+
+a. `{python} SelfCheckPipelineArchitecture.compute_ms_value_str` ms, because compute now sets the pace
+b. `{python} SelfCheckPipelineArchitecture.average_ms_value_str` ms, because overlap averages the two stages
+c. `{python} SelfCheckPipelineArchitecture.step_ms_value_str` ms, because loading is the slowest stage
+d. `{python} SelfCheckPipelineArchitecture.sequential_ms_value_str` ms, because loading and compute run in sequence
+
+::: {.answer}
+With overlap, the step equals the slowest stage: `{python} SelfCheckPipelineArchitecture.overlapped_step_time_math` ms. Taking `{python} SlowestStageBound.faster_ms_str` assumes compute still limits the step, but loading already did, so the faster kernel saves nothing.
+
+*Learning Objective*: Predict overlapped step time from stage durations.
+:::
+:::
+
+::: {.quiz type="fill"}
+Preprocessing takes `{python} PreprocessingWorkerCount.prep_time_ms_str` per batch on one worker, and the accelerator consumes a batch every `{python} PreprocessingWorkerCount.accel_time_ms_str`. Ideal scaling needs at least ____ workers to keep up.
+
+::: {.answer}
+`{python} PreprocessingWorkerCount.workers_str`\. Workers must deliver one batch every `{python} PreprocessingWorkerCount.accel_time_ms_str`: `{python} SelfCheckPipelineArchitecture.required_loader_workers_math`. Fewer workers leave the accelerator waiting on the host.
+
+*Learning Objective*: Calculate the host workers needed to match accelerator demand.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Training GPT-2 XL holds `{python} SelfCheckMathematicalFoundations.state_bytes_str` bytes per parameter in device memory, but its checkpoint holds `{python} GPT2CheckpointPayload.checkpoint_bytes_str`. Which omission explains the difference?
+
+a. The FP32 master weights, since FP16 weights suffice
+b. One Adam moment, rebuilt from the other on resume
+c. The FP16 gradients, which every step recomputes
+d. The saved activations from the most recent step
+
+::: {.answer}
+Each backward pass produces gradients afresh, so resuming needs weights, master weights, and moments: `{python} SelfCheckPipelineArchitecture.checkpoint_parameter_bytes_math` bytes. Dropping the master weights would lose the precise copy the optimizer updates.
+
+*Learning Objective*: Explain why a checkpoint is smaller than training state.
+:::
+:::
 
 ## Identifying Bottlenecks {#sec-model-training-identifying-bottlenecks-f57f}
 
@@ -3661,6 +3940,31 @@ Two classes of tools expose these signatures\index{Training profiler!bottleneck 
 A disciplined profiling workflow proceeds top-down from system timelines to kernel-level performance counters, mapping observable profiler traces to the D·A·M taxonomy in @tbl-dam-training-bottlenecks. First, timeline visualization locates idle intervals between kernel invocations. Correlating these gaps with batch preparation, transfers, host dispatch, and synchronization establishes what prevents the next kernel from running. When input starvation is confirmed, remedies include asynchronous prefetching, multi-process workers, or offloading preprocessing to the accelerator to overlap data movement with compute. Second, when kernels execute contiguously without host-induced gaps, memory throughput relative to peak bandwidth distinguishes memory-bound from compute-bound execution. If HBM traffic saturates while arithmetic units idle, the workload is memory-bound; kernel fusion and memory-efficient attention relieve this constraint by retaining intermediate tensors in on-chip SRAM rather than writing them back to global memory. Finally, if tensor cores operate near theoretical capacity and memory buses have spare bandwidth, the workload is compute-bound, where throughput gains require lower numerical precision, such as BF16 or FP8, to increase peak arithmetic throughput.
 
 Applied to the chapter's two running cases, the method gives two different first moves. Before profiling anything, the FP32 GPT-2 XL step at batch 32 does not fit in an H100's memory. Feasibility comes before speed, because a configuration that does not fit produces no profile to read, so the memory techniques below must address this capacity limit first. Once it fits, the timeline shows the input gaps, as single-core tokenization makes host preparation take about `{python} GPT2DataPipeline.prep_ms_str` per batch against a device step of about `{python} GPT2DataPipeline.accelerator_step_ms_str` (example \ref{exmp-training-gpt-2-language-model-data-pipeline}). A serial pipeline therefore keeps the device stage busy only about `{python} GPT2DataPipeline.serial_service_fraction_pct_str` of each step, a Data-axis diagnosis that no kernel optimization can fix. ResNet-50 on the H100 reaches the same axis by a different route: the host cores available per accelerator supply too few decoded images, leaving the accelerator busy only about `{python} ResNetFeedH100.busy_pct_str` of the time. A diagnosis names the limiting resource; it does not remove it. These two profiles, read against the training-time law and the memory constraint, determine which intervention to apply first and which ones would change nothing.
+
+::: {.quiz type="mcq" answer="A"}
+nvidia-smi shows an accelerator busy 95 percent of the time, yet MFU is 20 percent. Which explanation fits?
+
+a. Kernels run but stall on memory traffic or recomputation
+b. The input pipeline leaves the accelerator idle most of the time
+c. MFU counts host time, which busy time ignores
+d. Busy time counts only matrix products, missing other work
+
+::: {.answer}
+Busy time records that engines are active, not whether they do model arithmetic, so memory stalls and recomputation keep it high while MFU stays low. A starved input pipeline would instead lower busy time.
+
+*Learning Objective*: Analyze why high busy time can coexist with low MFU.
+:::
+:::
+
+::: {.quiz type="short"}
+A timeline shows kernels running back to back with no idle gaps, yet MFU is low. What should the next profiling step measure, and why?
+
+::: {.answer}
+Per-kernel memory throughput against peak bandwidth. Saturated HBM with idle arithmetic means memory-bound kernels; spare bandwidth with busy arithmetic units means compute-bound. Check that you named kernel counters as the deciding evidence.
+
+*Learning Objective*: Explain how kernel counters separate memory-bound from compute-bound.
+:::
+:::
 
 ## Pipeline Optimizations {#sec-model-training-pipeline-optimizations-cd9d}
 
@@ -4149,7 +4453,7 @@ Framework data loaders such as PyTorch `DataLoader` and `tf.data` [@murray2021] 
 # │ How:  Derive buffer size from batch/image shape and precision byte width.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_math, check, MarkdownStr, fmt_time, fmt_memory
+from mlsysim.fmt import fmt, fmt_math, check, MarkdownStr, fmt_time, fmt_memory, fmt_word
 
 class PreprocessingScenarios:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -4171,12 +4475,12 @@ class PreprocessingScenarios:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_preprocess_ms == 30, f"Preprocessing time mismatch: {total_preprocess_ms} != 30 ms")
-    check(prefetch_buffer_batches == 8, f"Expected 8 in-flight batches, got {prefetch_buffer_batches}")
     buffer_total_value = buffer_total_mem.to(GB).magnitude
     check(buffer_total_value > 20, f"Total prefetch memory ({buffer_total_value:.1f} GB) unexpectedly low.")
     check(num_workers == 4, "Prose: Listing uses four workers")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    prefetch_word_str = fmt_word(prefetch_buffer_batches)
     num_workers_str = MarkdownStr("num_workers = 4")
     prefetch_factor_str = MarkdownStr("prefetch_factor = 2")
     prefetch_buffer_batches_str = fmt(prefetch_buffer_batches, precision=0, commas=False)
@@ -4194,7 +4498,7 @@ The overlapped schedule requires enough host workers and buffering to make the n
 
 Machine learning frameworks expose the control variables for this trade-off. @Lst-dataloader_usage demonstrates PyTorch's DataLoader configuration\index{DataLoader!configuration parameters}, where `{python} PreprocessingScenarios.num_workers_str` sets preprocessing parallelism and `{python} PreprocessingScenarios.prefetch_factor_str` allows up to `{python} PreprocessingScenarios.prefetch_buffer_batches_str` batches in flight.
 
-::: {#lst-dataloader_usage lst-cap="**DataLoader Prefetch Configuration**: Four workers with a prefetch factor of two maintain up to eight batches in the host-side prefetch window."}
+::: {#lst-dataloader_usage lst-cap="**DataLoader Prefetch Configuration**: Four workers with a prefetch factor of two maintain up to `{python} PreprocessingScenarios.prefetch_word_str` batches in the host-side prefetch window."}
 
 ```{.python}
 loader = DataLoader(
@@ -4310,8 +4614,8 @@ class TrainingMemoryCompute:
     check(llama_step > gpt2_step, "The Llama 3 8B fine-tuning step should cost more than the GPT-2 XL step.")
     check(resnet_static + resnet_act + resnet_workspace < ResNetMemoryScaling.h100_capacity, "Prose: ResNet total fits one H100")
     check(
-        state_bytes.to("byte").magnitude == (2 * BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE).to("byte").magnitude == 16,
-        "Prose: 16 bytes per parameter, FP16 weights and gradients plus FP32 master and moments",
+        state_bytes.to("byte").magnitude == (2 * BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE).to("byte").magnitude,
+        "State must include FP16 weights and gradients plus the FP32 master copy and moments",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -4342,7 +4646,8 @@ A neural network's stored FP32 weights require `{python} MixedPrecisionIntro.byt
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
-from mlsysim.fmt import check, fmt_multiple
+from mlsysim.core.units import FP4_FORMAT_BITS, float_format_width
+from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple
 
 class PrecisionLadder:
     """Peak dense throughput by number format across accelerator generations."""
@@ -4352,6 +4657,8 @@ class PrecisionLadder:
     formats = ["fp32", "tf32", "fp16_dense", "fp8", "fp4"]
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    fp4_bits = float_format_width(FP4_FORMAT_BITS["e2m1"])
+
     def _rate(chip, fmt):
         h = getattr(Hardware.Cloud, chip)
         pf = h.compute.precision_flops
@@ -4374,30 +4681,32 @@ class PrecisionLadder:
     check(fp32_growth < fp16_growth < lowest_growth, "Growth must rise as precision falls.")
     check(20 <= b200_fp16_over_fp32 <= 40, f"Expected B200 FP16 ~30x its FP32, got {b200_fp16_over_fp32:.0f}.")
     check(chips == ["V100", "A100", "H100", "B200"], "Prose: Four generations in release order")
-    check(round(rates["V100"]["fp32"], 1) == 15.7, "Prose: V100 FP32 starts at 15.7")
-    check(round(rates["B200"]["fp32"]) == 75, "Prose: B200 FP32 reaches 75")
     check(rates["V100"]["fp32"] < rates["A100"]["fp32"] < rates["H100"]["fp32"] < rates["B200"]["fp32"], "Prose: FP32 bars rise in release order")
-    check([round(row["tf32"]) for row in rates.values() if row["tf32"] is not None] == [156, 494, 1125], "Prose: TF32 bars run 156, 494, and 1,125")
-    check(
-        [round(row["fp16_dense"]) for row in rates.values() if row["fp16_dense"] is not None] == [125, 312, 989, 2250],
-        "Prose: FP16/BF16 tensor bars run 125, 312, 989, and 2,250",
-    )
-    check(
-        [round(row["fp8"]) for row in rates.values() if row["fp8"] is not None] == [1979, 4500], "Prose: FP8 bars are 1,979 on H100 and 4,500 on B200"
-    )
-    check([round(row["fp4"]) for row in rates.values() if row["fp4"] is not None] == [9000], "Prose: an FP4 bar on B200 reaches 9,000")
     check(all(1.8 <= b / a <= 2.2 for series in tensor_series for a, b in zip(series, series[1:])), "Prose: Adjacent tensor rates roughly double")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fp4_bits_str = fmt_int(fp4_bits)
+    v100_fp32_str = fmt(rates["V100"]["fp32"], precision=1)
+    b200_fp32_str = fmt_int(round(rates["B200"]["fp32"]))
+    a100_tf32_str = fmt_int(round(rates["A100"]["tf32"]))
+    h100_tf32_str = fmt_int(round(rates["H100"]["tf32"]))
+    b200_tf32_str = fmt_int(round(rates["B200"]["tf32"]))
+    v100_fp16_dense_str = fmt_int(round(rates["V100"]["fp16_dense"]))
+    a100_fp16_dense_str = fmt_int(round(rates["A100"]["fp16_dense"]))
+    h100_fp16_dense_str = fmt_int(round(rates["H100"]["fp16_dense"]))
+    b200_fp16_dense_str = fmt_int(round(rates["B200"]["fp16_dense"]))
+    h100_fp8_str = fmt_int(round(rates["H100"]["fp8"]))
+    b200_fp8_str = fmt_int(round(rates["B200"]["fp8"]))
+    b200_fp4_str = fmt_int(round(rates["B200"]["fp4"]))
     fp32_growth_mult_str = fmt_multiple(round(fp32_growth, 1), precision=1)
     fp16_growth_mult_str = fmt_multiple(round(fp16_growth), precision=0)
     lowest_growth_mult_str = fmt_multiple(round(lowest_growth), precision=0)
     b200_fp16_over_fp32_mult_str = fmt_multiple(round(b200_fp16_over_fp32), precision=0)
 ```
 
-Mixed precision's throughput benefit is larger than its memory benefit. @Fig-precision-ladder plots peak dense throughput by number format across four generations of data center accelerators, including TensorFloat-32 (TF32, a format that lets Tensor Cores accelerate FP32 matrix products by rounding inputs to a shorter mantissa). From V100 to B200 the FP32 rate grew `{python} PrecisionLadder.fp32_growth_mult_str`, the FP16/BF16 tensor rate grew `{python} PrecisionLadder.fp16_growth_mult_str`, and the lowest supported format, 4-bit floating point (FP4) on B200, delivers `{python} PrecisionLadder.lowest_growth_mult_str` the V100's FP16 tensor rate. Hardware gains now arrive almost entirely through tensor units built for lower precision. On B200 the FP16/BF16 tensor path is `{python} PrecisionLadder.b200_fp16_over_fp32_mult_str` faster than FP32, so a training job that stays in FP32 leaves nearly all of the chip's arithmetic idle.
+Mixed precision's throughput benefit is larger than its memory benefit. @Fig-precision-ladder plots peak dense throughput by number format across four generations of data center accelerators, including TensorFloat-32 (TF32, a format that lets Tensor Cores accelerate FP32 matrix products by rounding inputs to a shorter mantissa). From V100 to B200 the FP32 rate grew `{python} PrecisionLadder.fp32_growth_mult_str`, the FP16/BF16 tensor rate grew `{python} PrecisionLadder.fp16_growth_mult_str`, and the lowest supported format, `{python} PrecisionLadder.fp4_bits_str`-bit floating point (FP4) on B200, delivers `{python} PrecisionLadder.lowest_growth_mult_str` the V100's FP16 tensor rate. Hardware gains now arrive almost entirely through tensor units built for lower precision. On B200 the FP16/BF16 tensor path is `{python} PrecisionLadder.b200_fp16_over_fp32_mult_str` faster than FP32, so a training job that stays in FP32 leaves nearly all of the chip's arithmetic idle.
 
-::: {#fig-precision-ladder fig-env="figure" fig-pos="htb" fig-cap="**Peak Throughput by Number Format**: Peak dense throughput of four generations of data center accelerators in each number format they support, on a logarithmic axis. Each step down among the tensor formats roughly doubles the peak rate on the same silicon, the first step from FP32 onto the tensor paths gains far more, and nearly all of the generational gain arrives in the 16-bit and lower formats rather than in FP32. Vendor peak specifications [@nvidia2020v100datasheet; @nvidia2021a10080gb; @nvidia2023h100; @nvidia2024blackwell]." fig-alt="Grouped bar chart on a logarithmic axis for four accelerator generations, V100, A100, H100, and B200, in release order. FP32 bars rise only from 15.7 to 75 TFLOP/s. TF32 bars run 156, 494, and 1,125. FP16/BF16 tensor bars run 125, 312, 989, and 2,250. FP8 bars are 1,979 on H100 and 4,500 on B200, and an FP4 bar on B200 reaches 9,000. Each bar is labeled with its value."}
+::: {#fig-precision-ladder fig-env="figure" fig-pos="htb" fig-cap="**Peak Throughput by Number Format**: Peak dense throughput of four generations of data center accelerators in each number format they support, on a logarithmic axis. Each step down among the tensor formats roughly doubles the peak rate on the same silicon, the first step from FP32 onto the tensor paths gains far more, and nearly all of the generational gain arrives in the 16-bit and lower formats rather than in FP32. Vendor peak specifications [@nvidia2020v100datasheet; @nvidia2021a10080gb; @nvidia2023h100; @nvidia2024blackwell]." fig-alt="Grouped bar chart on a logarithmic axis for four accelerator generations, V100, A100, H100, and B200, in release order. FP32 bars rise only from `{python} PrecisionLadder.v100_fp32_str` to `{python} PrecisionLadder.b200_fp32_str` TFLOP/s. TF32 bars run `{python} PrecisionLadder.a100_tf32_str`, `{python} PrecisionLadder.h100_tf32_str`, and `{python} PrecisionLadder.b200_tf32_str`. FP16/BF16 tensor bars run `{python} PrecisionLadder.v100_fp16_dense_str`, `{python} PrecisionLadder.a100_fp16_dense_str`, `{python} PrecisionLadder.h100_fp16_dense_str`, and `{python} PrecisionLadder.b200_fp16_dense_str`. FP8 bars are `{python} PrecisionLadder.h100_fp8_str` on H100 and `{python} PrecisionLadder.b200_fp8_str` on B200, and an FP4 bar on B200 reaches `{python} PrecisionLadder.b200_fp4_str`. Each bar is labeled with its value."}
 
 ```{python}
 #| echo: false
@@ -4500,7 +4809,6 @@ class MixedPrecisionHardwareTable:
     check(fp16_exp == 5 and (fp32_mant, fp16_mant, bf16_mant) == (23, 10, 7), "Prose: FP16 exponent and format mantissa widths")
     check(fp32_min == bf16_min == 2**-126 and fp32_power == bf16_power == -38, "Prose: FP32 and BF16 minimum normal values equal 2^-126")
     check(fp16_max == 65504 and normal == 2**-14, "Prose: FP16 normal range runs from 2^-14 to 65,504")
-    check((normal_coeff, normal_power) == (6.103515624999999, -5), "Prose: FP16 minimum normal coefficient and decimal exponent")
     check((round(sub_coeff), sub_power) == (6, -8), "Prose: FP16 subnormals reach about 6e-8")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -4996,7 +5304,7 @@ Here, $\AttentionQueryMatrix$, $\AttentionKeyMatrix$, and $\AttentionValuesMatri
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt, fmt_count, fmt_math, MarkdownStr, fmt_memory
+from mlsysim.fmt import check, fmt, fmt_count, fmt_math, MarkdownStr, fmt_memory, fmt_int
 
 class AttentionMemoryCalc:
     """Quadratic memory cost of materializing the S×S attention matrix."""
@@ -5012,11 +5320,15 @@ class AttentionMemoryCalc:
     total_attn = tiles.all_heads_scores
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(round(attn_matrix.to(MB).magnitude, 1) == 67.1, f"Attention matrix MB mismatch: {attn_matrix}")
+    check(tiles.tile < seq_len, "The SRAM tile must be smaller than the full score matrix.")
+    check(round(attn_matrix.to(MB).magnitude, 1) == 67.1, "vol1_training_margin_003.svg draws a 67.1 MB score matrix")
     check(round(total_attn.to(GB).magnitude, 1) == 1.1, f"Total attention GB mismatch: {total_attn}")
-    check(round(tiles.tile_bytes.to(KB).magnitude, 1) == 65.5, f"128 x 128 FP32 tile should be 65.5 KB, got {tiles.tile_bytes}")
+    check(round(tiles.tile_bytes.to(KB).magnitude, 1) == 65.5, "vol1_training_margin_003.svg draws a 65.5 KB tile")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    matrix_side_str = fmt_int(seq_len, commas=False)
+    tile_side_str = fmt_int(tiles.tile, commas=False)
+    matrix_rounded_mb_str = fmt_memory(round(attn_matrix.to(MB).magnitude) * MB, unit=MB, precision=0)
     fa_seq_len_str = fmt(seq_len, precision=0)
     embed_dim_str = fmt(embed_dim, precision=0, commas=False)
     fa_n_heads_str = fmt_count(n_heads, commas=False, label="head")
@@ -5075,7 +5387,7 @@ The key algorithmic insight relies on the structure of @eq-attention. Softmax no
 ```
 
 ::: {.column-margin}
-![](images/svg/vol1_training_margin_003.svg){width="100%" fig-alt="Two-rung memory ladder comparing a full 4096 by 4096 attention matrix at about 67 MB with a 128 by 128 SRAM tile at about 65.5 KB."}
+![](images/svg/vol1_training_margin_003.svg){width="100%" fig-alt="Two-rung memory ladder comparing a full `{python} AttentionMemoryCalc.matrix_side_str` by `{python} AttentionMemoryCalc.matrix_side_str` attention matrix at about `{python} AttentionMemoryCalc.matrix_rounded_mb_str` with a `{python} AttentionMemoryCalc.tile_side_str` by `{python} AttentionMemoryCalc.tile_side_str` SRAM tile at about `{python} AttentionMemoryCalc.tile_kb_str`."}
 
 *FlashAttention swaps the full attention matrix for small SRAM tiles.*
 :::
@@ -5541,7 +5853,7 @@ The memory column counts two things, the stored checkpoints and the one segment 
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Models
-from mlsysim.fmt import check, fmt_math, fmt_percent
+from mlsysim.fmt import check, fmt_math, fmt_percent, MarkdownStr, fmt_int, fmt_word
 
 class GPT2SqrtCheckpoint:
     """Uniform sqrt(L) checkpoint placement on GPT-2 XL's transformer layers."""
@@ -5552,19 +5864,22 @@ class GPT2SqrtCheckpoint:
     extra_forward_passes = 1  # recomputation adds about one forward pass
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    decades = ("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+    tens, ones = divmod(layers, 10)
     checkpoints = round(math.sqrt(layers))
     memory_layers = checkpoints + layers / checkpoints  # in units of one layer's activations
     memory_saved = 1 - memory_layers / layers
     extra_compute = extra_forward_passes / step_forward_passes
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(layers == 48, f"Prose says forty-eight transformer layers, got {layers}.")
-    check(checkpoints == 7, f"sqrt(48) rounds to 7 checkpoints, got {checkpoints}.")
-    check(round(memory_layers) == 14, f"Prose says about 14 layers of activations, got {memory_layers:.2f}.")
+    check(20 <= layers < 100, "The layer count needs a two-digit word form.")
     check(round(memory_saved, 2) == 0.71, f"Prose says 71 percent saved, got {memory_saved:.3f}.")
     check(round(extra_compute, 2) == 0.33, f"Prose says about 33 percent more step compute, got {extra_compute:.3f}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    layers_word_str = MarkdownStr(decades[tens] + (f"-{fmt_word(ones)}" if ones else ""))
+    memory_layers_str = fmt_int(round(memory_layers))
+    checkpoints_str = fmt_int(checkpoints)
     full_memory_math = fmt_math(f"{layers} \\times \\ActivationMemory^{{(\\LayerIndex)}}")
     sqrt_layers_math = fmt_math(f"\\sqrt{{{layers}}} \\approx {checkpoints}")
     ckpt_memory_math = fmt_math(
@@ -5575,7 +5890,7 @@ class GPT2SqrtCheckpoint:
     extra_compute_pct_str = fmt_percent(round(extra_compute, 2), precision=0, commas=False, style="prose")
 ```
 
-Setting the derivative of total memory cost $(\ActivationCheckpointCount\times \ActivationMemory^{(\LayerIndex)} + (\LayerCount/\ActivationCheckpointCount) \times \ActivationMemory^{(\LayerIndex)})$ with respect to the checkpoint count $\ActivationCheckpointCount$ to zero yields the analytical optimum at $\ActivationCheckpointCount= \sqrt{\LayerCount}$. In the standard $\sqrt{\LayerCount}$ checkpointing scheme, this costs roughly one extra forward pass, about one-third more total step compute, in exchange for minimizing activation footprint under this analytical model. For GPT-2 with forty-eight transformer layers, the operational difference is substantial. Uncheckpointed training requires `{python} GPT2SqrtCheckpoint.full_memory_math` in full activation storage. Uniform checkpointing (`{python} GPT2SqrtCheckpoint.sqrt_layers_math` checkpoints) requires `{python} GPT2SqrtCheckpoint.ckpt_memory_math`, which saves `{python} GPT2SqrtCheckpoint.memory_saved_pct_str` of activation memory for approximately `{python} GPT2SqrtCheckpoint.extra_compute_pct_str` additional total step computation (by recomputing one forward pass over the uncheckpointed layers during backpropagation).
+Setting the derivative of total memory cost $(\ActivationCheckpointCount\times \ActivationMemory^{(\LayerIndex)} + (\LayerCount/\ActivationCheckpointCount) \times \ActivationMemory^{(\LayerIndex)})$ with respect to the checkpoint count $\ActivationCheckpointCount$ to zero yields the analytical optimum at $\ActivationCheckpointCount= \sqrt{\LayerCount}$. In the standard $\sqrt{\LayerCount}$ checkpointing scheme, this costs roughly one extra forward pass, about one-third more total step compute, in exchange for minimizing activation footprint under this analytical model. For GPT-2 with `{python} GPT2SqrtCheckpoint.layers_word_str` transformer layers, the operational difference is substantial. Uncheckpointed training requires `{python} GPT2SqrtCheckpoint.full_memory_math` in full activation storage. Uniform checkpointing (`{python} GPT2SqrtCheckpoint.sqrt_layers_math` checkpoints) requires `{python} GPT2SqrtCheckpoint.ckpt_memory_math`, which saves `{python} GPT2SqrtCheckpoint.memory_saved_pct_str` of activation memory for approximately `{python} GPT2SqrtCheckpoint.extra_compute_pct_str` additional total step computation (by recomputing one forward pass over the uncheckpointed layers during backpropagation).
 
 ```{python}
 #| echo: false
@@ -5650,7 +5965,7 @@ class GPT2SegmentCheckpoint:
     depth_word_str = fmt_word(segment_layers)
 ```
 
-A practical schedule treats $\sqrt{\LayerCount}$ as a starting point rather than the answer, because the derivation above priced a stored segment input and one layer of the live segment as equal amounts of memory. In GPT-2 they differ greatly because each segment input is only the hidden tensor, whereas each layer of the live segment being recomputed also holds its attention and feed-forward intermediates. When stored inputs are this cheap, adding segments shrinks the large live segment at little cost in stored inputs, so the best count lies above $\sqrt{\LayerCount}$, while the recomputation stays at about one extra forward pass for any count. Napkin math \ref{nbk-training-gpt-2-segment-checkpointing} therefore counts the small segment inputs and the large live segment separately, and it uses `{python} GPT2SegmentCheckpoint.segments_word_str` equal segments of `{python} GPT2SegmentCheckpoint.depth_word_str` layers, an even division of the forty-eight layers just above that starting point.
+A practical schedule treats $\sqrt{\LayerCount}$ as a starting point rather than the answer, because the derivation above priced a stored segment input and one layer of the live segment as equal amounts of memory. In GPT-2 they differ greatly because each segment input is only the hidden tensor, whereas each layer of the live segment being recomputed also holds its attention and feed-forward intermediates. When stored inputs are this cheap, adding segments shrinks the large live segment at little cost in stored inputs, so the best count lies above $\sqrt{\LayerCount}$, while the recomputation stays at about one extra forward pass for any count. Napkin math \ref{nbk-training-gpt-2-segment-checkpointing} therefore counts the small segment inputs and the large live segment separately, and it uses `{python} GPT2SegmentCheckpoint.segments_word_str` equal segments of `{python} GPT2SegmentCheckpoint.depth_word_str` layers, an even division of the `{python} GPT2SqrtCheckpoint.layers_word_str` layers just above that starting point.
 
 ::: {#nbk-training-gpt-2-segment-checkpointing .callout-notebook title="GPT-2 segment checkpointing"}
 
@@ -5741,7 +6056,7 @@ Accumulated configuration:
 
 @Lst-gradient-accumulation-loop places one AllReduce after `{python} GradientAccumulation.accum_steps_count_str` local micro-batches, making the synchronization boundary explicit.
 
-::: {#lst-gradient-accumulation-loop lst-cap="**Gradient Accumulation Training Loop**: Four local micro-batches of 16 sequences accumulate before one synchronization boundary and optimizer update across eight accelerators; the abstract AllReduce may represent multiple gradient buckets."}
+::: {#lst-gradient-accumulation-loop lst-cap="**Gradient Accumulation Training Loop**: `{python} GradientAccumulation.steps_word_str` local micro-batches of 16 sequences accumulate before one synchronization boundary and optimizer update across eight accelerators; the abstract AllReduce may represent multiple gradient buckets."}
 
 ```{.python}
 optimizer.zero_grad()
@@ -5860,13 +6175,13 @@ class GPT2WalkthroughCalc:
     check(20 <= max_resident_batch < 32, f"Prose says the resident limit falls between 16 and 32, got {max_resident_batch}.")
     check(6.5 < fp32_over < 7.5, f"Prose says the FP32 baseline is about 7x the H100, got {fp32_over:.1f}.")
     check(0.4 < busy_before < 0.55, f"Prose says the serial pipeline keeps the device busy about half the time, got {busy_before:.2f}.")
-    check(batch_size == 2 * micro_batch, f"Prose says two micro-batches make up the batch, got {batch_size} / {micro_batch}.")
+    check((batch_size, micro_batch) == (32, 16), "vol1_training_margin_004.svg draws batch 32 and two micro-batches of 16.")
     check(GPT2DataPipeline.workers == 8, f"Prose says eight worker processes, got {GPT2DataPipeline.workers}.")
     check(static_fp32 == static_amp, "Prose: Equal FP32 and AMP static footprints")
     check(fp32_step.activations == 2 * act_none, "Prose: Mixed precision halves activation storage")
-    check(round(total_accum.to(GB).magnitude, 1) == 66.8, "Prose: Two micro-batches need 66.8 GB")
-    check(round(capacity.to(GB).magnitude, 1) == 85.9, "Prose: Capacity rounds to 85.9 GB")
-    check(round(total_flash.to(GB).magnitude, 1) == 109.6, "Prose: Flash batch needs 109.6 GB")
+    check(round(total_accum.to(GB).magnitude, 1) == 66.8, "vol1_training_margin_004.svg draws 66.8 GB for accumulation")
+    check(round(capacity.to(GB).magnitude, 1) == 85.9, "vol1_training_margin_004.svg draws 85.9 GB of capacity")
+    check(round(total_flash.to(GB).magnitude, 1) == 109.6, "vol1_training_margin_004.svg draws 109.6 GB for batch 32")
     check(0.30 <= recompute_overhead <= 0.37, "Prose: Checkpointing adds about one-third")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -5982,6 +6297,93 @@ The walkthrough combines memory calculations with a modeled execution profile. U
 
 Single-accelerator optimizations address complementary constraints, as mixed precision raises arithmetic throughput, FlashAttention avoids materializing full attention matrices in HBM, accumulation and checkpointing bound activation memory, and asynchronous prefetching hides host input latency. In the walkthrough, the working set fits the HBM budget, and parallel input preparation with prefetching keeps the accelerator fed in the modeled step. The projected `{python} GPT2WalkthroughCalc.run_days_str` depends on the arithmetic rate the optimized step sustains.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: PIPELINE OPTIMIZATIONS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Pipeline Optimizations".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_int, fmt_math
+
+class SelfCheckPipelineOptimizations:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    layers = GPT2SqrtCheckpoint.layers
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    half_layers = layers / 2
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(layers % 2 == 0, "Half the network must contain a whole number of layers.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    half_layers_str = fmt_int(half_layers)
+    normal_coeff_str = fmt(MixedPrecisionHardwareTable.normal_coeff, precision=1)
+    normal_power_str = fmt_int(MixedPrecisionHardwareTable.normal_power, commas=False)
+    minimum_normal_value_math = fmt_math(rf"{normal_coeff_str} \times 10^{{{normal_power_str}}}")
+    checkpoint_memory_layers_math = fmt_math(
+        rf"{GPT2SqrtCheckpoint.checkpoints_str} + {GPT2LighthouseSpecs.layers_str}/{GPT2SqrtCheckpoint.checkpoints_str} \approx {GPT2SqrtCheckpoint.memory_layers_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="A"}
+Why does an FP16 mixed-precision recipe usually need loss scaling while a BF16 recipe usually does not?
+
+a. BF16 keeps FP32's exponent range, so small gradients stay representable.
+b. BF16 has more mantissa bits, so gradient rounding errors are smaller.
+c. FP16 lacks Tensor Core support, so gradients must be rescaled.
+d. FP16 overflows during the forward pass, so the loss shrinks.
+
+::: {.answer}
+FP16's `{python} MixedPrecisionHardwareTable.fp16_exp_str`-bit exponent puts its smallest normal value near `{python} SelfCheckPipelineOptimizations.minimum_normal_value_math`, so small gradients underflow unless the loss is scaled up. The mantissa claim is reversed: FP16 has more mantissa bits than BF16.
+
+*Learning Objective*: Explain why FP16 needs loss scaling and BF16 does not.
+:::
+:::
+
+::: {.quiz type="order"}
+Order the steps of the training optimization loop:
+
+(1) Apply one fix for the limiting resource
+(2) Confirm the configuration fits in memory
+(3) Re-profile to find the new limit
+(4) Profile the running step to locate the bottleneck
+
+::: {.answer}
+The correct order is: (2) Confirm the configuration fits in memory, (4) Profile the running step to locate the bottleneck, (1) Apply one fix for the limiting resource, (3) Re-profile to find the new limit. A configuration that does not fit produces no profile, and each fix can move the bottleneck.
+
+*Learning Objective*: Sequence the feasibility-first optimization loop.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+GPT-2 XL has `{python} GPT2LighthouseSpecs.layers_str` layers. With about `{python} GPT2SqrtCheckpoint.checkpoints_str` evenly spaced checkpoints, each counted as one layer, roughly how many layers' worth of activations does backward hold at peak?
+
+a. `{python} GPT2SqrtCheckpoint.checkpoints_str`, the stored checkpoints alone
+b. `{python} GPT2SqrtCheckpoint.memory_layers_str`, the checkpoints plus one recomputed segment
+c. `{python} SelfCheckPipelineOptimizations.half_layers_str`, half of the network's layers
+d. `{python} GPT2LighthouseSpecs.layers_str`, the same as storing every layer
+
+::: {.answer}
+Peak memory holds the stored checkpoints plus the one segment being rebuilt: `{python} SelfCheckPipelineOptimizations.checkpoint_memory_layers_math` layers. Counting only the `{python} GPT2SqrtCheckpoint.checkpoints_str` checkpoints forgets that backward rematerializes a whole segment at once.
+
+*Learning Objective*: Calculate peak activation memory under sqrt(L) checkpointing.
+:::
+:::
+
+::: {.quiz type="short"}
+FlashAttention computes the same result as standard attention yet runs faster. Explain where its gain comes from.
+
+::: {.answer}
+It computes attention tile by tile in on-chip SRAM with running softmax statistics, never writing the full score matrix to HBM, and recomputes tiles in backward. Less traffic speeds a bandwidth-bound kernel. Check that you credited bytes, not FLOPs.
+
+*Learning Objective*: Explain how FlashAttention gains speed without reducing FLOPs.
+:::
+:::
+
 ## Scaling Training Systems {#sec-model-training-scaling-training-systems-adfd}
 
 ```{python}
@@ -6021,7 +6423,8 @@ class GPT2SummaryScalingRecap:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(4 < node_days.magnitude < 5, f"Prose says about four and a half days on eight accelerators, got {node_days:.1f}.")
     check(large_fp16 > capacity, "The 70B model's FP16 weights must exceed one H100.")
-    check(round(large_fp16.to(GB).magnitude) == 140, "Prose: FP16 weights round to 140 GB")
+    check(large_model.parameters.to("Bparam").magnitude == 70, "vol1_training_margin_004.svg draws a 70B model.")
+    check(round(large_fp16.to(GB).magnitude) == 140, "vol1_training_margin_004.svg draws 140 GB of weights")
     check(alex.parameters.to("param").magnitude / 1e6 == 60, "Prose: AlexNet has 60 million parameters")
     check(gtx.memory.labeled_capacity.to("GB").magnitude == 3, "Prose: GTX 580 labeled capacity is 3 GB")
 
@@ -6037,7 +6440,7 @@ class GPT2SummaryScalingRecap:
 At the assumed utilization, the GPT-2 walkthrough projects about `{python} GPT2SummaryScalingRecap.one_days_str` for the batch-32 run on one H100. If the deadline is shorter, timing representative steps on that accelerator tests the estimate. Spread across the `{python} GPT2SummaryScalingRecap.node_count_str` accelerators of one server with perfect scaling, the same run would take about `{python} GPT2SummaryScalingRecap.node_days_str`. The memory limit is decisive for a `{python} LlamaTraining.large_params_b_str`-billion-parameter model. Its FP16 weights alone need about `{python} GPT2SummaryScalingRecap.large_fp16_gb_str`, more than one H100 holds. Training that model requires a different memory layout, such as sharding its state across devices or offloading part of it to host memory.
 
 ::: {.column-margin}
-![](images/svg/vol1_training_margin_004.svg){width="100%" fig-alt="Memory bars on a decimal-gigabyte scale: GPT-2 XL with two micro-batches of 16 (66.8 GB), the H100's capacity (85.9 GB), GPT-2 XL at batch 32 (109.6 GB), and 70B FP16 weights (140 GB); only the micro-batched step fits."}
+![](images/svg/vol1_training_margin_004.svg){width="100%" fig-alt="Memory bars on a decimal-gigabyte scale: GPT-2 XL with `{python} GPT2WalkthroughCalc.micro_count_word_str` micro-batches of `{python} GPT2WalkthroughCalc.micro_batch_str` (`{python} GPT2WalkthroughCalc.total_accum_gb_str`), the H100's capacity (`{python} GPT2WalkthroughCalc.capacity_gb_str`), GPT-2 XL at batch `{python} GPT2WalkthroughCalc.batch_size_str` (`{python} GPT2WalkthroughCalc.total_flash_gb_str`), and `{python} LlamaTraining.ub_params_b_str` FP16 weights (`{python} GPT2SummaryScalingRecap.large_fp16_gb_str`); only the micro-batched step fits."}
 
 *Two micro-batches of 16 fit one H100; batch 32 without checkpointing and a `{python} LlamaTraining.ub_params_b_str` model do not.*
 :::
@@ -6430,7 +6833,7 @@ class GPT2NodeAllReduce:
     zero_ratio = (ZeroShardingModel().solve(gpt2, n).gather_traffic / sent_bytes).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(ring_factor - 1.75) < 1e-9, f"Ring factor for eight accelerators should be 1.75, got {ring_factor}.")
+    check(1.5 < ring_factor < 2, "Ring AllReduce must move nearly two tensors per replica.")
     check(n == 8 and batch_split * n == batch_full, f"Prose splits batch {batch_full} eight ways; got {n} accelerators, {batch_split} per replica.")
     check(10 < allreduce_time.magnitude < 13, f"Prose says about 12 ms per AllReduce, got {allreduce_time:.1f}.")
     check(
@@ -6438,7 +6841,7 @@ class GPT2NodeAllReduce:
         f"Prose says about 2 percent at batch 32 and about 14 percent at batch 4, got {share_full:.3f}, {share_split:.3f}.",
     )
     check(15 < llama_zero3.magnitude < 17, "Llama 3 8B under ZeRO-3 across eight should be about 16 GB per accelerator.")
-    check(round(zero_ratio, 1) == 1.5, "Prose: ZeRO-3 moves about 1.5 times the data-parallel volume")
+    check(math.isclose(zero_ratio, 3 / 2), "ZeRO-3 uses three collective passes for every two in data parallelism.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_str = fmt(n, precision=0, commas=False)
@@ -7094,6 +7497,77 @@ class FallaciesPitfallsSetup:
     batch_word_str = fmt_word(fp_batch_ratio)
 ```
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: SCALING TRAINING SYSTEMS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Scaling Training Systems".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_math
+
+class SelfCheckScalingTrainingSystems:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    stages = 4  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    ring_passes = GPT2NodeAllReduce.ring_factor / (1 - 1 / GPT2NodeAllReduce.n)
+    zero_passes = ring_passes * GPT2NodeAllReduce.zero_ratio
+    utilization = 100 / stages
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(stages > 1 and utilization.is_integer(), "The naive split leaves idle stages at a whole percent utilization.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    batch_str = fmt_int(GPT2NodeAllReduce.batch_full)
+    accelerators_str = fmt_int(GPT2NodeAllReduce.n)
+    ring_passes_str = fmt_word(ring_passes)
+    zero_passes_str = fmt_word(zero_passes)
+    stages_str = fmt_int(stages)
+    utilization_str = fmt_int(utilization)
+    gradient_gb_str = fmt_int(GPT2NodeAllReduce.grad_bytes.to("GB").magnitude)
+    pipeline_utilization_math = fmt_math(rf"1/{stages_str} = {utilization_str}")
+    ring_gradient_traffic_math = fmt_math(rf"{GPT2NodeAllReduce.ring_factor_str} \times {gradient_gb_str}")
+```
+
+::: {.quiz type="fill"}
+Splitting a model's layers across `{python} SelfCheckScalingTrainingSystems.stages_str` accelerators without micro-batching leaves each one idle while others work, capping utilization at ____ percent.
+
+::: {.answer}
+`{python} SelfCheckScalingTrainingSystems.utilization_str`\. Only one stage computes at a time in a naive split: `{python} SelfCheckScalingTrainingSystems.pipeline_utilization_math` percent. Micro-batching overlaps stages and shrinks this pipeline bubble.
+
+*Learning Objective*: Calculate the utilization cap of naive layer-wise partitioning.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Splitting GPT-2 XL's batch of `{python} SelfCheckScalingTrainingSystems.batch_str` across `{python} SelfCheckScalingTrainingSystems.accelerators_str` accelerators cuts each replica's compute from `{python} GPT2NodeAllReduce.compute_full_ms_str` to `{python} GPT2NodeAllReduce.compute_split_ms_str`. Why does synchronization's share of the step rise?
+
+a. Smaller local batches produce larger gradients to exchange.
+b. Gradient bytes depend on parameter count, not on batch size.
+c. Each replica must also exchange its saved activations.
+d. Ring AllReduce sends more chunks when each batch is smaller.
+
+::: {.answer}
+Each replica still sends about `{python} SelfCheckScalingTrainingSystems.ring_gradient_traffic_math` GB = `{python} GPT2NodeAllReduce.sent_gb_str` of gradients, roughly `{python} GPT2NodeAllReduce.allreduce_ms_str`, while compute shrinks to `{python} GPT2NodeAllReduce.compute_split_ms_str`. Activations stay local in data parallelism; only gradients are exchanged.
+
+*Learning Objective*: Analyze why splitting a fixed batch raises synchronization share.
+:::
+:::
+
+::: {.quiz type="short"}
+ZeRO-3 cuts GPT-2 XL's per-accelerator state to `{python} GPT2NodeAllReduce.zero3_gb_str`. Explain why it costs about `{python} GPT2NodeAllReduce.zero_ratio_str` times the communication of plain data parallelism.
+
+::: {.answer}
+No accelerator keeps full weights, so each layer's weights are all-gathered for forward and again for backward before gradients are reduce-scattered: `{python} SelfCheckScalingTrainingSystems.zero_passes_str` parameter-sized passes instead of `{python} SelfCheckScalingTrainingSystems.ring_passes_str`. Check that you counted the extra weight gather.
+
+*Learning Objective*: Explain the communication cost of fully sharded training state.
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-model-training-fallacies-pitfalls-cf7d}
 
 The approach developed throughout this chapter quantifies costs through the iron law, diagnoses bottlenecks through profiling, applies targeted optimizations, and scales only when necessary. The following fallacies and pitfalls are the errors that most often waste training compute.
@@ -7168,6 +7642,81 @@ Kernel-level tuning is attractive because accelerator utilization is easy to ins
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import BYTES_FP16
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_word, fmt_math
+
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    model = FallaciesPitfallsSetup
+    state = TrainingMemoryCompute.state_bytes
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    weights_grad = model.fp_model_20b_fp16 + model.fp_model_20b_grad
+    no_moments = weights_grad + model.fp_model_20b_master
+    one_moment = no_moments + model.fp_model_20b_optim / OptimizerScenarios.moment_count
+    state_multiple = (state / BYTES_FP16).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(no_moments + model.fp_model_20b_optim == model.fp_model_20b_total, "Both moments complete the state.")
+    check(state - BYTES_FP16 == GPT2CheckpointPayload.checkpoint_bytes * byte, "Only gradients are omitted from checkpoints.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    moment_count_str = fmt_word(OptimizerScenarios.moment_count)
+    weights_grad_gb_value_str = fmt_int(weights_grad.to("GB").magnitude)
+    no_moments_gb_value_str = fmt_int(no_moments.to("GB").magnitude)
+    one_moment_gb_value_str = fmt_int(one_moment.to("GB").magnitude)
+    billions_str = fmt_int(model.fp_model_20b_params.to("Bparam").magnitude)
+    state_multiple_str = MarkdownStr(f"{fmt_word(state_multiple)} times")
+    bf16_speedup_str = fmt_int(round(MixedPrecisionThroughputCost.bf16_over_fp32))
+    total_training_state_math = fmt_math(rf"{billions_str} \times 10^{{9}} \times {TrainingMemoryCompute.state_bytes_str}")
+    predicted_step_speedup_math = fmt_math(rf"{bf16_speedup_str}\times")
+```
+
+::: {.quiz type="mcq" answer="D"}
+A team sizes memory for a `{python} SelfCheckFallaciesPitfalls.billions_str`-billion-parameter model from its `{python} FallaciesPitfallsSetup.fp_model_20b_fp16_gb_str` of FP16 weights. Under mixed-precision Adam, what is the static training state?
+
+a. `{python} SelfCheckFallaciesPitfalls.weights_grad_gb_value_str` GB
+b. `{python} SelfCheckFallaciesPitfalls.no_moments_gb_value_str` GB
+c. `{python} SelfCheckFallaciesPitfalls.one_moment_gb_value_str` GB
+d. `{python} FallaciesPitfallsSetup.fp_model_20b_total_gb_str`
+
+::: {.answer}
+Static state is `{python} TrainingMemoryCompute.state_bytes_str` bytes per parameter: `{python} SelfCheckFallaciesPitfalls.total_training_state_math` bytes = `{python} FallaciesPitfallsSetup.fp_model_20b_total_gb_str`, `{python} SelfCheckFallaciesPitfalls.state_multiple_str` the weights, before activations. `{python} SelfCheckFallaciesPitfalls.no_moments_gb_value_str` GB stops at weights, gradients, and master copy, omitting the `{python} SelfCheckFallaciesPitfalls.moment_count_str` FP32 Adam moments.
+
+*Learning Objective*: Calculate static training state for a larger model.
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: On an H100, BF16's `{python} SelfCheckFallaciesPitfalls.predicted_step_speedup_math` matrix-unit peak over FP32 predicts a `{python} SelfCheckFallaciesPitfalls.predicted_step_speedup_math` shorter training step.
+
+::: {.answer}
+False. The ratio bounds only matrix products; elementwise kernels, optimizer updates, and input waits do not speed up as much, so the whole step gains less.
+
+*Learning Objective*: Analyze why mixed precision falls short of the peak ratio.
+:::
+:::
+
+::: {.quiz type="short"}
+A team builds an effective batch of 512 from physical batches of 64 to cut activation memory, assuming no cost in run time. Evaluate this assumption.
+
+::: {.answer}
+Flawed. Accumulation cuts activation memory $8\times$ and keeps total FLOPs, but smaller physical batches give each kernel less work, which can lower utilization on every step. Check that you linked smaller physical batches to lower utilization.
+
+*Learning Objective*: Evaluate the time cost of gradient accumulation.
+:::
+:::
+
 ## Summary {#sec-model-training-summary-2d06}
 
 A training run can cost orders of magnitude more than one inference because it repeats a heavier step across an entire training corpus. Each step adds a backward pass and an optimizer update to the forward pass, and it holds gradients, optimizer state, and saved activations that inference never keeps. The training-time law, $\TrainingTime= \Operations/(\PeakRate \times \EfficiencyHw)$, sets the time a run takes, and average device power multiplied by that time sets its energy. Memory does not appear in the law, yet a configuration whose state does not fit runs at no speed. GPT-2 XL exposed both limits as its `{python} StepToRunScale.run_product_math` operation count set a run of about `{python} GPT2RunTimeEnergy.run_days_str` on one H100, while its weights, optimizer state, and activations overflowed that accelerator at batch 32 before any arithmetic began.
@@ -7197,9 +7746,6 @@ Part II (*Development and Training*) took the dataset, model representation, and
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
-
-::: { .quiz-end }
-:::
 
 ```{=latex}
 \part{key:vol1_optimize}

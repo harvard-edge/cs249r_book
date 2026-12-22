@@ -11,6 +11,7 @@ from pathlib import Path
 
 from mlsysim import Embodied, Scenarios
 from mlsysim.core.units import Q_
+from mlsysim.fmt import MarkdownStr, check, fmt_word
 
 
 def f(x, nd):
@@ -31,6 +32,8 @@ def numbers() -> dict:
     alpha = camp.alpha
     ln_inv = camp.ln_inv_alpha
     n20 = camp.clean_runs
+    n["cleanword"] = fmt_word(n20)
+    n["cleanstart"] = MarkdownStr(fmt_word(n20).capitalize())
     p20 = camp.lower_bound
     n.update(alpha=f(alpha, 2), conf=pct(camp.confidence, 0), lninv=f(ln_inv, 3), nclean=f(n20, 0),
              plowpct=pct(p20, 1), failuppct=pct(camp.failure_upper, 1), rulethree=f(camp.rule_of_three, 2))
@@ -77,6 +80,7 @@ def numbers() -> dict:
              aislelen=f(aisle.aisle_length.to("m").magnitude, 0))
 
     # ---- Mistake: a thousand clean runs (chapter fallacy)
+    check(camp.fallacy_runs == 1000, "The fallacy describes a thousand clean runs")
     n.update(nthousand=f(camp.fallacy_runs, 0), pthousandpct=pct(camp.fallacy_lower_bound, 2))
 
     # ---- Mistake: twenty against sixteen of twenty (chapter: PolicyComparison)

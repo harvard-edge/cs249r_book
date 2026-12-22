@@ -71,7 +71,7 @@ its source. A rendered-output check also needs HTML from the same revision.
 ```bash
 ./binder/binder check code --scope exec --path books/vol3/10_agent_harness/10_agent_harness.qmd
 ./binder/binder check code --scope lego-dead-code --vol2
-./binder/binder check json books/vol1/01_introduction/introduction_quizzes.json --json
+./binder/binder check json books/datapackage.json --json
 ./binder/binder check code --all-scopes
 ```
 
@@ -86,9 +86,9 @@ With no paths, formatters cover the book. A misspelled option or missing file
 stops the command before it edits any files. The Python formatter leaves
 displayed examples alone unless you supply `--include-display`.
 
-The notation checks validate registered names in chapter math and quizzes.
-Only chapter sources use the per-chapter `notation-local` list. Define any
-quiz-specific symbols in the question so students can solve it on its own.
+The notation checks validate registered names in chapter math,
+including the self-check questions. A chapter lists the symbols that only it uses
+under `notation-local`.
 
 Run `./binder/binder check figures --scope explore-bindings` after changing
 an interactive chapter or player. A chapter edit invalidates the review

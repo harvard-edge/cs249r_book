@@ -12,6 +12,7 @@ GPU-hour at the chapter's scenario rates.
 import math
 from pathlib import Path
 
+from mlsysim.fmt import fmt_magnitude, fmt_word
 from mlsysim import Hardware, ReferenceStats, Systems
 from mlsysim import Scenarios as SC
 
@@ -30,6 +31,8 @@ def mag(q, unit):
 
 def numbers() -> dict:
     n = {}
+    n.update(largecap=fmt_magnitude(Hardware.Cloud.A100.memory.capacity, unit="GiB", precision=0),
+             smallcap=fmt_magnitude(Hardware.Cloud.A100_40GB.memory.capacity, unit="GiB", precision=0))
 
     # ---- Queue card (chapter: lego-queuing-theory; M/G/1 at 80 percent, c_s = 1 and 3)
     qu, qm = SC.Mg1ExponentialJobQueueAt80, SC.Mg1MixedJobQueueAt80
@@ -70,6 +73,8 @@ def numbers() -> dict:
     a_d = max(a_b[k] / cap[k] for k in cap)
     c_d = max(c_b[k] / cap[k] for k in cap)
     assert max(cap, key=lambda k: c_b[k] / cap[k]) == "cpu_cores"
+    assert (c_d / a_d).is_integer()
+    n.update(aperp=fmt_word(int(c_d / a_d)).capitalize())
     ca, cc = r2["bundle_counts"]["A"], r2["bundle_counts"]["C"]
     near(r2["tenants"]["A"]["dominant_share"], ca * a_d, 1e-9)
     near(r2["tenants"]["C"]["dominant_share"], cc * c_d, 1e-9)

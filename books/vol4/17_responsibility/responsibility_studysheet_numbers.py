@@ -11,6 +11,7 @@ from pathlib import Path
 
 from mlsysim import Embodied, Scenarios
 from mlsysim.core.units import Q_
+from mlsysim.fmt import fmt_word
 
 
 def f(x, nd):
@@ -75,6 +76,7 @@ def numbers() -> dict:
     n.update(tframe=f(tf, 1), fps=f(fps, 0), abrake=f(a, 0), mass=f(m, 0), pmissexp=f"{pmiss_exp}",
              lnmiss=f(lnmiss, 2), pref=f(det.reference, 2), lnref=f(lnref, 2), qref=f(qref, 2), nref=f"{nref}",
              plow=f(plow, 2), lnlow=f(lnlow, 2), qlow=f(qlow, 2), nlow=f"{nlow}", dn=f"{dn}",
+             dnword=f"{fmt_word(row.extra_frames).capitalize()} frames",
              dd=f(dd, 1), vimp=f(vimp, 2), eimp=f(e, 0),
              twoa=f(2 * a, 0), dbrake=f(r.braking_travel.to("m").magnitude, 2))
 
