@@ -650,9 +650,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("pdf", "numbering", Locality.SPECIALIZED_HOOK, "none"),
         _spec("pdf", "table-spacing", Locality.SPECIALIZED_HOOK, "none"),
 
-        # ---- structure ----
-        _spec("structure", "concept-maps", Locality.VOLUME_LOCAL, "concept_maps"),
-
         # ---- figures (the rest are topic checks) ----
         _spec(
             "figures",
@@ -747,6 +744,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             "raw_book_qmds",
             notes="The first page of a volume is not a chapter",
         ),
+        _spec("structure", "concept-maps", Locality.VOLUME_LOCAL, "concept_maps"),
         _spec("refs", "margin-pointers", Locality.VOLUME_LOCAL, "raw_book_qmds"),
         _spec("notation", "registry", Locality.CORPUS_GLOBAL, "notation_qmds"),
         _spec("notation", "strict", Locality.VOLUME_LOCAL, "chapters_and_quizzes"),

@@ -70,6 +70,7 @@ from binder.cli.core.validation_types import (
 from binder.topics.check import Check, run_check, run_repo_check
 from binder.topics.bib import verify
 from binder.topics.code import inline, lego_prose_literals
+from binder.topics.concepts import maps
 from binder.topics.math import attr_leaks
 from binder.topics.refs import cross_refs, duplicates, labels, orphans
 from binder.topics.registry import checks_in_group
@@ -265,15 +266,7 @@ class ValidateCommand:
             # default=False ensures `binder check math` stays under 1s.
             Scope("render-audit", "_run_math_render_audit", default=False),
         ],
-        "structure": [
-            Scope("concept-maps", "_run_concept_maps",
-                  note="validate concept-map YAML files and frontmatter wiring"),
-            # 2026-10-12: forward touches (a concept used before its owning
-            # chapter) are a sculpting worklist, so they stay out of the gate.
-            Scope("concept-order", "_run_concept_order", default=False,
-                  note="concepts used before their owning chapter (schema v2 maps)"),
-            *_topic_scopes("structure"),
-        ],
+        "structure": _topic_scopes("structure"),
         "code": _topic_scopes("code"),
         "tables": _topic_scopes("tables"),
         "listings": _topic_scopes("listings"),
@@ -733,6 +726,8 @@ class ValidateCommand:
     ) -> ValidationRunResult:
         """Run a check from ``binder/topics`` on the files it reads under *root*."""
         check = self._apply_flags(check, ns)
+        if check is maps.CHECK and not self._concept_maps_validate_taxonomy:
+            check = maps.WITHOUT_TAXONOMY
         if check.find_in_repo is not None:
             return run_repo_check(check, self.config_manager.root_dir)
         # Only chapters are read leniently; bad bytes in data files are errors.
@@ -740,6 +735,8 @@ class ValidateCommand:
         if check.suffix == ".qmd":
             if root.suffix == ".bib" and root.resolve() == self._shared_bibliography().resolve():
                 root = self.config_manager.book_dir  # a bibliography stands for what cites it
+            elif root.name.endswith(("_concepts.yml", "_concepts.yaml")):
+                root = root.parent  # a concept map stands for its chapter
             files, read_text = self._qmd_files(root), self._read_text
         elif check.suffix == ".bib":
             files = self._bib_files(root)
@@ -1171,16 +1168,6 @@ class ValidateCommand:
 
     # The baseline generator sets this to False to count every violation.
     use_captions_baseline = True
-
-    def _run_concept_order(self, root: Path) -> ValidationRunResult:
-        """Report schema-v2 concepts touched before their owning chapter teaches them."""
-        return _import_check_module("structure_checks").run_concept_order(self, root)
-
-    def _run_concept_maps(self, root: Path, include_order: bool = False) -> ValidationRunResult:
-        """Validate concept-map YAML files and QMD frontmatter wiring."""
-        return _import_check_module("structure_checks").run_concept_maps(
-            self, root, include_order=include_order
-        )
 
     # ------------------------------------------------------------------
     # Math: full HTML render audit (delegates to binder/tools/audit/math_render/audit_math_rendering.py)

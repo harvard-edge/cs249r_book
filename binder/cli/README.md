@@ -37,7 +37,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 - `markup` and `json` (all scopes) → `binder/topics/markup/`, one file per check
 - `index` (all scopes) → `binder/topics/index/`, one file per check
 - `refs` (except `python-syntax`, `inline-python`, and `inline`) and `labels` → `binder/topics/refs/`, one file per check
-- `structure` (except `concept-maps` and `concept-order`), `headers`, and `content` → `binder/topics/structure/`, one file per check
+- `structure`, `headers`, and `content` → `binder/topics/structure/`, one file per check (`concept-maps` and `concept-order` → `binder/topics/concepts/`)
 - `images` (all scopes) and `figures` (except the four that run code or audit datasets) → `binder/topics/figures/`, one file per check
 - `registry` (all scopes) and `units --scope physics` → `binder/topics/mlsysim/`, one file per check
 - `epub|pdf|references` → `binder/cli/checks/{_epub_checks,_pdf_checks,reference_check}.py`

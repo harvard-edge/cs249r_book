@@ -8,6 +8,7 @@ topics/
 ├── registry.py    the list of topics
 ├── bib/
 ├── code/
+├── concepts/
 ├── figures/
 ├── footnotes/
 ├── index/
@@ -53,6 +54,6 @@ topics/
 pytest binder/tests/topics
 ```
 
-`bib/`, `code/`, `figures/`, `footnotes/`, `index/`, `markup/`, `math/`, `mlsysim/`, `notation/`, `prose/`,
+`bib/`, `code/`, `concepts/`, `figures/`, `footnotes/`, `index/`, `markup/`, `math/`, `mlsysim/`, `notation/`, `prose/`,
 `refs/`, `structure/`, and `tables/` have moved here so far. Most other checks are still in
 `binder/cli/checks/`.

@@ -390,7 +390,7 @@ def test_binder_cli_taxonomy_isolation() -> None:
         + "\n".join(violations)
     )
 
-    concept_maps_path = REPO_ROOT / "binder" / "cli" / "checks" / "concept_maps.py"
+    concept_maps_path = REPO_ROOT / "binder" / "topics" / "concepts" / "maps.py"
     tree = ast.parse(concept_maps_path.read_text(encoding="utf-8"), filename=str(concept_maps_path))
     imports_mlsys_taxonomy = any(
         (
@@ -406,7 +406,7 @@ def test_binder_cli_taxonomy_isolation() -> None:
         for node in ast.walk(tree)
     )
     assert imports_mlsys_taxonomy, (
-        "binder/cli/checks/concept_maps.py must import from mlsys_taxonomy"
+        "binder/topics/concepts/maps.py must import from mlsys_taxonomy"
     )
 
 

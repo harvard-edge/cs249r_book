@@ -16,7 +16,6 @@ if str(ROOT / "binder" / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "binder" / "tools"))
 
 from binder.cli.checks import (
-    concept_maps,
     figure_data_provenance as fdp,
     figure_print_scale as fps,
 )
@@ -254,74 +253,6 @@ def test_parse_bib_unbalanced_braces_reports_exact_line() -> None:
     text = "\n\n@article{broken2025,\n  title = {Unclosed\n"
     with pytest.raises(ValueError, match="line 3"):
         parse_bib(text)
-
-
-# ---------------------------------------------------------------------------
-# 5. concept_maps fast frontmatter + single-read behavior
-# ---------------------------------------------------------------------------
-
-
-def test_concept_maps_frontmatter_reads_only_header(tmp_path: Path) -> None:
-    qmd = tmp_path / "chapter.qmd"
-    huge_body = "# Heading\n" + ("body line without fences\n" * 5000)
-    qmd.write_text(
-        "---\n"
-        "title: Sample\n"
-        "concepts: chapter_concepts.yml\n"
-        "---\n"
-        + huge_body,
-        encoding="utf-8",
-    )
-    meta = concept_maps._frontmatter(qmd)
-    assert meta == {"title": "Sample", "concepts": "chapter_concepts.yml"}
-
-    no_fm = tmp_path / "no_fm.qmd"
-    no_fm.write_text("# No frontmatter\nbody\n", encoding="utf-8")
-    assert concept_maps._frontmatter(no_fm) == {}
-
-    unclosed = tmp_path / "unclosed.qmd"
-    unclosed.write_text("---\ntitle: Unclosed\n", encoding="utf-8")
-    assert concept_maps._frontmatter(unclosed) == {}
-
-    bad_yaml = tmp_path / "bad.qmd"
-    bad_yaml.write_text("---\ntitle: [unterminated\n---\nbody\n", encoding="utf-8")
-    with pytest.raises(yaml.YAMLError):
-        concept_maps._frontmatter(bad_yaml)
-
-
-def test_concept_maps_reads_each_yaml_once(tmp_path: Path, monkeypatch) -> None:
-    books = tmp_path / "books"
-    ch = books / "vol1" / "01_intro"
-    ch.mkdir(parents=True)
-    (ch / "01_intro.qmd").write_text("---\nconcepts: 01_intro_concepts.yml\n---\n", encoding="utf-8")
-    yml = ch / "01_intro_concepts.yml"
-    yml.write_text(
-        yaml.safe_dump(
-            {
-                "concept_map": {
-                    "schema_version": 2,
-                    "source": "01_intro.qmd",
-                    "primary_concepts": ["Roofline"],
-                    "secondary_concepts": [],
-                    "claims": {"Roofline": "Links compute and bandwidth."},
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    read_counts: dict[Path, int] = {}
-    orig_read_yaml = concept_maps._read_yaml
-
-    def counting_read_yaml(p: Path):
-        rp = p.resolve()
-        read_counts[rp] = read_counts.get(rp, 0) + 1
-        return orig_read_yaml(p)
-
-    monkeypatch.setattr(concept_maps, "_read_yaml", counting_read_yaml)
-    issues = concept_maps.check_concept_maps(books, tmp_path)
-    assert issues == []
-    assert read_counts == {yml.resolve(): 1}
 
 
 # ---------------------------------------------------------------------------

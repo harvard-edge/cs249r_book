@@ -300,7 +300,9 @@ def test_map_ids_cannot_escape_generated_directory(curriculum):
 
 
 def test_existing_concept_map_gate_catches_bad_learner_evidence(curriculum):
-    from binder.cli.checks.concept_maps import check_concept_maps
+    from binder.cli.core.qmd import iter_qmd_files
+    from binder.topics.check import run_check
+    from binder.topics.concepts import maps
 
     edit_contract(
         curriculum,
@@ -308,10 +310,16 @@ def test_existing_concept_map_gate_catches_bad_learner_evidence(curriculum):
             quote="Unsupported claim"
         ),
     )
-    findings = check_concept_maps(curriculum / "books", curriculum)
+    books = curriculum / "books"
+    result = run_check(
+        maps.CHECK,
+        iter_qmd_files(books),
+        read_text=lambda path: path.read_text(encoding="utf-8"),
+        display_path=lambda path: path.relative_to(books).as_posix(),
+    )
     assert any(
-        "learner_graph" in f.message and "evidence quote changed" in f.message
-        for f in findings
+        "learner_graph" in issue.message and "evidence quote changed" in issue.message
+        for issue in result.issues
     )
 
 

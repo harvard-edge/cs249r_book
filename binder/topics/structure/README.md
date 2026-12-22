@@ -45,7 +45,7 @@ _Why does a faster accelerator so often leave training no faster?_
 `markdown.py` finds headings and front matter. Headings in callouts, code, math, and
 comments are not part of a page's outline.
 
-The other two `structure` scopes, `concept-maps` and `concept-order`, check
-`*_concepts.yml` files. They are in `binder/cli/checks/concept_maps.py`.
+The other two `structure` scopes, `concept-maps` and `concept-order`, are in
+[`concepts/`](../concepts/README.md).
 
 `binder headings apply` and `binder fix headers add` change headings, so they are not here.

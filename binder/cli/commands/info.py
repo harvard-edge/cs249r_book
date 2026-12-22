@@ -1073,7 +1073,7 @@ class InfoCommand:
 
     def _run_concept_map(self, root: Path | List[Path], ns) -> bool:
         """Render the schema-v2 ownership map of one volume directory as Markdown."""
-        from binder.cli.checks.concept_maps import render_volume_map
+        from binder.cli.core.concept_maps import render_volume_map
 
         if isinstance(root, list) or not re.fullmatch(r"vol\d+", root.name):
             console.print(

@@ -5,6 +5,7 @@ from __future__ import annotations
 from binder.topics import (
     bib,
     code,
+    concepts,
     figures,
     footnotes,
     index,
@@ -22,6 +23,7 @@ from binder.topics.check import Check
 TOPICS = (
     bib,
     code,
+    concepts,
     figures,
     footnotes,
     index,

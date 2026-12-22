@@ -1083,7 +1083,7 @@ def test_external_images_reads_only_the_changed_pages(tmp_path: Path, capsys) ->
 
 
 def test_volume_of_ignores_ancestor_dirs_and_concept_maps_validate_taxonomy_policy(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch
 ) -> None:
     """P2: _volume_of anchors to books/<vol>; concept-maps enables validate_taxonomy on full/yml."""
     nested_repo = tmp_path / "vol1" / "worktree"
@@ -1100,15 +1100,17 @@ def test_volume_of_ignores_ancestor_dirs_and_concept_maps_validate_taxonomy_poli
     # Check structure:concept-maps validate_taxonomy behavior
     observed_flags: list[bool] = []
     cmd = _make_validate_cmd(nested_repo, book_dir=books)
-    from binder.cli.commands.validate import ValidationRunResult
+    from binder.cli.commands import validate
+    from binder.topics.concepts import maps
 
-    def spy_concept_maps(root: Path, include_order: bool = False):
-        observed_flags.append(getattr(cmd, "_concept_maps_validate_taxonomy", True))
-        return ValidationRunResult(
+    def spy_run_check(check, files, **_):
+        assert check in (maps.CHECK, maps.WITHOUT_TAXONOMY)
+        observed_flags.append(check is maps.CHECK)
+        return validate.ValidationRunResult(
             name="concept-maps", description="stub", files_checked=1, issues=[], elapsed_ms=0
         )
 
-    cmd._run_concept_maps = spy_concept_maps  # type: ignore[method-assign]
+    monkeypatch.setattr(validate, "run_check", spy_run_check)
     runner = PreCommitRunner(cmd)
     from argparse import Namespace
 
