@@ -17,6 +17,7 @@ from binder.topics import (
     pdf,
     prose,
     refs,
+    selfcheck,
     structure,
     tables,
 )
@@ -37,6 +38,7 @@ TOPICS = (
     pdf,
     prose,
     refs,
+    selfcheck,
     structure,
     tables,
 )

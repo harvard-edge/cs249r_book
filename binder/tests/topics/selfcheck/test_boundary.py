@@ -1,28 +1,44 @@
-"""Unit tests for binder.cli.checks.binder_boundary (6 boundary invariants + CLI wiring)."""
+"""What may be in ``binder/``: `check cli --scope boundary`."""
 
 from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
-from binder.cli.checks.binder_boundary import (
-    ALLOWED_BINDER_DATA_FILES,
-    FORBIDDEN_TRACKED_PREFIXES,
-    PRIVACY_FORBIDDEN_TOKENS,
-    PRIVACY_SCAN_EXCLUDED_FILES,
-    REPO2DOCKER_CONFLICT_FILES,
-    run_boundary,
-)
 from binder.cli.commands.validate import ValidateCommand
 from binder.cli.core.project_config import (
     PROJECT_CONFIG_REL_PATH,
     clear_project_config_cache,
     default_repo_root,
 )
+from binder.topics.selfcheck import private_names, project_file
+from binder.topics.selfcheck.boundary import (
+    ALLOWED_DATA,
+    OUTPUT_FOLDERS,
+    REPO2DOCKER_FILES,
+    find_in_repo,
+)
+
+
+@dataclass(frozen=True)
+class Violation:
+    """A finding and the file it is about."""
+
+    file: str
+    line: int
+    code: str
+    message: str
+
+
+def run_boundary(repo: Path) -> list[Violation]:
+    """Run the check and return what it finds."""
+    return [Violation(path, f.line, f.code, f.message) for path, f in find_in_repo(repo)]
 
 
 def _make_clean_fixture(tmp_path: Path, *, init_git: bool = False) -> Path:
@@ -39,7 +55,14 @@ def _make_clean_fixture(tmp_path: Path, *, init_git: bool = False) -> Path:
     baselines_dir.mkdir(parents=True)
     lychee = tmp_path / "books" / "config" / ".lycheeignore"
     lychee.write_text("# ignore\n", encoding="utf-8")
-    epoch = tmp_path / "books" / "vol2" / "15_sustainable_ai" / "data" / "epoch_sustainability_manifest.json"
+    epoch = (
+        tmp_path
+        / "books"
+        / "vol2"
+        / "15_sustainable_ai"
+        / "data"
+        / "epoch_sustainability_manifest.json"
+    )
     epoch.parent.mkdir(parents=True)
     epoch.write_text("{}\n", encoding="utf-8")
 
@@ -56,7 +79,9 @@ def _make_clean_fixture(tmp_path: Path, *, init_git: bool = False) -> Path:
 
     if init_git:
         subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=tmp_path, check=True)
+        subprocess.run(
+            ["git", "config", "user.email", "test@example.com"], cwd=tmp_path, check=True
+        )
         subprocess.run(["git", "config", "user.name", "Test"], cwd=tmp_path, check=True)
         subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
         subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=tmp_path, check=True)
@@ -100,9 +125,7 @@ def test_boundary_passes_on_clean_non_git_and_git_fixtures(tmp_path: Path) -> No
         "binder/tools/table.parquet",
     ],
 )
-def test_invariant_a_flags_unreviewed_data_files_filesystem(
-    tmp_path: Path, rel_path: str
-) -> None:
+def test_invariant_a_flags_unreviewed_data_files_filesystem(tmp_path: Path, rel_path: str) -> None:
     repo = _make_clean_fixture(tmp_path)
     bad = repo / rel_path
     bad.parent.mkdir(parents=True, exist_ok=True)
@@ -114,7 +137,7 @@ def test_invariant_a_flags_unreviewed_data_files_filesystem(
 
 def test_invariant_a_allows_reviewed_files_and_skips_walk_ignored_dirs(tmp_path: Path) -> None:
     repo = _make_clean_fixture(tmp_path)
-    for rel in ALLOWED_BINDER_DATA_FILES:
+    for rel in ALLOWED_DATA:
         p = repo / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("{}\n" if rel.endswith(".json") else "ok\n", encoding="utf-8")
@@ -144,8 +167,7 @@ def test_invariant_a_checks_git_tracked_files_in_git_repo(tmp_path: Path) -> Non
     subprocess.run(["git", "add", "binder/scratch_local.json"], cwd=repo, check=True)
     violations = run_boundary(repo)
     assert any(
-        v.code == "BINDER-BOUND-001" and v.file == "binder/scratch_local.json"
-        for v in violations
+        v.code == "BINDER-BOUND-001" and v.file == "binder/scratch_local.json" for v in violations
     )
 
 
@@ -186,7 +208,7 @@ def test_invariant_c_flags_root_dot_binder_directory(tmp_path: Path) -> None:
     assert any(v.code == "BINDER-BOUND-003" and v.file == ".binder" for v in violations)
 
 
-@pytest.mark.parametrize("filename", REPO2DOCKER_CONFLICT_FILES)
+@pytest.mark.parametrize("filename", REPO2DOCKER_FILES)
 def test_invariant_c_flags_competing_repo2docker_files_in_binder(
     tmp_path: Path, filename: str
 ) -> None:
@@ -194,10 +216,7 @@ def test_invariant_c_flags_competing_repo2docker_files_in_binder(
     (repo / "binder" / filename).write_text("# competing config\n", encoding="utf-8")
 
     violations = run_boundary(repo)
-    assert any(
-        v.code == "BINDER-BOUND-003" and v.file == f"binder/{filename}"
-        for v in violations
-    )
+    assert any(v.code == "BINDER-BOUND-003" and v.file == f"binder/{filename}" for v in violations)
 
 
 # ---------------------------------------------------------------------------
@@ -205,10 +224,8 @@ def test_invariant_c_flags_competing_repo2docker_files_in_binder(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("prefix", FORBIDDEN_TRACKED_PREFIXES)
-def test_invariant_d_flags_git_tracked_forbidden_artifacts(
-    tmp_path: Path, prefix: str
-) -> None:
+@pytest.mark.parametrize("prefix", OUTPUT_FOLDERS)
+def test_invariant_d_flags_git_tracked_forbidden_artifacts(tmp_path: Path, prefix: str) -> None:
     repo = _make_clean_fixture(tmp_path, init_git=True)
     artifact = repo / f"{prefix}sample.log"
     artifact.parent.mkdir(parents=True, exist_ok=True)
@@ -220,10 +237,7 @@ def test_invariant_d_flags_git_tracked_forbidden_artifacts(
     # Git-tracked artifact fails invariant (d)
     subprocess.run(["git", "add", f"{prefix}sample.log"], cwd=repo, check=True)
     violations = run_boundary(repo)
-    assert any(
-        v.code == "BINDER-BOUND-004" and v.file == f"{prefix}sample.log"
-        for v in violations
-    )
+    assert any(v.code == "BINDER-BOUND-004" and v.file == f"{prefix}sample.log" for v in violations)
 
 
 # ---------------------------------------------------------------------------
@@ -236,8 +250,7 @@ def test_invariant_e_flags_missing_declared_path_in_binder_yaml(tmp_path: Path) 
     repo = _make_clean_fixture(tmp_path)
     cfg = repo / PROJECT_CONFIG_REL_PATH
     cfg.write_text(
-        cfg.read_text(encoding="utf-8")
-        + "  stale_manifest: books/does/not/exist.json\n",
+        cfg.read_text(encoding="utf-8") + "  stale_manifest: books/does/not/exist.json\n",
         encoding="utf-8",
     )
 
@@ -357,16 +370,12 @@ def test_invariant_e_rejects_absolute_parent_traversal_and_symlink_escape(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("token", PRIVACY_FORBIDDEN_TOKENS)
-def test_invariant_f_flags_private_ai_config_references(
-    tmp_path: Path, token: str
-) -> None:
+@pytest.mark.parametrize("token", private_names.NAMES)
+def test_invariant_f_flags_private_ai_config_references(tmp_path: Path, token: str) -> None:
     repo = _make_clean_fixture(tmp_path)
     leaked = repo / "binder" / "cli" / "leaked_module.py"
     leaked.write_text(
-        '"""Module docstring."""\n'
-        "VALUE = 1\n"
-        f"# See {token} for private notes\n",
+        f'"""Module docstring."""\nVALUE = 1\n# See {token} for private notes\n',
         encoding="utf-8",
     )
 
@@ -388,14 +397,14 @@ def test_invariant_f_respects_git_tracking_exclusions_and_binary_files(
     assert run_boundary(repo) == []
 
     # Self-excluded guard/test modules may name the patterns they ban
-    for excl in PRIVACY_SCAN_EXCLUDED_FILES:
+    for excl in private_names.EXEMPT:
         p = repo / excl
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text('# Guards against .claude/ and AIConfigs and CLAUDE.md\n', encoding="utf-8")
+        p.write_text("# Guards against .claude/ and AIConfigs and CLAUDE.md\n", encoding="utf-8")
     # Binary files (NUL bytes or binary suffix) are skipped cleanly
     binary_file = repo / "binder" / "icon.png"
     binary_file.write_bytes(b"\x89PNG\r\n\x1a\n\x00.claude/AIConfigs")
-    subprocess.run(["git", "add", *PRIVACY_SCAN_EXCLUDED_FILES, "binder/icon.png"], cwd=repo, check=True)
+    subprocess.run(["git", "add", *private_names.EXEMPT, "binder/icon.png"], cwd=repo, check=True)
     assert run_boundary(repo) == []
 
     # Tracking a leaked text file immediately fails BINDER-BOUND-006
@@ -426,6 +435,15 @@ def test_validate_command_cli_boundary_scope_end_to_end(tmp_path: Path, capsys) 
     ok_bad = cmd.run(["cli", "--scope", "boundary", "--json"])
     payload_bad = json.loads(capsys.readouterr().out)
     assert ok_bad is False
-    assert any(
-        i["code"] == "BINDER-BOUND-003" for i in payload_bad["runs"][0]["issues"]
-    )
+    assert any(i["code"] == "BINDER-BOUND-003" for i in payload_bad["runs"][0]["issues"])
+
+
+def test_the_line_of_a_nested_key() -> None:
+    text = "# a comment\nproject:\n  bibliography:\n    # master: old\n    master: a\npaths: b\n"
+    lines = project_file._line_numbers(yaml.compose(text))
+    assert lines["project.bibliography.master"] == 5 and lines["paths"] == 6
+
+
+def test_a_link_to_itself_is_not_a_path(tmp_path: Path) -> None:
+    (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    assert project_file._problem(tmp_path, "loop")

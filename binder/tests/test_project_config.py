@@ -316,8 +316,8 @@ def test_project_config_resolvers_defaults_and_custom_yaml(tmp_path: Path) -> No
 def test_config_manager_uses_resolved_books_dir_and_boundary_checks_project_paths(
     tmp_path: Path,
 ) -> None:
-    from binder.cli.checks.binder_boundary import _yaml_key_line, run_boundary
     from binder.cli.core.config import ConfigManager
+    from binder.topics.selfcheck.project_file import faults
 
     clear_project_config_cache()
     (tmp_path / "content" / "config").mkdir(parents=True)
@@ -339,12 +339,8 @@ def test_config_manager_uses_resolved_books_dir_and_boundary_checks_project_path
     mgr = ConfigManager(tmp_path)
     assert mgr.book_dir == tmp_path.resolve() / "content"
 
-    # _yaml_key_line returns the actual line of `paths:` rather than falling back to 1
-    assert _yaml_key_line(cfg_text.splitlines(), "paths") == 8
-
-    # Invariant (e) checks project.books_dir and project.bibliography.{master,manifest}
-    violations = run_boundary(tmp_path)
-    by_msg = {v.message: v for v in violations if v.code == "BINDER-BOUND-005"}
+    # The check of binder.yaml reads project.books_dir and project.bibliography.{master,manifest}
+    by_msg = {finding.message: finding for _, finding in faults(tmp_path.resolve())}
     assert any("'paths' section" in m and v.line == 8 for m, v in by_msg.items())
     assert any("project.bibliography.master" in m and v.line == 6 for m, v in by_msg.items())
     assert any("project.bibliography.manifest" in m and v.line == 7 for m, v in by_msg.items())

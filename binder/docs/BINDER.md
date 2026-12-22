@@ -40,9 +40,8 @@ Binder is the **single source of truth** for book automation in this repository.
 - Always run `./binder/binder …` from the **repository root**.
 | Implementation | Where check logic lives |
 |----------------|-------------------------|
-| **Preferred** | `binder/cli/checks/*.py` — imported by `validate.py` |
+| **Checks** | `binder/topics/<subject>/` — one file per check ([how to add one](../topics/README.md)) |
 | **Shared CLI primitives** | `binder/cli/core/*.py` — reusable command logic such as bibliography fixes and artifact cleanup |
-| **Inline** | `binder/cli/commands/validate.py` — small regex/graph checks |
 | **Transitional** | importlib/subprocess into `binder/tools/` (being migrated) |
 
 Scripts under `binder/tools/` are not the public API. Pre-commit and CI call Binder subcommands, not scripts directly.

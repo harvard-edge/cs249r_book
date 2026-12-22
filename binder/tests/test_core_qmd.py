@@ -1,12 +1,10 @@
-"""Unit tests for ``binder.cli.core.qmd`` and ``generated_paths`` re-export."""
+"""Unit tests for ``binder.cli.core.qmd``."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from binder.cli.checks import generated_paths
 from binder.cli.core.qmd import (
-    GENERATED_DIRS,
     extract_frontmatter,
     fenced_line_mask,
     find_labels,
@@ -17,11 +15,6 @@ from binder.cli.core.qmd import (
     iter_python_cells,
     iter_qmd_files,
 )
-
-
-def test_generated_paths_reexports_canonical_core_definitions():
-    assert generated_paths.GENERATED_DIRS is GENERATED_DIRS
-    assert generated_paths.is_generated is is_generated
 
 
 def test_is_generated_and_iter_qmd_files_skip_generated_trees(tmp_path: Path):

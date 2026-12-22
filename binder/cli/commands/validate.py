@@ -1,23 +1,8 @@
-"""
-Native validation commands for MLSysBook Binder CLI.
+"""The ``binder check`` command: choose checks, run them, and print what they found.
 
-Every `book-*` pre-commit hook dispatches through `./binder/binder check <group>`
-so there is one entry point, one error format, and one place to add new
-checks. See the `ValidateCommand` class docstring below for the contract:
-
-    1. Add a `_run_<scope>` method that returns a ValidationRunResult.
-    2. Add a `Scope("<name>", "_run_<scope>", default=...)` to the relevant
-       group in GROUPS. Use `default=False` if the scope still fails on dev
-       or is intentionally opt-in (slow / heavy / manual stage).
-    3. Surface any new flags on the argparse block in `run()`.
-
-Pre-commit picks the new scope up automatically once `default=True` —
-no YAML edit needed. Ad-hoc audits use `--all-scopes` or `--scope <name>`.
-
-Check logic lives in cli/checks/ (and the _*_checks.py modules beside this
-file); a few scopes still import from the audit package under binder/tools/
-via _import_audit_module. Put new logic in cli/checks/ with normal imports;
-see binder/cli/README.md "Check implementation layout".
+The checks are in ``binder/topics``, one folder per subject; ``binder/topics/README.md`` says how
+to add one. A few that run other programs or services are still methods here, with their code
+in ``binder/cli/checks``.
 """
 
 from __future__ import annotations
@@ -93,11 +78,7 @@ def _import_audit_module(module_path: str):
     return importlib.import_module(module_path)
 
 
-def _import_check_module(name: str):
-    """Import ``binder.cli.checks.<name>``."""
-    import importlib
 
-    return importlib.import_module(f"binder.cli.checks.{name}")
 
 
 # LATEX_ADJACENT_PATTERN checks were retired from validate_inline_refs.py along
@@ -148,16 +129,11 @@ class ValidateCommand:
         binder check <group> --scope <name>   # one specific scope
         binder check <group> --all-scopes     # every scope (incl. default=False)
 
-    The `default` flag on each Scope encodes "is this scope curated for the
-    pre-commit/CI baseline today." That is the *only* concept the YAML and CI
-    need to know about. Adding a new check is therefore three things:
+    `default` says whether a check runs with its group, and so in the commit hook. A check
+    that is slow, or that the book does not pass yet, has `default=False`.
 
-        1. Add a `_run_<scope>` method below that returns a ValidationRunResult.
-        2. Add a `Scope("<name>", "_run_<scope>", default=...)` entry to the
-           appropriate group below. Use `default=False` when the scope still
-           fails on dev or is intentionally opt-in (slow, heavy, manual).
-        3. If the scope needs new flags, add them to the argparse block in
-           `run()` and dispatch them in `_run_group`.
+    A flag that changes how a check works goes in the argparse block in `run()` and in
+    `_apply_flags`.
 
     Structured fix output (REQUIRED for every ValidationIssue). The check
     output is consumed by automated fixers via `binder check <group> --json`,
@@ -174,9 +150,6 @@ class ValidateCommand:
                              span within the line.
     The human-readable text and `--json` both render from the same
     ValidationIssue, so populating `suggestion` serves both.
-
-    No new pre-commit hook needed. Pre-commit runs `./binder/binder check <group>`
-    and picks up the new scope automatically once it is `default=True`.
 
     Group catalogue:
         cli        — public Binder command contract (help/error shape)
@@ -216,17 +189,7 @@ class ValidateCommand:
     # labels.orphans). default=False scopes are listed alongside their kin
     # so the file reads as a complete map of what *could* run.
     GROUPS: Dict[str, List[Scope]] = {
-        "cli": [
-            Scope("contract", "_run_cli_contract",
-                  note="public Binder command contract"),
-            Scope("volume-entrypoints", "_run_volume_entrypoints", default=True,
-                  note="canonical entry-point copies preserve includes, provenance, and selective-build state"),
-            Scope("binder-canonical", "_run_binder_canonical",
-                  note="book-content pre-commit hooks must dispatch through ./binder/binder",
-                  default=True),
-            Scope("boundary", "_run_binder_boundary", default=True,
-                  note="verify binder/ contains no book data, legacy paths, or repo2docker collisions"),
-        ],
+        "cli": _topic_scopes("cli"),
         "refs": _topic_scopes("refs"),
         "labels": _topic_scopes("labels"),
         "headers": _topic_scopes("headers"),
@@ -1047,27 +1010,6 @@ class ValidateCommand:
                 return str(path)
 
     @staticmethod
-    def _issues_from_records(records: Any, *, file_map=None) -> List[ValidationIssue]:
-        """Convert check-module findings into ValidationIssues.
-
-        A record needs ``file``, ``line``, ``code`` and ``message``; ``severity``
-        (default ``error``), ``context`` and ``suggestion`` are copied when present.
-        ``file_map`` rewrites each record's file for display.
-        """
-        return [
-            ValidationIssue(
-                file=file_map(r.file) if file_map else r.file,
-                line=r.line,
-                code=r.code,
-                message=r.message,
-                severity=getattr(r, "severity", "error") or "error",
-                context=getattr(r, "context", "") or "",
-                suggestion=getattr(r, "suggestion", "") or "",
-            )
-            for r in records
-        ]
-
-    @staticmethod
     def _result(name: str, description: str, files_checked: int,
                 issues: List[ValidationIssue], started: float) -> ValidationRunResult:
         """Build a ValidationRunResult, timing it from ``started`` (a ``time.time()`` value)."""
@@ -1095,56 +1037,6 @@ class ValidateCommand:
                 f"Fix the file if it is malformed, otherwise fix the checker; "
                 f"reproduce with ./binder/binder check <group> --scope {scope} --path <file>."
             ),
-        )
-
-    def _run_cli_contract(self, root: Path) -> ValidationRunResult:
-        """Run read-only command-surface contract checks for Binder itself."""
-        start = time.time()
-        from binder.cli.checks import cli_contract
-
-        repo_root = Path(__file__).resolve().parents[3]
-        issues = self._issues_from_records(cli_contract.run_contract(repo_root))
-        return self._result("cli-contract", "Public Binder CLI command contract",
-                            len(cli_contract.CASES), issues, start)
-
-    def _run_volume_entrypoints(self, root: Path) -> ValidationRunResult:
-        """Run the shared Linux/Windows entry-point and source-preservation contracts."""
-        start = time.time()
-        from binder.cli.checks import volume_entrypoints
-
-        repo_root = Path(__file__).resolve().parents[3]
-        issues = self._issues_from_records(volume_entrypoints.run_contract(repo_root))
-        return self._result("volume-entrypoints", "Canonical volume entry points and relative includes",
-                            len(volume_entrypoints.TEST_FILES), issues, start)
-
-    def _run_binder_canonical(self, root: Path) -> ValidationRunResult:
-        """Assert book-content pre-commit hooks dispatch through ./binder/binder."""
-        start = time.time()
-        from binder.cli.checks import binder_canonical
-
-        repo_root = Path(__file__).resolve().parents[3]
-        issues = self._issues_from_records(binder_canonical.run_canonical(repo_root))
-        return self._result("binder-canonical", "Book-content hooks must route through Binder",
-                            1, issues, start)
-
-    def _run_binder_boundary(self, root: Path) -> ValidationRunResult:
-        """Verify binder/ contains no book data, legacy paths, or repo2docker collisions."""
-        start = time.time()
-        from binder.cli.checks import binder_boundary
-
-        repo_root = (
-            Path(self.config_manager.root_dir).resolve()
-            if getattr(self.config_manager, "root_dir", None)
-            else Path(__file__).resolve().parents[3]
-        )
-        violations, checked = binder_boundary.run_boundary_with_count(repo_root)
-        issues = self._issues_from_records(violations)
-        return self._result(
-            "binder-boundary",
-            "Verify binder/ contains no book data, legacy paths, or repo2docker collisions",
-            checked,
-            issues,
-            start,
         )
 
     # The baseline generator sets this to False to count every violation.

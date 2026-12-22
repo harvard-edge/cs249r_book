@@ -1,6 +1,6 @@
 # MLSysBook CLI (`binder/cli`) — Implementation & Check Conventions
 
-The `./binder/binder` CLI is the **single source of truth** for building, checking, fixing, and formatting MLSysBook across all four volumes (`books/vol1`–`books/vol4`). Every `book-check-*` pre-commit hook dispatches through `./binder/binder check <group>` (enforced by `binder/cli/checks/binder_canonical.py`); CI invokes the same commands.
+The `./binder/binder` CLI is the **single source of truth** for building, checking, fixing, and formatting MLSysBook across all four volumes (`books/vol1`–`books/vol4`). Every `book-check-*` pre-commit hook dispatches through `./binder/binder check <group>` (enforced by `binder/topics/selfcheck/hooks.py`); CI invokes the same commands.
 
 - **Architecture & module layout:** [`binder/docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) — directory tree, check architecture & batched pre-commit runner, `--timing` profiling, content-addressed check caching (`BINDER_NO_CACHE=1`), and `repo2docker` constraints.
 - **User-facing command reference:** [`binder/docs/BINDER.md`](../docs/BINDER.md) — command taxonomy, check/fix tables, pre-commit mapping, and examples.
@@ -10,25 +10,23 @@ This file covers check implementation conventions, script ownership rules, pre-c
 
 ## Check Implementation Layout
 
-**Goal:** every `./binder/binder check …` scope is backed by code under `binder/cli/`, not by loading arbitrary scripts from `binder/tools/` at runtime. See [`binder/docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md#module-layout) for the full module tree (`main.py`, `core/`, `commands/`, `layout/`, `checks/`, `data/`).
+**Goal:** every `./binder/binder check …` scope is backed by code under `binder/topics/` or `binder/cli/`, not by loading arbitrary scripts from `binder/tools/` at runtime. See [`binder/docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md#module-layout) for the full module tree (`main.py`, `core/`, `commands/`, `layout/`, `checks/`, `data/`).
 
 | Layer | Location | Status |
 |-------|----------|--------|
-| **Router + inline checks** | `binder/cli/commands/validate.py` | Registers all check groups and scopes (`default=True` curated gates + `default=False` opt-in scopes; run `./binder/binder check` for the live inventory) |
+| **Router** | `binder/cli/commands/validate.py` | Registers all check groups and scopes (`default=True` curated gates + `default=False` opt-in scopes; run `./binder/binder check` for the live inventory) |
 | **Batched pre-commit runner** | `binder/cli/commands/_precommit_runner.py` | `SCOPE_SPECS`, `Locality` tiers, `CorpusCache`, and `StagedPartition` escalation powering `book-check-all` |
-| **Extracted check modules** | `binder/cli/checks/*.py` | Standalone native modules, including `_epub_checks.py` and `reference_check.py`, plus two `*_checks.py` files whose checks are moving to `binder/topics/` (which currently still take `vc` (`ValidateCommand`), with migration to a narrow `CheckContext` tracked in [`ARCHITECTURE.md`](../docs/ARCHITECTURE.md#next-architectural-milestone)) |
+| **Checks** | `binder/topics/<subject>/` | One file per check, grouped by subject ([how to add one](../topics/README.md)). The EPUB checks (`_epub_checks.py`) and `reference_check.py` are still in `binder/cli/checks/` |
 | **PDF layout helpers** | `binder/cli/layout/*.py` | Extracted PDF source mapping (`source_map.py`) and table-audit/contact-sheet helpers (`table_audit.py`) |
 | **Compiler check catalog** | `binder/cli/data/` | `check_catalog.yaml` (covers all 28 Binder check groups and error codes; book-owned editorial rules and baselines live in [`books/config/binder/`](../../books/config/binder/README.md)) |
 | **Core primitives** | `binder/cli/core/*.py` | Native CLI primitives (`config.py`, `project_config.py`, `discovery.py`, `errors.py`, `bib_gateway.py`, `bib_mechanical.py`, `bib_parser.py`, `bib_sync_preserve.py`, `artifacts.py`, `parallel.py`, `workspace.py`, etc.) |
 | **Fix / maintenance** | `binder/cli/commands/maintenance.py` | Self-contained (`glossary`, `images`, `repo-health`, `headers`, `footnotes`, `bib`) |
 
-**Anti-pattern (being phased out):** `importlib` or `subprocess` calls from Binder into `binder/tools/scripts/*.py`. Older files may remain temporarily as standalone CLIs, but Binder-owned behavior belongs in `binder/cli/checks/` or `binder/cli/core/` and should be imported directly.
+**Anti-pattern (being phased out):** `importlib` or `subprocess` calls from Binder into `binder/tools/scripts/*.py`. Older files may remain temporarily as standalone CLIs, but Binder-owned behavior belongs in `binder/topics/` or `binder/cli/core/` and should be imported directly.
 
 **Representative native check modules:**
 
-- `cli --scope contract` → `binder/cli/checks/cli_contract.py`
-- `cli --scope binder-canonical` → `binder/cli/checks/binder_canonical.py`
-- `cli --scope boundary` → `binder/cli/checks/binder_boundary.py`
+- `cli` (all scopes) → `binder/topics/selfcheck/`, one file per check
 - `code` (all scopes), and `refs --scope python-syntax|inline-python|inline` → `binder/topics/code/`, one file per check
 - `bib` and `sources` (all scopes) → `binder/topics/bib/`, one file per check
 - `prose`, `punctuation`, and `spelling` (all scopes) → `binder/topics/prose/`, one file per check
@@ -45,7 +43,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 - `bib mechanical|sync` → `binder/cli/core/bib_mechanical.py`, `binder/cli/core/bib_sync_preserve.py`
 - `clean artifacts` → `binder/cli/core/artifacts.py`
 
-**Remaining `binder/tools/` boundary:** Spelling, table, image, bibliography, EPUB, index, PDF, registry, and reference checks are native under `binder/cli/checks/` and `binder/cli/core/`. A small, strictly ratcheted set of CLI modules still call into `binder/tools/` — specifically `binder/tools/audit/` adapters and verification ledgers, the `binder/tools/notation/` KaTeX helper, the `binder/tools/figures/style.py` re-export, and legacy formatter/script helpers under `binder/tools/scripts/` — enforced by `GRANDFATHERED_CLI_TO_TOOLS` in `binder/tests/test_monorepo_boundaries.py`.
+**Remaining `binder/tools/` boundary:** Spelling, table, image, bibliography, EPUB, index, PDF, registry, and reference checks are native under `binder/topics/`, `binder/cli/checks/`, and `binder/cli/core/`. A small, strictly ratcheted set of CLI modules still call into `binder/tools/` — specifically `binder/tools/audit/` adapters and verification ledgers, the `binder/tools/notation/` KaTeX helper, the `binder/tools/figures/style.py` re-export, and legacy formatter/script helpers under `binder/tools/scripts/` — enforced by `GRANDFATHERED_CLI_TO_TOOLS` in `binder/tests/test_monorepo_boundaries.py`.
 
 ## Script Ownership Rules
 
@@ -56,7 +54,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
    - explicitly documented audit, generation, or release scripts (`binder/tools/audit/`, `binder/tools/scripts/`);
    - temporary migration shims with a documented removal path (ratcheted by `binder/tests/test_monorepo_boundaries.py`).
    Quarto pre/post-render hooks live under `books/shared/`, and cross-repository or shared-site tools live under `shared/scripts/` or `scripts/`.
-4. New checks go in their subject's folder under [`binder/topics/`](../topics/README.md) if it exists. Otherwise they start in `binder/cli/checks/` unless they are tiny enough to keep as an inline `_run_*` method in `binder/cli/commands/validate.py`.
+4. A new check goes in the folder of its subject under [`binder/topics/`](../topics/README.md).
 
 ## Layout Implementation Contract
 

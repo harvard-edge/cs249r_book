@@ -24,10 +24,7 @@ binder/
 │   │                           # layout_chapter, render, audit, info, headings, release, reset,
 │   │                           # clean, debug, doctor)
 │   ├── layout/                 # Modular PDF layout helpers (source_map.py, table_audit.py)
-│   ├── checks/                 # All native check modules (canonical home for checks, including
-│   │                           # cli_contract.py, binder_canonical.py, binder_boundary.py,
-│   │                           # _epub_checks.py,
-│   │                           # reference_check.py, and domain *_checks.py)
+│   ├── checks/                 # EPUB checks and the lookup of references in online databases
 │   └── data/                   # Compiler check catalog (check_catalog.yaml — all 28 groups)
 ├── docker/                     # Linux (Ubuntu 24.04) and Windows Server 2022 build containers
 ├── docs/                       # Maintainer and author documentation
@@ -45,7 +42,7 @@ binder/
 | Core primitives | `binder/cli/core/` | Stateless and stateful build helpers: Quarto config activation (`config.py`), book config/baseline path resolution (`project_config.py`), volume/chapter resolution (`discovery.py`), shared CLI exceptions (`errors.py`), subprocess groups (`process.py`), disposable git worktrees (`workspace.py`, `parallel.py`), catalog loading (`catalog.py`), bibliography helpers (`bib_gateway.py`, `bib_mechanical.py`, `bib_parser.py`, `bib_sync_preserve.py`), QMD/PDF/CLI-arg helpers (`qmd.py`, `pdf.py`, `cli_args.py`), shared validation types (`validation_types.py`), and heading-case rules (`heading_case.py`). |
 | Command handlers | `binder/cli/commands/` | Subcommand workflows: rendering (`build.py`, `preview.py`, `debug.py`), check routing (`validate.py` plus `_precommit_runner.py` and `_validation_targets.py`), auto-formatting (`formatting.py`), repairs (`maintenance.py`), PDF layout (`layout.py`, `layout_chapter.py`), and release/info utilities. |
 | PDF layout helpers | `binder/cli/layout/` | Extracted PDF layout modules used by `layout.py`: PDF-to-QMD source mapping (`source_map.py`) and table-only PDF audit/contact-sheet rendering (`table_audit.py`). |
-| Check implementations | `binder/cli/checks/` | Pure-Python check modules returning structured violations, imported by `validate.py`. Includes focused standalone checks (`cli_contract.py`, `binder_canonical.py`, `binder_boundary.py`, `_epub_checks.py`, `reference_check.py`, etc.). |
+| Checks | `binder/topics/` | One folder per subject and one file per check. A check receives text and returns findings; it never writes files. The EPUB checks and the lookup of references in online databases are still in `binder/cli/checks/`. |
 | Compiler check catalog | `binder/cli/data/` | Binder's own check and error-code catalog (`check_catalog.yaml`), covering all 28 check groups. Book-owned editorial rules (`abbreviations.yaml`, `heading_rules.yaml`, `concept_terms.yaml`, allowlists) and ratchet baselines live under [`books/config/binder/`](../../books/config/binder/README.md). |
 | Supporting tools | `binder/tools/` | Production dependency manifests (`binder/tools/dependencies/`), figure style re-export (`binder/tools/figures/style.py`), audit ledgers/scripts (`binder/tools/audit/`), and generation/release helpers (`binder/tools/scripts/`). |
 
@@ -72,7 +69,7 @@ binder/
 
 Two parts of the restructuring are left:
 
-1. **Finish moving checks into `binder/topics/`:** the EPUB, PDF, and command-line checks are still in `binder/cli/checks/`.
+1. **Finish moving checks into `binder/topics/`:** the EPUB checks are still in `binder/cli/checks/`.
 2. **Dissolving remaining `binder/tools/` coupling:** A shrinking set of subcommands still reach into `binder/tools/` helpers. `binder/tests/test_monorepo_boundaries.py` lists them, so no new ones can be added.
 
 ## Check Architecture and Batched Pre-Commit Runner
@@ -111,27 +108,13 @@ Pass `--json` for structured machine-readable output (suitable for CI and automa
 
 ## Adding a New Check Scope
 
-Checks are moving into [`binder/topics/`](../topics/README.md), one folder per subject. If the subject already has a folder there, follow that README; it needs no edit to `validate.py` or `_precommit_runner.py`. Otherwise use the steps below.
+Each check is one file in [`binder/topics/`](../topics/README.md), in the folder of its subject. That README has the steps. A check there needs no edit to `validate.py` or `_precommit_runner.py`: it is in `./binder/binder check <group>` and in the commit hook as soon as its topic lists it. Then try it:
 
-Follow this workflow so implementation, catalog metadata, CLI help, and tests stay synchronized:
+```bash
+./binder/binder check <group> --scope <scope-name> --timing
+```
 
-1. **Create a focused check module** under `binder/cli/checks/<name>.py`. Document every emitted error code with bad and good source examples in the module docstring. Keep pure parsing/validation logic decoupled from console printing so unit tests can import it directly.
-2. **Wire a runner and scope** in `binder/cli/commands/validate.py`:
-   - Add a `_run_<scope>(self, ...)` method returning `ValidationRunResult` with `ValidationIssue` items.
-   - Register `Scope("<scope-name>", "_run_<scope>", default=...)` in the matching group of `ValidateCommand.GROUPS`. Use `default=False` if the check is expensive, requires optional external tools, or has existing corpus debt; flip to `default=True` once clean.
-3. **Register pre-commit locality** in `SCOPE_SPECS` inside `binder/cli/commands/_precommit_runner.py` (required for every `default=True` scope):
-   - Assign its `Locality` (`FILE_LOCAL`, `VOLUME_LOCAL`, `CORPUS_GLOBAL`, or `SPECIALIZED_HOOK`), target file class, and any `StagedPartition` escalation trigger (`escalate_on=...`) if a rule/baseline/checker file change should widen its scan.
-4. **Register catalog metadata** in `binder/cli/data/check_catalog.yaml`:
-   - Add the scope summary under its group and register each emitted error `code` with a concise fix hint so `./binder/binder check <group> help` and suggestion enrichment stay aligned with live emitted codes.
-5. **Add unit tests** in `binder/tests/` (using shared fixtures from `binder/tests/conftest.py`):
-   - Include at least one failing fixture (asserting the exact error `code` and line) and one passing control fixture.
-   - Run `pytest binder/tests/test_precommit_runner.py` alongside your new test module to verify `SCOPE_SPECS` coverage and assertions pass.
-6. **Verify end-to-end through Binder**:
-   ```bash
-   ./binder/binder check <group> --scope <scope-name> --timing
-   ./binder/binder check cli
-   ```
-   Because `book-check-all` in `.pre-commit-config.yaml` dispatches through `./binder/binder check pre-commit` using `SCOPE_SPECS`, any new `default=True` scope enters pre-commit automatically without adding a new hook entry (add a separate hook only for specialized non-QMD triggers).
+If a check does not pass on the book yet, or is slow, set `default=False`. It then runs only with `--scope` or `--all-scopes`.
 
 ## Performance Profiling (`--timing`) and Content-Addressed Caching
 
@@ -159,13 +142,13 @@ BINDER_NO_CACHE=1 ./binder/binder check figures --scope print-scale --vol1 --tim
 
 ## Binder-as-Front-Door Pre-Commit Rule
 
-`binder/cli/checks/binder_canonical.py` powers `./binder/binder check cli --scope binder-canonical` (invoked by pre-commit hook `book-check-cli-contract`).
+`binder/topics/selfcheck/hooks.py` powers `./binder/binder check cli --scope binder-canonical` (invoked by pre-commit hook `book-check-cli-contract`).
 
 The invariant: **every local pre-commit hook in `.pre-commit-config.yaml` whose `files:` pattern targets `books/` must dispatch through `./binder/binder`, not invoke a raw script directly.**
 
 - Local hooks outside book content (such as repo-wide link checkers or non-book subprojects) and third-party hooks (such as `codespell` or `ruff`) are exempt.
 - Standalone files under `binder/tools/` are allowed only for dependency manifests, figure/notation runtime helpers, explicitly documented audit/generation/release scripts, or ratcheted migration shims (Quarto hooks live in `books/shared/` and cross-site utilities live in `shared/scripts/` or `scripts/`).
-- If a book-content hook cannot route through Binder, its hook ID must be explicitly added to `ALLOWLIST` in `binder/cli/checks/binder_canonical.py` with a justification.
+- If a book-content hook cannot route through Binder, its hook ID must be explicitly added to `ALLOWED` in `binder/topics/selfcheck/hooks.py` with the reason.
 
 ## Build Config Lifecycle and Parallel Worktrees
 
@@ -178,14 +161,14 @@ Because Quarto writes shared root state, concurrent builds in a single checkout 
 Binder's test suite lives in `binder/tests/` and runs via `pytest`:
 
 ```bash
-pytest binder/tests/test_binder_cli_contract.py
+pytest binder/tests/topics/selfcheck
 ./binder/binder check cli --timing
 ```
 
-- `binder/cli/checks/cli_contract.py` guards top-level help (`--help`, `-h`, `help`), removed command regressions, and exit codes.
-- `binder/cli/checks/volume_entrypoints.py` guards volume config and index generation across all four volumes.
-- `binder/cli/checks/binder_canonical.py` guards the Binder-as-front-door rule in `.pre-commit-config.yaml`.
-- `binder/cli/checks/binder_boundary.py` (`./binder/binder check cli --scope boundary`) guards the compiler/book boundary and hygiene invariants:
+- `binder/topics/selfcheck/commands.py` guards top-level help (`--help`, `-h`, `help`), removed command regressions, and exit codes.
+- `binder/topics/selfcheck/entry_points.py` guards volume config and index generation across all four volumes.
+- `binder/topics/selfcheck/hooks.py` guards the Binder-as-front-door rule in `.pre-commit-config.yaml`.
+- `binder/topics/selfcheck/boundary.py` (`./binder/binder check cli --scope boundary`) guards the compiler/book boundary and hygiene invariants:
   - `BINDER-BOUND-001` — only allowlisted compiler metadata files may live under `binder/`; book-owned rules, baselines, and datasets belong under `books/config/binder/` or `books/`.
   - `BINDER-BOUND-002` — no pre-migration legacy rule, baseline, or manifest paths remain on disk.
   - `BINDER-BOUND-003` — `repo2docker` coexistence rules (no root `.binder/` and no competing configuration files directly under `binder/`).

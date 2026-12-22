@@ -20,6 +20,7 @@ topics/
 ├── pdf/
 ├── prose/
 ├── refs/
+├── selfcheck/
 ├── structure/
 └── tables/
     ├── README.md            what the topic covers
@@ -56,7 +57,5 @@ topics/
 pytest binder/tests/topics
 ```
 
-`bib/`, `code/`, `concepts/`, `datasets/`, `figures/`, `footnotes/`, `index/`, `markup/`,
-`math/`, `mlsysim/`, `notation/`, `pdf/`, `prose/`, `refs/`, `structure/`, and `tables/` have
-moved here so far. The checks of EPUB files and of Binder itself are still in
-`binder/cli/checks/`.
+Two kinds of check are not here yet: those of EPUB files (`binder/cli/checks/_epub_checks.py`) and
+the lookup of references in online databases (`binder/cli/checks/reference_check.py`).

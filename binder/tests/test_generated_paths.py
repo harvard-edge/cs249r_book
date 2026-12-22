@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from binder.cli.checks.generated_paths import is_generated
+from binder.cli.core.qmd import is_generated
 
 
 def test_is_generated_flags_build_trees(tmp_path: Path) -> None:
