@@ -49,6 +49,9 @@ class CitationOccurrence:
     scope: Any
 
 
+# Sent to doi.org, Crossref, DataCite, and every linked site: names the tool, never a person.
+_USER_AGENT = "mlsysbook-binder/1.0 (+https://mlsysbook.ai)"
+
 _BIB_CITE_RE = re.compile(r"(?<![=,(])\[?@([A-Za-z][\w:.-]*)\b")
 _BIB_ENTRY_RE = re.compile(r"^@(?P<entry_type>\w+)\s*\{\s*(?P<key>[\w:.-]+)\s*,", re.M)
 _BIB_FENCE_RE = re.compile(r"^\s*(```|~~~)")
@@ -994,7 +997,7 @@ def run_bib_links(vc: Any, root: Path) -> ValidationRunResult:
     403/401 = warning (bot-block, ambiguous); 2xx/3xx = pass. DOIs are
     checked via https://doi.org/<doi>."""
     t0 = time.time()
-    ua = "MLSysBook-binder-bibcheck/1.0 (mailto:jvijay@gmail.com)"
+    ua = _USER_AGENT
     ctx = ssl.create_default_context()
     field_re = re.compile(r"\b(doi|url)\s*=\s*\{([^{}]*)\}", re.I)
     header_re = re.compile(r"^@(\w+)\s*\{\s*([^,\s]+)\s*,", re.M)
@@ -1176,7 +1179,7 @@ def run_bib_verify(vc: Any, root: Path) -> ValidationRunResult:
     except Exception:
         ctx = ssl.create_default_context()
 
-    ua = "MLSysBook-binder-bibcheck/1.0 (mailto:jvijay@gmail.com)"
+    ua = _USER_AGENT
 
     def compute_entry_hash(raw_text: str) -> str:
         normalized = re.sub(r"\s+", " ", raw_text.strip())

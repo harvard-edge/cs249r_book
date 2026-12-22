@@ -304,6 +304,14 @@ def test_the_case_study_check_covers_every_war_story_in_the_book():
     assert checked == boxes > 0
 
 
+def test_web_requests_for_the_bibliography_name_no_person():
+    from binder.cli.checks import bib_checks
+
+    source = Path(bib_checks.__file__).read_text(encoding="utf-8")
+    assert "@" not in bib_checks._USER_AGENT
+    assert "mailto:" not in source
+
+
 def test_figure_print_scale_filters_out_chapters_without_fig_divs(tmp_path):
     no_fig = tmp_path / "no_fig.qmd"
     no_fig.write_text("```{python}\nx = 1\n```\n", encoding="utf-8")
