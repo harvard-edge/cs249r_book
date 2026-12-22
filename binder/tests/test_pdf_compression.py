@@ -1,14 +1,11 @@
 """Exercise actual PDF preservation and reject damaged compression candidates."""
 import importlib.util
-import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pymupdf
 import pytest
 
-from binder.cli.checks.margin_geometry import scan_page
-from binder.cli.checks import _pdf_checks
+from binder.cli.core.margin_geometry import scan_page
 
 SCRIPT = Path(__file__).resolve().parents[2] / "shared/scripts/compress_pdf.py"
 spec = importlib.util.spec_from_file_location("book_pdf_compression", SCRIPT)
@@ -122,12 +119,3 @@ def test_existing_cover_printer_label_exemption_survives_unclipped_scan():
         page.set_trimbox(pymupdf.Rect(18, 18, 594, 738))
         page.insert_text((590, 752), "3")
         assert not any(f.issue.startswith("trim-overflow-") for f in scan_page(page, 1))
-
-
-def test_geometry_scan_error_is_not_silently_skipped(monkeypatch, tmp_path):
-    def fail_scan(*args, **kwargs):
-        raise ValueError("Unusable geometry result")
-    failed_scanner = SimpleNamespace(scan_pdf=fail_scan)
-    monkeypatch.setitem(sys.modules, "binder.cli.checks.margin_geometry", failed_scanner)
-    with pytest.raises(RuntimeError, match="geometry scan failed"):
-        _pdf_checks.scan_margin_geometry_summary(tmp_path / "book.pdf")

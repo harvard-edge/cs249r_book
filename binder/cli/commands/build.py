@@ -296,32 +296,33 @@ class BuildCommand:
 
         console.print(f"[cyan]🔍 Post-build PDF validation ({format_volume_display_name(volume)})[/cyan]")
 
-        from binder.cli.checks._pdf_checks import default_log_path, format_checklist, scan_build_log, verify_volume_pdf
+        from binder.cli.core.pdf import default_log_path, default_pdf_path
+        from binder.topics.pdf import build_log, verify
 
-        quarto_dir = self.config_manager.book_dir
-        latex_log = default_log_path(quarto_dir, volume)
-        result = verify_volume_pdf(quarto_dir, volume, log_path=latex_log)
+        books = self.config_manager.book_dir
+        pdf_path = default_pdf_path(books, volume)
+        if not pdf_path.is_file():
+            console.print(f"[red]PDF not found: {pdf_path}[/red]")
+            return False
+        latex_log = default_log_path(books, volume)
+        report = verify.examine(pdf_path, latex_log)
         # Quarto stdout contains its own cross-reference warnings, but is not
         # the LuaLaTeX log: treating it as that log hides dropped glyphs and
         # overfull boxes. Check both independent evidence sources.
         if log_path and log_path != latex_log:
-            for issue in scan_build_log(log_path):
-                if issue not in result.issues:
-                    result.issues.append(issue)
-                for check in result.checks:
-                    if check.check_id == issue.code:
-                        check.passed = False
-                        check.skipped = False
-        console.print(format_checklist(result))
+            report.findings += [
+                found for found in build_log.faults(log_path) if found not in report.findings
+            ]
+        verify.examine_geometry(report)
+        verify.examine_table_spacing(report)
+        console.print(verify.checklist(report, format_volume_display_name(volume)), markup=False)
 
         # Rendered geometry detail. Physical trim crossings are release
         # blockers; text-box overflow and margin crowding remain triage rows.
-        # The summary is computed inside verify_volume_pdf, so this reports the
-        # same Binder-native check instead of the older pdfplumber heuristic.
-        geom = getattr(result, "margin_geometry", None)
-        if geom is not None and getattr(geom, "findings", None):
+        geom = report.margins
+        if geom is not None and geom.findings:
             console.print()
-            edge_overflows = list(getattr(geom, "page_edge_overflows", []))
+            edge_overflows = geom.page_edge_overflows
             if edge_overflows:
                 console.print(
                     f"  [bold red]✗ RELEASE BLOCKER: {len(edge_overflows)} rendered "
@@ -360,11 +361,11 @@ class BuildCommand:
                     f"{finding.side} — {finding.detail}[/dim]"
                 )
             console.print(
-                f"    [dim]→ `binder layout overlaps {result.pdf_path}` to localize; "
-                f"`binder layout margins {result.pdf_path}` is the strict gate.[/dim]"
+                f"    [dim]→ `binder layout overlaps {pdf_path}` to localize; "
+                f"`binder layout margins {pdf_path}` is the strict gate.[/dim]"
             )
 
-        if not result.ok:
+        if report.errors:
             console.print()
             console.print(
                 "[red]Build artifact written but PDF validation failed.[/red] "
@@ -374,7 +375,7 @@ class BuildCommand:
             return False
 
         console.print(
-            f"  [green]✓ pdf[/green] [dim]({result.pdf_path.name}: no unresolved refs or render errors in text)[/dim]"
+            f"  [green]✓ pdf[/green] [dim]({pdf_path.name}: no unresolved refs or render errors in text)[/dim]"
         )
         return True
 
@@ -558,10 +559,10 @@ class BuildCommand:
             if format_type == "epub":
                 return self._postflight_epub_validation(skip=skip_validate, output_dir=output_dir)
             if format_type == "pdf" and not skip_validate:
-                from binder.cli.checks._pdf_checks import verify_pdf, format_failure_report
-                issues = verify_pdf(artifact, log_path=getattr(self, "_last_build_log", None))
-                if issues:
-                    console.print(format_failure_report("Chapter PDF", artifact, issues), markup=False)
+                from binder.topics.pdf import verify
+                errors = verify.examine(artifact, getattr(self, "_last_build_log", None)).errors
+                if errors:
+                    console.print(verify.failure_report("Chapter PDF", artifact, errors), markup=False)
                     console.print("[yellow]References to omitted chapters may be unresolved in this isolated build. "
                                   "Use --skip-validate for layout iteration; validate the full volume before release.[/yellow]")
                     return False

@@ -1,12 +1,8 @@
-"""Tests for PDF overfull-box and margin-overflow detection.
+"""Tests for the layout commands on built PDFs.
 
-Covers:
-  * Log-based vertical-overflow gate (Overfull \\vbox) — blocking when severe,
-    because it corresponds to rendered content exceeding page geometry.
-  * The pure margin-overflow geometry used by `binder layout margins`.
-
-The log-based hbox gate and the cross-ref/traceback scans predate this change
-and are exercised indirectly here only where they intersect severity handling.
+Covers the geometry behind `binder layout margins` and `binder layout overlaps`, the source
+lines that layout findings point to, and the choice of a build log. The checks behind
+`check pdf` are tested in `binder/tests/topics/pdf/`.
 """
 
 from pathlib import Path
@@ -14,177 +10,11 @@ import shutil
 
 import pytest
 
-from binder.cli.checks._pdf_checks import (
-    PdfCheckItem,
-    PdfIssue,
-    PdfValidationResult,
-    format_checklist,
-    scan_build_log,
-    scan_pdf_text,
-)
 from binder.cli.commands.layout import LayoutCommand
 from binder.cli.commands.layout import PageReport
 from binder.cli.commands.layout import CollisionFinding
-from binder.cli.checks.margin_geometry import MarginGeometryFinding, MarginGeometrySummary
-from binder.cli.checks.margin_geometry import scan_page as scan_margin_geometry_page
-
-
-# --------------------------------------------------------------------------
-# Log-based vbox gate (A1)
-# --------------------------------------------------------------------------
-
-def _write_log(tmp_path, text):
-    p = tmp_path / "latex-build.log"
-    p.write_text(text, encoding="utf-8")
-    return p
-
-
-def test_vbox_overflow_emitted_as_error(tmp_path):
-    log = _write_log(
-        tmp_path,
-        "Overfull \\vbox (48.5pt too high) has occurred while \\output is active [17]\n"
-        "Overfull \\vbox (22.0pt too high) detected [33]\n"
-        "Overfull \\vbox (5.0pt too high) has occurred while \\output is active [40]\n",
-    )
-    issues = scan_build_log(log)
-    vbox = [i for i in issues if i.code == "overfull-vbox"]
-    assert len(vbox) == 1
-    assert vbox[0].severity == "error"
-    # 48.5 and 22.0 are >= 20pt; 5.0 is excluded.
-    assert vbox[0].count == 2
-    assert "17" in vbox[0].message and "33" in vbox[0].message
-    assert "40" not in vbox[0].message  # sub-threshold page not reported
-
-
-def test_hbox_stays_error_level(tmp_path):
-    log = _write_log(
-        tmp_path,
-        "Overfull \\hbox (35.0pt too wide) in paragraph at lines 100--102\n",
-    )
-    issues = scan_build_log(log)
-    hbox = [i for i in issues if i.code == "overfull-hbox"]
-    assert len(hbox) == 1
-    assert hbox[0].severity == "error"
-
-
-def test_no_vbox_when_all_below_threshold(tmp_path):
-    log = _write_log(
-        tmp_path,
-        "Overfull \\vbox (3.0pt too high) has occurred while \\output is active [9]\n",
-    )
-    assert not [i for i in scan_build_log(tmp_path / "latex-build.log")
-               if i.code == "overfull-vbox"]
-
-
-# --------------------------------------------------------------------------
-# severity → result.ok and checklist rendering
-# --------------------------------------------------------------------------
-
-def _result(issues, checks):
-    return PdfValidationResult(
-        volume="vol2", pdf_path=tmp_pdf(), issues=issues, checks=checks
-    )
-
-
-def tmp_pdf():
-    from pathlib import Path
-    return Path("Machine-Learning-Systems-Vol2.pdf")
-
-
-def test_warning_only_keeps_result_ok():
-    res = _result(
-        issues=[PdfIssue(code="overfull-vbox", message="m", severity="warning")],
-        checks=[PdfCheckItem("overfull-vbox", "No vbox", passed=False, is_warning=True)],
-    )
-    assert res.ok is True
-
-
-def test_error_issue_fails_result_ok():
-    res = _result(
-        issues=[PdfIssue(code="overfull-hbox", message="m", severity="error")],
-        checks=[PdfCheckItem("overfull-hbox", "No hbox", passed=False)],
-    )
-    assert res.ok is False
-
-
-def test_checklist_renders_warning_section():
-    res = _result(
-        issues=[PdfIssue(code="overfull-vbox", message="margin overflow", severity="warning")],
-        checks=[PdfCheckItem("overfull-vbox", "No vbox", passed=False, is_warning=True)],
-    )
-    out = format_checklist(res)
-    assert "Warnings (non-blocking):" in out
-    assert "⚠" in out
-    assert "Issues:" not in out  # no error-level issues
-
-
-def test_pdf_text_scan_flags_bare_crossrefs(monkeypatch, tmp_path):
-    pdf = tmp_path / "artifact.pdf"
-    pdf.write_bytes(b"%PDF placeholder")
-    monkeypatch.setattr(
-        "binder.cli.checks._pdf_checks._pdftotext",
-        lambda _: (
-            "Adversarial training is covered in @sec-robust-ai. "
-            "Decorators like @staticmethod, emails like a@b.com, and "
-            "explanatory @citekey text are not Quarto cross-refs."
-        ),
-    )
-
-    issues = scan_pdf_text(pdf)
-
-    literal = [i for i in issues if i.code == "literal-crossref"]
-    assert len(literal) == 1
-    assert "@sec-robust-ai" in literal[0].message
-    assert not [i for i in issues if i.code == "unresolved-crossref"]
-
-
-def test_pdf_text_scan_flags_question_mark_crossrefs_once(monkeypatch, tmp_path):
-    pdf = tmp_path / "artifact.pdf"
-    pdf.write_bytes(b"%PDF placeholder")
-    monkeypatch.setattr(
-        "binder.cli.checks._pdf_checks._pdftotext",
-        lambda _: "Broken output shows ?@tbl-defense-selection-framework.",
-    )
-
-    issues = scan_pdf_text(pdf)
-
-    assert len([i for i in issues if i.code == "unresolved-crossref"]) == 1
-    assert not [i for i in issues if i.code == "literal-crossref"]
-
-
-def test_pdf_text_scan_flags_layout_offset_leaks(monkeypatch, tmp_path):
-    pdf = tmp_path / "artifact.pdf"
-    pdf.write_bytes(b"%PDF placeholder")
-    monkeypatch.setattr(
-        "binder.cli.checks._pdf_checks._pdftotext",
-        lambda _: "Roofline position10[-25mm] depends on the workload.",
-    )
-
-    issues = scan_pdf_text(pdf)
-
-    leaked_offsets = [i for i in issues if i.code == "layout-offset-leak"]
-    assert len(leaked_offsets) == 1
-    assert "[-25mm]" in leaked_offsets[0].message
-
-
-def test_pdf_text_scan_flags_numeric_appendix_callout_prefix(monkeypatch, tmp_path):
-    pdf = tmp_path / "Machine-Learning-Systems-Vol1.pdf"
-    pdf.write_bytes(b"%PDF placeholder")
-    monkeypatch.setattr(
-        "binder.cli.checks._pdf_checks._pdftotext",
-        lambda _: (
-            "napkin math 16.1: valid final chapter\n"
-            "Systems Perspective 18.1: invalid appendix prefix\n"
-            "napkin math B.1: valid appendix prefix\n"
-        ),
-    )
-
-    issues = scan_pdf_text(pdf)
-
-    appendix_numbers = [i for i in issues if i.code == "appendix-callout-number"]
-    assert len(appendix_numbers) == 1
-    assert appendix_numbers[0].count == 1
-    assert "Systems Perspective 18.1" in appendix_numbers[0].message
+from binder.cli.core.margin_geometry import MarginGeometryFinding, MarginGeometrySummary
+from binder.cli.core.margin_geometry import scan_page as scan_margin_geometry_page
 
 
 # --------------------------------------------------------------------------
@@ -1068,63 +898,9 @@ def test_static_table_warnings_flag_dense_tables_not_simple_defaults():
     assert "simple-table-has-colwidths-review-necessity" in simple
 
 
-# --------------------------------------------------------------------------
-# Missing-glyph gate (added 2026-09-02)
-# --------------------------------------------------------------------------
-
-def test_missing_glyph_detected_and_grouped(tmp_path):
-    log = _write_log(
-        tmp_path,
-        "Missing character: There is no × (U+00D7) in font lmroman10-regular!\n"
-        "Missing character: There is no × (U+00D7) in font lmroman10-regular!\n"
-        "Missing character: There is no ≤ (U+2264) in font [LibertinusSerif-Regular]!\n",
-    )
-    glyphs = [i for i in scan_build_log(log) if i.code == "missing-glyph"]
-    assert len(glyphs) == 1
-    # 3 dropped characters across 2 distinct glyph/font pairs.
-    assert glyphs[0].count == 3
-    assert "2 glyph/font pair(s)" in glyphs[0].message
-    # Font name is reported with the surrounding brackets stripped.
-    assert "LibertinusSerif-Regular" in glyphs[0].message
-    assert "[LibertinusSerif-Regular]" not in glyphs[0].message
-
-
-def test_missing_glyph_is_blocking():
-    """Unlike overfull boxes there is no tolerable amount: severity is error."""
-    issue = PdfIssue(code="missing-glyph", message="x", count=1)
-    assert issue.severity == "error"
-    result = PdfValidationResult(volume="vol1", pdf_path=Path("x.pdf"), issues=[issue])
-    assert not result.ok
-
-
-def test_missing_glyph_handles_byte_escape_form(tmp_path):
-    """LuaTeX also emits ^^xx byte escapes rather than a printable character."""
-    log = _write_log(
-        tmp_path,
-        "Missing character: There is no ^^e2 in font [TeXGyreHeros-Regular]!\n",
-    )
-    glyphs = [i for i in scan_build_log(log) if i.code == "missing-glyph"]
-    assert len(glyphs) == 1
-    assert glyphs[0].count == 1
-    assert "^^e2" in glyphs[0].message
-
-
-def test_no_missing_glyph_issue_on_clean_log(tmp_path):
-    log = _write_log(
-        tmp_path,
-        "Overfull \\hbox (35.0pt too wide) in paragraph at lines 100--102\n"
-        "This line mentions Missing character handling but is not a warning.\n",
-    )
-    assert not [i for i in scan_build_log(log) if i.code == "missing-glyph"]
-
-
-def test_missing_glyph_skipped_when_no_log():
-    assert scan_build_log(None) == []
-
-
 def test_default_log_path_discovers_sibling_log(tmp_path):
     """With latex-clean: false the .log sits beside the .tex in the quarto dir."""
-    from binder.cli.checks._pdf_checks import default_log_path
+    from binder.cli.core.pdf import default_log_path
 
     assert default_log_path(tmp_path, "vol1") is None  # nothing built yet
     (tmp_path / "Machine-Learning-Systems-Vol1.log").write_text("ok", encoding="utf-8")
@@ -1137,7 +913,7 @@ def test_default_log_path_discovers_sibling_log(tmp_path):
 def test_default_log_path_discovers_preserved_volume_log_and_rejects_stale(tmp_path):
     import os
 
-    from binder.cli.checks._pdf_checks import default_log_path, default_pdf_path
+    from binder.cli.core.pdf import default_log_path, default_pdf_path
 
     pdf = default_pdf_path(tmp_path, "vol2")
     pdf.parent.mkdir(parents=True)
@@ -1150,34 +926,6 @@ def test_default_log_path_discovers_preserved_volume_log_and_rejects_stale(tmp_p
     assert default_log_path(tmp_path, "vol1") is None
     os.utime(log, (1_699_996_400, 1_699_996_400))
     assert default_log_path(tmp_path, "vol2") is None
-
-
-def test_volume_verification_uses_preserved_log_without_explicit_argument(tmp_path, monkeypatch):
-    import fitz
-
-    from binder.cli.checks._pdf_checks import default_pdf_path, verify_volume_pdf
-
-    pdf = default_pdf_path(tmp_path, "vol2")
-    pdf.parent.mkdir(parents=True)
-    with fitz.open() as document:
-        document.new_page().insert_text((72, 72), "PDF verification fixture")
-        document.save(pdf)
-    (pdf.parent / "latex-build.log").write_text(
-        "Missing character: There is no 𝛷 (U+1D6F7) in font [TeXGyrePagellaX-Bold.otf]!\n"
-    )
-    result = verify_volume_pdf(tmp_path, "vol2")
-    assert not result.ok
-    glyph_check = next(check for check in result.checks if check.check_id == "missing-glyph")
-    assert not glyph_check.skipped and not glyph_check.passed
-    assert any(issue.code == "missing-glyph" for issue in result.issues)
-
-    # Missing text-extraction tooling must fail independently without hiding
-    # the diagnostic already present in the authoritative LaTeX log.
-    monkeypatch.setattr("binder.cli.checks._pdf_checks.shutil.which", lambda name: None)
-    result = verify_volume_pdf(tmp_path, "vol2")
-    assert not result.ok
-    assert any(issue.code == "pdftotext-missing" for issue in result.issues)
-    assert any(issue.code == "missing-glyph" for issue in result.issues)
 
 
 @pytest.mark.skipif(not shutil.which("quarto"), reason="Quarto CLI is required")
@@ -1213,7 +961,7 @@ def test_build_postflight_does_not_substitute_console_output_for_latex_log(tmp_p
 
     import fitz
 
-    from binder.cli.checks._pdf_checks import default_pdf_path
+    from binder.cli.core.pdf import default_pdf_path
     from binder.cli.commands.build import BuildCommand
 
     pdf = default_pdf_path(tmp_path, "vol2")
@@ -1280,42 +1028,10 @@ def test_unnumbered_chapter_preserves_objects_and_numbered_chapter_resets_them(t
     assert r"\newlabel{tbl-new}{{2.1}" in aux
 
 
-def test_missing_glyph_survives_wrapped_log_lines(tmp_path):
-    """A wrap that hides 'in font' must not turn a defect into a silent pass."""
-    log = _write_log(
-        tmp_path,
-        # Wrapped mid-codepoint: the regex cannot attribute either warning, but
-        # the marker count still holds, so the gate must still fire.
-        "Missing character: There is no ≤ (U+22\n"
-        "64) in font [LibertinusSerif-Regular]!\n"
-        "Missing character: There is no × (U+00\n"
-        "D7) in font lmroman10-regular!\n",
-    )
-    glyphs = [i for i in scan_build_log(log) if i.code == "missing-glyph"]
-    assert len(glyphs) == 1
-    assert glyphs[0].count == 2
-    assert "detail unavailable" in glyphs[0].message
-    assert "wrapped" in glyphs[0].message
-
-
-def test_missing_glyph_reports_partial_attribution(tmp_path):
-    """One intact warning plus one wrapped: count is 2, detail covers the intact one."""
-    log = _write_log(
-        tmp_path,
-        "Missing character: There is no × (U+00D7) in font lmroman10-regular!\n"
-        "Missing character: There is no ≤ (U+22\n"
-        "64) in font [LibertinusSerif-Regular]!\n",
-    )
-    glyphs = [i for i in scan_build_log(log) if i.code == "missing-glyph"]
-    assert glyphs[0].count == 2
-    assert "lmroman10-regular" in glyphs[0].message
-    assert "1 further warning(s) too wrapped to attribute" in glyphs[0].message
-
-
 def test_stale_log_is_not_auto_discovered(tmp_path):
     """A log older than the PDF describes a different render; do not trust it."""
     import os
-    from binder.cli.checks._pdf_checks import default_log_path, default_pdf_path
+    from binder.cli.core.pdf import default_log_path, default_pdf_path
 
     log = tmp_path / "Machine-Learning-Systems-Vol1.log"
     log.write_text("ok", encoding="utf-8")
@@ -1336,7 +1052,7 @@ def test_stale_log_is_not_auto_discovered(tmp_path):
 
 def test_log_discovered_when_pdf_absent(tmp_path):
     """No PDF to compare against: fall back to using the log rather than skipping."""
-    from binder.cli.checks._pdf_checks import default_log_path
+    from binder.cli.core.pdf import default_log_path
 
     log = tmp_path / "Machine-Learning-Systems-Vol1.log"
     log.write_text("ok", encoding="utf-8")

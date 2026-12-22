@@ -708,9 +708,10 @@ class LayoutCommand:
 
     def _purpose(self, pdf_path: Path, volume: str, *, chapter: Optional[str] = None) -> bool:
         """Gate: no chapter's Purpose section may overflow past its opener page."""
-        from binder.cli.checks._pdf_checks import scan_purpose_overflow
+        from binder.topics.pdf import purpose_overflow
 
-        issues = scan_purpose_overflow(pdf_path, volume, self._repo_root(), chapter=chapter)
+        issues = list(purpose_overflow.faults(
+            pdf_path, volume, chapter=chapter, books=self._repo_root() / "books"))
         if issues:
             for issue in issues:
                 console.print(f"[red]{issue.code}:[/red] {issue.message}")
@@ -1567,7 +1568,7 @@ class LayoutCommand:
             console.print(f"[red]PDF not found:[/red] {pdf_path}")
             return None
         try:
-            from binder.cli.checks.margin_geometry import scan_pdf
+            from binder.cli.core.margin_geometry import scan_pdf
         except ImportError:
             console.print(
                 "[red]PyMuPDF not installed.[/red] "

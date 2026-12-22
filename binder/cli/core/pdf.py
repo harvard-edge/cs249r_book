@@ -1,8 +1,8 @@
 """Shared PDF path resolution and outline/chapter-map helpers for Binder core.
 
 Owns volume-to-PDF filename resolution, build-log discovery with staleness
-checks, and PDF bookmark/page-label parsing so ``checks/_pdf_checks.py`` and
-``commands/layout.py`` form an acyclic dependency graph.
+checks, and PDF bookmark/page-label parsing for ``binder/topics/pdf`` and
+``commands/layout.py``.
 """
 
 from __future__ import annotations

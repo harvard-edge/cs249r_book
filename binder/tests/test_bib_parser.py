@@ -218,7 +218,7 @@ def test_standalone_cli_and_canonical_imports(tmp_path: Path):
         "binder.cli.checks.bib_lint",
         "binder.topics.registry",
         "binder.cli.layout.table_audit",
-        "binder.cli.checks._pdf_checks",
+        "binder.topics.pdf.verify",
         "binder.cli.core.cell_runner",
         "binder.cli.commands.info",
     )

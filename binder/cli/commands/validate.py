@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 import time
 from dataclasses import dataclass
@@ -44,6 +43,8 @@ from binder.cli.commands._validation_targets import (
     expand_qmd_roots,
     is_chapter_qmd,
 )
+from binder.cli.core.discovery import discover_volumes
+from binder.cli.core.pdf import default_pdf_path
 from binder.cli.core.validation_types import (
     ASSIGN_PATTERN as ASSIGN_PATTERN,
     CANONICAL_INLINE_SUFFIXES as CANONICAL_INLINE_SUFFIXES,
@@ -71,6 +72,7 @@ from binder.topics.bib import verify
 from binder.topics.code import inline, lego_prose_literals
 from binder.topics.concepts import maps
 from binder.topics.math import attr_leaks
+from binder.topics.pdf import verify as pdf_verify
 from binder.topics.refs import cross_refs, duplicates, labels, orphans
 from binder.topics.registry import checks_in_group
 
@@ -269,32 +271,7 @@ class ValidateCommand:
             # slow (~30s per volume). CI-only.
             Scope("epubcheck", "_run_epubcheck", default=False),
         ],
-        "pdf": [
-            Scope("compression-contract", "_run_pdf_compression_contract", default=False,
-                  note="lossless compression preserves rendered pages and document navigation; requires PyMuPDF and pytest"),
-            # Scans the built _build/pdf-volN/ artifact. Volumes come from
-            # --volN (or the --path volume); with neither, vol1 and vol2.
-            Scope("verify", "_run_pdf_verify"),
-            # Narrow rendered-PDF counter regression gate. Useful after
-            # chapter-only builds, where full cross-reference verification can
-            # be noisy because other chapters are intentionally absent.
-            Scope("numbering", "_run_pdf_numbering"),
-            # Narrow rendered-layout gate for table/prose crowding. Useful
-            # after chapter-only builds where `verify` can be noisy.
-            Scope("table-spacing", "_run_pdf_table_spacing"),
-            Scope("purpose-overflow", "_run_pdf_purpose_overflow", default=False,
-                  note="chapter Purpose must fit on its opener page in rendered PDF"),
-            # Added 2026-05-26: scan PDF text for "UserWarning" strings that
-            # may indicate a Python warning leaked into the rendered output.
-            # Default=False — post-build audit, not a pre-commit gate.
-            Scope("pdf-warnings", "_run_pdf_warnings", default=False),
-            # Added 2026-10-01: figure text measured in the PRINTED PDF. The palette
-            # rules' "8 px" SVG floor prints at 3-5 pt once a 680-1060 px canvas is
-            # scaled to the text block; most vol2-4 SVGs and many matplotlib figures
-            # print below 6 pt. Default=False until the figures are resized.
-            Scope("figure-font-floor", "_run_pdf_figure_font_floor", default=False,
-                  note="text on figure pages printing below 6 pt (excludes math fonts)"),
-        ],
+        "pdf": _topic_scopes("pdf"),
         "registry": _topic_scopes("registry"),
         "sources": _topic_scopes("sources"),
         "references": [
@@ -657,11 +634,6 @@ class ValidateCommand:
                 ))
             elif method_name == "_run_epub_hygiene":
                 results.append(method(root, fix=getattr(ns, 'fix', False)))
-            elif group == "pdf":
-                flags = {flag: getattr(ns, flag, False) for flag in VOLUME_FLAGS}
-                if method_name == "_run_pdf_verify":
-                    flags["log_path"] = getattr(ns, "pdf_log", None)
-                results.append(method(root, **flags))
             else:
                 results.append(method(root))
             for result in results[first_new:]:
@@ -684,6 +656,8 @@ class ValidateCommand:
             return lego_prose_literals.STRICT
         if check is verify.CHECK and is_set("offline"):
             return verify.OFFLINE
+        if check is pdf_verify.CHECK and is_set("pdf_log"):
+            return pdf_verify.with_log(Path(ns.pdf_log))
         if check in (duplicates.CHECK, orphans.CHECK):
             kinds = [k for k in labels.KINDS.values() if is_set(f"{k.lower()}s")]
             if is_set("all_types"):
@@ -724,7 +698,9 @@ class ValidateCommand:
             read_text = self._read_text
 
             def display_path(path: Path) -> str:
-                return self._pdf_rel(path, repo_root)
+                return self._built_path(path, repo_root)
+        elif check.suffix == ".pdf":
+            return self._run_pdf_check(check, root, ns)
         else:
             targets = self._target_files if self._target_files is not None else [root]
             files = [f for target in targets for f in self._files_with_suffix(target, check.suffix)]
@@ -735,6 +711,54 @@ class ValidateCommand:
             display_path=display_path,
             use_baseline=self.use_captions_baseline,
         )
+
+    def _run_pdf_check(
+        self, check: Check, root: Path, ns: argparse.Namespace
+    ) -> ValidationRunResult:
+        """Run a check on built PDFs: the one named by *root*, or one for each chosen volume."""
+        books = self.config_manager.book_dir
+        repo_root = self.config_manager.root_dir
+        if root.suffix == ".pdf":
+            built = {root: ""}
+        else:
+            volumes = self._pdf_volumes(root, ns)
+            built = {default_pdf_path(books, volume): f" --{volume}" for volume in volumes}
+        result = run_check(
+            check,
+            [pdf for pdf in built if pdf.is_file()],
+            read_text=self._read_text,
+            display_path=lambda path: self._built_path(path, repo_root),
+        )
+        for pdf, flag in built.items():
+            if not pdf.is_file():
+                path = self._built_path(pdf, repo_root)
+                result.issues.append(ValidationIssue(
+                    file=path,
+                    line=0,
+                    code="missing-pdf",
+                    message=f"PDF not found: {path}; nothing was checked.",
+                    severity="error",
+                    suggestion="This scope reads the rendered PDF; build it first: "
+                               f"./binder/binder build pdf{flag}",
+                ))
+        return result
+
+    def _pdf_volumes(self, root: Path, ns: argparse.Namespace) -> List[str]:
+        """Return the volumes whose PDFs to check: by flag, by path, or else I and II."""
+        chosen = [flag for flag in VOLUME_FLAGS if getattr(ns, flag, False)]
+        if chosen:
+            return chosen
+        if root.name in discover_volumes(self.config_manager.book_dir):
+            return [root.name]
+        return ["vol1", "vol2"]
+
+    @staticmethod
+    def _built_path(path: Path, repo_root: Path) -> str:
+        """Display path of a built file, relative to the repo when possible."""
+        try:
+            return str(path.relative_to(repo_root))
+        except ValueError:
+            return str(path)
 
     def _print_check_help(self) -> None:
         """Print a nicely formatted help for the check command."""
@@ -1092,16 +1116,6 @@ class ValidateCommand:
         issues = self._issues_from_records(volume_entrypoints.run_contract(repo_root))
         return self._result("volume-entrypoints", "Canonical volume entry points and relative includes",
                             len(volume_entrypoints.TEST_FILES), issues, start)
-
-    def _run_pdf_compression_contract(self, root: Path, **flags: bool) -> ValidationRunResult:
-        """Exercise the compressor through Binder's canonical check surface."""
-        start = time.time()
-        from binder.cli.checks import pdf_compression
-
-        repo_root = Path(__file__).resolve().parents[3]
-        issues = self._issues_from_records(pdf_compression.run_contract(repo_root))
-        return self._result("pdf-compression-contract", "Lossless PDF preservation regression contract",
-                            len(pdf_compression.TEST_FILES), issues, start)
 
     def _run_binder_canonical(self, root: Path) -> ValidationRunResult:
         """Assert book-content pre-commit hooks dispatch through ./binder/binder."""
@@ -1528,273 +1542,6 @@ class ValidateCommand:
             elapsed_ms=int((time.time() - t0) * 1000),
         )
 
-    # ------------------------------------------------------------------
-    # PDF: built-artifact verification (pdftotext cross-ref scan)
-    # ------------------------------------------------------------------
-
-    def _resolve_pdf_volumes(
-        self,
-        root: Path,
-        quarto_dir: Path,
-        vol1: bool = False,
-        vol2: bool = False,
-        vol3: bool = False,
-        vol4: bool = False,
-    ) -> List[str]:
-        """Resolve the target volumes to verify for PDF artifact checks.
-
-        Preserves all explicitly requested volume flags. If no explicit flags were
-        provided, checks whether `root` points directly to a single volume directory,
-        defaulting to ["vol1", "vol2"] when running at whole-repository scope.
-
-        Args:
-            root: Root path provided to validation runner.
-            quarto_dir: Books/Quarto directory path.
-            vol1: True if Volume I explicitly requested.
-            vol2: True if Volume II explicitly requested.
-            vol3: True if Volume III explicitly requested.
-            vol4: True if Volume IV explicitly requested.
-
-        Returns:
-            List of volume identifier strings to check.
-        """
-        volumes: List[str] = []
-        if vol1:
-            volumes.append("vol1")
-        if vol2:
-            volumes.append("vol2")
-        if vol3:
-            volumes.append("vol3")
-        if vol4:
-            volumes.append("vol4")
-        if volumes:
-            return volumes
-        from binder.cli.core.discovery import discover_volumes
-        all_vols = discover_volumes(quarto_dir)
-        if root and root.name in all_vols:
-            return [root.name]
-        return ["vol1", "vol2"]
-
-    def _pdf_targets(self, root: Path, flags: Dict[str, bool]) -> Tuple[Path, Path, List[str]]:
-        """Return ``(repo_root, quarto_dir, volumes)`` for a built-PDF scope."""
-        repo_root = Path(__file__).resolve().parents[3]
-        quarto_dir = repo_root / "books"
-        return repo_root, quarto_dir, self._resolve_pdf_volumes(root, quarto_dir, **flags)
-
-    @staticmethod
-    def _pdf_rel(pdf_path: Path, repo_root: Path) -> str:
-        """Display path of a built PDF, relative to the repo when possible."""
-        try:
-            return str(pdf_path.relative_to(repo_root))
-        except ValueError:
-            return str(pdf_path)
-
-    def _pdf_issue(self, issue: Any, pdf_path: Path, vol: str, repo_root: Path) -> ValidationIssue:
-        """Convert a ``_pdf_checks.PdfIssue`` into a ValidationIssue with a next step."""
-        suggestion = {
-            "missing-pdf": f"This scope reads the rendered PDF; build it first: ./binder/binder build pdf --{vol}",
-            "pdftotext-missing": "Install poppler (brew install poppler), then rerun.",
-        }.get(issue.code, "")
-        return ValidationIssue(
-            file=self._pdf_rel(pdf_path, repo_root),
-            line=0,
-            code=issue.code,
-            message=issue.message,
-            severity=issue.severity,
-            context=f"count={issue.count}" if issue.count > 1 else "",
-            suggestion=suggestion,
-        )
-
-    def _missing_pdf(self, pdf_path: Path, vol: str, repo_root: Path) -> ValidationIssue:
-        """Issue for a PDF scope whose input artifact has not been built."""
-        from binder.cli.checks._pdf_checks import PdfIssue
-
-        return self._pdf_issue(
-            PdfIssue(code="missing-pdf",
-                     message=f"PDF not found: {self._pdf_rel(pdf_path, repo_root)}; nothing was checked."),
-            pdf_path, vol, repo_root)
-
-    @staticmethod
-    def _missing_tool(code: str, tool: str, install: str) -> ValidationIssue:
-        """Issue for a scope that cannot run because a tool or package is missing."""
-        return ValidationIssue(
-            file="(environment)",
-            line=0,
-            code=code,
-            message=f"{tool} is not available, so this scope could not run.",
-            severity="error",
-            suggestion=install,
-        )
-
-    def _run_pdf_verify(
-        self,
-        root: Path,
-        *,
-        log_path: Optional[str] = None,
-        **flags: bool,
-    ) -> ValidationRunResult:
-        """pdf --scope verify: verify built volume PDFs and report failures as issues.
-
-        Volumes come from the volume flags or the scanned root. Each PDF is checked with
-        ``log_path`` or the log left by the build. A failing volume reports every issue
-        plus any failed checklist row that has no issue of its own; its last issue carries
-        the formatted checklist as context.
-        """
-        from binder.cli.checks._pdf_checks import format_checklist, default_log_path, verify_volume_pdf
-
-        t0 = time.time()
-        repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
-        # An explicit --log wins; otherwise fall back to the log the build left
-        # beside the .tex, so log-based gates run without extra ceremony.
-        log = Path(log_path) if log_path else None
-
-        issues: List[ValidationIssue] = []
-        for vol in volumes:
-            result = verify_volume_pdf(quarto_dir, vol, log_path=log or default_log_path(quarto_dir, vol))
-            if result.ok:
-                continue
-            vol_issues = [self._pdf_issue(i, result.pdf_path, vol, repo_root) for i in result.issues]
-            reported = {i.code for i in result.issues}
-            for row in result.checks:
-                # The artifact row is covered by the missing-pdf issue.
-                if row.passed or row.skipped or row.is_warning or row.check_id in reported \
-                        or row.check_id == "artifact":
-                    continue
-                vol_issues.append(ValidationIssue(
-                    file=self._pdf_rel(result.pdf_path, repo_root),
-                    line=0,
-                    code=row.check_id,
-                    message=f"Failed: {row.label}",
-                    severity="error",
-                    suggestion="Run ./binder/binder layout overlaps to locate the pages.",
-                ))
-            if vol_issues:
-                vol_issues[-1].context = format_checklist(result)[:300]
-            issues.extend(vol_issues)
-
-        return self._result("pdf-verify", f"Built PDF verification ({', '.join(volumes)})",
-                            len(volumes), issues, t0)
-
-    def _run_pdf_numbering(self, root: Path, **flags: bool) -> ValidationRunResult:
-        """pdf --scope numbering: scan built volume PDFs for object-numbering regressions."""
-        from binder.cli.checks._pdf_checks import default_pdf_path, scan_pdf_numbering
-
-        t0 = time.time()
-        repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
-        issues: List[ValidationIssue] = []
-        for vol in volumes:
-            pdf_path = default_pdf_path(quarto_dir, vol)
-            issues.extend(self._pdf_issue(i, pdf_path, vol, repo_root) for i in scan_pdf_numbering(pdf_path))
-
-        return self._result(
-            "pdf-numbering", f"Built PDF object-numbering regression scan ({', '.join(volumes)})",
-            len(volumes), issues, t0)
-
-    def _run_pdf_figure_font_floor(self, root: Path, *, floor_pt: float = 6.0,
-                                   **flags: bool) -> ValidationRunResult:
-        """pdf --scope figure-font-floor: printed point size of figure text.
-
-        For every page carrying a numbered figure caption, collects text spans
-        below ``floor_pt`` whose font is not a math font (math sub/superscripts
-        are legitimately small) and that sit above the caption line. One issue
-        per figure page, with the smallest size seen.
-        """
-        from binder.cli.checks._pdf_checks import default_pdf_path
-
-        t0 = time.time()
-        repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
-        try:
-            import fitz  # PyMuPDF
-        except ImportError:
-            return self._result(
-                "pdf-figure-font-floor", "Printed figure text size", 0,
-                [self._missing_tool("pymupdf_missing", "PyMuPDF (import fitz)",
-                                    "pip install pymupdf into the venv that runs binder")], t0)
-        issues: List[ValidationIssue] = []
-        checked = 0
-        math_font = re.compile(r"math|cmsy|cmmi|cmex|msam|msbm|stix", re.I)
-        for vol in volumes:
-            pdf_path = default_pdf_path(quarto_dir, vol)
-            if not pdf_path.exists():
-                issues.append(self._missing_pdf(pdf_path, vol, repo_root))
-                continue
-            checked += 1
-            doc = fitz.open(str(pdf_path))
-            for pno in range(len(doc)):
-                page = doc[pno]
-                text = page.get_text("text")
-                caps = re.findall(r"Figure (\d+\.\d+|[A-Z]\.\d+):", text)
-                if not caps:
-                    continue
-                small = []
-                for block in page.get_text("dict")["blocks"]:
-                    for line in block.get("lines", []):
-                        for span in line.get("spans", []):
-                            if span["text"].strip() and span["size"] < floor_pt and not math_font.search(span["font"]):
-                                small.append(span["size"])
-                if len(small) >= 3:
-                    issues.append(ValidationIssue(
-                        file=self._pdf_rel(pdf_path, repo_root), line=pno + 1,
-                        code="figure-font-floor", severity="warning",
-                        message=f"Figure {', '.join(sorted(set(caps)))}: {len(small)} text spans print below {floor_pt:g} pt (smallest {min(small):.1f} pt)",
-                        suggestion="Enlarge the figure's text or shrink its canvas so text prints at "
-                                   f"{floor_pt:g} pt or more (line = PDF page).",
-                    ))
-        return self._result("pdf-figure-font-floor",
-                            f"Printed figure text size ({', '.join(volumes)})", checked, issues, t0)
-
-    def _run_pdf_table_spacing(self, root: Path, **flags: bool) -> ValidationRunResult:
-        """pdf --scope table-spacing: find table rules jammed against following text.
-
-        Scans each selected volume's built PDF and keeps the severity set by the scanner.
-        """
-        import importlib.util
-
-        from binder.cli.checks._pdf_checks import default_pdf_path, scan_table_prose_spacing
-
-        t0 = time.time()
-        repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
-        if importlib.util.find_spec("pdfplumber") is None:
-            return self._result(
-                "pdf-table-spacing", "Rendered PDF table/prose spacing scan", 0,
-                [self._missing_tool("pdfplumber_missing", "pdfplumber",
-                                    "pip install pdfplumber into the venv that runs binder")], t0)
-        issues: List[ValidationIssue] = []
-        checked = 0
-        for vol in volumes:
-            pdf_path = default_pdf_path(quarto_dir, vol)
-            if not pdf_path.is_file():
-                issues.append(self._missing_pdf(pdf_path, vol, repo_root))
-                continue
-            checked += 1
-            issues.extend(self._pdf_issue(i, pdf_path, vol, repo_root)
-                          for i in scan_table_prose_spacing(pdf_path))
-
-        return self._result(
-            "pdf-table-spacing", f"Rendered PDF table/prose spacing scan ({', '.join(volumes)})",
-            checked, issues, t0)
-
-    def _run_pdf_purpose_overflow(self, root: Path, **flags: bool) -> ValidationRunResult:
-        """Check that chapter Purpose sections fit on their opener page in the built PDF."""
-        from binder.cli.checks._pdf_checks import default_pdf_path, scan_purpose_overflow
-
-        t0 = time.time()
-        repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
-        issues: List[ValidationIssue] = []
-        checked = 0
-        for vol in volumes:
-            pdf_path = default_pdf_path(quarto_dir, vol)
-            if not pdf_path.is_file():
-                issues.append(self._missing_pdf(pdf_path, vol, repo_root))
-                continue
-            checked += 1
-            issues.extend(self._pdf_issue(i, pdf_path, vol, repo_root)
-                          for i in scan_purpose_overflow(pdf_path, vol, repo_root))
-
-        return self._result(
-            "purpose-overflow", f"Chapter Purpose opener page fit in PDF ({', '.join(volumes)})",
-            checked, issues, t0)
-
     def _run_check_references(self, root: Path, ns: Optional[argparse.Namespace] = None) -> ValidationRunResult:
         """Validate .bib references against academic DBs (native implementation)."""
         repo_root = self.config_manager.root_dir
@@ -2107,60 +1854,9 @@ class ValidateCommand:
             elapsed_ms=int((time.time() - t0) * 1000),
         )
 
-    # ------------------------------------------------------------------
-    # Check 3: PDF UserWarning check  (pdf group, default=False)
-    # ------------------------------------------------------------------
-    #
-    # Post-build: scan extracted PDF text for "UserWarning" strings that
-    # may indicate a Python warning leaked into the rendered output.
-
-    def _run_pdf_warnings(self, root: Path, **flags: bool) -> ValidationRunResult:
-        """pdf --scope pdf-warnings: scan built PDF text for leaked Python ``UserWarning`` lines."""
-        import shutil
-
-        from binder.cli.checks._pdf_checks import _pdftotext, default_pdf_path
-
-        t0 = time.time()
-        repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
-        if shutil.which("pdftotext") is None:
-            return self._result(
-                "pdf-warnings", "PDF UserWarning scan", 0,
-                [self._missing_tool("pdftotext_missing", "pdftotext",
-                                    "Install poppler (brew install poppler), then rerun.")], t0)
-
-        issues: List[ValidationIssue] = []
-        checked = 0
-        for vol in volumes:
-            pdf_path = default_pdf_path(quarto_dir, vol)
-            if not pdf_path.is_file():
-                issues.append(self._missing_pdf(pdf_path, vol, repo_root))
-                continue
-            try:
-                body = _pdftotext(pdf_path)
-            except RuntimeError as exc:
-                issues.append(self._checker_error(self._pdf_rel(pdf_path, repo_root), 0,
-                                                  "pdf-warnings", exc))
-                continue
-            checked += 1
-            for line_num, line in enumerate(body.splitlines(), 1):
-                if "UserWarning" in line:
-                    issues.append(ValidationIssue(
-                        file=self._pdf_rel(pdf_path, repo_root),
-                        line=line_num,
-                        code="pdf_userwarning",
-                        message=f"UserWarning text found in {vol} PDF output (line = pdftotext line)",
-                        severity="warning",
-                        context=line.strip()[:200],
-                        suggestion="Find the LEGO cell that emits the warning and fix or silence it at "
-                                   "the source; ./binder/binder check code --scope exec runs the cells.",
-                    ))
-
-        return self._result("pdf-warnings", f"PDF UserWarning scan ({', '.join(volumes)})",
-                            checked, issues, t0)
-
     def _missing_html_audit(self, html_root: Path, repo_root: Path) -> ValidationIssue:
         """Issue for a rendered-HTML scope whose cached html-audit build is absent."""
-        rel = self._pdf_rel(html_root, repo_root)
+        rel = self._built_path(html_root, repo_root)
         return ValidationIssue(
             file=rel,
             line=0,

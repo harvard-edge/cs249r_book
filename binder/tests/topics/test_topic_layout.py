@@ -10,6 +10,7 @@ from binder.topics.registry import CHECKS, TOPICS
 ROOT = Path(__file__).resolve().parents[3] / "binder" / "topics"
 FILES = sorted(ROOT.rglob("*.py"))
 WRITERS = {"write_text", "write_bytes", "open", "unlink", "rename"}
+READERS = {"Image.open", "pymupdf.open", "pdfplumber.open"}  # these only read
 
 
 def _imports(tree):
@@ -28,7 +29,7 @@ def test_topic_files_never_write_and_import_only_what_they_may(path):
     called = {
         getattr(node.func, "attr", getattr(node.func, "id", ""))
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and ast.unparse(node.func) != "Image.open"  # only reads
+        if isinstance(node, ast.Call) and ast.unparse(node.func) not in READERS
     }
     assert not called & WRITERS, "topics return findings or text; the CLI writes files"
 

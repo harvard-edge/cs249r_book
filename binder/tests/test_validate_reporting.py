@@ -3,8 +3,11 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pymupdf
+
 from binder.cli.commands.validate import ValidateCommand, ValidationRunResult
 from binder.topics.code import python_syntax, rendered_python_leak
+from binder.topics.pdf import numbering as pdf_numbering
 
 
 def _command(book_dir: Path) -> ValidateCommand:
@@ -57,17 +60,39 @@ def test_checker_error_names_the_scope_and_a_rerun_command():
     assert "--scope content" in issue.suggestion
 
 
-def test_missing_pdf_is_reported_not_passed(tmp_path, monkeypatch):
-    command = _command(tmp_path)
-    monkeypatch.setattr(
-        command, "_pdf_targets", lambda root, flags: (tmp_path, tmp_path / "books", ["vol1"])
+def test_missing_pdf_is_reported_not_passed(tmp_path):
+    result = _command(tmp_path)._run_topic_check(
+        pdf_numbering.CHECK, tmp_path / "books", SimpleNamespace(vol3=True, vol4=True)
     )
 
-    result = command._run_pdf_purpose_overflow(tmp_path, vol1=True)
-
     assert not result.passed
-    assert result.issues[0].code == "missing-pdf"
-    assert "build pdf --vol1" in result.issues[0].suggestion
+    assert [issue.code for issue in result.issues] == ["missing-pdf"] * 2
+    assert "build pdf --vol3" in result.issues[0].suggestion
+
+
+def test_pdf_volumes_come_from_flags_then_the_path_then_the_default(tmp_path):
+    for volume in ("vol1", "vol2", "vol3"):
+        (tmp_path / "books" / volume).mkdir(parents=True)
+    command = _command(tmp_path)
+    command.config_manager.book_dir = tmp_path / "books"
+
+    def volumes(root, **flags):
+        return command._pdf_volumes(tmp_path / "books" / root, SimpleNamespace(**flags))
+
+    assert volumes("vol3", vol1=True, vol2=True) == ["vol1", "vol2"]
+    assert volumes("vol3") == ["vol3"]
+    assert volumes("") == ["vol1", "vol2"]
+
+
+def test_a_check_reads_the_pdf_named_by_path(tmp_path):
+    pdf = tmp_path / "01_boundary.pdf"
+    with pymupdf.open() as document:
+        document.new_page().insert_text((72, 72), "Table 8.2.1")
+        document.save(pdf)
+
+    result = _command(tmp_path)._run_topic_check(pdf_numbering.CHECK, pdf, SimpleNamespace())
+
+    assert [issue.code for issue in result.issues] == ["malformed-object-number"]
 
 
 def test_catalog_fills_missing_suggestions():

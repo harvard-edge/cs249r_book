@@ -17,7 +17,6 @@ from binder.cli.checks.binder_boundary import (
     REPO2DOCKER_CONFLICT_FILES,
     run_boundary,
 )
-from binder.cli.checks._pdf_checks import scan_build_log
 from binder.cli.commands.validate import ValidateCommand
 from binder.cli.core.project_config import (
     PROJECT_CONFIG_REL_PATH,
@@ -430,23 +429,3 @@ def test_validate_command_cli_boundary_scope_end_to_end(tmp_path: Path, capsys) 
     assert any(
         i["code"] == "BINDER-BOUND-003" for i in payload_bad["runs"][0]["issues"]
     )
-
-
-def test_pdf_scan_build_log_maps_vol3_and_vol4_chapters(tmp_path: Path) -> None:
-    log_path = tmp_path / "latex-build.log"
-    tex_path = tmp_path / "Machine-Learning-Systems-Vol3.tex"
-    tex_path.write_text(
-        "\\includegraphics{vol3/06_long_term_memory/images/png/cover_memory.png}\n"
-        "line 2\n"
-        "line 3\n",
-        encoding="utf-8",
-    )
-    log_path.write_text(
-        "Overfull \\hbox (42.5pt too wide) in paragraph at lines 2--3\n",
-        encoding="utf-8",
-    )
-
-    issues = scan_build_log(log_path)
-    overfull = [i for i in issues if i.code == "overfull-hbox"]
-    assert len(overfull) == 1
-    assert "06_long_term_memory" in overfull[0].message

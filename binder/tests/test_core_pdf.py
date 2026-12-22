@@ -1,8 +1,7 @@
-"""Unit tests for ``binder.cli.core.pdf`` and the acyclic _pdf_checks boundary."""
+"""Unit tests for ``binder.cli.core.pdf``."""
 
 from __future__ import annotations
 
-import ast
 import os
 from pathlib import Path
 
@@ -15,7 +14,6 @@ from binder.cli.core.pdf import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PDF_CHECKS_PATH = REPO_ROOT / "binder" / "cli" / "checks" / "_pdf_checks.py"
 
 
 def test_pdf_by_volume_covers_four_volumes_and_dynamic_fallback():
@@ -66,21 +64,3 @@ def test_chapter_for_sheet_boundaries():
     assert chapter_for_sheet(38, starts) == "2 System Paradigms"
     assert chapter_for_sheet(99, starts) == "3 ML Lifecycle"
     assert chapter_for_sheet(1, []) == "(no outline)"
-
-
-def test_pdf_checks_has_zero_imports_from_layout():
-    """AST guard: checks/_pdf_checks.py must never import layout or LayoutCommand."""
-    source = PDF_CHECKS_PATH.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(PDF_CHECKS_PATH))
-    violations: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if "layout" in alias.name:
-                    violations.append(f"line {node.lineno}: import {alias.name}")
-        elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            names = [a.name for a in node.names]
-            if "layout" in mod or "LayoutCommand" in names:
-                violations.append(f"line {node.lineno}: from {mod} import {', '.join(names)}")
-    assert violations == [], f"Circular import detected in _pdf_checks.py: {violations}"

@@ -17,6 +17,7 @@ topics/
 ├── math/
 ├── mlsysim/
 ├── notation/
+├── pdf/
 ├── prose/
 ├── refs/
 ├── structure/
@@ -56,5 +57,6 @@ pytest binder/tests/topics
 ```
 
 `bib/`, `code/`, `concepts/`, `datasets/`, `figures/`, `footnotes/`, `index/`, `markup/`,
-`math/`, `mlsysim/`, `notation/`, `prose/`, `refs/`, `structure/`, and `tables/` have moved here so far. Most other checks are still in
+`math/`, `mlsysim/`, `notation/`, `pdf/`, `prose/`, `refs/`, `structure/`, and `tables/` have
+moved here so far. The checks of EPUB files and of Binder itself are still in
 `binder/cli/checks/`.

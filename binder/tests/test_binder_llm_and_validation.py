@@ -47,19 +47,6 @@ def test_build_json_output_parseable_and_unwrapped(tmp_path):
         m.console = orig_console
 
 
-def test_resolve_pdf_volumes_preserves_multiple_flags():
-    """Ensure `--vol1 --vol2` preserves both volumes rather than early-returning first."""
-    cmd = object.__new__(ValidateCommand)
-    vols = cmd._resolve_pdf_volumes(Path("books/vol1"), Path("books"), vol1=True, vol2=True)
-    assert vols == ["vol1", "vol2"]
-
-    vols_single = cmd._resolve_pdf_volumes(Path("books/vol1"), Path("books"), vol1=True)
-    assert vols_single == ["vol1"]
-
-    vols_path = cmd._resolve_pdf_volumes(Path("books/vol3"), Path("books"))
-    assert vols_path == ["vol3"]
-
-
 def test_build_json_redirects_nested_output_to_stderr():
     """Ensure real BuildCommand output is directed to stderr leaving stdout clean JSON."""
     from contextlib import redirect_stdout
