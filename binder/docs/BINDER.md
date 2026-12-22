@@ -163,7 +163,7 @@ BINDER_NO_CACHE=1 ./binder/binder check <group>          # bypass per-file cache
 | `labels` | Duplicate and orphan `@fig-` / `@tbl-` / … labels | `duplicates`, `orphans` |
 | `headers` | Section IDs (`{#sec-…}`), headline case, blank lines, unnumbered targets | `case`, `blank-before`, `unnumbered-target`; opt-in (`default=False`): `ids` |
 | `bib` | Bibliography hygiene, metadata style, citation integrity | `hygiene`, `style`, `integrity`; opt-in: `orphans`, `key-content` |
-| `footnotes` | Footnote placement, integrity, capitalization, taxonomy, definition shape | `placement`, `integrity`, `capitalization`, `slug-taxonomy`, `silence-rule`, `physical-units`, `sentence-count`, `lead-in-capitalization`; opt-in (`default=False`): `definition-shape`, `cross-chapter` |
+| `footnotes` | Footnote placement, integrity, capitalization, taxonomy, definition shape | `placement`, `integrity`, `capitalization`, `slug-taxonomy`, `silence-rule`, `physical-units`, `lead-in-capitalization`; opt-in (`default=False`): `definition-shape`, `cross-chapter`, `length` |
 | `figures` | Captions, div syntax, alt text, label-required | default set in `check figures help` |
 | `markup` | Low-level markup (patterns, div fences, callouts) | `patterns`, `div-fences`, `callouts` |
 | `prose` | Contractions, duplicate words, above/below, … | see `check prose help` |

@@ -71,11 +71,9 @@ CASES = {
     "useful unit note": ("silence-rule", f"{M}: **Joule**: One bit costs 10 pJ.\n", []),
     "petajoules": ("physical-units", "5 PJ/bit\n", [(1, "physical_unit_capitalization_error")]),
     "picojoules": ("physical-units", "5 pJ/bit\n", []),
-    "four sentences": (
-        "sentence-count", f"{M}: Red. Green. Yellow. Brown.\n",
-        [(1, "footnote_sentence_count_exceeded")]),
-    "dots that end nothing": (
-        "sentence-count", f"{M}: See Fig. A and Eq. B vs. C. Use 1.5 $a. B$. End.\n", []),
+    "essay": ("length", f"{M}: {'word ' * 101}\n", [(1, "footnote_long")]),
+    "exactly 100 words": (
+        "length", f"{M}: {'word ' * 98}$a + b$ `x y`\\index{{A!b}} [@key; @other].\n", []),
     "lowercase lead-in": (
         "lead-in-capitalization", "- **Term**: the text\n",
         [(1, "bold_leadin_colon_capitalization")]),

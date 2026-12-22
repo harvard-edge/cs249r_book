@@ -19,7 +19,7 @@ Training stalled on the memory wall.[^fn-memory-wall-origin]
 | `check footnotes --scope slug-taxonomy` | `slug_taxonomy.py` | IDs have three words: `fn-memory-wall-origin` |
 | `check footnotes --scope silence-rule` | `silence_rule.py` | No textbook definitions of basic units |
 | `check footnotes --scope physical-units` | `physical_units.py` | `pJ/bit`, not `PJ/bit` |
-| `check footnotes --scope sentence-count` | `sentence_count.py` | At most three sentences |
+| `check footnotes --scope length` | `length.py` | Aim for two to four sentences; lists notes over 100 words (opt-in) |
 | `check footnotes --scope lead-in-capitalization` | `lead_in_capitalization.py` | A capital letter after a bold lead-in |
 
 `capitalization` and `slug-taxonomy` exempt the IDs listed in

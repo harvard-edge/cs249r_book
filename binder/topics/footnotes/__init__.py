@@ -6,9 +6,9 @@ from binder.topics.footnotes import (
     definition_shape,
     integrity,
     lead_in_capitalization,
+    length,
     physical_units,
     placement,
-    sentence_count,
     silence_rule,
     slug_taxonomy,
 )
@@ -22,6 +22,6 @@ CHECKS = (
     slug_taxonomy.CHECK,
     silence_rule.CHECK,
     physical_units.CHECK,
-    sentence_count.CHECK,
+    length.CHECK,
     lead_in_capitalization.CHECK,
 )
