@@ -31,10 +31,10 @@ SITES = {
 ENDPOINT = "https://mlsysbook.ai/api/socratiq/ai/stream"
 CHAPTER = re.compile(r"[0-9]{2}_[^/]*/[0-9]{2}_[^/]*\.html")
 # Any other attribute may stop the script (nomodule, integrity, language, for).
-READER_ATTRIBUTES = {"id", "src", "type", "data-volume", "data-endpoint", "defer", "async"}
+READER_ATTRIBUTES = {"src", "type", "data-volume", "data-endpoint", "defer", "async"}
 # Not "module": the reader finds its volume through document.currentScript,
 # which is null in a module.
-SCRIPT_TYPES = {"", "text/javascript", "application/javascript"}
+SCRIPT_TYPES = {"text/javascript", "application/javascript"}
 
 
 def require(ok, message):
@@ -119,8 +119,9 @@ class BookPage(HTMLParser):
         if tag in ("noscript", "template"):
             self.inert += 1
         elif tag == "script" and src and src.split("?")[0].endswith("socratiq/reader.js"):
+            kind = attrs.get("type") or "text/javascript"
             runs = (not self.inert and attrs.keys() <= READER_ATTRIBUTES
-                    and (attrs.get("type") or "").strip().lower() in SCRIPT_TYPES)
+                    and kind.strip().lower() in SCRIPT_TYPES)
             self.unclosed = (urljoin(self.url, src).split("?")[0],
                              attrs.get("data-volume"), attrs.get("data-endpoint"), runs)
         elif self.inert:
@@ -139,6 +140,8 @@ class BookPage(HTMLParser):
     def handle_startendtag(self, tag, attrs):
         # HTML ignores the slash in <script />, so it stays open.
         self.handle_starttag(tag, attrs)
+        if tag in self.CDATA_CONTENT_ELEMENTS:
+            self.set_cdata_mode(tag)
 
     def handle_endtag(self, tag):
         if tag in ("noscript", "template") and self.inert:
@@ -167,13 +170,14 @@ def check_embed(root, branch, folder):
     require(home.scripts == [reader], f"Unexpected reader include on {volume}/index.html")
     # The home page lists the chapters that must exist. The files on disk add
     # any chapter it does not link.
-    names = {link.removeprefix(site) for link in home.links if link.startswith(site)}
-    names |= {path.relative_to(root / volume).as_posix() for path in (root / volume).glob("*/*.html")}
+    linked = {link.removeprefix(site) for link in home.links if link.startswith(site)}
+    names = linked | {path.relative_to(root / volume).as_posix() for path in (root / volume).glob("*/*.html")}
     chapters = 0
     for name in sorted(filter(CHAPTER.fullmatch, names)):
         page = read_page(root, branch, Path(volume) / name)
-        # Renumbering a chapter can leave a redirect without a reader at its old URL.
-        if page.redirect:
+        # Renumbering a chapter can leave a redirect without a reader at its old
+        # URL. The home page links the new one.
+        if page.redirect and name not in linked:
             continue
         require(page.scripts == [reader], f"Unexpected reader include on {volume}/{name}")
         chapters += 1
@@ -206,7 +210,7 @@ def stage(root, branch, package, rollback=""):
     for folder in EMBEDS:
         try:
             check_embed(root, branch, folder)
-        except ValueError as problem:
+        except (ValueError, OSError) as problem:
             # A rollback only replaces the bundles, so it cannot repair a page or
             # make it worse. Refusing would keep a bad reader on the working pages.
             if not rollback:

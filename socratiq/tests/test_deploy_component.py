@@ -210,6 +210,10 @@ class DeploymentTest(unittest.TestCase):
                                           + re.sub(r'src="\.+/', 'src="../../', embed),
                     "first base wins": f'<base href="/vol1/"><base href="{deploy.SITES[branch]}{volume}/{name}">' + embed,
                     "self-closed": embed.replace("></script>", "/>"),
+                    "after a self-closed script": '<script src="other.js" />' + embed,
+                    "integrity": embed.replace("defer", 'integrity="sha256-x"'),
+                    "id that stops the reader": embed.replace("defer", 'id="socratiq-reader"'),
+                    "linked page redirects": '<meta http-equiv="refresh" content="0; url=../01_old/01_old.html">',
                     "unclosed": embed.replace("</script>", ""),
                     "reloads itself": '<meta http-equiv="refresh" content="300">',
                     "redirects to itself": f'<meta http-equiv="refresh" content="0; url=./{Path(name).name}">',
@@ -219,6 +223,7 @@ class DeploymentTest(unittest.TestCase):
                     "first volume wins": embed.replace("data-volume", 'data-volume="vol3" data-volume'),
                     "data type": embed.replace("defer", 'type="text/plain"'),
                     "first type wins": embed.replace("defer", 'type="text/plain" type="text/javascript"'),
+                    "blank type": embed.replace("defer", 'type=" "'),
                     "module": embed.replace("defer", 'type="module"'),
                     "nomodule": embed.replace("defer", "nomodule"),
                     "noscript": "<noscript>" + embed + "</noscript>",
@@ -238,7 +243,7 @@ class DeploymentTest(unittest.TestCase):
         page = self.root / "vol4/10_last/10_last.html"
         embed = page.read_text()
         for attribute in ("", "type", 'type=""', 'type="text/javascript"', 'type="Application/JavaScript"',
-                          'type=" text/javascript "', 'id="reader"'):
+                          'type=" text/javascript "'):
             with self.subTest(attribute=attribute):
                 page.write_text("<noscript>Enable JavaScript</noscript>" + embed.replace("defer", attribute))
                 deploy.check_embed(self.root, "gh-pages", deploy.EMBEDS[-1])
@@ -246,19 +251,22 @@ class DeploymentTest(unittest.TestCase):
     def test_reject_a_missing_chapter_that_the_home_page_links(self):
         self.git("rm", "-qr", "vol4/10_last")
         self.git("commit", "-qm", "lost chapter")
-        with self.assertRaisesRegex(ValueError, "Missing page .*vol4/10_last"):
-            deploy.stage(self.root, "gh-pages", self.source)
-        self.assertFalse(self.git("status", "--porcelain"))
+        for branch in deploy.SITES:
+            self.git("branch", "-m", branch)
+            with self.assertRaisesRegex(ValueError, "Missing page .*vol4/10_last"):
+                deploy.stage(self.root, branch, self.source)
+            self.assertFalse(self.git("status", "--porcelain"))
 
     def test_check_chapters_that_the_home_page_does_not_link(self):
         page = self.root / "vol4/11_unlinked/11_unlinked.html"
         page.parent.mkdir()
-        page.write_text("<title>No reader</title>")
-        self.git("add", ".")
-        self.git("commit", "-qm", "unlinked chapter")
-        with self.assertRaisesRegex(ValueError, "Unexpected reader include on vol4/11_unlinked"):
-            deploy.stage(self.root, "gh-pages", self.source)
-        self.assertFalse(self.git("status", "--porcelain"))
+        for html in ("<title>No reader</title>", '<meta http-equiv="refresh" content="300">'):
+            page.write_text(html)
+            self.git("add", ".")
+            self.git("commit", "-qm", "unlinked chapter")
+            with self.assertRaisesRegex(ValueError, "Unexpected reader include on vol4/11_unlinked"):
+                deploy.stage(self.root, "gh-pages", self.source)
+            self.assertFalse(self.git("status", "--porcelain"))
 
     def test_reject_volume_without_chapters(self):
         # The redirect left at a renumbered chapter's old URL is not a chapter.
@@ -277,13 +285,15 @@ class DeploymentTest(unittest.TestCase):
         deploy.stage(self.root, "gh-pages", self.source)
         self.git("rm", "-q", "vol1/index.html")
         (self.root / "vol4/10_last/10_last.html").write_text("")
+        home = self.root / "vol3/index.html"
+        home.write_text(home.read_text() + f'<a href="11_x/11_{"x" * 300}.html">Name too long</a>')
         self.git("commit", "-qam", "second release and broken pages")
         output = StringIO()
         with redirect_stdout(output):
             deploy.stage(self.root, "gh-pages", self.source, "1.2.3")
         self.assertIn("vol1/index.html", output.getvalue())
         self.assertIn("vol4/10_last/10_last.html", output.getvalue())
-        self.assertEqual(output.getvalue().count("::warning::"), 2)
+        self.assertEqual(output.getvalue().count("::warning::"), 3)
         for folder in deploy.EMBEDS:
             self.assertEqual(deploy.read_release(self.root / folder, allow_extra=True)[0], "1.2.3")
         self.git("commit", "-qm", "rollback")
@@ -292,6 +302,10 @@ class DeploymentTest(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "Missing page"):
             deploy.verify_stable(self.root)
         public.assert_called_once()
+        self.git("checkout", "-q", "HEAD~2", "--", "vol1/index.html", "vol3/index.html")
+        with patch.object(deploy, "matches_public", return_value=True), \
+                self.assertRaisesRegex(ValueError, "Unexpected reader include on vol4"):
+            deploy.verify_stable(self.root)
 
     @unittest.skipUnless(PURGE.is_file(), "Workflow files are not in this checkout")
     def test_purge_workflow_checks_out_every_page_the_verifier_reads(self):
