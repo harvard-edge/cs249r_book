@@ -3,8 +3,9 @@ import {legacyCourse, parseCourse} from './course.mjs';
 const legacyKey = 'socratiq_reading_plan_v1';
 const planKey = volume => 'socratiq_reading_plan_v2:' + volume;
 
-// Leave the shared 1.4 list untouched. Each volume independently supersedes
-// its own slice on the first explicit save, including a saved empty plan.
+// Leave the shared list from preview build 1.4.0 untouched. Each volume
+// independently supersedes its own slice on the first explicit save,
+// including a saved empty plan.
 export function snapshot(volume) {
   const raw = localStorage.getItem(planKey(volume));
   const legacy = raw === null ? localStorage.getItem(legacyKey) : null;
