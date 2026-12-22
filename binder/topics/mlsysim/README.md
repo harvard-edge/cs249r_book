@@ -14,7 +14,7 @@ copied instead of read from it, and confirm that its own values hold.
 | `check units --scope physics` | `physics.py` | Unit conversions give the magnitudes that the book prints |
 
 Only `sources` reads chapters. The others define `find_in_repo(root)` and run a program or
-tests, through `program.py`, whatever `--path` says. The programs are in
+tests, whatever `--path` says. The programs are in
 `binder/tools/audit/`, because they can also be run alone.
 
 `code/lego_units.py` and `code/lego_load_pint.py` check how a cell handles units.

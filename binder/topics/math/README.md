@@ -34,6 +34,7 @@ The model needs `{python} size_str` and runs `{python} speedup_mult_str` faster.
 | `check math --scope multiplier-style` | `multiplier_style.py` | Multipliers come from `fmt_multiple` (opt-in) |
 | `check math --scope suffix-semantics` | `suffix_semantics.py` | A formatter, not `suffix=`, for percentages and multipliers (opt-in) |
 | `check math --scope latex-balance` | `latex_balance.py` | Dollar signs and braces come in pairs |
+| `check math --scope render-audit` | `render_audit.py` | No LaTeX on the built pages; builds every volume (opt-in) |
 | `check units --scope binary-in-output` | `binary_in_output.py` | Only `fmt_memory_capacity` takes GiB |
 | `check units --scope hardware-version-form` | `hardware_version_form.py` | "TPU v4," not "TPUv4" (opt-in) |
 | `check footnotes --scope physical-units` | `physical_units.py` | `pJ/bit`, not `PJ/bit`, anywhere on a page |
@@ -46,6 +47,5 @@ through `books/config/binder/rules/unit_token_allowlist.txt`.
 `check math --scope attr-leaks --include-lightbox` also reports math in figure captions,
 which the pop-up view of a figure shows as LaTeX.
 
-`check math --scope render-audit`, which builds the book, is still in
-`binder/cli/commands/validate.py`. `check units --scope physics` is in
+`check units --scope physics` is in
 [`mlsysim/`](../mlsysim/README.md).

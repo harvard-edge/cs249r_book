@@ -11,13 +11,13 @@ All scripts are designed to run from the **repo root**.
 
 | Script | Purpose |
 | --- | --- |
-| `audit_math_rendering.py` | Builds each chapter's HTML via `binder` across `vol1`–`vol4` and scans the rendered output for raw LaTeX leakage outside MathJax/code zones. |
+| `audit_math_rendering.py` | Builds the HTML of all four volumes, or only the chapters named, and scans the text readers see for raw LaTeX. Algorithms are typeset in the browser, so their source is hidden from the scan. |
 | `audit_math_pdf.py` | Builds per-chapter PDFs across `vol1`–`vol4`, extracts text via `pdftotext`, renders pages to PNG via `pdftoppm` for visual spot-checking, and applies the same leak detector to the extracted text. |
 
 ## Quick start
 
 ```bash
-# HTML audit across the whole book (~10 minutes; Binder public API)
+# HTML audit across the whole book (builds all four volumes, about 9 minutes each)
 ./binder/binder check math --scope render-audit
 
 # Targeted script-level audit across any volume (vol1–vol4)

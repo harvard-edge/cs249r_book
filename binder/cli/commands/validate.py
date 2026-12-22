@@ -260,12 +260,7 @@ class ValidateCommand:
         "prose": _topic_scopes("prose"),
         "punctuation": _topic_scopes("punctuation"),
         "numbers": _topic_scopes("numbers"),
-        "math": [
-            *_topic_scopes("math"),
-            # render-audit builds every chapter (~10 min). Manual stage only;
-            # default=False ensures `binder check math` stays under 1s.
-            Scope("render-audit", "_run_math_render_audit", default=False),
-        ],
+        "math": _topic_scopes("math"),
         "structure": _topic_scopes("structure"),
         "code": _topic_scopes("code"),
         "tables": _topic_scopes("tables"),
@@ -1168,86 +1163,6 @@ class ValidateCommand:
 
     # The baseline generator sets this to False to count every violation.
     use_captions_baseline = True
-
-    # ------------------------------------------------------------------
-    # Math: full HTML render audit (delegates to binder/tools/audit/math_render/audit_math_rendering.py)
-    # ------------------------------------------------------------------
-    #
-    # WHY THIS EXISTS
-    #
-    # The static `attr-leaks` and `str-latex-leak` checks catch the source-
-    # level patterns we know about. The render audit is the empirical fallback:
-    # it actually builds each chapter's HTML and scans the *rendered* output
-    # for any LaTeX that escaped MathJax — including failure modes we haven't
-    # written a static check for yet. It is also the source of truth for the
-    # lightbox-tooltip leak class.
-    #
-    # SLOW. Wired through `binder check math --scope render-audit` so it can
-    # be run interactively or in CI, and registered as a `manual`-stage hook
-    # in `.pre-commit-config.yaml` (do not let it block routine commits).
-
-    def _run_math_render_audit(self, root: Path) -> ValidationRunResult:
-        """Build each chapter's HTML and scan for unrendered LaTeX leakage.
-
-        Delegates to `binder/tools/audit/math_render/audit_math_rendering.py`. This is slow
-        (~10 minutes for the full book) and is registered as a manual-stage
-        pre-commit hook; it is NOT run on every commit.
-        """
-        start = time.time()
-        repo_root = self.config_manager.root_dir
-        script = repo_root / "binder" / "tools" / "audit" / "math_render" / "audit_math_rendering.py"
-        issues: List[ValidationIssue] = []
-        if not script.exists():
-            issues.append(ValidationIssue(
-                file=str(script.relative_to(repo_root)) if script.is_absolute() else str(script),
-                line=0,
-                code="render_audit_missing",
-                message="Render-audit script not found — expected binder/tools/audit/math_render/audit_math_rendering.py",
-                severity="error",
-                context="",
-            ))
-            return ValidationRunResult(
-                name="render-audit",
-                description="Full HTML build + leak scan (delegates to binder/tools/audit/math_render/)",
-                files_checked=0,
-                issues=issues,
-                elapsed_ms=int((time.time() - start) * 1000),
-            )
-
-        proc = subprocess.run(
-            [sys.executable, str(script)],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-        )
-        # The audit script writes audit-math-report.json; surface the summary
-        # line + nonzero exit as a single issue if there was leakage.
-        if proc.returncode != 0:
-            tail = (proc.stdout or "").strip().splitlines()
-            summary = next((line for line in reversed(tail)
-                            if "leaky" in line.lower() or "fail" in line.lower()),
-                           tail[-1] if tail else "render audit reported leaks")
-            issues.append(ValidationIssue(
-                file="audit-math-report.json",
-                line=0,
-                code="render_audit_leaks",
-                message=f"Render audit found leaks (exit {proc.returncode}): {summary}. "
-                        f"See audit-math-report.md for details.",
-                severity="error",
-                context="",
-            ))
-
-        return ValidationRunResult(
-            name="render-audit",
-            description="Full HTML build + leak scan (delegates to binder/tools/audit/math_render/)",
-            files_checked=0,
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
-    # ------------------------------------------------------------------
-    # Purpose sections must be unnumbered
-    # ------------------------------------------------------------------
 
     # ------------------------------------------------------------------
     # EPUB validation

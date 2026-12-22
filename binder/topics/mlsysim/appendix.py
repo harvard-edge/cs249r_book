@@ -10,8 +10,9 @@ import re
 from pathlib import Path
 from typing import Iterator
 
+from binder.cli.core.process import run_python
 from binder.topics.check import Check, Finding
-from binder.topics.mlsysim.program import run, unexplained
+from binder.topics.mlsysim.program import unexplained
 
 _SCRIPT = "binder/tools/audit/generate_appendix_constants.py"
 _BAD_FIELD = re.compile(r"SPEC ERROR: (.*)")
@@ -20,7 +21,7 @@ _BAD_CELL = re.compile(r"\s*FAIL ([^:]+):(.*)")
 
 def find_in_repo(root: Path) -> Iterator[tuple[str, Finding]]:
     """Report table cells that fail, and interconnect fields that do not resolve."""
-    passed, output = run(root, _SCRIPT, "--verify")
+    passed, output = run_python(root, _SCRIPT, "--verify")
     if passed:
         return
     explained = False

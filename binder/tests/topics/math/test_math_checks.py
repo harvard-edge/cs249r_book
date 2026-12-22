@@ -9,7 +9,7 @@ from binder.topics import math
 from binder.topics.check import Page
 from binder.topics.math.currency import DEFINITION
 
-CHECK_BY_NAME = {check.name: check for check in math.CHECKS}
+CHECK_BY_NAME = {check.name: check for check in math.CHECKS if check.find_in_repo is None}
 USD_DEFINED = "dollar-denominated costs are U.S. dollars (USD)."
 TIMES = "$\\times$"
 

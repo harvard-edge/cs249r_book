@@ -8,15 +8,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterator
 
+from binder.cli.core.process import run_python
 from binder.topics.check import Check, Finding
-from binder.topics.mlsysim.program import run, unexplained
+from binder.topics.mlsysim.program import unexplained
 
 _SCRIPT = "mlsysim/paper/scripts/validate_anchors.py"
 
 
 def find_in_repo(root: Path) -> Iterator[tuple[str, Finding]]:
     """Report the output of a failed comparison."""
-    passed, output = run(root, str(root / _SCRIPT), folder="mlsysim")
+    passed, output = run_python(root, str(root / _SCRIPT), folder="mlsysim")
     if not passed:
         yield unexplained(_SCRIPT, "paper_anchors", output)
 

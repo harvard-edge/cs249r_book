@@ -9,15 +9,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterator
 
+from binder.cli.core.process import run_python
 from binder.topics.check import Check, Finding
-from binder.topics.mlsysim.program import run, unexplained
+from binder.topics.mlsysim.program import unexplained
 
 _SCRIPT = "binder/tools/audit/audit_mlsysim_drift.py"
 
 
 def find_in_repo(root: Path) -> Iterator[tuple[str, Finding]]:
     """Report the rows that differ from the registry."""
-    passed, output = run(root, _SCRIPT, "--verify-table")
+    passed, output = run_python(root, _SCRIPT, "--verify-table")
     if passed:
         return
     rows = [line[2:] for line in output.splitlines() if line.startswith("✗ ")]

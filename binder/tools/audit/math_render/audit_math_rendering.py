@@ -2,7 +2,7 @@
 """
 Math-rendering audit for MLSysBook HTML output.
 
-For each chapter, builds the HTML (via `./binder/binder build html <chap>`),
+Builds every volume, or only the chapters named (via `./binder/binder build html`),
 then scans the rendered HTML for raw LaTeX leakage that escaped MathJax.
 
 A "leak" is a LaTeX command or pattern that appears in user-visible prose
@@ -25,6 +25,7 @@ import time
 from dataclasses import dataclass, field, asdict
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Optional
 
 REPO = Path(__file__).resolve().parents[4]
 VOLUMES = ("vol1", "vol2", "vol3", "vol4")
@@ -45,34 +46,41 @@ LEAK_PATTERNS: list[tuple[str, re.Pattern]] = [
 ]
 
 SKIP_TEXT_TAGS = {"script", "style", "pre", "code", "mjx-container", "math", "annotation", "head"}
+VOID_TAGS = {"img", "input", "br", "hr", "source", "track", "wbr", "embed", "col", "area"}
 
 
 class VisibleTextExtractor(HTMLParser):
-    """Collect user-visible text while skipping HTML/MathJax code zones."""
+    """Collect the text readers see, skipping code, math, and hidden elements."""
 
     def __init__(self) -> None:
-        """Start with an empty skip stack and text buffer, decoding character references."""
+        """Start outside any skipped element."""
         super().__init__(convert_charrefs=True)
-        self._skip_stack: list[str] = []
+        self._skipped_tag = ""
+        self._depth = 0  # how many open elements inside the skipped one share its tag
         self._chunks: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        """Open a skip zone for code, script, style, MathJax, and ``span.math`` elements."""
-        tag = tag.lower()
-        attr_map = {name.lower(): value or "" for name, value in attrs}
-        classes = set(attr_map.get("class", "").split())
-        if tag in SKIP_TEXT_TAGS or (tag == "span" and "math" in classes):
-            self._skip_stack.append(tag)
+        """Start skipping at code, math, and hidden elements, such as the macro definitions."""
+        if self._skipped_tag:
+            self._depth += tag == self._skipped_tag
+            return
+        values = {name: value or "" for name, value in attrs}
+        style = values.get("style", "").replace(" ", "")
+        hidden = "hidden" in values or "display:none" in style
+        math = tag == "span" and "math" in values.get("class", "").split()
+        if tag in SKIP_TEXT_TAGS or math or (hidden and tag not in VOID_TAGS):
+            self._skipped_tag, self._depth = tag, 1
 
     def handle_endtag(self, tag: str) -> None:
-        """Close the innermost skip zone when its tag ends."""
-        tag = tag.lower()
-        if self._skip_stack and self._skip_stack[-1] == tag:
-            self._skip_stack.pop()
+        """Stop skipping at the end of the element that started it."""
+        if tag == self._skipped_tag:
+            self._depth -= 1
+            if not self._depth:
+                self._skipped_tag = ""
 
     def handle_data(self, data: str) -> None:
-        """Keep text only while no skip zone is open."""
-        if not self._skip_stack:
+        """Keep text unless it is in a skipped element."""
+        if not self._skipped_tag:
             self._chunks.append(data)
 
     def text(self) -> str:
@@ -132,16 +140,18 @@ def list_chapters() -> list[tuple[str, str, Path]]:
     return chapters
 
 
-def build_chapter(name: str, volume: str) -> tuple[bool, float, str]:
-    """Run `./binder/binder build html <vol>/<name>` and return (ok, secs, output)."""
-    chap = f"{volume}/{name}"
+def build(target: str, timeout: Optional[int] = None) -> tuple[bool, float, str]:
+    """Run `./binder/binder build html <target>` and return (ok, secs, output).
+
+    ``target`` is a chapter such as ``vol1/01_introduction``, or a volume such as ``--vol1``.
+    """
     t0 = time.time()
     proc = subprocess.run(
-        [str(BINDER), "build", "html", chap],
+        [str(BINDER), "build", "html", target],
         cwd=REPO,
         capture_output=True,
         text=True,
-        timeout=600,
+        timeout=timeout,
     )
     secs = time.time() - t0
     ok = proc.returncode == 0 and "build complete" in (proc.stdout or "").lower()
@@ -149,12 +159,12 @@ def build_chapter(name: str, volume: str) -> tuple[bool, float, str]:
 
 
 def find_html(name: str, volume: str, qmd_path: Path) -> Path | None:
-    """Locate the rendered HTML for this chapter."""
+    """Locate the newest rendered HTML for this chapter: built alone, or with its volume."""
     base = BUILD_DIRS[volume]
     rel = qmd_path.relative_to(REPO / "books").with_suffix(".html")
-    for candidate in (base / "chapters" / name / rel, base / rel):
-        if candidate.exists():
-            return candidate
+    built = [p for p in (base / "chapters" / name / rel, base / rel) if p.exists()]
+    if built:
+        return max(built, key=lambda p: p.stat().st_mtime)
     # Fallback: search by filename stem
     for hit in base.rglob(f"{name}.html"):
         return hit
@@ -196,7 +206,7 @@ def audit_chapter(name: str, volume: str, qmd_path: Path, skip_build: bool) -> C
     )
     if not skip_build:
         try:
-            ok, secs, output = build_chapter(name, volume)
+            ok, secs, output = build(f"{volume}/{name}", timeout=600)
         except subprocess.TimeoutExpired:
             rep.build_ok = False
             rep.error = "build timed out"
@@ -247,12 +257,29 @@ def main():
     else:
         chapters = all_chapters
 
+    # Building one chapter takes minutes, and a whole volume not many more.
+    failed_volumes: dict[str, str] = {}
+    if not args.chapters and not args.skip_build:
+        for vol in dict.fromkeys(vol for _, vol, _ in chapters):
+            print(f"Building {vol} ... ", end="", flush=True)
+            ok, secs, output = build(f"--{vol}")
+            print(f"{'done' if ok else 'FAILED'} ({secs:.0f}s)", flush=True)
+            if not ok:
+                failed_volumes[vol] = output[-2000:] or "no output"
+
     print(f"Auditing {len(chapters)} chapters", flush=True)
     reports: list[ChapterReport] = []
     for i, (name, vol, qmd) in enumerate(chapters, 1):
         print(f"[{i:3d}/{len(chapters)}] {vol}/{name} ... ", end="", flush=True)
+        if vol in failed_volumes:  # its pages may be from an older build
+            print("NOT BUILT", flush=True)
+            reports.append(ChapterReport(
+                name=name, volume=vol, qmd_path=str(qmd.relative_to(REPO)),
+                build_ok=False, build_seconds=0.0, error=failed_volumes[vol],
+            ))
+            continue
         try:
-            rep = audit_chapter(name, vol, qmd, args.skip_build)
+            rep = audit_chapter(name, vol, qmd, args.skip_build or not args.chapters)
         except Exception as e:
             print(f"EXCEPTION: {e}", flush=True)
             rep = ChapterReport(

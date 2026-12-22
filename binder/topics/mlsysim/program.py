@@ -1,31 +1,16 @@
-"""Run the programs and tests that the checks in this topic rely on."""
+"""Describe the failures of the programs and tests that this topic's checks run."""
 
 from __future__ import annotations
 
 import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 from typing import Iterator, Sequence
 
+from binder.cli.core.process import run_python
 from binder.topics.check import Finding
 
 _FAILED = re.compile(r"(?:FAILED|ERROR) (\S+?)(?:::(\S+))?(?: - (.*))?")
-
-
-def run(root: Path, *arguments: str, folder: str = ".") -> tuple[bool, str]:
-    """Run ``python3 <arguments>`` in a folder of the repository; return (passed, output)."""
-    path = os.pathsep.join(filter(None, [str(root / "mlsysim"), os.environ.get("PYTHONPATH")]))
-    done = subprocess.run(
-        [sys.executable, *arguments],
-        cwd=root / folder,
-        env=os.environ | {"PYTHONPATH": path, "COLUMNS": "200"},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return done.returncode == 0, f"{done.stdout}\n{done.stderr}".strip()
 
 
 def unexplained(script: str, code: str, output: str) -> tuple[str, Finding]:
@@ -37,7 +22,7 @@ def unexplained(script: str, code: str, output: str) -> tuple[str, Finding]:
 def failing_tests(root: Path, tests: Sequence[str], code: str) -> Iterator[tuple[str, Finding]]:
     """Run pytest files under ``mlsysim/``, and yield (file, finding) for each that fails."""
     arguments = ("-m", "pytest", *tests, "-q", "-rfE", "--tb=no", "-o", "addopts=")
-    passed, output = run(root, *arguments, folder="mlsysim")
+    passed, output = run_python(root, *arguments, folder="mlsysim")
     if passed:
         return
     rerun = f"cd mlsysim && python3 -m pytest {' '.join(tests)}"

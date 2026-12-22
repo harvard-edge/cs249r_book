@@ -33,7 +33,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 - `bib` and `sources` (all scopes) → `binder/topics/bib/`, one file per check
 - `prose`, `punctuation`, and `spelling` (all scopes) → `binder/topics/prose/`, one file per check
 - `tables` and `listings` (all scopes) → `binder/topics/tables/`, one file per check
-- `numbers`, `math`, and `units` (except `render-audit` and `physics`) → `binder/topics/math/`, one file per check
+- `numbers`, `math`, and `units` (except `physics`) → `binder/topics/math/`, one file per check
 - `markup` and `json` (all scopes) → `binder/topics/markup/`, one file per check
 - `index` (all scopes) → `binder/topics/index/`, one file per check
 - `refs` (except `python-syntax`, `inline-python`, and `inline`) and `labels` → `binder/topics/refs/`, one file per check
