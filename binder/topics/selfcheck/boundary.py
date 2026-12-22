@@ -33,7 +33,7 @@ ALLOWED_DATA = {
     "binder/requirements.txt",
     "binder/tools/dependencies/requirements.txt",
     "binder/tools/dependencies/requirements.lock.txt",
-    "binder/tools/audits/svg_glyph_outlines.json",
+    "binder/tools/audit/svg_glyph_outlines.json",
     "binder/topics/notation/katex_builtins.json",
     "binder/tools/notation/package.json",
     "binder/tools/notation/package-lock.json",

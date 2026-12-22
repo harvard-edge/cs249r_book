@@ -263,12 +263,12 @@ def test_binder_never_imports_retired_taxonomy_shims() -> None:
     )
 
 
-def test_binder_core_never_imports_checks_or_commands() -> None:
-    """binder/cli/core/ must not import checks or commands at runtime."""
+def test_binder_core_never_imports_commands() -> None:
+    """binder/cli/core/ must not import commands at runtime."""
     core_dir = REPO_ROOT / "binder" / "cli" / "core"
-    violations = _find_layer_violations(core_dir, frozenset({"checks", "commands"}))
+    violations = _find_layer_violations(core_dir, frozenset({"commands"}))
     assert not violations, (
-        "binder/cli/core/ must not import binder/cli/checks/ or binder/cli/commands/:\n"
+        "binder/cli/core/ must not import binder/cli/commands/:\n"
         + "\n".join(violations)
     )
 
@@ -428,16 +428,6 @@ def test_binder_cli_taxonomy_isolation() -> None:
     )
 
 
-def test_binder_checks_never_import_commands() -> None:
-    """binder/cli/checks/ must not import commands at runtime."""
-    checks_dir = REPO_ROOT / "binder" / "cli" / "checks"
-    violations = _find_layer_violations(checks_dir, frozenset({"commands"}))
-    assert not violations, (
-        "binder/cli/checks/ must not import binder/cli/commands/:\n"
-        + "\n".join(violations)
-    )
-
-
 def test_binder_cli_uses_canonical_imports_only() -> None:
     """Every Python file under binder/ (including binder/binder) uses canonical binder.cli.* imports."""
     binder_dir = REPO_ROOT / "binder"
@@ -477,7 +467,6 @@ def test_binder_cli_no_split_brain_sys_modules(monkeypatch, tmp_path: Path) -> N
     """Loading Binder CLI entry points and core/check modules creates zero duplicate sys.modules."""
     monkeypatch.chdir(REPO_ROOT)
 
-    import binder.cli.checks.bib_lint  # noqa: F401
     import binder.cli.core.bib_parser  # noqa: F401
     import binder.cli.core.project_config  # noqa: F401
     import binder.cli.core.qmd  # noqa: F401

@@ -30,16 +30,18 @@ exists. When a script becomes a core book dependency, move stable logic into an
 importable module under `binder/cli/` and keep any script only as a thin entry
 point.
 
-## Top-Level Scripts
+Run a script with `--help` first. Several write files unless they are given `--check` or
+`--dry-run`.
 
-Inspect `--help` before running any script directly; several write compiled
-registries, manifests, or review artifacts unless a check/dry-run flag is passed.
+## Interactive figures
+
+These are not in a subfolder because the review records in
+`books/_prototypes/vol1-web-animations/` name their paths.
 
 | Script | Purpose |
 | --- | --- |
 | `compile_figure_explore.py` | Validate reviewed figure lessons and compile deterministic web registries for `figure-explore`. |
 | `validate_mechanism_lessons.py` | Dependency-free structural and numerical validation of authored mechanism snapshots. |
-| `seal_datasets.py` | Record checked datasets in `books/datapackage.json`; [`books/DATA_PROVENANCE.md`](../../../books/DATA_PROVENANCE.md) says when. |
 | `check_figure_explore_browser.cjs` | Node/Playwright browser QA for rendered Quarto figure enhancements. |
 | `build_figure_art_index.py` | Index canonical rendered figure assets for local visual authoring and QA. |
 | `build_original_figure_fixture.py` | Build an isolated QA-only chapter fixture for original-art figure checks. |
@@ -49,17 +51,22 @@ registries, manifests, or review artifacts unless a check/dry-run flag is passed
 | `review_original_figure.py` | Record hash-bound original-figure review sign-offs or collect readiness. |
 | `export_figure_animation.py` | Export finite, captioned GIF previews of a shared-player figure's committed states. |
 | `check_static_figure_calcs.py` | Recompute declared toy quantities and provenance checks in static figure additions. |
-| `build_citation_reference_packets.py` | Build per-chapter packets for semantic citation-reference audits. |
 
-## Subfolders
+## Datasets
 
-| Area | Contents / Documentation |
+| Script | Purpose |
 | --- | --- |
-| `content/` | Manuscript formatting and editing helpers (`format_div_spacing.py`, `format_python_in_qmd.py`, `format_tables.py`, `section_splitter.py`) |
-| `audit/` | [`audit/citation_reference_workflow.md`](audit/citation_reference_workflow.md) — citation-claim audit packet workflow |
-| `maintenance/` | `regen_captions_baseline.py` — regenerate `books/config/binder/baselines/captions_baseline.json` (supports `--dry-run` and `--help`) |
+| `seal_datasets.py` | Record checked datasets in `books/datapackage.json`; [`books/DATA_PROVENANCE.md`](../../../books/DATA_PROVENANCE.md) says when. |
+
+## Folders
+
+| Folder | Contents |
+| --- | --- |
+| `content/` | Manuscript formatting and editing: `format_div_spacing.py`, `format_python_in_qmd.py`, `format_tables.py`, `section_splitter.py`. Run through `./binder/binder format` and `./binder/binder debug`. |
+| `maintenance/` | Baselines of older violations: `bib_lint.py` rebuilds the two for `check bib` and can tidy a `.bib` file; `regen_captions_baseline.py` rebuilds `captions_baseline.json`. |
+| `structure/` | `build_volume_bib.py` writes the bibliography of one volume; `gen_structure.py` writes `books/shared/STRUCTURE.md`. |
 | `publish/` | `extract_figures.py`, `fetch_audio_overviews.py` |
-| `structure/` | `build_volume_bib.py`, `gen_structure.py` (regenerates `books/shared/STRUCTURE.md`) |
+| `audit/` | `build_citation_reference_packets.py`, for reading each citation beside its source ([workflow](audit/citation_reference_workflow.md)) |
 
 ## Relocated Scripts
 

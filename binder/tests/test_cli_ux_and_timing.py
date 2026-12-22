@@ -103,11 +103,9 @@ def test_check_references_receives_output_path_through_cli(tmp_path):
     )
     assert verbose is False and open_after is False
     cli = main_mod.MLSysBookCLI(verbose=verbose, open_after=open_after)
-    validate_cls = type(cli.validate_command)
 
-    def fake_run_refs(self, root, ns=None):
-        captured["refs_output"] = getattr(ns, "refs_output", None)
-        captured["files"] = list(getattr(ns, "files", []))
+    def fake_lookup(repo_root, options, console):
+        captured.update(options)
         return vmod.ValidationRunResult(
             name="references",
             description="stub",
@@ -116,7 +114,7 @@ def test_check_references_receives_output_path_through_cli(tmp_path):
             elapsed_ms=1,
         )
 
-    with patch.object(validate_cls, "_run_check_references", fake_run_refs):
+    with patch.object(vmod, "check_references", fake_lookup):
         ok = cli.run(args)
     assert ok is True
     assert captured["refs_output"] == "report.md"
@@ -149,8 +147,8 @@ def test_print_group_help_includes_live_scopes_missing_from_catalog():
     augmented = dict(ValidateCommand.GROUPS)
     augmented["prose"] = [
         *ValidateCommand.GROUPS["prose"],
-        Scope("live-uncataloged-default", "_run_dummy", default=True, note="uncataloged default check"),
-        Scope("live-uncataloged-optin", "_run_dummy", default=False, note="uncataloged opt-in check"),
+        Scope("live-uncataloged-default", default=True, note="uncataloged default check"),
+        Scope("live-uncataloged-optin", default=False, note="uncataloged opt-in check"),
     ]
     cmd.GROUPS = augmented
 

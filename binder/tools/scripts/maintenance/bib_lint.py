@@ -4,10 +4,10 @@
 The rules are in ``binder/topics/bib/schema.py``. Use ``./binder/binder check bib`` to
 check a file. This tool does what a check must not do, which is write:
 
-    python3 binder/cli/checks/bib_lint.py --all --report          print every problem
-    python3 binder/cli/checks/bib_lint.py --all --baseline        accept today's errors
-    python3 binder/cli/checks/bib_lint.py --all --style-baseline  accept today's warnings
-    python3 binder/cli/checks/bib_lint.py <file.bib> --fix        rewrite field layout
+    python3 binder/tools/scripts/maintenance/bib_lint.py --all --report          print every problem
+    python3 binder/tools/scripts/maintenance/bib_lint.py --all --baseline        accept today's errors
+    python3 binder/tools/scripts/maintenance/bib_lint.py --all --style-baseline  accept today's warnings
+    python3 binder/tools/scripts/maintenance/bib_lint.py <file.bib> --fix        rewrite field layout
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 if __package__ in (None, ""):
-    _repo_root = str(Path(__file__).resolve().parents[3])
+    _repo_root = str(Path(__file__).resolve().parents[4])
     if _repo_root not in sys.path:
         sys.path.insert(0, _repo_root)
 
@@ -34,8 +34,7 @@ from binder.topics.bib.schema import Violation, validate_entry
 # blocks the commit. The baseline is regenerated via --baseline /
 # --style-baseline mode and committed to the repo so it's auditable.
 
-BOOK_DIR = Path(__file__).resolve().parents[2]
-REPO_ROOT = BOOK_DIR.parent
+REPO_ROOT = Path(__file__).resolve().parents[4]
 ALLOW_LIST_PATH = resolve_baseline_path(REPO_ROOT, "bib_lint_baseline.json")
 STYLE_ALLOW_LIST_PATH = resolve_baseline_path(REPO_ROOT, "bib_lint_style_baseline.json")
 STYLE_BASELINE_SEVERITIES = {"warning", "info"}
@@ -111,7 +110,7 @@ def save_baseline(violations: list[tuple[str, Violation]]) -> None:
                     "bib_lint allow-list: pre-existing violations grandfathered "
                     "at the time of the baseline. New violations NOT in this file "
                     "will block commits (`./binder/binder check bib --scope hygiene`). "
-                    "Regenerate via: python3 binder/cli/checks/bib_lint.py --all --baseline"
+                    "Regenerate via: python3 binder/tools/scripts/maintenance/bib_lint.py --all --baseline"
                 ),
                 "generated": "2026-04-08",
                 "allowed": entries,
@@ -149,7 +148,7 @@ def save_style_baseline(violations: list[tuple[str, Violation]]) -> None:
                     "file will block `./binder/binder check bib --scope style` with "
                     "actionable suggestions. Regenerate only after reviewing or "
                     "accepting current debt via: "
-                    "python3 binder/cli/checks/bib_lint.py --all --style-baseline"
+                    "python3 binder/tools/scripts/maintenance/bib_lint.py --all --style-baseline"
                 ),
                 "generated": "2026-06-14",
                 "allowed": entries,

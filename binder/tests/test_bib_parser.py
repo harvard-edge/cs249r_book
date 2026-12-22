@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import os
 import subprocess
 import sys
@@ -140,29 +139,6 @@ def test_verify_entry_against_manifest_cases():
     assert ok_drift is False and "hash mismatch" in reason_drift
 
 
-def test_core_layer_has_zero_upward_imports_from_checks_or_commands():
-    """AST guard: no module under binder/cli/core/ may import cli.checks or cli.commands."""
-    violations: list[str] = []
-    for py_file in sorted(CORE_DIR.glob("*.py")):
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if any(
-                        token in alias.name
-                        for token in ("cli.checks", "cli.commands", "binder.cli.checks", "binder.cli.commands")
-                    ):
-                        violations.append(f"{py_file.name}:{node.lineno}: import {alias.name}")
-            elif isinstance(node, ast.ImportFrom):
-                mod = node.module or ""
-                if any(
-                    token in mod
-                    for token in ("checks", "commands")
-                ):
-                    violations.append(f"{py_file.name}:{node.lineno}: from {mod} import ...")
-    assert violations == [], f"Upward layer imports found in binder/cli/core/: {violations}"
-
-
 def test_clean_pythonpath_main_import():
     """Verify entry-point import works without PYTHONPATH."""
     clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
@@ -185,7 +161,7 @@ def test_standalone_cli_and_canonical_imports(tmp_path: Path):
     clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
 
     for script in (
-        "binder/cli/checks/bib_lint.py",
+        "binder/tools/scripts/maintenance/bib_lint.py",
         "binder/cli/main.py",
     ):
         proc = subprocess.run(
@@ -215,7 +191,7 @@ def test_standalone_cli_and_canonical_imports(tmp_path: Path):
     )
 
     canonical_modules = (
-        "binder.cli.checks.bib_lint",
+        "binder.tools.scripts.maintenance.bib_lint",
         "binder.topics.registry",
         "binder.cli.layout.table_audit",
         "binder.topics.pdf.verify",

@@ -59,4 +59,4 @@ pytest binder/tests/topics
 ```
 
 One check is not here: the lookup of references in online databases
-(`binder/cli/checks/reference_check.py`).
+(`binder/cli/commands/_references.py`).

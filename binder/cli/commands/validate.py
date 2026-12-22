@@ -1,8 +1,7 @@
 """The ``binder check`` command: choose checks, run them, and print what they found.
 
 The checks are in ``binder/topics``, one folder per subject; ``binder/topics/README.md`` says how
-to add one. A few that run other programs or services are still methods here, with their code
-in ``binder/cli/checks``.
+to add one.
 """
 
 from __future__ import annotations
@@ -19,8 +18,8 @@ from rich.markup import escape as _rich_escape
 from rich.panel import Panel
 from rich.table import Table
 
-from binder.cli.checks import reference_check
 from binder.cli.commands._epub import check_built, check_sources
+from binder.cli.commands._references import check_references
 from binder.cli.commands._validation_targets import (
     BATCH_GROUPS,
     VOLUME_FLAGS,
@@ -58,10 +57,9 @@ class Scope:
     """
 
     name: str
-    runner: str = ""
     default: bool = True
     note: str = ""
-    check: Optional[Check] = None  # set instead of ``runner`` for checks in binder/topics
+    check: Optional[Check] = None  # None only for ``references``, which asks online databases
 
 
 def _topic_scopes(group: str) -> List[Scope]:
@@ -174,9 +172,8 @@ class ValidateCommand:
         "registry": _topic_scopes("registry"),
         "sources": _topic_scopes("sources"),
         "references": [
-            # Hits external academic DBs (slow, network-dependent).
-            # Manual / CI-only by design.
-            Scope("hallucinator", "_run_check_references", default=False),
+            # Asks online databases, so it is slow and runs only on request.
+            Scope("hallucinator", default=False, note="every entry is in an online database"),
         ],
         "content": _topic_scopes("content"),
     }
@@ -478,7 +475,6 @@ class ValidateCommand:
         results: List[ValidationRunResult] = []
         for scope_obj in self.GROUPS[group]:
             scope_name = scope_obj.name
-            method_name = scope_obj.runner
             if selected_scopes is not None:
                 if scope_name not in selected_scopes:
                     continue
@@ -486,17 +482,12 @@ class ValidateCommand:
                 # Default group invocation skips scopes flagged default=False.
                 # Run them via `--scope <name>` or `--all-scopes`.
                 continue
-            method = getattr(self, method_name) if method_name else None
-            first_new = len(results)
-            # Some runners need extra kwargs
             if scope_obj.check is not None:
-                results.append(self._run_topic_check(scope_obj.check, root, ns))
-            elif method_name == "_run_check_references":
-                results.append(method(root, ns))
+                result = self._run_topic_check(scope_obj.check, root, ns)
             else:
-                results.append(method(root))
-            for result in results[first_new:]:
-                result.group, result.scope = group, scope_name
+                result = check_references(self.config_manager.root_dir, vars(ns), console)
+            result.group, result.scope = group, scope_name
+            results.append(result)
         return results
 
     def _run_topic_check(
@@ -696,21 +687,18 @@ class ValidateCommand:
             self._print_catalog_group_help(group_doc)
             return
 
-        # Generic fallback: list scopes, default flag, runner method, and the
-        # short note (if any). The Default column is the contract pre-commit /
+        # Generic fallback: list scopes, default flag, and the short note. The Default column is the contract pre-commit /
         # CI rely on.
         scopes = self.GROUPS.get(group, [])
         table = Table(show_header=True, header_style="bold cyan", box=None)
         table.add_column("Scope", style="yellow")
         table.add_column("Default", style="green", width=8)
         table.add_column("Note", style="white")
-        table.add_column("Runner", style="dim")
         for sc in scopes:
             table.add_row(
                 sc.name,
                 "yes" if sc.default else "opt-in",
                 _rich_escape(sc.note) if sc.note else "",
-                sc.runner,
             )
         console.print(Panel(table, title=f"binder check {group}", border_style="cyan"))
         console.print(f"[dim]Run [cyan]./binder/binder check {group}[/cyan] for the curated set "
@@ -746,7 +734,7 @@ class ValidateCommand:
                 else:
                     when = "Every commit (pre-commit)" if live_sc.default else "Opt-in (--scope / --all-scopes)"
                     cost = "—"
-                    invariant = live_sc.note or live_sc.runner
+                    invariant = live_sc.note
                 scope_table.add_row(
                     _rich_escape(live_sc.name),
                     default_label,
@@ -924,91 +912,8 @@ class ValidateCommand:
             elapsed_ms=int((time.time() - started) * 1000),
         )
 
-    @staticmethod
-    def _checker_error(file: str, line: int, scope: str, exc: BaseException) -> ValidationIssue:
-        """Report a check that crashed on one input instead of silently skipping it."""
-        return ValidationIssue(
-            file=file,
-            line=line,
-            code="checker_error",
-            message=(
-                f"The {scope} check could not process this file "
-                f"({type(exc).__name__}: {exc}); nothing in it was checked."
-            ),
-            severity="error",
-            suggestion=(
-                f"Fix the file if it is malformed, otherwise fix the checker; "
-                f"reproduce with ./binder/binder check <group> --scope {scope} --path <file>."
-            ),
-        )
-
     # The baseline generator sets this to False to count every violation.
     use_captions_baseline = True
-
-    def _run_check_references(self, root: Path, ns: Optional[argparse.Namespace] = None) -> ValidationRunResult:
-        """Validate .bib references against academic DBs (native implementation)."""
-        repo_root = self.config_manager.root_dir
-        if getattr(ns, "refs_file", None):
-            bib_paths = [Path(f) if Path(f).is_absolute() else repo_root / f for f in ns.refs_file]
-        else:
-            bib_paths = [repo_root / p for p in reference_check.DEFAULT_BIB_REL_PATHS]
-        output_path = Path(ns.refs_output) if getattr(ns, "refs_output", None) else None
-        limit = getattr(ns, "refs_limit", None)
-        skip_verified = getattr(ns, "refs_skip_verified", False)
-        thorough = getattr(ns, "refs_thorough", False)
-        cache_path = getattr(ns, "refs_cache", None)
-        if cache_path is not None:
-            cache_path = Path(cache_path) if Path(cache_path).is_absolute() else repo_root / cache_path
-        else:
-            cache_path = repo_root / ".references_verified.json"
-
-        only_keys: Optional[List[str]] = None
-        only_from_report = getattr(ns, "refs_only_from_report", None)
-        only_keys_file = getattr(ns, "refs_only_keys_file", None)
-        if only_from_report:
-            report_path = Path(only_from_report) if Path(only_from_report).is_absolute() else repo_root / only_from_report
-            if report_path.exists():
-                only_keys = reference_check.parse_report_keys(report_path)
-            else:
-                console.print(f"[red]Report not found: {report_path}[/red]")
-                return ValidationRunResult(name="references", description="Bibliography vs academic DBs (hallucinator)", files_checked=0, issues=[ValidationIssue(file=str(report_path), line=0, code="references", message=f"Report not found: {report_path}", severity="error")], elapsed_ms=0)
-        elif only_keys_file:
-            keys_path = Path(only_keys_file) if Path(only_keys_file).is_absolute() else repo_root / only_keys_file
-            if keys_path.exists():
-                only_keys = [line.strip() for line in keys_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-            else:
-                console.print(f"[red]Keys file not found: {keys_path}[/red]")
-                return ValidationRunResult(name="references", description="Bibliography vs academic DBs (hallucinator)", files_checked=0, issues=[ValidationIssue(file=str(keys_path), line=0, code="references", message=f"Keys file not found: {keys_path}", severity="error")], elapsed_ms=0)
-
-        passed, elapsed_ms, issue_dicts, files_checked = reference_check.run(
-            bib_paths,
-            output_path=output_path,
-            limit=limit,
-            dedupe=True,
-            resilient=True,
-            console=console,
-            cache_path=cache_path,
-            skip_verified=skip_verified,
-            thorough=thorough,
-            only_keys=only_keys,
-        )
-        issues = [
-            ValidationIssue(
-                file=d["file"],
-                line=d["line"],
-                code=d["code"],
-                message=d["message"],
-                severity=d.get("severity", "error"),
-            )
-            for d in issue_dicts
-        ]
-        return ValidationRunResult(
-            name="references",
-            description="Bibliography vs academic DBs (hallucinator)",
-            files_checked=files_checked,
-            issues=issues,
-            elapsed_ms=elapsed_ms,
-        )
 
     # ------------------------------------------------------------------
     # Shared helpers

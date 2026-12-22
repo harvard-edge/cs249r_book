@@ -48,6 +48,6 @@ forgiven in `books/config/binder/baselines/bib_lint*_baseline.json`.
 tool's name and never a person's.
 
 These commands change the bibliography, so they are not checks: `binder bib add`,
-`binder bib mechanical`, `binder bib update`, and `binder/cli/checks/bib_lint.py`, which
+`binder bib mechanical`, `binder bib update`, and `binder/tools/scripts/maintenance/bib_lint.py`, which
 rebuilds the baselines. `binder check references` asks outside databases about each entry
-and writes a report; it is in `binder/cli/checks/reference_check.py`.
+and writes a report; it is in `binder/cli/commands/_references.py`.

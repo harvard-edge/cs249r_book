@@ -8,7 +8,7 @@ Quarto source actually support the local claim where they appear.
 Generate one packet per chapter-sized audit unit:
 
 ```bash
-python3 binder/tools/scripts/build_citation_reference_packets.py \
+python3 binder/tools/scripts/audit/build_citation_reference_packets.py \
   --out-dir review/citation-reference-validation
 ```
 

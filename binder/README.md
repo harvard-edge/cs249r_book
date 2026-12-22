@@ -109,7 +109,7 @@ the HTML build to confirm that the Explore controls still work.
 | Check groups, batched pre-commit runner, and reporting | `binder/cli/commands/validate.py` + `binder/cli/commands/_precommit_runner.py` |
 | Check targets and volume selection | `binder/cli/commands/_validation_targets.py` |
 | PDF layout helpers | `binder/cli/commands/layout.py` + `binder/cli/layout/` |
-| Individual source checks and rendered-text comparisons | `binder/cli/checks/` and `binder/tools/audit/fmt/` |
+| Individual source checks and rendered-text comparisons | `binder/topics/` and `binder/tools/audit/fmt/` |
 | Regression tests and sample inputs | `binder/tests/` |
 
 Keep new checks in focused modules. Register their scopes in the command

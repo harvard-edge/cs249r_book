@@ -53,7 +53,7 @@ binder/
 | Verb(s) | Implementation Home | Role |
 |---------|---------------------|------|
 | `build`, `preview`, `debug` | `binder/cli/commands/build.py`, `preview.py`, `debug.py` | Render HTML/PDF/EPUB across `vol1`–`vol4`, live-reload chapters, and bisect build failures. |
-| `check` *(alias: `validate`)* | `binder/cli/commands/validate.py` + `_precommit_runner.py` + `binder/cli/checks/` | Read-only validation across check groups and scopes (run `./binder/binder check` for the live catalog); pre-commit and CI gate surface. |
+| `check` *(alias: `validate`)* | `binder/cli/commands/validate.py` + `_precommit_runner.py` | Read-only validation across check groups and scopes (run `./binder/binder check` for the live catalog); pre-commit and CI gate surface. |
 | `format` | `binder/cli/commands/formatting.py` | Deterministic source formatters (`blanks`, `python`, `lists`, `divs`, `tables`, `prettify`, `percent-tables`, `mitpress-terms`, `all`) with `--check` dry-run mode. |
 | `fix` *(alias: `maintain`)* | `binder/cli/commands/maintenance.py` | Targeted maintenance and repairs (`glossary`, `images`, `repo-health`, `headers`, `footnotes`, `bib`). |
 | `bib` | `binder/cli/commands/bib.py`, `binder/cli/core/bib_gateway.py`, `binder/cli/core/bib_mechanical.py` | Bibliography mechanical fixes, normalization, sync, cleanup, and metadata updates. |

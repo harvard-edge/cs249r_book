@@ -40,7 +40,7 @@ This file covers check implementation conventions, script ownership rules, and p
 - `registry` (all scopes) and `units --scope physics` → `binder/topics/mlsysim/`, one file per check
 - `pdf` (all scopes) → `binder/topics/pdf/`, one file per check
 - `epub` (all scopes) → `binder/topics/epub/`, one file per check ([what each one finds](../topics/epub/README.md))
-- `references` → `binder/cli/checks/reference_check.py`
+- `references` → `binder/cli/commands/_references.py`
 - `bib mechanical|sync` → `binder/cli/core/bib_mechanical.py`, `binder/cli/core/bib_sync_preserve.py`
 - `clean artifacts` → `binder/cli/core/artifacts.py`
 

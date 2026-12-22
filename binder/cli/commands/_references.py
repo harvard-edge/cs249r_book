@@ -21,7 +21,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote_plus
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
 
 # Optional deps; fail at run time with clear message if missing
 try:
@@ -449,3 +451,63 @@ def run(
         _save_cache(Path(cache_path), updates)
 
     return passed, elapsed_ms, issues, n
+
+
+def check_references(
+    repo_root: Path, options: Mapping[str, Any], console: Any
+) -> ValidationRunResult:
+    """Look up the bibliography as the ``--refs-...`` options of ``binder check`` ask."""
+
+    def path_of(option: str) -> Optional[Path]:
+        return repo_root / options[option] if options.get(option) else None  # keeps absolute paths
+
+    report, keys_file = path_of("refs_only_from_report"), path_of("refs_only_keys_file")
+    chosen = report or keys_file
+    only_keys: Optional[List[str]] = None
+    if chosen and not chosen.exists():
+        message = f"{'Report' if report else 'Keys file'} not found: {chosen}"
+        console.print(f"[red]{message}[/red]")
+        return _result([ValidationIssue(str(chosen), 0, "references", message)])
+    if report:
+        only_keys = parse_report_keys(report)
+    elif keys_file:
+        lines = keys_file.read_text(encoding="utf-8").splitlines()
+        only_keys = [line.strip() for line in lines if line.strip()]
+
+    output = options.get("refs_output")
+    _, elapsed_ms, found, files_checked = run(
+        [repo_root / path for path in options.get("refs_file") or DEFAULT_BIB_REL_PATHS],
+        output_path=Path(output) if output else None,
+        limit=options.get("refs_limit"),
+        dedupe=True,
+        resilient=True,
+        console=console,
+        cache_path=path_of("refs_cache") or repo_root / ".references_verified.json",
+        skip_verified=options.get("refs_skip_verified", False),
+        thorough=options.get("refs_thorough", False),
+        only_keys=only_keys,
+    )
+    issues = [
+        ValidationIssue(
+            file=issue["file"],
+            line=issue["line"],
+            code=issue["code"],
+            message=issue["message"],
+            severity=issue.get("severity", "error"),
+        )
+        for issue in found
+    ]
+    return _result(issues, files_checked, elapsed_ms)
+
+
+def _result(
+    issues: List[ValidationIssue], files_checked: int = 0, elapsed_ms: int = 0
+) -> ValidationRunResult:
+    """Describe a finished lookup."""
+    return ValidationRunResult(
+        name="references",
+        description="Bibliography vs academic DBs (hallucinator)",
+        files_checked=files_checked,
+        issues=issues,
+        elapsed_ms=elapsed_ms,
+    )

@@ -91,7 +91,7 @@ def test_scope_specs_covers_every_default_scope_and_optin_precommit_scopes() -> 
 
 def test_validate_scope_specs_rejects_unregistered_default_scope() -> None:
     augmented = {g: list(scopes) for g, scopes in ValidateCommand.GROUPS.items()}
-    augmented["prose"].append(Scope("unregistered-default-check", "_run_noop", default=True))
+    augmented["prose"].append(Scope("unregistered-default-check", default=True))
     with pytest.raises(RuntimeError, match="unregistered-default-check"):
         validate_scope_specs(augmented)
 

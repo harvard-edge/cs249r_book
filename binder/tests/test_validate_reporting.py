@@ -52,14 +52,6 @@ def test_rendered_check_on_a_chapter_reports_a_missing_build(tmp_path):
     assert [issue.code for issue in result.issues] == ["html_audit_missing"]
 
 
-def test_checker_error_names_the_scope_and_a_rerun_command():
-    issue = ValidateCommand._checker_error("vol1/x.qmd", 0, "content", ValueError("boom"))
-
-    assert issue.severity == "error"
-    assert "ValueError: boom" in issue.message
-    assert "--scope content" in issue.suggestion
-
-
 def test_missing_pdf_is_reported_not_passed(tmp_path):
     result = _command(tmp_path)._run_topic_check(
         pdf_numbering.CHECK, tmp_path / "books", SimpleNamespace(vol3=True, vol4=True)
@@ -136,34 +128,3 @@ def test_bib_hygiene_chapter_dir_without_local_bib_resolves_shared_bib(tmp_path)
     assert cmd._bib_files(chapter_dir) == [shared_bib]
 
     assert cmd.run(["bib", "--scope", "hygiene", "--path", str(chapter_dir)]) is True
-
-
-def test_core_and_checks_layering_and_reexport_identity():
-    """Core modules never import checks/commands; checks never import commands; re-exports keep identity."""
-    import ast
-    from binder.cli.commands import headings, validate
-    from binder.cli.core import heading_case, validation_types
-
-    assert validate.ValidationIssue is validation_types.ValidationIssue
-    assert validate.ValidationRunResult is validation_types.ValidationRunResult
-    assert headings.transform_sentence_case is heading_case.transform_sentence_case
-    assert headings.is_exempt_callout_title is heading_case.is_exempt_callout_title
-
-    cli_root = Path(validate.__file__).resolve().parents[1]
-    violations = []
-    for layer, forbidden in (("core", ("checks", "commands")), ("checks", ("commands",))):
-        for py_file in sorted((cli_root / layer).glob("*.py")):
-            tree = ast.parse(py_file.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    targets = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    targets = [node.module or ""]
-                else:
-                    continue
-                for mod in targets:
-                    parts = mod.split(".")
-                    if any(bad in parts for bad in forbidden):
-                        violations.append(f"{py_file.relative_to(cli_root)}:{node.lineno}: {mod}")
-
-    assert violations == []
