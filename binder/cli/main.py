@@ -290,16 +290,16 @@ class MLSysBookCLI:
 
     def _parse_build_args(self, args):
         """Parse ``binder build`` arguments into format, scope, and target components."""
-        return _load_command_attr("build", "parse_build_args")(args)
+        return _load_command_attr("_build_args", "parse_build_args")(args)
 
     @staticmethod
     def _extract_parallel_options(args):
         """Separate parallel-build flags from the rest of a ``build`` or ``debug`` argument list."""
-        return _load_command_attr("build", "extract_parallel_options")(args)
+        return _load_command_attr("_build_args", "extract_parallel_options")(args)
 
     def _run_parallel_build(self, args, workers, keep_workspaces, each_chapter, json_output, status_console):
         """Run a ``binder build`` request with the worktree runner."""
-        return _load_command_attr("build", "run_parallel_build")(
+        return _load_command_attr("_build_parallel", "run_parallel_build")(
             self, args, workers, keep_workspaces, each_chapter, json_output, status_console
         )
 

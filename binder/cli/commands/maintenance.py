@@ -5,22 +5,20 @@ Handles setup, switch, hello, about, and other maintenance operations.
 """
 
 import argparse
-import hashlib
 import importlib.util
 import json
-import os
-import re
 import subprocess
-import shutil
-import time
 from collections import defaultdict
-from datetime import datetime
 from pathlib import Path
 from typing import Optional
+
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from binder.cli.commands._footnotes import fix_footnotes
+from binder.cli.commands._images import compress_images, large_images
+from binder.cli.commands._section_ids import fix_section_ids
 from binder.cli.core.cli_args import parse_exit_ok
 from binder.cli.core.discovery import discover_volumes, format_volume_display_name
 from binder.cli.core.project_config import load_project_config, resolve_volume_title
@@ -374,9 +372,10 @@ class MaintenanceCommand:
                 return False
             files = list(ns.file)
             if ns.all:
-                files.extend(self._find_images_for_compression(ns.min_size_mb))
+                files.extend(large_images(self.config_manager, ns.min_size_mb))
                 files = sorted(set(files))
-            return self._maintain_images_compress(
+            return compress_images(
+                self.config_manager,
                 files=files,
                 quality=ns.quality,
                 apply=ns.apply,
@@ -396,7 +395,7 @@ class MaintenanceCommand:
                 console.print(f"[red]❌ Supported actions: {', '.join(valid_actions)}[/red]")
                 return False
             root = self._resolve_content_path(ns.path, volume=selected_volume)
-            return self._maintain_section_ids(
+            return fix_section_ids(
                 root=root,
                 action=ns.action,
                 force=ns.force,
@@ -410,7 +409,7 @@ class MaintenanceCommand:
                 console.print(f"[red]❌ Supported actions: {', '.join(valid_actions)}[/red]")
                 return False
             root = self._resolve_content_path(ns.path, volume=selected_volume)
-            return self._maintain_footnotes(
+            return fix_footnotes(
                 root=root,
                 action=ns.action,
                 dry_run=ns.dry_run,
@@ -549,444 +548,10 @@ class MaintenanceCommand:
                 return base / k
         return base
 
-    # ------------------------------------------------------------------
-    # Section ID management  (ported from manage_section_ids.py)
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _simple_slugify(text: str) -> str:
-        """Convert header text to a slug, removing stopwords."""
-        try:
-            from nltk.corpus import stopwords
-            stop_words = set(stopwords.words("english"))
-        except Exception:
-            stop_words = {
-                "a", "an", "the", "and", "or", "but", "in", "on", "at", "to",
-                "for", "of", "with", "by", "from", "is", "it", "as", "be",
-                "was", "are", "were", "been", "being", "have", "has", "had",
-                "do", "does", "did", "will", "would", "could", "should",
-                "may", "might", "shall", "can", "not", "no", "so", "if",
-                "than", "that", "this", "these", "those", "then", "there",
-                "what", "which", "who", "whom", "how", "when", "where", "why",
-                "all", "each", "every", "both", "few", "more", "most", "other",
-                "some", "such", "only", "own", "same", "too", "very",
-            }
-        words = text.lower().split()
-        filtered = []
-        for word in words:
-            word = re.sub(r"[^\w\s]", "", word)
-            if word and word not in stop_words:
-                filtered.append(word)
-        return "-".join(filtered)
-
-    @staticmethod
-    def _generate_section_id(title, file_path, chapter_title, parent_sections=None, is_chapter=False):
-        """Generate a unique section ID."""
-        clean_title = MaintenanceCommand._simple_slugify(title)
-        if is_chapter:
-            return f"sec-{clean_title}"
-        clean_chapter = MaintenanceCommand._simple_slugify(chapter_title)
-        hierarchy = ""
-        if parent_sections:
-            hierarchy = "|".join(MaintenanceCommand._simple_slugify(p) for p in parent_sections)
-        hash_input = f"{file_path}|{chapter_title}|{title}|{hierarchy}".encode("utf-8")
-        hash_suffix = hashlib.sha1(hash_input).hexdigest()[:4]
-        return f"sec-{clean_chapter}-{clean_title}-{hash_suffix}"
-
-    def _maintain_section_ids(self, root: Path, action: str, force: bool, dry_run: bool, backup: bool) -> bool:
-        """Manage section IDs: add, repair, list, remove."""
-        header_pat = re.compile(r"^(#{1,6})\s+(.+?)(?:\s*\{[^}]*\})?$")
-        div_start = re.compile(r"^:::\s*\{\.")
-        div_end = re.compile(r"^:::\s*$")
-        code_pat = re.compile(r"^```[^`]*$")
-        sec_id_pat = re.compile(r"\{#(sec-[^}]+)\}")
-
-        files = sorted(root.rglob("*.qmd")) if root.is_dir() else ([root] if root.suffix == ".qmd" else [])
-        if not files:
-            console.print("[yellow]No .qmd files found.[/yellow]")
-            return False
-
-        total_added = 0
-        total_updated = 0
-        total_removed = 0
-        total_listed = 0
-        id_replacements: dict[str, str] = {}
-
-        for file in files:
-            lines = file.read_text(encoding="utf-8").splitlines(keepends=True)
-            in_code = False
-            in_div = False
-            in_html_comment = False
-            modified = False
-            chapter_title = None
-            section_hierarchy: list[str] = []
-
-            # Find chapter title first
-            tmp_code = False
-            tmp_div = False
-            tmp_html_comment = False
-            for line in lines:
-                s = line.strip()
-                # HTML comments are tracked OUTSIDE code blocks so a fence
-                # inside an HTML comment (e.g. a hidden TikZ example) does
-                # not flip in_code and corrupt the rest of the file's state.
-                if not tmp_code:
-                    if "<!--" in s and "-->" not in s:
-                        tmp_html_comment = True
-                        continue
-                    if tmp_html_comment:
-                        if "-->" in s:
-                            tmp_html_comment = False
-                        continue
-                if code_pat.match(s):
-                    tmp_code = not tmp_code
-                    continue
-                if tmp_code:
-                    continue
-                if div_start.match(s):
-                    tmp_div = True
-                    continue
-                if div_end.match(s):
-                    tmp_div = False
-                    continue
-                if tmp_div:
-                    continue
-                m = header_pat.match(line)
-                if m and len(m.group(1)) == 1:
-                    chapter_title = m.group(2).strip()
-                    break
-
-            if not chapter_title and action in ("add", "repair"):
-                console.print(f"[yellow]⚠️ No chapter title in {file}, skipping[/yellow]")
-                continue
-
-            if action == "list":
-                console.print(f"\n[cyan]📋 {file}[/cyan]")
-                count = 0
-                for i, line in enumerate(lines, 1):
-                    s = line.strip()
-                    if not in_code:
-                        if "<!--" in s and "-->" not in s:
-                            in_html_comment = True
-                            continue
-                        if in_html_comment:
-                            if "-->" in s:
-                                in_html_comment = False
-                            continue
-                    if code_pat.match(s):
-                        in_code = not in_code
-                        continue
-                    if in_code:
-                        continue
-                    if div_start.match(s):
-                        in_div = True
-                        continue
-                    if div_end.match(s):
-                        in_div = False
-                        continue
-                    if in_div:
-                        continue
-                    m = header_pat.match(line)
-                    if not m:
-                        continue
-                    attrs = ""
-                    if "{" in line:
-                        a_s = line.find("{")
-                        a_e = line.rfind("}")
-                        if a_e > a_s:
-                            attrs = line[a_s:a_e + 1]
-                    if ".unnumbered" in attrs:
-                        continue
-                    count += 1
-                    sid = sec_id_pat.search(line)
-                    if sid:
-                        console.print(f"  {count:3d}. {m.group(2).strip()}  →  #{sid.group(1)}")
-                    else:
-                        console.print(f"  {count:3d}. {m.group(2).strip()}  [red](NO ID)[/red]")
-                total_listed += count
-                continue
-
-            if backup and not dry_run:
-                bak = f"{file}.backup.{int(time.time())}"
-                shutil.copy2(file, bak)
-                console.print(f"[dim]💾 Backup: {bak}[/dim]")
-
-            for i, line in enumerate(lines):
-                s = line.strip()
-                if not in_code:
-                    if "<!--" in s and "-->" not in s:
-                        in_html_comment = True
-                        continue
-                    if in_html_comment:
-                        if "-->" in s:
-                            in_html_comment = False
-                        continue
-                if code_pat.match(s):
-                    in_code = not in_code
-                    continue
-                if in_code:
-                    continue
-                if div_start.match(s):
-                    in_div = True
-                    continue
-                if div_end.match(s):
-                    in_div = False
-                    continue
-                if in_div:
-                    continue
-
-                m = header_pat.match(line)
-                if not m:
-                    continue
-
-                hashes, title = m.groups()
-                level = len(hashes)
-
-                while len(section_hierarchy) >= level:
-                    section_hierarchy.pop()
-                section_hierarchy.append(title.strip())
-                parent_sections = section_hierarchy[:-1] if len(section_hierarchy) > 1 else []
-
-                attrs = ""
-                if "{" in line:
-                    a_s = line.find("{")
-                    a_e = line.rfind("}")
-                    if a_e > a_s:
-                        attrs = line[a_s:a_e + 1]
-                if ".unnumbered" in attrs:
-                    continue
-
-                existing = sec_id_pat.search(line)
-
-                if action == "remove":
-                    if existing:
-                        new_attrs = re.sub(r"#sec-[^}\s]+", "", attrs)
-                        new_attrs = re.sub(r"\s+", " ", new_attrs).strip()
-                        if new_attrs in ("{}", "{ }", ""):
-                            lines[i] = f"{hashes} {title}\n"
-                        else:
-                            lines[i] = f"{hashes} {title} {new_attrs}\n"
-                        modified = True
-                        total_removed += 1
-                        console.print(f"  🗑️  Removed: {title.strip()}")
-
-                elif action == "add":
-                    if not existing:
-                        is_ch = (level == 1)
-                        new_id = self._generate_section_id(title, str(file), chapter_title, parent_sections, is_ch)
-                        if attrs:
-                            lines[i] = f"{hashes} {title} {attrs} {{#{new_id}}}\n"
-                        else:
-                            lines[i] = f"{hashes} {title} {{#{new_id}}}\n"
-                        modified = True
-                        total_added += 1
-                        console.print(f"  ➕ Added: {title.strip()} → #{new_id}")
-
-                elif action == "repair":
-                    is_ch = (level == 1)
-                    new_id = self._generate_section_id(title, str(file), chapter_title, parent_sections, is_ch)
-                    if existing:
-                        old_id = existing.group(1)
-                        if old_id != new_id:
-                            id_replacements[old_id] = new_id
-                            new_attrs = re.sub(r"#sec-[^}\s]+", f"#{new_id}", attrs)
-                            lines[i] = f"{hashes} {title} {new_attrs}\n"
-                            modified = True
-                            total_updated += 1
-                            console.print(f"  🔄 {title.strip()}: {old_id} → {new_id}")
-                    else:
-                        if attrs:
-                            lines[i] = f"{hashes} {title} {attrs} {{#{new_id}}}\n"
-                        else:
-                            lines[i] = f"{hashes} {title} {{#{new_id}}}\n"
-                        modified = True
-                        total_added += 1
-                        console.print(f"  ➕ Added: {title.strip()} → #{new_id}")
-
-            if modified and not dry_run:
-                file.write_text("".join(lines), encoding="utf-8")
-                console.print(f"[green]✅ Saved: {file}[/green]")
-
-        # Summary
-        console.print("\n[bold]Summary:[/bold]")
-        if action == "list":
-            console.print(f"  Total sections: {total_listed}")
-        else:
-            console.print(f"  Added: {total_added}  Updated: {total_updated}  Removed: {total_removed}")
-            if dry_run:
-                console.print("[dim]  (dry-run — no files modified)[/dim]")
-            if id_replacements and action == "repair":
-                console.print(f"  [yellow]{len(id_replacements)} ID replacement(s) collected[/yellow]")
-                console.print("  [dim]Run cross-reference update separately if needed.[/dim]")
-
-        return True
-
-    # ------------------------------------------------------------------
+# ------------------------------------------------------------------
     # Footnote maintenance  (ported from footnote_cleanup.py)
     # ------------------------------------------------------------------
 
-    def _maintain_footnotes(self, root: Path, action: str, dry_run: bool, backup: bool) -> bool:
-        """Manage footnotes: cleanup, reorganize, remove."""
-        ref_pat = re.compile(r"\[\^([^]]+)\]")
-        def_pat = re.compile(r"^\[\^([^]]+)\]:\s*(.+)$", re.MULTILINE)
-
-        files = sorted(root.rglob("*.qmd")) if root.is_dir() else ([root] if root.suffix == ".qmd" else [])
-        if not files:
-            console.print("[yellow]No .qmd files found.[/yellow]")
-            return False
-
-        total_modified = 0
-        total_issues_fixed = 0
-
-        for file in files:
-            content = file.read_text(encoding="utf-8")
-            original = content
-
-            if action == "cleanup":
-                # Remove undefined refs and unused defs
-                fn_defs = {m.group(1): m.group(2) for m in def_pat.finditer(content)}
-                fn_refs: set[str] = set()
-                lines = content.split("\n")
-                for line in lines:
-                    for m in ref_pat.finditer(line):
-                        fn_id = m.group(1)
-                        dm = def_pat.match(line)
-                        if dm and dm.group(1) == fn_id:
-                            continue
-                        fn_refs.add(fn_id)
-
-                undefined = fn_refs - set(fn_defs.keys())
-                unused = set(fn_defs.keys()) - fn_refs
-                if not undefined and not unused:
-                    continue
-
-                # Remove undefined refs
-                for ref_id in undefined:
-                    content = re.sub(rf"\[\^{re.escape(ref_id)}\]", "", content)
-                    total_issues_fixed += 1
-
-                # Remove unused defs
-                new_lines = []
-                skip = False
-                for line in content.split("\n"):
-                    dm = re.match(r"^\[\^([^]]+)\]:", line)
-                    if dm and dm.group(1) in unused:
-                        skip = True
-                        total_issues_fixed += 1
-                        continue
-                    if skip:
-                        if line and (line[0] in (" ", "\t")):
-                            continue
-                        elif not line.strip():
-                            skip = False
-                            continue
-                        else:
-                            skip = False
-                    new_lines.append(line)
-                content = "\n".join(new_lines)
-
-            elif action == "remove":
-                # Remove all footnote refs and defs
-                fn_defs = {m.group(1) for m in def_pat.finditer(content)}
-                fn_refs_set: set[str] = set()
-                for m in ref_pat.finditer(content):
-                    fn_refs_set.add(m.group(1))
-
-                for ref_id in fn_refs_set:
-                    content = re.sub(rf"\[\^{re.escape(ref_id)}\]", "", content)
-
-                new_lines = []
-                skip = False
-                for line in content.split("\n"):
-                    if re.match(r"^\[\^[^\]]+\]:", line):
-                        skip = True
-                        continue
-                    if skip:
-                        if line and (line[0] in (" ", "\t")):
-                            continue
-                        elif not line.strip():
-                            skip = False
-                            continue
-                        else:
-                            skip = False
-                    new_lines.append(line)
-                content = "\n".join(new_lines)
-
-            elif action == "reorganize":
-                # Move definitions to after their first reference paragraph
-                fn_defs_map = {}
-                for m in def_pat.finditer(content):
-                    fn_defs_map[m.group(1)] = m.group(2)
-                fn_refs_map: dict[str, list[int]] = defaultdict(list)
-                lines = content.split("\n")
-                for line_num, line in enumerate(lines):
-                    for m in ref_pat.finditer(line):
-                        fn_id = m.group(1)
-                        dm = def_pat.match(line)
-                        if dm and dm.group(1) == fn_id:
-                            continue
-                        fn_refs_map[fn_id].append(line_num)
-
-                if not fn_defs_map:
-                    continue
-
-                # Remove existing defs
-                skip_lines: set[int] = set()
-                for i, line in enumerate(lines):
-                    if def_pat.match(line):
-                        skip_lines.add(i)
-
-                new_lines = []
-                processed: set[str] = set()
-                for i, line in enumerate(lines):
-                    if i in skip_lines:
-                        continue
-                    new_lines.append(line)
-
-                    # Check for refs in this line
-                    line_refs = []
-                    for m in ref_pat.finditer(line):
-                        fn_id = m.group(1)
-                        if fn_id in fn_defs_map and fn_id not in processed:
-                            line_refs.append(fn_id)
-
-                    if line_refs:
-                        # Find paragraph end
-                        para_end = i
-                        for j in range(i + 1, len(lines)):
-                            if j in skip_lines:
-                                continue
-                            next_line = lines[j].strip()
-                            if not next_line or next_line.startswith("#") or next_line.startswith(":::") or next_line.startswith("```") or next_line.startswith("|") or def_pat.match(lines[j]):
-                                break
-                            para_end = j
-
-                        if i == para_end:
-                            new_lines.append("")
-                            for fn_id in line_refs:
-                                if fn_id in fn_defs_map:
-                                    new_lines.append(f"[^{fn_id}]: {fn_defs_map[fn_id]}")
-                                    processed.add(fn_id)
-
-                content = "\n".join(new_lines)
-
-            if content != original:
-                total_modified += 1
-                if backup and not dry_run:
-                    bak = file.with_suffix(file.suffix + ".bak")
-                    shutil.copy2(file, bak)
-                if not dry_run:
-                    file.write_text(content, encoding="utf-8")
-                console.print(f"[green]✅ {action}: {file}[/green]")
-            else:
-                console.print(f"[dim]⏭️  No changes: {file}[/dim]")
-
-        console.print(f"\n[bold]Summary:[/bold] {total_modified} file(s) modified")
-        if action == "cleanup":
-            console.print(f"  Issues fixed: {total_issues_fixed}")
-        if dry_run:
-            console.print("[dim]  (dry-run — no files modified)[/dim]")
-        return True
 
     def _maintain_glossary_paths(self, volume: str = None) -> bool:
         """Show the canonical glossary source files."""
@@ -1012,146 +577,6 @@ class MaintenanceCommand:
 
         return all_ok
 
-    def _find_images_for_compression(self, min_size_mb: int):
-        """Find large images under contents for bulk compression."""
-        contents = self.config_manager.book_dir
-        image_files = []
-        min_bytes = min_size_mb * 1024 * 1024
-        for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp"):
-            for image in contents.rglob(ext):
-                if image.is_file() and image.stat().st_size >= min_bytes:
-                    image_files.append(str(image))
-        return image_files
-
-    @staticmethod
-    def _target_size_for_image(image_path: str) -> str:
-        """Pick an ImageMagick resize geometry from substrings of the lowercased filename.
-
-        Hardware keywords map to 1200x900, then screenshot keywords to 1000x750,
-        then diagram keywords to 800x600; anything else gets 1000x750.
-        """
-        filename = os.path.basename(image_path).lower()
-        if any(keyword in filename for keyword in ["setup", "kit", "board", "hardware", "assembled"]):
-            return "1200x900"
-        if any(keyword in filename for keyword in ["screenshot", "screen", "ui", "system"]):
-            return "1000x750"
-        if any(keyword in filename for keyword in ["diagram", "chart", "graph", "boat"]):
-            return "800x600"
-        return "1000x750"
-
-    def _maintain_images_compress(
-        self,
-        files,
-        quality: int = 85,
-        apply: bool = False,
-        preserve_dimensions: bool = False,
-        smart_compression: bool = False,
-    ) -> bool:
-        """Compress selected images with optional in-place apply."""
-        if not files:
-            console.print("[yellow]⚠️ No files selected. Use -f/--file or --all[/yellow]")
-            return False
-
-        if shutil.which("magick") is None:
-            console.print("[red]❌ ImageMagick `magick` command not found.[/red]")
-            return False
-
-        backup_dir = Path.cwd() / f"image_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        console.print(f"[dim]💾 Backup directory: {backup_dir}[/dim]")
-
-        total_original = 0.0
-        total_compressed = 0.0
-        processed = 0
-
-        for image_path in files:
-            src = Path(image_path)
-            if not src.exists():
-                console.print(f"[yellow]⚠️ Missing file: {src}[/yellow]")
-                continue
-
-            processed += 1
-            shutil.copy2(src, backup_dir / src.name)
-            original_size = src.stat().st_size / (1024 * 1024)
-            total_original += original_size
-
-            quality_out = Path(f"{src}.compressed")
-            resize_out = Path(f"{src}.resized")
-
-            def run_magick(cmd):
-                """Run an ImageMagick command; on failure print its error and return False."""
-                try:
-                    result = subprocess.run(cmd, capture_output=True, text=True)
-                except FileNotFoundError:
-                    console.print("[red]❌ ImageMagick `magick` is not on PATH (brew install imagemagick)[/red]")
-                    return False
-                if result.returncode != 0:
-                    reason = (result.stderr or result.stdout).strip().splitlines()
-                    console.print(f"[red]   {' '.join(cmd[:2])} exited {result.returncode}: "
-                                  f"{reason[-1] if reason else 'no output'}[/red]")
-                return result.returncode == 0
-
-            if smart_compression:
-                ok = run_magick(["magick", str(src), "-quality", str(quality), "-strip", str(quality_out)])
-                if not ok or not quality_out.exists():
-                    console.print(f"[red]❌ Failed to compress {src}[/red]")
-                    continue
-                quality_size = quality_out.stat().st_size / (1024 * 1024)
-                if quality_size <= 1.0:
-                    out_path = quality_out
-                else:
-                    target_size = self._target_size_for_image(str(src))
-                    ok_resize = run_magick(
-                        ["magick", str(src), "-resize", f"{target_size}>", "-quality", str(quality), "-strip", str(resize_out)]
-                    )
-                    out_path = resize_out if ok_resize and resize_out.exists() else quality_out
-            elif preserve_dimensions:
-                ok = run_magick(["magick", str(src), "-quality", str(quality), "-strip", str(quality_out)])
-                if not ok or not quality_out.exists():
-                    console.print(f"[red]❌ Failed to compress {src}[/red]")
-                    continue
-                out_path = quality_out
-            else:
-                target_size = self._target_size_for_image(str(src))
-                ok = run_magick(
-                    ["magick", str(src), "-resize", f"{target_size}>", "-quality", str(quality), "-strip", str(quality_out)]
-                )
-                if not ok or not quality_out.exists():
-                    console.print(f"[red]❌ Failed to compress {src}[/red]")
-                    continue
-                out_path = quality_out
-
-            compressed_size = out_path.stat().st_size / (1024 * 1024)
-            total_compressed += compressed_size
-            savings = original_size - compressed_size
-            savings_pct = (savings / original_size * 100) if original_size > 0 else 0
-            console.print(
-                f"[green]✅ {src.name}[/green] {original_size:.2f}MB -> {compressed_size:.2f}MB "
-                f"(saved {savings:.2f}MB, {savings_pct:.1f}%)"
-            )
-
-            if apply:
-                shutil.move(str(out_path), str(src))
-                console.print(f"[dim]Applied: {src}[/dim]")
-            else:
-                console.print(f"[dim]Dry-run output: {out_path}[/dim]")
-
-            # cleanup stale alternate output if unused
-            for candidate in (quality_out, resize_out):
-                if candidate.exists() and candidate != out_path:
-                    candidate.unlink()
-
-        if processed == 0:
-            console.print("[yellow]⚠️ No valid image files were processed.[/yellow]")
-            return False
-
-        console.print(
-            f"[bold]Summary:[/bold] original={total_original:.2f}MB compressed={total_compressed:.2f}MB "
-            f"savings={total_original - total_compressed:.2f}MB"
-        )
-        if not apply:
-            console.print("[dim]Use --apply to replace original files after review.[/dim]")
-        return True
 
     def _maintain_repo_health(self, min_size_mb: int = 5, json_output: bool = False) -> bool:
         """Run repository health checks (non-destructive)."""
