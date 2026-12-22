@@ -40,7 +40,6 @@ INDEPENDENT_TREES = (
 # Ratchet invariant: this set may ONLY shrink as tools are migrated or retired;
 # no new file under binder/cli/ may introduce a dependency on binder/tools/.
 GRANDFATHERED_CLI_TO_TOOLS: frozenset[str] = frozenset({
-    "binder/cli/checks/_registry_checks.py",
     "binder/cli/checks/figure_print_scale.py",
     "binder/cli/checks/figures_checks.py",
     "binder/cli/commands/audit.py",

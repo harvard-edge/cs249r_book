@@ -380,9 +380,9 @@ def _prose_exec(qmd: Path, timeout_s: int = 120) -> tuple[bool, str]:
 
 
 def _registry_scan(qmd: Path) -> tuple[bool, str]:
-    """Run ``book_check_registry_sources.py`` on the QMD; return (exit 0, last 200 chars of output)."""
+    """Run ``check registry --scope sources`` on the QMD; return (exit 0, last 200 chars)."""
     proc = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "binder/tools/audit/book_check_registry_sources.py"), str(qmd)],
+        [str(REPO_ROOT / "binder/binder"), "check", "registry", "--scope", "sources", "--path", str(qmd)],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,

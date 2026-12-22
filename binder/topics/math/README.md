@@ -46,5 +46,6 @@ through `books/config/binder/rules/unit_token_allowlist.txt`.
 `check math --scope attr-leaks --include-lightbox` also reports math in figure captions,
 which the pop-up view of a figure shows as LaTeX.
 
-`check math --scope render-audit`, which builds the book, and `check units --scope physics`,
-which runs unit tests, are still in `binder/cli/commands/validate.py`.
+`check math --scope render-audit`, which builds the book, is still in
+`binder/cli/commands/validate.py`. `check units --scope physics` is in
+[`mlsysim/`](../mlsysim/README.md).

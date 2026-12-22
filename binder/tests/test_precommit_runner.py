@@ -12,7 +12,6 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from binder.cli.checks import _registry_checks
 from binder.cli.commands._precommit_runner import (
     Locality,
     PreCommitRunner,
@@ -140,7 +139,6 @@ def test_precommit_config_consolidated_hooks_and_wave_a_paths() -> None:
         "books/config/binder/rules/unit_token_allowlist.txt",
         "books/config/binder/baselines/captions_baseline.json",
         "books/config/binder/baselines/accepted_fps.json",
-        "books/config/binder/baselines/registry_migration_manifest.json",
         "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
         "books/_extensions/mlsysbook-ext/figure-explore/figure-registry.json",
         "binder/topics/math/currency.py",
@@ -822,6 +820,7 @@ def test_fault_injection_registry_sources_absorbs_legacy_import_and_bad_path(
         "```{python}\n"
         "#| echo: false\n"
         "from mlsysim.core.constants import H100_TDP, ETHERNET_400G_BW\n"
+        "pue = 1.2\n"
         "x = Hardware.Cloud.NonExistentChip.tdp\n"
         "```\n",
         encoding="utf-8",
@@ -855,8 +854,10 @@ def test_iter_qmd_files_skips_build_dir_in_index_and_registry(tmp_path: Path) ->
         "index", "tag-placement", books, SimpleNamespace()
     )
     assert (index_run.files_checked, index_run.issues) == (1, [])
-    reg_issues = _registry_checks.check_registry_sources(tmp_path)
-    assert reg_issues == []
+    [registry_run] = _make_validate_cmd(tmp_path)._run_group(
+        "registry", "sources", books, SimpleNamespace()
+    )
+    assert (registry_run.files_checked, registry_run.issues) == (1, [])
 
 
 def test_taxonomy_fix_a_catches_staffml_json_drift(monkeypatch, capsys) -> None:
@@ -889,7 +890,7 @@ def test_canonical_imports_succeed_without_shadow_roots() -> None:
         "from binder.cli.main import main; "
         "import binder.cli.commands.validate, binder.cli.commands._validation_targets, "
         "binder.cli.commands._precommit_runner, binder.cli.commands.formatting, "
-        "binder.cli.checks._registry_checks, binder.topics.registry; "
+        "binder.topics.registry; "
         "shadows = [m for m in ('cli', 'core', 'commands', 'checks', 'layout') if m in sys.modules]; "
         "assert not shadows, f'Shadow modules loaded: {shadows}'"
     )
@@ -1040,10 +1041,8 @@ def test_format_pre_commit_prints_escaped_stage_names(tmp_path: Path, monkeypatc
     assert "[blanks, mitpress-terms]" in rendered
 
 
-def test_registry_sources_checks_non_chapter_qmds_and_reports_mlsysim_import_error(
-    tmp_path: Path, monkeypatch, capsys
-) -> None:
-    """P1-5: registry:sources scans non-chapter QMDs and reports mlsysim import errors explicitly."""
+def test_registry_sources_checks_non_chapter_qmds(tmp_path: Path, capsys) -> None:
+    """P1-5: registry:sources scans changed pages that are not chapters."""
     books = tmp_path / "books"
     vol_index = books / "vol1" / "index.qmd"
     shared_inc = books / "shared" / "_includes" / "snippet.qmd"
@@ -1068,17 +1067,19 @@ def test_registry_sources_checks_non_chapter_qmds_and_reports_mlsysim_import_err
     assert "vol1/index.qmd" in flagged_files
     assert "shared/_includes/snippet.qmd" in flagged_files
 
-    # When mlsysim import fails, emit explicit mlsysim_import_error (never silently pass)
-    ch = books / "vol1" / "01_intro" / "01_intro.qmd"
-    ch.parent.mkdir(parents=True, exist_ok=True)
-    ch.write_text("```python\nx = Hardware.Cloud.NonExistentChip.tdp\n```\n", encoding="utf-8")
-    monkeypatch.setattr(
-        _registry_checks,
-        "_import_mlsysim",
-        lambda _root: (None, "ModuleNotFoundError: No module named 'pint'"),
+
+def test_external_images_reads_only_the_changed_pages(tmp_path: Path, capsys) -> None:
+    books = tmp_path / "books" / "vol1"
+    for name in ("01_a", "02_b"):
+        page = books / name / f"{name}.qmd"
+        page.parent.mkdir(parents=True)
+        page.write_text("![](https://example.com/a.png)\n", encoding="utf-8")
+
+    _, summary = _run_precommit_json(
+        tmp_path, capsys, "--group", "images", "--scope", "external", str(books / "01_a/01_a.qmd")
     )
-    issues = _registry_checks.check_registry_sources(tmp_path, paths=[ch])
-    assert any(i.code == "mlsysim_import_error" for i in issues)
+    [run] = _run_by_name(summary).values()
+    assert run["files_checked"] == 1
 
 
 def test_volume_of_ignores_ancestor_dirs_and_concept_maps_validate_taxonomy_policy(

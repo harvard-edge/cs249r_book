@@ -389,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  OK  {r.path.name}:{r.label or r.class_name} [{src}]")
             else:
                 print(
-                    f"  FAIL {r.path.name}:{r.label or r.class_name}: {r.error}",
+                    f"  FAIL {r.path.relative_to(REPO_ROOT)}:{r.label or r.class_name}: {r.error}",
                     file=sys.stderr,
                 )
 

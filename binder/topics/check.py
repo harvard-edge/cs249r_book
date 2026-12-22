@@ -55,11 +55,13 @@ class Finding:
 class Check:
     """One rule, run as ``binder check <group> --scope <name>``.
 
-    Give it one of three functions. ``find(page)`` reports problems on one page.
+    Give it one of four functions. ``find(page)`` reports problems on one page.
     ``find_across(pages)`` receives every page at once, for rules that compare
     pages. ``find_in_volume(pages, volume)`` reports problems on ``pages`` and may
     read the rest of their volume, for rules such as "defined once per volume".
-    The last two yield each finding with the page it belongs to.
+    These two yield each finding with the page it belongs to. ``find_in_repo(root)`` is
+    for rules that are not about pages, such as "these tests pass". It receives the
+    repository's folder, and yields each finding with the path of a file.
 
     ``skip`` lists path parts such as ``/frontmatter/`` whose pages are exempt.
     ``baseline`` names the entry in ``captions_baseline.json`` that forgives
@@ -82,6 +84,7 @@ class Check:
     find_in_volume: Optional[
         Callable[[Sequence[Page], Sequence[Page]], Iterable[tuple[Page, Finding]]]
     ] = None
+    find_in_repo: Optional[Callable[[Path], Iterable[tuple[str, Finding]]]] = None
     note: str = ""
     guide: str = ""
     skip: tuple[str, ...] = ()
@@ -94,10 +97,9 @@ class Check:
 
     def __post_init__(self) -> None:
         """Reject a check that does not have exactly one function."""
-        if sum(f is not None for f in (self.find, self.find_across, self.find_in_volume)) != 1:
-            raise ValueError(
-                f"{self.group}:{self.name} needs exactly one of find, find_across, find_in_volume"
-            )
+        functions = (self.find, self.find_across, self.find_in_volume, self.find_in_repo)
+        if sum(function is not None for function in functions) != 1:
+            raise ValueError(f"{self.group}:{self.name} needs exactly one find function")
 
     def applies_to(self, path: str) -> bool:
         """Return False for pages this check exempts."""
@@ -113,7 +115,7 @@ def run_check(
     display_path: Callable[[Path], str],
     use_baseline: bool = True,
 ) -> ValidationRunResult:
-    """Run ``check`` over ``files`` and return its result."""
+    """Run a check that reads pages over ``files`` and return its result."""
     started = time.time()
     files = [file for file in files if check.applies_to(display_path(file))]
     missing = bool(check.needs) and shutil.which(check.needs) is None
@@ -146,18 +148,35 @@ def run_check(
             )
     if check.baseline and use_baseline:
         issues = within_baseline(issues, check.baseline)
+    return _result(check, len(files), issues, started)
+
+
+def run_repo_check(check: Check, root: Path) -> ValidationRunResult:
+    """Run a check of the repository at ``root`` and return its result."""
+    started = time.time()
+    issues = []
+    try:
+        for path, found in check.find_in_repo(root):
+            issues.append(_issue(path, found, check.guide))
+    except Exception as exc:  # a crash must fail the run, not pass the repository
+        issues.append(_issue("(repository)", _crash(check, exc, "")))
+    return _result(check, 1, issues, started)
+
+
+def _result(
+    check: Check, files_checked: int, issues: list[ValidationIssue], started: float
+) -> ValidationRunResult:
+    """Describe a finished run."""
     return ValidationRunResult(
         name=check.report_name,
         description=check.description,
-        files_checked=len(files),
+        files_checked=files_checked,
         issues=issues,
         elapsed_ms=int((time.time() - started) * 1000),
     )
 
 
-def _issues_on(
-    check: Check, path: str, open_page: Callable[[], Page]
-) -> Iterator[ValidationIssue]:
+def _issues_on(check: Check, path: str, open_page: Callable[[], Page]) -> Iterator[ValidationIssue]:
     """Yield the check's findings on one page."""
     try:
         for found in check.find(open_page()):

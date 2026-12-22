@@ -67,7 +67,7 @@ from binder.cli.core.validation_types import (
     _inline_python_math_spans as _inline_python_math_spans,
     _is_escaped as _is_escaped,
 )
-from binder.topics.check import Check, run_check
+from binder.topics.check import Check, run_check, run_repo_check
 from binder.topics.bib import verify
 from binder.topics.code import inline, lego_prose_literals
 from binder.topics.math import attr_leaks
@@ -280,13 +280,7 @@ class ValidateCommand:
         "index": _topic_scopes("index"),
         "images": _topic_scopes("images"),
         "json": _topic_scopes("json"),
-        "units": [
-            # Physics-engine unit tests. Heavyweight for pre-commit; runs in
-            # under 5s today but is fundamentally a test suite, not a static
-            # check. TODO: consider moving to CI.
-            Scope("physics", "_run_unit_tests"),
-            *_topic_scopes("units"),
-        ],
+        "units": _topic_scopes("units"),
         "notation": [
             Scope("consistency", "_run_notation_consistency",
                   note="iron-law symbols (BW, R_peak, L_lat, D_vol)"),
@@ -331,20 +325,7 @@ class ValidateCommand:
             Scope("figure-font-floor", "_run_pdf_figure_font_floor", default=False,
                   note="text on figure pages printing below 6 pt (excludes math fonts)"),
         ],
-        "registry": [
-            Scope("sources", "_run_registry_sources",
-                  note="QMD LEGO cells: banned legacy constant/registry imports"),
-            Scope("tests", "_run_registry_tests",
-                  note="mlsysim pytest registry gate tests"),
-            Scope("appendix", "_run_registry_appendix",
-                  note="appendix LEGO cells exec against live registry"),
-            Scope("anchors", "_run_registry_anchors",
-                  note="paper anchor validation"),
-            Scope("drift-table", "_run_registry_drift_table",
-                  note="drift tool CANONICAL rows match the live registry (2026-12-17)"),
-            Scope("pins", "_run_registry_pins",
-                  note="hand-typed numbers in quizzes/alt text/tex still match their source (2026-12-17)"),
-        ],
+        "registry": _topic_scopes("registry"),
         "sources": _topic_scopes("sources"),
         "references": [
             # Hits external academic DBs (slow, network-dependent).
@@ -752,6 +733,8 @@ class ValidateCommand:
     ) -> ValidationRunResult:
         """Run a check from ``binder/topics`` on the files it reads under *root*."""
         check = self._apply_flags(check, ns)
+        if check.find_in_repo is not None:
+            return run_repo_check(check, self.config_manager.root_dir)
         # Only chapters are read leniently; bad bytes in data files are errors.
         read_text, display_path = self._read_text_cached, self._relative_file
         if check.suffix == ".qmd":
@@ -1071,20 +1054,6 @@ class ValidateCommand:
             except ValueError:
                 return str(path)
 
-    def _display_path(self, raw: str, root: Path) -> str:
-        """Map a path a check module reported relative to ``root`` onto the book-relative form.
-
-        Pseudo-files such as ``(corpus)`` pass through unchanged. Without this, a
-        ``--vol1`` or ``--path <file>`` run reports paths that drop the volume
-        prefix (or everything but the file name) and cannot be opened.
-        """
-        if not raw or raw.startswith("("):
-            return raw
-        path = Path(raw)
-        if not path.is_absolute():
-            path = (root.parent if root.is_file() else root) / path
-        return self._relative_file(path)
-
     @staticmethod
     def _issues_from_records(records: Any, *, file_map=None) -> List[ValidationIssue]:
         """Convert check-module findings into ValidationIssues.
@@ -1117,11 +1086,6 @@ class ValidateCommand:
             issues=issues,
             elapsed_ms=int((time.time() - started) * 1000),
         )
-
-    def _issues_from_violations(self, violations: Any) -> List[ValidationIssue]:
-        """Convert ``cli.checks`` violations (file/line/code/message[/context/suggestion]) to errors."""
-        return self._issues_from_records(
-            violations, file_map=lambda f: self._relative_file(Path(f).resolve()))
 
     @staticmethod
     def _checker_error(file: str, line: int, scope: str, exc: BaseException) -> ValidationIssue:
@@ -1957,88 +1921,6 @@ class ValidateCommand:
             "purpose-overflow", f"Chapter Purpose opener page fit in PDF ({', '.join(volumes)})",
             checked, issues, t0)
 
-    # ------------------------------------------------------------------
-    # Registry: constants → registry migration gates
-    # ------------------------------------------------------------------
-
-    def _run_registry_file_check(self, root: Path, check: str, name: str,
-                                 description: str) -> ValidationRunResult:
-        """Run one ``_registry_checks.<check>(repo, paths=...)`` over the QMD files under ``root``."""
-        from binder.cli.checks import _registry_checks
-
-        t0 = time.time()
-        explicit_targets = getattr(self, "_target_files", None)
-        if check == "check_registry_sources":
-            if explicit_targets is not None:
-                qmd_files = [p for p in explicit_targets if p.suffix == ".qmd"]
-            elif getattr(self, "_batch_qmd_files", None) is not None:
-                qmd_files = list(self._batch_qmd_files)
-            elif root.is_file():
-                qmd_files = [root] if root.suffix == ".qmd" else []
-            else:
-                qmd_files = _registry_checks.iter_qmd_files(root)
-        else:
-            qmd_files = self._qmd_files(root)
-        repo = _registry_checks.repo_root_from_here()
-        fn = getattr(_registry_checks, check)
-        if check == "check_registry_sources":
-            raw = fn(repo, paths=qmd_files, text_cache=self._text_cache)
-        else:
-            raw = fn(repo, paths=qmd_files)
-        # The module reports repo-relative paths; show them book-relative like every other scope.
-        issues = self._issues_from_records(
-            raw,
-            file_map=lambda f: self._relative_file(Path(f) if Path(f).is_absolute() else repo / f),
-        )
-        return self._result(name, f"{description} ({len(qmd_files)} files)",
-                            len(qmd_files), issues, t0)
-
-    def _run_registry_sources(self, root: Path) -> ValidationRunResult:
-        """registry --scope sources: flag banned legacy constant and registry patterns."""
-        return self._run_registry_file_check(
-            root, "check_registry_sources", "registry-sources", "QMD registry source scan")
-
-    def _run_registry_repo_check(self, check: str, name: str, description: str,
-                                 files_checked: int = 1) -> ValidationRunResult:
-        """Run one repo-wide ``_registry_checks.<check>(repo)`` gate."""
-        from binder.cli.checks import _registry_checks
-
-        t0 = time.time()
-        raw = getattr(_registry_checks, check)(_registry_checks.repo_root_from_here())
-        return self._result(name, description, files_checked,
-                            self._issues_from_records(raw), t0)
-
-    def _run_registry_tests(self, root: Path) -> ValidationRunResult:
-        """registry --scope tests: run MLSysIM registry gates and book usage checks."""
-        from binder.cli.checks._registry_checks import registry_test_files, repo_root_from_here
-
-        return self._run_registry_repo_check(
-            "run_registry_pytest", "registry-tests", "mlsysim registry pytest gates",
-            files_checked=len(registry_test_files(repo_root_from_here())))
-
-    def _run_registry_appendix(self, root: Path) -> ValidationRunResult:
-        """registry --scope appendix: verify appendix LEGO cells against the registry."""
-        return self._run_registry_repo_check(
-            "verify_appendix_lego", "registry-appendix",
-            "Appendix LEGO verify against live registry")
-
-    def _run_registry_anchors(self, root: Path) -> ValidationRunResult:
-        """registry --scope anchors: validate paper anchor consistency."""
-        return self._run_registry_repo_check(
-            "verify_paper_anchors", "registry-anchors", "Paper anchor validation")
-
-    def _run_registry_pins(self, root: Path) -> ValidationRunResult:
-        """registry --scope pins: pinned static-text numbers still match MLSysIM or their chapter."""
-        return self._run_registry_repo_check(
-            "check_registry_pins", "registry-pins",
-            "Pinned hand-typed numbers vs their source")
-
-    def _run_registry_drift_table(self, root: Path) -> ValidationRunResult:
-        """registry --scope drift-table: CANONICAL drift rows agree with the live registry."""
-        return self._run_registry_repo_check(
-            "verify_drift_table", "registry-drift-table",
-            "Drift-tool canonical table vs live registry")
-
     def _run_check_references(self, root: Path, ns: Optional[argparse.Namespace] = None) -> ValidationRunResult:
         """Validate .bib references against academic DBs (native implementation)."""
         repo_root = self.config_manager.root_dir
@@ -2107,13 +1989,6 @@ class ValidateCommand:
     # ------------------------------------------------------------------
     # Shared helpers
     # ------------------------------------------------------------------
-
-    def _line_for_token(self, content: str, token: str) -> int:
-        """Return the 1-based line of a token's first occurrence, or 1 when absent."""
-        index = content.find(token)
-        if index < 0:
-            return 1
-        return content[:index].count("\n") + 1
 
     def _print_human_summary(
         self,
@@ -2364,10 +2239,6 @@ class ValidateCommand:
         """figures --scope print-scale: printed size of matplotlib body figures."""
         return _import_check_module("figures_checks").run_figure_print_scale(self, root, ns=ns)
 
-    @staticmethod
-    def _provenance_repo_root(root: Path, default_repo_root: Path) -> Path:
-        return _import_check_module("figures_checks").provenance_repo_root(root, default_repo_root)
-
     def _run_figure_data_provenance(
         self, root: Path, ns: Optional[argparse.Namespace] = None
     ) -> ValidationRunResult:
@@ -2379,113 +2250,6 @@ class ValidateCommand:
     ) -> ValidationRunResult:
         """figures --scope cell-provenance: #fig-* Python cell header Provenance: block."""
         return _import_check_module("figures_checks").run_figure_cell_provenance(self, root, ns=ns)
-
-    def _run_unit_tests(self, root: Path) -> ValidationRunResult:
-        """Run physics engine unit conversion tests.
-
-        Native import of mlsysim/tests/units/test_units_book_contract.py via
-        importlib — no subprocess. The script's test list is gated by
-        ``if __name__ == "__main__"``, so we discover ``test_*`` callables
-        on the imported module ourselves and run each, capturing the
-        script's module-level FAILURES list per test. The script remains
-        callable as a standalone CLI for direct ad-hoc runs.
-        """
-        import importlib.util
-        import sys as _sys
-        import io
-        import contextlib
-
-        book_dir = Path(__file__).resolve().parent.parent.parent  # binder/
-        root_dir = getattr(getattr(self, "config_manager", None), "root_dir", None) or book_dir.parent
-        script = Path(root_dir) / "mlsysim" / "tests" / "units" / "test_units_book_contract.py"
-
-        # t0 starts BEFORE the import: pint registry construction and
-        # mlsysim constants happen at module-load time, so that's where
-        # most of the wall-clock cost actually is.
-        t0 = time.time()
-        if not script.is_file():
-            elapsed = int((time.time() - t0) * 1000)
-            return ValidationRunResult(
-                name="unit-tests",
-                description="Run physics engine unit conversion tests",
-                files_checked=0,
-                issues=[
-                    ValidationIssue(
-                        file=str(script),
-                        line=1,
-                        code="unit_test_missing",
-                        message=f"Unit test module not found: {script}",
-                        severity="error",
-                    )
-                ],
-                elapsed_ms=elapsed,
-            )
-        mod_name = "mlsys_test_units"
-        if mod_name in _sys.modules:
-            mod = _sys.modules[mod_name]
-        else:
-            spec = importlib.util.spec_from_file_location(mod_name, script)
-            mod = importlib.util.module_from_spec(spec)
-            _sys.modules[mod_name] = mod
-            try:
-                # Suppress module-import banners; binder owns rendering.
-                with contextlib.redirect_stdout(io.StringIO()):
-                    spec.loader.exec_module(mod)
-            except Exception as e:
-                return ValidationRunResult(
-                    name="unit-tests", description="Physics engine unit conversion tests",
-                    files_checked=0,
-                    elapsed_ms=int((time.time() - t0) * 1000),
-                    issues=[ValidationIssue(
-                        file=str(script.name), line=0, code="unit-tests-import",
-                        message=f"Could not import {script.name}: {type(e).__name__}: {e}",
-                        severity="error",
-                    )],
-                )
-
-        # Discover test functions on the module (mirrors pytest convention).
-        test_fns = sorted(
-            (name, getattr(mod, name)) for name in dir(mod)
-            if name.startswith("test_") and callable(getattr(mod, name))
-        )
-        issues: List[ValidationIssue] = []
-        for name, fn in test_fns:
-            # Reset the module-level FAILURES list so we can capture per-test failures.
-            mod.FAILURES = []
-            try:
-                with contextlib.redirect_stdout(io.StringIO()):
-                    result = fn()
-            except Exception as e:
-                issues.append(ValidationIssue(
-                    file=str(script.name), line=0, code=name,
-                    message=f"{name} raised {type(e).__name__}: {e}",
-                    severity="error",
-                ))
-                continue
-            if result is False or mod.FAILURES:
-                # Each entry in FAILURES is a pre-formatted "  ✗ ..." string.
-                detail = "; ".join(f.strip() for f in mod.FAILURES) or "test returned False"
-                issues.append(ValidationIssue(
-                    file=str(script.name), line=0, code=name,
-                    message=f"{name}: {detail}",
-                    severity="error",
-                ))
-
-        return ValidationRunResult(
-            name="unit-tests",
-            description="Physics engine unit conversion tests",
-            files_checked=len(test_fns), issues=issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
-
-    # ------------------------------------------------------------------
-    # Migrated runners (2026-05-06): scripts that previously lived as
-    # standalone pre-commit entries have moved into binder so every
-    # book-* check has one entry point. The scripts themselves remain
-    # callable from the CLI for ad-hoc use; these wrappers convert their
-    # exit code to a ValidationRunResult so they show up in the standard
-    # check summary table.
-    # ------------------------------------------------------------------
 
     # ------------------------------------------------------------------
     # Check 3: PDF UserWarning check  (pdf group, default=False)

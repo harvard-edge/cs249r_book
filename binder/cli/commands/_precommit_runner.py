@@ -244,7 +244,6 @@ class StagedPartition:
     captions_baseline_changed: bool
     accepted_fps_changed: bool
     accepted_fps_notation_changed: bool
-    registry_manifest_changed: bool
     currency_checker_changed: bool
     explore_runtime_changed: bool
     touched_volumes: tuple[str, ...]
@@ -317,7 +316,6 @@ class StagedPartition:
         captions_baseline_changed = False
         accepted_fps_changed = False
         accepted_fps_notation_changed = False
-        registry_manifest_changed = False
         currency_checker_changed = False
         explore_runtime_changed = False
         binder_yaml_changed = False
@@ -451,11 +449,6 @@ class StagedPartition:
                 or rel_book == "config/binder/baselines/accepted_fps_notation.json"
             ):
                 accepted_fps_notation_changed = True
-            if (
-                rel_repo == "books/config/binder/baselines/registry_migration_manifest.json"
-                or rel_book == "config/binder/baselines/registry_migration_manifest.json"
-            ):
-                registry_manifest_changed = True
             if rel_repo == "binder/topics/math/currency.py":
                 currency_checker_changed = True
             if (
@@ -524,7 +517,6 @@ class StagedPartition:
             captions_baseline_changed=captions_baseline_changed,
             accepted_fps_changed=accepted_fps_changed,
             accepted_fps_notation_changed=accepted_fps_notation_changed,
-            registry_manifest_changed=registry_manifest_changed,
             currency_checker_changed=currency_checker_changed,
             explore_runtime_changed=explore_runtime_changed,
             touched_volumes=tuple(sorted(touched_vols)),
@@ -627,7 +619,7 @@ _RULE_FILE_FLAGS = {
 
 def _topic_locality(check: TopicCheck) -> Locality:
     """Return how much of the book a topic check must read after an edit."""
-    if check.suffix != ".qmd":
+    if check.suffix != ".qmd" or check.find_in_repo:
         return Locality.SPECIALIZED_HOOK  # this runner only selects chapters
     if check.find_across:
         return Locality.CORPUS_GLOBAL
@@ -653,16 +645,10 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("cli", "volume-entrypoints", Locality.SPECIALIZED_HOOK, "none"),
         _spec("cli", "binder-canonical", Locality.SPECIALIZED_HOOK, "none"),
         _spec("cli", "boundary", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("units", "physics", Locality.SPECIALIZED_HOOK, "none"),
         _spec("epub", "hygiene", Locality.SPECIALIZED_HOOK, "none"),
         _spec("pdf", "verify", Locality.SPECIALIZED_HOOK, "none"),
         _spec("pdf", "numbering", Locality.SPECIALIZED_HOOK, "none"),
         _spec("pdf", "table-spacing", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("registry", "tests", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("registry", "appendix", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("registry", "anchors", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("registry", "drift-table", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("registry", "pins", Locality.SPECIALIZED_HOOK, "none"),
 
         # ---- structure ----
         _spec("structure", "concept-maps", Locality.VOLUME_LOCAL, "concept_maps"),
@@ -704,7 +690,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
                 check.group,
                 check.name,
                 _topic_locality(check),
-                "chapter_qmds" if check.suffix == ".qmd" else "none",
+                "none" if _topic_locality(check) is Locality.SPECIALIZED_HOOK else "chapter_qmds",
                 escalate_on=_topic_escalation(check),
             )
             for check in TOPIC_CHECKS
@@ -719,18 +705,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             "vol12_qmds_target_files",
             escalate_on="accepted_fps_notation_changed",
             notes="Filtered to vol1/vol2 for exact parity with audit.scan scope='both'",
-        ),
-
-        # ---- sources (2 scopes) ----
-
-        # ---- registry (1 consolidated scope) ----
-        _spec(
-            "registry",
-            "sources",
-            Locality.FILE_LOCAL,
-            "raw_book_qmds",
-            escalate_on="registry_manifest_changed",
-            notes="Scans all raw book QMDs including volN/index.qmd and books/shared/_includes/*.qmd",
         ),
 
         # ---- Topic checks that need more than their generated entry ----
@@ -749,6 +723,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             escalate_on="deleted_image_files",
         ),
         _spec("images", "external", Locality.FILE_LOCAL, "raw_book_qmds"),
+        _spec("registry", "sources", Locality.FILE_LOCAL, "raw_book_qmds"),
         _spec(
             "images",
             "missing",
@@ -1076,6 +1051,7 @@ class PreCommitRunner:
                 spec,
                 self.book_dir,
                 self._clone_ns(ns, files=[]),
+                batch_qmds=list(partition.raw_book_qmds),
                 target_files=list(partition.raw_book_qmds),
             )
 

@@ -13,6 +13,7 @@ topics/
 ├── index/
 ├── markup/
 ├── math/
+├── mlsysim/
 ├── notation/
 ├── prose/
 ├── refs/
@@ -40,7 +41,8 @@ topics/
 1. Copy a short check such as `footnotes/slug_taxonomy.py` and write `find(page)`.
    If the rule compares pages, write `find_across(pages)`, as in
    `footnotes/cross_chapter.py`. If judging a page needs the rest of its volume,
-   write `find_in_volume(pages, volume)`, as in `index/xref_resolves.py`.
+   write `find_in_volume(pages, volume)`, as in `index/xref_resolves.py`. If the rule is
+   not about pages, write `find_in_repo(root)`, as in `mlsysim/anchors.py`.
 2. Add its `CHECK` to `CHECKS` in the topic's `__init__.py`. This puts it in
    `binder check <group>` and in the commit hook.
 3. Describe it in `binder/cli/data/check_catalog.yaml`, which supplies the help text.
@@ -51,6 +53,6 @@ topics/
 pytest binder/tests/topics
 ```
 
-`bib/`, `code/`, `figures/`, `footnotes/`, `index/`, `markup/`, `math/`, `notation/`, `prose/`,
+`bib/`, `code/`, `figures/`, `footnotes/`, `index/`, `markup/`, `math/`, `mlsysim/`, `notation/`, `prose/`,
 `refs/`, `structure/`, and `tables/` have moved here so far. Most other checks are still in
 `binder/cli/checks/`.
