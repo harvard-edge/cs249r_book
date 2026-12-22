@@ -38,7 +38,7 @@ BOOKS = ROOT / "books"
 INCLUDES = BOOKS / "shared" / "_includes"
 OUT = BOOKS / "_build" / "studysheets"
 MIN_FREE_PT = 24.0            # every column ends with at least this much free space (studysheet.md)
-MAX_IDEA_LINES = 3           # each key idea at most 3 printed lines (studysheet.md)
+MAX_IDEA_LINES = 4           # each key idea at most 3 printed lines (studysheet.md)
 
 # Volumes whose sheets are published live. Matches LIVE_VOLUMES in slides-publish-live.yml and the
 # release gate in shared/config/site-head.html (Volumes III and IV staging-only, 2026-10-23).

@@ -105,7 +105,7 @@
 % ---- key ideas
 \newlist{ideas}{enumerate}{1}
 \setlist[ideas]{label=\textcolor{accent}{\sheetsans\bfseries\arabic*.}, leftmargin=13pt, labelsep=4pt, itemsep=3.5pt, topsep=0pt, parsep=0pt}
-% Each key idea is typeset once in a measuring box; the build fails an idea longer than 3 lines.
+% Each key idea is typeset once in a measuring box; the build fails an idea longer than MAX_IDEA_LINES.
 \newsavebox{\cs@ideabox}
 \newcommand{\idea}[2]{\item\sbox{\cs@ideabox}{\parbox[t]{\linewidth}{\strut{\sheetsans\bfseries #1} #2\strut}}%
   \typeout{STUDYSHEET-IDEA lines=\the\numexpr(\ht\cs@ideabox+\dp\cs@ideabox)/\baselineskip\relax}%

@@ -10,26 +10,23 @@
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
-In production every exposure arrives at once: the \hl{state} a failure leaves, the \hl{horizon} before a
-monitor decides, the \hl{authority} a rollback cannot recall. Decide in advance what to \hl{record}, how to
-\hl{test} an explanation, how much live work to \hl{expose}, and what a release must show.
+Once an agent works on live tasks, a mistake has real effects, and rolling back does not undo them. So decide
+before the release what to \hl{record}, how to \hl{test} an explanation of a failure, how much live work to
+\hl{expose} to a new version, and what that version must show before it ships.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Three records, three guarantees.}{A trace may sample or drop; the recovery log must persist;
-  the accounting record lists every admitted trial, unsampled.}
-\idea{A span's status is not a verdict.}{A test can exit cleanly with failed assertions;
-  acceptance comes from independent checks.}
-\idea{Elapsed time follows the critical path.}{Overlaps are not summed; shortening a
-  branch helps only until the next-longest takes over.}
-\idea{Retention waits for the verdict.}{Keep failed and pending trials plus a random control
-  sample. Redact at capture; masked bytes no longer replay exactly.}
-\idea{Test an explanation by intervening.}{Harness replay checks code on captured outputs. Only a branch from
-  a saved prefix, all else fixed, tests a cause, for that fixture.}
-\idea{Release in stages; a rollback settles nothing.}{A hold stops new admission; in-flight operations
-  keep their owners until recovery settles them.}
+\idea{Three records do three jobs.}{The trace helps you diagnose and may be sampled. The recovery log must
+  survive a crash. The accounting record lists every trial.}
+\idea{A clean span is not a passed task.}{A span records one operation. A test process can exit
+  cleanly although its assertions failed.}
+\idea{Elapsed time follows the critical path.}{Steps that run in parallel do not add up. Speeding one up
+  helps only until another becomes the longest.}
+\idea{Decide what to keep after the verdict.}{Keep failed and pending trials and a random sample of the rest. Mask private data at capture; masked text cannot be replayed exactly.}
+\idea{Test an explanation by changing one thing.}{Replaying saved outputs checks only the code. To test a cause, rerun from a saved state with that one thing changed.}
+\idea{Release in stages.}{Test offline, then on copied inputs (shadow), then on a few live tasks (canary). After a rollback, running tasks still need an owner.}
 \end{ideas}
 
 \vspace{8pt}
@@ -62,122 +59,103 @@ monitor decides, the \hl{authority} a rollback cannot recall. Decide in advance 
   \node[note, anchor=south] at ({\xo+(\val{ssynthesize}-\val{gap}/2)*\sc},71) {gap \val{gap}};
 \end{tikzpicture}\par}
 \vspace{4pt}
-{\fontsize{8.6}{11}\selectfont\color{muted}Spans sum to \val{leaf}\,s; the critical path (solid) explains
-\val{crit}\,s of \val{wall}\,s. Tests cut to \val{fasttests}\,s save \val{saving}\,s,
-not \val{testcut}, if all else stays fixed: lint takes over.\par}
+{\fontsize{8.6}{11}\selectfont\color{muted}The four solid spans form the critical path and explain \val{crit}\,s of the \val{wall}\,s. Adding all five gives \val{leaf}\,s, because lint overlaps the tests. Cutting the tests from \val{dtests}\,s to \val{fasttests}\,s saves only \val{saving}\,s: lint is then the longer branch.\par}
 \end{leftcol}%
 \begin{rightcol}
 \fcard{Head sampling misses rare failures}%
   {\Pr(\text{no trace kept}) = (1-\HeadSamplingProbability)^{\FailureModeOccurrenceCount}}%
-  {Each trial kept with probability $\HeadSamplingProbability$ before its outcome is known.}%
-  {Tail selection keeps every failed and pending trial plus a control fraction of ordinary ones;
-   rates come from the accounting record, or kept traces weighted by inverse inclusion probability.}{}
-\fcard{Sizing a canary}%
+  {Head sampling decides whether to keep a trace before the outcome is known, with probability $\HeadSamplingProbability$.
+   If each trial is sampled independently, a failure seen $\FailureModeOccurrenceCount$ times can leave none.}%
+  {Tail selection waits for the outcome instead. It keeps extra failures on purpose, so take failure rates from the accounting record, or weight each kept trace by one over its chance of being kept.}{}
+\fcard{Sizing a canary: has acceptance fallen?}%
   {\begin{gathered}
      \CumulativeLogLikelihoodRatio_\ObservedLabelCount = \AcceptedLabelCount_\ObservedLabelCount\ln\frac{\StreamAcceptanceProbability_1}{\StreamAcceptanceProbability_0}
        + (\ObservedLabelCount-\AcceptedLabelCount_\ObservedLabelCount)\ln\frac{1-\StreamAcceptanceProbability_1}{1-\StreamAcceptanceProbability_0}\\[3pt]
-     \SprtUpperLogBoundary = \ln\frac{1-\HypothesisTestFalseNegativeRate}{\StatisticalSignificanceLevel},\qquad
-     \SprtLowerLogBoundary = \ln\frac{\HypothesisTestFalseNegativeRate}{1-\StatisticalSignificanceLevel}\\[3pt]
+     \SprtUpperLogBoundary = \ln\frac{1-\StatisticalFalseNegativeRate}{\StatisticalSignificanceLevel},\qquad
+     \SprtLowerLogBoundary = \ln\frac{\StatisticalFalseNegativeRate}{1-\StatisticalSignificanceLevel}\\[3pt]
      \SprtExpectedLogIncrement_1 = \StreamAcceptanceProbability_1\ln\frac{\StreamAcceptanceProbability_1}{\StreamAcceptanceProbability_0}
        + (1-\StreamAcceptanceProbability_1)\ln\frac{1-\StreamAcceptanceProbability_1}{1-\StreamAcceptanceProbability_0}\\[3pt]
-     \mathbb{E}_1[\SprtStoppingSampleCount] \approx \frac{(1-\HypothesisTestFalseNegativeRate)\SprtUpperLogBoundary
-       + \HypothesisTestFalseNegativeRate\SprtLowerLogBoundary}{\SprtExpectedLogIncrement_1}
+     \mathbb{E}_1[\SprtStoppingSampleCount] \approx \frac{(1-\StatisticalFalseNegativeRate)\SprtUpperLogBoundary
+       + \StatisticalFalseNegativeRate\SprtLowerLogBoundary}{\SprtExpectedLogIncrement_1}
    \end{gathered}}%
-  {$\AcceptedLabelCount_\ObservedLabelCount$ of $\ObservedLabelCount$ labels accepted; acceptance
-   $\StreamAcceptanceProbability_0$ against degradation $\StreamAcceptanceProbability_1$, error
-   targets $\StatisticalSignificanceLevel$, $\HypothesisTestFalseNegativeRate$; $\SprtExpectedLogIncrement_1$: expected
-   step per label. $\CumulativeLogLikelihoodRatio_\ObservedLabelCount \ge \SprtUpperLogBoundary$: hold; $\le \SprtLowerLogBoundary$:
-   reject this degradation; between: keep sampling.}%
-  {Allocation $\CanaryAllocationFraction$ of arrivals sets calendar time and unmeasured harm, not the count.
-   Tripwires stop admission at once.}{}
-\fcard{The release gate is a conjunction}%
+  {Is the acceptance rate still $\StreamAcceptanceProbability_0$, or has it fallen to $\StreamAcceptanceProbability_1$? The score $\CumulativeLogLikelihoodRatio_\ObservedLabelCount$ weighs $\ObservedLabelCount$ labeled tasks, $\AcceptedLabelCount_\ObservedLabelCount$ of them accepted.\par\vspace{2pt}
+   $\CumulativeLogLikelihoodRatio_\ObservedLabelCount \ge \SprtUpperLogBoundary$: the evidence favors the drop, so hold the release.\\
+   $\CumulativeLogLikelihoodRatio_\ObservedLabelCount \le \SprtLowerLogBoundary$: the evidence favors no drop to $\StreamAcceptanceProbability_1$.\\
+   In between: collect more labels.}%
+  {$\StatisticalSignificanceLevel$ is the target rate of false alarms and $\StatisticalFalseNegativeRate$ of missed drops.
+   $\SprtExpectedLogIncrement_1$ is the average change in the score per label, and
+   $\mathbb{E}_1[\SprtStoppingSampleCount]$ the average number of labels needed, if acceptance has fallen to $\StreamAcceptanceProbability_1$ and tasks are independent.
+   A hard tripwire, such as one verified forbidden tool call, stops new tasks without waiting for labels.}{}
+\fcard{The release gate: all four must hold}%
   {\begin{gathered}
      \ShipDecision = \IndicatorFunction[\PairedDifferenceLowerLimit > -\NoninferiorityTolerance] \wedge
      \IndicatorFunction[\CandidateTrajectoryGoodput \ge (1-\GoodputRelativeTolerance)\BaselineTrajectoryGoodput]\\
      \wedge\ \IndicatorFunction[\CandidateTailCompletionTime \le \CompletionDeadline] \wedge
      \IndicatorFunction[\CandidateViolationCount = 0]
    \end{gathered}}%
-  {Paired lower limit, accepted tasks per hour, p99 completion, verified violations: all declared
-   before the data.}%
-  {Nothing offsets a failed term; nothing outside the four is checked. Tool-call drift routes to review.}{}
+  {In order: lower limit on the change in acceptance; goodput (accepted tasks per hour); p99 completion time; verified violations.}%
+  {Set the thresholds before seeing the data. No gain offsets a failed term. Other signals, such as a change in tool calls, go to a reviewer.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
 \backside
 \begin{answers}
-\ans{Finish}{\val{en} $\div$ \val{ratetwo} $\approx$ \val{admittwo}, plus \val{delay}: \val{tdectwo} h.
-  (\val{en} + \val{pendtwo}) $\times$ \val{gapacc} $\approx$ \val{excesstwo} excess failures, almost unchanged.
-  About half the wait, twice the rate of unmeasured harm (canary card).}
-\ans{Spans}{(a) Sum \val{qleaf} s; path \val{qret} + \val{qprop} + \val{qtests} + \val{qsyn} = \val{qcrit} s;
-  \val{qgap} s of \val{qwall} unattributed. (b) \val{qsave} s, not \val{qtestcut}: lint now limits. (c) All
-  else fixed; confirm by controlled trial (strip).}
-\ans{Retention}{(a) $\val{qheadc}^{\val{qocc}} \approx$ \val{qmiss}\%. (b) Head \val{qheadn} traces, \val{qheadmb} MB;
-  tail \val{qfailed} + \val{qpending} + \val{qctrln} = \val{qtailn}, \val{qtailmb} MB.
-  (c) \val{qfailed} $\div$ \val{qtailn} $\approx$ \val{qshare}\%; the accounting record gives \val{qrate}\% (card).}
+\ans{Finish}{Time: \val{en} $\div$ \val{ratetwo} $\approx$ \val{admittwo} h, plus \val{delay} h $=$ \val{tdectwo} h. Excess failures:
+  (\val{en} + \val{pendtwo}) $\times$ \val{gapacc} $\approx$ \val{excesstwo}, almost unchanged. Doubling buys a decision in about half
+  the time. It costs twice the rate of any harm the monitor does not measure.}
+\ans{1}{(a) Sum \val{qleaf} s. Critical path \val{qret} + \val{qprop} + \val{qtests} + \val{qsyn} = \val{qcrit} s, so
+  \val{qgap} s of \val{qwall} s is unexplained. (b) \val{qsave} s, not \val{qtestcut} s: lint is now the longer branch. (c) That nothing
+  else changes; confirm with a controlled trial.}
+\ans{2}{(a) $\val{qheadc}^{\val{qocc}} \approx$ \val{qmiss}\%. (b) Head: \val{qheadn} traces, \val{qheadmb} MB.
+  Tail: \val{qfailed} failed + \val{qpending} pending + \val{qctrl}\% of the \val{qordinary} others (\val{qctrln}) = \val{qtailn} traces, \val{qtailmb} MB.
+  (c) \val{qfailed} $\div$ \val{qtailn} $\approx$ \val{qshare}\%. No: report \val{qfailed} $\div$ \val{qtrials} = \val{qrate}\%, from the accounting record.}
 \columnbreak
-\ans{Postmortem}{(a) Harness replay of the captured result. (b) Only
-  branches from the saved prefix, with and without the notice, all else fixed. (c) The drop contributed, from this
-  prefix only; broader claims need held-out tasks (intervening).}
-\ans{Gate}{(a) $-\val{qlow} < -\val{qtol}$: first term zero, so hold; nothing offsets it. (b) Review, not a
-  fail (gate card). (c) In-flight operations keep their owners; recovery settles them (idea six).}
+\ans{3}{(a) Replay the captured result through the adapter: the notice goes in but does not come out. (b) Rerun from the saved state with and without the notice, changing nothing else. (c) The missing notice contributed, from this state; a broader claim needs other tasks.}
+\ans{4}{(a) No. Acceptance may have dropped by \val{qlow} points, more than the \val{qtol} allowed, and goodput cannot offset that. (b) No; it goes to a reviewer. (c) Tasks already running: recovery must settle them.}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{When does the canary decide, and at what cost?}
-$\StreamAcceptanceProbability_0 = \val{pzero}$ against $\StreamAcceptanceProbability_1 = \val{pone}$,
-$\StatisticalSignificanceLevel = \val{alpha}$, $\HypothesisTestFalseNegativeRate = \val{beta}$; \val{arrivals}
-tasks/h ($\ArrivalRate$), $\CanaryAllocationFraction = \val{rho}$\%, labels \val{delay} h after admission ($\CanaryLabelDelay$).\par\vspace{2pt}
+Has acceptance fallen from $\StreamAcceptanceProbability_0 = \val{pzero}$ to $\StreamAcceptanceProbability_1 = \val{pone}$? Error targets: $\StatisticalSignificanceLevel = \val{alpha}$, $\StatisticalFalseNegativeRate = \val{beta}$. Tasks arrive at $\ArrivalRate = \val{arrivals}$ per hour, the canary takes
+$\CanaryAllocationFraction = \val{rho}$\% of them (\val{rate} per hour), and each label arrives $\CanaryLabelDelay = \val{delay}$ h after its task is admitted.\par\vspace{2pt}
 \begin{steps}
-\item $\SprtUpperLogBoundary = \ln(\val{betac}/\val{alpha}) = \val{upper}$;
+\item Boundaries: $\SprtUpperLogBoundary = \ln(\val{betac}/\val{alpha}) = \val{upper}$ and
   $\SprtLowerLogBoundary = \ln(\val{beta}/\val{alphac}) = \val{lower}$.
-\item $\SprtExpectedLogIncrement_1 = \val{pone}\ln(\val{pone}/\val{pzero}) + \val{ponec}\ln(\val{ponec}/\val{pzeroc}) = \val{drift}$; $\mathbb{E}_1[\SprtStoppingSampleCount] \approx
-  (\val{betac} \times \val{upper} - \val{beta} \times \val{lowerabs}) / \val{drift}$ = \res{\val{en}} labels.
-\item Time $\approx \mathbb{E}_1[\SprtStoppingSampleCount]/(\CanaryAllocationFraction\ArrivalRate) + \CanaryLabelDelay$:
-  \val{en} $\div$ \val{rate} $\approx$ \val{admit} h, plus \val{delay} h $=$ \res{\val{tdec} h}.
-\item Excess $\approx (\mathbb{E}_1[\SprtStoppingSampleCount] + \CanaryAllocationFraction\ArrivalRate\CanaryLabelDelay)
-  (\StreamAcceptanceProbability_0-\StreamAcceptanceProbability_1)$: (\val{en} + \val{rate} $\times$ \val{delay}) $\times$ \val{gapacc}
-  $\approx$ \res{\val{excess} excess failures}; \val{excessfull} at full allocation (\val{pendfull} pending).
+\item Average step: $\SprtExpectedLogIncrement_1 = \val{pone}\ln\frac{\val{pone}}{\val{pzero}} + \val{ponec}\ln\frac{\val{ponec}}{\val{pzeroc}} = \val{drift}$.
+\item Labels needed: $(\val{betac} \times \val{upper} - \val{beta} \times \val{lowerabs}) \div \val{drift}$ $\approx$ \res{\val{en}}.
+\item Decision time: \val{en} $\div$ \val{rate} per hour $\approx$ \val{admit} h, plus \val{delay} h for the last label $=$ \res{\val{tdec} h}.
+\item Excess failures: labeled plus pending tasks, times the drop: (\val{en} + \val{rate} $\times$ \val{delay}) $\times$ \val{gapacc}
+  $\approx$ \res{\val{excess}}. At full traffic: \val{excessfull}.
 \end{steps}
-\takeaway{The expected label count is fixed; a small canary waits longer, trimming only tasks awaiting labels.}
+\takeaway{Canary size does not change the labels needed. A smaller canary decides later but slows any harm the monitor misses.}
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{The same monitor at twice the allocation}
-$\CanaryAllocationFraction = \val{rhotwo}$\%, all else fixed.\par\vspace{4pt}
-\textbf{Given:} $\CanaryAllocationFraction\ArrivalRate = \val{ratetwo}$/h; $\mathbb{E}_1[\SprtStoppingSampleCount]$
-stays \val{en}.\par
-\textbf{You:} decision time, excess failures, what doubling buys and costs.\par\vspace{30pt}
+The canary now takes $\CanaryAllocationFraction = \val{rhotwo}$\% of tasks. Nothing else changes.\par\vspace{4pt}
+\textbf{Given:} \val{ratetwo} canary tasks per hour; still \val{en} labels on average.\par
+\textbf{You:} find the decision time and the excess failures. What does doubling the canary buy, and what does it cost?
 \end{practicebox}
 
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``The tool span returned cleanly, so the step succeeded.''}%
-  {Span status records how one operation ended. Acceptance comes from the accounting record.}{}
+  {The span says only that the operation ended. Independent checks decide acceptance.}{}
 \mistake{``A \val{theta}\% head sample keeps any failure that matters.''}%
-  {A mode seen \val{rarecount} times leaves no trace with $\val{thetafrac}^{\val{rarecount}} \approx \val{missrare}$\%
-   probability; only at \val{commoncount} does the miss fall to \val{misscommon}\%.}{}
-
-\mistake{``The fix passed every rerun and we rolled back: incident closed.''}%
-  {\val{cleanruns} of \val{cleanruns} clean runs from one prefix allow failure rates up to \val{wilsonup}\% (\val{conf}\% Wilson bound). Rollback
-   recalls no request already sent.}{}
+  {A failure seen \val{rarecount} times leaves no trace with probability $\val{thetafrac}^{\val{rarecount}} \approx \val{missrare}$\%.
+   At \val{commoncount} times, the chance falls to \val{misscommon}\%.}{}
+\mistake{``The fix passed every rerun and we rolled back, so the incident is closed.''}%
+  {After \val{cleanruns} clean runs of \val{cleanruns} from one saved state, the failure rate there could still be \val{wilsonup}\% (\val{conf}\% Wilson limit). Rollback cannot recall requests already sent.}{}
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} retrieve \val{qret} s, propose \val{qprop} s, then tests \val{qtests} s and lint \val{qlint} s
-  in parallel, a \val{qgap} s wait, synthesize \val{qsyn} s. (a) Span sum, critical path, unattributed time?
-  (b) Tests cut to \val{qcut} s: saving? (c) What does (b) assume?
-\item \assumed{} per hour \val{qtrials} trials of \val{qsize} MB: \val{qfailed} failed, \val{qpending} pending.
-  (a) A mode seen \val{qocc} times, \val{qhead}\% head sample: chance of no trace? (b) Hourly storage, head vs.\
-  tail with a \val{qctrl}\% control? (c) Failed share of tail-kept traces? Report which rate?
-\item A research agent cites a retracted paper. The raw search result carried the retraction notice; the
-  delivered context did not. (a) What shows the adapter drops it? (b) What shows the drop caused the
-  citation? (c) Without the notice most continuations cite it; with it, none do. What follows?
-\item \assumed{} paired lower limit $-\val{qlow}$ points, tolerance \val{qtol}; goodput up \val{qgood}\%; zero
-  violations. (a) Ship? (b) Tool-call drift crosses its alert. (c) A canary alarms; after rollback, what
-  is still open?
+\item \assumed{} retrieve \val{qret} s, propose \val{qprop} s, tests \val{qtests} s and lint \val{qlint} s in parallel, a \val{qgap} s wait, synthesize \val{qsyn} s. (a) Find the span sum, the critical path, and the unexplained time. (b) How much is saved if tests take \val{qcut} s? (c) What does (b) assume?
+\item \assumed{} of \val{qtrials} trials (\val{qsize} MB each), \val{qfailed} fail and \val{qpending} are pending. (a) With a \val{qhead}\% head sample, what is the chance that a failure seen \val{qocc} times leaves no trace? (b) Compare its expected storage with tail selection that also keeps \val{qctrl}\% of the other trials. (c) What share of tail-kept traces failed? Is that the rate to report?
+\item A research agent cites a retracted paper. The search result had the retraction notice; the text the adapter gave the model did not. How would you show (a) that the adapter drops it, and (b) that this caused the citation? (c) Most reruns without the notice cite the paper; none with it do. What can you conclude?
+\item \assumed{} the lower limit on the change in acceptance is $-\val{qlow}$ points; the tolerance is \val{qtol}. Goodput is up \val{qgood}\%. (a) Does it ship? (b) Does an alert on changed tool calls fail the gate? (c) After a rollback, what is still open?
 \end{qs}
 \end{rightcol}
 \end{document}
