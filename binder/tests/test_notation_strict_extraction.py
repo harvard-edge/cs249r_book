@@ -16,6 +16,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -65,10 +67,14 @@ def compare(path: Path):
     return a - b, b - a
 
 
-def test_matches_pandoc():
-    if not Path(PANDOC).exists():
-        return
-    files = sorted((ROOT / "books").glob("vol*/**/*.qmd"))
+VOLUMES = sorted(path.name for path in (ROOT / "books").glob("vol*") if path.is_dir())
+
+
+@pytest.mark.skipif(not Path(PANDOC).exists(), reason="Pandoc is not installed")
+@pytest.mark.parametrize("volume", VOLUMES)
+def test_matches_pandoc(volume):
+    files = sorted((ROOT / "books" / volume).glob("**/*.qmd"))
+    assert files
     bad = {}
     for f in files:
         extra, missing = compare(f)
