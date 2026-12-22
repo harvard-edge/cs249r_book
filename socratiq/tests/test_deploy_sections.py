@@ -15,6 +15,10 @@ class DroppedSectionsTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.git("init", "-q")
+        self.git("config", "commit.gpgsign", "false")
+        # Settings that some maintainers have.
+        self.git("config", "grep.lineNumber", "true")
+        self.git("config", "color.ui", "always")
         self.git("config", "user.email", "fixture@example.org")
         self.git("config", "user.name", "Fixture")
         (self.root / "socratiq").mkdir()
@@ -30,7 +34,7 @@ class DroppedSectionsTest(unittest.TestCase):
 
     def save(self, chapters):
         for name, text in chapters.items():
-            path = self.root / "books/vol1" / name
+            path = self.root / "books" / name if name.startswith("vol") else self.root / "books/vol1" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
         self.git("add", ".")
@@ -55,6 +59,17 @@ class DroppedSectionsTest(unittest.TestCase):
                 "  books/vol1/01_a/01_a.qmd#sec-old_1",
                 "  books/vol1/02_b/02_b.qmd#sec-moved",
             ])
+
+    def test_check_each_volume_against_its_own_release(self):
+        self.save({"vol3/appendix/tools.qmd": "## Tools {#sec-tools}\n", "vol3/parts/one.qmd": "## Part {#sec-part}\n"})
+        self.git("tag", "live3")
+        self.save({"vol3/appendix/tools.qmd": "## Tools {#sec-toolbox}\n", "vol3/parts/one.qmd": "Part\n"})
+        result = self.check("vol1=live", "vol3=live3")
+        self.assertEqual(result.stdout.splitlines(), [
+            "vol1: 0 of 5 tracked sections in live are gone",
+            "vol3: 1 of 1 tracked sections in live3 are gone",
+            "  books/vol3/appendix/tools.qmd#sec-tools",
+        ])
 
     def test_a_wrong_tag_volume_or_argument_fails(self):
         for argument in ("vol1=missing", "vol9=live", "live"):

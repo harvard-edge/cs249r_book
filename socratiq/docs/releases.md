@@ -40,13 +40,11 @@ and SocratiQ right after it. A reader saves progress by chapter and section
 anchor. If SocratiQ went first, it would save progress for sections that the
 new book then removes.
 
-This order needs a live reader that works on the new pages. Run the commands
-from the repository root.
+This order needs a live reader that works on the new pages. Check out the
+branch with the new book, before it reaches `main`, and run the commands from
+the repository root.
 
-1. Prepare SocratiQ up to the last step before going live: version, tests,
-   preview on `dev`, merge to `main`, and an approver who is available. The
-   sections below describe each step.
-2. Download the live reader and run the self-check test against it:
+1. Download the live reader and run the self-check test against it:
 
    ```sh
    (rm -f /tmp/live-reader.js &&
@@ -56,23 +54,29 @@ from the repository root.
 
    The first release is an exception. The live build of November 24, 2026 has
    no graded self-checks, so every chapter fails with a timeout waiting for
-   `.sq-overview`. Any other failure is a real problem. Build the new book
-   locally, load the live reader in it and check that the page has no console
-   errors, the tutor opens and the answers unfold. Announce the features that
-   the new guides describe only after step 5.
-3. List the tracked sections that the new book drops or moves. Give the live
-   tag of each volume:
+   `.sq-overview`. Any other failure is a real problem. Build the new book and
+   copy the live reader over `reader.js` in the rendered output, not in
+   `books/shared`. Then check that a chapter has no console errors, the tutor
+   opens and the answers unfold.
+2. List the tracked sections that the new book drops or moves. The latest
+   deployment message for each volume names the commit that is live:
 
    ```sh
-   python3 socratiq/scripts/dropped_sections.py vol1=vol1-v0.8.3 vol2=vol2-v0.3.3
+   git fetch origin gh-pages
+   git log -1 --format=%s origin/gh-pages -- vol1/index.html
+   python3 socratiq/scripts/dropped_sections.py vol1=COMMIT vol2=COMMIT
    ```
 
-   Progress saved for these no longer matches a section. Restore an anchor
-   that was renamed by accident.
+   Include every volume you publish. Progress saved for a listed section no
+   longer matches. Restore an anchor that was renamed by accident, commit it
+   and check again.
+3. Prepare SocratiQ up to the last step before going live: version, tests,
+   preview on `dev`, merge to `main`, and an approver who is available. The
+   sections below describe each step.
 4. Publish the book and check a chapter in each volume.
-5. Publish SocratiQ.
+5. Publish SocratiQ. Only now announce features that the new guides describe.
 
-If step 2 fails for a later release, do not publish the book yet. First
+If step 1 fails for a later release, do not publish the book yet. First
 release a SocratiQ version that handles both the old and new pages and confirm
 it is live. Then publish the book. Drop support for the old pages in a later
 version. After the book is out, do not roll SocratiQ back past the version

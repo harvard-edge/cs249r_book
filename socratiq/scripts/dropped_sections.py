@@ -3,15 +3,18 @@
 Reading progress is saved by chapter path and section anchor, so a reader loses
 the mark for a section that is renamed, demoted or moved to another chapter.
 
-Usage: python3 socratiq/scripts/dropped_sections.py vol1=vol1-v0.8.3 vol2=vol2-v0.3.3
-Each argument names a volume and the tag or commit that is live now.
+Usage: python3 socratiq/scripts/dropped_sections.py vol1=LIVE vol2=LIVE
+LIVE is the commit each volume was published from. The new book is the last
+commit on this branch, so commit a repair before checking again.
 """
 
 import re
 import subprocess
 import sys
 
-# The reader tracks only numbered level-two sections with a sec- anchor.
+# The reader tracks only numbered level-two sections with a sec- anchor, and
+# none in these folders (src_reader/progress/index.js).
+UNTRACKED = ("frontmatter", "backmatter", "parts")
 SECTION = re.compile(r"^(?P<path>[^:]+):##\s.*\{(?P<attributes>[^{}]*)\}\s*$")
 
 
@@ -24,7 +27,10 @@ def git(*args):
 
 
 def sections(revision, volume):
-    listing = git("grep", "--full-name", "-E", "^##[[:space:]].*[{].*#sec-", revision, "--", f":/books/{volume}/[0-9]*/*.qmd")
+    # Personal Git settings can add line numbers or colors to this output.
+    listing = git("grep", "--full-name", "--no-line-number", "--no-column", "--no-heading", "--no-color",
+                  "-E", "^##[[:space:]].*[{].*#sec-", revision, "--", f":/books/{volume}/*.qmd",
+                  *(f":(top,exclude)books/{volume}/{folder}/*" for folder in UNTRACKED))
     found = set()
     for line in listing.splitlines():
         match = SECTION.match(line.removeprefix(revision + ":"))
