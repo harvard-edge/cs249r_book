@@ -27,6 +27,14 @@ SITES = {
     "main": "https://harvard-edge.github.io/cs249r_book_dev/",
     "gh-pages": "https://mlsysbook.ai/",
 }
+# Both sites use the production service. books/config/_quarto-html-vol*.yml sets it.
+ENDPOINT = "https://mlsysbook.ai/api/socratiq/ai/stream"
+CHAPTERS = "[0-9][0-9]_*/[0-9][0-9]_*.html"
+# Any other attribute may stop the script (nomodule, integrity, language, for).
+READER_ATTRIBUTES = {"src", "type", "data-volume", "data-endpoint", "defer", "async"}
+# Not "module": the reader finds its volume through document.currentScript,
+# which is null in a module.
+SCRIPT_TYPES = {"", "text/javascript", "application/javascript"}
 
 
 def require(ok, message):
@@ -94,27 +102,52 @@ def git(root, *args):
 class ReaderScripts(HTMLParser):
     """Collect reader includes without matching examples or commented markup."""
 
-    def __init__(self, home):
+    def __init__(self, url):
         super().__init__()
-        self.home = home
+        self.url = url
         self.scripts = []
+        self.redirect = False
+        self.inert = 0
 
     def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
+        # Browsers keep the first of any repeated attributes.
+        attrs = dict(reversed(attrs))
         src = attrs.get("src")
-        if tag == "script" and src and src.split("?")[0].endswith("socratiq/reader.js"):
-            self.scripts.append((urljoin(self.home, src).split("?")[0], attrs.get("data-volume")))
+        if tag in ("noscript", "template"):
+            self.inert += 1
+        elif tag == "base" and attrs.get("href"):
+            self.url = urljoin(self.url, attrs["href"])
+        elif tag == "meta" and (attrs.get("http-equiv") or "").lower() == "refresh":
+            self.redirect = self.redirect or not self.inert
+        elif tag == "script" and src and src.split("?")[0].endswith("socratiq/reader.js"):
+            runs = (not self.inert and attrs.keys() <= READER_ATTRIBUTES
+                    and (attrs.get("type") or "").lower() in SCRIPT_TYPES)
+            self.scripts.append((urljoin(self.url, src).split("?")[0],
+                                 attrs.get("data-volume"), attrs.get("data-endpoint"), runs))
+
+    def handle_endtag(self, tag):
+        if tag in ("noscript", "template") and self.inert:
+            self.inert -= 1
 
 
 def check_embed(root, branch, folder):
+    """Require one working reader on the volume home and on every chapter."""
     volume = folder.parts[0]
-    page = directory(root, Path(volume) / "index.html")
-    require(page.is_file(), f"Missing volume home at {page}")
-    parser = ReaderScripts(SITES[branch] + volume + "/")
-    parser.feed(page.read_text(encoding="utf-8"))
-    parser.close()
-    expected = SITES[branch] + (folder / "reader.js").as_posix()
-    require(parser.scripts == [(expected, volume)], f"Unexpected reader include on {page}")
+    reader = (SITES[branch] + (folder / "reader.js").as_posix(), volume, ENDPOINT, True)
+    home = Path(volume) / "index.html"
+    chapters = 0
+    for name in (home, *sorted(path.relative_to(root) for path in (root / volume).glob(CHAPTERS))):
+        page = directory(root, name)
+        require(page.is_file(), f"Missing page {page}")
+        parser = ReaderScripts(SITES[branch] + name.as_posix())
+        parser.feed(page.read_text(encoding="utf-8"))
+        parser.close()
+        # Renumbering a chapter can leave a redirect without a reader at its old URL.
+        if name != home and parser.redirect:
+            continue
+        require(parser.scripts == [reader], f"Unexpected reader include on {page}")
+        chapters += name != home
+    require(chapters, f"No chapter pages in {volume}")
 
 
 def stage(root, branch, package, rollback=""):
@@ -141,7 +174,14 @@ def stage(root, branch, package, rollback=""):
     # empty volume tree if a book is missing or deployment paths have changed.
     paths = {}
     for folder in EMBEDS:
-        check_embed(root, branch, folder)
+        try:
+            check_embed(root, branch, folder)
+        except ValueError as problem:
+            # A rollback only replaces the bundles, so it cannot repair a page or
+            # make it worse. Refusing would keep a bad reader on the working pages.
+            if not rollback:
+                raise
+            print(f"::warning::Rollback continues, but this needs a book deployment: {problem}")
     if live:
         unpinned = [folder for folder in EMBEDS if not directory(root, folder / "release.json").exists()]
         if unpinned:
