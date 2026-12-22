@@ -105,12 +105,14 @@ test('a reminder for a section that left the book goes away once its chapter is 
     await route.fulfill({response, body: (await response.text()).replaceAll('sec-queuing', 'sec-renamed')});
   });
   await review.click();
-  await expect(page.locator('#sec-renamed .sq-end')).toBeVisible();
+  const saved = () => page.evaluate(() => localStorage.getItem('socratiq_ledger_v1:vol1'));
+  await expect.poll(saved).toContain('"inactive":true');
   await page.goto('/vol1/');
   await expect(page.locator('.sq-overview')).toBeVisible();
   await expect(review).toHaveCount(0);
 
-  // A backup made now can be restored.
+  // A backup made now restores the same record.
+  const before = await saved();
   await dashboard(page);
   await backup(page);
   const pending = page.waitForEvent('download');
@@ -121,10 +123,15 @@ test('a reminder for a section that left the book goes away once its chapter is 
     name: 'progress.json', mimeType: 'application/json', buffer: Buffer.from(raw),
   });
   await expect(page.locator('.sq-restore')).toContainText('0 read · 0 practiced');
+  page.once('dialog', dialog => dialog.accept());
+  await Promise.all([page.waitForEvent('load'), button(page, 'Restore selected volumes').click()]);
+  expect(JSON.parse(await saved())).toEqual(JSON.parse(before));
+  await expect(review).toHaveCount(0);
 
   // The section returns, and so does the reminder.
   await page.unroute('**' + chapter);
   await page.goto(chapter);
+  await expect.poll(saved).not.toContain('"inactive"');
   await page.goto('/vol1/');
   await review.click();
   await expect(card.getByRole('status')).toHaveText('Saved for review.');

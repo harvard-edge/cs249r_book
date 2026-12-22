@@ -261,16 +261,57 @@ test('a section that left its chapter keeps its credit but stops asking for revi
   assert.equal(f.open().stats().xp, xp);
   assert.equal(f.open().get(gone).read, true);
   assert.equal(f.open().chapterActivity().get('/vol1/a/a.html').review, 1);
-  // Later practice is not offered there either, and the same visit writes once.
-  const raw = JSON.stringify([...f.data]);
+  // Another visit writes nothing.
+  const {setItem} = f.storage;
+  f.storage.setItem = () => assert.fail('wrote again');
   ledger.reconcileSections([kept]);
-  assert.equal(JSON.stringify([...f.data]), raw);
+  f.storage.setItem = setItem;
   // Both kinds of practice return with the section.
   ledger.reconcileSections([kept, gone]);
   assert.equal(f.open().pending().find(s => s.title === 'Gone').recall, true);
   ledger.reconcileQuestions(gone, ['q-1']);
   ledger.answer(gone, 'recall', 'practice', 'Gone');
   assert.deepEqual(f.open().pending().find(s => s.title === 'Gone'), {key: gone, title: 'Gone', recall: false});
+});
+
+test('a removed section keeps its chapter award and date and offers no later practice', () => {
+  const f = fixture();
+  const keys = ['/vol1/a/a.html#sec-1', '/vol1/a/a.html#sec-2'];
+  const entries = keys.map(key => ({key, items: ['recall']}));
+  for (const key of keys) {
+    f.open().answer(key, 'recall', 'practice', 'Section');
+    f.open().mark(key, true, entries);
+  }
+  const awards = f.open().chapterAwards();
+  assert.ok(awards[0].completedOn);
+  const {xp} = f.open().stats();
+  f.at(2026, 2, 9);
+  assert.equal(f.open().rechecks().length, 2);
+  f.open().reconcileSections(keys.slice(0, 1));
+  assert.deepEqual(f.open().rechecks().map(task => task.key), keys.slice(0, 1));
+  assert.deepEqual(f.open().chapterAwards(), awards);
+  assert.equal(f.open().stats().xp, xp);
+});
+
+test('other tabs can answer or rewrite practice that this tab set aside', () => {
+  const [kept, gone] = ['/vol1/a/a.html#sec-kept', '/vol1/a/a.html#sec-gone'];
+  for (const [before, after] of [['deferred', 'deferred'], ['practice', 'deferred'], ['missed', 'missed']]) {
+    const f = fixture();
+    f.open().answer(gone, 'recall', before, 'Gone');
+    f.open().reconcileSections([kept]);
+    assert.equal(f.open().pending().length, 0);
+    f.open().answer(gone, 'recall', after, 'Gone');
+    assert.equal(f.open().pending()[0]?.recall, true, `${before} then ${after}`);
+  }
+  // An older build drops the reminder field but keeps the rest of the row.
+  const f = fixture();
+  f.open().answer(gone, 'recall', 'deferred', 'Gone');
+  f.open().reconcileSections([kept]);
+  const name = 'socratiq_ledger_v1:vol1';
+  f.data.set(name, f.data.get(name).replace(',"reviewLater":true', ''));
+  assert.match(f.data.get(name), /"result":"reviewed".*"inactive":true/);
+  f.open().mark(kept, true);
+  assert.doesNotMatch(f.data.get(name), /inactive/);
 });
 
 test('immediate correction and first success both allow one later recheck without farming', () => {

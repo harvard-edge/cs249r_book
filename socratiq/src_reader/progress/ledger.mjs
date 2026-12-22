@@ -342,7 +342,8 @@ function decode(raw, damaged, volume, prefix, mirror, dates) {
       items.set(item.key, {key: item.key, result: item.result,
         ...(validDay(item.recheckAfter) ? {recheckAfter: item.recheckAfter} : {}),
         ...(corrected ? {corrected: true} : {}),
-        ...(item.inactive === true ? {inactive: true} : {}),
+        // An older tab can turn a reminder that was set aside into a plain review.
+        ...(item.inactive === true && item.result !== 'reviewed' ? {inactive: true} : {}),
         firstAttempt: untried ? null : item.firstAttempt,
         lastMiss: item.result === 'missed' && validDay(item.lastMiss) ? item.lastMiss : null,
         recovery: !untried && validDay(item.recovery) && item.recovery > item.firstAttempt
@@ -654,10 +655,13 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
         const previous = section.items.get(itemKey);
         // Looking at the answer later cannot erase a past attempt.
         if (previous && result === 'reviewed') return false;
+        // The reader has this practice open, whatever another tab found.
+        const returned = Boolean(previous?.inactive);
+        if (returned) delete previous.inactive;
         // A reminder has no date of its own. Keep any prior practice credit
         // and leave a pending miss (including older recall records) intact.
         if (result === 'deferred') {
-          if (needsReview(previous?.result) || previous?.result === 'correct') return false;
+          if (needsReview(previous?.result) || previous?.result === 'correct') return returned;
           section.items.set(itemKey, {key: itemKey, firstAttempt: null, lastMiss: null, recovery: null,
             ...previous, result});
           return true;
@@ -672,7 +676,7 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
         let recovery = previous?.recovery ?? null;
         const after = previous?.result === 'missed' ? previous.lastMiss : previous?.recheckAfter ?? firstAttempt;
         if (success && after !== null && today > after && today > firstAttempt) recovery ??= today;
-        if (previous?.result === result && previous.lastMiss === lastMiss && previous.recovery === recovery) return false;
+        if (previous?.result === result && previous.lastMiss === lastMiss && previous.recovery === recovery) return returned;
         const item = {key: itemKey, result, firstAttempt, lastMiss, recovery};
         // Distinguish a later correction from an ordinary successful recheck.
         // Earlier data does not imply that the learner ever missed a question.
