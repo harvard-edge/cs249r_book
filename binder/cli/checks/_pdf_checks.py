@@ -767,6 +767,26 @@ def _purpose_normalize(text: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", text.casefold(), re.UNICODE))
 
 
+_WEB_ONLY_DIV = re.compile(r'^:{3,}\s*\{\.content-visible (?:unless-format="pdf"|when-format="html)')
+
+
+def _printed_lines(text: str) -> str:
+    """Return *text* without the blocks that only the web and EPUB editions show."""
+    kept: list[str] = []
+    depth = 0
+    for line in text.splitlines(keepends=True):
+        if depth:
+            if re.match(r"^:{3,}\s*$", line):
+                depth -= 1
+            elif re.match(r"^:{3,}", line):
+                depth += 1
+        elif _WEB_ONLY_DIV.match(line):
+            depth = 1
+        else:
+            kept.append(line)
+    return "".join(kept)
+
+
 def _purpose_source_anchors(text: str) -> list[tuple[str, str]]:
     """Extract the hook and paragraph tails, including opener callout text.
 
@@ -780,6 +800,8 @@ def _purpose_source_anchors(text: str) -> list[tuple[str, str]]:
     next_section = re.search(r"^## +", opening, re.MULTILINE)
     if next_section:
         opening = opening[:next_section.start()]
+    # The caption of the web-only architecture stack is also an italic line (2026-12-22).
+    opening = _printed_lines(opening)
     hook = re.search(r"^([*_])([^\n]+)\1[ \t]*$", opening, re.MULTILINE)
     if not hook:
         return []

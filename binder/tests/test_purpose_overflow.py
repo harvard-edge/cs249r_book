@@ -53,6 +53,17 @@ def test_labeled_and_untitled_openers_fit(tmp_path, monkeypatch, labeled):
     assert checks.scan_purpose_overflow(pdf, 'vol4', tmp_path, chapter='causal boundary') == []
 
 
+def test_web_only_caption_is_not_the_hook():
+    source = (
+        '## Purpose\n\n::: {.content-visible unless-format="pdf"}\n::: {.column-margin}\n![](stack.svg)\n\n'
+        '*Architecture stack focus for this chapter.*\n:::\n:::\n\n'
+        f'_{HOOK}_\n\n{PARAGRAPH}\n'
+    )
+    labels = checks._purpose_source_anchors(source)
+    assert labels == [('hook', checks._purpose_normalize(HOOK)),
+                      ('paragraph 2', checks._purpose_normalize(PARAGRAPH))]
+
+
 def test_paragraph_spills_to_next_page(tmp_path, monkeypatch):
     pdf, _, _ = fixture_proof(tmp_path, monkeypatch, [HOOK, PARAGRAPH])
     issues = checks.scan_purpose_overflow(pdf, 'vol4', tmp_path, chapter='01_boundary')
