@@ -29,9 +29,9 @@ SITES = {
 }
 # Both sites use the production service. books/config/_quarto-html-vol*.yml sets it.
 ENDPOINT = "https://mlsysbook.ai/api/socratiq/ai/stream"
-CHAPTERS = "[0-9][0-9]_*/[0-9][0-9]_*.html"
+CHAPTER = re.compile(r"[0-9]{2}_[^/]*/[0-9]{2}_[^/]*\.html")
 # Any other attribute may stop the script (nomodule, integrity, language, for).
-READER_ATTRIBUTES = {"src", "type", "data-volume", "data-endpoint", "defer", "async"}
+READER_ATTRIBUTES = {"id", "src", "type", "data-volume", "data-endpoint", "defer", "async"}
 # Not "module": the reader finds its volume through document.currentScript,
 # which is null in a module.
 SCRIPT_TYPES = {"", "text/javascript", "application/javascript"}
@@ -99,13 +99,16 @@ def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
 
-class ReaderScripts(HTMLParser):
-    """Collect reader includes without matching examples or commented markup."""
+class BookPage(HTMLParser):
+    """Collect reader includes and links, but not examples or commented markup."""
 
     def __init__(self, url):
         super().__init__()
         self.url = url
+        self.based = False
         self.scripts = []
+        self.unclosed = None
+        self.links = set()
         self.redirect = False
         self.inert = 0
 
@@ -115,38 +118,65 @@ class ReaderScripts(HTMLParser):
         src = attrs.get("src")
         if tag in ("noscript", "template"):
             self.inert += 1
-        elif tag == "base" and attrs.get("href"):
-            self.url = urljoin(self.url, attrs["href"])
-        elif tag == "meta" and (attrs.get("http-equiv") or "").lower() == "refresh":
-            self.redirect = self.redirect or not self.inert
         elif tag == "script" and src and src.split("?")[0].endswith("socratiq/reader.js"):
             runs = (not self.inert and attrs.keys() <= READER_ATTRIBUTES
-                    and (attrs.get("type") or "").lower() in SCRIPT_TYPES)
-            self.scripts.append((urljoin(self.url, src).split("?")[0],
-                                 attrs.get("data-volume"), attrs.get("data-endpoint"), runs))
+                    and (attrs.get("type") or "").strip().lower() in SCRIPT_TYPES)
+            self.unclosed = (urljoin(self.url, src).split("?")[0],
+                             attrs.get("data-volume"), attrs.get("data-endpoint"), runs)
+        elif self.inert:
+            pass
+        elif tag == "base" and attrs.get("href") is not None and not self.based:
+            # Browsers use the first base only.
+            self.based = True
+            self.url = urljoin(self.url, attrs["href"])
+        elif tag == "a" and attrs.get("href"):
+            self.links.add(urljoin(self.url, attrs["href"]).split("#")[0].split("?")[0])
+        elif tag == "meta" and (attrs.get("http-equiv") or "").lower() == "refresh":
+            # Without another URL the page only reloads itself.
+            target = re.search(r"url\s*=\s*['\"]?([^'\"]+)", attrs.get("content") or "", re.I)
+            self.redirect |= bool(target) and urljoin(self.url, target[1].strip()) != self.url
+
+    def handle_startendtag(self, tag, attrs):
+        # HTML ignores the slash in <script />, so it stays open.
+        self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
         if tag in ("noscript", "template") and self.inert:
             self.inert -= 1
+        elif tag == "script" and self.unclosed:
+            # Browsers never run a script that is not closed.
+            self.scripts.append(self.unclosed)
+            self.unclosed = None
+
+
+def read_page(root, branch, name):
+    page = directory(root, name)
+    require(page.is_file(), f"Missing page {page}")
+    parser = BookPage(SITES[branch] + name.as_posix())
+    parser.feed(page.read_text(encoding="utf-8"))
+    parser.close()
+    return parser
 
 
 def check_embed(root, branch, folder):
     """Require one working reader on the volume home and on every chapter."""
     volume = folder.parts[0]
+    site = SITES[branch] + volume + "/"
     reader = (SITES[branch] + (folder / "reader.js").as_posix(), volume, ENDPOINT, True)
-    home = Path(volume) / "index.html"
+    home = read_page(root, branch, Path(volume) / "index.html")
+    require(home.scripts == [reader], f"Unexpected reader include on {volume}/index.html")
+    # The home page lists the chapters that must exist. The files on disk add
+    # any chapter it does not link.
+    names = {link.removeprefix(site) for link in home.links if link.startswith(site)}
+    names |= {path.relative_to(root / volume).as_posix() for path in (root / volume).glob("*/*.html")}
     chapters = 0
-    for name in (home, *sorted(path.relative_to(root) for path in (root / volume).glob(CHAPTERS))):
-        page = directory(root, name)
-        require(page.is_file(), f"Missing page {page}")
-        parser = ReaderScripts(SITES[branch] + name.as_posix())
-        parser.feed(page.read_text(encoding="utf-8"))
-        parser.close()
+    for name in sorted(filter(CHAPTER.fullmatch, names)):
+        page = read_page(root, branch, Path(volume) / name)
         # Renumbering a chapter can leave a redirect without a reader at its old URL.
-        if name != home and parser.redirect:
+        if page.redirect:
             continue
-        require(parser.scripts == [reader], f"Unexpected reader include on {page}")
-        chapters += name != home
+        require(page.scripts == [reader], f"Unexpected reader include on {volume}/{name}")
+        chapters += 1
     require(chapters, f"No chapter pages in {volume}")
 
 
@@ -294,7 +324,6 @@ def verify_stable(root):
     """Read-only check after Cloudflare purges the stable asset URLs."""
     version, expected = read_release(directory(root, EMBEDS[0]), allow_extra=True)
     for folder in EMBEDS:
-        check_embed(root, "gh-pages", folder)
         require(read_release(directory(root, folder), allow_extra=True)[1] == expected,
                 f"Inconsistent active release at {folder}")
     require(read_release(directory(root, archive(version)))[1] == expected,
@@ -304,6 +333,9 @@ def verify_stable(root):
         try:
             if matches_public(root, "gh-pages"):
                 print(f"Verified active SocratiQ {version} at stable URLs, including the archive")
+                # Last, so that a rollback on broken pages still confirms its bundles.
+                for folder in EMBEDS:
+                    check_embed(root, "gh-pages", folder)
                 return
         except (URLError, TimeoutError) as exc:
             print(f"Waiting for stable URLs ({exc})")

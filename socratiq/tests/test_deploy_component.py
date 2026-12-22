@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -37,7 +38,8 @@ class DeploymentTest(unittest.TestCase):
             volume = folder.parts[0]
             script = (f'<script src="./shared/assets/scripts/socratiq/reader.js" data-volume="{volume}" '
                       'data-endpoint="https://mlsysbook.ai/api/socratiq/ai/stream" defer></script>')
-            pages = {"index.html": script,
+            pages = {"index.html": script + '<a href="./02_second/02_second.html">2</a>'
+                                            '<a href="./10_last/10_last.html#sec-last">10</a>',
                      "02_second/02_second.html": script.replace("./shared", "../shared"),
                      "10_last/10_last.html": script.replace("./shared", "../shared"),
                      # Published pages that never load the reader.
@@ -192,21 +194,31 @@ class DeploymentTest(unittest.TestCase):
     def test_reject_pages_that_cannot_run_the_reader_before_writes(self):
         for branch in deploy.SITES:
             self.git("branch", "-m", branch)
-            for name in ("index.html", "10_last/10_last.html"):
-                page = self.root / "vol4" / name
+            for volume, name in (("vol4", "index.html"), ("vol4", "02_second/02_second.html"),
+                                 ("vol4", "10_last/10_last.html"), ("vol2", "10_last/10_last.html")):
+                page = self.root / volume / name
                 embed = page.read_text()
                 broken = {
                     "missing": "",
                     "commented out": "<!--" + embed + "-->",
                     "duplicate": embed + embed,
-                    "wrong volume": embed.replace("vol4", "vol3"),
-                    "missing volume": embed.replace('data-volume="vol4"', ""),
-                    "other volume's bundle": embed.replace("./shared", "/vol1/shared"),
+                    "wrong volume": embed.replace(volume, "vol3"),
+                    "missing volume": embed.replace(f'data-volume="{volume}"', ""),
+                    "other volume's bundle": re.sub(r'src="\.+/', f'src="{deploy.SITES[branch]}vol1/', embed),
                     "wrong base": '<base href="/vol1/">' + embed,
-                    "missing endpoint": embed.replace("data-endpoint", "data-other"),
+                    "base in a template": f'<template><base href="/{volume}/x/y/"></template>'
+                                          + re.sub(r'src="\.+/', 'src="../../', embed),
+                    "first base wins": f'<base href="/vol1/"><base href="{deploy.SITES[branch]}{volume}/{name}">' + embed,
+                    "self-closed": embed.replace("></script>", "/>"),
+                    "unclosed": embed.replace("</script>", ""),
+                    "reloads itself": '<meta http-equiv="refresh" content="300">',
+                    "redirects to itself": f'<meta http-equiv="refresh" content="0; url=./{Path(name).name}">',
+                    "missing endpoint": re.sub(r'data-endpoint="[^"]*"', "", embed),
                     "malformed endpoint": embed.replace("https://mlsysbook.ai", ""),
+                    "another endpoint": embed.replace("mlsysbook.ai", "example.org"),
+                    "first volume wins": embed.replace("data-volume", 'data-volume="vol3" data-volume'),
                     "data type": embed.replace("defer", 'type="text/plain"'),
-                    "first type wins": embed.replace("defer", 'type="text/plain" type="module"'),
+                    "first type wins": embed.replace("defer", 'type="text/plain" type="text/javascript"'),
                     "module": embed.replace("defer", 'type="module"'),
                     "nomodule": embed.replace("defer", "nomodule"),
                     "noscript": "<noscript>" + embed + "</noscript>",
@@ -225,15 +237,35 @@ class DeploymentTest(unittest.TestCase):
     def test_accept_each_way_to_declare_a_classic_script(self):
         page = self.root / "vol4/10_last/10_last.html"
         embed = page.read_text()
-        for attribute in ("", "type", 'type=""', 'type="text/javascript"', 'type="Application/JavaScript"'):
+        for attribute in ("", "type", 'type=""', 'type="text/javascript"', 'type="Application/JavaScript"',
+                          'type=" text/javascript "', 'id="reader"'):
             with self.subTest(attribute=attribute):
                 page.write_text("<noscript>Enable JavaScript</noscript>" + embed.replace("defer", attribute))
                 deploy.check_embed(self.root, "gh-pages", deploy.EMBEDS[-1])
 
+    def test_reject_a_missing_chapter_that_the_home_page_links(self):
+        self.git("rm", "-qr", "vol4/10_last")
+        self.git("commit", "-qm", "lost chapter")
+        with self.assertRaisesRegex(ValueError, "Missing page .*vol4/10_last"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.assertFalse(self.git("status", "--porcelain"))
+
+    def test_check_chapters_that_the_home_page_does_not_link(self):
+        page = self.root / "vol4/11_unlinked/11_unlinked.html"
+        page.parent.mkdir()
+        page.write_text("<title>No reader</title>")
+        self.git("add", ".")
+        self.git("commit", "-qm", "unlinked chapter")
+        with self.assertRaisesRegex(ValueError, "Unexpected reader include on vol4/11_unlinked"):
+            deploy.stage(self.root, "gh-pages", self.source)
+        self.assertFalse(self.git("status", "--porcelain"))
+
     def test_reject_volume_without_chapters(self):
         # The redirect left at a renumbered chapter's old URL is not a chapter.
+        home = self.root / "vol4/index.html"
+        home.write_text(home.read_text().split("<a ")[0])
         self.git("rm", "-qr", "vol4/02_second", "vol4/10_last")
-        self.git("commit", "-qm", "no chapters")
+        self.git("commit", "-qam", "no chapters")
         with self.assertRaisesRegex(ValueError, "No chapter pages in vol4"):
             deploy.stage(self.root, "gh-pages", self.source)
         self.assertFalse(self.git("status", "--porcelain"))
@@ -255,8 +287,11 @@ class DeploymentTest(unittest.TestCase):
         for folder in deploy.EMBEDS:
             self.assertEqual(deploy.read_release(self.root / folder, allow_extra=True)[0], "1.2.3")
         self.git("commit", "-qm", "rollback")
-        with self.assertRaisesRegex(ValueError, "Missing page"):
+        # The restored bundles are confirmed before the pages are reported.
+        with patch.object(deploy, "matches_public", return_value=True) as public, \
+                self.assertRaisesRegex(ValueError, "Missing page"):
             deploy.verify_stable(self.root)
+        public.assert_called_once()
 
     @unittest.skipUnless(PURGE.is_file(), "Workflow files are not in this checkout")
     def test_purge_workflow_checks_out_every_page_the_verifier_reads(self):
@@ -269,7 +304,7 @@ class DeploymentTest(unittest.TestCase):
 
         def pages():
             return {page for folder in deploy.EMBEDS
-                    for page in (self.root / folder.parts[0]).glob(deploy.CHAPTERS)}
+                    for page in (self.root / folder.parts[0]).glob("[0-9][0-9]_*/[0-9][0-9]_*.html")}
 
         published = pages()
         self.git("sparse-checkout", "set", "--no-cone", *patterns["sparse-checkout"].split())
