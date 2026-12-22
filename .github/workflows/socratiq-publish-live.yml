@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  actions: read  # read the environment's protection rules
 
 concurrency:
   group: socratiq-production
@@ -43,6 +44,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+
+      # Setup steps: socratiq/cloudflare/README.md
+      - name: Require protected deployment approval before scheduling the live job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash socratiq/scripts/release_guard.sh approval socratiq-production
 
       - uses: actions/setup-python@v6
         with:
@@ -99,7 +106,7 @@ jobs:
               require(limiter["simple"] == approved[limiter["name"]], "Rate policy change requires explicit review.")
           require(len(namespaces) == len(limits), "Each rate limiter needs its own namespace.")
           require(config["observability"] == {"enabled": False}, "Observability must remain disabled.")
-          print("Production configuration checked; account plan, namespace uniqueness, provider free tier, and environment protections require operator verification.")
+          print("Production configuration checked; account plan, namespace uniqueness, and provider free tier require operator verification.")
           PY
 
       - uses: actions/setup-node@v6
@@ -139,6 +146,12 @@ jobs:
 
       - name: Install tested deployment CLI
         run: npm install --global wrangler@4.80.0
+
+      # A newer main may hold a fix or have switched the gateway off.
+      - name: Refuse a superseded source revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash socratiq/scripts/release_guard.sh current main
 
       - name: Deploy reviewed configuration without changing the enable switch
         env:
