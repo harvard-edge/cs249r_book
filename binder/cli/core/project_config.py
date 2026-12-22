@@ -79,7 +79,6 @@ _LEGACY_BASELINE_PATHS: dict[str, Path] = {
     "epubcheck-baseline.json": Path("binder/tools/audit/epubcheck-baseline.json"),
     "lego_units_baseline.json": Path("binder/tools/audit/lego_units_baseline.json"),
     "registry_migration_manifest.json": Path("binder/tools/audit/artifacts/registry_migration_manifest.json"),
-    "scaffold_citation_baseline.json": Path("binder/tools/audit/baselines/scaffold_citation_baseline.json"),
 }
 
 _LEGACY_MANIFEST_PATHS: dict[str, Path] = {

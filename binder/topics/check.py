@@ -31,6 +31,13 @@ class Page:
         """The page split into lines; index 0 is line 1."""
         return self.text.splitlines()
 
+    @property
+    def root(self) -> Path:
+        """The folder that ``path`` starts from: ``books/``."""
+        if self.file is None:
+            raise ValueError(f"{self.path} was not read from disk")
+        return self.file.parents[len(Path(self.path).parts) - 1]
+
 
 @dataclass(frozen=True)
 class Finding:

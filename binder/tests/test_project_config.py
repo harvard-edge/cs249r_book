@@ -56,7 +56,6 @@ EXPECTED_BASELINE_FILES = (
     "epubcheck-baseline.json",
     "lego_units_baseline.json",
     "registry_migration_manifest.json",
-    "scaffold_citation_baseline.json",
 )
 
 

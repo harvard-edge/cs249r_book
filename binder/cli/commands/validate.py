@@ -45,10 +45,7 @@ from binder.cli.commands._validation_targets import (
     expand_qmd_roots,
     is_chapter_qmd,
 )
-from binder.cli.core.project_config import (
-    default_repo_root,
-    resolve_baseline_path,
-)
+from binder.cli.core.project_config import resolve_baseline_path
 from binder.cli.core.validation_types import (
     ASSIGN_PATTERN as ASSIGN_PATTERN,
     CANONICAL_INLINE_SUFFIXES as CANONICAL_INLINE_SUFFIXES,
@@ -73,6 +70,7 @@ from binder.cli.core.validation_types import (
 )
 from binder.topics.check import Check, run_check
 from binder.topics.math import attr_leaks
+from binder.topics.refs import cross_refs, duplicates, labels, orphans
 from binder.topics.registry import checks_in_group
 
 console = Console()
@@ -105,46 +103,6 @@ def _import_check_module(name: str):
 # mode — a bug class that no longer exists now that fmt() returns a Markdown-
 # rendering string that bypasses the escape. See mlsysim/mlsysim/fmt.py and
 # the project math rules.
-
-LABEL_DEF_PATTERNS = {
-    "Figure": [
-        re.compile(r"\{#(fig-[\w-]+)"),              # {#fig-xyz ...}
-        re.compile(r"#\|\s*label:\s*(fig-[\w-]+)"),  # #| label: fig-xyz
-        re.compile(r"%%\|\s*label:\s*(fig-[\w-]+)"), # %%| label: fig-xyz (Jupyter)
-    ],
-    "Table": [
-        re.compile(r"\{#(tbl-[\w-]+)"),              # {#tbl-xyz}
-        re.compile(r"#\|\s*label:\s*(tbl-[\w-]+)"),  # #| label: tbl-xyz
-    ],
-    "Section": [
-        re.compile(r"\{#(sec-[\w-]+)"),              # {#sec-xyz}
-        re.compile(r"^id:\s*(sec-[\w-]+)"),          # YAML id: sec-xyz
-    ],
-    "Equation": [re.compile(r"\{#(eq-[\w-]+)")],     # {#eq-xyz}
-    "Listing": [
-        re.compile(r"\{#(lst-[\w-]+)"),              # {#lst-xyz ...}
-        re.compile(r"#\|\s*label:\s*(lst-[\w-]+)"),  # #| label: lst-xyz
-    ],
-    # `alg-` is Quarto's native algorithm float; `algo-` is the
-    # mlsysbook-ext/pseudocode extension's prefix (native @alg- collides with
-    # Quarto's algorithm theorem env and FATALs the build, so the book uses
-    # @algo-). Accept both, including the pseudocode chunk-option label form.
-    "Algorithm": [
-        re.compile(r"\{#(algo?-[\w-]+)"),              # {#alg-xyz} / {#algo-xyz}
-        re.compile(r"#\|\s*label:\s*(algo?-[\w-]+)"),  # #| label: algo-xyz (pseudocode ext)
-    ],
-}
-LABEL_REF_PATTERN = re.compile(r"@((?:[Ff]ig|[Tt]bl|[Ss]ec|[Ee]q|[Ll]st|[Aa]lgo|[Aa]lg)-[\w-]+)")
-# Pseudocode algorithm label declared as a chunk option inside a ```pseudocode
-# fence (`#| label: algo-xyz`). Harvested even inside code fences so @algo-
-# references resolve (see _run_unreferenced_labels). Accepts alg-/algo-.
-PSEUDOCODE_LABEL_PATTERN = re.compile(r"#\|\s*label:\s*(algo?-[\w-]+)")
-
-# Existing bibliography citations inside scaffolding blocks. New citations in
-# Purpose, learning objectives, or takeaways fail `refs.scaffold-citations`.
-SCAFFOLD_CITATION_BASELINE_PATH = resolve_baseline_path(
-    default_repo_root(), "scaffold_citation_baseline.json"
-)
 
 
 @dataclass(frozen=True)
@@ -272,58 +230,13 @@ class ValidateCommand:
             # inline-python + self-ref currently fail on dev (corpus debt).
             # Runnable on demand via --scope or --all-scopes.
             Scope("inline-python", "_run_inline_python", default=False),
-            Scope("cross-refs", "_run_refs"),
-            Scope("citations", "_run_citations"),
-            Scope("scaffold-citations", "_run_scaffold_citations",
-                  note="no bibliography citations in Purpose, learning objectives, or takeaways; current debt baseline-ratcheted"),
-            Scope("duplicate-year", "_run_duplicate_citation_year",
-                  note='"[@foo1964] (1964)" — redundant year after citation'),
-            Scope("duplicate-key", "_run_duplicate_citation_key",
-                  note='"[@k; @k]" or "[@k] [@k]" — same-key citeproc dup'),
-            Scope("manual-bracket", "_run_manual_bracket_citation",
-                  note='*et al.*(…) — manual attribution next to [@k]'),
-            Scope("principles", "_run_principle_refs",
-                  note="principles use #pri-* IDs and Principle \\ref{pri-*}"),
             # inline scope is run with --check-patterns OFF in the curated set
             # (matches former pre-commit hook). Pattern hazards still live in
             # the corpus; opt in with --check-patterns when cleaning them up.
             Scope("inline", "_run_inline_refs"),
-            Scope("self-ref", "_run_self_referential", default=False),
-            Scope("capitalized", "_run_mitpress_capitalized_refs",
-                  note='"chapter 12" lowercase in prose (§10.3.2)'),
-            Scope("xref-case", "_run_xref_sentence_start_case",
-                  note="@-prefix casing must match sentence position: @Fig- at a sentence start, @fig- mid-sentence (both directions; sec/fig/tbl/eq/lst/alg)"),
-            Scope("callout-ref-noun", "_run_callout_ref_noun",
-                  note="\\ref{} to a custom callout prints a bare number; a noun (napkin math, principle, lighthouse, ...) must precede it"),
-            Scope("callout-ref-case", "_run_callout_ref_case",
-                  note='noun before a custom callout \\ref{} follows sentence position: "napkin math \\ref{}" mid-sentence, "Napkin math \\ref{}" at a start; never Title Case or retired "notebook"'),
-            Scope("margin-pointers", "_run_margin_pointers",
-                  note="margin pointers cite exactly one same-volume @sec- label; arrow matches direction (↩ earlier chapter, ↪ later chapter or appendix) and wording; one pointer per target per chapter"),
-            Scope("callout-ref-form", "_run_callout_ref_form",
-                  note="custom numbered callouts (dfn/exmp/nbk/pri/... from custom-numbered-blocks.yml) are referenced with \\ref{id}, never @id"),
-            Scope("redundant-xref-prefix", "_run_redundant_xref_prefix",
-                  note="no redundant section/chapter/table/figure nouns before @-crossrefs"),
-            Scope("unlinked-prose-refs", "_run_unlinked_prose_refs",
-                  note="hardcoded Appendix A / Section 3.1 / Chapter 2 in prose must use @sec- cross-references"),
-            Scope("cross-volume-epub-refs", "_run_cross_volume_epub_refs",
-                  note="cross-volume targets defined in another volume but missing from this volume's TOC break EPUB builds"),
+            *_topic_scopes("refs"),
         ],
-        "labels": [
-            # duplicates and orphans are both curated. Without type flags,
-            # duplicates checks figures, tables, listings, and equations
-            # (sections have legitimate dup-key collisions in WIP chapters);
-            # orphans checks every label type in every volume. fig-labels
-            # currently fails (corpus debt) so it stays default=False.
-            Scope("duplicates", "_run_duplicate_labels"),
-            Scope("orphans", "_run_unreferenced_labels"),
-            Scope("fig-labels", "_run_fig_label_underscores", default=False),
-            # Added 2026-11-20: an HTML comment between a {#fig-} div opener and
-            # its image makes Quarto put the image inside \caption{}, which
-            # fails the PDF ("Missing number, treated as zero"); Vol III
-            # 06_long_term_memory hit it. Put such comments above the div.
-            Scope("fig-div-comment", "_run_fig_div_comment",
-                  note="no HTML comment between a {#fig-} div opener and its image"),
-        ],
+        "labels": _topic_scopes("labels"),
         "headers": [
             # ids: vol1 complete; opt-in scope for vol2/3/4 as sections are finalized.
             Scope("ids", "_run_headers", default=False),
@@ -918,32 +831,9 @@ class ValidateCommand:
             # Some runners need extra kwargs
             if scope_obj.check is not None:
                 results.append(self._run_topic_check(scope_obj.check, root, ns))
-            elif method_name == "_run_refs":
-                checks_code = ns.citations_in_code or (not ns.citations_in_code and not ns.citations_in_raw)
-                checks_raw = ns.citations_in_raw or (not ns.citations_in_code and not ns.citations_in_raw)
-                results.append(method(root, citations_in_code=checks_code, citations_in_raw=checks_raw))
             elif method_name == "_run_inline_refs":
                 results.append(method(root, check_patterns=ns.check_patterns,
                                       check_scope=getattr(ns, 'check_scope', False)))
-            elif method_name == "_run_duplicate_labels":
-                # Curated default for duplicates: figures, tables, listings, and
-                # equations. Section dup-keys are legitimately ambiguous in WIP
-                # chapters and would block every commit. Explicit type flags
-                # override this default.
-                explicit = (ns.figures or ns.tables or ns.sections or
-                            ns.equations or ns.listings or ns.all_types)
-                if explicit:
-                    label_types = self._selected_label_types(ns)
-                else:
-                    label_types = {
-                        k: v for k, v in LABEL_DEF_PATTERNS.items()
-                        if k in ("Figure", "Table", "Listing", "Equation")
-                    }
-                results.append(method(root, label_types))
-            elif method_name == "_run_unreferenced_labels":
-                # Curated default for orphans: all label types, in whatever
-                # path --volN / --path selects.
-                results.append(method(root, self._selected_label_types(ns)))
             elif method_name == "_run_check_references":
                 results.append(method(root, ns))
             elif method_name in (
@@ -982,12 +872,29 @@ class ValidateCommand:
                 result.group, result.scope = group, scope_name
         return results
 
+    @staticmethod
+    def _apply_flags(check: Check, ns: argparse.Namespace) -> Check:
+        """Return the form of a topic check that the command-line flags ask for."""
+        def is_set(flag: str) -> bool:
+            return getattr(ns, flag, False)
+
+        if check is attr_leaks.CHECK and is_set("include_lightbox"):
+            return attr_leaks.WITH_LIGHTBOX
+        if check is cross_refs.CHECK and is_set("citations_in_code") != is_set("citations_in_raw"):
+            return cross_refs.IN_CODE if is_set("citations_in_code") else cross_refs.IN_RAW
+        if check in (duplicates.CHECK, orphans.CHECK):
+            kinds = [k for k in labels.KINDS.values() if is_set(f"{k.lower()}s")]
+            if is_set("all_types"):
+                kinds = list(labels.KINDS.values())
+            if kinds:
+                return labels.limited_to(check, kinds)
+        return check
+
     def _run_topic_check(
         self, check: Check, root: Path, ns: argparse.Namespace
     ) -> ValidationRunResult:
         """Run a check from ``binder/topics`` on the files it reads under *root*."""
-        if check is attr_leaks.CHECK and getattr(ns, "include_lightbox", False):
-            check = attr_leaks.WITH_LIGHTBOX
+        check = self._apply_flags(check, ns)
         # Only chapters are read leniently; bad bytes in data files are errors.
         read_text, display_path = self._read_text_cached, self._relative_file
         if check.suffix == ".qmd":
@@ -1208,31 +1115,6 @@ class ValidateCommand:
                         raise ValueError(f"Unknown scope '{scope_name}' for '{ns.subcommand}'. Valid scopes: {', '.join(valid)}")
 
         return check_roots(self.config_manager.book_dir, ns)
-
-    def _selected_label_types(self, ns: argparse.Namespace) -> Dict[str, List[re.Pattern[str]]]:
-        """Return the label-definition patterns selected by the label-type flags.
-
-        ``--all-types`` or no type flag selects every type; otherwise only flagged types are
-        included.
-        """
-        explicit = ns.figures or ns.tables or ns.sections or ns.equations or ns.listings
-        if ns.all_types:
-            return LABEL_DEF_PATTERNS
-        if explicit:
-            selected: Dict[str, List[re.Pattern[str]]] = {}
-            if ns.figures:
-                selected["Figure"] = LABEL_DEF_PATTERNS["Figure"]
-            if ns.tables:
-                selected["Table"] = LABEL_DEF_PATTERNS["Table"]
-            if ns.sections:
-                selected["Section"] = LABEL_DEF_PATTERNS["Section"]
-            if ns.equations:
-                selected["Equation"] = LABEL_DEF_PATTERNS["Equation"]
-            if ns.listings:
-                selected["Listing"] = LABEL_DEF_PATTERNS["Listing"]
-            return selected
-        # default: all label types
-        return LABEL_DEF_PATTERNS
 
     def _qmd_files(self, root: Path) -> List[Path]:
         """Return the QMD file itself, or the sorted chapter QMD files under a directory.
@@ -1475,200 +1357,6 @@ class ValidateCommand:
     def _run_inline_python(self, root: Path) -> ValidationRunResult:
         """refs --scope inline-python: flag inline Python syntax and placement hazards."""
         return _import_check_module("refs_checks").run_inline_python(self, root)
-
-    def _run_refs(self, root: Path, citations_in_code: bool, citations_in_raw: bool) -> ValidationRunResult:
-        """refs --scope cross-refs: flag citations that Pandoc will not process."""
-        return _import_check_module("refs_checks").run_refs(self, root, citations_in_code, citations_in_raw)
-
-    def _run_principle_refs(self, root: Path) -> ValidationRunResult:
-        """Validate semantic principle IDs and references."""
-        return _import_check_module("refs_checks").run_principle_refs(self, root)
-
-    def _bibliography_for_qmd(self, file: Path) -> Optional[Path]:
-        """Resolve the bibliography a .qmd renders against, or None for non-book files."""
-        return _import_check_module("refs_checks").bibliography_for_qmd(self, file)
-
-    def _run_citations(self, root: Path) -> ValidationRunResult:
-        """refs --scope citations: flag citation keys missing from the file's bibliography."""
-        return _import_check_module("refs_checks").run_citations(self, root)
-
-    def _run_scaffold_citations(self, root: Path) -> ValidationRunResult:
-        """Block new bibliography citations in pedagogical scaffolding."""
-        baseline_path = getattr(
-            self, "SCAFFOLD_CITATION_BASELINE_PATH", SCAFFOLD_CITATION_BASELINE_PATH
-        )
-        return _import_check_module("refs_checks").run_scaffold_citations(
-            self, root, baseline_path=baseline_path
-        )
-
-    def _run_duplicate_citation_year(self, root: Path) -> ValidationRunResult:
-        """Flag ``[@citekey] (YEAR)`` patterns — the citation already renders the year."""
-        return _import_check_module("refs_checks").run_duplicate_citation_year(self, root)
-
-    def _run_duplicate_citation_key(self, root: Path) -> ValidationRunResult:
-        """Flag same-key duplicates in cite groups: ``[@k; @k]`` or ``[@k] [@k]``."""
-        return _import_check_module("refs_checks").run_duplicate_citation_key(self, root)
-
-    def _run_manual_bracket_citation(self, root: Path) -> ValidationRunResult:
-        """Flag hand-typed author/year attributions in prose."""
-        return _import_check_module("refs_checks").run_manual_bracket_citation(self, root)
-
-    def _run_duplicate_labels(self, root: Path, label_types: Dict[str, List[re.Pattern[str]]]) -> ValidationRunResult:
-        """labels --scope duplicates: flag labels defined more than once.
-
-        Definitions inside code fences are ignored, and every location of a duplicated label is
-        reported.
-        """
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-        definitions: Dict[str, List[Tuple[Path, int, str]]] = {}
-
-        for file in files:
-            lines = self._read_text(file).splitlines()
-            in_code = False
-            for idx, line in enumerate(lines, 1):
-                stripped = line.strip()
-                if stripped.startswith("```"):
-                    in_code = not in_code
-                    continue
-                if in_code:
-                    continue
-                for label_type, patterns in label_types.items():
-                    for pattern in patterns:
-                        for match in pattern.finditer(line):
-                            label = match.group(1)
-                            definitions.setdefault(label, []).append((file, idx, label_type))
-
-        for label, locations in definitions.items():
-            if len(locations) <= 1:
-                continue
-            for file, line_no, label_type in locations:
-                issues.append(ValidationIssue(
-                    file=self._relative_file(file),
-                    line=line_no,
-                    code="duplicate_label",
-                    message=f"Duplicate {label_type.lower()} label: {label}",
-                    severity="error",
-                    context=label,
-                ))
-
-        return ValidationRunResult(
-            name="duplicate-labels",
-            description="Detect duplicate label definitions",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
-    def _run_unreferenced_labels(self, root: Path, label_types: Dict[str, List[re.Pattern[str]]]) -> ValidationRunResult:
-        """labels --scope orphans: flag unreferenced labels and unresolved references.
-
-        Code fences and HTML comments are skipped, except pseudocode ``#| label: algo-`` chunk
-        options, which count as definitions. Non-section labels that are never referenced are
-        warnings; references with no matching definition in the scanned files are errors.
-        """
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-
-        defined: Dict[str, Tuple[Path, int, str]] = {}
-        references: Dict[str, List[Tuple[Path, int]]] = {}
-
-        for file in files:
-            lines = self._read_text(file).splitlines()
-            in_code_block = False
-            in_html_comment = False
-            for idx, line in enumerate(lines, 1):
-                # Skip three forms of non-rendered content:
-                #   1. Fenced code blocks (```...```). `@xref` mentions in
-                #      Python cell box-comment headers (`# │ Context: @sec-foo`)
-                #      are documentation that never renders. Counting them as
-                #      references produces false-positive unresolved-reference
-                #      errors for refs that target intentional documentation.
-                #   2. HTML comments (`<!-- ... -->`). Commented-out tikz
-                #      examples often contain ``` fence-looking lines, which
-                #      desynchronize the naive in_code_block toggle if not
-                #      tracked separately. Track comment state explicitly.
-                #   3. Labels themselves are never defined inside fences or
-                #      HTML comments, so skipping the whole region is safe.
-                stripped = line.lstrip()
-
-                # Update HTML-comment state first — comment markers may sit
-                # on the same line as content (rare) or span many lines.
-                if not in_code_block:
-                    if "<!--" in line and "-->" not in line[line.index("<!--"):]:
-                        in_html_comment = True
-                        continue
-                    if in_html_comment:
-                        if "-->" in line:
-                            in_html_comment = False
-                        continue
-
-                # Pseudocode algorithm labels are declared as a chunk option
-                # (`#| label: algo-xyz`) INSIDE a ```pseudocode fence, so the
-                # code-block skip below would hide them and leave every
-                # @algo-/@Algo- reference unresolved. A chunk-option label is a
-                # genuine definition wherever it lives, so harvest it before the
-                # skip. (mlsysbook-ext/pseudocode; native @alg- collides with
-                # Quarto's algorithm theorem env, hence the algo- prefix.)
-                algo_def = PSEUDOCODE_LABEL_PATTERN.match(stripped)
-                if algo_def:
-                    defined.setdefault(algo_def.group(1), (file, idx, "Algorithm"))
-
-                if stripped.startswith("```"):
-                    in_code_block = not in_code_block
-                    continue
-                if in_code_block:
-                    continue
-
-                for label_type, patterns in label_types.items():
-                    for pattern in patterns:
-                        for match in pattern.finditer(line):
-                            defined.setdefault(match.group(1), (file, idx, label_type))
-
-                for match in LABEL_REF_PATTERN.finditer(line):
-                    label = match.group(1)
-                    # Normalize capitalized Quarto prefix (@Fig- -> fig-)
-                    label = label[0].lower() + label[1:]
-                    references.setdefault(label, []).append((file, idx))
-
-        # unreferenced definitions (skip section defaults, consistent with legacy behavior)
-        for label, (file, line_no, label_type) in defined.items():
-            if label_type == "Section":
-                continue
-            if label not in references:
-                issues.append(ValidationIssue(
-                    file=self._relative_file(file),
-                    line=line_no,
-                    code="unreferenced_label",
-                    message=f"{label_type} label {label} is never referenced",
-                    severity="warning",
-                    context=label,
-                ))
-
-        # unresolved references
-        defined_labels = set(defined.keys())
-        for label, locations in references.items():
-            if label in defined_labels:
-                continue
-            for file, line_no in locations:
-                issues.append(ValidationIssue(
-                    file=self._relative_file(file),
-                    line=line_no,
-                    code="unresolved_reference",
-                    message=f"Reference @{label} has no matching label definition",
-                    severity="error",
-                    context=f"@{label}",
-                ))
-
-        return ValidationRunResult(
-            name="unreferenced-labels",
-            description="Detect unreferenced labels and unresolved references",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
 
     def _run_inline_refs(self, root: Path, check_patterns: bool,
                          check_scope: bool = False) -> ValidationRunResult:
@@ -1934,87 +1622,6 @@ class ValidateCommand:
         """Require H2 sections to orient readers before H3 subsections."""
         return _import_check_module("structure_checks").run_h2_landings(self, root)
 
-    def _run_self_referential(self, root: Path) -> ValidationRunResult:
-        """Detect sections that reference themselves or their parent."""
-        return _import_check_module("refs_checks").run_self_referential(self, root)
-
-    # ------------------------------------------------------------------
-    # Figure label underscores  (ported from check_fig_references.py)
-    # ------------------------------------------------------------------
-
-    def _run_fig_div_comment(self, root: Path) -> ValidationRunResult:
-        """Flag a {#fig-} div whose image is preceded by an HTML comment."""
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-        opener = re.compile(r"^:::+\s*\{#fig-")
-        for file in files:
-            lines = self._read_text(file).splitlines()
-            in_code = False
-            for idx, line in enumerate(lines):
-                if line.strip().startswith("```"):
-                    in_code = not in_code
-                    continue
-                if in_code or not opener.match(line):
-                    continue
-                j = idx + 1
-                if j >= len(lines) or not lines[j].lstrip().startswith("<!--"):
-                    continue
-                while j < len(lines) and "-->" not in lines[j]:
-                    j += 1
-                if j + 1 < len(lines) and lines[j + 1].lstrip().startswith("!["):
-                    issues.append(ValidationIssue(
-                        file=self._relative_file(file), line=idx + 2,
-                        code="fig_div_comment_before_image",
-                        message=("An HTML comment sits between the figure div opener and its "
-                                 "image, so the PDF puts the image inside the caption and fails. "
-                                 "Move the comment above the ::: {#fig-...} line."),
-                        severity="error", context=lines[idx + 1].strip()[:120],
-                    ))
-        return ValidationRunResult(
-            name="fig-div-comment",
-            description="HTML comment before a figure image",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
-    def _run_fig_label_underscores(self, root: Path) -> ValidationRunResult:
-        """Find figure references containing underscores (invalid in Quarto)."""
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-
-        fig_ref_pat = re.compile(r"(?:\{#|@)fig-([^}\s]+)")
-
-        for file in files:
-            lines = self._read_text(file).splitlines()
-            in_code = False
-            for idx, line in enumerate(lines, 1):
-                if line.strip().startswith("```"):
-                    in_code = not in_code
-                    continue
-                if in_code:
-                    continue
-                for m in fig_ref_pat.finditer(line):
-                    label_suffix = m.group(1)
-                    if "_" in label_suffix:
-                        issues.append(ValidationIssue(
-                            file=self._relative_file(file), line=idx,
-                            code="fig_label_underscore",
-                            message=f"Figure label contains underscore: fig-{label_suffix} (use hyphens)",
-                            severity="error",
-                            context=line.strip()[:120],
-                        ))
-
-        return ValidationRunResult(
-            name="fig-labels",
-            description="Detect underscores in figure labels",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
     # Backslash-LaTeX commands commonly seen leaking. Kept conservative —
     # adding new commands here is safe (more catches), but any addition that
     # introduces false positives in legitimate prose should be reviewed.
@@ -2218,47 +1825,6 @@ class ValidateCommand:
     def _run_purpose_stack(self, root: Path) -> ValidationRunResult:
         """Ensure every chapter has Purpose section, architecture stack SVG, and hook question."""
         return _import_check_module("structure_checks").run_purpose_stack(self, root)
-
-    # ==================================================================
-    # MIT Press style checks (§10)
-    # ==================================================================
-
-    def _run_mitpress_capitalized_refs(self, root: Path) -> ValidationRunResult:
-        """Flag capitalized prose references: 'Chapter 12' → 'chapter 12' (§10.4)."""
-        return _import_check_module("refs_checks").run_mitpress_capitalized_refs(self, root)
-
-    def _run_xref_sentence_start_case(self, root: Path) -> ValidationRunResult:
-        """Flag crossref prefix casing that fights sentence position."""
-        return _import_check_module("refs_checks").run_xref_sentence_start_case(self, root)
-
-    def _run_unlinked_prose_refs(self, root: Path) -> ValidationRunResult:
-        """Flag unlinked hardcoded prose references such as 'Appendix B' or 'Section 3.1'."""
-        return _import_check_module("refs_checks").run_unlinked_prose_refs(self, root)
-
-    def _run_cross_volume_epub_refs(self, root: Path) -> ValidationRunResult:
-        """Flag cross-volume reference targets that will break single-volume EPUB/HTML builds."""
-        return _import_check_module("refs_checks").run_cross_volume_epub_refs(self, root)
-
-    # Prefixes for the book's custom numbered callouts are declared once, in
-    # config/shared/base/custom-numbered-blocks.yml (`classes: <name>: prefix:`).
-    # Read them from that file rather than hardcoding a list here, so adding a
-    # new numbered callout type extends this check automatically.
-    CUSTOM_BLOCKS_CONFIG = (
-        Path(__file__).resolve().parents[3]
-        / "books" / "config" / "shared" / "base" / "custom-numbered-blocks.yml"
-    )
-
-    def _custom_callout_prefixes(self) -> List[str]:
-        """Prefixes declared in custom-numbered-blocks.yml, longest-first."""
-        return _import_check_module("refs_checks").custom_callout_prefixes(self)
-
-    def _run_callout_ref_form(self, root: Path) -> ValidationRunResult:
-        """Custom numbered callouts must be referenced with \\ref{id}, not @id."""
-        return _import_check_module("refs_checks").run_callout_ref_form(self, root)
-
-    def _run_redundant_xref_prefix(self, root: Path) -> ValidationRunResult:
-        """Flag redundant prose nouns preceding native cross-references."""
-        return _import_check_module("refs_checks").run_redundant_xref_prefix(self, root)
 
     # ------------------------------------------------------------------
     # EPUB validation
@@ -3796,18 +3362,6 @@ class ValidateCommand:
             files_checked=len(files), issues=issues,
             elapsed_ms=int((time.time() - t0) * 1000),
         )
-
-    def _run_callout_ref_noun(self, root: Path) -> ValidationRunResult:
-        """A \\ref{} to a custom numbered callout must follow its noun."""
-        return _import_check_module("refs_checks").run_callout_ref_noun(self, root)
-
-    def _run_callout_ref_case(self, root: Path) -> ValidationRunResult:
-        """The noun before a custom callout \\ref{} follows sentence position."""
-        return _import_check_module("refs_checks").run_callout_ref_case(self, root)
-
-    def _run_margin_pointers(self, root: Path) -> ValidationRunResult:
-        """Margin navigation pointers follow the house form."""
-        return _import_check_module("refs_checks").run_margin_pointers(self, root)
 
     def _run_figure_print_scale(
         self, root: Path, ns: Optional[argparse.Namespace] = None

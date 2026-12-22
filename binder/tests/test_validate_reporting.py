@@ -37,29 +37,6 @@ def test_python_syntax_reports_book_relative_path_for_single_file(tmp_path):
     assert result.issues[0].suggestion
 
 
-def test_citations_checks_every_volume_against_shared_bibliography(tmp_path):
-    (tmp_path / "references.bib").write_text("@book{known2020,\n  title={T},\n}\n", encoding="utf-8")
-    chapter = tmp_path / "vol4" / "01_intro"
-    chapter.mkdir(parents=True)
-    qmd = chapter / "01_intro.qmd"
-    qmd.write_text("As shown [@known2020] and [@unknown2021].\n", encoding="utf-8")
-
-    result = _command(tmp_path)._run_citations(qmd)
-
-    assert [(i.code, i.context) for i in result.issues] == [("missing_citation", "@unknown2021")]
-
-
-def test_citations_reports_missing_bibliography(tmp_path):
-    chapter = tmp_path / "vol1" / "01_intro"
-    chapter.mkdir(parents=True)
-    qmd = chapter / "01_intro.qmd"
-    qmd.write_text("As shown [@known2020].\n", encoding="utf-8")
-
-    result = _command(tmp_path)._run_citations(qmd)
-
-    assert [i.code for i in result.issues] == ["bibliography_missing"]
-
-
 def test_checker_error_names_the_scope_and_a_rerun_command():
     issue = ValidateCommand._checker_error("vol1/x.qmd", 0, "content", ValueError("boom"))
 

@@ -36,6 +36,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 - `numbers`, `math`, and `units` (except `render-audit` and `physics`) → `binder/topics/math/`, one file per check
 - `markup` and `json` (all scopes) → `binder/topics/markup/`, one file per check
 - `index` (all scopes) → `binder/topics/index/`, one file per check
+- `refs` (except `python-syntax`, `inline-python`, and `inline`) and `labels` → `binder/topics/refs/`, one file per check
 - `images` (all scopes) and `figures` (except the four that run code or audit datasets) → `binder/topics/figures/`, one file per check
 - `epub|pdf|registry|references` → `binder/cli/checks/{_epub_checks,_pdf_checks,_registry_checks,reference_check}.py`
 - `bib mechanical|sync` → `binder/cli/core/bib_mechanical.py`, `binder/cli/core/bib_sync_preserve.py`

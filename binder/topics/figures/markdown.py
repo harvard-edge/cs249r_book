@@ -45,12 +45,9 @@ def image_file(page: Page, source: str) -> Path:
 
     A path that starts with ``/`` begins at ``books/``, or else at the repository root.
     """
-    if page.file is None:
-        raise ValueError(f"{page.path} was not read from disk, so its images cannot be found")
     if not source.startswith("/"):
-        return (page.file.parent / source).resolve()
-    books = page.file.parents[len(Path(page.path).parts) - 1]
-    in_books = (books / source.lstrip("/")).resolve()
+        return (page.root / page.path).parent.joinpath(source).resolve()
+    in_books = (page.root / source.lstrip("/")).resolve()
     if in_books.exists():
         return in_books
-    return (books.parent / source.lstrip("/")).resolve()
+    return (page.root.parent / source.lstrip("/")).resolve()

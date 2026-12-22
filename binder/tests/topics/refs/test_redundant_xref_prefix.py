@@ -13,11 +13,10 @@ custom-callout `\\ref{}` (bare number, so the prose noun is required) and the
 suppressed `[-@ref]` form.
 """
 
-from types import SimpleNamespace
-
 import pytest
 
-from binder.cli.commands.validate import ValidateCommand
+from binder.topics.check import Page
+from binder.topics.refs import redundant_xref_prefix
 
 # (base noun, every accepted written form, native prefix)
 TYPES = [
@@ -35,13 +34,8 @@ TYPES = [
 CASINGS = [str.lower, str.capitalize]
 
 
-def _run(tmp_path, body):
-    (tmp_path / "chapter.qmd").write_text(body, encoding="utf-8")
-    command = ValidateCommand(
-        config_manager=SimpleNamespace(book_dir=tmp_path),
-        chapter_discovery=None,
-    )
-    return command._run_redundant_xref_prefix(tmp_path)
+def _run(body):
+    return list(redundant_xref_prefix.find(Page("chapter.qmd", body)))
 
 
 def _cases(template):
@@ -63,38 +57,36 @@ def _cases(template):
 
 
 @pytest.mark.parametrize("line", _cases("{noun} @{ref} carries the point."))
-def test_noun_before_bare_ref_is_flagged(tmp_path, line):
-    result = _run(tmp_path, line)
-    assert [issue.code for issue in result.issues] == ["redundant_xref_prefix"], line
+def test_noun_before_bare_ref_is_flagged(line):
+    result = _run(line)
+    assert [issue.code for issue in result] == ["redundant_xref_prefix"], line
 
 
 @pytest.mark.parametrize("line", _cases("{noun} [@{ref}] carries the point."))
-def test_noun_before_bracketed_ref_is_flagged(tmp_path, line):
+def test_noun_before_bracketed_ref_is_flagged(line):
     """`[@ref]` renders "(Table 3.1)" -- still doubled after a prose noun."""
-    result = _run(tmp_path, line)
-    assert [issue.code for issue in result.issues] == ["redundant_xref_prefix"], line
+    result = _run(line)
+    assert [issue.code for issue in result] == ["redundant_xref_prefix"], line
 
 
 # Spacing and emphasis variants a plain `\bNoun\s+@` pattern misses. Applied to
 # every type, not just the one that happened to surface the bug.
 VARIANT_TEMPLATES = [
-    "{noun}~@{ref} carries the point.",             # LaTeX tie
-    "{noun} @{ref} carries the point.",        # NBSP
-    "{noun} @{ref} carries the point.",        # narrow NBSP
-    "{noun}&nbsp;@{ref} carries the point.",        # HTML entity
-    "**{noun}** @{ref} carries the point.",         # bold noun
-    "*{noun}* @{ref} carries the point.",           # italic noun
-    "_{noun}_ @{ref} carries the point.",           # underscore emphasis
-    "[{noun} @{ref}] carries the point.",           # bracketed lead-in
+    "{noun}~@{ref} carries the point.",  # LaTeX tie
+    "{noun} @{ref} carries the point.",  # NBSP
+    "{noun} @{ref} carries the point.",  # narrow NBSP
+    "{noun}&nbsp;@{ref} carries the point.",  # HTML entity
+    "**{noun}** @{ref} carries the point.",  # bold noun
+    "*{noun}* @{ref} carries the point.",  # italic noun
+    "_{noun}_ @{ref} carries the point.",  # underscore emphasis
+    "[{noun} @{ref}] carries the point.",  # bracketed lead-in
 ]
 
 
-@pytest.mark.parametrize(
-    "line", [c for t in VARIANT_TEMPLATES for c in _cases(t)]
-)
-def test_spacing_and_emphasis_variants_are_flagged(tmp_path, line):
-    result = _run(tmp_path, line)
-    assert [issue.code for issue in result.issues] == ["redundant_xref_prefix"], line
+@pytest.mark.parametrize("line", [c for t in VARIANT_TEMPLATES for c in _cases(t)])
+def test_spacing_and_emphasis_variants_are_flagged(line):
+    result = _run(line)
+    assert [issue.code for issue in result] == ["redundant_xref_prefix"], line
 
 
 @pytest.mark.parametrize(
@@ -103,16 +95,15 @@ def test_spacing_and_emphasis_variants_are_flagged(tmp_path, line):
 )
 @pytest.mark.parametrize("tie", ["", "~"])
 @pytest.mark.parametrize("bracket", [False, True])
-def test_line_wrapped_noun_is_flagged(tmp_path, noun, prefix, tie, bracket):
+def test_line_wrapped_noun_is_flagged(noun, prefix, tie, bracket):
     """The noun can end one source line with the ref opening the next."""
     ref = f"@{prefix.capitalize()}-target"
     ref = f"[{ref}]" if bracket else ref
     result = _run(
-        tmp_path,
         "\n".join([f"The result appears in {noun}{tie}", f"{ref}, as discussed."]),
     )
-    assert [issue.code for issue in result.issues] == ["redundant_xref_prefix"]
-    assert result.issues[0].line == 1
+    assert [issue.code for issue in result] == ["redundant_xref_prefix"]
+    assert result[0].line == 1
 
 
 # ---------------------------------------------------------------------------
@@ -121,10 +112,10 @@ def test_line_wrapped_noun_is_flagged(tmp_path, noun, prefix, tie, bracket):
 
 
 @pytest.mark.parametrize("line", _cases("{noun} [-@{ref}] carries the point."))
-def test_suppressed_ref_after_noun_is_clean(tmp_path, line):
+def test_suppressed_ref_after_noun_is_clean(line):
     """`[-@ref]` suppresses the rendered noun, so the prose noun is correct."""
-    result = _run(tmp_path, line)
-    assert not result.issues, (line, [i.message for i in result.issues])
+    result = _run(line)
+    assert not result, (line, [i.message for i in result])
 
 
 @pytest.mark.parametrize(
@@ -138,10 +129,10 @@ def test_suppressed_ref_after_noun_is_clean(tmp_path, line):
         for casing in CASINGS
     ],
 )
-def test_parenthetical_ref_is_clean(tmp_path, line):
+def test_parenthetical_ref_is_clean(line):
     """A noun separated from the ref by punctuation is ordinary prose."""
-    result = _run(tmp_path, line)
-    assert not result.issues, (line, [i.message for i in result.issues])
+    result = _run(line)
+    assert not result, (line, [i.message for i in result])
 
 
 @pytest.mark.parametrize(
@@ -155,17 +146,17 @@ def test_parenthetical_ref_is_clean(tmp_path, line):
         for casing in CASINGS
         for idx, template in enumerate(
             [
-                "@{ref} carries the point.",                      # bare ref, no noun
-                "The result, @{ref}, carries the point.",         # comma-separated
-                "The {noun} in question (@{ref}) is clear.",      # parenthesized
-                "A {noun} of contents follows this chapter.",     # noun, no ref
+                "@{ref} carries the point.",  # bare ref, no noun
+                "The result, @{ref}, carries the point.",  # comma-separated
+                "The {noun} in question (@{ref}) is clear.",  # parenthesized
+                "A {noun} of contents follows this chapter.",  # noun, no ref
             ]
         )
     ],
 )
-def test_correct_forms_are_clean(tmp_path, line):
-    result = _run(tmp_path, line)
-    assert not result.issues, (line, [i.message for i in result.issues])
+def test_correct_forms_are_clean(line):
+    result = _run(line)
+    assert not result, (line, [i.message for i in result])
 
 
 # Custom numbered callouts render a BARE number via \ref{}, so the prose noun
@@ -185,9 +176,9 @@ CALLOUTS = [
 
 
 @pytest.mark.parametrize("noun,target", CALLOUTS)
-def test_callout_ref_form_keeps_its_noun(tmp_path, noun, target):
-    result = _run(tmp_path, f"The point holds ({noun} \\ref{{{target}}}) throughout.")
-    assert not result.issues, [i.message for i in result.issues]
+def test_callout_ref_form_keeps_its_noun(noun, target):
+    result = _run(f"The point holds ({noun} \\ref{{{target}}}) throughout.")
+    assert not result, [i.message for i in result]
 
 
 # Ordinary bracketed citations sit behind a topic noun all the time. Restricting
@@ -202,15 +193,15 @@ CITATIONS = [
 
 
 @pytest.mark.parametrize("line", CITATIONS)
-def test_citations_after_a_topic_noun_are_clean(tmp_path, line):
-    result = _run(tmp_path, line)
-    assert not result.issues, (line, [i.message for i in result.issues])
+def test_citations_after_a_topic_noun_are_clean(line):
+    result = _run(line)
+    assert not result, (line, [i.message for i in result])
 
 
 @pytest.mark.parametrize(
     "line",
     [f"# Context: {nouns[0]} @{prefix}-target" for _base, nouns, prefix in TYPES],
 )
-def test_code_blocks_and_cell_options_are_ignored(tmp_path, line):
-    result = _run(tmp_path, "\n".join(["```python", line, "```", f"#| fig-cap: {line}"]))
-    assert not result.issues
+def test_code_blocks_and_cell_options_are_ignored(line):
+    result = _run("\n".join(["```python", line, "```", f"#| fig-cap: {line}"]))
+    assert not result

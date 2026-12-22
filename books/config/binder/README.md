@@ -49,7 +49,6 @@ without editorial review.
 | `baselines/epubcheck-baseline.json` | `./binder/binder check epub --scope epubcheck --baseline ...` and `build epub` post-flight | Build EPUBs, then update ceiling with `./binder/binder check epub --scope epubcheck --baseline books/config/binder/baselines/epubcheck-baseline.json --update-baseline`. |
 | `baselines/lego_units_baseline.json` | `./binder/binder check code --scope lego-units` | Shrink after fixing warnings via `python3 binder/cli/checks/lego_units.py --write-baseline books/config/binder/baselines/lego_units_baseline.json`. |
 | `baselines/registry_migration_manifest.json` | `./binder/binder check registry` (`tests`, `sources`) and `test_no_legacy_constant_refs.py` | Frozen provenance artifact from the completed `mlsysim` registry migration; do not regenerate automatically. |
-| `baselines/scaffold_citation_baseline.json` | `./binder/binder check refs --scope scaffold-citations` | Currently `"allowed": []` (zero debt). Keep empty; move citations out of Purpose, learning objectives, and takeaways. |
 
 Margin-figure art review digests (`reviewed_art.json`) now live beside
 [`books/shared/scripts/margin_figures/generate_margin_figures.py`](../../shared/scripts/margin_figures/generate_margin_figures.py).

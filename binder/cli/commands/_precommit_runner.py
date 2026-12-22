@@ -245,7 +245,6 @@ class StagedPartition:
     captions_baseline_changed: bool
     accepted_fps_changed: bool
     accepted_fps_notation_changed: bool
-    scaffold_baseline_changed: bool
     lego_units_baseline_changed: bool
     registry_manifest_changed: bool
     currency_checker_changed: bool
@@ -321,7 +320,6 @@ class StagedPartition:
         captions_baseline_changed = False
         accepted_fps_changed = False
         accepted_fps_notation_changed = False
-        scaffold_baseline_changed = False
         lego_units_baseline_changed = False
         registry_manifest_changed = False
         currency_checker_changed = False
@@ -458,11 +456,6 @@ class StagedPartition:
             ):
                 accepted_fps_notation_changed = True
             if (
-                rel_repo == "books/config/binder/baselines/scaffold_citation_baseline.json"
-                or rel_book == "config/binder/baselines/scaffold_citation_baseline.json"
-            ):
-                scaffold_baseline_changed = True
-            if (
                 rel_repo == "books/config/binder/baselines/lego_units_baseline.json"
                 or rel_book == "config/binder/baselines/lego_units_baseline.json"
             ):
@@ -543,7 +536,6 @@ class StagedPartition:
             captions_baseline_changed=captions_baseline_changed,
             accepted_fps_changed=accepted_fps_changed,
             accepted_fps_notation_changed=accepted_fps_notation_changed,
-            scaffold_baseline_changed=scaffold_baseline_changed,
             lego_units_baseline_changed=lego_units_baseline_changed,
             registry_manifest_changed=registry_manifest_changed,
             currency_checker_changed=currency_checker_changed,
@@ -716,42 +708,9 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("structure", "purpose-stack", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("structure", "appendix-opening", Locality.FILE_LOCAL, "chapter_qmds"),
 
-        # ---- labels (3 scopes) ----
-        _spec("labels", "duplicates", Locality.CORPUS_GLOBAL, "chapter_qmds"),
-        _spec("labels", "orphans", Locality.CORPUS_GLOBAL, "chapter_qmds"),
-        _spec("labels", "fig-div-comment", Locality.FILE_LOCAL, "chapter_qmds"),
-
-        # ---- refs (17 scopes) ----
+        # ---- refs (the rest are topic checks) ----
         _spec("refs", "python-syntax", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "cross-refs", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "citations", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec(
-            "refs",
-            "scaffold-citations",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="scaffold_baseline_changed",
-        ),
-        _spec("refs", "duplicate-year", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "duplicate-key", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "manual-bracket", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "principles", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("refs", "inline", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "capitalized", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "xref-case", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "callout-ref-noun", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "callout-ref-case", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "margin-pointers", Locality.VOLUME_LOCAL, "raw_book_qmds"),
-        _spec(
-            "refs",
-            "callout-ref-form",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="custom_numbered_blocks_changed",
-        ),
-        _spec("refs", "redundant-xref-prefix", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "unlinked-prose-refs", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "cross-volume-epub-refs", Locality.CORPUS_GLOBAL, "chapter_qmds"),
 
         # ---- figures (the rest are topic checks) ----
         _spec(
@@ -860,6 +819,14 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             "chapter_qmds",
             escalate_on="deleted_image_files",
         ),
+        _spec(
+            "refs",
+            "citations",
+            Locality.FILE_LOCAL,
+            "chapter_qmds",
+            notes="Reads the changed pages and the bibliography",
+        ),
+        _spec("refs", "margin-pointers", Locality.VOLUME_LOCAL, "raw_book_qmds"),
         _spec("notation", "registry", Locality.CORPUS_GLOBAL, "notation_qmds"),
         _spec("notation", "strict", Locality.VOLUME_LOCAL, "chapters_and_quizzes"),
         _spec("notation", "collisions", Locality.FILE_LOCAL, "chapters_and_quizzes"),
