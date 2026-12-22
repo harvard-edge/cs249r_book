@@ -38,7 +38,8 @@ A small figure in the margin has no number, only an italic line below it:
 
 `check figures --scope alt-text-style` is in [`prose/`](../prose/README.md) because it uses
 the same word list as `concept-caps`. `data-provenance` and `cell-provenance`, about where a
-figure's numbers came from, are in [`datasets/`](../datasets/README.md).
+figure's numbers came from, are in [`datasets/`](../datasets/README.md). The size of a figure's text
+in the finished PDF is checked by `check pdf --scope figure-font-floor`, in [`pdf/`](../pdf/README.md).
 
 The commit hook runs `print-scale` and `explore-bindings` on changed chapters. `print-scale`
 draws each plot with `binder/cli/core/figure_runner.py`.

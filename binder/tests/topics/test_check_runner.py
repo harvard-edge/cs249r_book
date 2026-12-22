@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from binder.cli.core import captions
-from binder.topics.check import Check, Finding, run_check
+from binder.topics.check import Check, Finding, run_check, run_repo_check
 
 
 def _run(find, files=("a.qmd",), **options):
@@ -104,3 +104,12 @@ def test_an_unreadable_file_is_reported_and_the_rest_are_checked(tmp_path):
 def test_a_check_needs_exactly_one_function():
     with pytest.raises(ValueError):
         Check("g", "c", "report", "what it does")
+
+
+def test_a_repository_check_says_when_its_program_is_missing(tmp_path):
+    check = Check(
+        "g", "c", "report", "what it does", find_in_repo=lambda root: [], needs="no-such-program"
+    )
+    result = run_repo_check(check, tmp_path)
+    assert result.files_checked == 0
+    assert "no-such-program" in result.issues[0].message
